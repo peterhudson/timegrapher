@@ -126,6 +126,14 @@ impl RunDownPositions {
 /// Settle ([`crate::take::SETTLE_S`]).
 pub const EACH_POSITION_S: f64 = 60.0;
 
+/// Seconds to a stretch of a Cycle held in one position, which its row
+/// doesn't show ([`Step::run_timings`]). "Under" and "has fallen" are read
+/// on the last three stretches' mean, with no turns between them to space
+/// them out: three of 60 s dip up to 6° under the hour's own mean by
+/// chance, which ends a step falling 5° an hour over an hour early; three
+/// of 5 min dip about 2° at most (Norm 263 on #3706).
+pub(crate) const HELD_STRETCH_S: f64 = 300.0;
+
 fn settle_default() -> f64 {
     crate::take::SETTLE_S
 }
@@ -323,6 +331,33 @@ impl Step {
                 settle_s.unwrap_or_else(settle_default),
                 each_s.unwrap_or_else(each_default),
             ),
+        }
+    }
+
+    /// Whether the step is a Cycle held in one position throughout: its
+    /// row shows no Settle or Each Position (#3706). The Positions Test's
+    /// list isn't one, however few it names.
+    pub fn one_position(&self) -> bool {
+        let Step::Cycle { positions, .. } = self else {
+            return false;
+        };
+        match positions {
+            RunDownPositions::Current | RunDownPositions::One(_) => true,
+            RunDownPositions::Chosen(codes) => codes.len() == 1,
+            RunDownPositions::CycleSix | RunDownPositions::CycleList => false,
+        }
+    }
+
+    /// The step as a run keeps it: held in one position, which shows no
+    /// Settle or Each Position, with [`HELD_STRETCH_S`] and the take's own
+    /// settle for them, so a time not shown never decides when it ends;
+    /// else as it is (#3706). [`Run::new`] writes it, and everything after
+    /// reads the run's: one made earlier keeps the times it ran with.
+    fn as_run(&self) -> Step {
+        if self.one_position() {
+            self.clone().timed(crate::take::SETTLE_S, HELD_STRETCH_S)
+        } else {
+            self.clone()
         }
     }
 
@@ -575,8 +610,8 @@ pub struct Run {
     pub(crate) id: String,
     /// The watch's id ([`crate::library::Watch::id`]).
     pub(crate) watch: String,
-    /// The plan as it was when the run started: editing the plan later
-    /// changes no run.
+    /// The plan as it was when the run started, each step with the times
+    /// it runs with: editing the plan later changes no run.
     pub plan: Plan,
     /// When Start Plan was pressed, UTC.
     pub(crate) started: String,
@@ -644,7 +679,10 @@ impl Run {
             schema: store::RUN_SCHEMA.to_string(),
             id,
             watch: watch.to_string(),
-            plan: plan.clone(),
+            plan: Plan {
+                name: plan.name.clone(),
+                steps: plan.steps.iter().map(Step::as_run).collect(),
+            },
             started: started.to_string(),
             wound: wound.unwrap_or(started).to_string(),
             wound_given: wound.is_some(),

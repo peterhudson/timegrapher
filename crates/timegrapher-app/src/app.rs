@@ -1469,11 +1469,15 @@ const MS: Format = Format {
     show: fields::plain,
     parse: fields::parse_number,
 };
-/// A Cycle's hours, typed as hours or as any length ("30 min").
+/// A Cycle's hours, with their h, typed as hours or as any length
+/// ("30 min").
 const HOURS: Format = Format {
-    show: fields::hours,
+    show: show_hours,
     parse: fields::parse_hours,
 };
+fn show_hours(v: f64) -> String {
+    format!("{} h", fields::hours(v))
+}
 /// An angle in whole or half degrees, with its °.
 const DEGREES: Format = Format {
     show: show_degrees,

@@ -234,15 +234,14 @@ pub fn until_kind(until: Until, verticals: bool) -> &'static str {
     words.trim_end_matches('\u{2026}')
 }
 
-/// The unit after a Cycle's Until field: "h", "h after winding", "°",
-/// "° from full wind"; none for an Until with no number.
-pub fn until_unit(until: Until) -> Option<&'static str> {
+/// The words after a Cycle's Until field, whose box holds the number with
+/// its unit ("24 h", "70°"): "after winding", "from full wind"; none for
+/// the others.
+pub fn until_after(until: Until) -> Option<&'static str> {
     match until {
-        Until::ForH { .. } => Some("h"),
-        Until::HoursAfterWind { .. } => Some("h after winding"),
-        Until::VerticalsAtOrUnder { .. } => Some("°"),
-        Until::FallenBy { .. } => Some("° from full wind"),
-        Until::Steady | Until::Stops | Until::Continue => None,
+        Until::HoursAfterWind { .. } => Some("after winding"),
+        Until::FallenBy { .. } => Some("from full wind"),
+        _ => None,
     }
 }
 

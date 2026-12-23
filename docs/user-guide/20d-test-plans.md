@@ -50,8 +50,9 @@ one under another in a narrow one. Every change is kept at once.
   plan keeps at least one step). The second has a Cycle's Until and its
   number, then the step's own **Settle** and **Each Position** (a
   Dynamic Poise's **Each Stop**). A new step
-  copies the app's Settle and Each Position; after that it keeps its own,
-  and the plan never reads the app's while it runs.
+  copies the app's Settle and Each Position; after that a step keeps its
+  own, and the plan never reads the app's while it runs. A Cycle in one
+  position shows neither, as the watch is held there throughout.
 - **Add Step** adds a step at the end; **Duplicate** keeps a copy of the
   plan ("Morning Check copy"); **Delete Plan…** asks once, then deletes
   it. Runs already made keep their own copy of the plan.
@@ -68,7 +69,7 @@ A Cycle's **Until** is one of:
 | --- | --- |
 | **for a time…** | the hours you type have passed ("30 min" and "1:30" are read too). |
 | **until hours after winding…** | that many hours after Start Plan (at once, if that has passed). |
-| **until the verticals average…** | the four vertical positions' latest whole visits average at or under the degrees you type (190° to start a Dynamic Poise). With one position it reads **until it is under…**, its last three visits. |
+| **until the verticals average…** | the four vertical positions' latest whole visits average at or under the degrees you type (190° to start a Dynamic Poise). With one position it reads **until it is under…**, the average of its last 15 min. |
 | **until it has fallen…** | amplitude has fallen that many degrees (70° to start with) below its full-wind figure, read from visits in the same positions within 2 h of Start Plan. A row says so if no step before it visits a position in time, and Start Plan is greyed. |
 | **until Steady** | two half-hour stretches of whole rounds agree: amplitude moving no more than 10° an hour and rate no more than 2 s/d an hour. A pause starts the count again. |
 | **until it stops** | the watch stops (10 min with no beat). Steps after it never start, and say so. |

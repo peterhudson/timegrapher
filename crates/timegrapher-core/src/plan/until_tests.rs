@@ -514,6 +514,132 @@ fn a_late_fall_at_the_current_position_names_no_position() {
     assert_eq!(line(cycle(&["CL"], fallen)), None);
 }
 
+/// The timings of `positions`' step in a new run, by its file, of a step
+/// that keeps 45 s and 10 min.
+fn run_file_timings(positions: RunDownPositions) -> (f64, f64) {
+    let plan = Plan {
+        name: "Kept".into(),
+        steps: vec![Step::cycle(positions, Until::Steady).timed(45.0, 600.0)],
+    };
+    let run = Run::new("0123456789abcdef".into(), "w1", &plan, &utc(0.0), None).unwrap();
+    assert_eq!(
+        plan.steps[0].timings(),
+        (45.0, 600.0),
+        "the plan's are kept"
+    );
+    let text = serde_json::to_string(&run).unwrap();
+    serde_json::from_str::<Run>(&text).unwrap().plan.steps[0].timings()
+}
+
+/// A Cycle held in one position, whose row shows no times, runs in 5 min
+/// stretches after a 20 s settle and its run's file says so; through more,
+/// or the Positions Test's list however short, with its own (Norm 263 on
+/// #3706, acceptance 1, 4 and 5).
+#[test]
+fn a_step_held_in_one_position_runs_in_5_min_stretches() {
+    let chosen = |c: &[&str]| RunDownPositions::Chosen(c.iter().map(|c| c.to_string()).collect());
+    for p in [
+        RunDownPositions::Current,
+        RunDownPositions::One("CL".into()),
+        chosen(&["CL"]),
+    ] {
+        assert_eq!(run_file_timings(p.clone()), (20.0, 300.0), "{p:?}");
+    }
+    for p in [
+        RunDownPositions::CycleSix,
+        RunDownPositions::CycleList,
+        chosen(&["CL", "DU"]),
+    ] {
+        assert_eq!(run_file_timings(p.clone()), (45.0, 600.0), "{p:?}");
+    }
+    // A Positions Test's own too, and a step with none written keeps none.
+    let plan = Plan {
+        name: "Own".into(),
+        steps: vec![
+            Step::positions_test(Wind::FullWind).timed(45.0, 600.0),
+            Step::cycle(RunDownPositions::CycleList, Until::Steady).without_timings(),
+        ],
+    };
+    let run = Run::new("0123456789abcdef".into(), "w1", &plan, &utc(0.0), None).unwrap();
+    assert_eq!(run.plan, plan);
+}
+
+/// The one visit of a take held in Crown Left, still open.
+fn open_visit(settle: f64) -> Visit {
+    Visit {
+        position: "CL".into(),
+        from_s: 0.0,
+        measure_from_s: settle,
+        to_s: None,
+        held: Vec::new(),
+        left_out: None,
+    }
+}
+
+/// "Until it is under" on a watch falling 5° an hour that wanders ±5°,
+/// round in 3 min: held in one position it ends within 15 min of the true
+/// crossing, wherever in the wander that falls (Norm 263 on #3706,
+/// acceptance 2). At 3 min each way, the worst for three stretches of
+/// 60 s, which end up to 38 min early, it is within 16.
+#[test]
+fn a_wander_doesnt_end_a_step_held_in_one_position_early() {
+    const CROSS_H: f64 = 3.0;
+    let until = Until::VerticalsAtOrUnder { deg: 190.0 };
+    let each_way = |k: usize| if k < 12 { (180.0, 15.0) } else { (360.0, 16.0) };
+    for phase in 0..24 {
+        let (period_s, within_min) = each_way(phase);
+        let run = run_at(vec![cycle(&["CL"], until.clone())], 0, 0.0, &["CL"]);
+        let (settle, each) = run.plan.steps[0].timings();
+        let at = |t: f64| {
+            let wander = std::f64::consts::TAU * (t / period_s + phase as f64 / 12.0);
+            190.0 + 5.0 * (CROSS_H - t / H) + 5.0 * wander.sin()
+        };
+        let visit = open_visit(settle);
+        let spans = until::spans(&[visit], 1, each, &[], 2.0 * CROSS_H * H);
+        let mut reads = Vec::new();
+        let ended = spans.iter().find_map(|s| {
+            let secs = (s.to_s - s.from_s) as usize;
+            let mean = (0..secs)
+                .map(|k| at(s.from_s + k as f64 + 0.5))
+                .sum::<f64>()
+                / secs as f64;
+            reads.push(read(0, "CL", s.from_s / H, s.to_s - s.from_s, mean, 0.0));
+            (next(&run, T0 + s.to_s, &reads) == Next::End(0)).then_some(s.to_s / H)
+        });
+        let off_min = (ended.expect("it ends") - CROSS_H) * 60.0;
+        assert!(
+            off_min.abs() <= within_min,
+            "phase {phase}: {off_min} min off"
+        );
+    }
+}
+
+/// A run made before #3706 in one position keeps the times in its file:
+/// loaded again, its stretches are the 10 min ones it ran with, and it
+/// ends on them as it did (Norm 263 on #3706, acceptance 3).
+#[test]
+fn an_older_run_in_one_position_keeps_the_times_it_ran_with() {
+    let until = Until::VerticalsAtOrUnder { deg: 190.0 };
+    let mut run = run_at(vec![cycle(&["CL"], until)], 0, 0.0, &["CL"]);
+    run.plan.steps[0] = run.plan.steps[0].clone().timed(45.0, 600.0);
+    let text = serde_json::to_string(&run).unwrap();
+    let back: Run = serde_json::from_str(&text).unwrap();
+    assert_eq!(back, run);
+    let (settle, each) = back.plan.steps[0].timings();
+    assert_eq!((settle, each), (45.0, 600.0));
+    // Three stretches, falling through the line in the last: it ends at
+    // the third's end, 30 min 45 s in, and not at the second's.
+    let visit = open_visit(settle);
+    let spans = until::spans(&[visit], 1, each, &[], 2000.0);
+    let ends: Vec<f64> = spans.iter().map(|s| s.to_s).collect();
+    assert_eq!(ends, [645.0, 1245.0, 1845.0]);
+    let reads: Vec<Read> = (spans.iter().zip([195.0, 189.0, 180.0]))
+        .map(|(s, a)| read(0, "CL", s.from_s / H, s.to_s - s.from_s, a, 0.0))
+        .collect();
+    assert_eq!(next(&back, T0 + 1245.0, &reads[..2]), Next::Running(0));
+    assert_eq!(next(&back, T0 + 1845.0, &reads), Next::End(0));
+}
+
 #[test]
 fn old_hold_and_run_down_steps_load_as_cycles() {
     let text = r#"{"name":"Old","steps":[
@@ -1018,7 +1144,7 @@ fn the_until_menu_offers_each_kind_in_order_keeping_the_number() {
         "until it is under…"
     );
     assert_eq!(words::until_kind(now, true), "until it has fallen");
-    assert_eq!(words::until_unit(now), Some("° from full wind"));
+    assert_eq!(words::until_after(now), Some("from full wind"));
     assert_eq!(now.with_value(65.0), Until::FallenBy { deg: 65.0 });
     assert_eq!(now.value_range(), Some(1.0..=360.0));
     let names = PositionNames::Crown;

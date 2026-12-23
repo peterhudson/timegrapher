@@ -125,6 +125,25 @@ impl Bench {
         self.app.plans = test_plan_pane::Plans::at(Some(plans_at), (settle_s, each_s));
     }
 
+    /// The run's steps held in one position read in stretches of `each_s`
+    /// after `settle_s`, written into its file as in a run made before
+    /// #3706, which a new run's 5 min ones would make minutes of sound.
+    fn run_held_for(&mut self, settle_s: f64, each_s: f64) {
+        let held = |s: &Step| s.one_position();
+        let r = self.app.bench.test.plan_run.as_mut().unwrap();
+        r.run = store::update_run(&r.path, |run| {
+            for s in run.plan.steps.iter_mut().filter(|s| held(s)) {
+                *s = s.clone().timed(settle_s, each_s);
+            }
+            Ok(())
+        })
+        .unwrap();
+        let on = self.app.plan_step();
+        if on.is_some_and(|i| held(&self.run().plan.steps[i])) {
+            self.app.set_positions_times(settle_s, each_s);
+        }
+    }
+
     /// Frames at `now`, the sound taken in, until `done` holds: an input
     /// opening for a step's take opens on one of the test's own.
     pub(in crate::app) fn until(
@@ -2541,6 +2560,7 @@ fn a_cycle_until_fallen_reads_its_fall_from_the_positions_test_before_it() {
     let cycling = |a: &TimegrapherApp| a.plan_step() == Some(1) && a.reserve_running();
     let mut b = bench("fallen-15", &[plan(15.0)]);
     b.app.start_plan_at(T0);
+    b.run_held_for(2.0, 10.0);
     b.until(T0, "the test began", |a| a.guided_running());
     let began = hear_steps(&mut b, 400, T0, cycling);
     assert!(
@@ -2574,6 +2594,7 @@ fn a_cycle_until_fallen_reads_its_fall_from_the_positions_test_before_it() {
 
     let mut b = bench("fallen-30", &[plan(30.0)]);
     b.app.start_plan_at(T0);
+    b.run_held_for(2.0, 10.0);
     b.until(T0, "the test began", |a| a.guided_running());
     let began = hear_steps(&mut b, 400, T0, cycling);
     assert!(
@@ -3667,6 +3688,7 @@ fn a_cycle_at_the_current_position_meets_its_until() {
     let mut b = bench("current-met", &[current_until(300.0)]);
     b.app.set_position(Position::CrownLeft);
     b.app.start_plan_at(T0);
+    b.run_held_for(5.0, 20.0);
     b.until(T0, "the cycle began", |a| a.reserve_running());
     assert!(
         !hear_until(&mut b, 62, T0, ended),
@@ -3687,6 +3709,7 @@ fn a_cycle_at_the_current_position_meets_its_until() {
     let mut b = bench("current-not-met", &[current_until(200.0)]);
     b.app.set_position(Position::CrownLeft);
     b.app.start_plan_at(T0);
+    b.run_held_for(5.0, 20.0);
     b.until(T0, "the cycle began", |a| a.reserve_running());
     assert!(!hear_until(&mut b, 130, T0, ended), "280° is over 200°");
 }
@@ -3703,6 +3726,7 @@ fn a_cycle_until_it_stops_reads_no_visits() {
         };
         let mut b = bench(tag, &[plan]);
         b.app.start_plan_at(T0);
+        b.run_held_for(5.0, 20.0);
         b.until(T0, "the cycle began", |a| a.reserve_running());
         hear_run(&mut b, 60, 0, T0);
         let r = b.app.bench.test.plan_run.as_ref().unwrap();

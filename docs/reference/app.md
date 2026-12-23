@@ -1092,7 +1092,10 @@ Continue (with a note shown while it waits). After
 Until It Stops no step starts. A Cycle, of one position too, runs as the
 Power Reserve Test does, its stand's servos read back in each position. Each
 step keeps its own Settle and Each Position and runs with them (core's
-`plan::Step`). A plan kept before #3272 loads its Hold a Position steps as
+`plan::Step`). A Cycle in one position shows neither: it is read in 5 min
+stretches after a 20 s settle (`plan::HELD_STRETCH_S`, #3706), which
+`Run::new` writes into the run's copy of the step, and a run made earlier
+keeps the times in its file. A plan kept before #3272 loads its Hold a Position steps as
 a Cycle of that position and its Run Down steps as a Cycle until it stops,
 and a step kept with no Settle or Each Position takes the app's. **Start Plan**
 on the Listen card starts the plan set up, the watch counting as fully
@@ -1891,7 +1894,8 @@ out `left_out`, `moved` or `not_read` (#3415, absent in one that counts);
 once ended, the
 Info panel says "The stand turned the watch, 1 min in each position after
 a 20 s settle. The watch stopped in Crown Left (CL, 6H)." (the last sentence
-where the record names a stop position), and `position` lists every
+where the record names a stop position), or, held in one position, "The
+stand held the watch in one position.", and `position` lists every
 position visited.
 Its hours are read over whole rounds (#3430, Norm 263; core
 `power_reserve::rounds`), so the positions that happen to fall in an hour
