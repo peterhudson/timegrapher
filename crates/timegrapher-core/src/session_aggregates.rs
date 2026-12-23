@@ -335,17 +335,17 @@ pub fn group_count(
 /// whether there is one, as a list of stops has none from one reading
 /// (#2922).
 pub fn mean_of_words(over: usize, measured: usize, mean: bool) -> String {
-    let words = match (over, measured) {
-        (0, 1) => return "the one position measured gives none".into(),
-        (0, n) => return format!("none of the {n} positions measured gives one"),
+    match (over, measured) {
+        (0, 1) => "the one position measured gives none".into(),
+        (0, n) => format!("none of the {n} positions measured gives one"),
+        (1, 1) if !mean => "one position measured is too few for a mean".into(),
+        (1, n) if !mean => {
+            format!("only 1 of the {n} positions measured gives one, too few for a mean")
+        }
         (1, 1) => "from the one position measured".into(),
         (1, n) => format!("from 1 of the {n} positions measured"),
         (o, n) if o == n => format!("the mean of the {n} positions measured"),
         (o, n) => format!("the mean of {o} of the {n} positions measured"),
-    };
-    match mean {
-        true => words,
-        false => format!("no mean {words}"),
     }
 }
 
@@ -1561,9 +1561,14 @@ mod tests {
             (5, 6, true, "the mean of 5 of the 6 positions measured"),
             (3, 3, true, "the mean of the 3 positions measured"),
             (1, 3, true, "from 1 of the 3 positions measured"),
-            (1, 3, false, "no mean from 1 of the 3 positions measured"),
+            (
+                1,
+                3,
+                false,
+                "only 1 of the 3 positions measured gives one, too few for a mean",
+            ),
             (1, 1, true, "from the one position measured"),
-            (1, 1, false, "no mean from the one position measured"),
+            (1, 1, false, "one position measured is too few for a mean"),
             (0, 2, false, "none of the 2 positions measured gives one"),
             (0, 1, false, "the one position measured gives none"),
         ] {

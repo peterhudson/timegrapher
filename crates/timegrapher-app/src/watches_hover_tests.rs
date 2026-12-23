@@ -1151,8 +1151,8 @@ fn a_test_of_my_lists_hover_gives_no_mean_of_one_reading() {
     assert_eq!(
         mine(0, &[yes, amp, amp]),
         (
-            "Rate: no mean from 1 of the 3 positions measured.\nAmplitude: the mean of the 3 \
-             positions measured."
+            "Rate: only 1 of the 3 positions measured gives one, too few for a mean.\nAmplitude: \
+             the mean of the 3 positions measured."
                 .into(),
             None
         )
@@ -1167,7 +1167,7 @@ fn a_test_of_my_lists_hover_gives_no_mean_of_one_reading() {
     assert_eq!(
         mine(2, &[yes]),
         (
-            "Rate and Amplitude: no mean from the one position measured.".into(),
+            "Rate and Amplitude: one position measured is too few for a mean.".into(),
             None
         )
     );
