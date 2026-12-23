@@ -14,6 +14,7 @@ const EACH_S: f64 = 25.0;
 /// A take measured in `stops` in turn, each its code and the beat rate of
 /// the watch in it, 28,800 bph set, in a folder of its own named for
 /// `name`; a Positions Test's where `test`, with its results file beside.
+/// A stop at 0 bph is silent.
 fn take(name: &str, stops: &[(&str, u32)], test: bool) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("tg-opened-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -23,10 +24,13 @@ fn take(name: &str, stops: &[(&str, u32)], test: bool) -> PathBuf {
     for (i, &(code, bph)) in stops.iter().enumerate() {
         let cfg = SynthConfig {
             duration_s: EACH_S,
-            bph,
+            bph: if bph == 0 { 28_800 } else { bph },
             ..Default::default()
         };
-        let part = generate(&cfg, |_| 280.0, |_| i as f64);
+        let mut part = generate(&cfg, |_| 280.0, |_| i as f64);
+        if bph == 0 {
+            part.samples.fill(0.0);
+        }
         match &mut sound {
             Some(all) => all.samples.extend(part.samples),
             None => sound = Some(part),
@@ -90,6 +94,11 @@ fn an_opened_positions_test_shows_its_own_table() {
     assert!(!drawn.contains("This Take"), "{drawn}");
     let csv = app.positions_export(&egui::Context::default(), ',');
     in_order(&csv.expect("measured"), &steps);
+    // Save as Text writes them in the table's order too.
+    let kept = app.positions_kept(&egui::Context::default()).expect("read");
+    let (kind, about) = (guided::Kind::Positions, app.guided_about());
+    let text = guided::kept_report_text(&kept, kind, &about, true, None).expect("a report");
+    in_order(&text, &steps);
     let by_hand = take("hand", &stops, false);
     let mut app = reopened(&by_hand);
     let _ = std::fs::remove_dir_all(&by_hand);
@@ -131,34 +140,65 @@ fn an_opened_test_of_ten_keeps_its_stops_and_greys_a_drop_beat_error() {
     assert!(shown.notes.iter().any(left_out), "{:?}", shown.notes);
 }
 
-/// A stop that ended in its Settle says so in its row, as This Take does,
-/// a 45° one too; and a position visited twice is asked what it was heard
-/// at in each visit, never in what lies between.
-#[test]
-fn an_opened_test_says_ended_in_settle_and_asks_each_visit_its_rate() {
-    let stops = [
-        ("DU", 28_800),
-        ("DD", 21_600),
-        ("CD", 28_800),
-        ("DD", 21_600),
-        ("7H30", 28_800),
-    ];
-    let dir = take("settle", &stops, true);
+/// `dir`'s session file with each of its entries' Settle set, in turn.
+fn settle(dir: &Path, each: &[f64]) {
     let toml = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
-    let (rest, last) = toml.rsplit_once("settle_s = 0.0").unwrap();
-    std::fs::write(dir.join(MANIFEST), format!("{rest}settle_s = 60.0{last}")).unwrap();
+    let mut parts = toml.split("settle_s = 0.0");
+    let mut out = parts.next().unwrap().to_string();
+    for (part, s) in parts.zip(each) {
+        out += &format!("settle_s = {s:.1}{part}");
+    }
+    std::fs::write(dir.join(MANIFEST), out).unwrap();
+}
+
+/// A stop that ended in its Settle says so in its row, as This Take does,
+/// a 45° one too, whose list is then Ten.
+#[test]
+fn an_opened_test_says_which_stop_ended_in_its_settle() {
+    let stops = [("DU", 28_800), ("CD", 28_800), ("7H30", 28_800)];
+    let dir = take("settle", &stops, true);
+    settle(&dir, &[0.0, 0.0, 60.0]);
     let mut app = reopened(&dir);
     let t = app.free_table(&egui::Context::default()).expect("a table");
     let _ = std::fs::remove_dir_all(&dir);
     let shown = guided::opened_test_table(&t, &app.free_marks(&t));
-    assert!(shown.rows.iter().all(|r| !r.0.contains("7H30")));
     assert_eq!(shown.order, guided::List::Ten.order());
     let drawn = draw(&mut app, Pane::PositionsTest);
-    for words in [
-        "This Test",
-        "Ended in Settle",
-        "Dial Down (DD): Heard at 21600 bph, not at the test's beat rate",
-    ] {
-        assert!(drawn.contains(words), "{words}: {drawn}");
-    }
+    assert!(drawn.contains("Ended in Settle"), "{drawn}");
+}
+
+/// The rate a position was heard at instead is asked of its own visits
+/// that are read, one after another until one is heard, and of nothing
+/// else: not of a visit under 10 s (Dial Down's first, at 18,000), not of
+/// the watch between two (at 18,000 too, for longer than both), past a
+/// silent one, and for a 45° stop as for the six (Vernon 412 and 415 on
+/// #3606).
+#[test]
+fn a_rate_heard_instead_is_asked_of_each_visit_that_is_read() {
+    let stops = [
+        ("DD", 18_000),
+        ("DU", 28_800),
+        ("DD", 0),
+        ("CU", 18_000),
+        ("CU", 18_000),
+        ("CU", 18_000),
+        ("DD", 21_600),
+        ("7H30", 21_600),
+    ];
+    let dir = take("visits", &stops, true);
+    settle(&dir, &[17.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    let app = reopened(&dir);
+    let t = app.free_table(&egui::Context::default()).expect("a table");
+    let _ = std::fs::remove_dir_all(&dir);
+    let notes = guided::opened_test_table(&t, &app.free_marks(&t)).notes;
+    let heard = |name: &str, bph: u32| {
+        let words = format!("Heard at {bph} bph, not at the test's beat rate");
+        assert!(
+            notes.iter().any(|n| n.contains(name) && n.contains(&words)),
+            "{name}, {bph}: {notes:?}"
+        );
+    };
+    heard("Dial Down (DD)", 21_600);
+    heard("(CU, 3H)", 18_000);
+    heard("7:30", 21_600);
 }

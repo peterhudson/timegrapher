@@ -2687,14 +2687,30 @@ impl Body<'_> {
                 let (figures, list) = kept(s);
                 lines((&figures, &list), &[], (s.wind_h, full, s.lifts()), shown)
             }
-            (None, None, Some(f)) => lines(
-                (&read(&f.six.0), &session::Position::ALL),
-                &read(&f.upright.0),
-                (None, None, [None; 2]),
-                shown,
-            ),
+            (None, None, Some(f)) => {
+                let wind = (None, None, [None; 2]);
+                match self.opened() {
+                    Some(list) => lines((&read(&opened_readings(f)), &list), &[], wind, shown),
+                    None => lines(
+                        (&read(&f.six.0), &session::Position::ALL),
+                        &read(&f.upright.0),
+                        wind,
+                        shown,
+                    ),
+                }
+            }
             _ => Vec::new(),
         }
+    }
+
+    /// The list an opened Positions Test's take ran, where the pane shows
+    /// that test's table: what its lines, and the full-wind test's rows
+    /// under it, go by.
+    fn opened(&self) -> Option<Vec<session::Position>> {
+        let marks = self.marks.filter(|m| m.opened_test)?;
+        let own = self.test.is_none() && self.saved.is_none();
+        let t = self.free.filter(|_| own)?;
+        Some(cores(free_marks::opened_order(t, marks)))
     }
 
     /// The body, top to bottom; what a button asked for.
@@ -2708,7 +2724,7 @@ impl Body<'_> {
         self.comparison(ui);
         if let Some(full) = self.earlier {
             ui.add_space(10.0);
-            let order = upper_order(self.test, self.saved);
+            let order = (self.opened()).unwrap_or_else(|| upper_order(self.test, self.saved));
             if earlier_section(ui, full, &order, self.phase) {
                 action = Some(Action::ClearEarlier);
             }
@@ -3175,7 +3191,8 @@ fn held_order(figures: &[SourcedFigures]) -> &'static [Position] {
 
 /// The positions of the table shown above the Full Wind section, top to
 /// bottom: a running test's in its order, an opened 24 hour half's as
-/// saved, else This Take's ([`card_order`]).
+/// saved, else This Take's ([`card_order`]). An opened Positions Test's is
+/// [`Body::opened`].
 fn upper_order(test: Option<&Test>, saved: Option<&FullWind>) -> Vec<session::Position> {
     match (test, saved) {
         (Some(t), _) => t.order().iter().map(|p| p.core()).collect(),
@@ -3740,15 +3757,10 @@ pub fn kept_report_text(
     match kind {
         Kind::Positions => {
             let figures = text_report::figures(readings);
-            let kept = held_order(&figures);
-            let list = cores(kept);
-            // The six's rows in the card's order (#1705); another list's in
-            // its own.
-            let order = if kept == ORDER {
-                card_order()
-            } else {
-                list.clone()
-            };
+            let list = cores(held_order(&figures));
+            // The rows as `readings` has them, the table's own order: the
+            // card's for This Take (#1705), the test's for one opened.
+            let order: Vec<_> = figures.iter().map(|f| f.0).collect();
             Some(text_report::positions_listed(
                 &header,
                 &figures,

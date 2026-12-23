@@ -207,7 +207,7 @@ pub fn opened_readings(t: &FreeTable) -> Vec<Reading> {
 
 /// The list an opened Positions Test's take ran, from the stops marked in
 /// it, those that ended in their Settle too.
-fn opened_order(t: &FreeTable, marks: &FreeMarks) -> &'static [Position] {
+pub(super) fn opened_order(t: &FreeTable, marks: &FreeMarks) -> &'static [Position] {
     let extra = t.extra.iter().filter_map(|e| Position::from_name(e.1));
     let ended = marks.ended.iter().filter_map(|e| Position::of_core(e.2));
     List::holding(extra.chain(ended)).order()
