@@ -369,8 +369,12 @@ impl TimegrapherApp {
     /// Take in the sound bench `i` (in tab order) has been sent and follow
     /// its tests, as the listening thread does for each bench whether it
     /// shows or not ([`Self::pump`]). Returns the blocks taken; None when
-    /// there is no bench `i`.
+    /// there is no bench `i`. The first bench's turn also follows a stand
+    /// turning back after Set Up, whichever bench it is on (#3555).
     pub(crate) fn pump_bench(&mut self, i: usize) -> Option<usize> {
+        if i == 0 {
+            self.set_up_closed_follow();
+        }
         self.with_bench(i, Self::pump)
     }
 

@@ -427,6 +427,32 @@ fn a_tests_stand_lends_its_port_to_set_up_and_turns_back_after() {
     OPENER.with(|o| *o.borrow_mut() = None);
 }
 
+/// Set Up closed and the window not drawn after, as with the screen
+/// locked: the listening thread's turns alone take the test's stand back
+/// and let the test go on (#3555).
+#[test]
+fn a_stand_turns_back_after_set_up_with_no_frames() {
+    let log = Arc::new(Bus::default());
+    exclusive_opener(&log, vec![]);
+    let (mut app, _gone) = listening("set-up-no-frames");
+    connected(&mut app);
+    let first = test_stand_turning(&mut app);
+    arrived(&mut app, "the first turn never arrived");
+    let ctx = egui::Context::default();
+    set_up(&mut app, &ctx);
+    set_up_opened(&mut app, &ctx);
+    app.stands.setup = None;
+    wait("the stand never turned back", || {
+        app.pump_bench(0);
+        app.stands.hold.is_none()
+    });
+    let f = first.as_str();
+    assert_eq!(port_log(&log), ["open", f, "close", "open", f]);
+    assert!(!app.held_here(), "the test goes on");
+    app.bench.test.stand = None;
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
 /// With nothing of a test's holding the stand (a Quick Listen), the
 /// Current Position card's turn takes it back to the card's position
 /// once Set Up closes, masked, settled from its arrival.
