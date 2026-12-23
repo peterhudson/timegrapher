@@ -493,6 +493,9 @@ pub struct LiveAnalyzer {
     beats_gen: u64,
     /// Changes when beats final already do ([`LiveAnalyzer::past_gen`]).
     past_gen: u64,
+    /// Where the beats of one [`Self::past_gen`] start to differ from
+    /// those of another ([`LiveAnalyzer::past_since`]).
+    past_since: (u64, u64, f64),
     /// The places the latest lock's beats fall at, counted as they settle
     /// ([`Self::count_places`]); started again where beats already counted
     /// change or go.
@@ -663,6 +666,7 @@ impl LiveAnalyzer {
             beats: Vec::new(),
             beats_gen: fresh_gen(),
             past_gen: fresh_gen(),
+            past_since: Default::default(),
             places: Default::default(),
             clipped: Vec::new(),
             amp: Vec::new(),
@@ -831,6 +835,13 @@ impl LiveAnalyzer {
     /// lock let go, or another take. Never as the sound goes on.
     pub fn past_gen(&self) -> u64 {
         self.past_gen
+    }
+
+    /// Two numbers [`Self::past_gen`] gave, the older first, and the time
+    /// before which the beats and windows of both are the same, s: only
+    /// the sound since a lock was read again (#3644).
+    pub fn past_since(&self) -> (u64, u64, f64) {
+        self.past_since
     }
 
     /// The peaks found while the sound was too quiet or irregular to log
@@ -2700,11 +2711,18 @@ impl LiveAnalyzer {
     /// The readings over the whole of what has been heard, each averaged
     /// over `average_s` ([`Self::reading_at`]), at [`trend_times`].
     pub fn trend(&self, average_s: f64) -> Vec<TrendReading> {
-        if let Some(t) = self.trend_as_file(average_s) {
+        self.trend_from(0.0, average_s)
+    }
+
+    /// [`Self::trend`]'s readings from `from_s` seconds on.
+    pub fn trend_from(&self, from_s: f64, average_s: f64) -> Vec<TrendReading> {
+        if let Some(mut t) = self.trend_as_file(average_s) {
+            t.retain(|r| r.t >= from_s);
             return t;
         }
         trend_times(self.duration_s())
             .into_iter()
+            .filter(|&t| t >= from_s)
             .map(|t| TrendReading::of(t, &self.reading_at(t, average_s)))
             .collect()
     }

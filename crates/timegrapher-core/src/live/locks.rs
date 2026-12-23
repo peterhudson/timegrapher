@@ -27,6 +27,9 @@ struct Lock {
     /// from, as they stood when the lock was found: put back when the
     /// lock is let go with every lock after it.
     before: Box<Sided>,
+    /// Whether the template built again from its first chunk was refused
+    /// ([`Locks::keep_template`]).
+    kept_template: bool,
 }
 
 /// How the Tick and Tock, and the silence, stood at a moment ([`Lock::before`]).
@@ -53,6 +56,14 @@ impl Locks {
     /// taken after all.
     pub(super) fn truncate(&mut self, n: usize) {
         self.0.truncate(n);
+    }
+
+    /// The latest lock keeps the template it was found with, the one built
+    /// again being worse (#1500): its readings say so.
+    pub(super) fn keep_template(&mut self) {
+        if let Some(l) = self.0.last_mut() {
+            l.kept_template = true;
+        }
     }
 }
 
@@ -81,6 +92,7 @@ impl LiveAnalyzer {
                 template: template.clone(),
                 guessed,
                 before: self.sided_now(),
+                kept_template: false,
             });
         }
     }
@@ -358,6 +370,58 @@ impl LiveAnalyzer {
         }
     }
 
+    /// Whether the lock that holds at `t` kept the template it was found
+    /// with ([`Locks::keep_template`]).
+    pub(super) fn kept_template_at(&self, t: f64) -> bool {
+        let locks = &self.locks.0;
+        let at = locks.partition_point(|l| l.from_s <= t).max(1);
+        locks.get(at - 1).is_some_and(|l| l.kept_template)
+    }
+
+    /// As before the latest lock, still locked on, to read its sound again:
+    /// from `since` seconds, or from where the lock's beats count where
+    /// others stand before it. Where it starts reading, seconds.
+    pub(super) fn back_to_before_lock(&mut self, since: f64) -> f64 {
+        let locks = std::mem::take(&mut self.locks);
+        let rate = (self.bph, self.found_bph, self.logged_bph);
+        let from = |l: &Lock| self.beats.partition_point(|b| b.time < l.from_s);
+        let earlier = locks.0.last().map_or(0, from);
+        let from_s = match locks.0.last() {
+            Some(lock) if earlier > 0 => {
+                self.beats.truncate(earlier);
+                self.let_go_from(lock.from_s, &lock.before);
+                lock.from_s
+            }
+            _ => {
+                self.restart();
+                since
+            }
+        };
+        self.locks = locks;
+        (self.bph, self.found_bph, self.logged_bph) = rate;
+        self.settled_to = from_s;
+        from_s
+    }
+
+    /// What was read from `from_s` seconds on let go, besides the beats and
+    /// what is listed by its break: the Tick and Tock as they stood
+    /// `before`, and the sound after it listened to after a quiet.
+    fn let_go_from(&mut self, from_s: f64, before: &Sided) {
+        self.clipped.retain(|&t| t < from_s);
+        self.amp.retain(|w| w.end_s <= from_s);
+        self.sample.retain(|x| x.0 < from_s);
+        self.by_timing.retain(|s| s.0 < from_s);
+        self.taken_late.retain(|s| s.0 < from_s);
+        self.candidates.retain(|c| c.time < from_s);
+        let b = before.clone();
+        (self.sides, self.profiles, self.snippets) = (b.sides, b.profiles, b.snippets);
+        self.silence_to = b.silence_to;
+        self.next_amp_s = None;
+        (self.quiet_passes, self.lost_passes) = (1, 0);
+        self.doubt = None;
+        self.held_guess = HeldGuess::default();
+    }
+
     /// At a pause, with Auto: the watch is the rate heard as a watch the
     /// longest ([`beats::watch_heard_s`], summed over every lock at that
     /// rate, since a watch put back after a quiet is locked on to again
@@ -411,6 +475,9 @@ impl LiveAnalyzer {
             return;
         };
         self.forget_rebuild();
+        // The template put back stands: what follows is not this lock's
+        // first chunk.
+        self.rebuild.done = true;
         self.template = Some(template);
         self.bph = Some(bph);
         self.found_bph = true;
@@ -521,6 +588,7 @@ mod tests {
                 template: vec![bph as f32].into(),
                 guessed: None,
                 before: l.sided_now(),
+                kept_template: false,
             });
             (l.bph, l.template) = (Some(bph), Some(vec![bph as f32].into()));
         }

@@ -1143,7 +1143,7 @@ pub enum Caveat {
     /// The template built from the first 47 s read both sides in fewer
     /// amplitude windows than the one a short window gave, as live locks
     /// on with, so that one was kept: by live
-    /// ([`crate::live::LiveAnalyzer::kept_lock_template`], #1500) and by a
+    /// (#1500) and by a
     /// file's reading ([`crate::stream::BeatLog::lock_template_kept`],
     /// #1503) alike.
     LockTemplateKept,
