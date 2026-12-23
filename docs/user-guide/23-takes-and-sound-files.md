@@ -53,6 +53,10 @@ For a take that was saving itself, all but its last few seconds are
 already in the take, so the message offers **Open Take** and **Delete
 Copy…** instead.
 
+With more than one, as after a crash with several stations listening,
+the status bar gives their number, and each answer, **Later** included,
+goes on to the next. The message says which station recorded it.
+
 ## The Take's Menu
 
 In the Watches view, right-click a take or press **…** over the table.

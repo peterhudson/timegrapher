@@ -19,7 +19,7 @@ Two lines from the code reviewer carry other gates' verdicts to a new head:
 - `**CLEAR carried for all gates from <old7> at <new7>** (Name N)` (a pure merge of main) carries every gate that was CLEAR at `<old7>`, by its own verdict or by an earlier carry.
 - `**Code review at <new7>: CLEAR** (Name N), as a CI-fix delta from <old7>` does the same, except for the gates whose role names that first line mentions: those post again. Role names further down the comment change nothing.
 
-A carry that names no old head carries nothing, and a carry never overrides a gate's own verdict at the new head, even one posted before it. A gate that was not CLEAR at the old head, for example one that walked an earlier head but not the old one, is waited for again.
+A carry that names no old head carries nothing, and a carry never overrides a gate's own verdict at the new head, even one posted before it. When Gates merges main in (below), its own comment carries every CLEAR in the same way, code review included, and a HOLD posted later at the head before still counts. A gate that was not CLEAR at the old head, for example one that walked an earlier head but not the old one, is waited for again.
 
 **Which gates a pull request needs:**
 
@@ -38,7 +38,8 @@ A carry that names no old head carries nothing, and a carry never overrides a ga
   - every needed gate is CLEAR at the head;
   - every check main's ruleset requires has concluded `success` at the head (skipped is not success);
   - GitHub says it is mergeable and `clean`;
-  - **behind main:** main has changed none of the pull request's files, and no `.github/ci` baseline, since their merge base. Otherwise the status says which files, and main must be merged into the pull request first. `docs/reference/app.md` and the Markdown in `docs/developer/` (`PLAIN_DOCS` in `gates.py`) don't count when both changed them, because no test or link check reads them and a conflict already fails `clean`. Every other file counts, the user guide included.
+  - **behind main:** main has changed none of the pull request's files, and no `.github/ci` baseline, since their merge base. Otherwise main goes into the pull request first (next step). `docs/reference/app.md` and the Markdown in `docs/developer/` (`PLAIN_DOCS` in `gates.py`) don't count when both changed them, because no test or link check reads them and a conflict already fails `clean`. Every other file counts, the user guide included.
+- **Merge main in:** when every other condition holds and only main's changes stop the merge, Gates merges main into the pull request's branch itself and comments with the new head. CI runs again there, on everything but macOS's tests: those stand from the head before, where they passed (`.github/ci/tested_at.py`). If main changes the same files again meanwhile, Gates merges it in again, and that time macOS's tests run too. On a conflict the status says so, and the builder merges main by hand. Fetch the branch before pushing to it.
 - After a merge, it comments on the pull request and on the merge log issue.
 
 It does none of this for a pull request from a fork; those are merged by hand.
@@ -49,7 +50,7 @@ The repository variable `AUTO_MERGE` (Settings, Secrets and variables, Actions, 
 
 | Value | What happens |
 |---|---|
-| `on` | Marks ready and merges. |
+| `on` | Marks ready, merges main in, and merges. |
 | `ready` | Marks ready only. Merges are by hand. |
 | anything else, or unset | Only the gates status. |
 
@@ -62,3 +63,5 @@ It runs on each pull request comment, each finished CI run, and every 10 minutes
 ## What it does not check
 
 The behind-main rule here compares files. A change on main to code that the pull request's code calls, in a file it does not touch, is not caught until main's own CI run after the merge.
+
+When Gates has merged main in, a clash between the two that shows only on a Mac is not caught there either. Main's own CI runs macOS's tests at most every four hours, and a release needs a run that ran them.
