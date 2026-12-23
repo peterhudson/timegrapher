@@ -1,0 +1,38 @@
+# Chapter 3c: the pairing screen, two simulated stands (OTG_SIM_STAND)
+# found and neither paired yet.
+output = "stand-pairing.png"
+
+# 1 the question, 2 Find Pairs, 3 a stand's tile, 4 how many are paired,
+# 5 Not Now.
+marks = [[1, 86, 169], [2, 552, 169], [3, 188, 518], [4, 204, 1003], [5, 1696, 133]]
+
+actions = [["sleep", 10]]
+
+layout = ["column", [0.615, "Strip"], [0.385, ["tabs", "Sound", "Scope"]]]
+
+[data]
+corpus = "dd3235_DU_30min"
+file = "take_part01-001.flac"
+start = 300
+seconds = 60
+mode = "microphone"
+
+[data.second]
+corpus = "ym42_DU_2h"
+file = "take_part01-001.flac"
+start = 300
+seconds = 60
+
+[env]
+OTG_SIM_STAND = "2"
+
+[wait]
+exact = 1
+
+[window]
+size = [1800, 1000]
+
+[settings]
+device = "alsa:stand1"
+stations = [{ name = "Station 1", mic = "alsa:stand1", mic_set_up = true },
+            { name = "Station 2", mic = "alsa:stand2", mic_set_up = true }]

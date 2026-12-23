@@ -511,7 +511,7 @@ impl TimegrapherApp {
 
     /// "+"'s microphones no station has, each adding a station on it; or,
     /// with none, a dim line saying why. The one picked, if any.
-    fn free_mics_menu(&mut self, ui: &mut egui::Ui) -> Option<PlusPick> {
+    pub(super) fn free_mics_menu(&mut self, ui: &mut egui::Ui) -> Option<PlusPick> {
         if !self.bench.recording.devices_listed {
             ui.weak("Looking for microphones…");
             self.ensure_devices();
@@ -523,12 +523,14 @@ impl TimegrapherApp {
             ui.weak("No microphone found");
             return None;
         }
+        let note = timegrapher_core::capture::default_note(&choices);
         let free: Vec<_> = choices
             .into_iter()
             .filter(|c| matches!(self.plus_pick(&c.id), PlusPick::New(_)))
             .collect();
-        if free.is_empty() {
-            ui.weak(EVERY_MIC_HAS_A_STATION);
+        match free.is_empty() {
+            true => drop(ui.weak(EVERY_MIC_HAS_A_STATION)),
+            false => drop(note.map(|n| ui.weak(n))),
         }
         let mut chosen = None;
         for c in free {
@@ -587,7 +589,8 @@ impl TimegrapherApp {
             theme::submenu_on_top(ui);
             for t in e.takes.iter().take(TAKES_LISTED) {
                 let dir = e.take_dir(t);
-                let mut b = egui::Button::new(watches::take_menu_words(t, &dir));
+                let mut b =
+                    egui::Button::new(watches::take_menu_words(t, &dir, self.position_names));
                 if self.take_recorded_on(&dir).is_some() {
                     b = b.shortcut_text(RECORDING);
                 }

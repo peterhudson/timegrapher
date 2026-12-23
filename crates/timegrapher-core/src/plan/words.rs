@@ -25,6 +25,10 @@ pub const NEEDS_WATCH: &str =
 pub const AFTER_RUN_DOWN: &str =
     "Steps after a Cycle until it stops never start: the plan ends when the watch stops.";
 
+/// A step after a Cycle until it stops, on its plan's card and in the
+/// Test Plan pane.
+const NEVER_STARTS: &str = "Never starts: the plan ends when the watch stops";
+
 /// Start Plan's hover, greyed, on a station with no stand set up.
 pub const NEEDS_STAND: &str = "A plan turns the watch: set up a stand on this station first";
 
@@ -323,6 +327,9 @@ pub fn run_down_item(
 /// the steps before it last 36 h". `list_n` is how many stops the
 /// Positions Test's list has. None for every other step.
 pub fn holds_line(plan: &Plan, i: usize, list_n: usize) -> Option<String> {
+    if plan.never_starts(i) {
+        return Some(NEVER_STARTS.into());
+    }
     if super::needs_full_wind_before(plan, i) {
         return Some(NEEDS_FULL_WIND.into());
     }
@@ -422,7 +429,7 @@ where
             format!("After step {step}, {hours} h or more after winding")
         }
         RowState::After(n) => format!("After step {n}"),
-        RowState::NeverStarts => "Never starts: the plan ends when the watch stops".into(),
+        RowState::NeverStarts => NEVER_STARTS.into(),
         RowState::Skipped { .. } => format!(
             "Skipped: the verticals had fallen under {}°",
             num(super::POISE_SKIP_UNDER_DEG)

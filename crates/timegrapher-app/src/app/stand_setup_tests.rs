@@ -1220,22 +1220,28 @@ fn each_which_motor_picture_asks_for_its_own_pose() {
     s.step = Step::WhichMotor(0);
     s.busy = None;
     s.ways = [Some(1), None];
-    let half = std::time::Duration::from_secs_f32(pictures::SWING_S / 2.0);
     app.stands.setup = Some(s);
     let window = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1000.0, 700.0));
-    let input = egui::RawInput {
+    let input = || egui::RawInput {
         screen_rect: Some(window),
         ..Default::default()
     };
-    // The swing is by the clock: again until a frame drew it full out,
-    // however slow the computer.
-    let full = (0..200).any(|_| {
+    // The swing follows the clock, right out for a moment: drawn again
+    // until it was right out both before and after the frame, so all
+    // through it, however busy the machine (#3387).
+    let half = std::time::Duration::from_secs_f32(pictures::SWING_S / 2.0);
+    let started = std::time::Instant::now();
+    loop {
         let s = app.stands.setup.as_mut().expect("Set Up is open");
         s.showing_since = Some(std::time::Instant::now() - half);
-        let _ = ctx.run(input.clone(), |ctx| app.stand_setup_dialog(ctx));
-        pictures::swing(app.stands.setup.as_ref().expect("Set Up is open")) == 1.0
-    });
-    assert!(full, "no frame drew it full out");
+        let before = pictures::swing(s);
+        let _ = ctx.run(input(), |ctx| app.stand_setup_dialog(ctx));
+        let s = app.stands.setup.as_ref().expect("Set Up is open");
+        if before == 1.0 && pictures::swing(s) == 1.0 {
+            break;
+        }
+        assert!(started.elapsed().as_secs() < 60, "no frame drawn in time");
+    }
     let s = app.stands.setup.as_ref().expect("Set Up is open");
     assert_eq!(s.tiles.len(), Saw::ALL.len());
     let pose = |p: setup::Pose| Pose {

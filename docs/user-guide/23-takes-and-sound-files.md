@@ -27,7 +27,7 @@ the Save menu. Beyond it:
   Away**. A test's sound is always asked about; a Quick Listen take's
   is asked about only before a watch is picked or a New Test set up
   over it.
-- **Save…**, in the File menu, keeps the take: into the watch picked,
+- **Save**, in the File menu, keeps the take: into the watch picked,
   into Unsorted after Quick Listen, and otherwise into a folder you
   pick. **Save Again** (Ctrl+S) brings that copy up to date, and **Save
   As…** (Ctrl+Shift+S) copies it to a new folder.

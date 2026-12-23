@@ -70,7 +70,7 @@ pub const MAX_READ_FOR_S: f64 = 3600.0;
 pub(crate) const MAX_UNSET_JOG_DEG: f64 = 15.0;
 
 /// The words for a servo's role.
-fn role_name(role: Role) -> &'static str {
+pub(crate) fn role_name(role: Role) -> &'static str {
     match role {
         Role::Rotation => "rotation",
         Role::Tilt => "tilt",
@@ -1577,12 +1577,14 @@ impl Bench {
                     )
                 })?;
                 let unreached = |u: Unreached| {
+                    // The angle on the side of the limit nearer it (#3111).
+                    let (_, need_deg) = u.limits.nearer(u.need_deg);
                     format!(
                         "the stand's limits don't reach {}: its {} servo needs {:.1}°, outside \
                          its limits {:.1}° to {:.1}°",
                         p.label_as_typed(name),
                         role_name(u.role),
-                        u.need_deg,
+                        need_deg,
                         u.limits.low_deg(),
                         u.limits.high_deg()
                     )

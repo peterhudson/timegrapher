@@ -63,7 +63,7 @@ fn try_its_words_name_where_it_turns_as_the_user_does() {
         "It turns to 4:30 Down, tilts the clamp toward you, then comes back. The \
          picture moves with it."
     );
-    assert!(try_text(PositionNames::HourUp).starts_with("It turns to 10H30 at the top,"));
+    assert!(try_text(PositionNames::HourUp).starts_with("It turns to 10:30 Up,"));
 }
 
 #[test]

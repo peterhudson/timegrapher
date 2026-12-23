@@ -510,6 +510,16 @@ fn a_move_to_a_position_names_it_as_it_was_typed() {
     let e = b.move_to(Target::Position("12D"), None).unwrap_err();
     assert!(e.contains("don't reach 12 Down:"), "{e}");
     assert!(!e.contains("6H"), "{e}");
+    // The angle is the one nearer the limits: 9 Down's −90° is 30° short
+    // of the low one, where +270° is 120° past the high one (#3111).
+    let mut short = stand();
+    short.rotation.limits_deg = Some([-60.0, 150.0]);
+    let mut b = bench(&bus, vec![short], None);
+    let e = b.move_to(Target::Position("9D"), None).unwrap_err();
+    assert!(
+        e.contains("needs -90.0°, outside its limits -60.0° to 150.0°"),
+        "{e}"
+    );
 }
 
 #[test]

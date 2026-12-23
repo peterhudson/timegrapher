@@ -2993,8 +2993,8 @@ fn about_text_for(
     text.into()
 }
 
-/// How long each position settles and is measured, and how to read and
-/// keep the results.
+/// How long each position settles and is measured, and how to read the
+/// results.
 fn test_footer(ui: &mut egui::Ui, t: &Test) {
     let pal = theme::pal(ui);
     ui.add(

@@ -3,17 +3,16 @@
 # second station's microphone and its watch.
 output = "settings-stations.png"
 
-# 1 the categories, 2 Name, 3 the microphone menu and Rescan, 4 Reduce
-# USB Whine, 5 Show Every Input, 6 Remove Station, 7 Add Station and Look
-# for Stands, 8 Level, 9 Done.
-marks = [[1, 482, 400], [2, 1172, 267], [3, 1172, 344], [4, 1172, 384],
-         [5, 1172, 441], [6, 740, 711], [7, 830, 767], [8, 1172, 856],
-         [9, 1398, 151]]
+# 1 the pages, 2 the name, 3 the colours, 4 the headphones button,
+# 5 Microphone, 6 Level, 7 Input Level, 8 Reduce USB Whine, 9 the beat,
+# 10 Clock, 11 Remove Station, 12 Add Station and Find Stands.
+marks = [[1, 694, 141], [2, 278, 205], [3, 440, 218], [4, 621, 194],
+         [5, 220, 273], [6, 174, 359], [7, 214, 463], [8, 273, 502], [9, 140, 566],
+         [10, 290, 731], [11, 502, 786], [12, 1455, 286]]
 
 layout = ["column", [0.615, "Strip"], [0.385, ["tabs", "Sound", "Scope"]]]
 
-actions = [["sleep", 5], ["click", 571, 107], ["sleep", 8],
-           ["click", 1164, 19], ["sleep", 3], ["click", 411, 168], ["sleep", 3]]
+actions = [["sleep", 5], ["click", 571, 107], ["sleep", 8], ["key", "ctrl+comma"], ["sleep", 4], ["click", 831, 73], ["sleep", 14]]
 
 [data]
 corpus = "dd3235_DU_30min"

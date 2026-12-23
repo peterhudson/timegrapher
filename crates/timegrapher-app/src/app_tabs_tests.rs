@@ -709,6 +709,36 @@ fn plus_adds_a_station_on_the_microphone_picked() {
     );
 }
 
+/// "+" says System default may be one of the other microphones it offers,
+/// on Linux, where it is an entry of its own; with every microphone taken
+/// it says that alone (#3462).
+#[test]
+fn plus_says_system_default_may_be_another_microphone() {
+    let mut app = three();
+    let menu = |app: &mut TimegrapherApp| {
+        let ctx = themed();
+        let out = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.free_mics_menu(ui));
+        });
+        painted_text(&out)
+    };
+    let note = "System default may be one of these microphones.";
+    let text = menu(&mut app);
+    assert!(text.contains("B Mic") && !text.contains(note), "{text}");
+    let ids = ["alsa:hw:CARD=A,DEV=0", "alsa:default"];
+    app.bench.recording.devices.truncate(ids.len());
+    for (d, id) in app.bench.recording.devices.iter_mut().zip(ids) {
+        d.id = id.into();
+    }
+    app.bench.recording.device = Some(ids[0].into());
+    assert!(menu(&mut app).contains(note));
+    app.add_station();
+    app.stations[1].mic = Some(ids[1].into());
+    let text = menu(&mut app);
+    assert!(text.contains(tabs::EVERY_MIC_HAS_A_STATION), "{text}");
+    assert!(!text.contains(note), "{text}");
+}
+
 /// Station 2's tab listening, then stopped with 8 s not saved, a watch's
 /// take (not a Quick Listen); Station 1 on show.
 fn stopped_unsaved(b: &Path) -> TimegrapherApp {
