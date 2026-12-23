@@ -3305,7 +3305,9 @@ fn later_goes_on(streamed: bool) {
     app.add_station();
     for (i, mic) in ["coreaudio:a", "coreaudio:b"].into_iter().enumerate() {
         app.stations[i].mic = Some(mic.into());
-        let mut r = Recorder::start(&base.join(mic), app.info("Kept", 48000, 16)).unwrap();
+        // Not by the microphone's id: Windows takes no ":" in a name.
+        let own = base.join(i.to_string());
+        let mut r = Recorder::start(&own, app.info("Kept", 48000, 16)).unwrap();
         r.on_endpoint(Some(mic.into()), false).unwrap();
         r.write(&timegrapher_core::capture::Block {
             samples: vec![0.0; 48000 * 6],
@@ -3314,7 +3316,7 @@ fn later_goes_on(streamed: bool) {
         .unwrap();
         r.flush().unwrap();
         drop(r);
-        app.bench.keeping.kept.extend(kept_sounds(&base.join(mic)));
+        app.bench.keeping.kept.extend(kept_sounds(&own));
     }
     if streamed {
         for k in &mut app.bench.keeping.kept {
