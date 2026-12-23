@@ -212,6 +212,15 @@ impl TimegrapherApp {
         (self.bench.test.reserve_stand.as_ref()).is_some_and(|r| r.first.is_some())
     }
 
+    /// Whether a run's stand waits, before its first turn, for the person
+    /// to say it matches its drawing: no turn has begun, so the cards and
+    /// the strip say the position isn't known, not that it settles (Norm
+    /// 262 on #3749).
+    pub(super) fn reserve_first_asks(&self) -> bool {
+        (self.bench.test.reserve_stand.as_ref())
+            .is_some_and(|r| r.first.is_some() && r.stand.as_ref().is_some_and(|s| s.asking()))
+    }
+
     /// The stretches a cycled run's positions are read over, each visit's
     /// after its Settle ([`cycle::measured_in`]), for the Positions Test
     /// pane's This Take: the visit a turn is leaving ends where the turn

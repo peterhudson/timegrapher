@@ -828,7 +828,9 @@ impl TimegrapherApp {
         let (track, painted) = self.strip_tracks();
         let settles = self.strip_faint(guessing.then_some((from, end + 1.0)));
         let ended = self.strip_ended();
-        let masked = self.masked_drawn();
+        let not_known = self.not_known_shown();
+        let masked = [self.masked_drawn(), Vec::from_iter(not_known)].concat();
+        let masked = timegrapher_core::session::with_holes(&masked, &[]);
         if guessing {
             overlays.clear();
         }
@@ -846,7 +848,7 @@ impl TimegrapherApp {
             settles: &settles,
             measured: &self.bench.test.guided_measured,
             masked: &masked,
-            not_known: self.not_known_span(self.heard_now()),
+            not_known,
             masking: self.bench.take.masking,
             track: &track,
             ended: &ended,

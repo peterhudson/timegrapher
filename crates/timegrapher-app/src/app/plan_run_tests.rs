@@ -7,7 +7,7 @@
 
 use super::*;
 use crate::app::stand_turn::tests::{
-    open_fakes, open_fakes_failing_at, open_fakes_holding, Log, OPENER,
+    open_fakes, open_fakes_failing_at, open_fakes_holding, open_fakes_unconfirmed, Log, OPENER,
 };
 use crate::app::tests::quiet_input;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1946,6 +1946,45 @@ fn a_cycles_first_turn_is_settling_too() {
     b.until_within(T0 + 600.0, "the run-down kept its take", 120, step_kept);
     let (opened, _) = opened_again(&b);
     none_read(&opened, "opened");
+}
+
+/// Norm 263 on #3714: while a Cycle's stand asks whether it matches its
+/// drawing, the cards and the strip say the position isn't known; after
+/// Yes, Settling, the same seconds left out from Start Test throughout.
+#[test]
+fn a_cycle_whose_stand_asks_first_says_its_position_is_not_known() {
+    let mut b = bench("cycle-asks", &[run_down_only()]);
+    open_fakes_unconfirmed(&b.log);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down's input opened", |a| a.reserve_running());
+    hear_run(&mut b, 15, 0, T0);
+    assert!(b.app.reserve_first_asks(), "the stand asks");
+    let said = |a: &TimegrapherApp| a.waiting(a.card_reading().as_ref()).map(|w| w.0);
+    let all_left_out = |a: &TimegrapherApp| {
+        let now = a.latest_s();
+        assert_eq!(a.strip_tracks().0, [], "in no position yet");
+        assert_eq!(a.settlings(now), [(0.0, now)]);
+        assert_eq!(a.engine_masked(), [(0.0, f64::MAX)]);
+    };
+    let words = timegrapher_core::measure::Wait::PositionNotKnown.title();
+    assert_eq!(said(&b.app), Some(words));
+    let now = b.app.heard_now().unwrap();
+    assert_eq!(b.app.not_known_shown(), Some((0.0, now)));
+    assert_eq!(b.app.masked_drawn(), [], "words alone, in no file");
+    assert!(b.turns().is_empty(), "nothing turned yet");
+    all_left_out(&b.app);
+    b.app.asking_stand().unwrap().confirm(true);
+    assert_eq!(b.app.not_known_shown(), None);
+    let settles = said(&b.app).is_some_and(|w| w.starts_with("Settling, "));
+    assert!(settles, "{:?}", said(&b.app));
+    all_left_out(&b.app);
+    let began = |a: &TimegrapherApp| a.reserve_visits().is_some_and(|v| !v.is_empty());
+    let heard = b.app.heard_s() as usize;
+    hear_run_on(&mut b, heard, 3, 0, T0);
+    assert!(began(&b.app), "the stand arrived");
+    let settled = b.app.reserve_visits().unwrap()[0].measure_from_s;
+    assert_eq!(b.app.settlings(settled), [(0.0, settled)]);
 }
 
 /// Norm 263 on #3484: with Average Over longer than a visit, no figure

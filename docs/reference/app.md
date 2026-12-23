@@ -1324,6 +1324,8 @@ positions test:
   settle once more, then read on. The take keeps that stretch, or that of
   a turn the run was stopped in, as `cycle.lost_s` in `power-reserve.json`;
   its end can lie past the end of the take.
+  While the stand asks, before that first turn, whether it matches its
+  drawing, the cards and the strip say "Position Not Known" instead.
 - **Info**, pinned at the toolbar's right, opens a panel with those two
   rules, what Duration leaves out and when a position shows readings
   (#1528). It stays open or shut across launches.
