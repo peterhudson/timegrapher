@@ -437,7 +437,7 @@ pub fn reserve_view(doc: &Value) -> Option<Value> {
     use timegrapher_core::position_line::{bare, unit_of};
     use timegrapher_core::power_reserve::{Hour, Results};
     use timegrapher_core::steadiness::SeriesKind;
-    let run: Results = serde_json::from_value(doc.get("power_reserve")?.clone()).ok()?;
+    let run = Results::from_json(&doc.get("power_reserve")?.to_string()).ok()?;
     if run.hours.is_empty() {
         return None;
     }
@@ -487,6 +487,8 @@ pub fn reserve_view(doc: &Value) -> Option<Value> {
         "read_unit": READ_COLUMN.1,
         "position": run.position,
         "hours": hours,
+        // What each hour is, where it is the mean of several positions.
+        "hours_words": run.hours_words(),
         "series": series,
         // Shown wherever a beat error is grey for its source (Norm on #1761).
         "grey_key": run
@@ -1874,6 +1876,7 @@ mod tests {
             ],
             source: Default::default(),
             cycle: None,
+            hours_read: None,
         };
         let mut run = run;
         run.hours[0].rate_se = Some(0.3);
@@ -1909,6 +1912,19 @@ mod tests {
         let v = reserve_view(&json!({ "power_reserve": unlock })).expect("a model");
         assert_eq!(v["series"][2]["steps"][0]["grey"], false);
         assert!(v["grey_key"].is_null());
+        assert!(v["hours_words"].is_null(), "a run in one position");
         assert!(reserve_view(&json!({})).is_none());
+        // A run through two positions says what its hours are the mean
+        // of; one kept before they were (#3430) shows none of its hours.
+        let mut cycled = json!({ "power_reserve": unlock });
+        cycled["power_reserve"]["cycle"] = json!({
+            "positions": ["CH", "6H"], "settle_s": 20.0, "each_s": 60.0,
+            "visits": [], "pause_positions": [], "stopped_in": null,
+        });
+        assert!(reserve_view(&cycled).is_none(), "its old hours left out");
+        cycled["power_reserve"]["hours_read"] = json!("whole_rounds");
+        let v = reserve_view(&cycled).expect("a model");
+        let words = v["hours_words"].as_str().unwrap();
+        assert!(words.contains("mean of 2 positions"), "{words}");
     }
 }

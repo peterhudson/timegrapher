@@ -77,6 +77,7 @@ fn a_run_opened_from_the_starting_layout_shows_its_plot() {
     let rate = "Step 6 is left out of the isochronism: its beat rate differs.";
     tx.send(Ok(RunDown {
         caption: "Run-down of Down: 2 takes".into(),
+        hours_caption: "Run-down of Down: 2 takes · Mean of 6 positions".into(),
         unread: vec![gone.into()],
         other_rate: Some(rate.into()),
         hours: hours(24),
@@ -86,6 +87,8 @@ fn a_run_opened_from_the_starting_layout_shows_its_plot() {
     app.run_down_follow();
     let text = draw(&mut app);
     assert!(text.contains(gone) && text.contains(rate), "{text}");
+    // Each position has its own curve: only the hours are a mean.
+    assert!(!text.contains("Mean of 6 positions"), "{text}");
     let shown = row_h(&app, Pane::Isochronism);
     assert!(shown > before + 50.0, "not grown: {before} to {shown}");
     // It comes into view that once: hidden, it stays so.
@@ -102,4 +105,5 @@ fn a_run_opened_from_the_starting_layout_shows_its_plot() {
     app.reveal_pane(Pane::PowerReserve);
     let text = draw(&mut app);
     assert!(text.contains(gone) && !text.contains(rate), "{text}");
+    assert!(text.contains("Mean of 6 positions"), "{text}");
 }

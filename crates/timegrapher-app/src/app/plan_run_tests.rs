@@ -1482,6 +1482,7 @@ fn a_crash_long_into_a_visit_keeps_the_run_to_the_last_minute() {
     let r = t.results.as_ref().expect("its results");
     assert!((60.0..101.0).contains(&r.run_s), "{}", r.run_s);
     assert_eq!(r.hours, hours);
+    assert!(!r.hours_left_out(), "read over whole rounds");
     assert_eq!(r.wind_s, wind_s);
 }
 
@@ -3237,6 +3238,9 @@ fn a_plan_started_while_held_begins_at_all_clear() {
     assert!(b.app.running(), "its whole hour");
     b.until(cleared + H, "the hold ended", step_kept);
 }
+
+#[path = "reserve_rounds_tests.rs"]
+mod reserve_rounds_tests;
 
 /// From a plan's start to its end, between its steps too, the plan sets the
 /// position and no other test is set up: while a Cycle holds one position

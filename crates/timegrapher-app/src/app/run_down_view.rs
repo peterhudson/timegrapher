@@ -218,11 +218,11 @@ impl TimegrapherApp {
     }
 
     /// The Power Reserve pane's caption while a run-down is open: core's
-    /// reading line until it is read, then its caption.
+    /// reading line until it is read, then its caption over its hours.
     pub(super) fn run_down_caption(&self) -> Option<&str> {
         match self.bench.test.run_down.as_ref()? {
             RunDownView::Reading(r) => Some(&r.line),
-            RunDownView::Shown(s) => Some(&s.read.caption),
+            RunDownView::Shown(s) => Some(&s.read.hours_caption),
         }
     }
 
@@ -230,11 +230,16 @@ impl TimegrapherApp {
     /// the takes left out of it (Hugh 199 on #3295); core's reading line
     /// alone until it is read (Hugh 213 on #3496).
     pub(super) fn run_down_iso_lines(&self) -> Option<Vec<String>> {
-        let mut lines = vec![self.run_down_caption()?.to_string()];
-        if let Some(s) = self.run_down_read() {
-            lines.extend(s.read.unread.iter().chain(&s.read.other_rate).cloned());
-        }
-        Some(lines)
+        let Some(s) = self.run_down_read() else {
+            return Some(vec![self.run_down_caption()?.to_string()]);
+        };
+        let left_out = s.read.unread.iter().chain(&s.read.other_rate);
+        Some(
+            std::iter::once(&s.read.caption)
+                .chain(left_out)
+                .cloned()
+                .collect(),
+        )
     }
 
     /// The Power Reserve pane on the run-down, where one is open: whether
