@@ -454,7 +454,7 @@ pub fn pm_bar(kind: SeriesKind, lane: &Lane) -> Option<[f64; 2]> {
 pub struct StateLines {
     pub wind_h: Option<f64>,
     /// The state's heading: "Full wind", "24 h after winding", "Wind not
-    /// given" ([`crate::reading_text::wind_state_title`]).
+    /// given", or the cycled run it is over ([`StateIndices::words`]).
     pub name: String,
     pub rate: PositionLine,
     pub amplitude: PositionLine,
@@ -528,7 +528,7 @@ fn state_lines_listed(
             let line = |kind| position_line_listed(s, e, earlier, kind, list);
             StateLines {
                 wind_h: s.wind_h,
-                name: crate::reading_text::wind_state_title(s.wind_h),
+                name: crate::reading_text::capitalised(&s.words()),
                 rate: line(SeriesKind::Rate),
                 amplitude: line(SeriesKind::Amplitude),
                 beat_error: line(SeriesKind::BeatError),

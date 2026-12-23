@@ -588,7 +588,8 @@ under it its calibre, beat rate, lift angle and added fields, with
   hover says, on the line after its
   figures, that the cards at Stop can differ, as they read only the last Average Over. A test's last
   window never stands for the test: a Positions Test's row shows its Mean row, the
-  figures its table shows ("Mean of the six positions" in the row's hover),
+  figures its table shows ("Mean of the six positions" in the row's hover, or
+  "the mean of 5 of the 6 positions measured" where one gave no reading),
   and a Power Reserve Test's shows its run time as its Length and a dim
   "—" for the figures, which are hour by hour in the take ("open it", the
   hover says). A Dynamic Poise Test's row shows its pane's Average row:
@@ -2343,11 +2344,15 @@ runs, which keeps one position.
   readings, here and on the command line, take the positions shown.
 - On a recording opened from disk it is saved as masks are: a change
   marks it unsaved, and **Save** writes one entry per stretch in place of
-  the entries for what was opened, each keeping everything else the first
-  of them said (each later position starting after its settling, with
-  `settle_s = 0`, as a saved take's do), and the positions recorded
-  under any painting. It is refused where those entries list more than
-  one file.
+  the entries for what was opened, each keeping everything else the entry
+  it came from said, such as its wind and notes (each later position
+  starting after its settling, with `settle_s = 0`, as a saved take's
+  do), and the positions recorded under any painting. What
+  shows before Save shows when the take is opened again. An entry whose
+  stretch wasn't painted is written as it was, and paint over two entries
+  that say different things is a stretch from each, on the strip and in
+  the readings as soon as it is painted, then in the file. It is
+  refused where those entries list more than one file.
 
 **The track** runs along the top of the strip (down its right side when
 the strip runs down):

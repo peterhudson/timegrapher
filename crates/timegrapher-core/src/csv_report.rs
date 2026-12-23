@@ -178,7 +178,8 @@ pub fn positions_listed(
             .iter()
             .flat_map(|r| text_report::conditions(&label(r.position), r.bph_set, &r.measurement)),
     );
-    for n in notes.chain(ix.beat_error_note(label)) {
+    let run = crate::take::run_note(readings).map(String::from);
+    for n in notes.chain(ix.beat_error_note(label)).chain(run) {
         out += &line(&[n], sep);
     }
     if let Some(c) = earlier.and_then(|e| comparison(e, figures, h.names, sep)) {
@@ -204,10 +205,14 @@ pub fn poise(h: &Head, readings: &[Reading], order: &[Position], sep: char) -> S
         out.push('\n');
         out += &line(&[h.names.poise_text(&f.text)], sep);
     }
+    if let Some(n) = crate::take::run_note(readings) {
+        out += &line(&[n.into()], sep);
+    }
     out
 }
 
-/// The table's head, a row for each position and the Average row.
+/// The table's head, a row for each position and the Average row, which
+/// comes with the second position read ([`session::has_mean`], #1959).
 fn table(ix: &StateIndices, name: &dyn Fn(Position) -> String, sep: char) -> String {
     let mut out = line(
         &[
@@ -223,10 +228,12 @@ fn table(ix: &StateIndices, name: &dyn Fn(Position) -> String, sep: char) -> Str
         .map(String::from),
         sep,
     );
-    // From Average only once there is an average (#1959).
     let averaged = session::has_mean(ix.positions.iter().map(|v| v.rate_s_per_day));
     for v in &ix.positions {
         out += &line(&row(v, ix.x.filter(|_| averaged), name), sep);
+    }
+    if !averaged {
+        return out;
     }
     let blank = String::new;
     out += &line(
