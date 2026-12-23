@@ -1149,6 +1149,16 @@ fn a_position_from_the_drop_is_drawn_grey_under_its_key() {
     );
 }
 
+/// A table with no beat errors has none grey, so the line about them isn't
+/// over it (#3773).
+#[test]
+fn a_table_with_no_beat_errors_has_none_grey() {
+    use session::Position as P;
+    let figures = [P::CH, P::CB].map(|p| (p, None, None, None, None, FigureSes::NONE));
+    let t = table_of(&figures, Vec::new(), Kind::Positions);
+    assert_eq!(t.beat_error_dimmed, [false; 2]);
+}
+
 /// The Dynamic Poise test's banner names each stop by the hour at the
 /// top, says to turn the watch 45°, and its unused time is its own.
 #[test]

@@ -3091,8 +3091,9 @@ pub struct Table {
     /// duration, shown in its slot as the Positions table shows it.
     pub short: Vec<(String, f64)>,
     pub beat_error_hovers: Vec<String>,
-    /// Each position's beat error dimmed: not from the unlock (from the
-    /// drop, or its source not recorded), as in the Power Reserve table.
+    /// Each position's beat error dimmed: one not from the unlock (from
+    /// the drop, or its source not recorded), as in the Power Reserve
+    /// table; never where it has none (#3773).
     pub beat_error_dimmed: Vec<bool>,
     /// The Beat Error lines where there are no hovers, as a take's hover
     /// gives them (core [`session::StateIndices::beat_error_lines`]).
@@ -3297,7 +3298,7 @@ fn table_of_over(
             .collect(),
         beat_error_dimmed: figures
             .iter()
-            .map(|f| crate::reserve::beat_error_dimmed(f.4))
+            .map(|f| f.3.is_some() && crate::reserve::beat_error_dimmed(f.4))
             .collect(),
         beat_error_lines: ix.beat_error_lines(|p| kind.row_label(p)),
         beat_error_mean_hover: session::beat_error_source_label(ix.beat_error_source).into(),
