@@ -121,11 +121,18 @@ change them on its card.
   **Keep Measuring** the default (**Keep Waiting** while a step waits).
   The step under way ends and its take is kept, with every take before
   it; no more steps start.
+- **If the stand moves during a Cycle's visit**, that visit is left out,
+  the Cycle goes on to its next position, and the step's row says so:
+  "Left out a Dial Down visit: the stand moved during it". Two in a row,
+  or a stand that can't be read, end the stand's turns: a Cycle **until
+  the watch stops** goes on without them, and any other stops the plan.
 - **The plan stops on its own**, saying why, when the stand can't turn
   the watch, the input stops or the recording fails, a Cycle reaches 80 h
   before its Until is met, or a 24 Hours After step has no Full Wind
   Positions Test from this run to compare with. The takes made so far
   are kept and no more steps start.
+- **The Position card and New Test are greyed** until the plan ends or
+  you stop it: the plan sets the position and starts the tests.
 - **Keep the app open** until the plan ends: the plan runs only while
   the app does. The window can be minimised or behind another. With
   **Keep Awake** on, the computer stays awake until the plan ends, while

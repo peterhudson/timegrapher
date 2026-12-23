@@ -1046,3 +1046,147 @@ fn the_take_being_recorded_offers_no_change_that_is_then_refused() {
     );
     assert!(!texts.iter().any(|t| t.contains("Stop")), "{texts:?}");
 }
+
+/// The hover's figures lines for a Positions Test of `read`, positions
+/// measured in `order`, each with a rate and with an amplitude or not, and
+/// its row's mean rate; `mine`, a test of My List's `order`.
+fn positions_hover(
+    name: &str,
+    order: &[&str],
+    mine: bool,
+    read: &[(bool, bool)],
+) -> (String, Option<f64>) {
+    use crate::guided::{FullWind, KeptRow, RESULTS_FILE, RESULTS_FORMAT};
+    use timegrapher_core::session;
+    // A folder each, as the results are read again only when changed.
+    let (dir, take) = poise_take(&format!("positions-{name}"));
+    let _ = std::fs::remove_file(dir.join(timegrapher_core::library::POISE_TEST_FILE));
+    let full = FullWind {
+        format: RESULTS_FORMAT.into(),
+        began_utc: String::new(),
+        began_unix: 0.0,
+        watch: String::new(),
+        calibre: String::new(),
+        bph: None,
+        lift_angle_deg: None,
+        settle_s: None,
+        measure_s: None,
+        positions: (order.iter().zip(read))
+            .enumerate()
+            .map(|(k, (p, &(rate, amp)))| KeptRow {
+                position: p.to_string(),
+                rate_s_per_day: rate.then_some(k as f64),
+                amplitude_deg: amp.then_some(270.0),
+                beat_error_ms: None,
+                beat_error_source: None,
+                ses: session::FigureSes::NONE,
+                stand_note: None,
+            })
+            .collect(),
+        wind_h: None,
+        against: None,
+        listened: false,
+        stops: (order.iter().filter(|_| mine))
+            .map(|p| session::Position::parse(p).unwrap().into())
+            .collect(),
+    };
+    std::fs::write(dir.join(RESULTS_FILE), full.to_json()).unwrap();
+    let (count, means) = positions_means(&dir).unwrap();
+    assert_eq!(count, read.len(), "the positions measured");
+    let readings = TakeReadings::default();
+    let cx = TakesContext {
+        others: &[],
+        writable: true,
+        keeping: None,
+        unsorted: false,
+        picked: None,
+        on_show: None,
+        held: None,
+        writing: None,
+        readings: &readings,
+        plans_open: &crate::watches::NO_PLANS_OPEN,
+        plans_running: &[],
+        list_n: 6,
+        now_unix: 0.0,
+    };
+    let text = take_hover(&take, &cx, &dir, Some(count), None);
+    let lines: Vec<&str> = (text.lines())
+        .filter(|l| l.starts_with("Rate") || l.starts_with("Amplitude"))
+        .collect();
+    let _ = std::fs::remove_dir_all(&dir);
+    (lines.join("\n"), means[0])
+}
+
+/// A Positions Test's hover counts the positions its mean is over, as its
+/// table does: one measured but with no reading is in no mean (#2922).
+#[test]
+fn a_positions_tests_hover_counts_the_positions_with_a_reading() {
+    let six = ["DU", "DD", "CU", "CR", "CD", "CL"];
+    let hover =
+        |i: usize, read: &[(bool, bool)]| positions_hover(&format!("six-{i}"), &six, false, read);
+    let (yes, no) = ((true, true), (false, false));
+    let all = "Rate and Amplitude: Mean of the six positions.";
+    assert_eq!(hover(0, &[yes; 6]), (all.into(), Some(2.5)));
+    // Dial Down gave no reading: the mean is of 0, 2, 3, 4 and 5.
+    let (text, rate) = hover(1, &[yes, no, yes, yes, yes, yes]);
+    assert_eq!(
+        text,
+        "Rate and Amplitude: the mean of 5 of the 6 positions measured."
+    );
+    assert_eq!(rate, Some(2.8));
+    let rates = |i, read: &[(bool, bool)]| hover(i, read).0;
+    assert_eq!(
+        rates(2, &[yes, (false, true), yes]),
+        "Rate: the mean of 2 of the 3 positions measured.\nAmplitude: the mean of the 3 positions \
+         measured."
+    );
+    assert_eq!(
+        rates(3, &[yes, no, (true, false)]),
+        "Rate: the mean of 2 of the 3 positions measured.\nAmplitude: from 1 of the 3 positions \
+         measured."
+    );
+    assert_eq!(
+        rates(4, &[no, no]),
+        "Rate: none of the 2 positions measured gives one.\nAmplitude: none of the 2 positions \
+         measured gives one."
+    );
+    assert_eq!(
+        rates(5, &[(true, false)]),
+        "Rate: from the one position measured.\nAmplitude: the one position measured gives none."
+    );
+}
+
+/// Core gives a list other than the six, here with a 45° stop, no mean of
+/// one reading: the row has no figure, and the hover says there is no mean
+/// (Vernon 411 on #3590).
+#[test]
+fn a_test_of_my_lists_hover_gives_no_mean_of_one_reading() {
+    let mine = |i: usize, read: &[(bool, bool)]| {
+        positions_hover(&format!("mine-{i}"), &["DU", "1H30", "DD"], true, read)
+    };
+    let (yes, no) = ((true, true), (false, false));
+    let amp = (false, true);
+    assert_eq!(
+        mine(0, &[yes, amp, amp]),
+        (
+            "Rate: only 1 of the 3 positions measured gives one, too few for a mean.\nAmplitude: \
+             the mean of the 3 positions measured."
+                .into(),
+            None
+        )
+    );
+    assert_eq!(
+        mine(1, &[yes, no, yes]),
+        (
+            "Rate and Amplitude: the mean of 2 of the 3 positions measured.".into(),
+            Some(1.0)
+        )
+    );
+    assert_eq!(
+        mine(2, &[yes]),
+        (
+            "Rate and Amplitude: one position measured is too few for a mean.".into(),
+            None
+        )
+    );
+}

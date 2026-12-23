@@ -9,8 +9,10 @@
 
 use super::Stop;
 use crate::session::{
-    has_mean, mean_se, sourced_indices, spread, BeatErrorSource, FigureSes, Position, PositionGroup,
+    group_count, has_mean, mean_se, sourced_indices, spread, BeatErrorSource, FigureSes, Position,
+    PositionGroup,
 };
+use crate::steadiness::SeriesKind;
 
 /// The largest difference row's name over the six named positions, and
 /// over any test not a list of stops (Dynamic Poise, 24 Hours After).
@@ -51,6 +53,23 @@ pub struct PositionsFigures {
     pub largest_label: String,
     /// Each figure's count where they differ ([`ListFigures::counts_hover`]).
     pub counts: Option<String>,
+    /// How many stops gave a rate, and an amplitude: those its mean is
+    /// over, where it has one (#2922).
+    pub over: [usize; 2],
+}
+
+impl PositionsFigures {
+    /// `ix` as it is, for any test not a list of stops, and the six.
+    pub fn of(ix: crate::session::StateIndices) -> Self {
+        let over = [SeriesKind::Rate, SeriesKind::Amplitude]
+            .map(|kind| group_count(&ix.positions, kind, None));
+        PositionsFigures {
+            ix,
+            largest_label: LARGEST_DIFFERENCE.into(),
+            counts: None,
+            over,
+        }
+    }
 }
 
 /// [`PositionsFigures`] of `figures` over `order`, for a test of `list`.
@@ -62,11 +81,7 @@ pub fn positions_figures(
     let mut ix = crate::session::sourced_indices_over(None, figures, order);
     let list: Vec<Stop> = list.iter().map(|&p| p.into()).collect();
     if is_the_six(&list) {
-        return PositionsFigures {
-            ix,
-            largest_label: LARGEST_DIFFERENCE.into(),
-            counts: None,
-        };
+        return PositionsFigures::of(ix);
     }
     let read: Vec<StopFigures> = figures
         .iter()
@@ -85,6 +100,7 @@ pub fn positions_figures(
         ix,
         largest_label: largest_difference_label(&list, &lf),
         counts: lf.counts_hover(),
+        over: [lf.rate.stops, lf.amplitude.stops],
     }
 }
 

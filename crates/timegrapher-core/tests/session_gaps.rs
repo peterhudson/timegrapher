@@ -151,3 +151,35 @@ fn unlisted_gaps_are_cut_on_the_readings_clock() {
     );
     assert!((first.rate_s_per_day.unwrap() - masked.rate_s_per_day.unwrap()).abs() < 1e-6);
 }
+
+/// A pause before a reading and a mask elsewhere in the take leave its span
+/// of beats as it is: the mask was taken off on true time, 100 s late, and
+/// the reading said "0 s of beats" (#3550). A mask inside it is taken off
+/// once, pause or no pause; so with a step in the clock log at 150 s that
+/// no pause explains, which was counted as beats.
+#[test]
+fn a_mask_elsewhere_takes_nothing_off_a_reading_after_a_pause() {
+    use timegrapher_core::measure::Caveat;
+    let log = log(run(0.0, 0, 400, 8.0, 0.4));
+    let pause = [timegrapher_core::breaks::Break {
+        audio_s: 100.0,
+        gap_s: 100.0,
+    }];
+    let pairs: Vec<(f64, f64)> = (0..=40)
+        .map(|i| f64::from(i) * 10.0)
+        .map(|t| (t, 1.79e9 + t + if t > 150.0 { 100.0 } else { 0.0 }))
+        .collect();
+    let stepped = ClockFit::new(&pairs).unwrap();
+    let span = |clock, breaks: &[_], masked: &[(f64, f64)]| {
+        let m = session::measure_masked(&log, clock, breaks, masked, 120.0, 180.0);
+        m.caveats.iter().find_map(|c| match c {
+            Caveat::ShortSpan { span_s } => Some(span_s.round()),
+            _ => None,
+        })
+    };
+    for (clock, breaks) in [(None, &[][..]), (None, &pause), (Some(&stepped), &[])] {
+        assert_eq!(span(clock, breaks, &[]), None);
+        assert_eq!(span(clock, breaks, &[(200.0, 300.0)]), None);
+        assert_eq!(span(clock, breaks, &[(125.0, 175.0)]), Some(10.0));
+    }
+}

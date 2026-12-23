@@ -188,28 +188,58 @@ the watch is turned by hand; with a stand paired but not set up or not
 connected, the status bar says why it didn't turn (#3236).
 The **Stand** pane (`app/stand_pane.rs`) draws the station on show's
 servo stand as the app believes it is, as large as the pane allows: its
-words (the station's stand, the position, its state, **Set Up…** and,
-with a drawing, "If the real stand doesn't look like this drawing, click
-Set Up.", and while the station listens, "The take keeps recording.") go in a
-300 pt column beside the drawing or under it, whichever gives the larger
+words (the station's stand, the position, its state and, with a drawing,
+"If the real stand doesn't look like this drawing, click Set Up.", and
+while the station listens, "The take keeps recording.") go in a 300 pt
+column beside the drawing or under it, whichever gives the larger
 drawing. The drawing is never less than 120 pt, the pane scrolling; a
 pane too short for that keeps the words beside it where it is wide
-enough (#3347). It has no stop button: Esc and the card's red button
-are the E-STOP.
-At the foot of the words, **Details** (#3342), closed by default and
-remembered (`stand_details_open`), shows both servos side by side: what
-the app believes each should read, what it reads, its limits, then every
-fact core's `stand::bench::ServoRow::facts` reads (the same values as
-`timegrapher stand read`), the controller's port and when it was read.
-It reads as it opens, after each turn ends, and on **Read Again**; never
-while closed or on a timer. A stand a test, a plan or the card holds open
-is read by that thread (`TestStand::ask_details`), so its port is never
-opened twice; one nobody holds is opened, read and closed on a thread of
-its own; while Set Up holds it, nothing reads it. **Copy Details**
-copies core's `Details::text` (the software line, the read as
-`stand read` prints it, the stand's Set Up settings) for a bug report,
-and reads **Copied** for 1.5 s. An open Details wider than the 300 pt
-column widens it, and the drawing beside it gives way.
+enough (#3347). Until a set-up stand's first turn this run arrives, and
+after one that didn't, the large name is "Not known". Where such a stand
+is still drawn, at the angles its servos last read, the line under the
+name is core's `stand::PICK_TURNS_IT`: "Pick a position on the Current
+Position card to turn the stand there." While it turns, that line is
+core's `stand::turning_to`, "Turning to Dial Down…"; under a position's
+name it is "Turning" alone. The pane has no stop button: Esc
+and the card's red button are the E-STOP.
+Its controls are all in its toolbar (#3510): **Set Up…**; **On Drawing**
+and **Read Every** (After Turns, 1 s, 5 s, 30 s or 1 min; 5 s at first);
+**Copy Details**; and at the right **Details**, the "i". Details,
+On Drawing and Read Every are remembered (`stand_details_open`,
+`stand_details_on_drawing`, `stand_read_every`).
+**While the stand turns**, each of the turn's checks of the servo that
+moves, about every 20 ms, reads all it reports in one 15-byte block
+(registers 56 to 70), and the resting servo's the same way after it
+(`Controller::arrive`). Core keeps them in the stand's
+`stand::live::Live`, and the drawing follows their angles, with Details
+on or off; a turn that doesn't arrive leaves it at the last ones. The
+resting servo's read is only for show: it waits for a reply no longer
+than a check, never asks again, and never fails a turn. `timegrapher
+stand` and Set Up don't make it.
+**Details** (#3342) shows both servos side by side: first what can
+change (what the app believes each should read, what it reads, then
+count, torque, moving, faults, speed, load, current, voltage and
+temperature), then its limits and the rest of core's
+`stand::bench::ServoRow::facts` (the same values as `timegrapher stand
+read`), the controller's port and when it was read. A value whose words
+change sits on blue, bold, until 1 s after they last changed; the first
+read lights nothing. An open Details wider than the 300 pt column widens
+it, and the drawing beside it gives way. **On Drawing** puts Details
+over the drawing instead: at its foot a column of values for each servo,
+Rotation at the left edge and Tilt at the right (the angle, speed, load,
+current, voltage and temperature, then faults when there are any), each
+named as the pointer rests on it, with the position and state at the top
+left, or beside the left column in a drawing too short for both.
+Details reads as it opens, after each turn ends, and while the stand is
+still as often as Read Every says; never while it is off or the pane
+hidden. A stand a test, a plan or the card holds open is read by that
+thread (`TestStand::ask_details`), so its port is never opened twice; one
+nobody holds is opened, read and closed on a thread of its own, and a
+turn that starts meanwhile waits for that read; while Set Up holds it,
+nothing reads it. A read that fails says why where the values would be.
+**Copy Details** copies core's `Details::text` (the software line, the
+read as `stand read` prints it, the stand's Set Up settings) for a bug
+report, and reads **Copied** for 1 s.
 **Esc is the E-STOP** (#3285), and does nothing else anywhere in the app:
 it stops every servo stand on every station at once, each where it is,
 torque off, and holds it: no move starts until All Clear. It stops every
@@ -544,7 +574,8 @@ under it its calibre, beat rate, lift angle and added fields, with
   hover says, on the line after its
   figures, that the cards at Stop can differ, as they read only the last Average Over. A test's last
   window never stands for the test: a Positions Test's row shows its Mean row, the
-  figures its table shows ("Mean of the six positions" in the row's hover),
+  figures its table shows ("Mean of the six positions" in the row's hover, or
+  "the mean of 5 of the 6 positions measured" where one gave no reading),
   and a Power Reserve Test's shows its run time as its Length and a dim
   "—" for the figures, which are hour by hour in the take ("open it", the
   hover says). A Dynamic Poise Test's row shows its pane's Average row:
@@ -1030,7 +1061,10 @@ left out of the file at 0), and its power reserve, title and library line
 count from the wind (`Results::reserve_s`), the pane saying so
 (`Results::measured`; #3272). **Stop Plan…** asks "Stop the Test Plan?", Keep
 Measuring the default (Keep Waiting while no take is being made); stopping
-keeps every step's take and starts no more. The plan runs only while the
+keeps every step's take and starts no more. From its start to its end,
+between its steps too, the Position card shows where the plan has the
+watch and is greyed, and so is New Test in every test's pane, each hover
+saying why. The plan runs only while the
 app is open. **After a cut** (#3198: no Resume): at launch the app ends
 every run it stopped in, as Stop Plan would have (core
 `plan::interrupted`: the step under way, ending or due; when it stopped,
@@ -1669,7 +1703,7 @@ card where it is captioned Position),
 then holds **Keep Sound** or **Analysis Only**, and **New Test**, which sets
 the test up on a clear Bench and starts nothing (**Cancel Test** in its
 place then leaves the Bench as it was); **Start Test** on the Listen card
-starts it. The pane takes no more height than it shows, and once a run has charts it keeps room for its first chart at a readable height, the rest scrolling under it, taken from the panes with room to spare; a run that ends, an opened run's take and the first whole hour each grow the pane to show the charts and the table, up to half the room and never into another pane's least. Before a test it
+starts it. Opening the pane leaves the rows' heights as they were, and once a run has charts it keeps room for its first chart at a readable height, the rest scrolling under it, taken from the panes with room to spare; a run that ends, an opened run's take and the first whole hour each grow the pane to show the charts and the table, up to half the room and never into another pane's least. Before a test it
 is one line, "New Test sets a run up on a clear Bench." (the steps are in its "?"), whose hover gives how much space is
 free where the take will be kept against the most an 80 h run writes (the
 sample rate times the bytes a sample times 3,600 a hour: 0.35 GB at 48 kHz,
@@ -1772,15 +1806,32 @@ the run begins there."; then it says where the run is and "The stand
 turns the watch through DU DD CD CL CU CR, 1 min in each after a 20 s
 settle.", each position in the user's Position Names (Hour Down: "DU DD
 3 Down 12 Down 9 Down 6 Down"). Its record, `cycle` in `power-reserve.json`, keeps every
-visit and the position of each pause and of the stop; once ended, the
+visit and the position of each pause and of the stop, and in a visit left
+out `left_out`, `moved` or `not_read` (#3415, absent in one that counts);
+once ended, the
 Info panel says "The stand turned the watch, 1 min in each position after
 a 20 s settle. The watch stopped in Crown Left (CL, 6H)." (the last sentence
 where the record names a stop position), and `position` lists every
 position visited. A stand that can't turn the watch to the first position
 stops the test before it begins: "The Power Reserve Test stopped before
 it began" over "The stand couldn't turn the watch: {why}.", and its 0 s
-take is thrown away with no question. One that
-fails part way leaves the run going, turned no more, and says on the
+take is thrown away with no question. Both servos are read as a visit's
+Settle ends and again as the visit ends, before anything moves the stand;
+one more than 2° from where the position holds it, or not read, leaves the
+visit out (core `Cycle::leave_out`, Norm 262 on #3415): no reading, hour,
+chart or Until takes it, a pause or stop in it has no position, and the
+run's time and sound stay. After one slip the stand turns on to the next
+position, and the status bar says "Left out a Dial Down visit: the stand
+moved during it. The run goes on."; a plan keeps it on the step's row. In
+a cycle of one position each Each Position is read so, and a slip leaves
+out the time since the last good read. A stand that fails twice in a row,
+can't be read or is outside its limits has failed part way (core
+`Turner::carries_on`); where no turn failed, "The stand moved during a
+visit: {why}." or "The stand couldn't be read: {why}." takes the place of
+"The stand couldn't turn the watch: {why}." below (core
+`cycle::visit_fault_text`). In a plan's Cycle whose Until isn't the watch
+stopping, that stops the plan. Any other run
+goes on, turned no more, and says on the
 status bar "The stand stopped turning the watch" over "The stand couldn't
 turn the watch: {why}. The run goes on with the watch where the stand
 left it, in no named position."; the card's hover becomes "The stand
@@ -1797,7 +1848,7 @@ own position, its hours up to the last minute kept, and the run
 ends, the file says the same to anything else that reads it, such as
 `timegrapher watches`: what a crash at that moment would leave. The
 Paper Strip's position band follows the
-visits, a band per visit and none over a turn. A plan's Run Down step runs the same way with the
+visits, a band per visit and none over a turn or a visit left out. A plan's Run Down step runs the same way with the
 step's own choice.
 
 A take opened whole that isn't a Power Reserve Test, in one position, with
@@ -2277,11 +2328,15 @@ runs, which keeps one position.
   readings, here and on the command line, take the positions shown.
 - On a recording opened from disk it is saved as masks are: a change
   marks it unsaved, and **Save** writes one entry per stretch in place of
-  the entries for what was opened, each keeping everything else the first
-  of them said (each later position starting after its settling, with
-  `settle_s = 0`, as a saved take's do), and the positions recorded
-  under any painting. It is refused where those entries list more than
-  one file.
+  the entries for what was opened, each keeping everything else the entry
+  it came from said, such as its wind and notes (each later position
+  starting after its settling, with `settle_s = 0`, as a saved take's
+  do), and the positions recorded under any painting. What
+  shows before Save shows when the take is opened again. An entry whose
+  stretch wasn't painted is written as it was, and paint over two entries
+  that say different things is a stretch from each, on the strip and in
+  the readings as soon as it is painted, then in the file. It is
+  refused where those entries list more than one file.
 
 **The track** runs along the top of the strip (down its right side when
 the strip runs down):
@@ -2552,8 +2607,10 @@ before it. If the app panics it also writes `crash-<time>.txt` there with
 the message, where it happened and the last 200 log lines, and the next
 start shows **Closed Unexpectedly…** in the status bar, which opens
 **The timegrapher closed unexpectedly last time. Make a report?** with **Make a Report…** (copies the record and opens a new GitHub
-issue to paste it into), **Show the Record** and **Dismiss**. Nothing is
-sent anywhere by the app itself.
+issue to paste it into), **Show the Record** and **Dismiss**. The record
+shown and copied has the home folder, user name and computer's name taken
+out, as a report's logs do (#3411); the file keeps them. Nothing is sent
+anywhere by the app itself.
 
 **If the window can't open.** The window draws with OpenGL 2.0 or newer.
 Where the graphics can't (a virtual machine or remote desktop without 3D

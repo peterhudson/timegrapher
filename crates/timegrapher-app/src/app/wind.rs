@@ -292,7 +292,7 @@ impl TimegrapherApp {
         if self.bench.recording.live.is_some() {
             // The Positions Test and a Power Reserve Test set their own
             // wind; a Dynamic Poise or Complication Test doesn't (Gus).
-            let own = self.bench.test.reserve.is_some()
+            let own = self.reserve_is_test()
                 || self
                     .bench
                     .test

@@ -288,6 +288,12 @@ pub const SETTLE_S: f64 = 20.0;
 #[path = "take_lift.rs"]
 mod lift;
 pub use lift::{file_lift_known, kept_at_lift, lift_setting, LiftSetting};
+#[path = "take_cycled.rs"]
+mod cycled;
+pub use cycled::{
+    cycled_run, measure_cycled, read_cycled, run_note, CycledLeft, CycledPosition, CycledRead,
+    RunRead, RUN_NOTE,
+};
 #[path = "take_settle.rs"]
 mod settle;
 pub use settle::{
@@ -348,6 +354,12 @@ pub enum NoReading {
         settle_s: f64,
         length_s: f64,
     },
+    /// Its `measured_s` after settling are under the least a position is
+    /// read from ([`session::POSITION_MIN_S`]).
+    Short { measured_s: f64 },
+    /// Every visit of a cycled run to its position was left out, the last
+    /// of them for this ([`crate::power_reserve::LeftOut`]).
+    Slipped(crate::power_reserve::LeftOut),
 }
 
 impl std::fmt::Display for NoReading {
@@ -364,6 +376,13 @@ impl std::fmt::Display for NoReading {
                 "{file}: a settle_s of {settle_s} s leaves nothing of its {length_s:.0} s \
                  stretch to read; give it a shorter settle_s"
             ),
+            NoReading::Short { measured_s } => write!(
+                f,
+                "{} measured after settling, {} needed",
+                crate::figure_text::duration_text(*measured_s),
+                crate::figure_text::duration_text(session::POSITION_MIN_S)
+            ),
+            NoReading::Slipped(why) => write!(f, "{}", why.text()),
         }
     }
 }
@@ -1604,15 +1623,7 @@ pub fn measure_opened(
     if let Some(n) = crate::stream::rate_heard_instead(entries, heard, sound, log.bph, locked) {
         measurement.heard_at_another_rate(n);
     }
-    measurement.clock_ppm = clock_ppm;
-    measurement.clock_source = clock_source.clone();
-    // Lines that don't apply are said, as `analyze` says them (#2298).
-    if let Some(c) = usb_not_used {
-        crate::measure::add(
-            &mut measurement.caveats,
-            crate::measure::Caveat::UsbLinesNotUsed { ppm: c.ppm },
-        );
-    }
+    clock_said(&mut measurement, clock_ppm, &clock_source, usb_not_used);
     Ok(EntryRead {
         files,
         kept,
@@ -1631,6 +1642,22 @@ pub fn measure_opened(
         end_s,
         measurement,
     })
+}
+
+/// The clock a take's reading `m` is on, as [`OpenedEntry`] gives it. Lines
+/// that don't apply are said, as `analyze` says them (#2298).
+fn clock_said(
+    m: &mut Measurement,
+    ppm: Option<f64>,
+    source: &Option<String>,
+    usb_not_used: Option<UsbClock>,
+) {
+    m.clock_ppm = ppm;
+    m.clock_source = source.clone();
+    if let Some(c) = usb_not_used {
+        let c = crate::measure::Caveat::UsbLinesNotUsed { ppm: c.ppm };
+        crate::measure::add(&mut m.caveats, c);
+    }
 }
 
 /// The take described by `m` as one entry over the whole of its sound,

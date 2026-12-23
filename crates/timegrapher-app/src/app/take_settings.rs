@@ -56,6 +56,9 @@ pub(super) struct TakeSettings {
     /// The positions as recorded under the painting, from the session file
     /// of the recording being opened, to load with the positions shown.
     pub(super) pending_recorded: Option<Positions>,
+    /// Where entries of that session file that say different things meet
+    /// ([`super::session_marks::joins`]), to load with them.
+    pub(super) pending_joins: Vec<f64>,
     /// Where the positions of the recording being opened stop being read,
     /// as its session file ends them, to load with them.
     pub(super) pending_ends: session::Ends,
@@ -127,6 +130,7 @@ impl Default for TakeSettings {
             opened_positions: None,
             carried_positions: None,
             pending_recorded: None,
+            pending_joins: Vec::new(),
             pending_ends: Default::default(),
             take_clock: None,
             take_clock_source: None,
