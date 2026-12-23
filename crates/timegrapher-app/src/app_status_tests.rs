@@ -477,3 +477,73 @@ fn a_crash_record_is_shown_and_copied_without_the_home_folder() {
     assert!(app.bench.keeping.crash.is_none(), "not offered again");
     let _ = std::fs::remove_file(crash.with_extension("seen.txt"));
 }
+
+/// Show the Record opens the crash record under the notice's buttons,
+/// which still work: pressed there, Hide the Record hides it (#3595).
+#[test]
+fn a_crash_record_shown_leaves_the_buttons_clear() {
+    let crash = std::env::temp_dir().join(format!("tg-crash-clear-{}.txt", std::process::id()));
+    let lines: Vec<String> = (0..60).map(|i| format!("record line {i}")).collect();
+    std::fs::write(&crash, lines.join("\n")).unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.keeping.crash = Some(crash.clone());
+    let ctx = themed();
+    let mut time = 0.0;
+    // A few frames, the first pressing `at`: the words drawn in the last,
+    // each with the part of it that shows.
+    let mut draw = |app: &mut TimegrapherApp, at: Option<egui::Pos2>| {
+        let mut found: Vec<(String, egui::Rect)> = Vec::new();
+        for frame in 0..4 {
+            time += 0.5;
+            let mut events = Vec::new();
+            if let (Some(pos), 0) = (at, frame) {
+                events.push(egui::Event::PointerMoved(pos));
+                events.extend([true, false].map(|pressed| egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                }));
+            }
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(1280.0, 800.0),
+                )),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| app.panels(ctx));
+            found = (out.shapes.iter())
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some((
+                        t.galley.text().to_string(),
+                        t.visual_bounding_rect().intersect(c.clip_rect),
+                    )),
+                    _ => None,
+                })
+                .collect();
+        }
+        found
+    };
+    let at = |found: &[(String, egui::Rect)], text: &str| {
+        (found.iter().find(|(t, _)| t.starts_with(text)))
+            .map(|(_, r)| *r)
+            .unwrap_or_else(|| panic!("{text}: {found:?}"))
+    };
+    let bar = at(&draw(&mut app, None), "Closed Unexpectedly…").center();
+    let notice = draw(&mut app, Some(bar));
+    let shown = draw(&mut app, Some(at(&notice, "Show the Record").center()));
+    let record = at(&shown, "record line 0");
+    assert!(record.height() > 100.0, "{record:?}");
+    let hide = at(&shown, "Hide the Record");
+    for button in ["Dismiss", "Hide the Record", "Make a Report…"] {
+        let b = at(&shown, button);
+        assert!(b.bottom() < record.top(), "{button} {b:?} on {record:?}");
+    }
+    let hidden = draw(&mut app, Some(hide.center()));
+    assert!(!hidden.iter().any(|(t, _)| t.starts_with("record line")));
+    at(&hidden, "Show the Record");
+    let _ = std::fs::remove_file(crash);
+}
