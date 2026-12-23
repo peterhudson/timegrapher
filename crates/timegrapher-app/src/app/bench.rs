@@ -330,6 +330,7 @@ impl TimegrapherApp {
             return;
         }
         let refused = self.listen_refused();
+        let taken = self.says_taken();
         let h = self.hidden_index(i);
         self.swap_bench(h);
         let mut was = self.hidden.remove(h);
@@ -349,11 +350,11 @@ impl TimegrapherApp {
         self.bench.test.cursor = None;
         self.hidden.insert(back, was);
         self.shown_at = i;
-        // A take tab's refusal, or a refusal for the watch picked there
-        // (#3109), answered a press on the bench left: the one now shown
+        // A take tab's refusal, or a refusal for a watch another station
+        // has (#3109, #3451), answered a press on the bench left: the one now shown
         // says its own on its greyed Listen.
         let said = |m: &(String, bool)| {
-            m.0 == TAKE_TAB_LISTENS_NOT || refused.as_deref() == Some(m.0.as_str())
+            taken || m.0 == TAKE_TAB_LISTENS_NOT || refused.as_deref() == Some(m.0.as_str())
         };
         if self.message.as_ref().is_some_and(said) {
             self.message = None;

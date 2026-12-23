@@ -486,7 +486,7 @@ fn stop_part_way_leaves_the_stand_where_it_is_torque_off() {
     let stand = Stand::new(rotation, tilt).unwrap();
     // Centring turned nothing the stop watches for: it starts clear.
     stop.store(false, Ordering::Relaxed);
-    c.stop_on(Arc::clone(&stop));
+    c.stop_on(Some(Arc::clone(&stop)));
     let mut t = Turner::new(Bench::bare(c), stand, TILT, ROTATION);
     let tilt_at = w.bus.bus().position(TILT);
     let e = t.turn_to(Position::CH).unwrap_err();

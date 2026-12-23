@@ -117,9 +117,14 @@ impl Soak {
         }
     }
 
-    /// Add a line if [`EVERY`] has passed since the last, at `now`.
+    /// Whether [`EVERY`] has passed since the last line, at `now`.
+    pub(crate) fn due(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.noted) >= EVERY
+    }
+
+    /// Add a line if one is [`Self::due`] at `now`.
     pub(crate) fn tick(&mut self, app: &Mutex<TimegrapherApp>, now: Instant) {
-        if now.saturating_duration_since(self.noted) < EVERY {
+        if !self.due(now) {
             return;
         }
         let rows = crate::pump::lock(app).soak_rows();

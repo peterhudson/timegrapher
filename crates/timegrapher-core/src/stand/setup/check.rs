@@ -451,6 +451,7 @@ impl SetUp {
         mut seen: impl FnMut(&mut SetUp),
     ) -> Result<(), String> {
         self.since_match()?;
+        self.at_drawing = false;
         let order = match pose.tilt_deg == 0.0 {
             true => [Role::Tilt, Role::Rotation],
             false => [Role::Rotation, Role::Tilt],
