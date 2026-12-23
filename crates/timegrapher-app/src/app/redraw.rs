@@ -31,7 +31,8 @@ impl TimegrapherApp {
     /// How soon the window draws again with no input: while listening or
     /// reading a take, and while work on its own thread is under way, so
     /// what it gives shows (and a take kept as its analysis only lets its
-    /// sound go, #1221) without waiting for the pointer to move.
+    /// sound go, #1221) without waiting for the pointer to move. A test
+    /// plan waiting for a step's time moves on by the second (#3424).
     pub(super) fn repaint_every(&self) -> Option<Duration> {
         let working = self.bench.results.sound_job.is_some()
             || self.bench.results.scope_job.is_some()
@@ -56,6 +57,7 @@ impl TimegrapherApp {
         } else {
             working
                 .then_some(Duration::from_millis(100))
+                .or_else(|| self.plan_running().then_some(Duration::from_secs(1)))
                 .or_else(|| self.reserve_retry_in().or(self.kept_retry_in()))
         }
     }
