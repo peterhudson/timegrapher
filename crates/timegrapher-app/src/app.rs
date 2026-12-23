@@ -61,7 +61,7 @@ use new_take::{NewTake, NEW_TAKES};
 mod dialogs;
 mod distributions;
 mod dock;
-mod e_stop;
+pub(crate) mod e_stop;
 mod guided_test;
 mod input_meter;
 mod keeping;
@@ -84,6 +84,7 @@ mod menus;
 mod my_list;
 mod new_take;
 mod no_beat_stop;
+mod not_known;
 mod pane_export;
 mod pane_room;
 mod pane_view;
@@ -132,6 +133,7 @@ mod test_plan_pane;
 use take_settings::WatchSetup;
 mod test_body;
 mod test_read;
+mod to_open;
 mod watches_pane;
 mod wind;
 
@@ -371,6 +373,9 @@ enum Confirm {
     NewSession,
     /// A new take of the watch picked, of the kind asked for.
     NewTake(NewTake),
+    /// A new take of the kind asked for on a watch's page (its id), over a
+    /// take not saved: the watch is picked once that is put away.
+    PageTake(NewTake, String),
     /// Another watch, or No Watch (`None`), picked on the Watch line
     /// while a take is on show: the take is put away.
     PickWatch(Option<String>),
@@ -1282,20 +1287,12 @@ fn batch_words(frac: f64, known: bool) -> String {
     }
 }
 
-/// Bring the row holding `pane` (its tabs, or the pane itself) down to
-/// `h` points where it is taller, the other rows sharing the rest as they
-/// did; from where the panes were last laid out.
-fn fit_row(tiles: &mut Tiles<Pane>, pane: Pane, h: f32) {
-    size_row(tiles, pane, h, false);
-}
-
-/// Bring the row holding `pane` up to `h` points where it is shorter, no
-/// more than half the rows' room, so the rows above keep the larger part.
+/// Bring the row holding `pane` (its tabs, or the pane itself) up to `h`
+/// points where it is shorter, no more than half the rows' room, so the
+/// rows above keep the larger part, the other rows sharing the rest as
+/// they did; from where the panes were last laid out. Never down: other
+/// panes share the row (#3501).
 fn grow_row(tiles: &mut Tiles<Pane>, pane: Pane, h: f32) {
-    size_row(tiles, pane, h, true);
-}
-
-fn size_row(tiles: &mut Tiles<Pane>, pane: Pane, h: f32, grow: bool) {
     let Some(id) = tiles.find_pane(&pane) else {
         return;
     };
@@ -1327,17 +1324,8 @@ fn size_row(tiles: &mut Tiles<Pane>, pane: Pane, h: f32, grow: bool) {
     let room = rect.height() - 8.0 * (shown.len() as f32 - 1.0);
     // Grown, never past half the room, nor into another row's least.
     let others_least = MIN_PANE_H * (shown.len() as f32 - 1.0);
-    let h = if grow {
-        h.min(room / 2.0).min(room - others_least)
-    } else {
-        h
-    };
-    let wrong_way = if grow {
-        now.height() >= h
-    } else {
-        now.height() <= h
-    };
-    if l.dir != LinearDir::Vertical || shown.len() < 2 || wrong_way || room <= h {
+    let h = h.min(room / 2.0).min(room - others_least);
+    if l.dir != LinearDir::Vertical || shown.len() < 2 || now.height() >= h {
         return;
     }
     let others: f32 = shown
@@ -1769,6 +1757,8 @@ impl TimegrapherApp {
             no_beat_stop_min: self.no_beat_stop_min,
             listen_at_open: self.listen_at_open,
             stand_details_open: self.stands.details_open,
+            stand_details_on_drawing: self.stands.details_on_drawing,
+            stand_read_every: self.stands.read_every,
             mic_set_up: first.mic_set_up,
             setup_declined: first.setup_declined,
             stations,
@@ -1810,6 +1800,8 @@ impl TimegrapherApp {
             no_beat_stop_min,
             listen_at_open,
             stand_details_open,
+            stand_details_on_drawing,
+            stand_read_every,
             mic_set_up,
             setup_declined,
             library,
@@ -1826,6 +1818,8 @@ impl TimegrapherApp {
         self.settings_last = Tab::from_key(&settings_section);
         (self.listen_at_open, self.bench.test.ten_positions) = (listen_at_open, ten_positions);
         self.stands.details_open = stand_details_open;
+        self.stands.details_on_drawing = stand_details_on_drawing;
+        self.stands.read_every = stand_read_every;
         self.bench.test.reserve_positions = reserve_positions.unwrap_or(RunDownPositions::Current);
         self.bench.test.positions_list = positions_list;
         self.my_list = my_list::MyList::of_kept(my_list);
@@ -1886,7 +1880,7 @@ impl TimegrapherApp {
 
     /// The app with a given device list. Tests pass an empty one: listing
     /// devices from several test threads at once crashes on Windows.
-    fn with_devices(devices: Vec<InputDevice>, file: Option<PathBuf>) -> Self {
+    pub(crate) fn with_devices(devices: Vec<InputDevice>, file: Option<PathBuf>) -> Self {
         let mut app = TimegrapherApp {
             bench: bench::Bench::new(devices, file.as_ref()),
             hidden: Vec::new(),
@@ -2205,7 +2199,7 @@ impl TimegrapherApp {
             Pane::Complication => self.complication_tools(ui, title),
             Pane::PowerReserve => self.reserve_toolbar(ui, title),
             Pane::TestPlan => self.plan_tools(ui, title),
-            Pane::Stand => theme::pane_toolbar(ui, title, stand_pane::HELP, |_| {}),
+            Pane::Stand => self.stand_tools(ui, title),
             Pane::Distributions => theme::pane_toolbar(ui, title, &help::HISTOGRAMS, |ui| {
                 steady::series_switches(ui, &mut self.bench.panes_view.dist_series);
                 theme::bar_gap(ui);
@@ -2389,9 +2383,9 @@ impl TimegrapherApp {
         }
         set_pane_visible(&mut self.bench.panes_view.panes.tiles, pane, true);
         self.drop_hid_note();
-        // A test's pane opens at its content's height, or its run's.
+        // With a run read before it showed, its charts get room.
         if pane == Pane::PowerReserve && !was {
-            self.fit_reserve_row();
+            self.grow_reserve_row();
         }
         let Some(id) = self.bench.panes_view.panes.tiles.find_pane(&pane) else {
             return;
@@ -3226,19 +3220,15 @@ impl eframe::App for TimegrapherApp {
         self.draw_again(ctx, was_working);
     }
 
-    /// What shows where no panel paints (the seams between panels): the
-    /// window colour, not eframe's near-black.
-    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
-        theme::palette(visuals.dark_mode)
-            .window
-            .to_normalized_gamma_f32()
-    }
-
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         crate::settings::store(storage, &self.settings());
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // Every moving stand is told to stop before anything is saved: a
+        // long take takes time to save. Set Up's and Find Pairs' are
+        // waited for after (#3587).
+        let ending = self.stop_stands_to_quit();
         // Benches not on show were never asked about at Close: each keeps
         // its unsaved sound for the next start to offer back (#1862).
         let shown = self.shown_at;
@@ -3246,6 +3236,7 @@ impl eframe::App for TimegrapherApp {
             self.with_bench(i, |a| a.bench_exit(false));
         }
         self.bench_exit(self.may_close);
+        Self::wait_for_stands(&ending, e_stop::QUIT_WAIT);
     }
 }
 
@@ -3328,7 +3319,8 @@ type Entries = Vec<(Option<f64>, Option<f64>, String)>;
 /// The session file's entries for `spans` (start, end, position) and the
 /// settling that begins them: one per stretch, from the end of its
 /// settling to the next change or where the take stops being read; one
-/// with no times while the watch stayed put and is read to the end.
+/// with no end while the watch stayed put and is read to the end, and no
+/// start unless it settled first.
 fn entries_of(spans: &[(f64, f64, Position)], settles: &[(f64, f64)]) -> Entries {
     let one = matches!(spans, [s] if s.1.is_infinite());
     spans
@@ -3342,12 +3334,32 @@ fn entries_of(spans: &[(f64, f64, Position)], settles: &[(f64, f64)]) -> Entries
                 .map_or(a, |s| s.1.min(b));
             let end = b.is_finite().then_some(b);
             (
-                (!one).then_some(start),
+                (!one || start > 0.0).then_some(start),
                 end.filter(|_| !one),
                 p.code().to_string(),
             )
         })
         .collect()
+}
+
+/// [`entries_of`] a layer of positions and their settling, read to `end`;
+/// one stretch read to the sound's end has no times, settled first or not,
+/// as `[[recorded]]` lists it.
+fn entries_in((stretches, settles): &Positions, end: Option<f64>) -> Entries {
+    let spans: Vec<(f64, f64, Position)> = (0..stretches.len())
+        .map(|i| {
+            let (a, p) = stretches[i];
+            let b = (stretches.get(i + 1).map(|s| s.0))
+                .or(end)
+                .unwrap_or(f64::INFINITY);
+            (if i == 0 { f64::NEG_INFINITY } else { a }, b, p)
+        })
+        .collect();
+    let mut out = entries_of(&spans, settles);
+    if let [(start, None, _)] = out.as_mut_slice() {
+        *start = None;
+    }
+    out
 }
 
 /// The breaks a whole take is read across, in the caveat's words: a
@@ -3398,6 +3410,10 @@ mod tests;
 #[cfg(test)]
 #[path = "app_layout_tests.rs"]
 mod layout_tests;
+
+#[cfg(test)]
+#[path = "app_long_take_tests.rs"]
+mod long_take_tests;
 
 #[cfg(test)]
 #[path = "app_corpus_tests.rs"]
@@ -3513,6 +3529,10 @@ mod poise_tests;
 #[cfg(test)]
 #[path = "app_masks_tests.rs"]
 mod masks_tests;
+
+#[cfg(test)]
+#[path = "app_failed_open_tests.rs"]
+mod failed_open_tests;
 
 #[cfg(test)]
 #[path = "app_open_tests.rs"]

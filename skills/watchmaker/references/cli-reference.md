@@ -235,7 +235,11 @@ is one take in the watch's `takes/`, as the app files one: the
 recording itself, in a folder named by the date and time and "Power
 Reserve", holding its own `session.toml` and `power-reserve.json`. The `--json` document
 adds `power_reserve` with the same contents, and `session FOLDER --json`
-gives it too whenever the folder holds `power-reserve.json`.
+gives it too whenever the folder holds `power-reserve.json`. Where the
+run's `cycle` says the stand turned the watch through positions, `session`
+gives one reading for each position over all its visits: `wind_h` is null
+and `run` says the run it is over (`text`, `visits`, `middle_h`), so don't
+call it a reading at full wind, and pass on `report.run_note`.
 
 JSON body (`record/3`): `take`, `library_watch` (null when FOLDER was
 given), `session_file`, `position`, `wind_h`,
@@ -295,12 +299,12 @@ JSON body:
 | `beats_found_fraction`, `timing_scatter_fraction` | Beats found over the beats the length holds; the median timing scatter as a share of the beat (0.02 or more: no regular beat) |
 | `confidence` | `rate`, `amplitude`, `beat_error`, each `se`: one standard error in the reading's unit. Null when no regular beat is found, and each also null until the recording holds 30 of its values: about 300 s of beats for the rate (every other 10 s window), so a recording of a minute or two has no rate ±, and about 60 s for the amplitude and beat error (2 s windows) |
 | `shape` | The Tick (`even`) and the Tock (`odd`), each `windows_measured`, `share_with_sound_1`, `share_with_sound_2`, `i12_ms`, `i13_ms`, `ratio13`, `tail_ratio`; and `beat_error_first_quarter_ms`, `beat_error_last_quarter_ms`, `beat_error_quarter_windows`. Read with [tick-shape.md](tick-shape.md#rules-for-possible-faults). Null when no regular beat is found |
-| `rate_s_per_day`, `overall.rate_s_per_day` | Rate over the whole file, + gains: the headline rate the text leads with (`analyze/3`). Corrected for the sound card's clock where the document has a `clock` block (the same figure as `clock.rate_s_per_day`); with none, **uncalibrated**: the sound card's clock error (1–4 s/d typical) is included |
+| `rate_s_per_day`, `overall.rate_s_per_day` | Rate over the whole file, + gains: the headline rate the text leads with (`analyze/3`). One fit over every beat; from 35 min heard, the time gained over the time heard, as `long` gives it (#3490). Corrected for the sound card's clock where the document has a `clock` block (the same figure as `clock.rate_s_per_day`); with none, **uncalibrated**: the sound card's clock error (1–4 s/d typical) is included |
 | `rate_card_s_per_day` | The same rate on the sound card's clock, as tg reads it (`analyze/2` called this `rate_s_per_day`) |
 | `beat_error_unlock_ms` | Signed, measured from the unlock; null when the unlock wasn't found or wasn't consistent (then the drop is chosen) |
 | `beat_error_source` | `unlock`, `drop` or null: which figure is the beat error to quote (report its absolute value), with the caveat `beat_error_from_drop` (and its `why`) when the drop; null, no beat error was read. See SKILL.md item 4 |
 | `overall.beat_error_ms` | Signed beat error from the fit, measured from the drop (positive: even beats late); differs from the unlock figure when Tick and Tock take different times from unlock to drop. Across a break (in a `session` reading, also across a masked stretch) where the sign turns over, both beat errors are given as positive sizes, and the caveat `beat_error_as_size` says so: name no side from the sign then. The beat error to quote when `beat_error_source` is `drop` |
-| `overall.period_s` | Fitted beat period |
+| `overall.period_s` | Beat period, from the same fit or time gained as the rate |
 | `overall.jitter_us`, `jitter_us` | Scatter of single beats, microseconds (overall, and the median within 10 s windows) |
 | `overall.beats_used` | Beats in the fit |
 | `rate_p05`, `rate_p95` | 5th and 95th percentile of the rate in 10 s windows: how much the trace wanders. On the sound card's clock, like `rate_card_s_per_day`; correct them with the `clock` block's `ppm`, as `rate_s_per_day` is corrected, before setting them beside it |
@@ -442,7 +446,7 @@ JSON body:
 | `sample_rate`, `bph`, `lift_deg` | The recording and settings; `bph` is null where no regular beat is heard and no rate was set (`long/2`) |
 | `beats_found`, `clean_fraction` | Beats, and the fraction matched well; both 0 where no regular beat is heard, or while the verdict still waits (under 10 s of beats), and `beats.csv` then has no rows (`long/2`) |
 | `clock` | Null, or `{ points, rejected, span_s, ppm, rate_error_s_per_day, residual_ms, tracks_drift }`. `ppm` positive: sound card fast. `rate_error_s_per_day` is what the card adds to an uncorrected rate: negative for a fast card, whose rates read slow |
-| `overall` | As for `analyze` (rate corrected when `clock` is given), except `rate_s_per_day` and `period_s`: the time gained over the time heard, from the phase at each stretch's ends (#2093) |
+| `overall` | As for `analyze` (rate corrected when `clock` is given), except that `rate_s_per_day` and `period_s` are the time gained over the time heard at every length, from the phase at each stretch's ends (#2093); `analyze` and `session` read it so from 35 min heard (#3490) |
 | `rate_p05`, `rate_p95` | Spread of the rate over slices of about 1/400 of the run |
 | `amplitude_deg`, `amplitude_p05`, `amplitude_p95` | Median and spread |
 | `caveats[]` | `sides_by_count` (`count`) and `beat_error_as_size` (the take's beat errors and the slices' are sizes, positive, not signed) as for `analyze`, and `clock_sources_disagree` as for a `session` reading; empty when none. The printed summary's `Sides` and `Conditions` lines say the same |

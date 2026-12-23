@@ -404,7 +404,7 @@ impl StandSetup {
     }
 
     /// Take in what the thread answered.
-    fn poll(&mut self) {
+    pub(super) fn poll(&mut self) {
         while let Ok(a) = self.answers.try_recv() {
             let was = self.busy.take();
             match a {
@@ -781,9 +781,12 @@ impl TimegrapherApp {
         let Some(id) = self.stations[i].stand.clone() else {
             return;
         };
-        // Set Up moves the stand: not known where until it finishes, or
-        // turns back (#3449).
-        self.stand_motion(&id).set_lost(true);
+        // Set Up moves the stand: where its last turn read it no longer
+        // holds, and it isn't known where until Set Up finishes, or turns
+        // back (#3449).
+        let motion = self.stand_motion(&id);
+        motion.live.clear();
+        motion.set_lost(true);
         // A test's own stands: Set Up opens no controller of its own.
         #[cfg(test)]
         if super::stand_turn::tests::OPENER.with(|o| o.borrow().is_some()) {
@@ -795,6 +798,8 @@ impl TimegrapherApp {
         let mut s = StandSetup::open(ctx, id, self.station_title(i), self.stand_called(i));
         s.mark = Some(self.station_mark(i));
         s.rematch = at_match;
+        self.stands.set_ups.retain(|f| f.strong_count() > 0);
+        self.stands.set_ups.push(Arc::downgrade(&s.changed));
         self.stands.setup = Some(s);
     }
 

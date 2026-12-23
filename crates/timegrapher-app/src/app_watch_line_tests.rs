@@ -553,6 +553,65 @@ fn a_take_from_outside_keeps_its_own_watchs_name() {
     let _ = std::fs::remove_dir_all(base);
 }
 
+/// A take on show moved back to Unsorted Takes goes there with the bench:
+/// it names no watch, on the card, in the status bar or in its session
+/// file, and the next Listen is a Quick Listen (#3506).
+#[test]
+fn a_take_on_show_moved_to_unsorted_takes_names_no_watch() {
+    let base = std::env::temp_dir().join(format!("tg-app-unfile-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("Data");
+    let mut lib = library::Library::create(&root).unwrap();
+    let dir = lib.add(&library::Watch::new("Pepsi")).unwrap();
+    let pepsi = lib.find("Pepsi").unwrap().watch.id.clone();
+    drop(lib);
+    let take = dir.join(library::TAKES).join("a take");
+    let mut app = super::tests::opened_recording(&take, "take_part01-001.wav", 20.0);
+    std::fs::write(take.join(MANIFEST), "watch = \"Pepsi\"\nbph = 28800\n").unwrap();
+    app.bench.keeping.opened_path = take.display().to_string();
+    app.bench.take.watch = "Pepsi".into();
+    app.use_library(Some(root.clone()));
+    app.watches_view
+        .pick_again(watches_view::Picked::watch(pepsi));
+    assert_eq!(app.named_watch(), Some(("Pepsi".into(), true)));
+    // One that isn't on show goes alone.
+    let other = dir.join(library::TAKES).join("another");
+    std::fs::create_dir_all(&other).unwrap();
+    app.move_take(&other, "");
+    assert!(!other.exists() && !app.watches_view.quick_defaults);
+    assert_eq!(app.named_watch(), Some(("Pepsi".into(), true)));
+    app.move_take(&take, "");
+    let to = root
+        .join(library::UNSORTED)
+        .join(library::TAKES)
+        .join("a take");
+    assert!(to.is_dir() && !take.exists(), "{:?}", app.message);
+    assert_eq!(app.take_on_show(), Some(to.clone()));
+    assert_eq!(app.watches_view.shown(), watches_view::Picked::UNSORTED);
+    assert_eq!(app.named_watch(), None);
+    assert!(app.watches_view.quick_defaults);
+    assert_eq!(
+        std::fs::read_to_string(to.join(MANIFEST)).unwrap(),
+        "bph = 28800\n"
+    );
+    assert_eq!(
+        app.message.as_ref().map(|(m, _)| m.as_str()),
+        Some("Moved \"a take\" to Unsorted Takes.")
+    );
+    // Its session file can't be read: the reason is on a line of its own
+    // (Hugh 211 on PR #3607).
+    std::fs::write(to.join(MANIFEST), "watch = ").unwrap();
+    let why = library::unname_take(&to).unwrap_err();
+    app.unfiled(&to);
+    assert_eq!(
+        app.message.as_ref().map(|(m, _)| m.clone()),
+        Some(format!(
+            "\"a take\" is in Unsorted Takes, but still names its watch\n{why}"
+        ))
+    );
+    let _ = std::fs::remove_dir_all(base);
+}
+
 /// List Shows is in the Watches toolbar only once a watch has a field
 /// added: before that the calibre is its one choice, and a drop-down of
 /// one says nothing (#2342).
@@ -1078,17 +1137,16 @@ fn a_take_of_a_watch_asks_about_quick_listens_sound() {
     app.bench.recording.quick_listen = true;
     app.pick_watch(&pepsi);
     assert!(app.quick_unsaved(), "picking keeps the readings on show");
-    // New Watch… then Add Watch picks the watch it adds.
+    // New Watch… then Add Watch shows the page of the watch it adds, and
+    // the Bench keeps its own (#3577).
     app.watches_view.watch_form = Some(watches::Form {
         watch: library::Watch::new("Speedy"),
         new: true,
         error: None,
     });
     app.save_watch_form();
-    assert_eq!(
-        app.open_watch().map(|e| e.watch.name.clone()).as_deref(),
-        Some("Speedy")
-    );
+    assert_eq!(app.open_group().unwrap().watch.name, "Speedy");
+    assert_eq!(app.watches_view.watch_open, Some(pepsi));
     assert!(
         app.quick_unsaved(),
         "the readings on show are Quick Listen's"
@@ -1843,6 +1901,44 @@ fn a_watch_picked_over_a_recording_from_outside_leaves_the_card_the_takes() {
     // Cleared, the lift goes back to the one assumed, not Pepsi's own.
     app.set_calibre(String::new());
     assert_eq!(app.bench.take.lift_deg, DEFAULT_LIFT_DEG);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A watch clicked in the Watches list over a Quick Listen stopped: the
+/// card shows the Quick Listen's own settings, never "No Calibre" for a
+/// watch that has one, and a lift set on it isn't saved to the watch
+/// (#3317), which is only looked at (#3565). The next take is the
+/// watch's, and the card shows its calibre.
+#[test]
+fn a_watch_picked_over_a_stopped_quick_listen_leaves_the_card_the_takes() {
+    let c = timegrapher_core::calibres::find("2824-2").expect("ETA 2824-2 in the table");
+    let (mut app, base) = line_app("card-quick", &["Pepsi", "Seiko"], Some(&c.calibre));
+    assert!(app.quick_listen_ready(true));
+    app.reset_session(48000, "syn".into());
+    app.bench.session.listen();
+    let info = app.info("Quick", 48000, 16);
+    app.bench.session.recorder = Some(Recorder::start(&base.join("scratch"), info).unwrap());
+    for name in ["Pepsi", "Seiko"] {
+        app.list_pick(watch_id(&app, name));
+        assert_eq!(app.open_group().unwrap().watch.name, name);
+        assert!(app.bench.recording.live.is_some(), "the take stays on show");
+        let card = card_words(&mut app);
+        assert!(!card.contains("No Calibre"), "{name}: {card}");
+        assert!(card.contains("Not Set"), "{name}: {card}");
+        app.set_lift(55.0);
+        app.save_card_to_watch();
+        assert_eq!(app.open_group().unwrap().watch.lift, None, "{name}");
+        assert_eq!(app.open_watch().map(|e| &e.watch.name), None);
+    }
+    // Seiko, with no calibre, is said to have none once it is its take.
+    app.line_pick(Some(watch_id(&app, "Seiko")), true);
+    app.take_setup();
+    assert!(card_words(&mut app).contains("No Calibre"));
+    app.pick_watch(&watch_id(&app, "Pepsi"));
+    app.take_setup();
+    let card = card_words(&mut app);
+    assert!(card.contains(&c.calibre), "{card}");
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }

@@ -57,3 +57,13 @@ A station count is claimed for a machine when, over the whole run:
 Record each run's machine, operating system, station count, length and
 those figures in #1862. The supported limits the release states come
 from these numbers.
+
+## Before a release: a long take in under an hour
+
+Whether the window slows as a take grows is checked without waiting for
+the hours: the app's test `a_long_take_leaves_the_window_as_quick_as_a_short_one`
+replays 19 hours of a corpus take through one listening station, faster
+than real time, and compares the window's frames at 19 hours with those at
+one. It fails when the middle frame has doubled or any frame timed takes
+a second. It needs the take and is left out of the ordinary test runs. The head
+of `app_long_take_tests.rs` says how to run it.
