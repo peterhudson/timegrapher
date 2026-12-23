@@ -208,13 +208,14 @@ const READS: &str = "Reads";
 const LIMITS: &str = "Limits";
 /// Core's facts that can change as the stand is used, in the order shown,
 /// before the ones that can't.
-const CHANGING: [&str; 9] = [
+const CHANGING: [&str; 10] = [
     "Count",
     "Torque",
     "Moving",
     FAULTS,
     "Speed",
     "Load",
+    "Heaviest load",
     "Current",
     "Voltage",
     "Temperature",
@@ -683,6 +684,10 @@ impl TimegrapherApp {
         // One that failed as a turn began is nothing to say: the turn's
         // own reads follow. One of another stand's goes again below.
         let came = (self.stand_details_came()).filter(|d| d.is_ok() || !turning);
+        let came = came.map(|d| match self.stands.motions.get(&id) {
+            Some(m) => d.map(|d| m.live.with_loads(d)),
+            None => d,
+        });
         let live = (self.stands.motions.get(&id)).and_then(|m| m.live.last());
         let d = &mut self.stands.details;
         let of_this = d.of.as_ref() == Some(&id);

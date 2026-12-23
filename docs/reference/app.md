@@ -234,10 +234,16 @@ on or off; a turn that doesn't arrive leaves it at the last ones. The
 resting servo's read is only for show: it waits for a reply no longer
 than a check, never asks again, and never fails a turn. `timegrapher
 stand` and Set Up don't make it.
+**The heaviest load** (#3537) each servo read at a turn's checks is kept
+too. Each finished turn puts a line in the app log: every move it made,
+from and to, and its heaviest load; one stopped or failed puts none. The
+`Live` keeps the heaviest of all of them, and how many turns drove the
+servo, until the app closes; Details and Copy Details show it ("8.6% in
+12 turns").
 **Details** (#3342) shows both servos side by side: first what can
 change (what the app believes each should read, what it reads, then
-count, torque, moving, faults, speed, load, current, voltage and
-temperature), then its limits and the rest of core's
+count, torque, moving, faults, speed, load, the heaviest load of its
+turns, current, voltage and temperature), then its limits and the rest of core's
 `stand::bench::ServoRow::facts` (the same values as `timegrapher stand
 read`), the controller's port and when it was read. A value whose words
 change sits on blue, bold, until 1 s after they last changed; the first

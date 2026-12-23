@@ -834,7 +834,10 @@ is counted or kept.
   motor's phase current, 6.5 mA steps), `moving`, `firmware` and
   `servo_version` (major.minor), and the servo's own fault thresholds:
   `max_temperature_c`, `voltage_range_v` (low, high) and
-  `max_torque_pct`.
+  `max_torque_pct`. And its own protection from an overload (#3537,
+  registers 19 and 34 to 36, read only): `overload_protection` (whether
+  it is on), and at what figures: a load above `overload_torque_pct` for
+  `protection_time_s` then holds at `holding_torque_pct`.
   With `--every MS --for S` (1 to 60000 ms; above 0, at most 3600 s) it
   reads again on a fixed schedule from the first read (0, MS, 2 MS, ...
   up to S) and prints each read as it is made: with `--json` one
@@ -920,7 +923,9 @@ stand kept with the servo.
   set up), and the servo's own report as the `read` command above gives
   it: `speed_deg_per_s`, `load_pct`, `voltage_v`, `temperature_c`,
   `current_ma`, `moving`, `firmware`, `servo_version`,
-  `max_temperature_c`, `voltage_range_v`, `max_torque_pct` (#3342);
+  `max_temperature_c`, `voltage_range_v`, `max_torque_pct` (#3342),
+  `overload_protection`, `overload_torque_pct`, `protection_time_s`,
+  `holding_torque_pct` (#3537);
   `store_error` only when the store can't be read.
 - `jog`, `move` and `wiggle`: `controller`, `position` (the position's
   code for a `move` to one, else null), `wiggles` (0 but for a wiggle)

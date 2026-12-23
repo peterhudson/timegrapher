@@ -239,6 +239,8 @@ pub(crate) struct Controller {
     kept: Vec<(u8, u16)>,
     /// Shown both servos at each check of a move ([`Controller::follow`]).
     feed: Option<Feed>,
+    /// The heaviest load the servo driven last read on its way, %.
+    heaviest_pct: f64,
 }
 
 /// Held while a stand no one holds open is read for the Stand pane
@@ -262,6 +264,7 @@ impl Controller {
             left: Vec::new(),
             kept: Vec::new(),
             feed: None,
+            heaviest_pct: 0.0,
         }
     }
 
@@ -385,6 +388,12 @@ impl Controller {
     pub(crate) fn read(&mut self, id: u8) -> Result<u16> {
         let value = self.again(|b| b.present_position(id))?.value;
         one_turn(id, value)
+    }
+
+    /// The heaviest load the servo this controller drove last read at any
+    /// check of that move ([`Controller::arrive`]), %.
+    pub(crate) fn heaviest_pct(&self) -> f64 {
+        self.heaviest_pct
     }
 
     /// Everything the servo on `id` reports of itself, and its count,
@@ -541,6 +550,7 @@ impl Controller {
     /// [`MOVE_TIMEOUT`], but a hold as long as that ends the move.
     fn arrive(&mut self, id: u8, goal: u16) -> Result<u16> {
         let mut started = Instant::now();
+        self.heaviest_pct = 0.0;
         let mut last = None;
         let mut held: Option<Instant> = None;
         // How far off it was as it last got on, and when. In plain counts:
@@ -552,6 +562,7 @@ impl Controller {
             let asked = Instant::now();
             let read = self.again(|b| b.present(id))?;
             let now = one_turn(id, read.value.position)?;
+            self.heaviest_pct = self.heaviest_pct.max(read.value.load_pct);
             if let Some(f) = &mut self.feed {
                 f.read(id, now, &read, Some(true));
             }

@@ -798,8 +798,12 @@ impl Motion {
         to.clone().filter(|_| self.moving())
     }
 
-    /// A turn ended: there (`arrived`), or not known where.
+    /// A turn ended: there (`arrived`), or not known where. One that
+    /// finished goes in the log with its heaviest loads (#3537).
     pub(super) fn ended(&self, arrived: bool) {
+        if let Some(line) = self.live.take_turned() {
+            applog::info(&line);
+        }
         self.set_lost(!arrived);
         self.turns.fetch_add(1, Ordering::Relaxed);
         self.moving.store(false, Ordering::Relaxed);
