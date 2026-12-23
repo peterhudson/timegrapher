@@ -1122,3 +1122,134 @@ fn match_turns_a_known_stand_to_6_down_first() {
     // Not confirmed now, so the next Set Up matches by eye.
     assert_eq!(s.turn_to_drawing(stop()), Ok(false));
 }
+
+/// Vernon 416: Esc as Finish brings the stand back to 6 Down moves
+/// neither servo on, their torque off, by the controller's stop
+/// (`stop_part_way_leaves_the_stand_where_it_is_torque_off`). The app
+/// loses track of the stand, and Finish asked again brings it there.
+#[test]
+fn finish_stops_when_asked_and_can_be_asked_again() {
+    let p = scratch("finish-stop");
+    // Its own controller, so no other test shares its confirmation.
+    let (bus, _) = set_up([2048, 2048], &p);
+    let key = ControllerKey::Sim(44);
+    let sid = StandId::new(key.clone(), LOW, HIGH);
+    let info = ControllerInfo {
+        port: "sim:44".into(),
+        key,
+        product: None,
+        usb_ids: None,
+    };
+    let bench = Bench::over(info, Controller::new(Box::new(bus.clone())), &p);
+    let mut s = SetUp::on(bench, sid.clone(), p.clone());
+    s.keep_roles(PROTOTYPE).unwrap();
+    s.matched().unwrap();
+    s.go_to(try_poses()[0]).unwrap();
+    s.go_to(try_poses()[1]).unwrap();
+    crate::stand::turn::confirm(&sid);
+    let at = |bus: &SharedSim| [LOW, HIGH].map(|id| position(bus, id));
+    let before = at(&bus);
+    let stop = Arc::new(AtomicBool::new(true));
+    s.stop_on(Arc::clone(&stop));
+    let finish = |s: &mut SetUp| s.finish(StandLimits::REFERENCE, PositionNames::Crown);
+    let e = finish(&mut s).unwrap_err();
+    assert!(e.contains("was stopped before it arrived"), "{e}");
+    assert_eq!(at(&bus), before, "neither servo moved");
+    assert!(torque_off(&bus));
+    assert!(!crate::stand::turn::confirmed(&sid), "track lost");
+    // Cleared, as the person presses Yes again.
+    stop.store(false, Ordering::Relaxed);
+    finish(&mut s).unwrap();
+    let k = kept(&p);
+    assert_eq!(Some(position(&bus, LOW)), k.tilt.zero);
+    assert_eq!(Some(position(&bus, HIGH)), k.rotation.zero);
+    assert!(torque_off(&bus));
+}
+
+/// Every other move of Set Up's stops at the E-STOP too: Which Motor's,
+/// a jog, Try It's, and the turn to 6 Down's own stop leaves it on.
+#[test]
+fn no_move_of_set_up_starts_while_the_e_stop_is_on() {
+    let p = scratch("e-stop-moves");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    let e_stop = Arc::new(AtomicBool::new(false));
+    s.stop_on(Arc::clone(&e_stop));
+    assert_eq!(s.turn_to_drawing(Arc::default()), Ok(false));
+    e_stop.store(true, Ordering::Relaxed);
+    let before = [LOW, HIGH].map(|id| position(&bus, id));
+    let stopped = |r: Result<(), String>| {
+        let e = r.expect_err("it moved");
+        assert!(e.contains("was stopped before it arrived"), "{e}");
+    };
+    stopped(s.show(LOW).map(|_| ()));
+    stopped(s.show(HIGH).map(|_| ()));
+    stopped(s.jog(Role::Rotation, 10.0).map(|_| ()));
+    stopped(s.go_to(try_poses()[0]));
+    assert_eq!([LOW, HIGH].map(|id| position(&bus, id)), before);
+    assert!(torque_off(&bus));
+    e_stop.store(false, Ordering::Relaxed);
+    s.show(LOW).unwrap();
+    s.go_to(try_poses()[0]).unwrap();
+}
+
+/// The turn to 6 Down has a stop of its own; after it, the E-STOP stops
+/// Set Up's moves again (Vernon 416).
+#[test]
+fn the_turn_to_6_down_gives_the_e_stop_back() {
+    let p = scratch("e-stop-given-back");
+    let (bus, mut s) = set_up([2048, 2048], &p);
+    let key = ControllerKey::Sim(45);
+    s.id = StandId::new(key.clone(), LOW, HIGH);
+    let info = ControllerInfo {
+        port: "sim:45".into(),
+        key,
+        product: None,
+        usb_ids: None,
+    };
+    s.bench = Bench::over(info, Controller::new(Box::new(bus.clone())), &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    s.matched().unwrap();
+    s.finish(StandLimits::REFERENCE, PositionNames::Crown)
+        .unwrap();
+    // As the next Set Up finds it: known, nothing changed yet.
+    s.changed = false;
+    crate::stand::turn::confirm(&s.id);
+    let e_stop = Arc::new(AtomicBool::new(false));
+    s.stop_on(Arc::clone(&e_stop));
+    assert_eq!(s.turn_to_drawing(Arc::default()), Ok(true));
+    e_stop.store(true, Ordering::Relaxed);
+    let before = position(&bus, HIGH);
+    let e = s.jog(Role::Rotation, 10.0).expect_err("it moved");
+    assert!(e.contains("was stopped before it arrived"), "{e}");
+    assert_eq!(position(&bus, HIGH), before);
+}
+
+/// The E-STOP as Match centres a servo's seam: the servo isn't turned,
+/// its zero still is where the person matched it, and Match pressed
+/// again, with nothing moved since, finishes and brings it back there.
+#[test]
+fn match_stopped_keeps_where_it_was_matched() {
+    let p = scratch("match-stop");
+    let (bus, mut s) = set_up([2048, 300], &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    // Where the rotation's shaft is, whatever recentring did to its count.
+    let shaft = |bus: &SharedSim| {
+        let offset = bus.bus().offset(HIGH).expect("servo on the bus");
+        (position(bus, HIGH) + offset) % 4096
+    };
+    let matched_at = shaft(&bus);
+    let e_stop = Arc::new(AtomicBool::new(true));
+    s.stop_on(Arc::clone(&e_stop));
+    let e = s.matched().unwrap_err();
+    assert!(e.contains("was stopped before it arrived"), "{e}");
+    assert_eq!(shaft(&bus), matched_at, "not turned");
+    assert!(torque_off(&bus));
+    // As if it had been stopped part way to the middle of its limits.
+    let there = position(&bus, HIGH) + 100;
+    assert!(bus.bus().turn_by_hand(HIGH, there));
+    e_stop.store(false, Ordering::Relaxed);
+    s.matched().unwrap();
+    assert_eq!(shaft(&bus), matched_at, "back where it was matched");
+    let [r, t] = s.angles().unwrap();
+    assert!(r.abs() < 0.1 && t.abs() < 0.1, "{r}, {t}");
+}

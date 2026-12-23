@@ -160,7 +160,7 @@ pub(super) fn teach_step(ui: &mut egui::Ui, s: &mut StandSetup, names: PositionN
         .on_hover_text(FINISH_HINT)
         .clicked()
     {
-        s.ask(Ask::FinishTaught(names), Busy::Finishing);
+        s.finish(Ask::FinishTaught(names));
     }
 }
 

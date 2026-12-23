@@ -517,11 +517,16 @@ impl SetUp {
             tilt_deg: Some(0.0),
             rotation_deg: None,
         };
-        self.bench.centre(s.tilt.bus_id)?;
-        self.bench.move_to(level, Some(s.tilt.bus_id))?;
-        self.bench.centre(s.rotation.bus_id)?;
-        self.bench
-            .move_to(Target::Position(REST.code()), Some(s.rotation.bus_id))?;
+        let rest = Target::Position(REST.code());
+        for (id, to) in [(s.tilt.bus_id, level), (s.rotation.bus_id, rest)] {
+            let moved = (self.bench.centre(id)).and_then(|()| self.bench.move_to(to, Some(id)));
+            // Stopped or failed: the app has lost track of the stand, as
+            // of any turn.
+            if let Err(e) = moved {
+                crate::stand::turn::forget(&self.id);
+                return Err(e);
+            }
+        }
         Ok(missed)
     }
 
