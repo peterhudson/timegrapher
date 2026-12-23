@@ -113,7 +113,7 @@ fn delete_pending(e: &AudioError) -> bool {
 /// is read from its FLAC too, as one already gone is.
 /// A folder, such as a take folder, is read as its one recording
 /// ([`recording_of`]).
-pub(crate) fn kept<T>(
+pub fn kept<T>(
     path: &Path,
     mut read: impl FnMut(&Path) -> Result<T, AudioError>,
 ) -> Result<T, AudioError> {
@@ -157,8 +157,8 @@ fn recording_of(dir: &Path) -> Result<std::path::PathBuf, AudioError> {
 }
 
 /// The FLAC that `path` was kept as, when `path` names a WAV that is no
-/// longer there and that FLAC is ([`kept`]'s rule, for a reader of its
-/// own such as the app's Scope).
+/// longer there and that FLAC is ([`kept`]'s rule). A reader of the
+/// sound uses [`kept`], as the WAV can go between this look and its open.
 pub fn kept_path(path: &Path) -> Option<std::path::PathBuf> {
     if !crate::flac::is_wav(path) || path.exists() {
         return None;
