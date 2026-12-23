@@ -141,6 +141,12 @@ impl TimegrapherApp {
         ));
         // A stand picked for the station turns the watch (#3030).
         self.stand_begins_test();
+        // By hand, on a take listening behind: from the sound of this Start.
+        let late = self.late_by_hand_s();
+        let from = self.heard_now().filter(|_| late > 0.0);
+        if let (Some(t), Some(now)) = (self.bench.test.guided.as_mut(), from) {
+            t.begins_at(now + late);
+        }
         self.bench.test.positions_take = true;
         self.bench.test.guided_unused.clear();
         self.bench.test.guided_measured.clear();
@@ -1092,15 +1098,18 @@ impl TimegrapherApp {
     /// the step it asks for, then the strip's not-used and measured
     /// stretches and the mask follow the test.
     pub(super) fn apply_guided_action(&mut self, action: guided::Action, now: f64) {
+        let late = self.late_by_hand_s();
         let Some(mut test) = self.bench.test.guided.take() else {
             return;
         };
+        // The watch moved by hand, the sound from before now still to come.
+        let moved = now + late;
         match action {
             // Noted in the take like a position picked by hand, so its
             // session.json follows the test. After the last stop there is
             // no Next: the test ends by itself.
             guided::Action::Next => {
-                if let Some(p) = test.advance(now) {
+                if let Some(p) = test.advance(moved) {
                     self.change_position(p);
                 }
             }
@@ -1110,9 +1119,9 @@ impl TimegrapherApp {
                 self.bench.test.guided = Some(test);
                 return self.measure_last_again();
             }
-            guided::Action::Redo => test.redo(now),
+            guided::Action::Redo => test.redo(moved),
             guided::Action::Pause => test.pause(now),
-            guided::Action::Resume => test.resume(now),
+            guided::Action::Resume => test.resume(moved),
             guided::Action::ClearEarlier => {}
         }
         self.put_test_back(test, now);

@@ -678,9 +678,11 @@ impl TimegrapherApp {
     }
 
     /// Whether a held stand of this bench's was stopped part way through
-    /// a turn, which it finishes as it resumes.
+    /// a turn, which it finishes as it resumes, or is there with the sound
+    /// up to then still to come: either way the watch settles at its arrival.
     pub(super) fn bench_turning(&mut self) -> bool {
         self.bench_held_at().is_some_and(|h| h.to.is_some())
+            || self.bench_stands().iter().any(|s| s.catching_up())
     }
 
     /// Let this bench's held stands go on: a turn stopped part way
@@ -703,7 +705,8 @@ impl TimegrapherApp {
     pub(super) fn resume_bench(&mut self, turning: bool) {
         // The card's turn goes on, and the status bar says so again; one
         // that had arrived has nothing left to say.
-        let going = (self.bench.test.card_turn.as_ref()).and_then(|t| t.going_to());
+        let going = (self.bench.test.card_turn.as_mut())
+            .and_then(|t| t.going_to().filter(|_| !t.stand_mut().catching_up()));
         let held = (self.message.as_ref()).is_some_and(|(m, _)| m == HELD_LINE);
         match going {
             Some(p) if held => {
@@ -719,6 +722,9 @@ impl TimegrapherApp {
                 from = Some(self.hold_whole(n).map_or(f, |w| w.min(f)));
             }
         }
+        // Sound from while it was held is still to come: masked with it.
+        let late = if turning { 0.0 } else { self.late_s() };
+        let now = now.map(|n| n + late);
         let mut settle = now.map_or(0.0, |n| self.owed_settle(n));
         self.mask_turn(from, now.map(|n| n + settle));
         if let (Some(from), Some(now)) = (from, now) {
@@ -862,7 +868,7 @@ impl TimegrapherApp {
             (None, Some(back)) => format!("{name}: turns back to {back}, then settles"),
             (None, None) => format!(
                 "{name}: settles at {}, then measures the time it had left",
-                self.shown_position().name_in(names)
+                self.watch_at().name_in(names)
             ),
         };
         if let Some(r) = self.bench.test.plan_run.as_ref() {

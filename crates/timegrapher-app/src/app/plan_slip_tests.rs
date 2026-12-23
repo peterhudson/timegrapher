@@ -590,7 +590,7 @@ fn a_visit_never_starts_in_sound_from_before_its_turn() {
     use std::sync::atomic::{AtomicBool, Ordering};
     const TICKS: usize = 32;
     const BEHIND: usize = 15;
-    const AFTER: usize = 60;
+    const AFTER: usize = 300;
     let release = std::sync::Arc::new(AtomicBool::new(false));
     let mut b = bench("behind", &[cycle(HOURS)]);
     open_fakes_holding(&b.log, CorePosition::CB, &release);

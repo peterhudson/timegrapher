@@ -692,6 +692,7 @@ impl TimegrapherApp {
             None => d,
         });
         let live = (self.stands.motions.get(&id)).and_then(|m| m.live.last());
+        let arrived = (self.stands.motions.get(&id)).is_some_and(|m| m.unheard());
         let d = &mut self.stands.details;
         let of_this = d.of.as_ref() == Some(&id);
         let edge = std::mem::replace(&mut d.was_turning, turning) && !turning;
@@ -707,7 +708,7 @@ impl TimegrapherApp {
             // older than what Details read since.
             if n != d.live_read && (turning || edge) && !read_now {
                 d.got = Some((Ok(read), local_now()));
-                d.got_turns = turns + usize::from(turning);
+                d.got_turns = turns + usize::from(turning && !arrived);
             }
             d.live_read = n;
         }
@@ -745,16 +746,14 @@ impl TimegrapherApp {
         let at = read.pose();
         let here = self.shown_position().core().into();
         let motion = self.stand_motion(id);
-        if self.position_editable()
-            || self.stand_doing() != Some(position_card::StandDoing::Held)
-            || motion.last_stop() != Some(here)
-        {
+        if self.position_editable() || motion.last_stop() != Some(here) {
             return;
         }
         let Some(goal) = self.stand_pane_pose() else {
             return;
         };
-        if !timegrapher_core::stand::turn::rests_at(at, goal) {
+        // Said once.
+        if !motion.lost() && !timegrapher_core::stand::turn::rests_at(at, goal) {
             applog::warn("the stand no longer holds the watch where its test turned it");
             motion.set_lost(true);
         }
