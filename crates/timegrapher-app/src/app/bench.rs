@@ -425,6 +425,9 @@ impl TimegrapherApp {
                     a.pump();
                 }
                 a.bench_frame(false);
+                // Its takes are let go once read, its tab shown or not
+                // (#3695).
+                a.run_down_follow();
             });
         }
     }
