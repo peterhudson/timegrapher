@@ -81,6 +81,12 @@ pub(super) const POISE_READING_INSIDE: &str = "The Watches folder can't move whi
      are being read for the Dynamic Poise test. Wait for that to finish, then choose Move \
      Watches… again.";
 
+/// Move Watches… while an opened test's results in the folder are being
+/// read again (#3696).
+pub(super) const TEST_READING_INSIDE: &str = "The Watches folder can't move while a take in it \
+     is being read for the Positions Test. Wait for that to finish, then choose Move Watches… \
+     again.";
+
 /// Move Watches… while a plan run's takes in the folder are being read
 /// for Open Run-Down (Felix 66 on #3295).
 pub(super) const RUN_DOWN_READING_INSIDE: &str = "The Watches folder can't move while takes in \
@@ -474,6 +480,9 @@ impl TimegrapherApp {
         }
         if self.playing_in(root) {
             return Some(PLAYING_INSIDE);
+        }
+        if self.results_reading_under(root) {
+            return Some(TEST_READING_INSIDE);
         }
         if self.poise_reading_under(root) {
             return Some(POISE_READING_INSIDE);

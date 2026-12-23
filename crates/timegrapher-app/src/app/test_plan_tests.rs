@@ -454,6 +454,53 @@ fn new_test_sets_the_plan_up_and_cancel_test_takes_it_down() {
     assert_eq!(app.ready_test(), None);
 }
 
+/// #3730: while the Bench listens to a watch's take, every pane's New Test
+/// is greyed and says why; over a Quick Listen it can be pressed.
+#[test]
+fn new_test_is_greyed_while_a_watchs_take_listens() {
+    use crate::app::not_known::tests::Heard;
+    type Toolbar = fn(&mut TimegrapherApp, &mut egui::Ui);
+    let toolbars: [(NewTake, Toolbar); 5] = [
+        (NewTake::TestPlan, |a, ui| {
+            a.pane_tools(ui, Pane::TestPlan);
+        }),
+        (NewTake::Positions, |a, ui| a.positions_settings(ui)),
+        (NewTake::Poise, |a, ui| a.poise_settings(ui)),
+        (NewTake::Complication, |a, ui| a.complication_settings(ui)),
+        (NewTake::PowerReserve, |a, ui| a.reserve_settings(ui)),
+    ];
+    let mut b = Heard::from(app_with("listens", &[morning()]), "new-test");
+    b.hears(5.0);
+    for quick in [true, false] {
+        b.app.bench.recording.quick_listen = quick;
+        let why = (!quick).then_some("Stop the take on the Bench first.");
+        assert_eq!(b.app.new_test_why_not(), why);
+        for (kind, bar) in toolbars {
+            let ctx = themed();
+            let mut grey = Color32::TRANSPARENT;
+            let out = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    grey = theme::pal(ui).text_tertiary;
+                    ui.horizontal(|ui| bar(&mut b.app, ui));
+                });
+            });
+            let ink = out.shapes.iter().find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == "New Test" => {
+                    Some(t.galley.job.sections[0].format.color)
+                }
+                _ => None,
+            });
+            assert_eq!(ink.expect("drawn") == grey, !quick, "{kind:?}");
+        }
+    }
+    b.app.new_take(NewTake::TestPlan, false);
+    assert!(b.app.running() && b.app.ready_test().is_none(), "left be");
+    b.app.bench.recording.quick_listen = true;
+    b.app.new_take(NewTake::TestPlan, false);
+    assert_eq!(b.app.ready_test(), Some(NewTake::TestPlan));
+    assert!(!b.app.running(), "the Quick Listen stopped");
+}
+
 #[test]
 fn start_plan_is_greyed_saying_a_plan_needs_a_stand() {
     let mut app = app_with("stand", &[morning()]);
@@ -545,6 +592,56 @@ fn an_old_plans_steps_take_the_apps_settle_and_each_position() {
     assert_eq!(timings(&app), [(15.0, 45.0), (15.0, 45.0)]);
 }
 
+/// A Cycle held in one position shows no Settle or Each Position, and
+/// keeps both for when it has more; an Until's number has its unit in its
+/// box, the words after it outside (#3706).
+#[test]
+fn one_position_shows_no_times_and_an_untils_unit_is_in_its_box() {
+    let until = plan::Until::HoursAfterWind { h: 24.0 };
+    let shown = |positions: RunDownPositions, until: plan::Until| {
+        let plan = Plan {
+            name: "One".into(),
+            steps: vec![Step::cycle(positions, until).timed(60.0, 600.0)],
+        };
+        let mut app = app_with("one", &[plan]);
+        let texts = drawn_by(&mut app, 1000.0, |app, ui| app.plans_page(ui));
+        let kept = app.plans.list()[0].steps[0].timings();
+        assert_eq!(kept, (60.0, 600.0), "both kept");
+        texts.into_iter().map(|(t, _)| t).collect::<Vec<_>>()
+    };
+    let one = |code: &str| RunDownPositions::One(code.into());
+    let chosen = RunDownPositions::Chosen(vec!["CL".into()]);
+    for p in [RunDownPositions::Current, one("DU"), chosen] {
+        let texts = shown(p.clone(), until);
+        for w in ["Settle", "Each Position", "1 min", "10 min"] {
+            assert!(!texts.iter().any(|t| t == w), "{p:?}: {w} in {texts:?}");
+        }
+    }
+    for p in [RunDownPositions::CycleSix, RunDownPositions::CycleList] {
+        let texts = shown(p.clone(), until);
+        for w in ["Settle", "Each Position", "1 min", "10 min"] {
+            assert!(texts.iter().any(|t| t == w), "{p:?}: no {w} in {texts:?}");
+        }
+    }
+    for (until, number, after) in [
+        (until, "24 h", Some("after winding")),
+        (plan::Until::ForH { h: 30.0 }, "30 h", None),
+        (plan::Until::VerticalsAtOrUnder { deg: 190.0 }, "190°", None),
+        (
+            plan::Until::FallenBy { deg: 70.0 },
+            "70°",
+            Some("from full wind"),
+        ),
+    ] {
+        let texts = shown(one("DU"), until);
+        assert!(texts.iter().any(|t| t == number), "{number}: {texts:?}");
+        for w in ["after winding", "from full wind"] {
+            let there = texts.iter().any(|t| t == w);
+            assert_eq!(there, after == Some(w), "{number}: {w} in {texts:?}");
+        }
+    }
+}
+
 /// Settings › Test Plans draws a card per plan, up to three across, then
 /// New Plan's tile; one column at 1000 and 800 (Hugh 199). The cards
 /// stretch edge to edge (Hugh 211 on #3340).
@@ -588,9 +685,10 @@ fn the_test_plans_page_draws_each_plan_as_a_card_then_new_plan() {
         let kinds = lines(&["Positions Test", "Dynamic Poise", "Cycle"]);
         let settles = lines(&["Settle"]);
         let eaches = lines(&["Each Position", "Each Stop"]);
-        assert_eq!((kinds.len(), settles.len(), eaches.len()), (5, 5, 5), "{w}");
-        for k in 0..5 {
-            let line2 = settles[k];
+        // None for the third, held in one position (#3706).
+        assert_eq!((kinds.len(), settles.len(), eaches.len()), (5, 4, 4), "{w}");
+        for (row, k) in [0, 1, 3, 4].into_iter().enumerate() {
+            let line2 = settles[row];
             assert!(
                 line2.top() >= kinds[k].bottom(),
                 "{w}: step {k} Settle on line 1"
@@ -602,7 +700,7 @@ fn the_test_plans_page_draws_each_plan_as_a_card_then_new_plan() {
                 "{w}: step {k} Settle past its row"
             );
             assert!(
-                (eaches[k].center().y - line2.center().y).abs() < 1.0,
+                (eaches[row].center().y - line2.center().y).abs() < 1.0,
                 "{w}: step {k} Each not beside Settle: {texts:?}"
             );
         }
@@ -610,7 +708,7 @@ fn the_test_plans_page_draws_each_plan_as_a_card_then_new_plan() {
         let untils = lines(&["until it stops", "until hours after winding"]);
         let cycles = lines(&["Cycle"]);
         assert_eq!(cycles.len(), untils.len(), "{w}: a Until per Cycle");
-        for (cycle, until) in cycles.iter().zip(&untils) {
+        for (cycle, until) in cycles.iter().zip(&untils).skip(1) {
             let settle = (settles.iter().find(|r| r.top() >= cycle.bottom())).unwrap();
             assert!(
                 (settle.center().y - until.center().y).abs() < 1.0,
@@ -709,7 +807,7 @@ fn a_plans_pencil_or_name_selects_the_name_to_type_over() {
 }
 
 /// A Cycle's hours are typed as hours: "24" with ":30" after it is 24 h
-/// 30 min, shown as 24.5 (#3462).
+/// 30 min, shown as 24.5 h (#3462).
 #[test]
 fn a_cycles_hours_are_typed_as_hours() {
     let ctx = themed();
@@ -721,13 +819,14 @@ fn a_cycles_hours_are_typed_as_hours() {
     let mut app = app_with("hours", &[plan]);
     plans_shown(&mut app, &ctx, vec![]);
     let texts = plans_shown(&mut app, &ctx, vec![]);
-    let hours = *find(&texts, "24");
-    let end = egui::pos2(hours.right() - 0.5, hours.center().y);
+    // Clicked between the number and its h.
+    let hours = *find(&texts, "24 h");
+    let end = egui::pos2(hours.left() + 0.6 * hours.width(), hours.center().y);
     click_and_type(&mut app, &ctx, end, ":30");
     let until = plan::Until::ForH { h: 24.5 };
     let kept = &app.plans.list()[0].steps[0];
     assert_eq!(*kept, Step::cycle(RunDownPositions::CycleSix, until));
-    find(&plans_shown(&mut app, &ctx, vec![]), "24.5");
+    find(&plans_shown(&mut app, &ctx, vec![]), "24.5 h");
 }
 
 /// Plan cards fill upwards (Hugh 211 on #3340): three across at 2560, a

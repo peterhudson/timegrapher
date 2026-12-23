@@ -46,6 +46,9 @@ pub struct Cycled {
     pub stopped_in: Option<String>,
 }
 
+/// [`Cycled::text`] for a run held in one position.
+const HELD_ONE: &str = "The stand held the watch in one position.";
+
 impl Cycled {
     /// The ended run's cycle in words, for its Info, positions in
     /// `names` (Hugh 167 on #3114): "The stand turned the watch, 1 min in
@@ -53,12 +56,18 @@ impl Cycled {
     /// (CL, 6H)." The positions visited are named once, in the sentence
     /// before it; the last sentence only where the record names the
     /// position it stopped in.
+    ///
+    /// Held in one position throughout, it gives no time in each (#3706).
     pub fn text(&self, names: PositionNames) -> String {
-        let mut out = format!(
-            "The stand turned the watch, {} in each position after a {} settle.",
-            duration_text(self.each_s),
-            duration_text(self.settle_s)
-        );
+        let mut out = if self.positions.len() == 1 {
+            HELD_ONE.to_string()
+        } else {
+            format!(
+                "The stand turned the watch, {} in each position after a {} settle.",
+                duration_text(self.each_s),
+                duration_text(self.settle_s)
+            )
+        };
         if let Some(p) = self.stopped_in.as_deref() {
             let named = Position::parse(p).map_or_else(|| p.to_string(), |p| p.label_in(names));
             out += &format!(" The watch stopped in {named}.");
@@ -390,8 +399,11 @@ impl Cycle {
     /// The cycle in words while it runs, positions in `names`, as the
     /// Power Reserve pane's Positions menu names them: "The stand turns
     /// the watch through DU DD CD CL CU CR, 1 min in each after a 20 s
-    /// settle."
+    /// settle." Through one, it gives no time in it (#3706).
     pub fn text(&self, names: PositionNames) -> String {
+        if let [p] = self.positions[..] {
+            return format!("The stand holds the watch in {}.", p.short_in(names));
+        }
         let codes: Vec<String> = self.positions.iter().map(|p| p.short_in(names)).collect();
         format!(
             "The stand turns the watch through {}, {} in each after a {} settle.",
@@ -473,6 +485,20 @@ pub fn last_held(visits: &[Visit]) -> &str {
         .rfind(|v| v.counts() || v.to_s != Some(v.from_s)))
     .or(visits.last())
     .map_or("", |v| v.position.as_str())
+}
+
+/// Of a run that stopped at audio second `end_s` inside the Settle after a
+/// turn: where the visit read last before it ended, the turn's start. None
+/// where the last visit is read, was left out, or none was read before it
+/// (#3681).
+pub fn read_before_settle(visits: &[Visit], end_s: f64) -> Option<f64> {
+    let (last, before) = visits.split_last()?;
+    if !last.counts() || end_s >= last.measure_from_s {
+        return None;
+    }
+    (before.iter())
+        .rfind(|v| v.counts() && v.to_s.is_some_and(|to| v.measure_from_s < to))?
+        .to_s
 }
 
 /// What a cycled run reads of its take up to audio second `end_s`: each

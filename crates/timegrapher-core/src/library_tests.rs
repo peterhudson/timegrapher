@@ -1655,6 +1655,33 @@ fn only_a_kept_take_beside_it_replaces_a_take() {
     let _ = fs::remove_dir_all(&elsewhere);
 }
 
+/// Which positions a take's Positions Test was of, from its results file:
+/// its `stops`, or the six or ten by the positions read; a stop only a
+/// later build knows reads as none, and a file that can't be read is
+/// refused, not taken for the six (#3727).
+#[test]
+fn a_takes_test_says_which_positions_it_was_of() {
+    use crate::session::Position::{H1h30, CB};
+    let dir = std::env::temp_dir().join(format!("otg-lib-test-list-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    assert_eq!(positions_test_list(&dir), Ok(None));
+    let list = |text: &str| {
+        fs::write(dir.join(POSITIONS_TEST_FILE), text).unwrap();
+        positions_test_list(&dir)
+    };
+    let picked = r#"{"positions": [{"position": "DD"}], "stops": ["CB", "1H30"]}"#;
+    assert_eq!(list(picked), Ok(Some(vec![CB, H1h30])));
+    let six = r#"{"positions": [{"position": "DD"}, {"position": "CR"}]}"#;
+    assert_eq!(list(six), Ok(Some(Position::ALL.to_vec())));
+    let later = r#"{"positions": [{"position": "DD"}], "stops": [{"spiral": 1}]}"#;
+    assert_eq!(list(later), Ok(Some(Position::ALL.to_vec())));
+    assert_eq!(list("{}"), Ok(None));
+    let refused = list("{").unwrap_err();
+    assert!(refused.contains(POSITIONS_TEST_FILE), "{refused}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// Two programs adding a take of one name to one watch at once (the app,
 /// and the command line adding while the app is open) each put theirs
 /// together in a folder of its own, and the second in gets the next free

@@ -455,9 +455,14 @@ impl TakeReadings {
         &self.poise
     }
 
-    /// Ask for the row of the Dynamic Poise Test's take in `dir`
+    /// Ask for the row of the guided test's take in `dir`
     /// ([`PoiseRows::want`]), unless held while the Watches folder moves.
-    pub fn want_poise(&mut self, dir: &Path, asked: &PoiseKey, key: impl FnOnce() -> PoiseKey) {
+    pub fn want_poise(
+        &mut self,
+        dir: &Path,
+        asked: &PoiseKey,
+        key: impl FnOnce() -> Option<PoiseKey>,
+    ) {
         if !self.held {
             self.poise.want(dir, asked, key);
         }

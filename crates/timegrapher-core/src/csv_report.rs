@@ -159,20 +159,16 @@ pub fn positions_listed(
         sep,
     );
     out.push('\n');
-    out += &line(
-        &[
-            "Vertical less horizontal rate (s/d)".into(),
-            num(ix.dvh_rate, base_digits::RATE),
-        ],
-        sep,
-    );
-    out += &line(
-        &[
-            "Vertical less horizontal amplitude (°)".into(),
-            num(ix.dvh_amplitude, base_digits::AMPLITUDE),
-        ],
-        sep,
-    );
+    let dvh = [
+        ("rate (s/d)", ix.dvh_rate, base_digits::RATE),
+        ("amplitude (°)", ix.dvh_amplitude, base_digits::AMPLITUDE),
+    ];
+    for (of, v, digits) in dvh.into_iter().filter(|_| pf.six) {
+        out += &line(
+            &[format!("Vertical less horizontal {of}"), num(v, digits)],
+            sep,
+        );
+    }
     let notes = ix.beat_error_max_sentence(h.names).into_iter().chain(
         readings
             .iter()
@@ -182,7 +178,7 @@ pub fn positions_listed(
     for n in notes.chain(ix.beat_error_note(label)).chain(run) {
         out += &line(&[n], sep);
     }
-    if let Some(c) = earlier.and_then(|e| comparison(e, figures, h.names, sep)) {
+    if let Some(c) = earlier.and_then(|e| comparison(e, (figures, list), h.names, sep)) {
         out.push('\n');
         out += &c;
     }
@@ -286,10 +282,12 @@ pub fn se_cell(figure: Option<f64>, se: Option<f64>, digits: usize) -> String {
 /// The 24 hour half set against the full-wind test (core
 /// [`session::comparison`]): a head, each position's rate and amplitude
 /// at full wind and now and the change, then Im, Ie and any note on the
-/// amplitudes. None when the two share no position.
+/// amplitudes. Im and Ie only where the later test's `list` holds the six
+/// ([`crate::stop::table::holds_the_six`]). None when the two share no
+/// position.
 pub fn comparison(
     e: Earlier,
-    later: &[SourcedFigures],
+    (later, list): (&[SourcedFigures], &[Position]),
     names: crate::position_names::PositionNames,
     sep: char,
 ) -> Option<String> {
@@ -319,21 +317,12 @@ pub fn comparison(
         }
         out += &line(&cells, sep);
     }
-    out.push('\n');
-    out += &line(
-        &[
-            format!("{}, s/d", session::IM_NAME),
-            num(c.im, base_digits::RATE),
-        ],
-        sep,
-    );
-    out += &line(
-        &[
-            format!("{}, s/d", session::IE_NAME),
-            num(c.ie, base_digits::RATE),
-        ],
-        sep,
-    );
+    if crate::stop::table::holds_the_six(list) {
+        out.push('\n');
+        for (name, v) in [(session::IM_NAME, c.im), (session::IE_NAME, c.ie)] {
+            out += &line(&[format!("{name}, s/d"), num(v, base_digits::RATE)], sep);
+        }
+    }
     if let Some(n) = c.amplitude_note(e.hours) {
         out += &line(&[n], sep);
     }
