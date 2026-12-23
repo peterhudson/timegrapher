@@ -1489,7 +1489,7 @@ fn read_placed_clock(
     })?;
     let mut from = clock_from(text.is_some(), usb_ppm, correction_ppm).filter(|_| fit.is_some());
     place(fit.as_mut());
-    let uncorrected = usb_ppm.is_none() && !fit.as_ref().is_some_and(ClockFit::corrects);
+    let uncorrected = !fit.as_ref().is_some_and(ClockFit::corrects);
     if let Some(ask) = ask.filter(|_| uncorrected) {
         correction_known = ask()?;
         if let Some((ppm, _)) = correction_known {

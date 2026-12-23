@@ -2062,10 +2062,12 @@ fn a_short_session_saved_either_way_opens_on_the_kept_correction() {
         let root = std::env::temp_dir().join(format!("tg-app-short-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
+        let fit = timegrapher_core::take::clock(None, 0, 0, None, Some(-20.0), 1500.0);
+        let fit = fit.unwrap().unwrap();
         let mut store = clockstore::ClockStore::default();
         store.set(clockstore::DeviceClock::from_fit(
             "test",
-            &timegrapher_core::clock::ClockFit::fixed(-20.0, 1500.0),
+            &fit,
             "2026-10-20T10:00:00Z".into(),
             "measure",
         ));
