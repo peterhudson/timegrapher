@@ -234,16 +234,14 @@ impl TimegrapherApp {
                     }
                     if self.run_down_offered() {
                         ui.add_space(8.0);
-                        let reading = matches!(
-                            self.bench.test.run_down,
-                            Some(super::run_down_view::RunDownView::Reading(_))
-                        );
+                        let busy = self.watches_busy();
                         let open = ui
-                            .add_enabled(!reading, egui::Button::new(run_down::OPEN_RUN_DOWN))
+                            .add_enabled(busy.is_none(), egui::Button::new(run_down::OPEN_RUN_DOWN))
                             .on_hover_text(run_down::OPEN_RUN_DOWN_HINT)
+                            .on_disabled_hover_text(busy.unwrap_or_default())
                             .clicked();
                         if open {
-                            self.open_run_down(ui.ctx());
+                            self.open_run_down();
                         }
                     }
                     return;

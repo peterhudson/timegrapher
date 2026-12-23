@@ -133,11 +133,15 @@ impl TimegrapherApp {
     }
 
     /// Bench `i`'s tab name: its station's name as shown; on a take's own
-    /// tab, the take's folder or file name.
+    /// tab, the take's folder or file name, or the plan whose run is open
+    /// there (#3437).
     pub(super) fn tab_name(&self, i: usize) -> String {
         let b = self.bench_at(i);
         if !b.take_only {
             return self.station_title(b.station);
+        }
+        if let Some(r) = &b.test.run_down {
+            return r.plan().to_string();
         }
         let k = &b.keeping.opened_path;
         let path = if k.is_empty() {
@@ -153,8 +157,12 @@ impl TimegrapherApp {
     pub(super) fn tab_hint(&self, i: usize) -> String {
         let b = self.bench_at(i);
         if b.take_only {
+            let what = match b.test.run_down {
+                Some(_) => "run-down",
+                None => "take",
+            };
             return format!(
-                "{} is a take in a tab of its own. It doesn't listen.",
+                "{} is a {what} in a tab of its own. It doesn't listen.",
                 self.tab_name(i)
             );
         }
@@ -661,8 +669,8 @@ impl TimegrapherApp {
         self.take_tab_settled();
     }
 
-    /// A take's own tab holds its take and nothing else, so a take tab
-    /// with no take on show and nothing left that could open one (no read
+    /// A take's own tab holds its take, or a plan run opened over it, and
+    /// nothing else, so a take tab with neither on show and nothing left that could open one (no read
     /// under way, no Open question, no add to a watch, no question asked
     /// on it) goes. That is an open that failed or was called off, or a
     /// take let go later: New Session, another watch picked, the take
@@ -679,6 +687,7 @@ impl TimegrapherApp {
             b.take_only
                 && b.take_on_show().is_none()
                 && b.recording.batch.is_none()
+                && b.test.run_down.is_none()
                 && k.open_ask.is_none()
                 && k.take_add.is_none()
                 && !asked
