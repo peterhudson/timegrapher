@@ -3195,19 +3195,23 @@ pub fn kept_table_in(full: &FullWind, order: &[session::Position]) -> Table {
     )
 }
 
-/// The positions saved test `full` ran: My List's stops it kept, else
-/// the six, or ten where it measured a 45° stop ([`List::holding`]).
+/// The positions saved test `full` ran, by core's rule, which `session`
+/// reads the same file by (core `stop::table::kept_list`).
 fn kept_order(full: &FullWind) -> Vec<Position> {
-    match Test::of_stops(&full.stops) {
-        Some(t) => t.order,
-        None => held_order(&kept_figures(full)).to_vec(),
-    }
+    order_kept(&full.stops, &kept_figures(full))
 }
 
 /// The positions a test with `figures` ran: the six, or ten where it
-/// measured a 45° stop ([`List::holding`]).
-fn held_order(figures: &[SourcedFigures]) -> &'static [Position] {
-    List::holding(figures.iter().filter_map(|f| Position::of_core(f.0))).order()
+/// measured a 45° stop.
+fn held_order(figures: &[SourcedFigures]) -> Vec<Position> {
+    order_kept(&[], figures)
+}
+
+/// Core `stop::table::kept_list` in the app's positions.
+fn order_kept(stops: &[Stop], figures: &[SourcedFigures]) -> Vec<Position> {
+    let read: Vec<session::Position> = figures.iter().map(|f| f.0).collect();
+    let list = timegrapher_core::stop::table::kept_list(stops, &read);
+    list.into_iter().filter_map(Position::of_core).collect()
 }
 
 /// The positions of the table shown above the Full Wind section, top to
@@ -3661,7 +3665,7 @@ pub fn kept_rows_text(readings: &[Reading], kind: Kind, about: &About, sep: char
     }
     let figures = text_report::figures(readings);
     let order = csv_report::order_of(&figures);
-    let list = cores(held_order(&figures));
+    let list = cores(&held_order(&figures));
     csv_report::positions_listed(&head, &figures, readings, None, (&order, &list), sep)
 }
 
@@ -3776,7 +3780,7 @@ pub fn kept_report_text(
     match kind {
         Kind::Positions => {
             let figures = text_report::figures(readings);
-            let list = cores(held_order(&figures));
+            let list = cores(&held_order(&figures));
             // The rows as `readings` has them, the table's own order: the
             // card's for This Take (#1705), the test's for one opened.
             let order: Vec<_> = figures.iter().map(|f| f.0).collect();

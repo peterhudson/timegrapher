@@ -1,0 +1,225 @@
+//! `session` on a Positions Test's take is over the positions the test was
+//! of, which its results file keeps, and names no figure over positions it
+//! wasn't of (#3727; Norm 262's table on #3705).
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use timegrapher_core::audio::write_wav;
+use timegrapher_core::synth::{generate, SynthConfig};
+
+struct Dir(PathBuf);
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A take of `read`, each position's code and rate, 30 s apiece.
+fn take(name: &str, read: &[(&str, f64)]) -> Dir {
+    let name = format!("tg-session-of-{name}-{}", std::process::id());
+    let root = Dir(std::env::temp_dir().join(name));
+    let _ = std::fs::remove_dir_all(&root.0);
+    let dir = root.0.join("take");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut toml = String::new();
+    for (i, &(position, rate)) in read.iter().enumerate() {
+        let cfg = SynthConfig {
+            duration_s: 30.0,
+            rate_s_per_day: 0.0,
+            seed: 7 + i as u64,
+            ..Default::default()
+        };
+        let audio = generate(&cfg, |_| 280.0, |_| rate);
+        write_wav(&dir.join(format!("{i}.wav")), &audio).unwrap();
+        toml += &format!(
+            "[[recording]]\nfile = \"{i}.wav\"\nposition = \"{position}\"\nwind_h = 0.0\nsettle_s = 0.0\n"
+        );
+    }
+    std::fs::write(dir.join("session.toml"), toml).unwrap();
+    root
+}
+
+/// The take's results file, as the app keeps it.
+fn results(root: &Dir, read: &[(&str, f64)], stops: Value) {
+    let positions: Vec<Value> = (read.iter())
+        .map(|(p, rate)| json!({ "position": p, "rate_s_per_day": rate }))
+        .collect();
+    let mut kept = json!({ "format": "timegrapher.positions-test/1", "positions": positions });
+    if stops.is_array() {
+        kept["stops"] = stops;
+    }
+    let file = root.0.join("take/positions-test.json");
+    std::fs::write(file, kept.to_string()).unwrap();
+}
+
+fn run(root: &Path, more: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_timegrapher"))
+        .env("XDG_DATA_HOME", root.join("data"))
+        .env("TIMEGRAPHER_CONFIG_DIR", root.join("config"))
+        .args(["session", root.join("take").to_str().unwrap()])
+        .args(["--bph", "28800"])
+        .args(more)
+        .output()
+        .unwrap()
+}
+
+fn said(root: &Dir, more: &[&str]) -> String {
+    let out = run(&root.0, more);
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+fn report(root: &Dir) -> Value {
+    let doc: Value = serde_json::from_str(&said(root, &["--json"])).unwrap();
+    doc["report"].clone()
+}
+
+fn near(v: &Value, want: f64) {
+    let got = v.as_f64().unwrap_or(f64::NAN);
+    assert!((got - want).abs() < 0.5, "{got} for {want}");
+}
+
+fn line<'a>(text: &'a str, starts: &str) -> &'a str {
+    let found = text.lines().find(|l| l.starts_with(starts));
+    found.unwrap_or_else(|| panic!("no {starts} line in {text}"))
+}
+
+#[test]
+fn a_test_of_two_chosen_positions_is_averaged_over_both() {
+    let read = [("DD", 3.0), ("10:30 up", -1.0)];
+    let root = take("two", &read);
+    // Recordings given by hand, the same two: over those of the six.
+    let by_hand = report(&root);
+    near(&by_hand["states"][0]["x"], 3.0);
+    assert!(by_hand.get("test_positions").is_none(), "{by_hand:#}");
+
+    results(&root, &read, json!(["CB", "10H30"]));
+    let rep = report(&root);
+    assert_eq!(rep["test_positions"], json!(["CB", "10H30"]));
+    let state = &rep["states"][0];
+    near(&state["x"], 1.0);
+    near(&state["d_rate"], 4.0);
+    for none in ["xh", "xv", "dv_rate", "dh_rate", "dvh_rate", "di"] {
+        assert!(state[none].is_null(), "{none}: {state:#}");
+    }
+
+    let text = said(&root, &[]);
+    let line = line(&text, "At full wind ");
+    assert!(line.contains("; D over 2 stops "), "{line}");
+    for left_out in ["(H ", "V ", "DVH", "Di "] {
+        assert!(!line.contains(left_out), "{left_out} in {line}");
+    }
+    let out = root.0.join("take/session_report");
+    let file = |name: &str| std::fs::read_to_string(out.join(name)).unwrap();
+    for name in ["positions-report.txt", "positions-report.csv"] {
+        let table = file(name);
+        assert!(table.contains("Largest Difference over 2 stops"), "{table}");
+        assert!(table.contains("10:30"), "{table}");
+        assert!(!table.contains("Vertical less horizontal"), "{table}");
+    }
+    let page = file("report.html");
+    assert!(page.contains(" over 2 stops</td>"), "{page}");
+    assert!(page.contains("<th>Amplitude D</th>"), "{page}");
+    for row in ["XH", "XV", "DV", "DH", "DVH", "Di", "Amplitude D / DVH"] {
+        assert!(!page.contains(&format!("<th>{row}</th>")), "{row}");
+    }
+}
+
+/// The two chosen positions at two states of wind: each has its change,
+/// and nothing names Im or Ie, which are of the six.
+#[test]
+fn a_chosen_set_at_two_states_names_no_im_or_ie() {
+    let read = [
+        ("DD", 3.0),
+        ("10:30 up", -1.0),
+        ("DD", 1.0),
+        ("10:30 up", -4.0),
+    ];
+    let root = take("states", &read);
+    results(&root, &read[2..], json!(["CB", "10H30"]));
+    let file = root.0.join("take/session.toml");
+    let toml = std::fs::read_to_string(&file).unwrap();
+    let (full, later) = toml.split_at(toml.find("[[recording]]\nfile = \"2.wav\"").unwrap());
+    let later = later.replace("wind_h = 0.0", "wind_h = 24.0");
+    std::fs::write(&file, format!("{full}{later}")).unwrap();
+    let rep = report(&root);
+    near(&rep["states"][1]["x"], -1.5);
+    near(&rep["isochronism"][0]["rate_change"], -2.0);
+    near(&rep["isochronism"][1]["rate_change"], -3.0);
+    assert!(rep["im"].is_null() && rep["im_all"].is_null() && rep["ie"].is_null());
+    let text = said(&root, &[]);
+    assert_eq!(text.matches("Isochronism  ").count(), 2, "{text}");
+    assert!(!text.contains("Im "), "{text}");
+    let page = std::fs::read_to_string(root.0.join("take/session_report/report.html")).unwrap();
+    assert!(
+        page.contains("<h3>Isochronism</h3>") && !page.contains("<p>Im "),
+        "{page}"
+    );
+    for name in ["positions-report.txt", "positions-report.csv"] {
+        let table = root.0.join("take/session_report").join(name);
+        let table = std::fs::read_to_string(table).unwrap();
+        assert!(
+            table.contains("Full Wind") || table.contains("Full-Wind"),
+            "{table}"
+        );
+        assert!(
+            !table.contains("(Im)") && !table.contains("(Ie)"),
+            "{table}"
+        );
+    }
+}
+
+/// The ten, with no `stops` in the file, and stopped after two; and the
+/// six, which are as they were before with the results file or without.
+#[test]
+fn the_ten_and_the_six_go_by_the_positions_read() {
+    let read = [("DU", 5.0), ("10:30 up", 1.0)];
+    let root = take("ten", &read);
+    results(&root, &read, Value::Null);
+    let rep = report(&root);
+    assert_eq!(rep["test_positions"].as_array().unwrap().len(), 10);
+    near(&rep["states"][0]["x"], 3.0);
+
+    let read = [("DU", 5.0), ("CR", 1.0)];
+    let root = take("six", &read);
+    let (before, text) = (report(&root), said(&root, &[]));
+    results(&root, &read, Value::Null);
+    assert_eq!(report(&root), before);
+    assert_eq!(said(&root, &[]), text);
+}
+
+/// Files listed from inside another take's folder are not that take's test.
+#[test]
+fn files_listed_by_hand_take_no_other_folders_test() {
+    let read = [("DU", 5.0), ("CR", 1.0)];
+    let root = take("listed", &read);
+    results(&root, &read, json!(["CB", "10H30"]));
+    let other = root.0.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    for (i, name) in ["DU.wav", "CR.wav"].iter().enumerate() {
+        std::fs::copy(root.0.join(format!("take/{i}.wav")), other.join(name)).unwrap();
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_timegrapher"))
+        .env("XDG_DATA_HOME", root.0.join("data"))
+        .env("TIMEGRAPHER_CONFIG_DIR", root.0.join("config"))
+        .current_dir(root.0.join("take"))
+        .args(["session", "../other/DU.wav", "../other/CR.wav"])
+        .args(["--bph", "28800", "--settle", "0", "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    near(&doc["report"]["states"][0]["x"], 3.0);
+    assert!(doc["report"].get("test_positions").is_none(), "{doc:#}");
+}
+
+/// A results file that can't be read is said, never taken for the six.
+#[test]
+fn a_results_file_that_cant_be_read_is_an_error() {
+    let root = take("unread", &[("DD", 3.0)]);
+    std::fs::write(root.0.join("take/positions-test.json"), "{").unwrap();
+    let out = run(&root.0, &[]);
+    assert!(!out.status.success(), "{out:?}");
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(error.contains("positions-test.json"), "{error}");
+}

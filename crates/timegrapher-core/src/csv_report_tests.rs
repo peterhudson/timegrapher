@@ -255,7 +255,7 @@ fn a_24_hour_half_gives_the_full_wind_test_against_it() {
         ),
         "{text}"
     );
-    let c = comparison(e, &later, Default::default(), ',').unwrap();
+    let c = comparison(e, (&later, &Position::ALL), Default::default(), ',').unwrap();
     assert!(text.ends_with(&format!("\n\n{c}")), "{text}");
     assert!(
         c.starts_with(
