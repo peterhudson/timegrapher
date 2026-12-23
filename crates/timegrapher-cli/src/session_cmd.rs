@@ -1044,9 +1044,12 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
     let ctx = Ctx::of(&m, &selection, &base, o, false);
     let (readings, left_out, long_run) = read_all(&m, &ctx)?;
     if readings.is_empty() {
+        // The first reason with it: the MCP server passes on this line alone.
+        let why = left_out.first().map(|l| format!(": {}", l.why));
         return Err(format!(
-            "{}: no recording listed with anything to read",
-            base.join(take::MANIFEST).display()
+            "{}: no recording listed with anything to read{}",
+            base.join(take::MANIFEST).display(),
+            why.unwrap_or_default()
         ));
     }
     if ctx.tty {
@@ -2756,6 +2759,7 @@ mod tests {
         fs::write(base.join(MANIFEST), nothing).unwrap();
         let why = run(std::slice::from_ref(&base), &o).unwrap_err();
         assert!(why.contains("with anything to read"), "{why}");
+        assert!(why.ends_with("ended in Settle"), "{why}");
         let _ = fs::remove_dir_all(&base);
     }
 

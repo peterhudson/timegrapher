@@ -342,7 +342,9 @@ Settle`; a left-out entry with both ends gives them, `0–13 s`.
 also lists it, any entry whose given `settle_s` leaves it nothing, and, in a
 take of two or more, any that holds under 10 s after its Settle, less masked
 time (#3006), under
-"Left out" in its summary and report and in `left_out` in its JSON), the Watches list reads
+"Left out" in its summary and report and in `left_out` in its JSON).
+`regress` counts an entry left out for its given `settle_s` or for under
+10 s as a failed reading. The Watches list reads
 the last entry that has something to read, and a session file with
 nothing else to read is refused.
 
@@ -570,8 +572,9 @@ After `settle_s` (default 20 s: the "20 s stabilisation time" of Witschi's
 of the recording or for `measure_s`. A `settle_s` given (on the entry, the
 session file or `--settle`) is kept as it is: an entry it leaves nothing
 of is left out with a note naming it, and the rest are read. The 20 s
-default takes at most half a stretch, so a short one still has something
-to read.
+default takes at most half a stretch, so a short recording of its own
+still has something to read. In a take of two or more, a stretch holding
+under 10 s after its Settle is left out.
 Each reading is:
 
 - rate from one fit over every beat (Tick and Tock fitted together),

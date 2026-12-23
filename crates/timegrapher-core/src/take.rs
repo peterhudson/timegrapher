@@ -308,8 +308,8 @@ pub fn entry_times(entry: &RecordingEntry, manifest: &Manifest) -> (Option<f64>,
 /// `start_s` to `stop_s`: it starts once the watch has settled and runs
 /// `measure_s` from there, or to the stop. A `settle_s` given is kept as
 /// it is, up to the stop; with none, the watch settles for [`SETTLE_S`]
-/// but no later than halfway, so a short position still has something to
-/// read.
+/// but no later than halfway, so a short recording of its own still has
+/// something to read.
 pub fn measured(
     start_s: f64,
     stop_s: f64,
