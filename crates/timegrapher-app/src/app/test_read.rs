@@ -327,6 +327,17 @@ impl TimegrapherApp {
             && self.bench.results.bg.opened_marks.as_ref() == Some(&self.bench.test.guided_unused)
     }
 
+    /// Whether the take on show is a Positions Test's stopped before any
+    /// position was measured: its session file lists where the watch lay,
+    /// so its sound can be read, but the test read nothing, as its table
+    /// said after Stop (#3756). Positions painted since are read.
+    pub(super) fn opened_unmeasured(&self) -> bool {
+        self.opened_test()
+            && self.marks_opened()
+            && self.bench.test.guided_measured.is_empty()
+            && self.bench.session.recorded().is_none()
+    }
+
     /// Every settling the engine culls ([`super::masks::settlings`]). On a
     /// test's take opened, whose marks say what each stretch was, the gaps
     /// the session file leaves between its entries are settling only where

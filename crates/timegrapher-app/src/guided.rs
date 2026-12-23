@@ -477,6 +477,9 @@ pub const NOT_USED: &str = "Not Used for Positions Test";
 pub const NOT_USED_POISE: &str = "Not Used for Dynamic Poise Test";
 pub const NOT_USED_COMPLICATION: &str = "Not Used for Complication Test";
 pub const BEFORE_TEST: &str = "Before Test";
+/// Over the empty table of a test stopped before any position was
+/// measured, after Stop and opened again (#2147, #3756).
+const NONE_MEASURED: &str = "The test was stopped before any position was measured.";
 
 /// What the pane's buttons asked for.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1364,9 +1367,7 @@ impl Test {
     fn stopped_unmeasured(&self) -> Option<&'static str> {
         let finished_empty = self.readings.as_ref().is_some_and(Vec::is_empty);
         (finished_empty && self.spans.is_empty()).then_some(match self.kind {
-            Kind::Positions | Kind::Poise => {
-                "The test was stopped before any position was measured."
-            }
+            Kind::Positions | Kind::Poise => NONE_MEASURED,
             Kind::Complication => "The test was stopped before anything was measured.",
         })
     }
@@ -2655,6 +2656,9 @@ pub fn pane(
     let mut action = None;
     theme::with_info(ui, info, egui::Id::new("positions info"), panel, |ui| {
         saved_read_line(ui, test, phase);
+        if test.is_none() && free.is_some_and(|f| f.0.none_measured()) {
+            line_over_table(ui, NONE_MEASURED);
+        }
         action = crate::position_lanes::beside(ui, area, &lines, |ui| body.show(ui));
     });
     action
@@ -2903,9 +2907,13 @@ pub(crate) fn test_table(
 pub(crate) fn saved_read_line(ui: &mut egui::Ui, t: Option<&Test>, phase: Option<Phase>) {
     let finished = phase.is_none_or(|p| p == Phase::Finished);
     if let Some(n) = t.filter(|_| finished).and_then(Test::saved_read_note) {
-        ui.label(RichText::new(n).color(theme::pal(ui).text));
-        ui.add_space(6.0);
+        line_over_table(ui, &n);
     }
+}
+
+fn line_over_table(ui: &mut egui::Ui, words: &str) {
+    ui.label(RichText::new(words).color(theme::pal(ui).text));
+    ui.add_space(6.0);
 }
 
 /// This take's positions, as marked on the card, with what the table
@@ -3345,7 +3353,7 @@ pub enum FreeCell {
 /// duration and readings, then the mean and the largest difference of
 /// rate, amplitude and beat error over the positions read. The figures
 /// are core `session::positions_table`'s.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct FreeTable {
     /// Each position's label, duration, cell and ±s (#2085).
     pub rows: Vec<(String, f64, FreeCell, FigureSes)>,
@@ -3376,6 +3384,15 @@ pub struct FreeTable {
     pub beat_error_max: Option<String>,
     pub dvh: [Option<f64>; 2],
     pub beat_error_note: Option<String>,
+}
+
+impl FreeTable {
+    /// Whether it is an opened Positions Test's stopped before any
+    /// position was measured: the default, with no row, where every take
+    /// read has the six (#3756).
+    fn none_measured(&self) -> bool {
+        self.rows.is_empty()
+    }
 }
 
 /// A take's positions read again, as readings: each position marked long

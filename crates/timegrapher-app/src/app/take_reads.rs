@@ -419,6 +419,9 @@ impl TimegrapherApp {
     /// window reads it with [`Self::free_table_shown`].
     #[cfg(test)]
     pub(super) fn free_table(&self, ctx: &egui::Context) -> Option<guided::FreeTable> {
+        if self.opened_unmeasured() {
+            return Some(guided::FreeTable::default());
+        }
         let t = self.table_of(ctx, self.free_stretches(), false)?;
         Some(self.with_ended_in_settle(t))
     }
@@ -426,6 +429,9 @@ impl TimegrapherApp {
     /// [`Self::free_table`] for the window: a take on show's is read in
     /// the background when it is not kept, and none until it comes.
     pub(super) fn free_table_shown(&self, ctx: &egui::Context) -> Option<guided::FreeTable> {
+        if self.opened_unmeasured() {
+            return Some(guided::FreeTable::default());
+        }
         let t = self.table_of(ctx, self.free_stretches(), true)?;
         Some(self.with_ended_in_settle(t))
     }
@@ -488,7 +494,11 @@ impl TimegrapherApp {
     pub(super) fn free_marks(&self, t: &guided::FreeTable) -> guided::FreeMarks {
         guided::FreeMarks {
             settling: self.row_settle(t),
-            ended: self.rows_ended_in_settle(),
+            // As after Stop, an empty table (#3756).
+            ended: match self.opened_unmeasured() {
+                true => Vec::new(),
+                false => self.rows_ended_in_settle(),
+            },
             settle_s: self.bench.session.settle_len(),
             stand_notes: self.bench.take.stand_notes.clone(),
             opened_test: self.opened_test(),
