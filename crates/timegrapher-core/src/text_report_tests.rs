@@ -145,6 +145,7 @@ fn a_position_says_how_much_was_another_watchs() {
     let mut m = Measurement {
         watch_heard: true,
         caveats: vec![other],
+        other_rates_s: vec![(28_800, 39.8), (18_000, 0.2)],
         ..at_rate(Position::CB, 0.0).measurement
     };
     let said = |m: &Measurement| conditions("Dial Down", Some(21_600), m);

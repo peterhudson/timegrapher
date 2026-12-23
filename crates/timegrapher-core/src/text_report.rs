@@ -479,10 +479,12 @@ pub fn conditions(label: &str, bph_set: Option<u32>, m: &Measurement) -> Vec<Str
         });
     }
     // Another watch heard in part of it (#3723); alone, it is said above.
-    out.extend(m.caveats.iter().filter_map(|c| match c {
-        Caveat::OtherRateHeard { .. } if !m.watch_heard => None,
-        c => caveat_condition(label, c),
-    }));
+    let part = |r: &&(u32, f64)| m.watch_heard && r.1 >= 0.5;
+    out.extend(
+        (m.other_rates_s.iter().filter(part))
+            .map(|(bph, s)| format!("{label}: {s:.0} s heard at {bph} bph left out")),
+    );
+    out.extend(m.caveats.iter().filter_map(|c| caveat_condition(label, c)));
     out
 }
 
@@ -498,14 +500,6 @@ fn caveat_condition(label: &str, c: &Caveat) -> Option<String> {
             "{label}: Tick and Tock named by the beat count across {count} break{}, \
              not told apart by their sound",
             crate::measure::plural(*count)
-        )),
-        Caveat::OtherRateHeard {
-            heard,
-            from_s,
-            to_s,
-        } => Some(format!(
-            "{label}: {:.0} s heard at {heard} bph left out",
-            to_s - from_s
         )),
         _ => None,
     }

@@ -319,3 +319,34 @@ fn a_stop_partly_another_watchs_says_what_was_left_out() {
     assert!(notes.iter().any(|n| n == note), "{notes:?}");
     assert!(!notes.iter().any(|n| n.contains("Dial Up")), "{notes:?}");
 }
+
+/// Where the other watch is heard across a change of position, each
+/// position says the seconds inside its own measured part: not the other
+/// position's, nor those in its settle (Norm 263 on #3758).
+#[test]
+fn a_watch_heard_over_two_stops_counts_in_each_its_own_part() {
+    let dir = take("across", &[("DU", 28_800), ("DU", 28_800)], true);
+    // One sound of 125 s: the other watch from 50 s to 100 s, the move at
+    // 75 s, and Dial Down's settle of 10 s after it.
+    let all = [28_800, 28_800, 21_600, 21_600, 28_800].map(|bph| ("DU", bph));
+    let sound = take("across-sound", &all, true);
+    std::fs::copy(sound.join("take.wav"), dir.join("take.wav")).unwrap();
+    let _ = std::fs::remove_dir_all(&sound);
+    let toml = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+    let toml = (toml.replace("end_s = 50.0", "end_s = 125.0"))
+        .replace("end_s = 25.0", "end_s = 75.0")
+        .replace("start_s = 25.0", "start_s = 75.0")
+        .replacen("position = \"DU\"", "position = \"X\"", 1)
+        .replace("position = \"DU\"", "position = \"DD\"")
+        .replace("position = \"X\"", "position = \"DU\"");
+    std::fs::write(dir.join(MANIFEST), toml).unwrap();
+    settle(&dir, &[0.0, 10.0]);
+    let app = reopened(&dir);
+    let t = app.free_table(&egui::Context::default()).expect("a table");
+    let _ = std::fs::remove_dir_all(&dir);
+    let notes = guided::opened_test_table(&t, &app.free_marks(&t)).notes;
+    for (stop, s) in [("Dial Up (DU)", 25), ("Dial Down (DD)", 15)] {
+        let note = format!("{stop}: {s} s heard at 21600 bph left out");
+        assert!(notes.contains(&note), "{note}: {notes:?}");
+    }
+}

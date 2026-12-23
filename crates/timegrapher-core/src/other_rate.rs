@@ -389,18 +389,20 @@ pub(crate) fn leave_out(log: &mut BeatLog, others: Vec<OtherRate>) {
 }
 
 /// Those of `rates` a reading from `from_s` to `to_s` holds sound of
-/// outside the stretches `masked`, which it leaves out and names.
+/// outside the stretches `masked`, which it leaves out and names, each
+/// with the seconds of that sound.
 pub(crate) fn within(
     rates: &[OtherRate],
     masked: &[(f64, f64)],
     (from_s, to_s): (f64, f64),
-) -> Vec<OtherRate> {
+) -> Vec<(OtherRate, f64)> {
     let masked = crate::session::with_holes(masked, &[]);
-    let holds = |o: &OtherRate| {
+    let held = |o: &OtherRate| {
         let (a, b) = (o.from_s.max(from_s), o.to_s.min(to_s));
-        b - a > crate::session::masked_within(&masked, a, b).max(0.0) && a < b
+        let held_s = b - a - crate::session::masked_within(&masked, a, b);
+        (a < b && held_s > 0.0).then_some((*o, held_s))
     };
-    rates.iter().copied().filter(holds).collect()
+    rates.iter().filter_map(held).collect()
 }
 
 /// Where each of `rates` starts and ends.
