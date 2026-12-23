@@ -1210,3 +1210,26 @@ fn a_stopped_quick_listen_is_never_filed_in_the_watch_looked_at() {
         let _ = std::fs::remove_dir_all(&base);
     }
 }
+
+/// A page looked at goes with the bench it was looked at over, and New
+/// Take with nothing shown leaves the free station its own watch (#3489).
+#[test]
+fn a_page_looked_at_stays_with_its_bench() {
+    let (mut app, base) = two("look-bench");
+    let (pepsi, seiko) = (watch_id(&app, "Pepsi"), watch_id(&app, "Seiko"));
+    app.show_station(1);
+    app.pick_unsorted();
+    app.show_station(0);
+    let _tx = queued_capture(&mut app, &base);
+    app.list_pick(seiko.clone());
+    assert_eq!(page(&app), Some(seiko.clone()));
+    app.show_station(1);
+    assert_eq!(app.watches_view.shown(), watches_view::Picked::UNSORTED);
+    app.list_pick(pepsi.clone());
+    app.show_station(0);
+    app.watches_view.pick(watches_view::Picked::NOTHING);
+    app.new_take_on(NewTake::Positions, None);
+    assert_eq!(app.shown_station(), Some(1));
+    assert_eq!(app.watches_view.watch_open, Some(pepsi));
+    let _ = std::fs::remove_dir_all(&base);
+}
