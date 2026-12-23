@@ -113,6 +113,9 @@ pub(crate) struct SimServo {
     /// still has to go (+ up).
     paced: bool,
     to_go: i32,
+    /// Counts it turns between two reads of its position at most, at any
+    /// speed; 0 for [`Self::paced`]'s word ([`SimBus::set_crawl`]).
+    crawl: u16,
 }
 
 /// A simulated servo's firmware and servo versions, as it reports them.
@@ -154,6 +157,7 @@ impl SimServo {
             block: None,
             paced: false,
             to_go: 0,
+            crawl: 0,
         };
         servo.registers[usize::from(register::PHASE)] = ZERO_IS_TOP;
         // What it reports of itself (Stand pane Details, #3342): made-up
@@ -267,7 +271,10 @@ impl SimServo {
         if self.to_go != 0 {
             let unit = SpeedUnit::of_phase(self.registers[usize::from(register::PHASE)]);
             let per_s = f64::from(self.word(register::GOAL_SPEED)) * f64::from(unit.counts_per_s);
-            let step = ((per_s * ARRIVAL_POLL.as_secs_f64()).round() as i32).max(1);
+            let step = match self.crawl {
+                0 => ((per_s * ARRIVAL_POLL.as_secs_f64()).round() as i32).max(1),
+                crawl => i32::from(crawl),
+            };
             self.go(self.to_go.clamp(-step, step));
         }
         if self.sagging == 0 {
@@ -351,7 +358,7 @@ impl SimServo {
                 }
                 _ => goal,
             };
-            if self.paced && speed != 0 {
+            if self.paced && speed != 0 || self.crawl != 0 {
                 self.to_go = i32::from(goal) - i32::from(present);
                 self.go(0);
                 return;
@@ -443,6 +450,15 @@ impl SimBus {
     pub(crate) fn set_block(&mut self, id: u8, at: Option<u16>) {
         if let Some(s) = self.servo_mut(id) {
             s.block = at;
+        }
+    }
+
+    /// The servo on `id` turns at most `counts` between two reads of its
+    /// position, at any speed, so a test can act part way through a move.
+    #[cfg(any(test, feature = "sim"))]
+    pub(crate) fn set_crawl(&mut self, id: u8, counts: u16) {
+        if let Some(s) = self.servo_mut(id) {
+            s.crawl = counts;
         }
     }
 

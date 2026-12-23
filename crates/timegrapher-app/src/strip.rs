@@ -322,6 +322,9 @@ pub struct Extras<'a> {
     /// Stretches masked out of the readings: start and end. They are
     /// shaded and their beats drawn faintly.
     pub masked: &'a [(f64, f64)],
+    /// The stretch of `masked` heard before the stand's position was known,
+    /// named so on the track (#3449).
+    pub not_known: Option<(f64, f64)>,
     /// The Mask tool is on: dragging along the strip masks a stretch in
     /// place of looking back, and a click brings one back.
     pub masking: bool,
@@ -626,6 +629,7 @@ pub fn paint_track(
     track: &[(f64, f64, &str, &str)],
     settles: &[(f64, f64, &str)],
     masked: &[(f64, f64)],
+    not_known: Option<(f64, f64)>,
     covered: Option<(f64, f64)>,
     at: impl Fn(f64) -> Pos2,
     horizontal: bool,
@@ -728,14 +732,18 @@ pub fn paint_track(
             }
         }
     }
-    track_masked(&painter, lane, masked, &at, horizontal, vis, pal);
+    track_masked(&painter, lane, masked, not_known, &at, horizontal, vis, pal);
 }
 
-/// Masked stretches in the track's `lane`: hatched grey, named "Masked".
+/// Masked stretches in the track's `lane`: hatched grey, named "Masked",
+/// or as heard before the stand's position was known, where one holds
+/// `not_known`.
+#[allow(clippy::too_many_arguments)]
 fn track_masked(
     painter: &egui::Painter,
     lane: Rect,
     masked: &[(f64, f64)],
+    not_known: Option<(f64, f64)>,
     at: &impl Fn(f64) -> Pos2,
     horizontal: bool,
     vis: &egui::Visuals,
@@ -747,12 +755,16 @@ fn track_masked(
         if let Some(seg) = along_rect(lane, a, b, at, horizontal) {
             painter.rect_filled(seg, 0.0, vis.extreme_bg_color);
             crate::theme::hatch(painter, seg, pal.text_tertiary, 2.5, 6.0);
+            let name = match not_known.is_some_and(|n| n.0 < b && n.1 > a) {
+                true => timegrapher_core::stand::position_not_known::STRIP,
+                false => "Masked",
+            };
             track_label(
                 painter,
                 lane,
                 seg,
                 along(at(a)),
-                "Masked",
+                name,
                 "",
                 ink,
                 pal.card,
@@ -1739,6 +1751,7 @@ impl Frame<'_> {
             &dragged_track(self.extras.track, drags),
             extras.settles,
             &track_masked,
+            extras.not_known,
             drags.painting_now.filter(|_| extras.brush.is_some()),
             place,
             horizontal,
@@ -2701,6 +2714,7 @@ mod tests {
                         &track,
                         &settles,
                         &[],
+                        None,
                         None,
                         at,
                         true,

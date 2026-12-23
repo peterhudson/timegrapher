@@ -530,7 +530,11 @@ fn a_taught_stand_is_set_up_once_its_seams_sit_in_its_gaps() {
     s.rotation.zero = Some(100);
     s.rotation.limits_deg = Some([-20.0, 91.0]);
     assert!(!s.set_up(), "a seam inside the limits: Finish not done");
+    // Matched to the reference design, the same: a turn past the seam
+    // would be refused (#3571).
     s.taught.clear();
+    assert!(!s.set_up(), "a Match stopped part way");
+    s.rotation.zero = Some(2048);
     assert!(s.set_up(), "the reference design, matched and limited");
 }
 
