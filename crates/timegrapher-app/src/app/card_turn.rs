@@ -72,20 +72,6 @@ impl CardTurn {
     }
 }
 
-/// Why the card's stand didn't turn the watch, `why` as the stand gives
-/// it: the outcome alone on the first line, all the status bar has room
-/// for.
-fn turn_failed(why: &str) -> String {
-    let why = why.trim_end_matches('.');
-    let mut c = why.chars();
-    let first = c.next().map(|f| f.to_uppercase()).into_iter().flatten();
-    format!(
-        "The stand couldn't turn the watch\n{}{}.",
-        first.collect::<String>(),
-        c.as_str()
-    )
-}
-
 impl TimegrapherApp {
     /// Position `p` picked on the Current Position card: taken at once,
     /// and turned to by the station's stand when it is set up and no test
@@ -182,7 +168,7 @@ impl TimegrapherApp {
         }
         let said = match self.reserve_running() {
             true => format!("The Power Reserve Test stopped\n{said}"),
-            false => said,
+            false => reserve_cycle::turn_failed(&why),
         };
         if self.running() {
             self.stop_listening();
@@ -425,7 +411,7 @@ impl TimegrapherApp {
                     // no position until it turns (Hugh 211 on #3449).
                     self.card_takes(at);
                     self.follow_not_known();
-                    let mut said = turn_failed(&why);
+                    let mut said = reserve_cycle::turn_failed(&why);
                     if !self.position_not_known() {
                         said += " ";
                         said += &words::card_back(at.name_in(self.position_names));
