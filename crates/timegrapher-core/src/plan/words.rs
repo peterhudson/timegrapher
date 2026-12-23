@@ -14,6 +14,16 @@ use crate::take_length::length_text;
 pub const BEFORE_START: &str =
     "Wind the watch fully, put it in the clamp, then Start Plan on the Listen card.";
 
+/// The pane's line in place of [`BEFORE_START`] while another test runs on
+/// its station: winding the watch would spoil it, and there is no Start
+/// Plan to press (#3431).
+pub const TEST_RUNNING: &str =
+    "Another test is running on this station. Once it ends, New Test sets the plan up.";
+
+/// The pane's line in place of [`BEFORE_START`] until New Test sets the
+/// plan up: the Listen card has no Start Plan yet (#3431).
+pub const BEFORE_NEW_TEST: &str = "New Test sets the plan up on a clear Bench.";
+
 /// Start Plan's hover, greyed, with no plan picked (#3170).
 pub const NEEDS_PLAN: &str = "Choose a plan first";
 
@@ -551,11 +561,42 @@ fn before(until: Until) -> String {
 }
 
 /// A Cycle `i` of `plan` with no step sure to visit `p` within 2 h of the
-/// wind ([`super::needs_reference`]): its row's caption, and Start Plan's
-/// hover, the position in `names` (Hugh 199 on #3272).
+/// wind, the position in `names` (Hugh 199 on #3272); [`reference_line`]
+/// says when.
 pub fn needs_reference(p: Position, names: PositionNames) -> String {
     let p = p.short_in(names);
     format!("Needs a visit in {p} within 2 h of the wind: add a step before it that visits {p}.")
+}
+
+/// [`needs_reference`] at the current position, which a plan can't name
+/// before it runs (#3476).
+pub const NEEDS_EARLY_START: &str =
+    "A Cycle at Current Position Only has to start within 2 h of the wind to read its fall: \
+     move it up, or pick its position.";
+
+/// Why step `i` of `plan`, a Cycle until it has fallen, would have no
+/// full-wind reference, if it wouldn't ([`super::needs_reference`]): its
+/// row's caption, and Start Plan's hover.
+pub fn reference_line(
+    plan: &Plan,
+    i: usize,
+    list: &[Position],
+    list_n: usize,
+    names: PositionNames,
+) -> Option<String> {
+    let p = super::needs_reference(plan, i, list, list_n)?;
+    let current = matches!(
+        plan.steps[i],
+        Step::Cycle {
+            positions: RunDownPositions::Current,
+            ..
+        }
+    );
+    Some(if current {
+        NEEDS_EARLY_START.into()
+    } else {
+        needs_reference(p, names)
+    })
 }
 
 /// The Continue line while step `i` (from 0) waits for Continue: its

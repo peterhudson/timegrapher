@@ -1252,8 +1252,9 @@ pub fn needs_full_wind_before(plan: &Plan, i: usize) -> bool {
 /// has, unnamed ones too. A visit is sure when every step before it has a known
 /// length: a test's positions or stops times its Settle and Each
 /// Position, a Cycle's hours, or its hours after the wind. A visit counts
-/// from its start, before its Settle, as [`until::fall`] times it. None
-/// for every other step.
+/// from its start, before its Settle, as [`until::fall`] times it. At the
+/// current position, not known here, Dial Up stands in for it: words never
+/// name it ([`words::reference_line`]). None for every other step.
 pub fn needs_reference(
     plan: &Plan,
     i: usize,

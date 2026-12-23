@@ -202,7 +202,10 @@ fn two_visits_slipped_in_a_row_name_where_the_stand_is() {
     let cd = "Left out a 3 Down visit: the stand moved during it";
     assert_eq!(row_lines(&b), [DD_MOVED, cd]);
     assert_eq!(b.app.shown_position().core(), CorePosition::H9);
-    assert_eq!(run_down_results(&b, 0).position, "DU");
+    let r = run_down_results(&b, 0);
+    assert_eq!(r.position, "DU");
+    // The plan stopped it, not a hand (#3318).
+    assert_eq!(r.ending, core_reserve::Ending::PlanEnded);
 }
 
 /// A Cycle for a time whose second turn fails outright: the plan stops,

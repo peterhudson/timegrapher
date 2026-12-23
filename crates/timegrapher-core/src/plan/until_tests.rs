@@ -485,6 +485,35 @@ fn a_first_cycle_at_the_current_position_is_its_own_reference() {
     assert!(needs_reference(&late, 1, &[], 0).is_some());
 }
 
+/// A Cycle at the current position that starts too late to read its fall
+/// names no position, as the one held then isn't known; one at a position
+/// of its own names it (#3476).
+#[test]
+fn a_late_fall_at_the_current_position_names_no_position() {
+    let line = |last: Step| {
+        let steps = vec![cycle(&["CL"], Until::ForH { h: 30.0 }), last];
+        let plan = Plan {
+            name: "x".into(),
+            steps,
+        };
+        words::reference_line(&plan, 1, &[], 0, PositionNames::Crown)
+    };
+    let fallen = Until::FallenBy { deg: 70.0 };
+    assert_eq!(
+        line(Step::cycle(RunDownPositions::Current, fallen.clone())).as_deref(),
+        Some(
+            "A Cycle at Current Position Only has to start within 2 h of the wind to read its \
+             fall: move it up, or pick its position."
+        )
+    );
+    assert_eq!(
+        line(cycle(&["DU"], fallen.clone())),
+        Some(words::needs_reference(p("DU"), PositionNames::Crown))
+    );
+    // Picking the position the step before it was in is one way out.
+    assert_eq!(line(cycle(&["CL"], fallen)), None);
+}
+
 #[test]
 fn old_hold_and_run_down_steps_load_as_cycles() {
     let text = r#"{"name":"Old","steps":[
