@@ -586,19 +586,38 @@ impl TimegrapherApp {
             .no_sound
             .as_ref()
             .map(|_| PathBuf::from(&self.bench.keeping.opened_path));
+        // Heard here and still listening, the run read a minute ago, where
+        // nothing it rests on has changed since.
+        let heard_on = (self.running() && take.is_none()).then(|| {
+            let same = self.bench.results.bg.reserve_of == Some(self.bench.take.rev);
+            (self.bench.test.reserve.as_ref())
+                .filter(|_| same)
+                .and_then(|t| t.results.clone())
+        });
         Some(move || {
             let log = steady::log_masked(&live, &by_hand)?;
             let fit = reading_clock(take_clock.as_ref(), opened, ppm, log.duration_s);
             let breaks = steady::reading_breaks(take_breaks.unwrap_or_default(), &log);
-            let r = power_reserve::of_take(
-                take.as_deref(),
-                &log,
-                fit.as_ref(),
-                &breaks,
-                &masked,
-                &codes,
-                sound,
-            )?;
+            let (fit, breaks) = (fit.as_ref(), &breaks[..]);
+            let r = match heard_on {
+                Some(before) => power_reserve::from_long_take_so_far(
+                    &log,
+                    fit,
+                    breaks,
+                    &masked,
+                    &codes,
+                    before.as_ref(),
+                ),
+                None => power_reserve::of_take(
+                    take.as_deref(),
+                    &log,
+                    fit,
+                    breaks,
+                    &masked,
+                    &codes,
+                    sound,
+                ),
+            }?;
             let position = Position::from_name(&r.position).unwrap_or(position);
             let mut t = reserve::Test::new(position, r.sound_kept, String::new(), 0.0);
             t.ending = Some(r.ending);
@@ -917,6 +936,10 @@ impl TimegrapherApp {
                 .insert(Pane::PowerReserve, above + least);
         } else {
             self.bench.panes_view.pane_need.remove(&Pane::PowerReserve);
+        }
+        if self.first_reading_of_run() {
+            theme::reading_line(ui, "Reading the run so far…");
+            return;
         }
         let set_up = self.reserve_set_up_line(self.bench.test.position_card_title);
         reserve::pane_first(
