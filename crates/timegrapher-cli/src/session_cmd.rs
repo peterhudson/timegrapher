@@ -362,12 +362,16 @@ fn init(paths: &[PathBuf], o: &Options) -> Result<(), String> {
         Some(note) => t.push_str(&format!(
             "# {note}. To set a rate, write bph = <the watch's beat rate> here.\n"
         )),
-        None => t.push_str(&format!(
-            "bph = {}\n",
-            o.bph
-                .or(cal.and_then(timegrapher_core::set_rate::calibre_rate))
-                .unwrap_or(28800)
-        )),
+        None => match o
+            .bph
+            .or(cal.and_then(timegrapher_core::set_rate::calibre_rate))
+        {
+            Some(bph) => t.push_str(&format!("bph = {bph}\n")),
+            // Never a guess: at a wrong rate the watch gets no reading (#3471).
+            None => t.push_str(
+                "# bph = <the watch's beat rate>  # left out, it is found from the sound (Auto)\n",
+            ),
+        },
     }
     t.push_str(&format!(
         "lift = {}\n",
@@ -1155,7 +1159,7 @@ fn read_all(m: &Manifest, ctx: &Ctx<'_>) -> Result<ReadAll, String> {
 /// the stand turned through positions gives a reading for each, whatever
 /// the entries its file has for it ([`cycled::read`]). With them, the run
 /// of an entry read as a long take, and the seconds heard that could hold
-/// one: none of a run turned through positions, which is in no one.
+/// one: none of a run turned through positions, which is in no one of them.
 pub(crate) fn read_entries(
     m: &Manifest,
     ctx: &Ctx<'_>,

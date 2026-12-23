@@ -1556,6 +1556,43 @@ pub fn measure_entry(
     measure_opened(opened, m, e, s)
 }
 
+/// The most of a take read alone that [`other_rate_heard`] listens to, s: a
+/// watch at a wrong rate is heard within it, and a run of days is not read
+/// again whole.
+const OTHER_RATE_S: f64 = 60.0;
+
+/// The beat rate heard in the stretch `from_s` to `to_s` of `files`, where
+/// no watch is heard at the rate it was read at and `differs` says this is
+/// another. Listening locks on to some rate in heavy noise too, so the
+/// rate is one heard only where the same sound, read at it, hears a watch
+/// (Norm 262 on #3516 and #3518).
+fn other_rate_heard(
+    files: &[PathBuf],
+    (from_s, to_s): (f64, f64),
+    masked: &[(f64, f64)],
+    stream: &StreamConfig,
+    differs: impl FnOnce(u32) -> bool,
+) -> Option<u32> {
+    let a = &stream.analysis;
+    let locked = crate::stream::rate_locked_in(files, (from_s, to_s), masked, a).ok()?;
+    let other = locked.filter(|&n| differs(n))?;
+    let sample_rate = crate::audio::info(files.first()?).ok()?.sample_rate;
+    let at = |t: f64| (t * f64::from(sample_rate)).round() as usize;
+    let paths: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
+    let span = (at(from_s), at(to_s));
+    let sound = crate::stream::heard_span(&paths, span, a.usb_whine).ok()?;
+    let mut cfg = stream.clone();
+    cfg.analysis.bph = Some(other);
+    // Filtered already, where the filter is on.
+    cfg.analysis.usb_whine = crate::whine::UsbWhine::Off;
+    let log = crate::stream::analyze_samples(&sound, sample_rate, &cfg);
+    let masked: Vec<_> = (masked.iter())
+        .map(|&(m0, m1)| (m0 - from_s, m1 - from_s))
+        .collect();
+    let read = session::measure_masked(&log, None, &[], &masked, 0.0, to_s - from_s);
+    read.watch_heard.then_some(other)
+}
+
 /// Entry `e` of the take described by `m`, already opened with
 /// [`open_entry`], measured as [`measure_entry`] measures it: for a
 /// reader that also reads the opened entry whole.
@@ -1616,17 +1653,33 @@ pub fn measure_opened(
     // On Auto, a lock off every standard rate gives no rate in s/d
     // (#2223), judged once on the lock's first 10 s (Norm on #2316).
     measurement.judge_lock(bph_set, &log);
-    // Its sound was read again only for a position heard at no watch.
+    // Its sound is read again only where no watch was heard, a position's
+    // over its whole stretch: its watch may start late, or be the second
+    // heard there (Norm 262 on #3518).
     let locked = || {
         let span = (settle_s, end_s);
-        crate::stream::rate_locked_in(&files, span, &masked, &s.stream.analysis)
-            .ok()
-            .flatten()
+        other_rate_heard(&files, span, &masked, &s.stream, |n| n != log.bph)
     };
     let (entries, heard) = (m.recordings.len(), measurement.watch_heard);
     let sound = kept.is_none();
     if let Some(n) = crate::stream::rate_heard_instead(entries, heard, sound, log.bph, locked) {
         measurement.heard_at_another_rate(n);
+    }
+    // Read alone at a rate set, with no watch heard, it names the rate
+    // heard (#3472), also where `analyze`, which asks for skipped places
+    // first, may not.
+    if entries < 2 && !heard && sound && bph_set.is_some() {
+        let span = (settle_s, end_s.min(settle_s + OTHER_RATE_S));
+        let differs = |n| {
+            crate::set_rate::disagrees_with(bph_set, (true, false), false, Some(n), None, None)
+                .is_some()
+        };
+        if let Some(heard) = other_rate_heard(&files, span, &masked, &s.stream, differs) {
+            crate::measure::add(
+                &mut measurement.caveats,
+                crate::measure::Caveat::SetRateDisagrees { heard },
+            );
+        }
     }
     clock_said(&mut measurement, clock_ppm, &clock_source, usb_not_used);
     Ok(EntryRead {

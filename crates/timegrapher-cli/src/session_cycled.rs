@@ -60,7 +60,8 @@ pub(super) fn read(
         });
     }
     let left = (read.left_out.iter()).map(|l| left_out(e, l)).collect();
-    // Turned through positions, it holds no long run in one.
+    // It holds no long run in one position, so it isn't read whole again
+    // for one, which would find none: its entries name several.
     Ok((readings, left, None, 0.0))
 }
 

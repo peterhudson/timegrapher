@@ -622,6 +622,13 @@ fn a_run_begun_after_its_take_is_read_apart() {
         assert!(split(&app, &visits), "{visits:?}");
     }
     assert!(split(&with(|_, e| e.start_s = Some(15.0)), &late));
+    // The file's times a few hundredths off the visits'.
+    let rounded = with(|b, e| {
+        b.end_s = Some(5.95);
+        e.start_s = Some(25.96);
+    });
+    assert!(split(&rounded, &late));
+    assert!(split(&with(|_, e| e.start_s = Some(5.84)), &late));
     // Any other times are read as they are written.
     for m in [
         with(|_, e| e.start_s = Some(26.2)),
