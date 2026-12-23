@@ -720,8 +720,8 @@ impl TimegrapherApp {
         if let Some(from) = self.addable_take() {
             // The pane shows the watch it goes into, until a Cancel.
             self.bench.keeping.keep_back = Some(self.watches_view.picked());
-            self.watches_view.watch_open = Some(id.to_string());
-            self.watches_view.unsorted_open = false;
+            self.watches_view
+                .pick(watches_view::Picked::watch(id.to_string()));
             // A take folder with its session file goes in whole, copied
             // or moved.
             let dir = if from.is_dir() {
@@ -938,7 +938,7 @@ impl TimegrapherApp {
                 _ => None,
             };
             if let Some((p, name)) = went {
-                self.watches_view.pick_again(p);
+                self.watches_view.pick(p);
                 // The take as saved names that watch now (#3043).
                 if saved_here {
                     self.bench.session.watch_moved(&name);
@@ -1024,7 +1024,7 @@ impl TimegrapherApp {
     /// is picked again.
     pub(super) fn keep_cancelled(&mut self) {
         if let Some(p) = self.bench.keeping.keep_back.take() {
-            self.watches_view.pick_again(p);
+            self.watches_view.pick(p);
         }
     }
 
@@ -1252,12 +1252,10 @@ impl TimegrapherApp {
             self.confirm = Some(Confirm::PickWatch(Some(id.to_string())));
             return;
         }
-        self.watches_view.watch_open = Some(id.to_string());
+        self.watches_view
+            .pick(watches_view::Picked::watch(id.to_string()));
         self.forget_quick_wind();
-        self.watches_view.unsorted_open = false;
-        // The watch picked shows, not the list or page left over from
-        // before.
-        self.watches_view.looking_at = None;
+        // The watch picked shows, not the list left over from before.
         self.watches_view.list_for = None;
         self.watches_view.quick_defaults = false;
         let Some(w) = self.open_watch().map(|e| e.watch.clone()) else {
@@ -1331,10 +1329,8 @@ impl TimegrapherApp {
             && self.bench.recording.live.is_some()
             && !self.needs_save_confirmation()
             && self.bench.session.unsaved_s() < 0.5;
-        self.watches_view.watch_open = None;
-        self.watches_view.unsorted_open = true;
-        // Its takes show, not the list or page left over from before.
-        self.watches_view.looking_at = None;
+        self.watches_view.pick(watches_view::Picked::UNSORTED);
+        // Its takes show, not the list left over from before.
         self.watches_view.list_for = None;
         self.bench.recording.quick_listen = false;
         if watch_take {
@@ -1793,10 +1789,8 @@ impl TimegrapherApp {
         if self.watches_view.quick_defaults {
             self.quick_listen_defaults();
         }
-        self.watches_view.watch_open = None;
-        self.watches_view.unsorted_open = true;
+        self.watches_view.pick(watches_view::Picked::UNSORTED);
         // The Watches view shows the list, Unsorted Takes marked.
-        self.watches_view.looking_at = None;
         self.watches_view.list_for = Some(watches_view::Picked::UNSORTED);
         self.bench.recording.quick_listen = true;
         self.bench.recording.input = Input::Microphone;
