@@ -471,8 +471,8 @@ impl Wait {
             }
             Wait::OtherRate { heard, read_at } => format!(
                 "The figures are read at {read_at} bph, and the beats here were heard at \
-                 {heard} bph. To read them, open the saved take and set the beat rate to \
-                 {heard}."
+                 {heard} bph. To read them, set the beat rate to {heard} in the \
+                 opened take."
             ),
             Wait::Masked => "This moment is masked: nothing in a masked stretch is read.".into(),
             Wait::PositionNotKnown => "Figures start once the stand has turned the watch to a \
@@ -910,8 +910,8 @@ pub fn say_out_of_range(caveats: &mut Vec<Caveat>, c: Option<Caveat>) {
 fn other_rate_text(heard: u32, (from_s, to_s): (f64, f64)) -> String {
     format!(
         "From {} to {} beats were heard at {heard} bph, not at the beat rate the take \
-         is read at, so they are left out of the readings. To read them, open the \
-         saved take and set the beat rate to {heard}.",
+         is read at, so they are left out of the readings. To read them, set the \
+         beat rate to {heard} in the opened take.",
         crate::figure_text::duration_text(from_s),
         crate::figure_text::duration_text(to_s)
     )
