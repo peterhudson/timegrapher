@@ -42,6 +42,7 @@ fn reading(position: Position, wind_h: f64, rate: f64, amp: f64, beat_error: f64
     Reading {
         bph_set: Some(cfg.bph),
         bph_set_from: None,
+        run: None,
         label: format!("{}.wav", position.code()),
         position,
         wind_h: Some(wind_h),

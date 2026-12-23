@@ -305,6 +305,7 @@ fn read_at(p: Position) -> crate::session::Reading {
         bph: 28_800,
         bph_set: None,
         bph_set_from: None,
+        run: None,
         measurement: session::measure(&log, None, 0.0, log.duration_s),
         cycles: Vec::new(),
         shape: None,

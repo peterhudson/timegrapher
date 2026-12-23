@@ -342,7 +342,7 @@ fn charts(lines: &StateLines, readings: &[&Reading], n: usize) -> String {
 fn indices_table(states: &[StateIndices], names: PositionNames) -> String {
     let mut s = String::from(r#"<table class="data"><thead><tr><th>Value</th>"#);
     for st in states {
-        let _ = write!(s, r#"<th class="num">{}</th>"#, wind_words(st.wind_h));
+        let _ = write!(s, r#"<th class="num">{}</th>"#, st.words());
     }
     s.push_str("<th>Meaning</th></tr></thead><tbody>");
     let di = format!(
@@ -435,12 +435,17 @@ fn readings_table(sn: &Session) -> String {
         } else {
             r#" <span class="sub">card clock</span>"#
         };
+        let run = if r.run.is_some() {
+            r#" class="run""#
+        } else {
+            ""
+        };
         if !m.watch_heard {
             let _ = write!(
                 s,
-                r#"<tr><th>{}</th><td>{}</td><td colspan="10">{}</td><td class="num">{}</td><td class="file">{}{clock}</td></tr>"#,
+                r#"<tr><th>{}</th><td{run}>{}</td><td colspan="10">{}</td><td class="num">{}</td><td class="file">{}{clock}</td></tr>"#,
                 r.position.label_in(sn.names),
-                wind(r.wind_h),
+                wind(r),
                 esc(&timegrapher_core::session::no_regular_beat_in(m, r.bph_set)),
                 length_text(m.measured_s()),
                 esc(&r.label),
@@ -449,9 +454,9 @@ fn readings_table(sn: &Session) -> String {
         }
         let _ = write!(
             s,
-            r#"<tr><th>{}</th><td>{}</td>{}<td class="num">{}</td>{}<td class="num">{} / {}</td>{}<td class="num">{}</td><td class="num">{}</td><td class="num">{} to {}</td><td class="num">{}</td><td class="num">{}%</td><td class="num">{}</td><td class="file">{}{clock}</td></tr>"#,
+            r#"<tr><th>{}</th><td{run}>{}</td>{}<td class="num">{}</td>{}<td class="num">{} / {}</td>{}<td class="num">{}</td><td class="num">{}</td><td class="num">{} to {}</td><td class="num">{}</td><td class="num">{}%</td><td class="num">{}</td><td class="file">{}{clock}</td></tr>"#,
             r.position.label_in(sn.names),
-            wind(r.wind_h),
+            wind(r),
             cell(signed(m.rate_s_per_day, 1)),
             signed(m.rate_window_median_s_per_day, 1),
             cell(opt(m.amplitude_deg, 0)),
@@ -781,6 +786,9 @@ fn readings_section(sn: &Session) -> String {
     let mut body = String::new();
     body.push_str("<h2>Readings</h2>");
     body.push_str(&readings_table(sn));
+    if let Some(n) = sn.report.run_note {
+        let _ = write!(body, r#"<p class="note">{}</p>"#, esc(n));
+    }
     for l in &sn.left_out {
         body.push_str(&format!(
             r#"<p class="note">Left out: {}</p>"#,
@@ -832,7 +840,7 @@ fn poise_section(sn: &Session) -> String {
         let _ = write!(
             body,
             "<h3>Dynamic Poise, {}</h3><p>{}</p>",
-            esc(&wind_words(p.wind_h)),
+            esc(&p.words()),
             esc(&sn.names.poise_text(&p.fit.text))
         );
     }
@@ -907,6 +915,7 @@ svg {{ width: 100%; height: auto; display: block; }}
 .data thead th {{ color: var(--text2); font-weight: 600; font-size: 12px; }}
 .data .num {{ text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }}
 .data .file {{ color: var(--text2); font-size: 12px; word-break: break-all; }}
+.data .run {{ min-width: 9em; }}
 .states {{ margin: 4px 0; }}
 .states .file {{ color: var(--text2); font-size: 12px; margin-left: 6px; }}
 .data .what {{ color: var(--text2); font-size: 12px; }}
@@ -1065,6 +1074,7 @@ mod tests {
         Reading {
             bph_set: Some(28800),
             bph_set_from: None,
+            run: None,
             label: format!("{}.wav", position.code()),
             position,
             wind_h: None,

@@ -1680,6 +1680,10 @@ pub struct Reading {
     pub cycles: Vec<Cycle>,
     pub shape: Option<ShapeSummary>,
     pub reference: Option<Reference>,
+    /// The cycled run this is one position of, read over all its visits,
+    /// where it is one ([`crate::take::cycled_run`]); `wind_h` is then
+    /// `None`, as the reading is of no one state of wind.
+    pub run: Option<crate::take::RunRead>,
 }
 
 impl Reading {
@@ -1720,6 +1724,10 @@ pub struct StateIndices {
     /// Hours since the watch was fully wound, 0 at full wind; `None` for
     /// the readings whose wind was not given, a state of its own.
     pub wind_h: Option<f64>,
+    /// The cycled run its readings are over, in words
+    /// ([`crate::take::RunRead`]); left out for any other state.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
     pub positions: Vec<PositionValue>,
     /// Mean rate over the positions, and over the horizontal and the
     /// vertical ones.
@@ -1804,6 +1812,10 @@ pub struct SessionReport {
     /// Each state's position lines, as every surface draws the Positions
     /// Test (#1729).
     pub position_lines: Vec<crate::position_line::StateLines>,
+    /// What to know of positions read over a cycled run
+    /// ([`crate::take::run_note`]); left out for any other take.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_note: Option<&'static str>,
 }
 
 pub(crate) fn spread(v: impl Iterator<Item = f64>) -> Option<f64> {
@@ -1819,14 +1831,17 @@ pub(crate) fn spread(v: impl Iterator<Item = f64>) -> Option<f64> {
 #[path = "session_wind.rs"]
 mod session_wind;
 pub use session_wind::{in_wind_state, report_states};
-pub(crate) use session_wind::{wind_key, wind_keys};
+pub(crate) use session_wind::{run_of, wind_key, wind_keys};
 
 fn state(wind_h: Option<f64>, readings: &[&Reading], over: &[Position]) -> StateIndices {
     let figures: Vec<SourcedFigures> = readings
         .iter()
         .map(|r| sourced(r.position, &r.measurement))
         .collect();
-    sourced_indices_over(wind_h, &figures, over)
+    StateIndices {
+        run: run_of(readings.iter().copied()),
+        ..sourced_indices_over(wind_h, &figures, over)
+    }
 }
 
 /// Witschi's characteristic values for one state of wind `wind_h`, from
@@ -1905,6 +1920,7 @@ pub fn evaluate(readings: &[Reading]) -> SessionReport {
             .collect()
     };
     let mut report = evaluate_states(over(&Position::ALL), findings(readings));
+    report.run_note = crate::take::run_note(readings);
     report.position_lines =
         crate::position_line::state_lines_over(&report.states, &over(&Position::TEN));
     report
@@ -1996,6 +2012,7 @@ pub fn evaluate_states(states: Vec<StateIndices>, findings: Vec<Finding>) -> Ses
         im_all,
         ie,
         findings,
+        run_note: None,
     }
 }
 

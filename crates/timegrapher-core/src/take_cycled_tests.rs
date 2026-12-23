@@ -1,0 +1,477 @@
+use super::*;
+use crate::amplitude::AmplitudeWindow;
+use crate::beats::Beat;
+use crate::power_reserve::{Ending, Source, SCHEMA};
+
+const BPH: u32 = 28_800;
+const SETTLE: f64 = 20.0;
+const EACH: f64 = 60.0;
+const TURN: f64 = 3.0;
+
+/// The six positions' own rates (s/d) and amplitudes (degrees).
+const OWN: [(Position, f64, f64); 6] = [
+    (Position::CH, 6.0, 280.0),
+    (Position::CB, 4.0, 276.0),
+    (Position::H9, -3.0, 262.0),
+    (Position::H6, -9.0, 254.0),
+    (Position::H3, 3.0, 250.0),
+    (Position::H12, -1.0, 246.0),
+];
+
+/// Visits round `over`, each the Settle then Each Position, a turn after
+/// each, until `end_s`; the last is open.
+fn visits(over: &[Position], end_s: f64) -> Vec<Visit> {
+    let (mut at, mut out) = (0.0, Vec::new());
+    for p in over.iter().cycle() {
+        let to = at + SETTLE + EACH;
+        out.push(Visit {
+            position: p.common().into(),
+            from_s: at,
+            measure_from_s: at + SETTLE,
+            to_s: (to < end_s).then_some(to),
+            held: Vec::new(),
+        });
+        at = to + TURN;
+        if at >= end_s {
+            break;
+        }
+    }
+    out
+}
+
+/// A watch at each position's own rate and amplitude inside its visits'
+/// measured stretches, and at +300 s/d and 200° everywhere else.
+fn made(visits: &[Visit], end_s: f64) -> BeatLog {
+    let measured = cycle::measured_in(visits, end_s);
+    let at = |t: f64| {
+        (measured.iter())
+            .find(|m| m.1 <= t && t < m.2)
+            .and_then(|m| OWN.iter().find(|o| o.0 == m.0))
+            .map_or((300.0, 200.0), |o| (o.1, o.2))
+    };
+    let (mut t, mut beats) = (0.05, Vec::new());
+    while t < end_s {
+        beats.push(Beat {
+            index: beats.len() as i64,
+            time: t,
+            quality: 1.0,
+        });
+        t += 3600.0 / f64::from(BPH) * (1.0 - at(t).0 / 86_400.0);
+    }
+    let amplitude_windows = (0..(end_s / 2.0) as usize)
+        .map(|i| {
+            let start_s = 2.0 * i as f64;
+            // As a window of real sound across an edge reads neither.
+            let (a, b) = (at(start_s).1, at(start_s + 1.999).1);
+            let deg = (a == b).then_some(a);
+            AmplitudeWindow {
+                start_s,
+                end_s: start_s + 2.0,
+                even_deg: deg,
+                odd_deg: deg,
+                beat_error_ms: Some(0.3),
+                beat_error_unlock_ms: Some(0.3),
+                even_unlock_ms: None,
+                odd_unlock_ms: None,
+                even_drop_ms: None,
+                odd_drop_ms: None,
+                extra: None,
+                sound_1: [f32::NAN; 2],
+            }
+        })
+        .collect();
+    BeatLog {
+        lock_template_kept: false,
+        rate_guessed: false,
+        sample_rate: 48_000,
+        duration_s: end_s,
+        bph: BPH,
+        lift_deg: 52.0,
+        escapement: Default::default(),
+        beats,
+        amplitude_windows,
+        clipped_beats: Vec::new(),
+        clipped_samples: 0,
+        jumps: Vec::new(),
+        sided: Vec::new(),
+        by_count: Vec::new(),
+        snippets: Vec::new(),
+    }
+}
+
+fn run(visits: Vec<Visit>, log: &BeatLog) -> Results {
+    let (first, last) = (log.beats[0].time, log.beats.last().unwrap().time);
+    Results {
+        schema: SCHEMA.into(),
+        started_utc: String::new(),
+        position: String::new(),
+        sound_kept: true,
+        ending: Ending::ByHand,
+        first_beat_s: first,
+        last_beat_s: last,
+        run_s: last - first,
+        wind_s: 0.0,
+        pauses: Vec::new(),
+        hours: Vec::new(),
+        source: Source::Test,
+        cycle: Some(cycle::Cycled {
+            positions: Vec::new(),
+            settle_s: SETTLE,
+            each_s: EACH,
+            visits,
+            pause_positions: Vec::new(),
+            stopped_in: None,
+        }),
+    }
+}
+
+fn opened(log: BeatLog, masked: Vec<(f64, f64)>) -> OpenedEntry {
+    OpenedEntry {
+        files: Vec::new(),
+        kept: None,
+        log,
+        clock: None,
+        clock_from: None,
+        clock_ppm: None,
+        clock_source: None,
+        usb_not_used: None,
+        clock_text: None,
+        breaks: Vec::new(),
+        unlisted: None,
+        masked,
+        peak: None,
+        bph_set: Some(BPH),
+        unkept: None,
+    }
+}
+
+fn settings() -> EntrySettings {
+    EntrySettings {
+        stream: StreamConfig::default(),
+        card_clock: false,
+        settle_s: None,
+    }
+}
+
+fn entry(wind_h: Option<f64>) -> RecordingEntry {
+    RecordingEntry {
+        file: ".".into(),
+        position: Some("DU".into()),
+        settle_s: Some(0.0),
+        wind_h,
+        ..Default::default()
+    }
+}
+
+fn read(v: Vec<Visit>, end_s: f64, masked: Vec<(f64, f64)>) -> CycledRead {
+    let log = made(&v, end_s);
+    let run = run(v, &log);
+    read_cycled(opened(log, masked), &entry(Some(0.0)), &run, &settings())
+}
+
+fn six(end_s: f64) -> Vec<Visit> {
+    visits(&OWN.map(|o| o.0), end_s)
+}
+
+/// Each position of an hour's run reads its own rate and amplitude, the
+/// turns and Settles, at +300 s/d, in none (Norm 263 on #3440, test 1).
+#[test]
+fn each_position_reads_its_own_rate_and_amplitude() {
+    let r = read(six(3600.0), 3600.0, Vec::new());
+    assert!(r.left_out.is_empty(), "{:?}", r.left_out);
+    let order: Vec<Position> = r.positions.iter().map(|p| p.position).collect();
+    assert_eq!(order, OWN.map(|o| o.0), "in the order first visited");
+    for (p, (position, rate, amplitude)) in r.positions.iter().zip(OWN) {
+        let m = &p.measurement;
+        let (s, deg) = (m.rate_s_per_day.unwrap(), m.amplitude_deg.unwrap());
+        assert!((s - rate).abs() < 0.1, "{position:?}: {s} for {rate} s/d");
+        assert!((deg - amplitude).abs() < 1.0, "{position:?}: {deg}°");
+        assert!((7..=8).contains(&p.run.visits), "{:?}", p.run);
+        assert!((p.run.length_h - 1.0).abs() < 0.001, "{:?}", p.run);
+        assert_eq!(p.run.text, "over a 1 h run from full wind");
+    }
+}
+
+/// The run a reading names: the visits read, and the middle of their time,
+/// each weighted by its measured seconds. A visit's masked seconds, and
+/// the silence after the last beat, are in neither.
+#[test]
+fn the_middle_weighs_each_visit_by_its_measured_seconds() {
+    let v = visits(&[Position::CH, Position::CB], 240.0);
+    // Dial Up is measured 20 to 80 s and 186 to 240 s.
+    assert_eq!(v.len(), 3);
+    let at = |r: &CycledRead| {
+        let p = &r.positions[0];
+        assert_eq!(p.position, Position::CH);
+        (p.run.visits, p.run.middle_h.unwrap() * 3600.0)
+    };
+    let first = 0.05;
+    let (n, mid) = at(&read(v.clone(), 240.0, Vec::new()));
+    assert_eq!(n, 2);
+    let want = (60.0 * 50.0 + 54.0 * 213.0) / 114.0 - first;
+    assert!((mid - want).abs() < 0.2, "{mid} for {want}");
+    // Its second visit masked whole: one visit, its middle.
+    let (n, mid) = at(&read(v.clone(), 240.0, vec![(180.0, 240.0)]));
+    assert_eq!(n, 1);
+    assert!((mid - (50.0 - first)).abs() < 1e-6, "{mid}");
+    // Stopped at 200 s, with the sound going on.
+    let mut log = made(&v, 240.0);
+    log.beats.retain(|b| b.time < 200.0);
+    let stopped = run(v, &log);
+    let r = read_cycled(opened(log, Vec::new()), &entry(None), &stopped, &settings());
+    let (n, mid) = at(&r);
+    let want = (60.0 * 50.0 + 14.0 * 193.0) / 74.0 - first;
+    assert_eq!(n, 2);
+    assert!((mid - want).abs() < 0.2, "{mid} for {want}");
+    assert_eq!(r.positions[0].run.from_wind_h, None);
+}
+
+/// A pause in listening inside a visit moves the middle by the whole pause
+/// for what was measured after it, and by none for what came before
+/// (Norm 263 on #3592).
+#[test]
+fn a_pause_counts_where_it_fell_in_the_middle() {
+    let v = visits(&[Position::CH, Position::CB], 240.0);
+    let middle = |audio_s: f64| {
+        let mut o = opened(made(&v, 240.0), Vec::new());
+        let gap_s = 3600.0;
+        o.breaks = vec![crate::breaks::Break { audio_s, gap_s }];
+        let r = read_cycled(
+            o,
+            &entry(None),
+            &run(v.clone(), &made(&v, 240.0)),
+            &settings(),
+        );
+        r.positions[0].run.middle_h.unwrap() * 3600.0
+    };
+    // Dial Up is measured 20 to 80 s and 186 to 240 s; the pause is 2 s
+    // from one end of its first visit, then of the other.
+    let none = (60.0 * 50.0 + 54.0 * 213.0) / 114.0 - 0.05;
+    for (at, after) in [(22.0, 58.0 + 54.0), (78.0, 2.0 + 54.0)] {
+        let want = none + 3600.0 * after / 114.0;
+        let mid = middle(at);
+        assert!((mid - want).abs() < 5.0, "at {at} s: {mid} for {want}");
+    }
+}
+
+/// The seconds the E-STOP held and the settle after All Clear are in no
+/// reading (test 4).
+#[test]
+fn what_the_e_stop_held_is_in_no_reading() {
+    let mut v = visits(&[Position::CH, Position::CB], 260.0);
+    // Dial Up held at 40 s; its settle after All Clear ended at 70 s, so
+    // `made` runs the watch at +300 s/d over it.
+    v[0].held = vec![(40.0, 70.0)];
+    let r = read(v, 260.0, Vec::new());
+    let up = &r.positions[0];
+    let rate = up.measurement.rate_s_per_day.unwrap();
+    assert!((rate - 6.0).abs() < 0.1, "{rate}");
+    assert!((up.duration_s - 90.0).abs() < 1e-6, "{}", up.duration_s);
+    assert!(up
+        .measurement
+        .amplitude_deg
+        .is_some_and(|a| (a - 280.0).abs() < 1.0));
+}
+
+/// A run stopped in its last position's first Settle leaves that position
+/// out as an entry that ended in its Settle; one stopped a few seconds
+/// after it, with the seconds measured (test 5).
+#[test]
+fn a_position_with_too_little_is_left_out() {
+    let over = [Position::CH, Position::CB];
+    let r = read(visits(&over, 93.0), 93.0, Vec::new());
+    assert_eq!(r.positions.len(), 1);
+    let left = |why| CycledLeft {
+        position: Position::CB,
+        start_s: 83.0,
+        end_s: 0.0,
+        why,
+    };
+    let nothing = CycledLeft {
+        end_s: 93.0,
+        ..left(NoReading::Nothing)
+    };
+    assert_eq!(r.left_out, std::slice::from_ref(&nothing));
+    assert_eq!(nothing.why.to_string(), "ended in Settle");
+    let r = read(visits(&over, 108.0), 108.0, Vec::new());
+    assert_eq!(r.positions.len(), 1);
+    let [short] = &r.left_out[..] else {
+        panic!("{:?}", r.left_out);
+    };
+    let (start, end) = (short.start_s, short.end_s);
+    assert_eq!((short.position, start, end), (Position::CB, 83.0, 108.0));
+    assert_eq!(
+        short.why.to_string(),
+        "5 s measured after settling, 10 s needed"
+    );
+}
+
+/// Each position's shape is measured inside one of its own visits: the
+/// first with enough clear of masks, else the longest (test 6); a take kept
+/// as its analysis alone gives its one shape to the position it is of.
+#[test]
+fn a_shape_is_measured_inside_its_own_positions_visits() {
+    let v = six(1100.0);
+    let r = read(v.clone(), 1100.0, Vec::new());
+    for p in &r.positions {
+        let (from, len) = p.shape_at.unwrap();
+        let own = cycle::measured_in(&v, 1100.0)
+            .into_iter()
+            .any(|(q, a, b)| q == p.position && a <= from && from + len <= b);
+        assert!(own, "{:?}: {from} s for {len} s", p.position);
+    }
+    assert_eq!(r.positions[0].shape_at, Some((20.0, 60.0)));
+    let spans = [(20.0, 80.0), (200.0, 230.0), (300.0, 390.0)];
+    assert_eq!(shape_in(&spans, &[(50.0, 60.0)]), Some((300.0, 60.0)));
+    assert_eq!(shape_in(&spans[..2], &[(40.0, 60.0)]), Some((200.0, 30.0)));
+    assert_eq!(shape_in(&[], &[]), None);
+    let side = || session::ShapeSide {
+        i12_ms: None,
+        i13_ms: None,
+        ratio13: None,
+        ratio23: None,
+        noise_ratio: None,
+        sound1_found: 1.0,
+        extra_pre: Vec::new(),
+        extra_post: Vec::new(),
+    };
+    let kept = |from_s: f64, to_s: f64| analysis_take::StoredShape {
+        recording: 0,
+        from_s,
+        to_s,
+        summary: ShapeSummary {
+            from_s: None,
+            measured_s: to_s - from_s,
+            even: side(),
+            odd: side(),
+        },
+    };
+    let given = kept_in(&kept(20.0, 80.0), &spans).unwrap();
+    assert_eq!(given.from_s, Some(20.0));
+    assert!(kept_in(&kept(0.0, 60.0), &spans).is_none(), "in a Settle");
+}
+
+/// Read apart: one entry reading the whole take of a cycle with visits,
+/// and nothing else (test 7).
+#[test]
+fn only_one_whole_entry_of_a_cycle_is_read_apart() {
+    let dir = std::env::temp_dir().join(format!("tg-cycled-run-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let of = |recordings: Vec<RecordingEntry>| Manifest {
+        recordings,
+        ..Default::default()
+    };
+    let one = of(vec![entry(None)]);
+    let split = |m: &Manifest| cycled_run(&dir, m).unwrap().is_some();
+    assert!(!split(&one), "no power-reserve.json");
+    let v = six(200.0);
+    let mut kept = run(v.clone(), &made(&v, 200.0));
+    let mut keep = |cycle: Option<cycle::Cycled>| {
+        kept.cycle = cycle;
+        fs::write(dir.join(power_reserve::FILE), kept.to_json()).unwrap();
+    };
+    keep(None);
+    assert!(!split(&one), "a run in one position");
+    let cycled = run(v, &made(&[], 200.0)).cycle.unwrap();
+    keep(Some(cycle::Cycled {
+        visits: Vec::new(),
+        ..cycled.clone()
+    }));
+    assert!(!split(&one), "no visits");
+    keep(Some(cycled));
+    assert!(split(&one));
+    let bare = || RecordingEntry {
+        settle_s: None,
+        ..entry(None)
+    };
+    assert!(split(&of(vec![bare()])));
+    assert!(!split(&of(vec![entry(None), entry(None)])), "several");
+    let with = |change: fn(&mut RecordingEntry)| {
+        let mut e = entry(None);
+        change(&mut e);
+        of(vec![e])
+    };
+    for m in [
+        with(|e| e.start_s = Some(0.0)),
+        with(|e| e.end_s = Some(90.0)),
+        with(|e| e.settle_s = Some(5.0)),
+        with(|e| e.measure_s = Some(60.0)),
+        with(|e| e.file = "part.flac".into()),
+    ] {
+        assert!(!split(&m), "{:?}", m.recordings[0]);
+    }
+    // Times at the top of the session file are its entry's, unless the
+    // entry gives its own.
+    let top = |settle_s, measure_s, e: RecordingEntry| Manifest {
+        settle_s,
+        measure_s,
+        ..of(vec![e])
+    };
+    assert!(!split(&top(None, Some(60.0), entry(None))));
+    assert!(!split(&top(Some(12.0), None, bare())));
+    assert!(split(&top(Some(0.0), None, bare())));
+    assert!(split(&top(Some(12.0), None, entry(None))));
+    fs::write(dir.join(power_reserve::FILE), "bad").unwrap();
+    assert!(cycled_run(&dir, &one).is_err(), "unreadable is said");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A cycled run's readings have no state of wind: grouped with each other,
+/// never with full wind, and named by the run, with the note beside them
+/// (tests 3 and 8).
+#[test]
+fn a_cycled_runs_readings_are_of_no_state_of_wind() {
+    let r = read(six(1100.0), 1100.0, Vec::new());
+    let bph = r.log.bph;
+    let readings: Vec<session::Reading> = (r.positions.into_iter())
+        .map(|p| session::Reading {
+            label: ".".into(),
+            position: p.position,
+            wind_h: None,
+            date: None,
+            notes: None,
+            duration_s: p.duration_s,
+            bph,
+            bph_set: Some(bph),
+            bph_set_from: None,
+            run: Some(p.run),
+            measurement: p.measurement,
+            cycles: Vec::new(),
+            shape: None,
+            reference: None,
+        })
+        .collect();
+    let report = session::evaluate(&readings);
+    let [state] = &report.states[..] else {
+        panic!("one state: {:?}", report.states);
+    };
+    assert_eq!(state.wind_h, None);
+    assert_eq!(state.words(), "over an 18 min run from full wind");
+    assert_eq!(
+        report.position_lines[0].name,
+        "Over an 18 min run from full wind"
+    );
+    assert!(report.isochronism.is_empty() && report.ie.is_none() && report.im.is_none());
+    assert!(state.x.is_some() && state.d_rate.is_some());
+    assert!((state.dvh_rate.unwrap() - (-2.5 - 5.0)).abs() < 0.1);
+    assert!(state.dvh_amplitude.is_some());
+    assert_eq!(report.run_note, Some(RUN_NOTE));
+    let full = session::Reading {
+        wind_h: Some(0.0),
+        run: None,
+        ..readings[0].clone()
+    };
+    let mixed = [&readings[..], std::slice::from_ref(&full)].concat();
+    let mixed = session::evaluate(&mixed);
+    assert_eq!(mixed.states.len(), 2, "never pooled with full wind");
+    assert!(mixed.isochronism.is_empty() && mixed.ie.is_none());
+    let plain = session::evaluate(&[full]);
+    assert_eq!(plain.run_note, None);
+    let json = serde_json::to_value(&plain).unwrap();
+    assert!(json.get("run_note").is_none() && json["states"][0].get("run").is_none());
+    let json = serde_json::to_value(&readings[0]).unwrap();
+    assert!(json["wind_h"].is_null());
+    assert_eq!(json["run"]["from_wind_h"], 0.0);
+    assert_eq!(json["run"]["text"], "over an 18 min run from full wind");
+}
