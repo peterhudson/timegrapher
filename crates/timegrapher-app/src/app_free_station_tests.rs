@@ -1274,3 +1274,46 @@ fn a_test_set_up_keeps_its_watch_when_another_is_clicked() {
         let _ = std::fs::remove_dir_all(&base);
     }
 }
+
+/// A watch's take stopped before it could be saved stays that watch's
+/// when another is clicked: New Take there asks, and Save… saves it in
+/// its own watch (Hugh 211 on #3577).
+#[test]
+fn a_watchs_unsaved_take_is_never_filed_in_another() {
+    let (mut app, base) = two("unsaved-watch");
+    let seiko = watch_id(&app, "Seiko");
+    app.list_pick(watch_id(&app, "Pepsi"));
+    app.bench.session.listen();
+    let info = app.info("Pepsi", 48000, 16);
+    let mut r = Recorder::start(&base.join("scratch"), info).unwrap();
+    r.write(&capture::Block {
+        samples: vec![0.0; 48000 * 15],
+        at: std::time::SystemTime::now(),
+    })
+    .unwrap();
+    app.bench.session.recorder = Some(r);
+    app.bench.session.set_state(session::State::Paused {
+        since: Instant::now(),
+    });
+    let before = app.status_words();
+    assert!(before.contains(" · Pepsi · "), "{before}");
+    app.unsorted_clicked();
+    assert_eq!(app.status_words(), before);
+    app.list_pick(seiko.clone());
+    assert_eq!(page(&app), Some(seiko.clone()));
+    assert_eq!(app.status_words(), before);
+    app.new_take_on(NewTake::Positions, None);
+    assert_eq!(
+        app.confirm,
+        Some(Confirm::PageTake(NewTake::Positions, seiko.clone()))
+    );
+    assert!(app
+        .confirm_text(None, false, false)
+        .ends_with("hasn't been saved and will be thrown away."));
+    answer_with_save(&mut app);
+    let takes = ["Pepsi", "Seiko", ""].map(|w| takes_of(&app, w));
+    assert_eq!(takes, [1, 0, 0]);
+    assert_eq!(app.watches_view.watch_open, Some(seiko));
+    assert_eq!(app.ready_test(), Some(NewTake::Positions));
+    let _ = std::fs::remove_dir_all(&base);
+}

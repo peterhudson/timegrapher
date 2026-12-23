@@ -157,7 +157,7 @@ impl TimegrapherApp {
     /// while the bench on show listens, its page only shown, as a watch's
     /// is in [`Self::list_pick`].
     pub(super) fn unsorted_clicked(&mut self) {
-        if self.running() || self.ready_for_watch() {
+        if self.running() || self.holds_watchs() {
             return self.watches_view.look_at(watches_view::Picked::UNSORTED);
         }
         self.pick_unsorted();
@@ -235,14 +235,18 @@ impl TimegrapherApp {
         if self.shown_station() != Some(s) {
             self.show_station(s);
         }
-        // A take with no watch is asked about, and saved, before the page's
+        // A take not saved is asked about, and saved, before the page's
         // watch is picked: never filed in it (#3565).
-        if let Some(id) = p.watch.clone().filter(|_| self.no_watch_held()) {
+        if let Some(id) = p
+            .watch
+            .as_ref()
+            .filter(|id| self.unsaved_held() && self.watches_view.watch_open.as_ref() != Some(*id))
+        {
             if self.line_pick_asks() {
-                self.confirm = Some(Confirm::PageTake(kind, id));
+                self.confirm = Some(Confirm::PageTake(kind, id.clone()));
                 return;
             }
-            return self.page_take(kind, id);
+            return self.page_take(kind, id.clone());
         }
         if !self.pick_shown(p) {
             return;
@@ -259,20 +263,20 @@ impl TimegrapherApp {
         self.new_take(kind, true);
     }
 
-    /// Whether a test or plan is set up on the Bench for the watch picked,
-    /// waiting for Start: a click in Watches leaves it that watch's (#3577).
-    pub(super) fn ready_for_watch(&self) -> bool {
-        self.ready_test().is_some() && self.open_watch().is_some()
+    /// Whether the Bench holds what is the watch's picked: a test or plan
+    /// set up and waiting for Start, or a take not saved. A click in
+    /// Watches leaves it that watch's (#3577).
+    pub(super) fn holds_watchs(&self) -> bool {
+        self.open_watch().is_some() && (self.ready_test().is_some() || self.unsaved_held())
     }
 
-    /// Whether the Bench holds sound heard with no watch picked and not
-    /// saved: a click in Watches only looks, so it is never named after,
-    /// or filed in, a watch looked at (#3565).
-    pub(super) fn no_watch_held(&self) -> bool {
+    /// Whether the Bench holds sound heard here and not saved: a click in
+    /// Watches only looks, so it is never named after, or filed in, a
+    /// watch looked at (#3565).
+    pub(super) fn unsaved_held(&self) -> bool {
         self.bench.session.mic()
             && self.bench.session.recorder.is_some()
             && self.bench.session.saved_to().is_none()
-            && self.open_watch().is_none()
     }
 
     /// Pick `p`, the page the Watches view shows, on the bench on show,
