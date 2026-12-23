@@ -127,9 +127,10 @@ Once a stand is found, each station's card has a **Stand** row.
 | 2 | The caption | Such as **Not set up yet.**, **Set up.**, or **Not connected:** with the controller and bus IDs. | To see whether the stand is ready. |
 | 3 | **Set Up…** | Opens the Set Up sheet (below). | Once, before the stand turns a watch. |
 
-- **Nothing moves on its own.** A stand moves only for Find Pairs,
-  Set Up, a test or plan you start, and a position you pick on the
-  Current Position card. Find Pairs and Set Up move one stand at a time.
+- **Nothing moves on its own.** A stand moves only for Find Pairs, Set Up,
+  a test or plan you start, and a position you pick on the Current
+  Position card, listening or not. Find Pairs and Set Up move one stand at
+  a time.
 - **Set Up during a take:** Set Up… on a station that is listening
   holds that stand, as the E-STOP holds it, and the take goes on.
   Nothing heard from the click until the watch has settled again
@@ -244,6 +245,10 @@ never enters.
   tap a picture, to go on.
 - **At Match** the stand moves again only when you tap or hold a jog
   button, or press **It Looks Like This**.
+
+You can finish Set Up meanwhile. The stand still counts as held once Set
+Up closes, until you press **All Clear…**
+([below](#e-stop-and-all-clear)).
 
 ### A Stand Outside Its Limits
 
