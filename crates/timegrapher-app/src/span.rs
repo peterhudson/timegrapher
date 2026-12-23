@@ -56,23 +56,24 @@ pub fn read(files: &[PathBuf], from_s: f64, len_s: f64) -> Result<Span, String> 
 
 /// Frames `lo..hi` of one file, mixed to mono, full scale ±1.
 fn frames(path: &Path, lo: u64, hi: u64) -> Result<Vec<f32>, String> {
-    // A WAV kept as FLAC since it was listed is read as its FLAC (#503).
-    let kept = audio::kept_path(path);
-    let path = kept.as_deref().unwrap_or(path);
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    match ext.as_str() {
-        "wav" => wav_frames(path, lo, hi),
-        "flac" => flac_frames(path, lo, hi),
-        other => Err(format!("file extension '{other}'")),
-    }
+    // A WAV kept as FLAC since it was listed is read as its FLAC (#503),
+    // by core's rule, also when it goes just as it is opened (#3585).
+    audio::kept(path, |path| {
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        Ok(match ext.as_str() {
+            "wav" => wav_frames(audio::open_wav(path)?, lo, hi),
+            "flac" => flac_frames(path, lo, hi),
+            other => Err(format!("file extension '{other}'")),
+        })
+    })
+    .map_err(|e| e.to_string())?
 }
 
-fn wav_frames(path: &Path, lo: u64, hi: u64) -> Result<Vec<f32>, String> {
-    let mut r = timegrapher_core::audio::open_wav(path).map_err(|e| e.to_string())?;
+fn wav_frames(mut r: audio::WavFile, lo: u64, hi: u64) -> Result<Vec<f32>, String> {
     let spec = r.spec();
     let ch = spec.channels.max(1) as usize;
     r.seek(lo as u32).map_err(|e| e.to_string())?;
@@ -308,6 +309,36 @@ mod tests {
         std::fs::remove_file(dir.join("audio-001.flac")).unwrap();
         assert!(frames(&wav, 0, 10).is_err());
         assert_eq!(audio::kept_path(&wav), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A WAV that is kept as FLAC while it is read, as the hour just
+    /// stopped is, reads the same sound all along (#3585).
+    #[test]
+    fn a_wav_kept_as_flac_while_it_is_read_is_read_all_along() {
+        let dir = std::env::temp_dir().join(format!("tg-span-while-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 8000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let sound = tone(800, 1).samples;
+        for round in 0..200 {
+            let wav = dir.join(format!("audio-{round:03}.wav"));
+            let mut w = hound::WavWriter::create(&wav, spec).unwrap();
+            sound.iter().for_each(|s| w.write_sample(*s).unwrap());
+            w.finalize().unwrap();
+            let want = frames(&wav, 100, 200).unwrap();
+            let kept = {
+                let wav = wav.clone();
+                std::thread::spawn(move || timegrapher_core::flac::keep_as_flac(&wav))
+            };
+            while !kept.is_finished() {
+                assert_eq!(frames(&wav, 100, 200).as_ref(), Ok(&want), "round {round}");
+            }
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
