@@ -45,9 +45,13 @@ fn beats_after_on_their_side(beats: &[Beat]) -> usize {
 /// sound since the glitch: live finds no jump but there, and every beat
 /// past it keeps its side. The beats of the 10 s that takes are filled in,
 /// and the saved take has them too.
+///
+/// With seed 13 a pass hears the watch by its signal figure within those
+/// 10 s and the passes after it don't: they are filled in too, with no
+/// second jump (Vernon 412).
 #[test]
 fn a_glitch_that_loses_one_beat_is_one_jump() {
-    for seed in [14, 11] {
+    for seed in [14, 11, 13] {
         let (sound, cut) = glitched(16.0, seed, BEAT_S);
         let mut live = LiveAnalyzer::new(48_000, LiveConfig::default());
         for b in sound[..cut].chunks(4800) {
