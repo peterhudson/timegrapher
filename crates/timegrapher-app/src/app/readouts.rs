@@ -110,10 +110,11 @@ pub(super) fn signal_label(signal: Option<f32>) -> String {
     format!("signal {s}")
 }
 
-/// "Not saved"'s hover for a Quick Listen, which nothing asks about
-/// ([`TimegrapherApp::quick_unsaved`], Hugh 211 on #3457).
-const QUICK_GOES: &str = "Save keeps this Quick Listen. Quitting, New Session, listening again \
-     or opening a recording throw it away without a question.";
+/// "Not saved"'s hover for a Quick Listen: what throws it away unasked
+/// ([`TimegrapherApp::quick_unsaved`], Hugh 211 on #3457). Opening a
+/// recording isn't named: it asks once Unsorted Takes is clicked (#3624).
+const QUICK_GOES: &str = "Save keeps this Quick Listen. Quitting, New Session or listening again \
+     throw it away without a question.";
 
 /// The Listen card where the reading cards keep their full width beside
 /// it: wide enough for its Wind box's second form, "Wind: full 2.0 h
@@ -1984,6 +1985,13 @@ impl TimegrapherApp {
                 ui,
                 &format!("Listening to {}", self.bench.recording.source_label),
             );
+        }
+        // Not at once: a quick read says nothing (Hugh 211 on #3535).
+        if let Some(behind) = self.charts_behind() {
+            match Duration::from_millis(500).checked_sub(behind) {
+                Some(left) if !left.is_zero() => ui.ctx().request_repaint_after(left),
+                _ => passing(ui, "Redrawing the charts…"),
+            }
         }
         // Errors are a notice at the right instead.
         if let Some((m, false)) = &self.message {

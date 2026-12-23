@@ -798,8 +798,12 @@ impl Motion {
         to.clone().filter(|_| self.moving())
     }
 
-    /// A turn ended: there (`arrived`), or not known where.
+    /// A turn ended: there (`arrived`), or not known where. One that
+    /// finished goes in the log with its heaviest loads (#3537).
     pub(super) fn ended(&self, arrived: bool) {
+        if let Some(line) = self.live.take_turned() {
+            applog::info(&line);
+        }
         self.set_lost(!arrived);
         self.turns.fetch_add(1, Ordering::Relaxed);
         self.moving.store(false, Ordering::Relaxed);
@@ -1310,7 +1314,7 @@ impl TimegrapherApp {
     /// Before a position is measured whole it keeps nothing, and says it
     /// stopped before it began only where nothing was measured; after, it
     /// ends as Stop Test ends it, keeping the positions measured. Under a plan, the plan stops it, saying why.
-    fn stand_failed(&mut self, why: String) {
+    pub(super) fn stand_failed(&mut self, why: String) {
         applog::info(&format!("stand stopped turning the test's watch: {why}"));
         if let Some(s) = self.bench.test.stand.as_mut() {
             s.let_go();

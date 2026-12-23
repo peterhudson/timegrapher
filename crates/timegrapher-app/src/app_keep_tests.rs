@@ -3421,3 +3421,122 @@ fn an_unsaved_take_names_no_station_it_cannot_tell() {
     k.device_id = Some("coreaudio:b".into());
     assert_eq!(app.kept_lead(&k), "");
 }
+
+/// Press `button` in the unsaved take's notice.
+fn press_kept(app: &mut TimegrapherApp, button: &str) {
+    let ctx = super::tests::themed();
+    let mut at = None;
+    for frame in 0..4 {
+        let mut events = Vec::new();
+        if let Some(pos) = at.filter(|_| frame == 3) {
+            events.push(egui::Event::PointerMoved(pos));
+            events.extend([true, false].map(|pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            }));
+        }
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.kept_notice(ui));
+        });
+        if frame < 3 {
+            at = out.shapes.iter().find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == button => {
+                    Some(t.galley.rect.translate(t.pos.to_vec2()).center())
+                }
+                _ => None,
+            });
+            assert!(frame == 0 || at.is_some(), "no {button}");
+        }
+    }
+}
+
+/// An unsaved take opens on the tab of the station that recorded it, and
+/// the takes still to look at go with it; with no station on its
+/// microphone, or while that station listens, it opens on the one
+/// showing. A station with sound of its own not saved asks first, on its
+/// own tab (#3532).
+#[test]
+fn an_unsaved_take_opens_on_the_station_that_recorded_it() {
+    let base = std::env::temp_dir().join(format!("tg-app-open-kept-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.add_station();
+    for (i, mic) in [(1, "coreaudio:b"), (0, "coreaudio:a")] {
+        app.stations[i].mic = Some(mic.into());
+        app.show_station(i);
+        app.bench.recording.device = Some(mic.into());
+    }
+    assert_eq!(app.bench_count(), 2);
+    for (i, mic) in (["coreaudio:b", "coreaudio:gone", "coreaudio:a"].into_iter()).enumerate() {
+        let own = base.join(i.to_string());
+        let mut r = Recorder::start(&own, app.info("Kept", 48000, 16)).unwrap();
+        r.on_endpoint(Some(mic.into()), false).unwrap();
+        r.write(&timegrapher_core::capture::Block {
+            samples: vec![0.0; 48000 * 6],
+            at: std::time::SystemTime::now(),
+        })
+        .unwrap();
+        r.flush().unwrap();
+        drop(r);
+        app.bench.keeping.kept.extend(kept_sounds(&own));
+    }
+    // The first was recording into its take as it went.
+    let take = app.bench.keeping.kept[1].dir.clone();
+    app.bench.keeping.kept[0].streamed_to = Some(take.clone());
+    let kept = app.bench.keeping.kept.clone();
+    assert_eq!(kept.len(), 3);
+    let path = |app: &TimegrapherApp| app.bench.recording.file_path.clone();
+    let shown = |app: &TimegrapherApp| app.bench.station;
+    let before = path(&app);
+
+    press_kept(&mut app, "Open Take");
+    assert_eq!(shown(&app), 1, "Station 2 recorded it");
+    assert_eq!(path(&app), take.display().to_string());
+    assert_eq!(app.bench.keeping.kept, kept[1..], "the rest go with it");
+    let left = app.bench_at(0);
+    assert_eq!(left.recording.file_path, before, "Station 1 is as it was");
+    assert!(left.keeping.kept.is_empty(), "offered once");
+
+    press_kept(&mut app, "Open");
+    assert_eq!(shown(&app), 1, "no station has its microphone");
+    assert_eq!(path(&app), kept[1].dir.display().to_string());
+
+    // Station 1 has sound of its own not saved.
+    app.show_bench(0);
+    app.bench.session.listen();
+    let mut r = Recorder::start(&base.join("own"), app.info("Own", 48000, 16)).unwrap();
+    r.write(&timegrapher_core::capture::Block {
+        samples: vec![0.0; 48000 * 6],
+        at: std::time::SystemTime::now(),
+    })
+    .unwrap();
+    app.bench.session.recorder = Some(r);
+    app.bench.recording.quick_listen = false;
+    assert!(app.needs_save_confirmation());
+    // While it listens it is left at it, and the take opens here.
+    let _tx = super::tests::queued_capture(&mut app, &base);
+    app.show_bench(1);
+    let offered = app.bench.keeping.kept.clone();
+    press_kept(&mut app, "Open");
+    assert_eq!(shown(&app), 1, "Station 1 listens");
+    assert!(app.bench_at(0).running());
+    app.show_bench(0);
+    app.bench.recording.capture = None;
+    app.show_bench(1);
+    app.bench.keeping.kept = offered;
+    press_kept(&mut app, "Open");
+    assert_eq!(shown(&app), 0);
+    assert!(
+        matches!(&app.confirm, Some(Confirm::Open { path, .. }) if *path == kept[2].dir),
+        "{:?}",
+        app.confirm
+    );
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}

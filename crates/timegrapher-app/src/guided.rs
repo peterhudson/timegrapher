@@ -1073,7 +1073,7 @@ impl Test {
 
     /// Whether a position's stretch is measured but not yet read.
     pub fn needs_reading(&self) -> bool {
-        self.done.len() < self.spans.len()
+        self.readings.is_none() && self.done.len() < self.spans.len()
     }
 
     /// The readings so far: each position measured, in order.
@@ -1374,11 +1374,12 @@ impl Test {
         settled_s: f64,
     ) {
         self.done.clear();
-        self.read_new(log, clock, masked, settled_s);
         if self.readings.is_some() {
             self.finish(log, clock, masked);
             // Read again from its sound once the take is saved with them.
             self.saved_read = SavedRead::Pending;
+        } else {
+            self.read_new(log, clock, masked, settled_s);
         }
     }
 

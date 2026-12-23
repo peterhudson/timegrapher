@@ -223,6 +223,8 @@ pub(crate) struct Controller {
     /// Servos this controller has sent a command to: the ones whose
     /// torque goes off on [`Controller::release`] and on drop.
     touched: Vec<u8>,
+    /// Whether it has sent a servo anywhere ([`Controller::drive`]).
+    moved: bool,
     /// Set to stop a move part way ([`Controller::stop_on`]).
     stop: Option<Arc<AtomicBool>>,
     /// The app's window: a move holds while it can't hear Esc.
@@ -239,6 +241,8 @@ pub(crate) struct Controller {
     kept: Vec<(u8, u16)>,
     /// Shown both servos at each check of a move ([`Controller::follow`]).
     feed: Option<Feed>,
+    /// The heaviest load the servo driven last read on its way, %.
+    heaviest_pct: f64,
 }
 
 /// Held while a stand no one holds open is read for the Stand pane
@@ -256,13 +260,20 @@ impl Controller {
         Controller {
             bus: Bus::new(stream),
             touched: Vec::new(),
+            moved: false,
             stop: None,
             window: window(),
             limit: MOVE_TIMEOUT,
             left: Vec::new(),
             kept: Vec::new(),
             feed: None,
+            heaviest_pct: 0.0,
         }
+    }
+
+    /// Whether it has sent any servo a move, arrived or not.
+    pub(crate) fn moved(&self) -> bool {
+        self.moved
     }
 
     /// From now on, show `feed` both servos at each check of a move.
@@ -385,6 +396,12 @@ impl Controller {
     pub(crate) fn read(&mut self, id: u8) -> Result<u16> {
         let value = self.again(|b| b.present_position(id))?.value;
         one_turn(id, value)
+    }
+
+    /// The heaviest load the servo this controller drove last read at any
+    /// check of that move ([`Controller::arrive`]), %.
+    pub(crate) fn heaviest_pct(&self) -> f64 {
+        self.heaviest_pct
     }
 
     /// Everything the servo on `id` reports of itself, and its count,
@@ -526,6 +543,7 @@ impl Controller {
         // turned by hand: [`Controller::arrive`] holds it.
         self.go_on(id)?;
         self.again(|b| b.set_torque(id, Torque::On))?;
+        self.moved = true;
         self.again(|b| b.set_goal_position(id, goal))?;
         self.arrive(id, goal)
     }
@@ -541,6 +559,7 @@ impl Controller {
     /// [`MOVE_TIMEOUT`], but a hold as long as that ends the move.
     fn arrive(&mut self, id: u8, goal: u16) -> Result<u16> {
         let mut started = Instant::now();
+        self.heaviest_pct = 0.0;
         let mut last = None;
         let mut held: Option<Instant> = None;
         // How far off it was as it last got on, and when. In plain counts:
@@ -552,6 +571,7 @@ impl Controller {
             let asked = Instant::now();
             let read = self.again(|b| b.present(id))?;
             let now = one_turn(id, read.value.position)?;
+            self.heaviest_pct = self.heaviest_pct.max(read.value.load_pct);
             if let Some(f) = &mut self.feed {
                 f.read(id, now, &read, Some(true));
             }

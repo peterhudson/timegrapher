@@ -122,10 +122,7 @@ pub fn lead(doc: &Value) -> Option<String> {
     if schema.starts_with("timegrapher.analyze/") {
         lines.extend(take_lines(&doc["take"]));
         if doc["take"]["readings"].is_array() {
-            lines.push(
-                "The whole file read alone (no settling, at the take's beat rate and lift angle):"
-                    .to_string(),
-            );
+            lines.push("The whole file read alone (no settling):".to_string());
         }
         if doc["watch_heard"] == false {
             lines.push(crate::caveats::no_regular_beat(
@@ -319,12 +316,15 @@ fn take(doc: &Value) -> String {
         _ => String::new(),
     };
     if c["watch_heard"] == false {
-        let bph = c["bph_set"].as_u64().map(|b| b as u32);
-        let said = timegrapher_core::session::no_regular_beat(
-            c["timing_scatter_ms"].as_f64().map(|ms| ms * 1000.0),
-            bph,
-        );
-        lines.push(format!("{said} over the whole take."));
+        let m = crate::caveats::check_measured(c);
+        let said = crate::caveats::no_watch_said(&m, c["bph_set"].as_f64());
+        // The beat rate heard, where one is named, is not the whole take's.
+        let named = |c: &Value| c["code"] == "set_rate_disagrees";
+        let over = match c["caveats"].as_array() {
+            Some(a) if a.iter().any(named) => "",
+            _ => " over the whole take",
+        };
+        lines.push(format!("{said}{over}."));
     } else if let Some(reading) = figures(
         c,
         values(c, c["rate_s_per_day"].as_f64(), c["beat_error_ms"].as_f64()),
@@ -689,7 +689,7 @@ mod tests {
                 "The take's session file lists this file; `session` reads it:\n\
                  - Dial Up (DU): rate +5.2 s/d, amplitude 281°, beat error 0.30 ms\n\
                  - Crown Up (CU, 3H): left out, nothing after settling\n\
-                 The whole file read alone (no settling, at the take's beat rate and lift angle):\n\
+                 The whole file read alone (no settling):\n\
                  Readings: rate +6.0 s/d, amplitude 270°, beat error 0.39 ms."
             ),
             "{s}"
@@ -1082,6 +1082,25 @@ mod tests {
              beats (2.5%) were clipped. The take was added to the test."
         );
         assert!(!s.contains("not added"));
+    }
+
+    /// A take recorded at a wrong beat rate names the rate heard, never a
+    /// timing scatter of 0.0% as no regular beat (#3472).
+    #[test]
+    fn a_take_at_a_wrong_beat_rate_names_the_rate_heard() {
+        let doc = json!({
+            "schema": "timegrapher.record/3",
+            "position": "DU", "seconds": 40.0,
+            "check": { "from_s": 20.0, "to_s": 40.0, "watch_heard": false,
+                "timing_scatter_ms": 0.06, "bph": 28800, "bph_set": 28800,
+                "beats_found": 0, "beats_expected": null,
+                "caveats": [{ "code": "no_watch", "reason": "scatter" },
+                    { "code": "set_rate_disagrees", "heard": 21600 }] },
+        });
+        assert_eq!(
+            lead(&doc).unwrap(),
+            "Recorded Dial Up (DU) for 40 s. Heard at 21600 bph, not at the beat rate set."
+        );
     }
 
     /// A check that counts no beats of a watch gives no beats expected

@@ -2616,6 +2616,47 @@ fn ended_whole(settle: f64, measure: f64) -> Test {
     t
 }
 
+/// A finished test read again (a new lift angle, a mask, a moved position)
+/// waits for nothing: the app must not work out its beats on every frame
+/// (#3535). Its last position measured again, the others are read afresh.
+#[test]
+fn a_finished_test_read_again_waits_for_nothing() {
+    let mut t = ended_whole(20.0, 60.0);
+    assert!(!t.needs_reading());
+    let period = timegrapher_core::timing::period_s(0.125, 3.0);
+    let beat = |index| timegrapher_core::beats::Beat {
+        index,
+        time: index as f64 * period,
+        quality: 1.0,
+    };
+    let log = BeatLog {
+        lock_template_kept: false,
+        rate_guessed: false,
+        sample_rate: 48000,
+        duration_s: 800.0,
+        bph: 28800,
+        lift_deg: 52.0,
+        escapement: Default::default(),
+        beats: (0..6400).map(beat).collect(),
+        amplitude_windows: Vec::new(),
+        clipped_beats: Vec::new(),
+        clipped_samples: 0,
+        jumps: Vec::new(),
+        sided: Vec::new(),
+        by_count: Vec::new(),
+        snippets: Vec::new(),
+    };
+    t.finish(&log, None, &[]);
+    t.reread(&log, None, &[], f64::INFINITY);
+    assert_eq!(t.readings_so_far().len(), 6);
+    assert!(!t.needs_reading(), "read on every frame");
+    assert!(t.measure_last_again(700.0));
+    assert!(t.needs_reading());
+    t.read_on(&log, None, &[], f64::INFINITY, None);
+    assert_eq!(t.readings_so_far().len(), 5);
+    assert!(!t.needs_reading());
+}
+
 /// Ended whole, the last position is measured again in the take carried
 /// on (#3012): its stretch and the time since the end are Not Used, it
 /// settles and measures afresh in Crown Right, and the test ends again

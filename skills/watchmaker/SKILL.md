@@ -177,8 +177,11 @@ Work through them in this order. The reasons are in
    the engine marked as the unlock and the drop.
    **Too few beats** (`beats_found` well under duration × bph ÷ 3600; this
    skill's working threshold is under 95%, the project's rule of thumb) is first a question of the beat rate, before clipping, gain
-   or the watch: run `analyze` again without `--bph` and see which rate
-   the program finds and whether the beats then add up. A forced wrong
+   or the watch: compare `bph_heard`, the rate the program hears, with
+   `bph`, the rate it was read at, check which movement it is, and [read
+   it again at the right
+   rate](references/findings.md#a-wrong-beat-rate). Then see whether the
+   beats add up. A forced wrong
    beat rate finds a fraction of the beats and gives a meaningless
    amplitude. If the beat rate changes, ask again about the lift angle.
 2. **Amplitude first.** It is the best single measure of the health of a

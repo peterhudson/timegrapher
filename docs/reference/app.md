@@ -234,10 +234,16 @@ on or off; a turn that doesn't arrive leaves it at the last ones. The
 resting servo's read is only for show: it waits for a reply no longer
 than a check, never asks again, and never fails a turn. `timegrapher
 stand` and Set Up don't make it.
+**The heaviest load** (#3537) each servo read at a turn's checks is kept
+too. Each finished turn puts a line in the app log: every move it made,
+from and to, and its heaviest load; one stopped or failed puts none. The
+`Live` keeps the heaviest of all of them, and how many turns drove the
+servo, until the app closes; Details and Copy Details show it ("8.6% in
+12 turns").
 **Details** (#3342) shows both servos side by side: first what can
 change (what the app believes each should read, what it reads, then
-count, torque, moving, faults, speed, load, current, voltage and
-temperature), then its limits and the rest of core's
+count, torque, moving, faults, speed, load, the heaviest load of its
+turns, current, voltage and temperature), then its limits and the rest of core's
 `stand::bench::ServoRow::facts` (the same values as `timegrapher stand
 read`), the controller's port and when it was read. A value whose words
 change sits on blue, bold, until 1 s after they last changed; the first
@@ -270,7 +276,10 @@ on, then goes on (#3536, core's `stand::window`). Quitting stops every
 moving stand too, before anything is saved, and waits until its torque is
 off, at most 3 s for Set Up's and Find Pairs' (#3587). While any stand is held, Find
 Stands, Find Pairs, each Stand menu and Remove Station (#3420) are
-greyed, saying why, and so is Start Test on a held station (#3458); a
+greyed, saying why, and so is Start Test on a held station (#3458), as
+it is for a Complication Test, or a Power Reserve Test in one position,
+until the station's stand has finished turning to the position picked
+(#3629), and Start Plan before a first step in Current Position Only; a
 Stand menu is greyed too while a test, plan or turn has its stand. Each
 held stand is read back. Takes keep recording; what is heard from the stop until All
 Clear is masked, and a Positions Test or Dynamic Poise measuring, or a
@@ -283,7 +292,9 @@ station, ticked, with where its stand is and what resumes. Until its
 stand is read back since the last press, a row says **Reading where it
 stopped…** and can't be ticked (#3419). A stand that couldn't be read
 back is **Not known**, can't be ticked, and offers **Set Up…**; one whose
-controller isn't plugged in is **Not connected**, and Resume lets it go;
+controller isn't plugged in is **Not connected**, and Resume lets it go
+(where Set Up moved the watch and it was to turn it back, Resume stops
+listening, and the row says so, #3625);
 the ports are listed every 2 s while one can't be read, and a stand
 plugged in again is read again (#3444). **Resume N Stands** (Return) finishes each ticked stand's
 interrupted turn, asking first whether it matches its drawing where the
@@ -455,8 +466,9 @@ as it ends. One with no watch picked asks where it goes as it ends, so
 until then its sound is kept only on this computer, and it is offered
 back at the next start after a crash. Until it
 is kept, its sound goes without a question when you quit, start another
-take or open a recording, and is not kept for the next start to offer
-back. Starting a take of a watch ends Quick Listen.
+take or open a recording (once Unsorted Takes is clicked, opening one
+asks), and is not kept for the next start to offer back. Starting a take
+of a watch ends Quick Listen.
 
 **The Watches view** fills the window below the tabs' row, which
 holds only the menus, the tabs and the gear; the view's toolbar is its
@@ -492,7 +504,10 @@ picked once that is answered (#3565). A watch's own take not
 saved, or a test or a plan set up for a watch and waiting for Start,
 keeps that watch in the same way: a click on
 another only shows its page, and **New Take** there sets up for the
-watch shown (#3577). A take of another watch on the bench, opened or heard and
+watch shown (#3577). A test plan keeps its watch from Start Plan to its
+end, its waits between steps included: a click only shows the page, and
+the Watch line's menu greys its watches under "Stop the test plan to pick
+another watch" (#3642). A take of another watch on the bench, opened or heard and
 stopped, is put away when a watch is picked, so the card and the status
 bar never name one watch over another's take; marks not yet saved are
 asked about first (#1303, #3104). A recording opened from outside the
@@ -553,9 +568,10 @@ under it its calibre, beat rate, lift angle and added fields, with
   title the row says where it starts, "On Station 1 · A Mic". The six
   are greyed when no station is free ("No station is free. Stop a take,
   or pick a microphone in +."), when a station already listens to the
-  watch on show ("Station 1 is listening to this watch.") or has a
-  Power Reserve Test set up for it ("Station 3 has a Power Reserve Test
-  set up for this watch."). The Bench's Listen, and every other way to
+  watch on show ("Station 1 is listening to this watch."), runs a test
+  plan on it, waiting between steps too ("Station 1 is running a test
+  plan on this watch.", #3647), or has a Power Reserve Test set up for it
+  ("Station 3 has a Power Reserve Test set up for this watch."). The Bench's Listen, and every other way to
   listen there, refuse the same watch with the same words, so one watch
   is never heard on two stations at once (#3109); on a take's own tab New Take moves to a
   free station, and with none free says the take tab's reason. With
@@ -866,7 +882,10 @@ for: the readings are fitted to the beats there are, and the rate's hover says s
 been moved or have drifted meanwhile. Average Over is one setting for the
 whole app: the panes that average (the Paper Strip's Rate Line, guides
 and overlays, the Tick Tock Profile, Charts and Distributions) all
-average over it, and have no time of their own. The cards follow the
+average over it, and have no time of their own. A new Average Over, lift
+angle, position or mask moves the cards at once; the charts are read again
+in the background, their old curves on show until then, and when that takes
+more than 0.5 s the status bar says "Redrawing the charts…" (#3535). The cards follow the
 Paper Strip: with the strip moved back off the newest beats, Rate,
 Amplitude and Beat Error and their sparklines are read over Average Over
 ending at the strip's newest edge. The strip's own label says when
@@ -1075,7 +1094,10 @@ no watch picked. Each step runs as core's `plan::next` says: a test
 through the bench's guided test, its stand turning the watch; a Cycle, one
 held in a single position among them, as a Power Reserve Test
 (#3525); a 24 Hours After step waiting for its time. Each step
-keeps its own take in the watch, its session file naming the run. The
+keeps its own take in the watch the plan was started on, even where
+another watch's take was opened during a wait (#3642), its session file
+naming the run; with that watch not in the Watches folder any more, the
+plan stops, saying so. The
 listening thread follows the plan too, so a step starts and ends when
 due with the window hidden (#3424). A plan stops, saying why, when a
 step's input or recording fails or a Cycle ends at the Power Reserve
@@ -1091,7 +1113,9 @@ keeps every step's take and starts no more. From its start to its end,
 between its steps too, the Position card shows where the plan has the
 watch and is greyed, and so is New Test in every test's pane, each hover
 saying why. The plan runs only while the
-app is open. **After a cut** (#3198: no Resume): at launch the app ends
+app is open: Quit, or closing the window, asks Stop Plan…'s question
+first, on the plan's station, and closes once the plan is stopped, also
+when the stop can't be written to the watch's folder (#3664). **After a cut** (#3198: no Resume): at launch the app ends
 every run it stopped in, as Stop Plan would have (core
 `plan::interrupted`: the step under way, ending or due; when it stopped,
 the latest time the run notes or the end of the sound of a take of the
@@ -2852,7 +2876,14 @@ first; nothing heard from the click to the end of the settle after the
 resume counts; as Set Up closes, the stand is opened afresh, turns back
 to where the take is held, settles, and its test goes on, measuring the
 position held part way again in full if Set Up changed the stand's
-kept set-up (Norm 258). The caption
+kept set-up (Norm 258). That holds for a Quick Listen
+and a test in one position too, whose stand isn't open: it is
+opened to turn back to the card's position before anything counts, and
+if it can't get there, listening stops, with the test, and the
+status bar says why (#3625). A Set Up closed
+having sent no servo a move and kept nothing turns nothing back: what
+listens goes on, and the status bar says so where the stand isn't set up
+or isn't connected. The caption
 says "Not set up yet.", "Set up.", "Wiggling…", "Not connected:" and
 the controller and bus IDs, or "Couldn't wiggle:" and why in a few
 words, the whole of it in Wiggle's hover and the log. A station keeps
@@ -3468,8 +3499,8 @@ keeps up to date. Sound that hasn't been saved is never thrown away
 without asking, except a Quick Listen take's: New Session, opening a
 recording, starting a take of a watch, closing the window and File > Quit
 ask whether to save it first, while unsaved Quick Listen sound goes
-without a question, unless a watch is picked or a New Test set up over
-it, and the hover on its "Not saved" says so. Until it is
+without a question, unless a watch is picked, a New Test set up over it
+or its station removed, and the hover on its "Not saved" says so. Until it is
 saved it is kept in a folder of the app's own (`timegrapher/unsaved`
 under `~/.local/share` on Linux, `~/Library/Application Support` on a
 Mac, `%LOCALAPPDATA%` on Windows), which the system doesn't clear. When
@@ -3485,7 +3516,10 @@ size, and **Open** (analysed here with the calibre, escapement, lift angle, beat
 with Open Folder…), **Delete…** (asking first) and **Later**, which leaves it for the next
 start. With more than one, the message says how many are left and goes on
 to the next once one is answered, Later included; with several stations
-it says which one recorded it, "This one was recorded on Station 2." (#3453). When the
+it says which one recorded it, "This one was recorded on Station 2."
+(#3453), and **Open** and **Open Take** open it on that station's tab,
+where the message goes too; on the tab showing when no station has its
+microphone now, or that station is listening or has a test set up (#3532). When the
 sound was from a take recording into its own folder as it went, that take
 already holds all of it but its last few seconds, so what is kept is a
 copy, and not of all of it: each closed hour the take holds whole is deleted

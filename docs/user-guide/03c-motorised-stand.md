@@ -91,7 +91,10 @@ one when there is none to hand.
   card had (asking first whether it matches its drawing, if the app
   lost track of it), the watch settles, and the test goes on. If Set Up
   changed the stand's zero, direction or limits, the position it was
-  measuring is measured again in full. Other stations aren't touched.
+  measuring is measured again in full. If the stand can't turn back,
+  listening stops, and the status bar says why. If Set Up
+  moved nothing, listening goes on. Other stations aren't
+  touched.
 - **A station keeps its stand** by the controller's USB serial number,
   so it stays paired when the controller goes into another USB port. A
   controller that reports no serial number is kept by its port.
@@ -273,9 +276,11 @@ The pane's toolbar has, from the left:
 
 **Details** starts with the values that change: where the app believes
 each servo should be, where it reads, its count, torque, whether it is
-moving, faults, speed, load, current, voltage and temperature. A value on
-blue has just changed. Then come its limits, its bus ID, its versions and
-its own fault limits, with the controller and when it was read.
+moving, faults, speed, load, the heaviest load of its turns since you
+opened the app, current, voltage and temperature. A value on blue has just
+changed. Then come its limits, its bus ID, its versions, its own fault
+limits, and whether its own overload protection is on and at what figures,
+with the controller and when it was read.
 
 The pane only shows the stand: the Current Position card moves it.
 Esc, or the card's red button, stops every stand (E-STOP). For a
@@ -309,7 +314,7 @@ A row can be ticked once the app has read back where its stand stopped:
 | --- | --- | --- |
 | **Reading where it stopped…** | The app is reading the stand's servos. | Wait a moment. |
 | **Not known** | The stand couldn't be read back. | Open **Set Up…** first. |
-| **Not connected** | The stand's controller isn't plugged in, so it can't turn. | Plug it in and it is read again, or click **Resume** to go on listening without it. |
+| **Not connected** | The stand's controller isn't plugged in, so it can't turn. | Plug it in and it is read again, or click **Resume** to go on listening without it. If Set Up had moved the watch, **Resume** stops listening. |
 
 Esc also stops **Find Pairs**: the stand wiggling stops, no other stand
 moves, and nothing is paired. While any stand is held, Find Pairs, a
