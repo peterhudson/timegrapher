@@ -417,8 +417,8 @@ turn, as the app's This Take table does, and gives one reading for each.
   `visits` (how many were read), `middle_h` (the middle of the time
   measured in the position, true hours from the first beat, each visit
   weighted by its measured seconds) and `text`, the Wind column's words.
-- A note says, for such a take only, that the positions were read at
-  different stages of the run, so the differences between them can include
+- A note says, for such a take read in two or more positions, that they
+  were read at different stages of the run, so the differences between them can include
   some of the watch running down (`run_note` in the JSON's `report`).
 - A position whose every visit ended in its Settle, or with under 10 s
   measured, is left out, and said. A visit the stand slipped in is in no

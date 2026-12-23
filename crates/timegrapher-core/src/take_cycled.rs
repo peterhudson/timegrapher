@@ -33,10 +33,12 @@ pub struct RunRead {
 pub const RUN_NOTE: &str = "The positions were read at different stages of the run, so the \
      differences between them can include some of the watch running down.";
 
-/// The note for `readings`, given for a cycled run read a position at a
-/// time and for no other take.
+/// The note for `readings`, given where a cycled run was read in more than
+/// one position, and for no other take: a plan's step held in one position
+/// keeps a cycle too (#3525), with no differences to speak of.
 pub fn run_note(readings: &[session::Reading]) -> Option<&'static str> {
-    readings.iter().any(|r| r.run.is_some()).then_some(RUN_NOTE)
+    let mut of_a_run = readings.iter().filter(|r| r.run.is_some());
+    of_a_run.nth(1).map(|_| RUN_NOTE)
 }
 
 /// One position of a cycled run, read.
