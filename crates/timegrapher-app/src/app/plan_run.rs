@@ -159,9 +159,11 @@ impl TimegrapherApp {
         // (Hugh 199 on #3272).
         let list = self.reserve_cycle_positions(&plan::RunDownPositions::CycleList);
         let list_n = self.positions_list_n();
-        let lacking = (0..p.steps.len()).find_map(|i| plan::needs_reference(p, i, &list, list_n));
-        if let Some(pos) = lacking {
-            return Some(plan::words::needs_reference(pos, self.position_names));
+        let names = self.position_names;
+        let lacking = (0..p.steps.len())
+            .find_map(|i| plan::words::reference_line(p, i, &list, list_n, names));
+        if lacking.is_some() {
+            return lacking;
         }
         // A Cycle through My List with no named position to turn to
         // (Hugh 167 on #3114).
@@ -271,10 +273,13 @@ impl TimegrapherApp {
     }
 
     /// Why a test's pane can't set a New Test up: a plan runs, between its
-    /// steps too, and its takes are its own (#3487).
+    /// steps too, and its takes are its own (#3487); or the Bench listens
+    /// to a take of its own ([`Self::holds_the_bench`], #3730).
     pub(super) fn new_test_why_not(&self) -> Option<&'static str> {
-        self.plan_running()
-            .then_some("A test plan is running: Stop Plan… on the Listen card ends it.")
+        if self.plan_running() {
+            return Some("A test plan is running: Stop Plan… on the Listen card ends it.");
+        }
+        self.watches_busy().filter(|_| self.holds_the_bench())
     }
 
     /// The runs some bench runs at `now`, by id: the Takes table says
@@ -445,7 +450,7 @@ impl TimegrapherApp {
             plan::next(&r.run, now, &reads) == Next::End(i) || r.continued == Some(i)
         });
         if met && self.reserve_running() {
-            self.stop_listening();
+            self.plan_ends_reserve();
         }
         let t = self.bench.test.reserve.as_ref();
         let never_turned = t.is_some_and(|t| t.cycle.is_none());
@@ -909,6 +914,7 @@ impl TimegrapherApp {
             return;
         }
         r.stopping = Some(now);
+        let by_hand = r.stop_why.is_none();
         let doing = r.doing.take();
         // A Run Down step's choice that no run took (its input never
         // opened) goes with the plan, so a run started by hand later turns
@@ -917,6 +923,7 @@ impl TimegrapherApp {
         if self.plan_take_under_way_in(doing.as_ref()) {
             match doing {
                 Some(Doing::Test { .. }) => self.stop_test(),
+                _ if self.reserve_running() && !by_hand => self.plan_ends_reserve(),
                 _ => self.stop_listening(),
             }
         }

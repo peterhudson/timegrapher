@@ -621,7 +621,7 @@ fn sound_left_with_its_earlier_hours_gone_says_only_its_last_part_is_here() {
     let notice = kept[0].notice();
     assert!(notice.contains("Only its last part is here"), "{notice}");
     assert!(!notice.contains(" long"), "{notice}");
-    app.bench.keeping.kept = kept;
+    app.last_run.kept = kept;
     let ctx = theme_ctx();
     let said = delete_says(&ctx, &mut app);
     assert!(
@@ -1119,12 +1119,12 @@ fn each_ask_waits_its_turn_behind_a_save_into_its_take() {
 
 /// What the delete dialog for the first kept sound says.
 fn delete_says(ctx: &egui::Context, app: &mut TimegrapherApp) -> Vec<(String, egui::Pos2)> {
-    app.bench.keeping.kept_delete_ask = Some(app.bench.keeping.kept[0].dir.clone());
+    app.last_run.kept_delete_ask = Some(app.last_run.kept[0].dir.clone());
     let mut drawn = Vec::new();
     for _ in 0..2 {
         drawn = drawn_at(&ctx.run(egui::RawInput::default(), |ctx| app.kept_delete_dialog(ctx)));
     }
-    app.bench.keeping.kept_delete_ask = None;
+    app.last_run.kept_delete_ask = None;
     drawn
 }
 
@@ -1202,7 +1202,7 @@ fn a_watchs_take_records_into_its_folder_as_it_goes() {
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].streamed_to.as_deref(), Some(take.as_path()));
     // Its notice offers the take, not the copy as sound never saved.
-    app.bench.keeping.kept = kept;
+    app.last_run.kept = kept;
     let ctx = theme_ctx();
     let mut drawn = Vec::new();
     for _ in 0..2 {
@@ -1223,8 +1223,8 @@ fn a_watchs_take_records_into_its_folder_as_it_goes() {
     // Vernon's HOLD: with the take gone, the copy is the only one, and
     // everything says so; the note goes, so a move takes none with it.
     std::fs::remove_dir_all(&take).unwrap();
-    app.bench.keeping.kept = kept_sounds(&left);
-    assert_eq!(app.bench.keeping.kept[0].streamed_to, None);
+    app.last_run.kept = kept_sounds(&left);
+    assert_eq!(app.last_run.kept[0].streamed_to, None);
     assert!(!copy.join(note).exists());
     let said = delete_says(&ctx, &mut app);
     assert!(

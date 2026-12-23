@@ -367,7 +367,7 @@ fn positions_painted_on_a_take_are_saved_to_it() {
     let want = format!(
         "# A hand-written note\nwatch = \"Test\"\nlift = 52.0\n\n{}\n{}\n{}\n\
          [[recording]]\nfile = \"other.wav\"\nposition = \"CD\"\n\n\
-         [[recorded]]\nposition = \"DU\"\n",
+         [[recorded]]\nposition = \"DU\"\nstart_s = 20.0\n",
         entry("DU", "start_s = 10.0\nend_s = 10.0\nsettle_s = 0.0", true),
         entry("CU", "start_s = 10.0\nend_s = 40.0\nsettle_s = 0.0", false),
         entry("DU", "start_s = 40.0\nsettle_s = 0.0", false),
@@ -394,13 +394,15 @@ fn positions_painted_on_a_take_are_saved_to_it() {
         [(10.0, 40.0, Position::CrownUp)]
     );
     assert!(!again.marks_unsaved());
-    // Remove Painting, opened again: Dial Up throughout, as recorded,
-    // and saved so, with nothing kept under it.
+    // Remove Painting, opened again: Dial Up throughout with the settling
+    // it began with, as recorded, and saved so, with nothing kept under it.
     again.remove_painting(20.0);
     assert_eq!(again.bench.session.stretches(), [(0.0, Position::DialUp)]);
+    assert_eq!(again.bench.session.settles(), [(0.0, 20.0)]);
     assert!(again.marks_unsaved());
     again.save_marks();
     let text = std::fs::read_to_string(base.join(MANIFEST)).unwrap();
+    assert!(text.contains("start_s = 20.0"), "{text}");
     assert!(!text.contains("[[recorded]]"), "{text}");
     assert_eq!(text.matches("take.wav").count(), 1, "{text}");
     let _ = std::fs::remove_dir_all(&base);

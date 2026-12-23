@@ -180,7 +180,7 @@ impl TimegrapherApp {
         if edit_plans {
             self.open_settings(Tab::TestPlans);
         }
-        let none = picked.is_none().then_some(NO_PLAN);
+        let why = (picked.is_none().then_some(NO_PLAN)).or(self.new_test_why_not());
         let running = self.plan_running();
         if !self.test_listening() && !running {
             theme::bar_gap(ui);
@@ -201,7 +201,7 @@ impl TimegrapherApp {
                 "New Test",
                 "Set the plan up on a clear Bench, then press Start Plan on the Listen card",
                 true,
-                none,
+                why,
             ) {
                 self.new_take(NewTake::TestPlan, false);
             }
@@ -246,7 +246,9 @@ impl TimegrapherApp {
                     }
                     return;
                 }
-                let cant = self.start_plan_why_not();
+                let testing = self.test_listening();
+                let ready = self.ready_test() == Some(NewTake::TestPlan);
+                let cant = self.start_plan_why_not().filter(|_| !testing);
                 let Some(p) = self.plan_picked() else {
                     ui.add(
                         egui::Label::new(RichText::new(NO_PLANS_KEPT).color(pal.text_secondary))
@@ -263,17 +265,22 @@ impl TimegrapherApp {
                     .wrap(),
                 );
                 // What to do next, or why Start Plan can't yet: in plain
-                // sight, not in its hover alone (#3530).
+                // sight, not in its hover alone (#3530). Never to wind the
+                // watch while a test runs, nor to press a Start Plan that
+                // isn't there (#3431).
                 match &cant {
                     Some(why) => {
                         theme::alert_label(ui, theme::Alert::Warning, why, true);
                     }
                     None => {
+                        let next = match (testing, ready) {
+                            (true, _) => words::TEST_RUNNING,
+                            (false, true) => words::BEFORE_START,
+                            (false, false) => words::BEFORE_NEW_TEST,
+                        };
                         ui.add(
                             egui::Label::new(
-                                RichText::new(words::BEFORE_START)
-                                    .size(SMALL_PT)
-                                    .color(pal.text_secondary),
+                                RichText::new(next).size(SMALL_PT).color(pal.text_secondary),
                             )
                             .wrap(),
                         );
