@@ -734,6 +734,12 @@ impl TimegrapherApp {
             }
             while old.next_if(|(p, _)| p.t < t).is_some() {}
             if t > 0.0 && self.bench.session.replay_reading_allowed(t) {
+                if let Some(s) = self.stopped_take() {
+                    if let Some(at) = self.bench.session.sound_at(t) {
+                        pts.push((TrendPoint::of(t, &s.live.reading_at(at, seconds)), None));
+                    }
+                    continue;
+                }
                 let on = live.rests_on(t, seconds);
                 let had = old.next_if(|(p, was)| p.t == t && on.is_some() && *was == on);
                 pts.push(
@@ -822,7 +828,9 @@ impl TimegrapherApp {
         let (track, painted) = self.strip_tracks();
         let settles = self.strip_faint(guessing.then_some((from, end + 1.0)));
         let ended = self.strip_ended();
-        let masked = self.masked_drawn();
+        let not_known = self.not_known_shown();
+        let masked = [self.masked_drawn(), Vec::from_iter(not_known)].concat();
+        let masked = timegrapher_core::session::with_holes(&masked, &[]);
         if guessing {
             overlays.clear();
         }
@@ -840,7 +848,7 @@ impl TimegrapherApp {
             settles: &settles,
             measured: &self.bench.test.guided_measured,
             masked: &masked,
-            not_known: self.not_known_span(self.heard_now()),
+            not_known,
             masking: self.bench.take.masking,
             track: &track,
             ended: &ended,

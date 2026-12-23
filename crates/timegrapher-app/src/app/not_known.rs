@@ -275,10 +275,20 @@ impl TimegrapherApp {
         (to > n.from).then_some((n.from, to))
     }
 
+    /// [`Self::not_known_span`], or a run's so far while its stand asks
+    /// before its first turn ([`Self::reserve_first_asks`]): words alone,
+    /// so no file has it (Norm 263 on #3714).
+    pub(super) fn not_known_shown(&self) -> Option<(f64, f64)> {
+        let now = self.heard_now();
+        let asks = || now.filter(|_| self.reserve_first_asks());
+        self.not_known_span(now)
+            .or_else(|| asks().map(|now| (0.0, now)))
+    }
+
     /// Whether the moment the cards show was heard before the stand's
     /// position was known.
     pub(super) fn cards_not_known(&self) -> bool {
-        self.not_known_span(self.heard_now())
+        self.not_known_shown()
             .is_some_and(|s| timegrapher_core::session::in_mask(&[s], self.strip_end_s()))
     }
 

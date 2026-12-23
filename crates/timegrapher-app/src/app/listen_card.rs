@@ -1298,14 +1298,11 @@ impl TimegrapherApp {
     /// asking first when there is unsaved sound, then listening, or the
     /// Positions Test or the Power Reserve Test.
     pub(super) fn new_take(&mut self, kind: NewTake, asked: bool) {
-        // A test is set up over a Quick Listen still listening, which
-        // stops once its sound is asked about; never over a test.
-        let over =
-            kind == NewTake::Listen || self.test_listening() || !self.bench.recording.quick_listen;
         if self.refuse_mic()
             || self.behind_save(move |a| a.new_take(kind, asked))
             || self.saving_busy()
-            || (self.running() && over)
+            || (kind == NewTake::Listen && self.running())
+            || self.holds_the_bench()
             || self.opening_input()
         {
             return;
@@ -1329,6 +1326,13 @@ impl TimegrapherApp {
             | NewTake::PowerReserve
             | NewTake::TestPlan => self.get_ready(kind),
         }
+    }
+
+    /// Whether the Bench listens to a take no test is set up over: a test
+    /// goes over a Quick Listen alone, which stops once its sound is asked
+    /// about.
+    pub(super) fn holds_the_bench(&self) -> bool {
+        self.running() && (self.test_listening() || !self.bench.recording.quick_listen)
     }
 
     /// Set a test up on the clear Bench: its pane shown, the Position

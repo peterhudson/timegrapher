@@ -243,11 +243,11 @@ fn a_turn_the_stand_cant_make_stops_listening() {
     assert!(app.position_not_known(), "the card names none (#3449)");
     let (said, error) = app.message.clone().unwrap();
     assert!(error);
-    assert!(
-        said.starts_with("The stand couldn't turn the watch: "),
-        "{said}"
+    // The status bar shows the first line, the hover both.
+    assert_eq!(
+        said,
+        "The stand couldn't turn the watch\nThe stand's tilt servo is outside its limits."
     );
-    assert!(!said.contains("The card is back"), "{said}");
     app.take_setup();
     assert_eq!(app.bench.take.position, Position::DialUp, "the next take's");
 }
@@ -697,7 +697,7 @@ fn a_turn_failed_not_listening_puts_the_card_back() {
             follow_until_let_go(&mut app, None);
             assert_eq!(app.bench.take.position, Position::CrownUp, "{part_way}");
             let (said, error) = app.message.clone().unwrap();
-            assert!(error && said.starts_with("The stand couldn't turn the watch: "));
+            assert!(error && said.starts_with("The stand couldn't turn the watch\n"));
             let back = format!(". The card is back at {crown_up}.");
             assert!(said.ends_with(&back), "{said}");
         }

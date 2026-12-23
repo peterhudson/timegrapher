@@ -1351,3 +1351,66 @@ fn a_turned_takes_hover_says_its_figures_are_by_position_too() {
         "{h}"
     );
 }
+
+/// A take whose Power Reserve results can't be read: Power Reserve, its
+/// length and dashes in its row, though a reading of its whole sound is
+/// kept, and its hover says why (Walter 299 on #3752).
+#[test]
+fn a_run_that_cant_be_read_has_dashes_and_its_hover_says_why() {
+    let dir = std::env::temp_dir().join(format!("tg-hover-refused-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(timegrapher_core::power_reserve::FILE), "{").unwrap();
+    let take = Take {
+        name: "2026-12-23 10.00 Power Reserve".into(),
+        bytes: 0,
+        audio: true,
+        incomplete: false,
+        started_utc: None,
+        named_start: None,
+        duration_s: Some(140.0),
+        positions: Vec::new(),
+        by_position: true,
+        at_end: None,
+        power_reserve: None,
+        wind_h: None,
+        notes: None,
+        plan_run: None,
+        stand_notes: Vec::new(),
+    };
+    let read = Reading {
+        position: Some("DU".into()),
+        rate_s_per_day: Some(41.8),
+        calibrated: false,
+        amplitude_deg: Some(221.0),
+        beat_error_ms: Some(0.4),
+        beat_error_source: None,
+        caveats: Vec::new(),
+        watch_heard: true,
+    };
+    let cells = take_cells(&take, None, Some(&read), Names::Crown);
+    assert_eq!(cells[1..6], ["Power Reserve", "2:20", "—", "—", "—"]);
+    assert!(!TakeReadings::read_for(&take, &dir), "never read as one");
+    let readings = TakeReadings::default();
+    let cx = TakesContext {
+        others: &[],
+        writable: true,
+        keeping: None,
+        unsorted: false,
+        picked: None,
+        on_show: None,
+        held: None,
+        writing: &[],
+        readings: &readings,
+        plans_open: &crate::watches::NO_PLANS_OPEN,
+        plans_running: &[],
+        now_unix: 0.0,
+        list_n: 6,
+    };
+    let hover = take_hover(&take, &cx, &dir, None, Some(&read));
+    assert!(
+        hover.contains("This take's Power Reserve results can't be read: "),
+        "{hover}"
+    );
+    assert!(!hover.contains("41.8"), "{hover}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

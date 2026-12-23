@@ -391,6 +391,7 @@ impl LiveAnalyzer {
                 // Its beats count from inside the sound gathered.
                 debug_assert!(since <= lock.from_s, "{since} {}", lock.from_s);
                 self.beats.truncate(earlier);
+                self.places = Default::default();
                 self.let_go_from(lock.from_s, &lock.before);
                 lock.from_s
             }
@@ -942,6 +943,11 @@ mod tests {
         // Started again, nothing is counted.
         let mut l = long();
         l.start_again();
+        assert_eq!(l.places, Default::default());
+        // Read again from its lock on, the beats since let go.
+        let mut l = long();
+        l.locks.0.last_mut().unwrap().from_s = 150.0;
+        l.back_to_before_lock(0.0);
         assert_eq!(l.places, Default::default());
         // One further from a jump on, as `settle_sides` numbers them.
         let mut l = long();

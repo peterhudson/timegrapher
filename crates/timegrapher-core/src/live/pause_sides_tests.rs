@@ -17,7 +17,7 @@ fn guide_clip() -> Audio {
 
 /// `sound` saved as a take that lists a break of 30 s at each of `breaks`,
 /// seconds into its sound, and read on Auto.
-fn read_take(name: &str, sound: &[f32], sample_rate: u32, breaks: &[f64]) -> BeatLog {
+pub(super) fn read_take(name: &str, sound: &[f32], sample_rate: u32, breaks: &[f64]) -> BeatLog {
     let dir = std::env::temp_dir().join(format!("otg-pause-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();

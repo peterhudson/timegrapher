@@ -575,7 +575,7 @@ fn six_positions_read_their_own_rates() {
     };
     let csv = csv_report::comparison(
         against([full.lift_angle_deg; 2]),
-        &later_figs,
+        (&later_figs, &session::Position::ALL),
         Default::default(),
         ',',
     )
@@ -617,9 +617,14 @@ fn six_positions_read_their_own_rates() {
         "named as the heads name it: {note}"
     );
     assert!(
-        csv_report::comparison(against(test.lifts()), &later_figs, Default::default(), ',')
-            .unwrap()
-            .contains(&format!("\"{note}\"")),
+        csv_report::comparison(
+            against(test.lifts()),
+            (&later_figs, &session::Position::ALL),
+            Default::default(),
+            ','
+        )
+        .unwrap()
+        .contains(&format!("\"{note}\"")),
         "{note}"
     );
     // A 24 hour half keeps its own rows, the hours since full wind and
@@ -1552,7 +1557,8 @@ fn an_opened_24_hour_halfs_results_are_saved_as_the_pane_shows_them() {
     assert!(
         csv.ends_with(&format!(
             "\n\n{}",
-            csv_report::comparison(e, &rows, Default::default(), ',').unwrap()
+            csv_report::comparison(e, (&rows, &session::Position::ALL), Default::default(), ',')
+                .unwrap()
         )),
         "{csv}"
     );

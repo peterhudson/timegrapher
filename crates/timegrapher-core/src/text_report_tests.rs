@@ -53,6 +53,11 @@ fn the_date_is_the_take_folders_start() {
     assert_eq!(take_date("ym42 copied"), None);
 }
 
+/// The heading with no readings to give a beat rate.
+fn heading(title: &str, h: &Header) -> String {
+    heading_of(title, h, &[])
+}
+
 /// A missing fact's line is left out of the heading, never filled in.
 #[test]
 fn a_heading_leaves_out_what_is_not_known() {

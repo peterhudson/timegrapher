@@ -166,6 +166,12 @@ impl Test {
         Some(ending)
     }
 
+    /// The session's clock has no sound in the stretches `lost`: read as no
+    /// silence from the next [`Test::update`] on (#3729).
+    pub fn without(&mut self, lost: &[(f64, f64)]) {
+        self.hearing.without(lost);
+    }
+
     /// The rate it reads at ([`Test::bph`]), with the session's `beats`
     /// heard so far and its lock now `lock`.
     pub fn hold_bph(&mut self, beats: &[Beat], lock: Option<u32>) -> Option<u32> {

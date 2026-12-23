@@ -47,6 +47,9 @@ pub(super) struct Results {
     /// What the readings in [`Self::trend`] were read on: the revision
     /// and Average Over.
     pub(super) trend_key: TrendKey,
+    /// The end of the read as a file the run was last read again on, in a
+    /// take's first minute.
+    pub(super) trend_read_to: Option<f64>,
     /// The seconds the reading cards' sparklines have read
     /// ([`TimegrapherApp::spark_trend`]).
     pub(super) sparks: std::cell::RefCell<readouts::SparkKept>,
@@ -62,6 +65,12 @@ pub(super) struct Results {
     pub(super) free_job: std::cell::RefCell<Option<FreeJob>>,
     /// The whole take being read in the background for the window.
     pub(super) whole_job: std::cell::RefCell<Option<take_reads::Job<WholeKey, Option<WholeTake>>>>,
+    /// The beat rate last heard in a stopped take that hears no watch at
+    /// the one set, and what it was listened for in
+    /// (`TimegrapherApp::other_rate_wanted`); and the same under way.
+    pub(super) other_rate: std::cell::RefCell<Option<(OtherRateKey, Option<u32>)>>,
+    pub(super) other_rate_job:
+        std::cell::RefCell<Option<take_reads::Job<OtherRateKey, Option<u32>>>>,
     /// The charts' run and a long take's run being read in the background.
     pub(super) bg: take_reads::Background,
     /// The tick and tock sound every few seconds of this session, and one
@@ -90,12 +99,15 @@ impl Default for Results {
             steady_work: (Default::default(), std::time::Instant::now()),
             trend: Vec::new(),
             trend_key: TrendKey::default(),
+            trend_read_to: None,
             sparks: Default::default(),
             whole_take: Default::default(),
             own_span: Default::default(),
             free_table: Default::default(),
             free_job: Default::default(),
             whole_job: Default::default(),
+            other_rate: Default::default(),
+            other_rate_job: Default::default(),
             bg: Default::default(),
             sound_history: Vec::new(),
             sound_at: None,

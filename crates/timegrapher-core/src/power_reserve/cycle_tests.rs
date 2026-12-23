@@ -393,6 +393,7 @@ fn a_visit_held_by_the_e_stop_gets_its_time_back() {
         first_s: Some(0.0),
         last_s: Some(now),
         pauses: Vec::new(),
+        lost: Vec::new(),
     };
     // Held at 30 s, All Clear at 50 s, its settle to 60 s.
     c.hold(30.0);
@@ -423,6 +424,7 @@ fn a_visit_held_while_set_up_changed_the_stand_measures_it_all_again() {
         first_s: Some(0.0),
         last_s: Some(now),
         pauses: Vec::new(),
+        lost: Vec::new(),
     };
     c.hold(30.0);
     assert_eq!(c.hold_whole(), Some(10.0));
@@ -753,4 +755,86 @@ fn a_missed_turn_and_the_next_are_one_settling() {
     c.turned(84.0, 87.0);
     assert_eq!(c.away(), None);
     assert_eq!(settlings(c.visits()), [(0.0, 20.0), (80.0, 107.0)]);
+}
+
+/// The beats of `stretches` read on a clock with `lost` in it.
+fn heard_with_lost(stretches: &[(f64, f64)], lost: &[(f64, f64)]) -> Heard {
+    let mut hearing = crate::power_reserve::Hearing::default();
+    hearing.without(lost);
+    hearing.update(&beats(stretches), BEAT_S)
+}
+
+/// The first whole second from `from` on at which `c` turns, its watch
+/// heard throughout but for `lost`, as the app asks it.
+fn turns_at(c: &Cycle, from: f64, lost: (f64, f64)) -> f64 {
+    let mut hearing = crate::power_reserve::Hearing::default();
+    let all = beats(&[(from - 200.0, lost.0), (lost.1, lost.1 + 200.0)]);
+    (0..8000)
+        .map(|k| from + f64::from(k))
+        // Lost sound comes in no time at all: nothing is asked inside it.
+        .filter(|t| *t <= lost.0 || *t >= lost.1)
+        .find(|&t| {
+            hearing.without(&[lost][..usize::from(t >= lost.1)]);
+            let upto = all.partition_point(|b| b.time <= t);
+            matches!(
+                c.next(&hearing.update(&all[..upto], BEAT_S), t, BEAT_S),
+                Next::Turn(_)
+            )
+        })
+        .expect("a turn")
+}
+
+/// Norm 262's known answers on #3729: lost seconds are neither silence nor
+/// measured, so the visit runs later by those lost after its Settle, and
+/// the Settle counts them.
+#[test]
+fn a_visit_that_lost_sound_runs_later_by_what_it_lost() {
+    // 10 s measured before the loss and 50 s after.
+    assert_eq!(turns_at(&six(1000.0), 1000.0, (1030.0, 1150.0)), 1200.0);
+    // Lost before the visit and into its Settle: nothing of it measured.
+    assert_eq!(turns_at(&six(1000.0), 1000.0, (900.0, 1010.0)), 1080.0);
+    // Lost over the end of the Settle: from the sound's return.
+    assert_eq!(turns_at(&six(1000.0), 1000.0, (1010.0, 1100.0)), 1160.0);
+    // From one second to past the ten minutes that end a run.
+    for lost in [1.0, 29.0, 30.0, 60.0, 600.0, 7200.0] {
+        let turned = turns_at(&six(1000.0), 1000.0, (1030.0, 1030.0 + lost));
+        assert_eq!(turned, 1080.0 + lost, "{lost} s");
+    }
+}
+
+/// Norm 262's known answers on #3729: a pause is 30 s or more of silence
+/// listened to, its lost seconds left out, and one heard turns on at once.
+#[test]
+fn only_silence_listened_to_is_a_pause() {
+    let read = |back: f64, lost: &[(f64, f64)]| {
+        let last = back + 7.0 * BEAT_S;
+        let h = heard_with_lost(&[(900.0, 1030.0), (back, last)], lost);
+        (h.pauses.len(), six(1000.0).next(&h, last, BEAT_S))
+    };
+    let turn = Next::Turn(Position::CB);
+    assert_eq!(read(1070.0, &[]), (1, turn), "40 s heard silent");
+    // 20 s heard silent and 20 s lost.
+    assert_eq!(read(1070.0, &[(1050.0, 1070.0)]), (0, Next::Stay));
+    // 25 s heard silent, 120 s lost, 10 s heard silent.
+    assert_eq!(read(1185.0, &[(1055.0, 1175.0)]), (1, turn));
+    // Lost in pieces, they add up: 24 s heard silent of 40.
+    let pieces = [(1035.0, 1045.0), (1050.0, 1056.0)];
+    assert_eq!(read(1070.0, &pieces), (0, Next::Stay));
+}
+
+/// Held after 30 s of silence listened to, not of time; and a due turn
+/// still waits until the watch is heard after sound was lost (#3729).
+#[test]
+fn a_loss_neither_holds_a_visit_nor_lets_it_turn_unheard() {
+    let lost = [(1085.0, 1700.0)];
+    let h = heard_with_lost(&[(900.0, 1085.0)], &lost);
+    let c = six(1000.0);
+    assert_eq!(c.next(&h, 1700.0, BEAT_S), Next::Unheard);
+    assert_eq!(c.next(&h, 1729.0, BEAT_S), Next::Unheard);
+    assert_eq!(c.next(&h, 1730.0, BEAT_S), Next::Held);
+    // The run goes on: ten minutes with no beat are listened to first.
+    assert_eq!(h.silent_s(1730.0), Some(30.0));
+    assert_eq!(h.ending(1700.0 + STOP_AFTER_S - 1.0, 0.0), None);
+    let ended = h.ending(1700.0 + STOP_AFTER_S, 0.0);
+    assert_eq!(ended, Some(Ending::Stopped));
 }
