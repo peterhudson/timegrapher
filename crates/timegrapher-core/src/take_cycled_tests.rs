@@ -30,6 +30,7 @@ fn visits(over: &[Position], end_s: f64) -> Vec<Visit> {
             measure_from_s: at + SETTLE,
             to_s: (to < end_s).then_some(to),
             held: Vec::new(),
+            left_out: None,
         });
         at = to + TURN;
         if at >= end_s {
@@ -385,6 +386,43 @@ fn a_position_with_too_little_is_left_out() {
         short.why.to_string(),
         "5 s measured after settling, 10 s needed"
     );
+}
+
+/// A visit the stand slipped in is in no reading. A position whose every
+/// visit was left out says why, not that too little was measured; one with
+/// a visit that counts says what that one gave (#3415).
+#[test]
+fn a_position_the_stand_slipped_in_says_so() {
+    use crate::power_reserve::LeftOut;
+    let over = [Position::CH, Position::CB];
+    // Dial Up from 0 and 166 s, Dial Down from 83 and 249 s.
+    let mut v = visits(&over, 332.0);
+    assert_eq!(v.len(), 4);
+    v[0].left_out = Some(LeftOut::Moved);
+    v[1].left_out = Some(LeftOut::NotRead);
+    v[3].left_out = Some(LeftOut::Moved);
+    let r = read(v.clone(), 332.0, Vec::new());
+    assert_eq!(r.positions.len(), 1);
+    let up = &r.positions[0];
+    assert_eq!((up.position, up.run.visits), (Position::CH, 1));
+    assert!((up.duration_s - 60.0).abs() < 1e-6, "{}", up.duration_s);
+    let want = CycledLeft {
+        position: Position::CB,
+        start_s: 249.0,
+        end_s: 329.0,
+        why: NoReading::Slipped(LeftOut::Moved),
+    };
+    assert_eq!(r.left_out, [want]);
+    assert_eq!(r.left_out[0].why.to_string(), "the stand moved during it");
+    // Its first visit counts, and ended in its Settle.
+    v[1].left_out = None;
+    v[1].to_s = Some(100.0);
+    let r = read(v, 332.0, Vec::new());
+    let [left] = &r.left_out[..] else {
+        panic!("{:?}", r.left_out);
+    };
+    assert_eq!((left.start_s, left.end_s), (83.0, 100.0));
+    assert_eq!(left.why, NoReading::Nothing);
 }
 
 /// Each position's shape is measured inside one of its own visits: the

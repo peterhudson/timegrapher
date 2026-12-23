@@ -56,8 +56,9 @@ pub struct CycledPosition {
     pub shape_kept: Option<ShapeSummary>,
 }
 
-/// A position of a cycled run with too little measured to read, and its
-/// last visit's stretch.
+/// A position of a cycled run with too little measured to read, or whose
+/// every visit was left out ([`Visit::left_out`]), and the stretch of the
+/// last visit that says so.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CycledLeft {
     pub position: Position,
@@ -196,14 +197,18 @@ pub fn read_cycled(
 }
 
 /// Why the `position` of the visits `own` has no reading, `measured_s`
-/// being all that was measured in it.
+/// being all that was measured in it: by the visits that count, and only
+/// where none does, why they were left out.
 fn left(position: Position, measured_s: f64, own: &[&Visit], end_s: f64) -> Option<CycledLeft> {
-    let last = own.last()?;
+    let counts = own.iter().rfind(|v| v.counts());
+    let last = counts.or(own.last())?;
     Some(CycledLeft {
         position,
         start_s: last.from_s,
         end_s: last.to_s.unwrap_or(end_s).min(end_s),
-        why: if measured_s > 0.0 {
+        why: if let Some(why) = last.left_out {
+            NoReading::Slipped(why)
+        } else if measured_s > 0.0 {
             NoReading::Short { measured_s }
         } else {
             NoReading::Nothing

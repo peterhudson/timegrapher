@@ -422,9 +422,11 @@ turn, as the app's This Take table does, and gives one reading for each.
   different stages of the run, so the differences between them can include
   some of the watch running down (`run_note` in the JSON's `report`).
 - A position whose every visit ended in its Settle, or with under 10 s
-  measured, is left out, and said.
+  measured, is left out, and said. A visit the stand slipped in is in no
+  reading; a position with no other visits is left out as "the stand moved
+  during it".
 - The beat shape is measured inside one of the position's own visits: the
-  first with a minute clear of masks, else the longest. A take kept as its
+  longest stretch clear of masks, up to a minute. A take kept as its
   analysis alone gives its one kept shape to the position whose visit it
   was measured in, if any.
 - There is no search for repeating changes (`cycles` is empty): the gaps
