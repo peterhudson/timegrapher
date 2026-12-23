@@ -1387,7 +1387,7 @@ fn a_visit_left_out_at_its_first_read_is_not_read_again() {
 
 /// A bench whose stand, known to be at Crown Left, turns as `open` says;
 /// its input held opening until [`begun`].
-fn ready(kind: NewTake, open: impl Fn(&Log)) -> (TimegrapherApp, Log) {
+pub(in crate::app) fn ready(kind: NewTake, open: impl Fn(&Log)) -> (TimegrapherApp, Log) {
     let log = Log::default();
     open(&log);
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
@@ -1401,7 +1401,7 @@ fn ready(kind: NewTake, open: impl Fn(&Log)) -> (TimegrapherApp, Log) {
 }
 
 /// Start Test on [`ready`]'s bench, its input opened.
-fn begun(app: &mut TimegrapherApp, tag: &str) -> impl Drop {
+pub(in crate::app) fn begun(app: &mut TimegrapherApp, tag: &str) -> impl Drop {
     use crate::app::recording::opening::HOLD_OPEN;
     let dir = std::env::temp_dir().join(format!("otg-stand-ready-{tag}-{}", std::process::id()));
     HOLD_OPEN.with(|h| h.set(true));

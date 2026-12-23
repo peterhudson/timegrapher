@@ -39,11 +39,10 @@ impl TimegrapherApp {
     /// to turn to a pick: the watch isn't where the card had it, until the
     /// person says where it is (Hugh 211 on #3657).
     fn left_by_set_up(&self) -> bool {
-        self.stands.setup.is_none()
-            && self.station().stand.as_ref().is_some_and(|id| {
-                (self.stands.motions.get(id)).is_some_and(|m| m.set_up_moved())
-                    && stand_turn::unready(id).is_some()
-            })
+        self.station().stand.as_ref().is_some_and(|id| {
+            (self.stands.motions.get(id)).is_some_and(|m| m.set_up_moved())
+                && stand_turn::unready(id).is_some()
+        })
     }
 
     /// Whether the station's stand is set up, so it turns to a position
