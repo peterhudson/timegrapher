@@ -1061,3 +1061,23 @@ fn a_take_with_a_save_waiting_is_still_being_saved() {
     app.tend_hidden_benches();
     assert_eq!(ends(&mut app), None);
 }
+
+/// A save that fails stays said: the move waiting for it is off, and the
+/// take stays where it is (#3663).
+#[test]
+fn a_failed_save_calls_off_the_move_waiting_for_it() {
+    let mut app = two_benches();
+    let take = std::env::temp_dir().join("Takes").join("2026-12-23 09.00");
+    let failed = "Saving the recording failed: No space left";
+    for (dest, waits) in [
+        (take.join("other"), false),
+        (take.with_extension("2"), true),
+    ] {
+        app.watches_view.move_waiting = Some((take.clone(), String::new()));
+        app.with_bench(1, |a| {
+            a.save_failed(Streamed::No, &dest, "No space left".into())
+        });
+        assert_eq!(app.watches_view.move_waiting.is_some(), waits);
+        assert_eq!(app.message.as_ref().map(|m| m.0.as_str()), Some(failed));
+    }
+}
