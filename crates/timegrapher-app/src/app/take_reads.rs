@@ -561,11 +561,20 @@ impl TimegrapherApp {
     }
 
     /// `stretches` cut where the table reads to, and the take's masked
-    /// spans with those heard at another beat rate (#3450); none with no
-    /// take.
+    /// spans; none with no take.
     fn as_read(&self, stretches: Vec<(core_session::Position, f64, f64)>) -> Option<TakeSpans> {
         let end = self.read_end(self.bench.recording.live.as_ref()?);
-        let masked = core_session::with_holes(&self.bench.take.masked, &self.other_rate());
+        let masked = core_session::masked_spans(
+            &self
+                .bench
+                .take
+                .masked
+                .iter()
+                .map(|&(a, b)| [a, b])
+                .collect::<Vec<_>>(),
+        );
+        // And those heard at another beat rate, another watch's (#3450).
+        let masked = core_session::with_holes(&masked, &self.other_rate());
         Some((clipped(stretches, end), masked))
     }
 
