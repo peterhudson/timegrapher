@@ -15,6 +15,9 @@ pub(super) const CLOSES_OPENED_HINT: &str =
 /// Stop's hover while the input opens (#2735).
 pub(super) const OPENING_STOP_HINT: &str = "Stop opening the microphone. Nothing is listened to.";
 
+/// The Position card's hover while a plan runs, a Cycle of its own too.
+pub(super) const PLAN_SETS_POSITION: &str = "The test plan sets the position.";
+
 impl TimegrapherApp {
     /// The controls on the readings' cards, each in the rows its card
     /// left for it.
@@ -70,7 +73,7 @@ impl TimegrapherApp {
         } else if self.guided_running() {
             "The test sets the position."
         } else if self.plan_holds_position() {
-            "The test plan sets the position."
+            PLAN_SETS_POSITION
         } else {
             "Shown, not set here: an opened take's positions are kept as they were."
         }
