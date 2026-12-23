@@ -77,7 +77,8 @@ sound or changes not saved, it asks to save. Cancel keeps the station
 and its tab.
 
 Along the very top, the menu bar. **File**: Open Recording… (Ctrl+O, or
-Cmd+O on a Mac), Open Folder…, Save… or Save Again (Ctrl+S), Save As…
+Cmd+O on a Mac), Open Folder…, Save… (Save, with no "…", when the take goes
+into the watch picked or Unsorted with no question) or Save Again (Ctrl+S), Save As…
 (Ctrl+Shift+S), Save Analysis Only…, New Session and Quit (Ctrl+Q).
 **Edit**: Remove All Masks… (asks first), Settings… (Ctrl+, or Cmd+, on a Mac). **View**: **Bench** (Ctrl+1)
 and **Watches** (Ctrl+2); then ticks for **Readings**, **Compact
@@ -736,7 +737,7 @@ once.
 Picking a watch, refused while listening, sets the take's name, calibre,
 lift angle and beat rate from it; changing them on the readings' cards
 changes that take, not the watch. With a watch picked, **Stop** saves
-the take into it, as **Save…** does, with no question, in a folder named by when the take
+the take into it, as **Save** does, with no question, in a folder named by when the take
 started (in this computer's time), never renamed after, so not by its
 positions, which it may change as it goes (#1980);
 Save Again then saves into the same take, and Save As… still asks.
@@ -1084,7 +1085,7 @@ one and no Full Wind Positions Test before it is kept but can't start);
 **Dynamic Poise** (its eight stops); **Cycle** (#3272), its positions
 (the current one, one of the six, the six in turn, or the Positions Test's
 list) and its Until, from core's `plan::until`: for a time, until hours
-after winding, until it is under an amplitude ("until the verticals
+after winding (either typed as hours or as a length, "30 min"), until it is under an amplitude ("until the verticals
 average" when it visits a vertical), until it has fallen some degrees from
 full wind (70° to begin with), until Steady, until it stops, or until
 Continue (with a note shown while it waits). After
@@ -3148,7 +3149,7 @@ was done; the stands' settings file is written as each step is answered.
 folder, `Timegrapher Data` in the home folder unless another is chosen:
 `library.toml` at the top, then a folder for each watch holding its
 details (`watch.toml`), its `photos/` and its `takes/`, and `Unsorted/`,
-whose `takes/` holds the Quick Listen takes kept with Save… in the File
+whose `takes/` holds the Quick Listen takes kept with Save in the File
 menu until each is filed;
 each take a standard take folder named by when it started (`2026-10-20
 14.32`; a recording added as a take has its one position in words after
@@ -3196,7 +3197,8 @@ folder can't be moved while another copy has it open. The Watches view adds watc
   USB timegrapher microphone set as the desktop's input, choose the system
   default. **Show every input** lists everything the system offers, with
   ids, as `timegrapher devices` does (the switch is in Settings under
-  Microphone). If the input can't be opened, stops,
+  Microphone). With more than one station a microphone menu that offers
+  the system default says it may be one of these microphones. If the input can't be opened, stops,
   or sends no sound for 3 s, the app stops and says why above the
   readings, rather than showing an empty strip. The status bar shows the
   sample rate and bit depth the input opened at. Where the desktop passes
@@ -3395,7 +3397,7 @@ folder can't be moved while another copy has it open. The Watches view adds watc
         name the link (the address only on hover) and under it what the
         source says, then the list's notes.
       - At the foot, **Share with the Project…** and, for a custom
-        calibre, **Delete Calibre**.
+        calibre, **Delete Calibre…**, which asks first.
       - A custom calibre renamed stays the calibre of every watch of it:
         each watch's file gets the new name, and its tooth and leaf counts
         go with it. Deleted, its watches have no calibre, and keep as

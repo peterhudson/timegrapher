@@ -731,6 +731,7 @@ impl SetUp {
 }
 
 mod check;
+pub(crate) use check::limits_words;
 pub use check::*;
 mod teach;
 pub use teach::*;

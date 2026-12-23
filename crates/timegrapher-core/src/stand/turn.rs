@@ -63,9 +63,10 @@ use super::port;
 use super::setup::{angle_words, Pose};
 use super::store::{StandId, StandStore};
 
-/// Why a stand can't turn the watch before Set Up is done.
-const NOT_SET_UP: &str =
-    "the stand isn't set up yet: Set Up gives both its servos their zeros and limits";
+/// Why a stand can't turn the watch before Set Up is done: never done, or
+/// closed with Match still to do after new Which Motor answers (#3563).
+const NOT_SET_UP: &str = "the stand isn't set up yet: Set Up was never done, or was closed \
+     before Match. Open Set Up and finish Match";
 
 /// Why a stand turns nothing before the person has said it matches its
 /// drawing ([`Turner::confirm`]).

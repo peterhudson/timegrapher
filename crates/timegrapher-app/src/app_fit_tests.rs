@@ -181,6 +181,22 @@ fn four_tabs_and_the_old_pages_keys_open_their_groups_page() {
     assert!(text.lines().any(|l| l == "Headphones"), "{text}");
 }
 
+/// Listen When the App Opens says what the switch does where it stands:
+/// on, never "Off: press Listen to start." (#3462).
+#[test]
+fn listen_when_the_app_opens_says_which_way_it_is_set() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let on = "On: listening starts as the app opens.";
+    let off = "Off: press Listen to start.";
+    for set in [true, false] {
+        app.listen_at_open = set;
+        let text = painted_text(&settings_at(&mut app, &ctx, Tab::General, (1920.0, 1080.0)));
+        let said = |words: &str| text.lines().any(|l| l == words);
+        assert_eq!((said(on), said(off)), (set, !set), "{text}");
+    }
+}
+
 /// Spec test 5, Power Reserve: the line before a run is whole at a
 /// narrow pane, in both its forms, and the warning under it is at the
 /// same place in each.

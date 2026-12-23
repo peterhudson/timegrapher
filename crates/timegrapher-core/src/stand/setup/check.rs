@@ -3,10 +3,12 @@
 //! parent module's.
 
 use super::*;
-use crate::position_names::PositionNames;
+use crate::position_names::{hour_at_top_in, PositionNames};
+use crate::session::Position;
 use crate::stand::bench::{back_toward_high, Target, MAX_UNSET_JOG_DEG};
 use crate::stand::geometry::{
-    counts_of, Axis, Direction, Limits, LimitsError, Reading, Stand, Unreached, MIN_GAP_DEG, REST,
+    counts_of, Axis, Direction, Limits, LimitsError, Reading, Stand, Unreached, DEG_PER_TURN,
+    MIN_GAP_DEG, REST,
 };
 use crate::stand::store::{StandId, StandSettings, StandStore};
 
@@ -83,7 +85,11 @@ pub fn try_poses() -> [Pose; TRY_MOVES] {
 /// (Hugh 193 on #3234).
 pub fn try_turn_name(names: PositionNames) -> String {
     // Turned clockwise by r, the dial's hour −r is at the top.
-    crate::position_names::hour_at_top_in(-try_poses()[0].rotation_deg, names)
+    let top = (-try_poses()[0].rotation_deg).rem_euclid(DEG_PER_TURN);
+    Position::UPRIGHT
+        .into_iter()
+        .find(|p| p.top_deg() == Some(top))
+        .map_or_else(|| hour_at_top_in(top, names), |p| p.words_in(names))
 }
 
 /// The caption while Try It moves to its pose `n` of [`try_poses`],
@@ -181,19 +187,30 @@ pub fn angle_words(deg: f64) -> String {
     }
 }
 
-/// Why limits typed for `role` can't be kept, in words.
-fn limits_words(role: Role, e: LimitsError) -> String {
-    let r = role_words(role);
+/// Why limits typed for `role`, or read for it from the stands' settings,
+/// can't be kept, in words. The gap is rounded down to a tenth, so one
+/// just short of the least never reads as enough (#3108).
+pub(crate) fn limits_words(role: Role, e: LimitsError) -> String {
     match e {
-        LimitsError::NotFinite => format!("{r}: a limit isn't a number."),
+        LimitsError::NotFinite => "a limit isn't a number.".into(),
         LimitsError::Empty => {
             let [low, high] = role.limit_names();
-            format!("{r}: the {low} limit must be a smaller angle than the {high} one.")
+            format!("the {low} limit must be a smaller angle than the {high} one.")
         }
-        LimitsError::GapTooSmall { gap_deg } => format!(
-            "{r}: the limits leave {gap_deg:.0}° of the turn. Leave at least {MIN_GAP_DEG:.0}° \
-             the stand never enters."
-        ),
+        LimitsError::GapTooSmall { gap_deg } => {
+            let tenths = |deg: f64| angle_words(deg).trim_start_matches('+').to_string();
+            let have = match gap_deg < 0.0 {
+                true => format!(
+                    "the limits span {}, more than a full turn",
+                    tenths(DEG_PER_TURN - gap_deg)
+                ),
+                false => format!(
+                    "the limits leave {} of the turn",
+                    tenths((gap_deg * 10.0 + 1e-6).floor() / 10.0)
+                ),
+            };
+            format!("{have}. Leave at least {MIN_GAP_DEG:.0}° the stand never enters.")
+        }
     }
 }
 
@@ -202,7 +219,8 @@ fn limits_words(role: Role, e: LimitsError) -> String {
 fn limits_stand(limits: &StandLimits) -> Result<Stand, String> {
     let axis = |role: Role| {
         let [low, high] = limits.of(role);
-        let l = Limits::new(low, high).map_err(|e| limits_words(role, e))?;
+        let l = Limits::new(low, high)
+            .map_err(|e| format!("{}: {}", role_words(role), limits_words(role, e)))?;
         Axis::new(role, Direction::Forward, 0, l).ok_or_else(|| "no zero".to_string())
     };
     let stand = Stand::new(axis(Role::Rotation)?, axis(Role::Tilt)?);

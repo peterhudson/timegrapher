@@ -2405,6 +2405,8 @@ fn the_start_hover_and_footer_write_each_length_as_its_field_does() {
     assert!(t
         .footer_text()
         .starts_with("Each position settles 20 s and is measured for 45 s. Beat"));
+    // It asks for no save: a test is kept by itself or asked about (#3505).
+    assert!(!t.footer_text().contains("Save"), "{}", t.footer_text());
 }
 
 /// The Positions Test's table writes each figure's ± after it where core

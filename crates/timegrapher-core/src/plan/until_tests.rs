@@ -1061,6 +1061,21 @@ fn the_until_menu_offers_each_kind_in_order_keeping_the_number() {
         ])),
         "2 steps · ends when the watch stops"
     );
+    // A step placed after it is marked on the card, whatever it is (#3462).
+    let after = plan(vec![
+        Step::positions_test(Wind::FullWind),
+        cycle(&["DU"], Until::Stops),
+        Step::dynamic_poise(),
+        Step::positions_test(Wind::DayAfter),
+    ]);
+    let line = |i| words::holds_line(&after, i, 6);
+    assert_eq!((line(0), line(1)), (None, None));
+    for i in [2, 3] {
+        assert_eq!(
+            line(i).as_deref(),
+            Some("Never starts: the plan ends when the watch stops")
+        );
+    }
     assert_eq!(
         words::plan_caption(&plan(vec![Step::dynamic_poise()])),
         "1 step · ends after step 1"

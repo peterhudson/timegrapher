@@ -374,6 +374,20 @@ fn finish_refuses_limits_it_cant_keep_and_keeps_nothing() {
         e.starts_with("Rotation: the limits leave 5° of the turn."),
         "{e}"
     );
+    // Over a full turn is said so, never a negative angle left, and a gap
+    // just short of the least never reads as enough (#3108).
+    for (rotation, words) in [
+        ([-400.0, 30.0], "span 430°, more than a full turn"),
+        ([-170.0, 200.0], "span 370°, more than a full turn"),
+        ([-163.8, 186.3], "leave 9.9° of the turn"),
+        ([-163.8, 186.24], "leave 9.9° of the turn"),
+    ] {
+        let e = reach(&StandLimits { rotation, ..ROOMY }, PositionNames::Crown).unwrap_err();
+        assert_eq!(
+            e,
+            format!("Rotation: the limits {words}. Leave at least 10° the stand never enters.")
+        );
+    }
     assert_eq!(kept(&p).rotation.limits_deg, None);
     // A servo standing outside limits typed now is refused too.
     s.jog(Role::Rotation, 15.0).unwrap();
@@ -679,10 +693,7 @@ fn try_its_poses_turn_then_tilt_then_come_back() {
         try_words(2, PositionNames::HourDown),
         "Coming back to 6 Down…"
     );
-    assert_eq!(
-        try_words(0, PositionNames::HourUp),
-        "Turning to 10H30 at the top…"
-    );
+    assert_eq!(try_words(0, PositionNames::HourUp), "Turning to 10:30 Up…");
 }
 
 /// A bus that answers until `left` more packets have been sent, then

@@ -231,9 +231,9 @@ Try It.
 | 2 | **Yes, the Same Way** | Keeps the stand's limits and closes Set Up. The stand is set up, and the Current Position card says 6 down, where it is. |
 | 3 | **No** | Goes back to Which Motor. |
 
-The stand turns to 4:30 down (10:30 at the top, as the app names it
-unless **Position Names** is Hour Down), tilts the clamp toward you, then
-comes back to 6 down, and the drawing moves with it. If your stand moved the
+The stand turns to 10:30 Up (4:30 Down where **Position Names** is Hour
+Down), tilts the clamp toward you, then comes back to 6 down, and the
+drawing moves with it. If your stand moved the
 same way, press **Yes, the Same Way**: Set Up closes, and the station
 card says "Set up." under its Stand row. **No** turns the motors' torque off and goes
 back to Which Motor.
