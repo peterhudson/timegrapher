@@ -761,6 +761,43 @@ fn a_stand_never_set_up_stops_what_listens_only_once_set_up_moved_it() {
     }
 }
 
+/// Hugh 211 on #3625, for a stand set up: Set Up that sent no servo a move
+/// and kept nothing turns nothing back, unplugged since or not, and the
+/// take goes on in its position. One that kept new zeros without a move
+/// turns back by them.
+#[test]
+fn a_look_into_set_up_that_moved_nothing_lets_what_listens_go_on() {
+    use timegrapher_core::plan::words;
+    for kind in IN_ONE {
+        for (plugged, changed) in [(true, false), (false, false), (true, true)] {
+            let log = Arc::new(Bus::default());
+            exclusive_opener(&log, Vec::new());
+            let (mut app, _gone) = kind.listens(&format!("look-{plugged}-{changed}"));
+            app.stand_motion(&app.station().stand.clone().unwrap())
+                .set_lost(false);
+            let ctx = egui::Context::default();
+            set_up_opened(&mut app, &ctx);
+            let s = app.stands.setup.take().unwrap();
+            s.moved.store(false, Ordering::Relaxed);
+            s.changed.store(changed, Ordering::Relaxed);
+            drop(s);
+            if !plugged {
+                app.stands.lister = |_| Vec::new();
+            }
+            resumes(&mut app, &ctx);
+            app.follow_not_known();
+            assert!(kind.goes_on(&app), "{kind:?}");
+            assert!(turned_down(&log, usize::from(changed)), "{kind:?}");
+            assert_eq!(app.shown_position(), Position::DialDown);
+            assert!(!app.position_not_known() && app.not_known_open().is_none());
+            let said = app.message.as_ref().map(|m| m.0.clone());
+            let why = (!plugged).then(|| words::CARD_NOT_CONNECTED.to_string());
+            assert_eq!(said, why, "{kind:?}");
+            OPENER.with(|o| *o.borrow_mut() = None);
+        }
+    }
+}
+
 /// A cycled run whose stand failed goes on in no named position, so Set Up
 /// then turns nothing back for it (#3625).
 #[test]

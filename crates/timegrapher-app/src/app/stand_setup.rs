@@ -797,6 +797,8 @@ impl TimegrapherApp {
         if super::stand_turn::tests::OPENER.with(|o| o.borrow().is_some()) {
             let mut s = StandSetup::opening(&self.station_title(i));
             (s.id, s.rematch) = (Some(id), at_match);
+            // Which Motor moves a servo as soon as Set Up opens.
+            s.moved.store(true, Ordering::Relaxed);
             self.stands.setup = Some(s);
             return;
         }

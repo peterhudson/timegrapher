@@ -92,18 +92,24 @@ impl TimegrapherApp {
     }
 
     /// Set Up closed on this bench's station while it listened: the card's
-    /// stand turns the watch back ([`Self::card_turns_back`]). One not set
-    /// up can't; if Set Up sent no servo a move, the watch is where it was,
-    /// so what listens goes on and the status bar says why the stand turns
-    /// nothing (Hugh 211 on #3625).
-    pub(super) fn card_after_set_up(&mut self, moved: bool) {
-        let id = self.station().stand.as_ref();
-        if moved || id.is_none_or(|id| stand_turn::unready(id).is_none()) {
-            self.card_turns_back();
-        } else if self.card_owes_turn_back() {
-            let p = self.shown_position();
-            self.card_turn_to(p, p);
+    /// stand turns the watch back ([`Self::card_turns_back`]). Where Set Up
+    /// sent no servo a move (`moved`) the watch is where it was, so what
+    /// listens goes on (Hugh 211 on #3625), the status bar saying so of a
+    /// stand not set up or not connected; but one whose set-up `changed` has
+    /// that position elsewhere now, and turns there.
+    pub(super) fn card_after_set_up(&mut self, moved: bool, changed: bool) {
+        let Some(id) = self.station().stand.clone() else {
+            return;
+        };
+        if !moved {
+            if !self.card_owes_turn_back() || !self.card_stand_ready(&id) {
+                return;
+            }
+            if !changed {
+                return self.stand_motion(&id).set_lost(false);
+            }
         }
+        self.card_turns_back();
     }
 
     /// Whether the watch is the card's stand's to turn back after Set Up:
@@ -207,6 +213,24 @@ impl TimegrapherApp {
         turning.map_or(self.bench.take.position, CardTurn::at)
     }
 
+    /// Whether the card's stand `id` can turn the watch: connected and set
+    /// up. One that can't says why on the status bar, and the watch is where
+    /// the hand put it.
+    fn card_stand_ready(&mut self, id: &StandId) -> bool {
+        // Listed afresh (it opens no port): plugged in or out since.
+        let listed = (self.stands.lister)(std::slice::from_ref(id));
+        self.stand_listed(id, &listed);
+        let why = match stand_turn::unready(id) {
+            _ if !listed.iter().any(|s| s.id == *id) => words::CARD_NOT_CONNECTED,
+            Some(why) => words::card_unready(why),
+            None => return true,
+        };
+        self.stand_motion(id).set_lost(true);
+        self.said_by_hand();
+        self.info_msg(why.into());
+        false
+    }
+
     /// The station's stand turns the watch to `p`, the card at `p` now and
     /// at `was` before, when it is set up and connected; a stand not set
     /// up or not connected says why on the status bar.
@@ -214,18 +238,8 @@ impl TimegrapherApp {
         let Some(id) = self.station().stand.clone() else {
             return;
         };
-        // Listed afresh (it opens no port): plugged in or out since.
-        let listed = (self.stands.lister)(std::slice::from_ref(&id));
-        self.stand_listed(&id, &listed);
-        if !listed.iter().any(|s| s.id == id) {
-            self.stand_motion(&id).set_lost(true);
-            self.said_by_hand();
-            return self.info_msg(words::CARD_NOT_CONNECTED.into());
-        }
-        if let Some(why) = stand_turn::unready(&id) {
-            self.stand_motion(&id).set_lost(true);
-            self.said_by_hand();
-            return self.info_msg(words::card_unready(why).into());
+        if !self.card_stand_ready(&id) {
+            return;
         }
         applog::info(&format!("stand turns the watch to {}", p.code()));
         self.info_msg(words::card_turning(p.name_in(self.position_names)));

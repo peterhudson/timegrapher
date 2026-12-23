@@ -199,7 +199,7 @@ impl TimegrapherApp {
             let turning = bench.and_then(|b| {
                 self.with_bench(b, |a| {
                     a.bench.test.set_up_changed |= changed;
-                    a.card_after_set_up(moved);
+                    a.card_after_set_up(moved, changed);
                     let t = !stopped && a.bench_turning();
                     if !stopped {
                         a.release_bench();

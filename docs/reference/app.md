@@ -2848,9 +2848,10 @@ kept set-up (Norm 258). That holds for a Quick Listen
 and a test in one position too, whose stand isn't open: it is
 opened to turn back to the card's position before anything counts, and
 if it can't get there, listening stops, with the test, and the
-status bar says why (#3625). On a stand never set up, closing a Set Up
-that sent no servo a move changes nothing: what listens goes on, and the
-status bar says the stand isn't set up. The caption
+status bar says why (#3625). A Set Up closed
+having sent no servo a move and kept nothing turns nothing back: what
+listens goes on, and the status bar says so where the stand isn't set up
+or isn't connected. The caption
 says "Not set up yet.", "Set up.", "Wiggling…", "Not connected:" and
 the controller and bus IDs, or "Couldn't wiggle:" and why in a few
 words, the whole of it in Wiggle's hover and the log. A station keeps
