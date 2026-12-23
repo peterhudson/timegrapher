@@ -349,6 +349,10 @@ pub enum Wait {
     /// The moment the cards show is masked: nothing in a masked stretch
     /// is read, as the Tick Tock Profile says it (#3300).
     Masked,
+    /// The moment the cards show is one a guided test's take, opened, marks
+    /// as not the test's: the strip's own words for it, "Not Used for
+    /// Positions Test" or "Before Test". A fact, not a settle (#3392).
+    NotUsed { mark: &'static str },
     /// Beat error, where the reading has figures but hasn't told the Tick
     /// from the Tock yet (Hugh 5 on #2133).
     TickAndTock,
@@ -390,10 +394,14 @@ pub const WAITING_FOR_MORE_BEATS: &str = "Waiting for More Beats";
 /// A wait's shorter words, where its title is too wide for the figure's
 /// place at its own size: "More Beats" for [`WAITING_FOR_MORE_BEATS`]
 /// (Hugh on #2036), "Under 10 s" for [`Wait::ShortHeard`] (Hugh on
-/// #2066). None for a title with no shorter form.
+/// #2066), "Not Used" for a test's time not used ([`Wait::NotUsed`]). None
+/// for a title with no shorter form.
 pub fn wait_short_title(title: &str) -> Option<String> {
     if title == WAITING_FOR_MORE_BEATS {
         return Some("More Beats".into());
+    }
+    if title.starts_with("Not Used for ") {
+        return Some("Not Used".into());
     }
     let under = format!("Under {SHORT_SPAN_S:.0} s");
     (title == format!("{under} Heard")).then_some(under)
@@ -420,6 +428,7 @@ impl Wait {
             Wait::NotListening => "Not Listening".into(),
             Wait::NoBeatsHeard => "No Beats Heard".into(),
             Wait::Masked => "Masked".into(),
+            Wait::NotUsed { mark } => mark.into(),
             Wait::TickAndTock => "Waiting for Tick and Tock".into(),
             Wait::TickAndTockUnclear => "Tick and Tock Unclear".into(),
             Wait::OutOfRange => "Out of Range".into(),
@@ -461,6 +470,9 @@ impl Wait {
                 "The figures need a watch's beats: none were heard in this stretch.".into()
             }
             Wait::Masked => "This moment is masked: nothing in a masked stretch is read.".into(),
+            Wait::NotUsed { .. } => {
+                "The test didn't use this stretch: nothing in it is read.".into()
+            }
             Wait::TickAndTock => "Beat error needs the Tick and the Tock told apart: reading \
                                   starts once they are."
                 .into(),
@@ -2035,6 +2047,16 @@ mod tests {
             Some("Under 10 s")
         );
         assert_eq!(wait_short_title("No Beats Heard"), None);
+        let mark = "Not Used for Positions Test";
+        assert_eq!(
+            says(Wait::NotUsed { mark }),
+            pair(
+                mark,
+                "The test didn't use this stretch: nothing in it is read."
+            )
+        );
+        assert_eq!(wait_short_title(mark).as_deref(), Some("Not Used"));
+        assert_eq!(wait_short_title("Before Test"), None);
         assert_eq!(
             says(Wait::TestStart),
             pair(

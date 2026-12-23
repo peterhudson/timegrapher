@@ -1747,6 +1747,78 @@ fn a_test_opened_again_keeps_its_marks() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A Positions Test's take opened, one position measured again: moved
+/// back into what the test didn't use, the cards and the Tick Tock Profile
+/// say the strip's own words for it, never a settle, and each settle
+/// counts down to the end of its own band (#3392).
+#[test]
+fn an_opened_tests_time_not_used_never_reads_settling() {
+    use timegrapher_core::test_marks::{Mark, Marked, Test, TestMarks, FILE};
+    let dir = std::env::temp_dir().join(format!("otg-app-not-used-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let cfg = SynthConfig {
+        duration_s: 80.0,
+        snr_db: 30.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    timegrapher_core::audio::write_wav(&dir.join("audio-001.wav"), &audio).unwrap();
+    // Crown Right measured from 43 s, given up at 55 and measured again:
+    // the session file lists the second run alone.
+    let entry = |p: &str, a: f64, b: f64| {
+        format!(
+            "[[recording]]\nfile = \"audio-001.wav\"\nposition = \"{p}\"\n\
+             start_s = {a:.1}\nend_s = {b:.1}\n"
+        )
+    };
+    let runs = [entry("DU", 15.0, 35.0), entry("CR", 60.0, 80.0)];
+    let toml = format!("settle_s = 0.0\n{}{}", runs[0], runs[1]);
+    std::fs::write(dir.join(MANIFEST), toml).unwrap();
+    let marks = [
+        (0.0, 10.0, Mark::BeforeTest),
+        (10.0, 15.0, Mark::Settling),
+        (35.0, 38.0, Mark::NotUsed),
+        (38.0, 43.0, Mark::Settling),
+        (43.0, 55.0, Mark::NotUsed),
+        (55.0, 60.0, Mark::Settling),
+    ];
+    let marks = marks.map(|(start_s, end_s, mark)| Marked {
+        start_s,
+        end_s,
+        mark,
+    });
+    let measured = vec![(15.0, 35.0), (60.0, 80.0)];
+    let marks = TestMarks::new(Test::Positions, marks.to_vec(), measured);
+    std::fs::write(dir.join(FILE), marks.to_json()).unwrap();
+    let mut app = super::whole_tests::opened_take(&dir);
+    assert!(app.marks_opened(), "{:?}", app.message);
+    let mut says = |at: f64| {
+        app.bench.panes_view.strip_end = Some(at);
+        let cards = app.cards_unheard().map(|c| c.0);
+        assert_eq!(app.profiles_at(at).wait, cards, "one verdict at {at}");
+        cards
+    };
+    for (at, words) in [
+        (5.0, guided::BEFORE_TEST),
+        (12.0, "Settling, 3 s"),
+        (36.0, guided::NOT_USED),
+        (40.0, "Settling, 3 s"),
+        (43.0, guided::NOT_USED),
+        (50.0, guided::NOT_USED),
+        (57.0, "Settling, 3 s"),
+    ] {
+        assert_eq!(says(at).as_deref(), Some(words), "at {at}");
+    }
+    assert_eq!(says(32.0), None, "figures where the test measured");
+    assert_eq!(says(78.0), None, "and in the run that counts");
+    // Masked by hand there, it says so first.
+    app.mask(48.0, 52.0);
+    app.bench.panes_view.strip_end = Some(50.0);
+    assert_eq!(app.cards_unheard().map(|c| c.0).as_deref(), Some("Masked"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// With Plot and Dial both on (#1729), the two sit side by side where
 /// there is room, the Plot left of the Dial, and one over the other
 /// where there is not.

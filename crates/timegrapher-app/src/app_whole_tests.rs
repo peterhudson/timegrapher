@@ -1579,6 +1579,92 @@ fn a_stopped_take_masked_reads_its_profile_as_its_file_does() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A watch heard half as loud again from 26 to 30 s, opened, then masked there
+/// (#3373, Norm 261): the profile at 35 s, worked out before the mask, is
+/// worked out again without the beats inside it, to the bit the one made
+/// from its window's other beats, and unmasked is as it was.
+#[test]
+fn a_profile_worked_out_leaves_out_the_beats_inside_a_mask() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let base = std::env::temp_dir().join(format!("otg-mask-beats-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let cfg = SynthConfig {
+        bph: 28_800,
+        duration_s: 45.0,
+        ..Default::default()
+    };
+    let mut audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    for x in &mut audio.samples[26 * 48_000..30 * 48_000] {
+        *x *= 1.5;
+    }
+    timegrapher_core::audio::write_wav(&base.join("audio-001.wav"), &audio).unwrap();
+    let (end, mask) = (35.0, (26.0, 30.0));
+    let mut app = opened(&base);
+    app.bench.panes_view.strip_end = Some(end);
+    let louder = profile_shown_at(&mut app, end).expect("drawn");
+    app.set_masked(vec![mask]);
+    let masked = profile_shown_at(&mut app, end).expect("drawn");
+    assert_ne!(masked, louder, "the loud beats left out");
+    // The same window's beats outside the mask, made into profiles alone.
+    let live = app.bench.recording.live.as_ref().unwrap();
+    let from = end - live.config().profile_s;
+    assert!(from < mask.0, "the window reaches over the mask: {from}");
+    let files = [base.join("audio-001.wav")];
+    let sound = crate::span::read(&files, from - 0.05, end - from + 0.1).unwrap();
+    let kept: Vec<_> = (live.beats().iter())
+        .filter(|b| b.time >= from && b.time < end && (b.time < mask.0 || b.time > mask.1))
+        .map(|b| timegrapher_core::beats::Beat {
+            time: b.time - sound.t0,
+            ..*b
+        })
+        .collect();
+    let made = timegrapher_core::profile::profiles_from_audio(
+        &sound.mono,
+        sound.rate,
+        &kept,
+        0.25,
+        &live.config().analysis,
+        (
+            live.profile_guides_at(end),
+            live.profile_window_at(end, 0.125),
+        ),
+    );
+    assert_eq!(masked, format!("{made:?}"));
+    app.set_masked(Vec::new());
+    assert_eq!(profile_shown_at(&mut app, end).as_ref(), Ok(&louder));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Walter 289's case on #3373: the quick-listen guide clip masked from
+/// 1:00 to 1:05 over real beats, stopped and opened from its file. The two
+/// time the masked beats differently, so with them left out the two
+/// profiles are equal to the bit every 0.5 s from 1:05 to 1:17.
+#[test]
+fn a_stopped_take_masked_over_beats_reads_its_profile_as_its_file_does() {
+    let clip = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../guide-figures/data/quick-listen/take_part01-001.flac");
+    let audio = timegrapher_core::audio::load(&clip).expect("the guide clip");
+    let base = std::env::temp_dir().join(format!("otg-mask-clip-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let mut app = stopped_listened(&base, &audio, |a| a.set_average(10.0));
+    assert!(app.latest_s() > 77.0, "{}", app.latest_s());
+    app.set_masked(vec![(60.0, 65.0)]);
+    let mut file = opened_masked(&base.join("live"), (60.0, 65.0));
+    let mut drawn = 0;
+    for k in 0..=24 {
+        let end = 65.0 + 0.5 * f64::from(k);
+        app.bench.panes_view.strip_end = Some(end);
+        file.bench.panes_view.strip_end = Some(end);
+        let stopped = profile_shown_at(&mut app, end);
+        assert_eq!(stopped, profile_shown_at(&mut file, end), "at {end}");
+        drawn += usize::from(stopped.is_ok());
+    }
+    assert!(drawn >= 12, "{drawn} drawn");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A take paused part way, resumed after 60 s, stopped, then masked
 /// just before a sound kept after the Resume: its Tick Tock Profile is
 /// cut from its sound at the sound's own time, which leaves the pause out
@@ -1743,6 +1829,74 @@ fn a_take_carried_on_after_its_save_then_masked_draws_its_profile() {
     }
     assert!(drawn > 4, "{drawn} drawn");
     drop((tx, tx2));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Still listening, with a mask made at 20 to 25 s and the input gone
+/// silent until the beat is lost (#3381): moved back past the mask, the
+/// Tick Tock Profile is worked out at the beat rate heard then, never "No
+/// sound kept", also after two pauses.
+#[test]
+fn a_moment_past_a_mask_draws_its_profile_with_the_beat_lost() {
+    use timegrapher_core::capture::{Block, Event};
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let base = std::env::temp_dir().join(format!("otg-beat-lost-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let cfg = SynthConfig {
+        bph: 28_800,
+        duration_s: 40.0,
+        ..Default::default()
+    };
+    let watch = generate(&cfg, |_| 280.0, |_| 0.0).samples;
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.set_average(10.0);
+    app.reset_session(48000, "beat lost".into());
+    app.bench.session.listen();
+    let info = app.info("beat lost", 48000, 16);
+    app.bench.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
+    let tx = super::tests::queued_capture(&mut app, &base);
+    let mut sent = 0usize;
+    let mut send = |app: &mut TimegrapherApp, sound: &[f32]| {
+        for samples in sound.chunks(960) {
+            let us = 3e6 + sent as f64 / 48_000.0 * 1e6;
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_micros(us as u64);
+            let samples = samples.to_vec();
+            sent += samples.len();
+            tx.send(Event::Audio(Block { samples, at })).unwrap();
+        }
+        while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+    };
+    let silence = vec![0.0f32; 15 * 48_000];
+    for pauses in 0..3 {
+        if pauses > 0 {
+            let now = app.bench.recording.live.as_ref().unwrap().duration_s();
+            app.bench.session.pause(now).unwrap().unwrap();
+            app.bench.session.resume("test").unwrap();
+            let live = app.bench.recording.live.as_mut().unwrap();
+            live.skip(60.0);
+            app.bench.session.resumed_at(live.duration_s());
+        }
+        let from = app.bench.recording.live.as_ref().unwrap().duration_s();
+        send(&mut app, &watch);
+        app.mask(from + 20.0, from + 25.0);
+        send(&mut app, &silence);
+        let live = app.bench.recording.live.as_ref().unwrap();
+        assert!(app.running() && live.bph().is_none(), "the beat is lost");
+        let mut drawn = 0;
+        for k in 1..=24 {
+            let end = from + 25.0 + 0.5 * f64::from(k);
+            app.bench.panes_view.strip_end = Some(end);
+            match profile_shown_at(&mut app, end) {
+                Ok(_) => drawn += 1,
+                // The cards' own wait, as they show it.
+                Err(l) if l.starts_with("wait:") => {}
+                Err(l) => panic!("{pauses} pauses, at {end}: {l}"),
+            }
+        }
+        assert!(drawn >= 12, "{pauses} pauses: {drawn} drawn");
+        app.bench.panes_view.strip_end = None;
+    }
     let _ = std::fs::remove_dir_all(&base);
 }
 

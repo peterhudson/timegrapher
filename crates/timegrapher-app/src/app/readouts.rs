@@ -685,6 +685,11 @@ impl TimegrapherApp {
         if self.masked_looked_back() {
             return Some(wait_words(Wait::Masked));
         }
+        // A stretch the test didn't use, on its take opened: the strip's
+        // words for it, not a settle (#3392).
+        if let Some(mark) = self.not_used_at(self.strip_end_s()) {
+            return Some(wait_words(Wait::NotUsed { mark }));
+        }
         // At the moment the cards show: the strip's newest edge when it
         // is moved back, as `card_reading` reads it.
         let left = match self.bench.panes_view.strip_end {
@@ -755,8 +760,14 @@ impl TimegrapherApp {
 
     /// Seconds of settling still to come at `at`: after a move, as the
     /// session keeps them, or a guided test's opening settle in its first
-    /// position, which no move starts (Walter on #2036).
+    /// position, which no move starts (Walter on #2036). On a test's take
+    /// opened, to the end of the strip's own Settling band (#3392).
     pub(super) fn settle_left_at(&self, at: f64) -> Option<f64> {
+        if self.marks_opened() {
+            return (self.settlings_marked().iter())
+                .find(|s| at >= s.0 && at < s.1)
+                .map(|s| s.1 - at);
+        }
         self.bench
             .session
             .settling_left(at)

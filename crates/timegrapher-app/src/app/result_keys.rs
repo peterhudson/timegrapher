@@ -139,12 +139,13 @@ impl ScopeRead {
 }
 
 /// What the Tick Tock Profile worked out from the recording was read
-/// for: the moment, s, the take, and the settings revision.
+/// for: the moment, s, the take, and the settings and masks revisions.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct SoundKey {
     pub(super) at: f64,
     pub(super) take: u64,
     pub(super) settings: u64,
+    pub(super) masks: u64,
 }
 
 impl SoundKey {
@@ -154,13 +155,14 @@ impl SoundKey {
             at,
             take: rev.opens,
             settings: rev.settings,
+            masks: rev.masks,
         }
     }
 
-    /// Whether this was read for the take on show and its settings now,
-    /// `rev`.
+    /// Whether this was read for the take on show, its settings and its
+    /// masks now, `rev`.
     pub(super) fn holds(&self, rev: Revision) -> bool {
-        self.take == rev.opens && self.settings == rev.settings
+        self.take == rev.opens && self.settings == rev.settings && self.masks == rev.masks
     }
 }
 

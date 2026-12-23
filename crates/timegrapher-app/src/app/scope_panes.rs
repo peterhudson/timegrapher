@@ -656,8 +656,9 @@ impl TimegrapherApp {
     }
 
     /// Start working out the sound at `shown_at` from its recording
-    /// ([`Self::sound_source`]), unless one is already under way. False
-    /// when there is none to read.
+    /// ([`Self::sound_source`]), unless one is already under way, from its
+    /// window's beats outside every mask (Norm 261 on #3373). False when
+    /// there is none to read.
     fn start_sound_job(&mut self, shown_at: f64) -> bool {
         // One at a time: while the strip is dragged, the next starts when
         // this one is done.
@@ -672,10 +673,19 @@ impl TimegrapherApp {
         let from = (end - span).max(0.0);
         // A little audio either side of the beats for the template windows.
         let (a0, a1) = (from - 0.05, end + 0.05);
+        // The masks are in the take's time; a Stop read's beats are in its
+        // sound's, which leaves the pauses out.
+        let masked = |t: f64| {
+            let at = match kept {
+                Some(_) => self.bench.session.elapsed_of(t).unwrap_or(t),
+                None => t,
+            };
+            timegrapher_core::session::in_mask(&self.bench.take.masked, at)
+        };
         let beats: Vec<timegrapher_core::beats::Beat> = live
             .beats()
             .iter()
-            .filter(|b| b.time >= from && b.time < end)
+            .filter(|b| b.time >= from && b.time < end && !masked(b.time))
             .map(|b| timegrapher_core::beats::Beat {
                 time: b.time - a0.max(0.0),
                 ..*b

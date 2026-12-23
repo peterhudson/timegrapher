@@ -2065,7 +2065,8 @@ would cross an edge's name drawn in the plot is left off. A name drawn in the pl
 line passing behind it doesn't run through its letters. Hovering a line, a ring or a name
 gives its name and time. The edges and the sounds are two different
 measurements of the same averaged sound, not single beats, so they sit
-near but not exactly on each other. A sound is missing when it can't be
+near but not exactly on each other. A profile worked out from the recording leaves out the
+beats inside a mask (#3373). A sound is missing when it can't be
 told apart from its neighbour (a soft unlock merged into the impulse,
 say). The Unlock Sound and Impulse Sound are found from the Unlock, so
 where a side has no Unlock, it has neither. Each plot carries its side's facts in its top-left corner, over
@@ -3491,7 +3492,10 @@ Regular Beat", which is about beats that are there); and "Masked" where
 the moment shown is in a masked stretch, the E-STOP's hold or a turn
 included, on a stopped take, an opened recording or with the strip moved
 back, as the Tick Tock Profile says it; while listening at the newest
-moment the settle's count shows instead (#3300). A card that says "No
+moment the settle's count shows instead (#3300). On a test's take opened,
+a moment the test didn't use reads as the strip names it, "Not Used for
+Positions Test" ("Not Used" where that doesn't fit) or "Before Test",
+never a settle (#3392). A card that says "No
 Beats", "No Beats Heard" or "Masked" draws no sparkline. The settle's
 seconds are core's `measure::settle_seconds`, rounded up, so the
 cards and the Positions pane's "Letting the watch settle, N s" count

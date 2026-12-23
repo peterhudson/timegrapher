@@ -58,6 +58,9 @@ impl TimegrapherApp {
         let pairs: Vec<[f64; 2]> = spans.iter().map(|&(a, b)| [a, b]).collect();
         self.put_masked(timegrapher_core::session::masked_spans(&pairs));
         self.mask_engine();
+        // The Stop read's engine too, before a profile is worked out from
+        // it for these masks (#3373).
+        self.poll_stop_read();
         self.reread_guided();
         // The charts are read again for the next frame, a take on show's
         // in the background ([`Self::refresh_trend_shown`]).
