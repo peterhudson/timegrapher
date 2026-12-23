@@ -710,20 +710,23 @@ fn a_stopped_cycled_runs_distributions_count_every_visit() {
     assert_eq!(twos(&mut app), live_2s, "2 s values, opened");
 }
 
-/// A cycled run stopped 0.3 s after a turn, or inside the Settle after it,
+/// A take stopped 0.3 s after a turn, or inside the Settle after it,
 /// opened: the cards' figures are the last position's, and the Rate card
-/// says "Before the Move", as on any take (#3681).
+/// says "Before the Move", on a cycled run (#3681) as on a take moved by
+/// hand.
 #[test]
-fn an_opened_cycled_run_stopped_after_a_turn_says_its_figures_are_from_before() {
+fn an_opened_take_stopped_after_a_turn_says_its_figures_are_from_before() {
     use timegrapher_core::synth::{generate, SynthConfig};
     // Dial Up at 290°, then Crown Left at 250°.
-    for (seconds, moved, amplitude) in [
-        (103.3, Some(100.0), 290.0),
-        (115.0, Some(100.0), 290.0),
-        (150.0, None, 250.0),
+    for (cycled, seconds, moved, amplitude) in [
+        (true, 103.3, Some(100.0), 290.0),
+        (true, 115.0, Some(100.0), 290.0),
+        (true, 150.0, None, 250.0),
+        (false, 115.0, Some(100.0), 290.0),
+        (false, 150.0, None, 250.0),
     ] {
         let dir = std::env::temp_dir().join(format!(
-            "otg-cycle-figures-{seconds}-{}",
+            "otg-before-the-move-{cycled}-{seconds}-{}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
@@ -735,13 +738,15 @@ fn an_opened_cycled_run_stopped_after_a_turn_says_its_figures_are_from_before() 
         let audio = generate(&cfg, |t| if t < 103.0 { 290.0 } else { 250.0 }, |_| 0.0);
         let wav = dir.join("run.wav");
         timegrapher_core::audio::write_wav(&wav, &audio).unwrap();
-        // A turn at 100 s, arrived at 103 s, 20 s to settle.
-        let mut t = reserve::finished_run(1);
-        let mut c = Cycle::start(&[Core::CH, Core::H6], 20.0, 60.0, 0.0).unwrap();
-        c.turned(100.0, 103.0);
-        let mut r = t.results.take().unwrap();
-        c.keep(&mut r);
-        timegrapher_core::power_reserve::write(&dir, &r).unwrap();
+        if cycled {
+            // A turn at 100 s, arrived at 103 s, 20 s to settle.
+            let mut t = reserve::finished_run(1);
+            let mut c = Cycle::start(&[Core::CH, Core::H6], 20.0, 60.0, 0.0).unwrap();
+            c.turned(100.0, 103.0);
+            let mut r = t.results.take().unwrap();
+            c.keep(&mut r);
+            timegrapher_core::power_reserve::write(&dir, &r).unwrap();
+        }
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
         app.start_batch(&wav);
         let start = std::time::Instant::now();
@@ -749,11 +754,17 @@ fn an_opened_cycled_run_stopped_after_a_turn_says_its_figures_are_from_before() 
             app.poll();
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
+        if !cycled {
+            let stretches = [(0.0, Position::DialUp), (100.0, Position::CrownLeft)];
+            app.bench.session.load(&stretches, &[(100.0, 123.0)]);
+            app.positions_moved(Position::CrownLeft);
+        }
+        let what = format!("cycled {cycled}, {seconds} s");
+        assert_eq!(app.stopped_in_settle(), moved, "{what}");
+        assert_eq!(app.shown_position(), Position::CrownLeft, "{what}");
         let r = app.card_reading().expect("figures");
-        let a = r.amplitude_deg.expect("an amplitude");
-        assert!((a - amplitude).abs() < 3.0, "{seconds} s: {a}°");
-        assert_eq!(app.stopped_in_settle(), moved, "{seconds} s");
-        assert_eq!(app.shown_position(), Position::CrownLeft);
+        let a = r.amplitude_deg.unwrap_or_else(|| panic!("{what}: none"));
+        assert!((a - amplitude).abs() < 3.0, "{what}: {a}°");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -2079,9 +2079,10 @@ impl TimegrapherApp {
     fn reading_over(&self, average: f64) -> Option<LiveReading> {
         let live = self.bench.recording.live.as_ref()?;
         // Stopped inside a settle: the last readings of the position before
-        // the move, rather than nothing.
+        // the move, rather than nothing: up to it, as at it the readings
+        // start again.
         if let Some(at) = self.stopped_in_settle() {
-            return Some(live.reading_at(at, average));
+            return Some(live.reading_at(at.next_down(), average));
         }
         // Nothing is read while the watch settles after a move.
         if self.settling_left().is_some() {
