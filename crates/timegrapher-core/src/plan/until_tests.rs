@@ -1189,6 +1189,37 @@ fn a_closed_visit_is_measured_once_and_reads_as_a_full_re_read() {
     change("the masks undone", read_from(50.0, &[10_009.0], &[]), 990);
 }
 
+/// A break or a mask that starts just as a visit ends is no part of it:
+/// that visit and those before it are kept, to the bit what a full
+/// re-read gives (Vernon 405 on #3600).
+#[test]
+fn a_cut_where_a_visit_ends_leaves_it_kept() {
+    // Of a length at which one cut more turns the last bit of some rates.
+    let spans = closed(12, 88.0);
+    for n in 1..12 {
+        let end = spans[n - 1].to_s;
+        for (what, breaks, masks) in [
+            ("break", vec![end], vec![]),
+            ("mask", vec![], vec![(end, end + 6.0)]),
+        ] {
+            let mut kept = Kept::default();
+            let whole = read_from(52.0, &[], &[]);
+            kept.read(&spans, 1056.0, whole, || Some(heard(0.3, 1.0, 52.0, &[])));
+            let from = read_from(52.0, &breaks, &masks);
+            let log = heard(0.3, 1.0, 52.0, &masks);
+            let again = kept.read(&spans, 1056.0, from.clone(), || Some(log.clone()));
+            assert_eq!(again, 12 - n, "a {what} at {end} s");
+            for (span, f) in kept.visits() {
+                assert_eq!(
+                    *f,
+                    figures(&log, &from, span),
+                    "a {what} at {end} s: {span:?}"
+                );
+            }
+        }
+    }
+}
+
 /// A visit's amplitude can be judged again after it closes: listening
 /// withholds a side with a faint first sound only once its 47 s chunk
 /// closes, and the figures kept are then what a full read gives, at every

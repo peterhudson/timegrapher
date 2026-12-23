@@ -5,14 +5,9 @@ use crate::timing;
 
 /// A hole in the sound that costs `lost_s` of the watch's beating (a
 /// USB dropout, a knock that loses a beat) after `silence_s` of
-/// silence, at 20 s in, heard live from a watch whose Tock sounds
-/// unlike its Tick. Returns the analyzer and the reading at each pass,
-/// with the breaks known then.
-fn through_a_hole(
-    bph: u32,
-    silence_s: f64,
-    lost_s: f64,
-) -> (LiveAnalyzer, Vec<(LiveReading, usize)>) {
+/// silence, at 20 s in, from a watch whose Tock sounds unlike its Tick:
+/// its sample rate and samples.
+fn hole_sound(bph: u32, silence_s: f64, lost_s: f64) -> (u32, Vec<f32>) {
     let piece = |duration_s: f64, seed: u64| {
         generate(
             &SynthConfig {
@@ -38,7 +33,18 @@ fn through_a_hole(
     let mut samples = a.samples;
     samples.extend(std::iter::repeat_n(0.0, (silence_s * fs) as usize));
     samples.extend_from_slice(&b.samples[(lost_s * fs) as usize..]);
-    let mut live = LiveAnalyzer::new(a.sample_rate, LiveConfig::default());
+    (a.sample_rate, samples)
+}
+
+/// [`hole_sound`] heard live. Returns the analyzer and the reading at
+/// each pass, with the breaks known then.
+fn through_a_hole(
+    bph: u32,
+    silence_s: f64,
+    lost_s: f64,
+) -> (LiveAnalyzer, Vec<(LiveReading, usize)>) {
+    let (sample_rate, samples) = hole_sound(bph, silence_s, lost_s);
+    let mut live = LiveAnalyzer::new(sample_rate, LiveConfig::default());
     let mut readings = Vec::new();
     for chunk in samples.chunks(960) {
         if live.push(chunk) {
@@ -2058,6 +2064,40 @@ fn beats_before_the_final_second_never_move() {
     assert!(moved_ms > 1.0, "a beat settled moved {moved_ms} ms at most");
     assert!(a.template_switch_s().is_some());
     assert_eq!(read_again, 1);
+}
+
+/// What a plan's visits are kept on changes with each change of beats
+/// already heard, besides the first chunk read again: the two sides
+/// swapped back after a hole, and a restart (Vernon 405 on #3600).
+#[test]
+fn past_gen_changes_with_a_side_swap_and_a_restart() {
+    let mut swaps = 0;
+    for (bph, silence_s, lost_s) in [
+        (28_800, 1.0, 0.11),
+        (28_800, 0.0, 0.11),
+        (28_800, 0.0, 0.14),
+        (18_000, 0.0, 0.17),
+    ] {
+        let case = format!("{bph} bph, {silence_s} s silent, {lost_s} s lost");
+        let (sample_rate, samples) = hole_sound(bph, silence_s, lost_s);
+        let mut a = LiveAnalyzer::new(sample_rate, LiveConfig::default());
+        for chunk in samples.chunks(960) {
+            let (was, before) = (a.past_gen(), a.beats().to_vec());
+            a.push(chunk);
+            let renumbered = (before.iter().zip(a.beats()))
+                .any(|(b, now)| b.time == now.time && b.index != now.index);
+            if renumbered {
+                swaps += 1;
+                assert_ne!(a.past_gen(), was, "{case}");
+            }
+        }
+        assert!(!a.beats().is_empty(), "{case}");
+        let was = a.past_gen();
+        a.restart();
+        assert!(a.beats().is_empty(), "{case}");
+        assert_ne!(a.past_gen(), was, "{case}: a restart");
+    }
+    assert!(swaps > 0, "no hole swapped the sides");
 }
 
 /// Live cuts a low amplitude's profile on the long window once its

@@ -374,7 +374,6 @@ impl LiveAnalyzer {
             return;
         }
         l.rebuild.rereading = false;
-        l.past_gen = fresh_gen();
         l.rebuild.switch_s = Some(self.duration_s());
         l.rebuild.shift = moved(&self.beats, &l.beats);
         l.numbering = std::mem::take(&mut self.numbering).taken_over(l.rebuild.shift);
