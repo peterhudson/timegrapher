@@ -514,7 +514,7 @@ impl TimegrapherApp {
         e.rows.sort_by_key(|r| r.station);
         // The read-backs, which let each stand go, wait for Set Up to
         // close, and its own port may have been unplugged under it.
-        if self.stands.setup.is_some() || self.stands.hold.is_some() {
+        if self.stands.setup.is_some() {
             let_go((self.stations.iter()).filter_map(|s| s.stand.clone()));
         }
         self.e_stop_follow();

@@ -920,6 +920,15 @@ fn a_held_stand_is_followed_with_the_sheet_closed_and_read_as_it_opens() {
         matches!(r, Some(Read::Done(Ok(()))))
     };
     assert!(!read(&app), "not read while closed");
+    // Its port not free, it goes on saying why it isn't known.
+    app.stands.finding = Some(mpsc::channel().1);
+    app.e_stop.as_mut().unwrap().open = true;
+    shown(&mut app);
+    let known = app.row_words(0).unwrap();
+    assert!(known.unknown(), "read during a look");
+    app.stands.finding = None;
+    app.e_stop.as_mut().unwrap().open = false;
+    shown(&mut app);
     app.e_stop.as_mut().unwrap().open = true;
     shown(&mut app);
     assert!(read(&app));

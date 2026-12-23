@@ -1643,7 +1643,8 @@ fn a_stand_knocked_past_its_seam_is_asked_about_before_it_turns() {
         );
         t.id = Some(StandId::new(ControllerKey::Sim(sim), TILT, ROTATION));
         t.confirm();
-        let near_the_end = Stop::typed("End", 0.0, left).unwrap();
+        // Held at Dial Up, so a move refused must not level it first.
+        let near_the_end = Stop::typed("End", 90.0, left).unwrap();
         t.turn(near_the_end.clone()).unwrap();
         let at = w.bus.bus().position(ROTATION).unwrap();
         // 20° on, over the seam and out of the gap.
@@ -1664,11 +1665,23 @@ fn a_stand_knocked_past_its_seam_is_asked_about_before_it_turns() {
         confirm(t.id.as_ref().unwrap());
         assert_eq!(t.turn(Position::H6), Err(why.into()));
         assert!(!t.confirmed());
+        // So is the bench's own move, before the tilt goes level.
+        let stand = t.stand;
+        let (tilt, rotation) = (TILT, ROTATION);
+        let (tilt_deg, rotation_deg) = (0.0, 0.0);
+        let level = Angles {
+            tilt_deg,
+            rotation_deg,
+        };
+        let moved = (t.bench).ordered_move(&stand, Ids { tilt, rotation }, level);
+        assert!(matches!(
+            moved,
+            Err(Refused::Control(ControlError::PastSeam))
+        ));
         // Turned back to where it reads as known, it is still not known.
         assert!((w.bus.bus()).turn_by_hand_across(ROTATION, at, -across));
         assert!(t.pose().is_err());
         // By hand to 6 Down, its lead free.
-        let stand = t.stand;
         let raw = |r, d| stand.axis(r).plan(MID_POSITION, d).unwrap().goal;
         // Not 6 Down yet, or not level.
         for (tilt, rotation) in [(0.0, 50.0), (0.0, -50.0), (50.0, 10.0), (0.0, 10.0)] {
@@ -1683,6 +1696,9 @@ fn a_stand_knocked_past_its_seam_is_asked_about_before_it_turns() {
         t.confirm();
         t.turn(near_the_end).unwrap();
         assert_eq!(w.bus.bus().position(ROTATION), Some(at));
+        // The tilt over its own seam: +90° on to where it reads -94°.
+        assert!((w.bus.bus()).turn_by_hand_across(TILT, raw(Role::Tilt, -94.0), 1));
+        assert_eq!(t.pose().map(|_| ()), Err(why.into()), "the tilt");
     }
 }
 
