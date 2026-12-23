@@ -700,15 +700,14 @@ fn the_rate_named_is_heard_in_the_stretch_read() {
     assert_eq!(rate_named(&m), Some(21_600), "{:?}", m.caveats);
     let m = read_entry(&w, Some(28_800), 0.0, 2);
     assert_eq!(rate_named(&m), None, "{:?}", m.caveats);
-    let other = Caveat::OtherRateHeard { heard: 21_600 };
-    assert!(m.caveats.contains(&other), "{:?}", m.caveats);
+    assert_eq!(position_rate(&m), Some(21_600), "{:?}", m.caveats);
 }
 
 /// The rate `m`'s caveat `other_rate_heard` names, one of a test's
 /// positions'.
 fn position_rate(m: &session::Measurement) -> Option<u32> {
     m.caveats.iter().find_map(|c| match c {
-        Caveat::OtherRateHeard { heard } => Some(*heard),
+        Caveat::OtherRateHeard { heard, .. } => Some(*heard),
         _ => None,
     })
 }
