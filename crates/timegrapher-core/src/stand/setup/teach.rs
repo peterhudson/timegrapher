@@ -311,8 +311,16 @@ impl SetUp {
         })?;
         self.matched = false;
         self.teaching = false;
-        self.bench.centre(s.tilt.bus_id)?;
-        self.bench.centre(s.rotation.bus_id)?;
+        let tilt = self.bench.centre(s.tilt.bus_id);
+        if let Err(e) = tilt.and_then(|()| self.bench.centre(s.rotation.bus_id)) {
+            // Stopped, what was taught still holds: Finish asked again
+            // goes on.
+            if self.stopped() {
+                self.keep(|kept| kept.teaching = true)?;
+                (self.matched, self.teaching) = (true, true);
+            }
+            return Err(e);
+        }
         let kept = self.kept().ok_or("the stand's settings went away")?;
         let left: Vec<Position> = (TAUGHT.iter().copied())
             .filter(|p| kept.taught(*p).is_none())

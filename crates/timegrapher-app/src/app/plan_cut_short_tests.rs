@@ -51,13 +51,13 @@ fn a_cut_run_ends_at_launch_where_it_got_to() {
         "Stopped · 2 of 4 steps done"
     );
     assert_eq!(
-        plan::row_state(&kept, 2, now),
+        plan::row_state(&kept, 2, now, 6),
         Some(RowState::Stopped {
             stopped_unix: T0 + 1.5 * H,
             length_s: 0.0
         })
     );
-    assert_eq!(plan::row_state(&kept, 3, now), Some(RowState::NotRun));
+    assert_eq!(plan::row_state(&kept, 3, now, 6), Some(RowState::NotRun));
     // Listed as saved.
     let Ok(Some(l)) = &b.app.library else {
         panic!("no library")
