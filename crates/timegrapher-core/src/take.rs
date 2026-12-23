@@ -1916,6 +1916,42 @@ pub fn whole_take(m: &Manifest) -> Result<RecordingEntry, String> {
 #[cfg(test)]
 mod tests {
 
+    /// Entries in files of their own are each corrected by their own file's
+    /// USB lines, and one whose file has none by none, whichever was read
+    /// before (Vernon 412 on #3777).
+    #[test]
+    fn usb_lines_kept_for_a_read_are_only_of_the_files_asked_for() {
+        use crate::edge_takes::{silence, with_usb_lines};
+        let dir = std::env::temp_dir().join(format!("tg-usb-once-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sounds = [
+            with_usb_lines(silence(40.0, 1), 20.0),
+            with_usb_lines(silence(40.0, 2), -30.0),
+            silence(40.0, 3),
+        ];
+        let files: Vec<Vec<PathBuf>> = (sounds.into_iter().enumerate())
+            .map(|(i, samples)| {
+                let path = dir.join(format!("{i}.wav"));
+                let sample_rate = 48_000;
+                crate::audio::write_wav(
+                    &path,
+                    &crate::audio::Audio {
+                        samples,
+                        sample_rate,
+                    },
+                )
+                .unwrap();
+                vec![path]
+            })
+            .collect();
+        let once = UsbOnce::default();
+        for i in [0, 1, 2, 0, 0] {
+            let ppm = once.read(&files[i]).unwrap().map(|u| u.ppm.round());
+            assert_eq!(ppm, [Some(-20.0), Some(30.0), None][i], "file {i}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// A take's clock log under any of its names, the first one first
     /// (#1886); none in a folder without one.
     #[test]

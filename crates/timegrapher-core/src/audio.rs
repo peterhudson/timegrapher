@@ -717,6 +717,25 @@ mod tests {
         })
     }
 
+    /// A take's own WAV whose header gives a frame of no bytes is refused.
+    #[test]
+    fn a_header_with_frames_of_no_bytes_is_refused() {
+        let dir = std::env::temp_dir().join(format!("tg-no-frame-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("audio-001.wav");
+        let sound = Audio {
+            samples: vec![0.5; 100],
+            sample_rate: 8000,
+        };
+        write_wav(&path, &sound).unwrap();
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes[32..34].fill(0);
+        bytes.extend([0; 40]);
+        std::fs::write(&path, bytes).unwrap();
+        assert!(open_wav(&path).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// A WAV whose header says 0 Hz, or 2 GHz, is refused with a plain
     /// error by every reader, the streamed analysis too, where it made
     /// `analyze` panic and the stream hang (#1643).
