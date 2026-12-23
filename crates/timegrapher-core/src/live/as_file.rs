@@ -1255,4 +1255,50 @@ mod tests {
         assert_eq!((r.rate_s_per_day, r.amplitude_deg), (None, None));
         assert!(r.beats_used > 0, "its beats are heard");
     }
+
+    /// A synthetic watch at `bph`, 20 s, that stops: 6 s of digital
+    /// silence after it.
+    fn stopping(bph: u32) -> Vec<f32> {
+        let mut s = watch(bph);
+        s.resize(26 * 48_000, 0.0);
+        s
+    }
+
+    /// Vernon 406's mutants M5 to M7 on #3397 (Norm 261 on #3375): read as
+    /// a file, once the read has landed, a watch that stopped 6 s before
+    /// the reading's end is no watch over its 10 s window, with the reason
+    /// `stops_early`: not heard, not being found, still withheld by the
+    /// fit-span rule. A read at another beat rate than live's is not that
+    /// verdict: the beat is still being found.
+    #[test]
+    fn a_read_whose_watch_stopped_early_is_no_watch_over_the_window() {
+        let mut live = LiveAnalyzer::new(48_000, LiveConfig::default()).with_figures_as_file();
+        for c in stopping(28_800).chunks(960) {
+            live.push(c);
+        }
+        live.read_as_file_now();
+        let r = live.reading(10.0);
+        assert_eq!(
+            (r.watch_heard, r.finding_beat, r.fit_waiting),
+            (false, false, true),
+            "{r:?}"
+        );
+        assert_eq!(
+            measure::no_watch_reason_in(&r.caveats),
+            Some(measure::NoWatchReason::StopsEarly),
+            "{r:?}"
+        );
+        assert_eq!((r.rate_s_per_day, r.amplitude_deg), (None, None));
+        let other =
+            crate::stream::analyze_samples(&stopping(21_600), 48_000, &live.stream_config());
+        assert_ne!(other.bph, 28_800);
+        live.set_view(other);
+        let r = live.reading(10.0);
+        assert!(r.finding_beat && !r.watch_heard, "{r:?}");
+        assert_ne!(
+            measure::no_watch_reason_in(&r.caveats),
+            Some(measure::NoWatchReason::StopsEarly),
+            "{r:?}"
+        );
+    }
 }
