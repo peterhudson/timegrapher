@@ -1800,6 +1800,39 @@ fn each_position_of_a_cycle_step_settles() {
     none_read(&opened, "opened");
 }
 
+/// Walter 299 on #3714: while the stand still turns the watch to Dial Down,
+/// the strip says Settling from the turn's start and names no position
+/// there, and the cards give no figure.
+#[test]
+fn a_cycles_turn_under_way_is_settling_from_its_start() {
+    let mut b = bench("cycle-turn-band", &[run_down_only()]);
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_holding(&b.log, CorePosition::CB, &release);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    hear_run(&mut b, 40, 0, T0);
+    assert_eq!(b.turns().len(), 2, "turning to DD");
+    let from = b.app.cycle_turning().expect("the turn under way");
+    let now = b.app.latest_s();
+    assert!(now > from + 10.0, "{from}, now {now}");
+    let track = b.app.strip_tracks().0;
+    assert_eq!(track.len(), 1, "Dial Up alone: {track:?}");
+    assert_eq!(track[0].1, from, "to the turn's start: {track:?}");
+    let settling = b.app.strip_settles();
+    assert!(
+        settling.iter().any(|s| s.0 == from && s.1 >= now),
+        "from {from}, now {now}: {settling:?}"
+    );
+    let r = b.app.card_reading();
+    let said = b.app.waiting(r.as_ref()).map(|w| w.0);
+    assert!(
+        said.as_ref().is_some_and(|w| w.starts_with("Settling, ")),
+        "{said:?}"
+    );
+    release.store(true, Ordering::Relaxed);
+}
+
 /// Norm 263 on #3484: with Average Over longer than a visit, no figure
 /// after a turn is of the position before it. The watch gains a minute a
 /// day more from the turn on, and each reading there says the new rate.

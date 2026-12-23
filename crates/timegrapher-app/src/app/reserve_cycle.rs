@@ -171,7 +171,7 @@ impl TimegrapherApp {
     /// (Walter 203 on #3114).
     pub(super) fn reserve_cycle_track(&self) -> Option<Vec<(f64, f64, Position)>> {
         let visits = self.reserve_visits()?;
-        let end = self.latest_s();
+        let end = self.cycle_turning().unwrap_or_else(|| self.latest_s());
         let track = visits
             .iter()
             .filter(|v| v.counts())
