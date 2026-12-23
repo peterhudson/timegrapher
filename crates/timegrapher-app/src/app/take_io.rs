@@ -54,8 +54,8 @@ impl TimegrapherApp {
     }
 
     /// A new averaging time, for the readings and every pane: the readings
-    /// over the whole session are worked out again (while listening, in the
-    /// background), and the tick and tock sound follows it.
+    /// over the whole session are worked out again in the background
+    /// ([`Self::refresh_trend_shown`]), and the tick and tock sound follows it.
     pub(super) fn set_average(&mut self, seconds: f64) {
         self.bench.take.average_s = seconds;
         let span = self.sound_span();
@@ -64,7 +64,6 @@ impl TimegrapherApp {
         }
         // The sound kept so far covered the old span.
         self.bench.results.sound_at = None;
-        self.refresh_trend();
     }
 
     /// Clear every run of readings, for a new session or a change that
@@ -1111,6 +1110,8 @@ impl TimegrapherApp {
     /// Open Report a Problem with the sound the app has: the live
     /// session's, or the recording open.
     pub(super) fn open_report(&mut self) {
+        // A take opened from outside Watches can name a watch of its own.
+        timegrapher_core::redact::know_watch(&self.bench.take.watch);
         let shown = report::Shown {
             bph: self.bench.take.bph,
             lift_deg: self.bench.take.lift_deg,
@@ -1510,11 +1511,15 @@ impl TimegrapherApp {
         self.open_recording_as(path, ask, false);
     }
 
-    /// Open a recording as `open_recording` does; with `no_watch`, the
-    /// watch picked is let go once it opens, not before, so a take still
-    /// heard keeps its watch if the open is called off (Just Open It).
+    /// Open a recording as `open_recording` does; with `no_watch`, no
+    /// watch stays picked once it opens (Just Open It).
     pub(super) fn open_recording_as(&mut self, path: &Path, ask: bool, no_watch: bool) {
-        let p = path.to_path_buf();
+        let p = match &self.library {
+            Ok(Some(l)) => library::named_in(&l.root, path),
+            _ => path.to_path_buf(),
+        };
+        let path = p.clone();
+        let path = path.as_path();
         if self.behind_save(move |a| a.open_recording_as(&p, ask, no_watch)) {
             return;
         }
@@ -1531,13 +1536,47 @@ impl TimegrapherApp {
             });
             return;
         }
-        if self.start_batch(path) && no_watch {
-            // Not one of a watch's takes, so no watch stays picked: the
-            // bar, the cards and Watches say so alike, and the next
-            // Listen is a Quick Listen (Hugh).
-            self.watches_view.pick(watches_view::Picked::NOTHING);
-            self.bench.take.mic_setup = Some(WatchSetup::default());
+        if self.start_batch(path) {
+            self.pick_owner(no_watch);
         }
+    }
+
+    /// Pick the watch the take just opened is of, or Unsorted Takes,
+    /// whatever was picked: the bar, the cards and Watches name it alike,
+    /// and what is set on the cards goes to it, never to another (#3662).
+    /// Not before it opens, so a take still heard keeps its watch if the
+    /// open is called off. Sound found unsaved is of the watch it was
+    /// heard with, or of none. Any other recording from outside stays to
+    /// be kept in the watch picked (#1966), but with `no_watch` none stays
+    /// picked, and the next Listen is a Quick Listen (Hugh).
+    pub(super) fn pick_owner(&mut self, no_watch: bool) {
+        let (Some(take), Ok(Some(l))) = (self.take_on_show(), &self.library) else {
+            return;
+        };
+        let unsaved = timegrapher_core::recorder::recorded_setup(&take);
+        let heard_with = |name: &str| {
+            let mut named = (l.watches.iter()).filter(|e| e.watch.name == name);
+            named.next().filter(|_| named.next().is_none())
+        };
+        let own = match (l.owner_of(&take), &unsaved) {
+            (Some(e), _) if e.watch.id.is_empty() => watches_view::Picked::UNSORTED,
+            (Some(e), _) => watches_view::Picked::watch(e.watch.id.clone()),
+            (None, _) if no_watch => watches_view::Picked::NOTHING,
+            (None, Some(setup)) => heard_with(&setup.watch)
+                .map_or(watches_view::Picked::NOTHING, |e| {
+                    watches_view::Picked::watch(e.watch.id.clone())
+                }),
+            (None, None) => return,
+        };
+        if self.watches_view.is_picked(&own) {
+            return;
+        }
+        match own.watch {
+            // Its next take is one of the watch.
+            Some(_) => self.bench.recording.quick_listen = false,
+            None => self.bench.take.mic_setup = Some(WatchSetup::default()),
+        }
+        self.watches_view.pick(own);
     }
 
     /// Play a recording through as if live, at its own speed. The app
@@ -2709,9 +2748,9 @@ pub(super) struct Opened {
     trend: Vec<TrendPoint>,
     pub(super) clock: Option<timegrapher_core::clock::ClockFit>,
     /// Where the clock came from, in core's words.
-    clock_source: Option<String>,
+    pub(super) clock_source: Option<String>,
     /// Its USB lines, when core keeps them out of its clock (#2298).
-    usb_not_used: Option<timegrapher_core::usbclock::UsbClock>,
+    pub(super) usb_not_used: Option<timegrapher_core::usbclock::UsbClock>,
     pub(super) breaks: Vec<timegrapher_core::breaks::Break>,
     pub(super) unlisted: Option<timegrapher_core::breaks::Unlisted>,
     profiles: Option<Vec<analysis_take::StretchProfiles>>,

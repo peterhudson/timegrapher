@@ -43,13 +43,13 @@ pub(super) struct TrendKey {
 }
 
 impl TrendKey {
-    /// A key no Average Over gives (0 s): the run on show is to be read
-    /// again by the next frame, whatever the take rests on.
-    pub(super) fn unread() -> Self {
-        Self {
-            rev: Revision::default(),
-            average: 0,
-        }
+    /// The run on show is to be read again by the next frame, whatever the
+    /// take rests on: a key no take gives, at the Average Over it was read
+    /// at.
+    pub(super) fn unread(self) -> Self {
+        let mut key = self;
+        key.rev.opens = u64::MAX;
+        key
     }
 }
 
@@ -139,12 +139,13 @@ impl ScopeRead {
 }
 
 /// What the Tick Tock Profile worked out from the recording was read
-/// for: the moment, s, the take, and the settings revision.
+/// for: the moment, s, the take, and the settings and masks revisions.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct SoundKey {
     pub(super) at: f64,
     pub(super) take: u64,
     pub(super) settings: u64,
+    pub(super) masks: u64,
 }
 
 impl SoundKey {
@@ -154,13 +155,14 @@ impl SoundKey {
             at,
             take: rev.opens,
             settings: rev.settings,
+            masks: rev.masks,
         }
     }
 
-    /// Whether this was read for the take on show and its settings now,
-    /// `rev`.
+    /// Whether this was read for the take on show, its settings and its
+    /// masks now, `rev`.
     pub(super) fn holds(&self, rev: Revision) -> bool {
-        self.take == rev.opens && self.settings == rev.settings
+        self.take == rev.opens && self.settings == rev.settings && self.masks == rev.masks
     }
 }
 

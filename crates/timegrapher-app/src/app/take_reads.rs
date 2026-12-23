@@ -17,6 +17,7 @@ const FREE_TABLE_STEP_S: f64 = 1.0;
 /// A reading under way in the background, and what it is read from.
 pub(super) struct Job<K, T> {
     pub(super) key: K,
+    pub(super) asked: std::time::Instant,
     rx: std::sync::mpsc::Receiver<T>,
     /// Held while the reading is wanted: one let go before its turn is
     /// never read.
@@ -77,6 +78,7 @@ impl<K, T: Send + 'static> Job<K, T> {
         }
         Job {
             key,
+            asked: std::time::Instant::now(),
             rx,
             _wanted: wanted,
         }
@@ -111,6 +113,8 @@ pub(super) struct Background {
     /// read again when the take, its masks or its settings change after
     /// it came (#1644).
     pub(super) reserve_of: Option<Revision>,
+    /// An opened old run's hours being read again (#3430).
+    pub(super) old_hours: Option<Job<Revision, Option<power_reserve::Results>>>,
     /// The window's last pass that drew a Steadiness pane, and an STFT or
     /// Wavelet one: the tests, and their maps, are read only while one is
     /// shown; an Isochronism pane alone reads the isochronism alone (#1830).
@@ -769,6 +773,23 @@ impl TimegrapherApp {
         }
     }
 
+    /// How long the charts have been behind a change made by hand (a mask,
+    /// a position, the lift angle, Average Over), their old curves on show
+    /// until the new run is read. None for a clock measured while
+    /// listening, the run read again at a stop, or before the first run (Hugh 211 on #3535).
+    pub(super) fn charts_behind(&self) -> Option<std::time::Duration> {
+        let job = self.bench.results.bg.trend.as_ref()?;
+        let mut shown = self.bench.results.trend_key;
+        (shown.rev.clock, shown.rev.opens) = (job.key.rev.clock, job.key.rev.opens);
+        (shown != job.key && !self.bench.results.trend.is_empty()).then(|| job.asked.elapsed())
+    }
+
+    /// The Average Over the charts' run on show was read at: the one set,
+    /// but while a new run is being read.
+    pub(super) fn charted_average_s(&self) -> f64 {
+        f64::from_bits(self.bench.results.trend_key.average)
+    }
+
     /// The charts' run, read again from the engine just settled (#2210,
     /// Norm's ruling): each point pushed while listening carries the end of
     /// the newest finished read as a file, which a feed that caught up, or
@@ -778,7 +799,7 @@ impl TimegrapherApp {
     pub(super) fn read_run_again(&mut self) {
         if self.bench.recording.live.is_some() {
             self.bench.results.bg.trend = None;
-            self.bench.results.trend_key = TrendKey::unread();
+            self.bench.results.trend_key = self.bench.results.trend_key.unread();
         }
     }
 
@@ -787,6 +808,40 @@ impl TimegrapherApp {
     pub(super) fn take_reads_shown(&mut self, ctx: &egui::Context) {
         self.refresh_trend_shown(ctx);
         self.long_reserve_shown(ctx);
+        self.old_hours_shown(ctx);
+    }
+
+    /// The hours of a run kept before they were read over whole rounds,
+    /// read again in the background once its take has opened and shown,
+    /// never written into the take (#3430).
+    fn old_hours_shown(&mut self, ctx: &egui::Context) {
+        let key = self.bench.take.rev;
+        let Some(read) = self.old_hours_reader() else {
+            self.bench.results.bg.old_hours = None;
+            return;
+        };
+        match (self.bench.results.bg.old_hours.as_ref())
+            .filter(|j| j.key == key)
+            .map(Job::done)
+        {
+            Some(Ok(Some(r))) => self.old_hours_read(r),
+            // Still being read, or it can't be: left out.
+            Some(Ok(None) | Err(_)) => {}
+            None => self.bench.results.bg.old_hours = Some(Job::start(key, ctx, read)),
+        }
+    }
+
+    /// Show the run `r`, its hours read again, with room for its charts.
+    pub(super) fn old_hours_read(&mut self, r: power_reserve::Results) {
+        let h = reserve::run_h(&r.hours, false, self.bench.panes_view.reserve_series);
+        if let Some(t) = self.bench.test.reserve.as_mut() {
+            t.results = Some(r);
+        }
+        grow_row(
+            &mut self.bench.panes_view.panes.tiles,
+            Pane::PowerReserve,
+            h,
+        );
     }
 
     /// [`Self::reserve_from_long_take`] for the window, read in the

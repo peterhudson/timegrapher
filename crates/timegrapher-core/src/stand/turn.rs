@@ -707,7 +707,7 @@ impl Turner {
             tilt: self.tilt_id,
             rotation: self.rotation_id,
         };
-        (self.bench.ordered_move(&self.stand, ids, to)).map_err(|e| match e {
+        let legs = (self.bench.ordered_move(&self.stand, ids, to)).map_err(|e| match e {
             Refused::Plan(role, e) => match (stop.position(), e) {
                 (Some(p), e) => TurnError::Stand(stand_error(e, role, p, self.stand.axis(role))),
                 (_, PlanError::Unreachable { deg }) => {
@@ -731,6 +731,7 @@ impl Turner {
             Refused::Control(e) => TurnError::Control(e),
             Refused::Missed(miss) => TurnError::Missed(miss),
         })?;
+        self.keep_loads(ids, &legs);
         let placed = |role: Role, deg: f64| self.stand.axis(role).limits().place(deg);
         // Every leg was planned to these, so the limits place them.
         let planned = Angles {
@@ -742,6 +743,34 @@ impl Turner {
             rotation_deg: self.angle(Role::Rotation)?,
         };
         Ok((read, planned))
+    }
+
+    /// Keep the heaviest load of each servo a finished turn's `legs` drove,
+    /// and the turn's line for the app's log (#3537).
+    fn keep_loads(&self, ids: Ids, legs: &[Leg]) {
+        let Some(live) = &self.live else {
+            return;
+        };
+        let driven = || legs.iter().filter(|l| l.driven);
+        let moves: Vec<String> = driven()
+            .map(|l| {
+                let axis = self.stand.axis(l.role);
+                let at = |raw| inside(axis, raw).map_or("?".into(), angle_words);
+                format!(
+                    "{} {} to {}, heaviest load {:.1}%",
+                    role_name(l.role),
+                    at(l.from_raw),
+                    at(l.to_raw),
+                    l.heaviest_pct
+                )
+            })
+            .collect();
+        if moves.is_empty() {
+            return;
+        }
+        let stand = (self.id.as_ref()).map_or(String::new(), |id| format!(" ({})", id.detail()));
+        let line = format!("stand turned{stand}: {}", moves.join("; "));
+        live.turned(driven().map(|l| (ids.of(l.role), l.heaviest_pct)), line);
     }
 
     /// The angle the servo playing `role` reads now.
@@ -1023,6 +1052,8 @@ pub(crate) struct Leg {
     pub(crate) to_raw: u16,
     /// False when the servo was already [`there`] and nothing was sent.
     pub(crate) driven: bool,
+    /// The heaviest load the servo read on its way, %; 0 when not driven.
+    pub(crate) heaviest_pct: f64,
 }
 
 /// Why an [`ordered_move`] moved nothing, or stopped.
@@ -1147,6 +1178,7 @@ pub(crate) fn ordered_move(
             mv,
             to_raw,
             driven,
+            heaviest_pct: if driven { ctl.heaviest_pct() } else { 0.0 },
         });
     }
     // Every leg arrived, but the rotation is limp while the tilt moves

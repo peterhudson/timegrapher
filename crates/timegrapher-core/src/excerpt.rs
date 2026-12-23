@@ -143,7 +143,7 @@ fn read_at(path: &Path) -> Result<Pcm, AudioError> {
                 samples,
             })
         }
-        other => Err(AudioError::Unsupported(format!("file extension '{other}'"))),
+        other => Err(audio::unsupported(path, other)),
     }
 }
 

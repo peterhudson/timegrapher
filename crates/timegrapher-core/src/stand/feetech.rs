@@ -76,7 +76,7 @@ mod instruction {
 pub(crate) mod register {
     /// Firmware major version, EPROM, read only (the ST table, address
     /// 0); the minor version follows at 1. The first of the block
-    /// [`super::Bus::report`] reads through [`PHASE`].
+    /// [`super::Bus::report`] reads through [`OVERLOAD_TORQUE`].
     pub(crate) const FIRMWARE_MAJOR: u8 = 0;
     /// Servo major version, EPROM, read only (the ST table, address 3);
     /// the minor version follows at 4.
@@ -92,6 +92,23 @@ pub(crate) mod register {
     /// Most torque, EPROM, 2 bytes, 0.1 % (the ST table, address 16,
     /// 0 to 1000, initial 1000; copied to the torque limit at power on).
     pub(crate) const MAX_TORQUE: u8 = 16;
+    /// Which faults the servo protects itself from, EPROM, a bit each, 1
+    /// for on (the ST table, address 19 and section 2.3, "Unload
+    /// condition"): [`UNLOAD_OVERLOAD`] is overload. Read only here.
+    pub(crate) const UNLOAD_CONDITION: u8 = 19;
+    /// [`UNLOAD_CONDITION`]'s bit 5: once the load stays above
+    /// [`OVERLOAD_TORQUE`] for [`PROTECTION_TIME`], the servo gives no
+    /// more than [`HOLDING_TORQUE`].
+    pub(crate) const UNLOAD_OVERLOAD: u8 = 0x20;
+    /// EPROM, 1 % (the ST table, address 34, initial 20). Read only here.
+    pub(crate) const HOLDING_TORQUE: u8 = 34;
+    /// EPROM, 10 ms (the ST table, address 35, initial 200). Read only
+    /// here.
+    pub(crate) const PROTECTION_TIME: u8 = 35;
+    /// EPROM, 1 % (the ST table, address 36, initial 80). Read only here.
+    /// The last of the block [`super::Bus::report`] reads from
+    /// [`FIRMWARE_MAJOR`].
+    pub(crate) const OVERLOAD_TORQUE: u8 = 36;
     /// Servo ID, EPROM, 0 to 253. The manual (section 1.3.3) also gives 5.
     pub(crate) const ID: u8 = 5;
     /// Phase, EPROM, one byte of flags (the ST table, address 18, and its
@@ -150,7 +167,7 @@ const CURRENT_MA_PER_STEP: f64 = 6.5;
 
 /// Everything a servo reports of itself that the driver reads, raw from
 /// its registers save for the units (the ST table): two block reads,
-/// [`register::FIRMWARE_MAJOR`] through [`register::PHASE`] and
+/// [`register::FIRMWARE_MAJOR`] through [`register::OVERLOAD_TORQUE`] and
 /// [`register::PRESENT_POSITION`] through [`register::PRESENT_CURRENT`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Report {
@@ -164,10 +181,26 @@ pub(crate) struct Report {
     pub(crate) voltage_range_v: (f64, f64),
     /// The most torque it gives, % of its own top.
     pub(crate) max_torque_pct: f64,
+    /// Its own protection from an overload.
+    pub(crate) overload: Overload,
     /// What its running speed counts in.
     pub(crate) unit: SpeedUnit,
     /// What it reads now.
     pub(crate) present: Present,
+}
+
+/// A servo's own protection from an overload, as its EPROM sets it: the
+/// one thing that eases a blocked move once the app is gone (#3537).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Overload {
+    /// Whether it is on.
+    pub(crate) on: bool,
+    /// The load above which it counts, % of its most torque, and for how
+    /// long before it acts, s.
+    pub(crate) above_pct: u8,
+    pub(crate) for_s: f64,
+    /// The torque it then holds at, % of its most.
+    pub(crate) holds_pct: u8,
 }
 
 /// What a servo reads of itself now: one block read of
@@ -227,7 +260,7 @@ impl Present {
 
 impl Report {
     /// The report in `eprom` (the bytes from [`register::FIRMWARE_MAJOR`]
-    /// through [`register::PHASE`]) and what the servo reads now.
+    /// through [`register::OVERLOAD_TORQUE`]) and what the servo reads now.
     fn of(eprom: &[u8], present: Present) -> Report {
         let e = |r: u8| eprom[usize::from(r - register::FIRMWARE_MAJOR)];
         let max_torque = u16::from_le_bytes([e(register::MAX_TORQUE), e(register::MAX_TORQUE + 1)]);
@@ -240,6 +273,12 @@ impl Report {
                 volts(e(register::MAX_VOLTAGE)),
             ),
             max_torque_pct: f64::from(max_torque) / 10.0,
+            overload: Overload {
+                on: e(register::UNLOAD_CONDITION) & register::UNLOAD_OVERLOAD != 0,
+                above_pct: e(register::OVERLOAD_TORQUE),
+                for_s: f64::from(e(register::PROTECTION_TIME)) / 100.0,
+                holds_pct: e(register::HOLDING_TORQUE),
+            },
             unit: SpeedUnit::of_phase(e(register::PHASE)),
             present,
         }
@@ -610,7 +649,7 @@ impl<S: ByteStream> Bus<S> {
     /// Everything the servo reports of itself ([`Report`]), in two block
     /// reads; the status is the second reply's. Moves nothing.
     pub(crate) fn report(&mut self, id: u8) -> Result<Answer<Report>> {
-        let eprom = self.read(id, register::FIRMWARE_MAJOR, register::PHASE + 1)?;
+        let eprom = self.read(id, register::FIRMWARE_MAJOR, register::OVERLOAD_TORQUE + 1)?;
         let present = self.present(id)?;
         Ok(Answer {
             value: Report::of(&eprom.value, present.value),

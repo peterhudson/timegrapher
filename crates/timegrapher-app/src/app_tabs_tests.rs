@@ -217,6 +217,36 @@ fn remove_station_asks_while_its_tab_records() {
     let _ = std::fs::remove_dir_all(&b);
 }
 
+/// A stopped Quick Listen not saved is asked about before Remove Station
+/// throws it away, in the question any unsaved take gets there; Remove
+/// Without Saving then takes the station (#3624).
+#[test]
+fn remove_station_asks_about_a_stopped_quick_listen() {
+    let b = base("quick");
+    let mut app = three();
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    listening(&mut app, &b);
+    app.bench.recording.quick_listen = true;
+    hear(&mut app, 117);
+    app.stop();
+    assert!(!app.running() && app.quick_unsaved());
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    app.remove_station_asked(1);
+    assert_eq!(app.confirm, Some(Confirm::CloseBench));
+    assert_eq!((app.bench_count(), app.stations.len()), (2, 2));
+    let lines = question(&mut app);
+    for want in ["Save…", "Remove Without Saving", "Cancel"] {
+        assert!(lines.iter().any(|l| l == want), "{want}: {lines:?}");
+    }
+    let asked = "Remove this station? Station 2's Quick Listen of 1:57 hasn't been saved and \
+                 will be thrown away.";
+    assert!(lines.join(" ").contains(asked), "{lines:?}");
+    app.confirm = None;
+    app.close_bench_now(true);
+    assert_eq!((app.bench_count(), app.stations.len()), (1, 1));
+    let _ = std::fs::remove_dir_all(&b);
+}
+
 /// Cancel on Remove Station's question keeps the station and its tab,
 /// and a take's tab closed later takes no station with it.
 #[test]

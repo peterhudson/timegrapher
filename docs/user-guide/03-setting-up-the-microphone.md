@@ -75,9 +75,11 @@ Time's [Bench Timer Mic Adapter](https://benchtimer.timtellstime.com/#adapter)
 takes the microphone from a Weishi 1000 or 1900 stand ("same GX16 plug,
 same pin layout") to the computer over one USB-C cable. Its maker
 describes it as GPS-calibrated, with a clock good to about ±0.2 s/d. It
-is made for the maker's own Bench Timer app and hasn't been tried with
-this one. It isn't on sale yet: its page has a list to join for the
-first production run.
+is made for the maker's own Bench Timer app, and Tim has tested it with
+Open Timegrapher and [confirmed that it
+works](https://opentimegrapher.org/blog/2026-11-21-version-1-1/). It
+isn't on sale yet: its page has a list to join for the first production
+run.
 
 **Check it works:** Quick Listen (chapter 2) with the watch on the stand.
 The signal figure (below) should be well above 4×, and the Tick Tock
@@ -315,7 +317,8 @@ other microphones ›** (with their number) to list them.
   correction was kept.
 - With a USB microphone, the recording's own USB lines take over once
   30 s of sound are in (M3).
-- A saved take is read on its own clock log instead, so a reopened take
+- A saved take is read on its own clock log instead, once the log is long
+  enough to measure the card (about two minutes), so a reopened take
   is corrected for the card it was recorded on.
 
 **When to use it:** once for each microphone you use regularly. Measure

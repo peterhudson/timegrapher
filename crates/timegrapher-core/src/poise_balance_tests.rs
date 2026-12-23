@@ -405,6 +405,7 @@ fn watch_with(names: &[&str], poise: &[&str], trials: &[&str]) -> (Scratch, Watc
                 named_start: None,
                 duration_s: None,
                 positions: Vec::new(),
+                by_position: false,
                 at_end: None,
                 power_reserve: None,
                 wind_h: None,

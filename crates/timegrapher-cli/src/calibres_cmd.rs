@@ -151,7 +151,9 @@ pub fn run(name: Option<&str>, search: Option<&str>, json: bool) -> Result<(), S
     let cat = Catalog::new(&user);
     let list: Vec<Entry> = match (name, search) {
         (Some(n), _) => vec![cat.find(n).ok_or_else(|| {
-            format!("'{n}' is not in the table; `timegrapher calibres --search {n}` looks wider")
+            format!(
+                "'{n}' is not in the table; `timegrapher calibres --search \"{n}\"` looks wider"
+            )
         })?],
         (None, Some(q)) => cat.search(q),
         // With neither, the common calibres and the user's own.

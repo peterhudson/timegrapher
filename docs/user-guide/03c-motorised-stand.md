@@ -330,9 +330,11 @@ The pane's toolbar has, from the left:
 
 **Details** starts with the values that change: where the app believes
 each servo should be, where it reads, its count, torque, whether it is
-moving, faults, speed, load, current, voltage and temperature. A value on
-blue has just changed. Then come its limits, its bus ID, its versions and
-its own fault limits, with the controller and when it was read.
+moving, faults, speed, load, the heaviest load of its turns since you
+opened the app, current, voltage and temperature. A value on blue has just
+changed. Then come its limits, its bus ID, its versions, its own fault
+limits, and whether its own overload protection is on and at what figures,
+with the controller and when it was read.
 
 The pane only shows the stand: the Current Position card moves it.
 Esc, or the card's red button, stops every stand (E-STOP). For a

@@ -151,6 +151,57 @@ fn a_loose_clock_log_corrects_nothing_and_says_why() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// With a correction known for its sound card, such a take reads on that
+/// (#3623): the card's rate is the one with no log at all, and the Rate
+/// hover names the correction and says why the log isn't used.
+#[test]
+fn a_loose_clock_log_leaves_the_rate_to_a_known_correction() {
+    let base = std::env::temp_dir().join(format!("tg-app-clock-known-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let audio = generate(
+        &SynthConfig {
+            duration_s: 60.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    timegrapher_core::audio::write_wav(&base.join("audio-001.wav"), &audio).unwrap();
+    let mut log = String::from("audio_s,unix_s\n");
+    for k in 0..5 {
+        let audio_s = 10.0 * k as f64;
+        log += &format!("{audio_s},{}\n", 1_700_000_000.0 + audio_s);
+    }
+    std::fs::write(base.join("clock.csv"), log).unwrap();
+    let card = |lines: &str| {
+        let (known, clock) = lines.split_once('|').unwrap();
+        let text = format!(
+            "bph = 28800\nlift = 52.0\n{known}\n\n\
+             [[recording]]\nfile = '.'\nposition = 'DU'\n{clock}\nsettle_s = 0.0\n"
+        );
+        std::fs::write(base.join(MANIFEST), text).unwrap();
+        let app = reopened(&base);
+        let rate = app.reading().and_then(|r| r.rate_s_per_day);
+        (rate.expect("a card figure"), app)
+    };
+    let (heard, _) = card("|clock = 'clock.csv'");
+    let (no_log, _) = card("card_ppm_fast = -20.0|");
+    let (rate, app) = card("card_ppm_fast = -20.0|clock = 'clock.csv'");
+    assert!((rate - no_log).abs() < 1e-6, "{rate} {no_log}");
+    assert!((heard - rate - 1.728).abs() < 0.01, "{heard} {rate}");
+    let words = app.true_clock_words(rate).expect("said");
+    for part in [
+        "20.0 ppm slow, card_ppm_fast -20 in session.toml; clock log clock.csv for its breaks",
+        "The clock log's 5 entries",
+        "not applied, as too few entries",
+    ] {
+        assert!(words.contains(part), "{part}: {words}");
+    }
+    assert!(!words.contains("stays on the sound card's clock"));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A take kept as its analysis alone is read on its own clock log, and
 /// never on the clock of the take opened before it.
 #[test]

@@ -137,3 +137,9 @@ test("each hour's ± band lies under its step, in its line's colour or grey with
   assert.equal(paths.length, 1);
   assert.equal((paths[0][1].match(/M/g) || []).length, 3);
 });
+
+test("a run through several positions says what its hours are the mean of", () => {
+  const words = "Each hour is the mean of 6 positions, read over whole rounds.";
+  assert.ok(context.reservePane({ ...reserve, hours_words: words }, "r").includes(words));
+  assert.ok(!context.reservePane(reserve, "r").includes("mean of"));
+});

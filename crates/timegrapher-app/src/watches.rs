@@ -45,8 +45,9 @@ pub const HELP: &[&str] = &[
     "## Takes",
     "- Each take is a row of the Takes table: when it started, its positions, its length, its \
      own reading as the command line reads it, and the space it uses.",
-    "- A test plan's takes are grouped under one row: when it started, the plan's name and how \
-     many steps are done. Click the row to show or hide them.",
+    "- A test plan's takes sit under one row with its start time, name and steps done: click it \
+     to show or hide them. With that row picked, Open reads an ended plan's Cycle takes as one \
+     run-down.",
     "- The reading is worked out the first time it is shown, then kept.",
     "- Clicking a row picks it. Open, at the right of the Takes title, or a double click opens \
      it on the Bench, and the take already on show is not read again.",
@@ -357,8 +358,8 @@ fn list_size(bytes: u64) -> String {
 }
 
 /// The list: one row per watch, led by its first photo when any watch
-/// listed has one. The id of the watch clicked, if any. `writing` is the
-/// take the Bench is recording into.
+/// listed has one. The id of the watch clicked, if any. `writing` is
+/// the takes being recorded.
 pub fn list(
     ui: &mut egui::Ui,
     watches: &[&WatchEntry],
@@ -366,7 +367,7 @@ pub fn list(
     thumbs: &mut Thumbs,
     shows: Option<&str>,
     search: &str,
-    writing: Option<&Path>,
+    writing: &[Recording],
 ) -> Option<String> {
     let key = search.trim();
     let mut picked = None;
@@ -426,14 +427,14 @@ pub fn list(
 }
 
 /// Unsorted's row, at the top of the list (led by a tile when the
-/// watches' rows have photos): whether it was clicked. `writing` is the
-/// take the Bench is recording into.
+/// watches' rows have photos): whether it was clicked. `writing` is
+/// the takes being recorded.
 pub fn unsorted_row(
     ui: &mut egui::Ui,
     e: &WatchEntry,
     tiled: bool,
     marked: bool,
-    writing: Option<&Path>,
+    writing: &[Recording],
 ) -> bool {
     let (size, hover) = crate::size_wait::size_or_wait(
         &e.dir,
@@ -592,14 +593,36 @@ pub enum TakeAction {
     SetWind(PathBuf, Option<f64>),
     /// Note…: open the Take Note window on this take (#2222).
     Note(PathBuf),
-    /// Show (`open`) or hide a plan run's takes under its row (A8); hiding
-    /// the picked take drops the pick (`drop_pick`), so Open never acts on
-    /// a row out of sight.
+    /// Pick a plan run's row (`pick`, the run's file) and show its takes
+    /// under it (A8, #3437); with no pick, hide them and drop the pick.
     ShowPlan {
         run: String,
-        open: bool,
-        drop_pick: bool,
+        pick: Option<PathBuf>,
     },
+    /// Open a plan run as one run-down, its row picked.
+    OpenRun {
+        run: String,
+        pick: Option<PathBuf>,
+    },
+}
+
+/// A take being recorded now, and the name of the station recording it
+/// where that isn't the one on show (#3479).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Recording {
+    pub take: PathBuf,
+    pub station: Option<String>,
+}
+
+#[cfg(test)]
+impl Recording {
+    /// `take` being recorded on the station on show.
+    pub fn on_show(take: &Path) -> Self {
+        Recording {
+            take: take.to_path_buf(),
+            station: None,
+        }
+    }
 }
 
 /// What the takes list needs besides the watch: the other watches (id,
@@ -611,14 +634,14 @@ pub struct TakesContext<'a> {
     pub writable: bool,
     pub keeping: Option<(&'a std::path::Path, f32)>,
     pub unsorted: bool,
-    /// The take picked in the list, the one on show (open, or opening),
-    /// and the one the session on the Bench writes (on show, or recording).
+    /// The take picked in the list, or a plan run's file where its row is;
+    /// the one on show (open, or opening), and the one the session on the Bench writes (on show, or recording).
     pub picked: Option<&'a std::path::Path>,
     pub on_show: Option<&'a std::path::Path>,
     pub held: Option<&'a std::path::Path>,
-    /// The take the Bench is still recording into, while its input runs
-    /// (#2027).
-    pub writing: Option<&'a std::path::Path>,
+    /// The takes still being recorded, each while its bench's input runs
+    /// (#2027, #3479).
+    pub writing: &'a [Recording],
     /// The takes' own readings, as far as they are worked out.
     pub readings: &'a TakeReadings,
     /// The plan runs whose takes are shown under their row (A8), by id;
@@ -638,11 +661,16 @@ impl TakesContext<'_> {
         self.on_show == Some(dir) || self.held == Some(dir)
     }
 
-    /// Whether the take in `dir` is still being recorded on the Bench:
+    /// Whether the take in `dir` is still being recorded, on any bench:
     /// its length, figures and size in the library are from its first
     /// write, so its row says none of them (#2027).
     pub fn being_written(&self, dir: &std::path::Path) -> bool {
-        self.writing == Some(dir)
+        self.recording(dir).is_some()
+    }
+
+    /// The take in `dir` being recorded, if it is.
+    fn recording(&self, dir: &std::path::Path) -> Option<&Recording> {
+        self.writing.iter().find(|r| r.take == dir)
     }
 }
 
@@ -1304,9 +1332,10 @@ fn take_menu(
         act = Some(TakeAction::Show(dir.clone()));
     }
     ui.separator();
-    // The take being recorded refuses these up front, not once confirmed
-    // (#2870).
-    let recording = cx.being_written(&dir);
+    // The take recorded on the bench on show refuses these up front, not
+    // once confirmed (#2870); one recorded on another bench names the
+    // station to stop when asked (Hugh 211 on #3441).
+    let recording = cx.held == Some(dir.as_path()) && cx.being_written(&dir);
     let refused = if recording {
         Some(crate::take_note::RECORDING.to_string())
     } else {
@@ -1371,7 +1400,7 @@ pub fn takes_table(
                 TakesRow::Take(i) => take_row(ui, e, &e.takes[i], cx, busy, &widths, None),
                 TakesRow::Plan(g) => {
                     let open = plans::shown_open(e, &g, cx);
-                    let mut a = plans::plan_row(ui, e, &g, cx, &widths, open);
+                    let mut a = plans::plan_row(ui, e, &g, cx, busy, &widths);
                     for &i in g.takes.iter().filter(|_| open) {
                         let t = &e.takes[i];
                         let step = t.plan_run.as_ref().map(|l| l.step);
@@ -1678,8 +1707,8 @@ fn take_hover(
     count: Option<usize>,
     reading: Option<&Reading>,
 ) -> String {
-    if cx.being_written(dir) {
-        return BEING_WRITTEN.to_string();
+    if let Some(r) = cx.recording(dir) {
+        return being_written_hover(r.station.as_deref());
     }
     let reserve = t.power_reserve.is_some();
     let on_show = cx.on_bench(dir);
@@ -1687,7 +1716,11 @@ fn take_hover(
     let test = count
         .map(|_| TakeTest::Positions)
         .or_else(|| timegrapher_core::library::take_test(dir));
-    let mut figures = positions_summary(dir).map_or_else(|| figures_hover(count, reserve), |s| s.2);
+    let mut figures = if t.by_position {
+        in_the_take("hour by hour, and by position,")
+    } else {
+        positions_summary(dir).map_or_else(|| figures_hover(count, reserve), |s| s.2)
+    };
     if test == Some(TakeTest::Poise) {
         figures.push_str(&poise_hover(cx.readings.poise().of(dir)));
         // The stand's notes its take kept, after its Beat Error lines, as
@@ -1732,9 +1765,15 @@ fn take_hover(
     )
 }
 
-/// The hover of a take still being recorded on the Bench (#2027).
-const BEING_WRITTEN: &str = "This take is being recorded on the Bench. Its positions, length, \
-     figures and size are given here once it stops. Right-click for more.";
+/// The hover of a take still being recorded (#2027), naming its `station`
+/// where that isn't the one on show (Hugh 211, #3479).
+fn being_written_hover(station: Option<&str>) -> String {
+    format!(
+        "This take is being recorded on {}. Its positions, length, figures and size are given \
+         here once it stops. Right-click for more.",
+        station.unwrap_or("the Bench")
+    )
+}
 
 /// A take's cells in the takes table and whether its figures are dim: a
 /// take still being recorded shows a dim dash after Started, never the
@@ -2438,6 +2477,7 @@ mod tests {
             named_start: None,
             duration_s: None,
             positions: Vec::new(),
+            by_position: false,
             at_end: None,
             power_reserve: None,
             wind_h: None,
@@ -2644,6 +2684,7 @@ mod tests {
             named_start: timegrapher_core::library::named_start("2026-10-22 09.10"),
             duration_s: Some(1800.0),
             positions: vec!["DU".into()],
+            by_position: false,
             at_end: Some(timegrapher_core::library::AtEnd {
                 rate_s_per_day: Some(1.0),
                 amplitude_deg: Some(250.0),
@@ -2755,6 +2796,7 @@ mod tests {
             named_start: None,
             duration_s: Some(116.0),
             positions: vec!["DU".into()],
+            by_position: false,
             at_end: None,
             power_reserve: Some(timegrapher_core::power_reserve::Summary {
                 run_s: 113.6,
@@ -2789,7 +2831,7 @@ mod tests {
                 picked: None,
                 on_show: None,
                 held: None,
-                writing: None,
+                writing: &[],
                 readings: &readings,
                 plans_open: &crate::watches::NO_PLANS_OPEN,
                 plans_running: &[],
@@ -2869,6 +2911,7 @@ mod tests {
             named_start: None,
             duration_s: Some(60.0),
             positions: vec!["DU".into()],
+            by_position: false,
             at_end: None,
             power_reserve: None,
             wind_h: None,
@@ -2909,7 +2952,7 @@ mod tests {
             picked: None,
             on_show: None,
             held: None,
-            writing: None,
+            writing: &[],
             readings: &readings,
             plans_open: &crate::watches::NO_PLANS_OPEN,
             plans_running: &[],
@@ -3020,6 +3063,7 @@ mod tests {
             named_start: None,
             duration_s: Some(153.0),
             positions: vec!["DU".into()],
+            by_position: false,
             at_end: None,
             power_reserve: None,
             wind_h: None,
@@ -3062,6 +3106,7 @@ mod tests {
             positions: ["9H", "7H30", "6H", "4H30", "3H", "1H30", "12H", "10H30"]
                 .map(String::from)
                 .to_vec(),
+            by_position: false,
             at_end: None,
             power_reserve: None,
             wind_h: None,
@@ -3170,6 +3215,7 @@ mod tests {
             named_start: None,
             duration_s: None,
             positions: Vec::new(),
+            by_position: false,
             at_end: None,
             power_reserve: None,
             wind_h: None,

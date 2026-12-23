@@ -72,7 +72,7 @@ Every layer but the last is in core.
 
 Each rule is marked **implemented** (the code does it today), **partial** (some surfaces do) or **planned** (the code still differs; the code changes, not the rule).
 
-- **Implemented.** Core picks each take's clock once, by the rule in `take::clock_from`: a clock log, its rate set by the USB lines when the take has them; without one, the USB lines, then a known correction; else the sound card.
+- **Implemented.** Core picks each take's clock once, by the rule in `take::clock_from`: a clock log, its rate set by the USB lines when the take has them; without one, or with one too short or uneven to correct by, the USB lines, then a known correction; else the sound card.
 - **Implemented.** It lives in the context. The app shows it live and reopened, the big live Rate included. A reopened take reads on its own clock. While listening, the app puts the readings on core's `take::live_clock` (#1722), the clock reopening the take would use: `follow_live_usb` (#1721) applies it as the recording's USB lines are measured.
 - **Implemented.** When a correction arrives partway through a listen, the live Rate steps onto it, and the card says which clock it is on. A correction kept for the input applies from the first second; once the USB lines are measured, the live Rate steps onto them. Until then the Rate's hover says, in core's words (`LiveClock::not_yet`), which clock the figure is on for now.
 - **Planned.** No surface hands a clock to the live engine. Once the context carries the clock, `LiveAnalyzer::set_rate_clock` goes on the app's banned list. Today the app (`settings_pane.rs`, `take_io.rs`) and the CLI (`main.rs`) still call it.
@@ -117,7 +117,7 @@ Examples from the code at 440da82 (2026-10-28).
 | Beat error shown | `Measurement::beat_error` |
 | Defaults | `take::DEFAULT_LIFT_DEG`, `take::ESCAPE_TEETH` |
 | Distribution | `distribution::distributions` |
-| Power Reserve hours | `power_reserve::hours` |
+| Power Reserve hours | `power_reserve::hours_of_run` |
 | No regular beat | `session::no_regular_beat_in` |
 | Take line, sizes, lengths | `library::Take::facts`, `library::size_text`, `library::length_text`, `timefreq::size_number` |
 

@@ -21,8 +21,11 @@ use std::collections::BTreeMap;
 /// oscillations of one side.
 pub const LONGEST_CYCLE: i64 = 5;
 
-/// The fewest beats, on average, each place in a cycle must hold for a
-/// side to be judged: a side with fewer is not judged at that cycle.
+/// The fewest good beats, on average, each place must hold on both sides
+/// for the beats to be known to fall on every place
+/// ([`holds_every_place`]): fewer can't show that none is skipped. A
+/// place is skipped by [`SHORT_BY_SD`] alone, however few the beats
+/// (#3551).
 pub const LEAST_BEATS_PER_PLACE: usize = 5;
 
 /// The share of the best place's weight under which a place holds none
@@ -54,10 +57,9 @@ pub const SHORT_BY_SD: f64 = 2.5;
 /// holds fewer good beats ([`Beat::is_good`]) than the fullest place by
 /// [`SHORT_BY_SD`] standard deviations or more (Norm 142 on #2904: no
 /// false alarm on a watch at the rate read at, down to 6 dB). Each beat's
-/// side and oscillation come from its number ([`Beat::index`]). A side is
-/// judged at a cycle only where it holds [`LEAST_BEATS_PER_PLACE`] good
-/// beats per place. `beats` are in time order. The one rule every
-/// reader's verdict takes ([`super::no_watch_reason_of`]).
+/// side and oscillation come from its number ([`Beat::index`]). `beats`
+/// are in time order. The one rule every reader's verdict takes
+/// ([`super::no_watch_reason_of`]).
 pub fn skips_places(beats: &[Beat], from_s: f64) -> bool {
     // In time order, so a live reading's look back is read alone.
     let beats = &beats[beats.partition_point(|b| b.time < from_s)..];
@@ -71,9 +73,7 @@ fn skips(held: &impl Places, beats: &[Beat]) -> Option<bool> {
     let mut judged = [Vec::new(), Vec::new()];
     for (side, judged) in judged.iter_mut().enumerate() {
         for c in 2..=LONGEST_CYCLE {
-            if let Some(n) = skipped_at(held, side, c) {
-                judged.push((n?, c));
-            }
+            judged.push((skipped_at(held, side, c)?, c));
         }
     }
     let skips = |s: usize| judged[s].iter().any(|&(n, _)| n > 0);
@@ -142,20 +142,16 @@ fn places(cycle: i64) -> usize {
 }
 
 /// How many places of a `cycle` of oscillations `side`'s good beats skip
-/// ([`skips_places`]): None where the side holds too few of them to be
-/// judged at it, and `Some(None)` where their medians are known too
-/// loosely to tell.
-fn skipped_at(held: &impl Places, side: usize, cycle: i64) -> Option<Option<usize>> {
-    if good_in(held, side, cycle) < LEAST_BEATS_PER_PLACE.saturating_mul(places(cycle)) {
-        return None;
-    }
+/// ([`skips_places`]); None where their medians are known too loosely to
+/// tell.
+fn skipped_at(held: &impl Places, side: usize, cycle: i64) -> Option<usize> {
     let good = |place| held.good(side, cycle, place) as f64;
     let most = (0..cycle).map(good).fold(0.0, f64::max);
     let short: Vec<i64> = (0..cycle)
         .filter(|&p| (most - good(p)) >= SHORT_BY_SD * (most + good(p)).sqrt())
         .collect();
     if short.is_empty() {
-        return Some(Some(0));
+        return Some(0);
     }
     let weight = |place| {
         let (low, high) = held.median(side, cycle, place);
@@ -169,10 +165,10 @@ fn skipped_at(held: &impl Places, side: usize, cycle: i64) -> Option<Option<usiz
         if w.1 < PLACE_WEIGHT_SHARE * low {
             skipped += 1;
         } else if w.0 < PLACE_WEIGHT_SHARE * high {
-            return Some(None);
+            return None;
         }
     }
-    Some(Some(skipped))
+    Some(skipped)
 }
 
 /// The good beats `side` holds, counted over a `cycle`'s places.
@@ -531,8 +527,10 @@ mod tests {
     }
 
     /// The 4:5 ratio, a cycle of 5 oscillations, is looked for; beats
-    /// before `from_s` are not judged; too few beats per place are not
-    /// judged either.
+    /// before `from_s` are not judged. A few beats are judged like many
+    /// (#3551): on one side alone, 7 at every other oscillation are 2.65
+    /// standard deviations more than none, past [`SHORT_BY_SD`], and
+    /// skip; 6 are 2.45 and don't.
     #[test]
     fn the_cycle_the_beats_and_the_start_are_as_given() {
         let five: Vec<Beat> = (0..600)
@@ -551,11 +549,10 @@ mod tests {
         );
         assert!(!skips_places(&late, 0.0));
         assert!(skips_places(&late, 1000.0 * 0.125));
-        let few: Vec<Beat> = (0..36)
-            .filter(|i| i % 4 == 1)
-            .map(|i| beat(i, 1.0))
-            .collect();
-        assert!(!skips_places(&few, 0.0));
+        let few = |n: i64| -> Vec<Beat> { (0..n).map(|i| beat(4 * i + 1, 1.0)).collect() };
+        assert!(skips_places(&few(9), 0.0));
+        assert!(skips_places(&few(7), 0.0));
+        assert!(!skips_places(&few(6), 0.0));
     }
 
     /// The answer kept up as beats come in is [`holds_every_place`]'s for

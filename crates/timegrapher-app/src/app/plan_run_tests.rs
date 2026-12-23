@@ -1304,6 +1304,37 @@ fn a_run_down_counts_no_beat_before_the_stand_arrives() {
     );
 }
 
+/// A Cycle whose stand is still turning to its first position as the take
+/// begins, as after a Positions Test's Crown Right: the take the app keeps
+/// is one core reads a position at a time, as the app does (Shane 11 on
+/// #3592).
+#[test]
+fn a_cycle_begun_in_another_position_is_kept_as_a_run_read_apart() {
+    let mut b = bench("cycle-late", &[run_down_only()]);
+    b.app.bench.take.position = Position::CrownRight;
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_holding(&b.log, CorePosition::CH, &release);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down's input opened", |a| a.reserve_running());
+    hear_run(&mut b, 10, 0, T0);
+    release.store(true, Ordering::Relaxed);
+    let second = |a: &TimegrapherApp| a.reserve_visits().is_some_and(|v| v.len() == 2);
+    assert!(hear_until(&mut b, 60, T0, second), "DU, then in DD");
+    b.app.stop_plan_at(T0 + 600.0);
+    b.until_within(T0 + 600.0, "the cycle kept its take", 120, |a| {
+        (a.bench.test.plan_run.as_ref()).is_some_and(|r| r.run.stopped.is_some())
+    });
+    let take = b.run().steps[0].take.clone().expect("the cycle's take");
+    let dir = b.watch_dir.join(library::TAKES).join(take);
+    let (m, _) = read_manifest(&dir).unwrap().expect("its session file");
+    let of = |e: &timegrapher_core::session::RecordingEntry| e.position.clone().unwrap();
+    let positions: Vec<String> = m.recordings.iter().map(of).collect();
+    assert_eq!(positions, ["CR", "DU"], "{:?}", m.recordings);
+    let run = timegrapher_core::take::cycled_run(&dir, &m).unwrap();
+    assert!(run.is_some(), "{:?}", m.recordings);
+}
+
 /// A run stopped while the stand turns the watch from one position to the
 /// next: the visit it left ends where the turn began, and the record
 /// names no position after it (Vernon 274 on #3114).
@@ -1479,6 +1510,7 @@ fn a_crash_long_into_a_visit_keeps_the_run_to_the_last_minute() {
     let r = t.results.as_ref().expect("its results");
     assert!((60.0..101.0).contains(&r.run_s), "{}", r.run_s);
     assert_eq!(r.hours, hours);
+    assert!(!r.hours_left_out(), "read over whole rounds");
     assert_eq!(r.wind_s, wind_s);
 }
 
@@ -2575,7 +2607,7 @@ fn run_down_holds(b: &mut Bench) -> (PathBuf, PathBuf) {
     let held = b
         .watch_dir
         .join(library::TAKES)
-        .join(b.run().steps[1].take.clone().unwrap());
+        .join(b.run().steps[0].take.clone().unwrap());
     assert_eq!(
         b.app.take_busy(&held, false).as_deref(),
         Some(super::run_down_view::RUN_DOWN_READING)
@@ -2590,25 +2622,33 @@ fn run_down_holds(b: &mut Bench) -> (PathBuf, PathBuf) {
     (held, root)
 }
 
-/// The run-down read, waited for: its caption gives the run's time as
-/// the power reserve words it, from the Cycle's own results, never "0 s",
-/// and the Isochronism pane says the same (Hugh 199, Norm 250 on #3295).
-fn run_down_caption_said(b: &mut Bench) {
-    for _ in 0..1200 {
-        if b.app.run_down_shown().is_some() {
-            break;
+/// The run-down read, waited for a frame at a time, up to 10 min: it took
+/// over 2 min in a debug build with every core busy (Felix 80 on #3496).
+fn run_down_waited(app: &mut TimegrapherApp) {
+    for _ in 0..6000 {
+        app.run_down_follow();
+        if app.run_down_read().is_some() {
+            return;
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    assert!(
-        b.app.run_down_shown().is_some(),
-        "the run-down read: {:?}",
-        b.app.message
-    );
+    panic!("the run-down not read: {:?}", app.message);
+}
+
+/// The run-down read: its caption counts the two Cycles and gives the
+/// run's time as the power reserve words it, from the last Cycle's own
+/// results, never "0 s", and the Isochronism pane says the same (Hugh 199,
+/// Norm 250 on #3295).
+fn run_down_caption_said(b: &mut Bench) {
+    run_down_waited(&mut b.app);
     let expected = timegrapher_core::plan::run_down::caption(
         "Down",
         2,
-        timegrapher_core::plan::run_down::run_s(b.run(), Some(run_down_results(b, 1).reserve_s())),
+        timegrapher_core::plan::run_down::run_s(
+            b.run(),
+            1,
+            Some(run_down_results(b, 1).reserve_s()),
+        ),
     );
     assert_eq!(b.app.run_down_read().unwrap().read.caption, expected);
     assert!(!expected.ends_with(" 0 s from the wind"), "{expected}");
@@ -2616,43 +2656,51 @@ fn run_down_caption_said(b: &mut Bench) {
     assert_eq!(b.app.run_down_iso_lines().unwrap().first(), Some(&expected));
 }
 
-/// Open Run-Down (#3272 step 3, Hugh 199): once a run of a Positions Test
-/// and a Cycle has ended (here by Stop Plan), its row offers the button, and
-/// the run's two takes are read as one run-down: core's caption, the
-/// Cycle's hours placed after the wind (later than the test before it),
-/// and the Isochronism pane reading the joined takes' positions.
-#[test]
-fn an_ended_run_opens_its_takes_as_one_run_down() {
+/// Whether `pane` is in view.
+fn in_view(b: &Bench, pane: Pane) -> bool {
+    crate::app::pane_visible(&b.app.bench.panes_view.panes.tiles, pane)
+}
+
+/// A run of two Cycles, the first until Continue an hour in, ended in the
+/// second by Stop Plan, on the bench it ran on.
+fn two_cycles_run(tag: &str) -> Bench {
+    let cycle = |until| Step::cycle(RunDownPositions::One("CH".into()), until).timed(2.0, 10.0);
     let plan = Plan {
         name: "Down".into(),
-        steps: vec![
-            Step::positions_test(Wind::FullWind).timed(2.0, 10.0),
-            Step::cycle(RunDownPositions::One("CH".into()), plan::Until::Stops).timed(2.0, 10.0),
-        ],
+        steps: vec![cycle(plan::Until::Continue), cycle(plan::Until::Stops)],
     };
-    let mut b = bench("run-down-view", &[plan]);
+    let mut b = bench(tag, &[plan]);
     b.app.start_plan_at(T0);
-    b.until(T0, "the test began", |a| a.guided_running());
-    let began = hear_steps(&mut b, 400, T0, |a| a.reserve_running());
-    assert!(began, "the cycle never began");
+    b.until(T0, "the first cycle began", |a| a.reserve_running());
+    hear_run(&mut b, 30, 0, T0);
+    b.app.plan_continue();
+    b.until_within(T0 + H, "the second cycle began", 120, |a| {
+        a.plan_step() == Some(1) && a.reserve_running()
+    });
     assert!(!b.app.run_down_offered(), "not while the plan runs");
-    // Heard a while at 250°, then Stop Plan.
-    let now = T0 + 400.0;
-    hear_steps(&mut b, 90, now, |_| false);
-    b.app.stop_plan_at(now + 90.0);
-    b.until_within(now + 90.0, "the cycle kept its take", 120, |a| {
+    hear_run(&mut b, 30, 0, T0 + H);
+    b.app.stop_plan_at(T0 + H + 30.0);
+    b.until_within(T0 + H + 30.0, "the cycle kept its take", 120, |a| {
         let r = &a.bench.test.plan_run.as_ref().unwrap().run;
         r.stopped.is_some() && r.steps[1].take.is_some()
     });
-    assert!(b.app.run_down_offered(), "an ended run of two takes");
+    b
+}
 
-    let ctx = egui::Context::default();
-    crate::app::set_pane_visible(
-        &mut b.app.bench.panes_view.panes.tiles,
-        Pane::PowerReserve,
-        false,
-    );
-    b.app.open_run_down(&ctx);
+/// Open Run-Down (#3272 step 3, Hugh 199, #3437): once a run of two
+/// Cycles has ended (here by Stop Plan), its row offers the button, and
+/// their takes are read as one run-down: core's caption, their hours each
+/// placed after the wind, and one joined isochronism.
+/// Opened from Watches in a new launch, it is the same.
+#[test]
+fn an_ended_run_opens_its_takes_as_one_run_down() {
+    let mut b = two_cycles_run("run-down-view");
+    assert!(b.app.run_down_offered(), "an ended run of two Cycles");
+    for pane in [Pane::PowerReserve, Pane::Isochronism] {
+        crate::app::set_pane_visible(&mut b.app.bench.panes_view.panes.tiles, pane, false);
+    }
+    opens_once_its_results_are_written(&mut b);
+    opens_by_its_button(&mut b);
     // It says it reads (Hugh 199 on #3295), its takes held meanwhile.
     assert!(
         matches!(
@@ -2662,39 +2710,36 @@ fn an_ended_run_opens_its_takes_as_one_run_down() {
         ),
         "the reading line"
     );
+    assert!(b.app.repaint_every().is_some(), "drawn once it is read");
+    // The Bench is clear beside it: no take, and no test's results.
+    assert!(b.app.bench.recording.live.is_none() && b.app.take_held().is_none());
+    assert!(b.app.bench.test.reserve.is_none());
     let (held, root) = run_down_holds(&mut b);
     // Its toolbar names no positions to run in (Hugh 199 on #3295).
     assert!(!b.app.reserve_positions_shown());
     // The press brings the Power Reserve pane into view on the next frame
-    // (Walter 256 on #3295).
+    // (Walter 256 on #3295), and the plot asked for once it is read.
     b.app.run_down_follow();
-    assert!(crate::app::pane_visible(
-        &b.app.bench.panes_view.panes.tiles,
-        Pane::PowerReserve
-    ));
-    let cycle_began_h = {
-        let run = b.run();
-        run.wind_h_at(run.began_unix(1).unwrap())
-    };
+    assert!(in_view(&b, Pane::PowerReserve));
     run_down_caption_said(&mut b);
+    assert!(in_view(&b, Pane::Isochronism));
     let shown = b.app.run_down_read().unwrap();
-    assert!(!shown.read.hours.is_empty(), "the Cycle's hours");
-    assert!(shown.read.hours.iter().all(|h| h.step == 1));
-    assert!(
-        shown.read.hours[0].from_h >= cycle_began_h - 0.1,
-        "placed after the wind: {} vs {cycle_began_h}",
-        shown.read.hours[0].from_h
-    );
+    let hours = &shown.read.hours;
+    let steps: std::collections::BTreeSet<usize> = hours.iter().map(|h| h.step).collect();
+    assert!(steps.into_iter().eq([0, 1]), "both Cycles' hours");
+    for h in hours {
+        let began_h = b.run().wind_h_at(b.run().began_unix(h.step).unwrap());
+        assert!(h.from_h >= began_h - 0.1, "{} vs {began_h}", h.from_h);
+    }
     let iso = b.app.iso_positions_shown().expect("the joined isochronism");
-    assert!(
-        iso.iter().any(|p| p.position == "DU"),
-        "{:?}",
-        iso.iter().map(|p| &p.position).collect::<Vec<_>>()
-    );
+    let names: Vec<&str> = iso.iter().map(|p| p.position.as_str()).collect();
+    let cycled = CorePosition::parse("CH").unwrap().common();
+    assert_eq!(names, [cycled]);
     assert!(
         iso.iter().all(|p| p.walk.is_none()),
         "no walk over joined takes"
     );
+    let by_button = run_down_figures(&b.app);
     // Read, it holds them no more.
     assert_eq!(b.app.take_busy(&held, false), None);
     assert_eq!(b.app.move_wait(&root), None);
@@ -2710,11 +2755,152 @@ fn an_ended_run_opens_its_takes_as_one_run_down() {
         .reserve
         .as_ref()
         .and_then(|t| t.results.as_ref());
-    assert_eq!(own, Some(&run_down_results(&b, 1)));
+    assert_eq!(own, Some(&run_down_results(&b, 0)));
+    b.app.stop();
     // So does a new take.
-    b.app.open_run_down(&ctx);
+    b.app.open_run_down();
+    assert!(b.app.run_down_reading());
     b.app.new_session();
-    assert!(b.app.run_down_read().is_none());
+    assert!(b.app.bench.test.run_down.is_none());
+    opens_the_same_from_watches(&mut b, &by_button);
+}
+
+/// The run-down on show: its caption, hours and curves.
+fn run_down_figures(a: &TimegrapherApp) -> String {
+    let r = &a.run_down_read().unwrap().read;
+    format!("{} {:?} {:?}", r.caption, r.hours, r.by_position)
+}
+
+/// The run opened from its row in Watches, in an app that never ran it,
+/// gives what Open Run-Down gave where it ran (`by_button`); the row is
+/// picked and its takes show. Masks not saved on the Bench are asked about
+/// first (#3437).
+fn opens_the_same_from_watches(b: &mut Bench, by_button: &str) {
+    let id = b.run().id().to_string();
+    let fresh = TimegrapherApp::with_devices(Vec::new(), None);
+    drop(std::mem::replace(&mut b.app, fresh));
+    b.input = None;
+    b.app.use_library(Some(b.base.join("Timegrapher Data")));
+    let watch = b.app.library.as_ref().unwrap().as_ref().unwrap();
+    let watch = watch.find("W").unwrap().watch.id.clone();
+    // Its page only looked at, the Bench's own pick another (#3489).
+    (b.app.watches_view).look_at(watches_view::Picked::watch(watch.clone()));
+    b.app.watches_view.view = View::Watches;
+    assert_ne!(b.app.watches_view.watch_open, Some(watch.clone()));
+    assert!(b.app.bench.test.plan_run.is_none());
+    let file = store::run_path(&b.watch_dir, &id).unwrap();
+    // A click on the row picks it and shows its takes; the next lets both go.
+    for pick in [Some(file.clone()), None] {
+        b.app.take_action(Some(watches::TakeAction::ShowPlan {
+            run: id.clone(),
+            pick: pick.clone(),
+        }));
+        assert_eq!(b.app.bench.keeping.take_picked, pick);
+        assert_eq!(b.app.watches_view.plans_open.contains(&id), pick.is_some());
+    }
+    b.app.bench.take.opened_masks = Some(Vec::new());
+    b.app.bench.take.masked = vec![(1.0, 2.0)];
+    // A test set up and a Quick Listen before it: both let go.
+    b.app.bench.test.test_ready = Some(NewTake::PowerReserve);
+    b.app.bench.recording.quick_listen = true;
+    b.app.bench.take.watch.clear();
+    b.app.take_action(Some(watches::TakeAction::OpenRun {
+        run: id.clone(),
+        pick: Some(file.clone()),
+    }));
+    let asked = b.app.confirm.take().expect("asked about the masks");
+    assert!(matches!(asked, Confirm::OpenRun { .. }));
+    assert!(b.app.bench.test.run_down.is_none(), "not until answered");
+    b.app.confirmed(asked, &egui::Context::default());
+    assert!(b.app.run_down_reading());
+    assert_eq!(b.app.watches_view.view, View::Bench);
+    assert_eq!(b.app.bench.keeping.take_picked, Some(file));
+    assert!(b.app.watches_view.plans_open.contains(&id));
+    assert!(b.app.bench.take.masked.is_empty(), "the Bench cleared");
+    assert_eq!(b.app.bench.test.test_ready, None);
+    assert_eq!(b.app.bench.take.watch, "W", "the run's watch on the Bench");
+    assert_eq!(b.app.watches_view.watch_open, Some(watch), "and picked");
+    run_down_waited(&mut b.app);
+    assert_eq!(run_down_figures(&b.app), by_button);
+}
+
+/// The last Cycle's results refused by the disk are written before the run
+/// opens, never let go with the Bench; still refused, nothing opens and
+/// the status bar says so (Hugh 213 on #3437).
+fn opens_once_its_results_are_written(b: &mut Bench) {
+    let name = b.run().steps[1].take.clone().unwrap();
+    let take = b.watch_dir.join(library::TAKES).join(name);
+    let results = take.join(core_reserve::FILE);
+    std::fs::remove_file(&results).unwrap();
+    let wait = |a: &mut TimegrapherApp, dir: PathBuf| {
+        let t = a.bench.test.reserve.as_mut().expect("the Cycle's results");
+        t.unwritten = Some((dir, Instant::now()));
+    };
+    wait(&mut b.app, b.base.join("no such folder"));
+    b.app.open_run_down();
+    assert!(b.app.bench.test.run_down.is_none());
+    assert!(b.app.bench.test.reserve.is_some(), "still there to write");
+    let said = b.app.message.clone().unwrap().0;
+    assert_eq!(
+        crate::app::readouts::error_short(&said),
+        "The run can't be opened yet\u{2026}",
+        "whole in the status bar"
+    );
+    // Opened on another tab, those waiting on this one are written too.
+    wait(&mut b.app, take);
+    let run = b.run().clone();
+    let (dir, at) = (b.watch_dir.clone(), b.app.shown_at);
+    let other = b.app.add_station_on(None);
+    b.app.show_station(other);
+    assert_ne!(b.app.shown_at, at);
+    b.app.open_run(dir, run, true);
+    assert!(results.is_file(), "written first");
+    b.app.new_session();
+    b.app.show_bench(at);
+}
+
+/// Open Run-Down pressed on the Test Plan pane: greyed while a take runs on
+/// the Bench, then opening the run.
+fn opens_by_its_button(b: &mut Bench) {
+    let ctx = egui::Context::default();
+    crate::app::theme::install(&ctx);
+    let press = |a: &mut TimegrapherApp| {
+        let mut at = egui::Pos2::ZERO;
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for step in 0..4 {
+            let events = match step {
+                0 => vec![],
+                1 => vec![egui::Event::PointerMoved(at)],
+                _ => vec![button(at, step == 2)],
+            };
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| a.plan_pane(ui));
+            });
+            at = (out.shapes.iter())
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == "Open Run-Down" => {
+                        Some(t.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .expect("the button");
+        }
+    };
+    let (capture, _tx) = quiet_input(&b.base.join("busy"));
+    b.app.bench.recording.capture = Some(capture);
+    press(&mut b.app);
+    assert!(!b.app.run_down_reading(), "greyed while a take runs");
+    b.app.bench.recording.capture = None;
+    press(&mut b.app);
 }
 
 /// The plan's row as the Test Plan pane words it at `now`.
@@ -3080,6 +3266,9 @@ fn a_plan_started_while_held_begins_at_all_clear() {
     assert!(b.app.running(), "its whole hour");
     b.until(cleared + H, "the hold ended", step_kept);
 }
+
+#[path = "reserve_rounds_tests.rs"]
+mod reserve_rounds_tests;
 
 /// From a plan's start to its end, between its steps too, the plan sets the
 /// position and no other test is set up: while a Cycle holds one position

@@ -46,6 +46,10 @@ pub(in crate::app) struct StoppedTake {
     pub(in crate::app) live: LiveAnalyzer,
     inputs: OpenInputs,
     pub(in crate::app) clock: Option<timegrapher_core::clock::ClockFit>,
+    /// Where the clock came from, in core's words.
+    pub(in crate::app) clock_source: Option<String>,
+    /// Its USB lines, when core keeps them out of its clock (#2298).
+    pub(in crate::app) usb_not_used: Option<timegrapher_core::usbclock::UsbClock>,
     pub(in crate::app) breaks: Vec<timegrapher_core::breaks::Break>,
     pub(in crate::app) unlisted: Option<timegrapher_core::breaks::Unlisted>,
     /// The beats as the sound gave them, which core kept no copy of while
@@ -203,7 +207,7 @@ impl TimegrapherApp {
     fn stop_read_failed(&mut self, e: &str) {
         let m = format!(
             "The take stopped couldn't be analysed whole\nThe cards show the figures heard \
-             while listening ({e}). Saved and opened again, the take may read slightly \
+             while listening ({e}). Saved and opened again, the take may read \
              differently."
         );
         if self.bench.recording.input_fault.is_some() {
@@ -254,6 +258,8 @@ impl StoppedTake {
             live,
             inputs,
             clock,
+            clock_source,
+            usb_not_used,
             breaks,
             unlisted,
             unkept,
@@ -263,6 +269,8 @@ impl StoppedTake {
             live,
             inputs,
             clock,
+            clock_source,
+            usb_not_used,
             breaks,
             unlisted,
             unkept: unkept.map(Arc::new),
