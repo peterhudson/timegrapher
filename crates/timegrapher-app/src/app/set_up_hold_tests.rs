@@ -786,6 +786,15 @@ fn a_listen_goes_on_not_known_once_set_up_moved_a_stand_and_left_it_not_set_up()
         app.set_up_hold_follow(&ctx);
         if esc {
             assert!(app.held_here(), "not until All Clear");
+            app.follow_not_known();
+            wait("not read back", || {
+                app.e_stop_follow();
+                app.row_words(0).unwrap().known
+            });
+            // The row names no position the card doesn't.
+            let row = app.row_words(0).unwrap();
+            assert!(app.position_not_known());
+            assert_eq!(row.at, crate::app::e_stop::NOT_KNOWN);
             app.all_clear();
         }
         resumes(&mut app, &ctx);

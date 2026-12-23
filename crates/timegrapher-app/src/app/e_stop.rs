@@ -781,7 +781,7 @@ impl TimegrapherApp {
 
     /// Take in the read-backs that have come, and read each stand that
     /// nothing has open and that hasn't been read since the E-STOP.
-    fn e_stop_follow(&mut self) {
+    pub(super) fn e_stop_follow(&mut self) {
         let set_up = self.stands.setup.is_some();
         let Some(e) = self.e_stop.as_mut() else {
             return;
@@ -917,7 +917,9 @@ impl TimegrapherApp {
                 let was = (a.bench.test.card_turn.as_ref())
                     .map_or_else(|| a.shown_position(), |t| t.at());
                 let card = was.name_in(names);
-                let here = match a.stand_lost() {
+                // As the card says it: left by Set Up who knows where, it
+                // names none either (#3657).
+                let here = match a.stand_lost() || a.position_not_known() {
                     true => NOT_KNOWN.to_string(),
                     false => card.to_string(),
                 };
