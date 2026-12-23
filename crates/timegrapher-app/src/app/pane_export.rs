@@ -13,13 +13,28 @@ impl TimegrapherApp {
                     .parent()
                     .map(Path::to_path_buf)
             });
-            let d = export::dialog(pane.title(), dir.as_deref());
-            self.pick(Picker::one(d, Pick::Save, move |a, path| {
-                let path = export::png_unless_named(path);
-                a.bench.panes_view.export_dir = path.parent().map(Path::to_path_buf);
-                a.start_export(pane, path);
-            }));
+            let title = format!("Export {}", pane.title());
+            let d = export::dialog(&title, &format!("{}.png", pane.title()), dir.as_deref());
+            self.pick_export(pane, d);
         }
+    }
+
+    /// Ask in `dialog` where `pane`'s picture goes, then draw it. The
+    /// dialog asks before it replaces the name typed, not the one `.png`
+    /// is added to: a file there already is asked about in a second one,
+    /// opened on its whole name (#3651).
+    pub(super) fn pick_export(&mut self, pane: Pane, dialog: rfd::FileDialog) {
+        self.pick(Picker::one(dialog, Pick::Save, move |a, typed| {
+            let path = export::png_unless_named(typed.clone());
+            let dir = path.parent().map(Path::to_path_buf);
+            if path != typed && path.exists() {
+                let name = (path.file_name().unwrap_or_default()).to_string_lossy();
+                let title = format!("{name} Is Already There");
+                return a.pick_export(pane, export::dialog(&title, &name, dir.as_deref()));
+            }
+            a.bench.panes_view.export_dir = dir;
+            a.start_export(pane, path);
+        }));
     }
 
     /// Draw `pane` for a picture on the next frames and save it to `path`.
@@ -153,7 +168,7 @@ impl TimegrapherApp {
 /// screenshot of it.
 pub(super) struct PaneExport {
     pub(super) pane: Pane,
-    path: PathBuf,
+    pub(super) path: PathBuf,
     /// Where the pane was drawn, once it has been.
     pub(super) rect: Option<egui::Rect>,
     /// Whether the screenshot has been asked for.

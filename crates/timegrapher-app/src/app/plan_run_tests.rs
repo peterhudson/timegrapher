@@ -3295,6 +3295,8 @@ fn a_running_plan_locks_the_position_card_and_every_new_test() {
     let there = |a: &TimegrapherApp| a.shown_position() == Position::CrownLeft;
     assert!(hear_until(&mut b, 20, T0 + 600.0, there), "never there");
     assert!(!b.app.position_editable(), "held in CL");
+    let wind = b.app.wind_field();
+    assert!(!wind.settable && wind.given, "the plan's wind (#3666)");
     assert_eq!(
         b.app.position_lock_words(),
         "The test plan sets the position."
