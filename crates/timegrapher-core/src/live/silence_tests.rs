@@ -757,6 +757,41 @@ fn a_takes_first_second_is_under_ten_seconds_heard_not_a_beat_being_found() {
     }
 }
 
+/// Read as a file, as the app and `record --live` read, the guide clip with
+/// its sound lost for 1.5 or 3 s from 20 s says at every reading what the
+/// newest read says: a rate, or a beat being found until it has one, never
+/// a watch heard with neither, for about 5 s (Norm 261, #3434). Average
+/// Over 10 s, every 0.5 s from 18 to 45 s.
+#[test]
+fn after_a_dropout_a_reading_as_a_file_has_a_rate_or_finds_the_beat() {
+    let clip = guide_clip_paused(0.0, 45.0);
+    for gap_s in [1.5, 3.0] {
+        let mut s = clip.clone();
+        s[20 * FS as usize..((20.0 + gap_s) * FS as f64) as usize].fill(0.0);
+        let mut live = LiveAnalyzer::new(FS, cfg_at(None)).with_figures_as_file();
+        let mut found = 0;
+        for (k, c) in s.chunks(FS as usize / 2).enumerate() {
+            live.push(c);
+            let t = (k + 1) as f64 / 2.0;
+            if t < 18.0 {
+                continue;
+            }
+            assert!(live.reads_as_file(), "{gap_s} s gap at {t} s");
+            let r = live.reading(10.0);
+            let rated = r.rate_s_per_day.is_some();
+            assert_eq!(
+                (r.watch_heard, r.finding_beat),
+                (rated, !rated),
+                "{gap_s} s gap at {t} s: {r:?}"
+            );
+            found += usize::from(r.finding_beat);
+        }
+        let r = live.reading(10.0);
+        assert!(r.rate_s_per_day.is_some(), "{gap_s} s gap, at the end");
+        assert!((4..=16).contains(&found), "{gap_s} s gap: {found} found");
+    }
+}
+
 /// The quick-listen guide clip with `gap_s` of digital silence put in at
 /// 40 s, cut to `len_s` (Walter 288 on #3371).
 fn guide_clip_paused(gap_s: f64, len_s: f64) -> Vec<f32> {

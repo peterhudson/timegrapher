@@ -66,6 +66,9 @@ impl TimegrapherApp {
             self.opened_not_known(self.bench.session.unplaced());
         }
         self.mask_engine();
+        // The Stop read's engine too, before a profile is worked out from
+        // it for these masks (#3373).
+        self.poll_stop_read();
         self.reread_guided();
         // The charts are read again for the next frame, a take on show's
         // in the background ([`Self::refresh_trend_shown`]).
@@ -354,7 +357,6 @@ impl TimegrapherApp {
         }
         self.mask_engine();
         self.bench.take.rev.breaks += 1;
-        self.refresh_trend();
     }
 
     /// The engine's masks: those by hand with each settling left out as a

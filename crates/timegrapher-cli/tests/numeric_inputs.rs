@@ -147,6 +147,21 @@ fn numeric_inputs_doctor_and_excerpt_ranges_exit_2() {
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(!err.contains("No such file"), "{span:?}: {err}");
     }
+    // The excerpt is FLAC, so a name that says otherwise is refused too
+    // (#3475).
+    let out_wav = f.0.join("must-not-write.wav");
+    let out = f
+        .command()
+        .arg("excerpt")
+        .arg(&missing)
+        .arg("--out")
+        .arg(&out_wav)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(!out_wav.exists(), "wrote the excerpt");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains(".flac"), "{err}");
     // A span that holds reaches the ordinary missing-file error, exit 1.
     let out = f
         .command()

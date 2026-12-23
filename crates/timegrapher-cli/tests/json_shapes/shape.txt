@@ -140,6 +140,7 @@ software.name string
 software.os string
 software.version string
 template_start_ms number
+watch_heard bool
 windows array
 windows[].end_s number
 windows[].even object

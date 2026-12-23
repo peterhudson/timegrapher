@@ -2810,6 +2810,52 @@ fn the_window_draws_ended_in_settle_hovers_and_a_test_draws_none() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A Positions Test stopped while it measured Dial Down, opened again: the
+/// session file ends with Dial Up, so no position's stretch holds Dial
+/// Down's settle. The strip still names it, as the cards count it down
+/// (Walter 297 on #3650).
+#[test]
+fn a_settle_past_an_opened_takes_last_position_is_named_on_the_strip() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    use timegrapher_core::test_marks::{Mark, Marked, Test, TestMarks, FILE};
+    let dir = std::env::temp_dir().join(format!("otg-settle-off-track-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let cfg = SynthConfig {
+        duration_s: 70.0,
+        snr_db: 30.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    timegrapher_core::audio::write_wav(&dir.join("audio-001.wav"), &audio).unwrap();
+    let toml = "settle_s = 0.0\n[[recording]]\nfile = \"audio-001.wav\"\n\
+                position = \"DU\"\nstart_s = 5.0\nend_s = 25.0\n";
+    std::fs::write(dir.join("session.toml"), toml).unwrap();
+    let marks = [
+        (0.0, 5.0, Mark::Settling),
+        (25.0, 28.0, Mark::NotUsed),
+        (28.0, 48.0, Mark::Settling),
+        (48.0, 70.0, Mark::NotUsed),
+    ];
+    let marks = marks.map(|(start_s, end_s, mark)| Marked {
+        start_s,
+        end_s,
+        mark,
+    });
+    let marks = TestMarks::new(Test::Positions, marks.to_vec(), vec![(5.0, 25.0)]);
+    std::fs::write(dir.join(FILE), marks.to_json()).unwrap();
+    let mut app = super::whole_tests::opened_take(&dir);
+    assert!(app.marks_opened(), "{:?}", app.message);
+    app.bench.panes_view.strip.span_s = 20.0;
+    app.bench.panes_view.strip_end = Some(46.0);
+    let cards = app.cards_unheard().map(|c| c.0);
+    assert_eq!(cards.as_deref(), Some("Settling, 2 s"));
+    let said = hovers_over(&mut app, |app, ui| app.strip_pane(ui), &["Settling"]);
+    let want = "Settling, 20 s: not read";
+    assert!(said.iter().any(|h| h == want), "{said:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Each hover the pane `draw` shows over a piece of its text that is one
 /// of `words`, the pointer on each in turn.
 fn hovers_over(

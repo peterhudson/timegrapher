@@ -626,11 +626,7 @@ impl LongReport {
             return Some(format!("{none}. {}", crate::session::NO_READINGS));
         }
         if self.awaiting {
-            let why = (self.caveats.iter())
-                .find(|c| matches!(c, crate::measure::Caveat::ShortSpan { .. }))
-                .and_then(|c| c.long(None));
-            let why = why.map_or_else(String::new, |w| format!("{w} "));
-            return Some(format!("{why}{}", crate::session::NO_READINGS));
+            return Some(crate::session::no_readings_yet(&self.caveats));
         }
         crate::measure::off_standard(&self.caveats)
             .and_then(|o| crate::measure::Caveat::OffStandardRate(o).long(None))

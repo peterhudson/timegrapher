@@ -62,7 +62,7 @@ impl Train<'_> {
         };
         if let Some(cb) = c.bph.filter(|&cb| cb != bph && set_rate::in_range(cb)) {
             eprintln!(
-                "note: the {} beats at {cb} bph, the recording at {bph}",
+                "note: the {} beats at {cb} bph; this is read at {bph}",
                 c.calibre
             );
         }
@@ -187,7 +187,7 @@ impl Train<'_> {
     pub(crate) fn resolve_with(&self, user: &UserCalibres) -> Result<ResolvedTrain, String> {
         let calibre = self.calibre.map(|name| {
             take::calibre_named(name, user).ok_or_else(|| format!(
-                "--calibre '{name}' is not in the catalogue; use `timegrapher calibres --search {name}`"
+                "--calibre '{name}' is not in the catalogue; use `timegrapher calibres --search \"{name}\"`"
             ))
         }).transpose()?;
         if let (Some(name), Some(c)) = (self.calibre, calibre.as_ref()) {
@@ -231,7 +231,7 @@ impl ResolvedTrain {
         };
         if let Some(cb) = c.bph.filter(|&cb| cb != bph && set_rate::in_range(cb)) {
             eprintln!(
-                "note: the {} beats at {cb} bph, the recording at {bph}",
+                "note: the {} beats at {cb} bph; this is read at {bph}",
                 c.name
             );
         }
