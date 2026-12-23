@@ -758,9 +758,12 @@ function sessionView(doc, limits, reserve, pm) {
   const state = (rep.states || [])[0];
   const maxPm = ((((pm || {}).states || [])[0]) || {}).beat_error_max;
   if (state) {
+    // A test not of the six says how many stops it is over, as core does.
+    const read = (state.positions || []).filter((p) => Number.isFinite(p.rate_s_per_day)).length;
+    const over = rep.test_positions && read >= 2 ? ` over ${read} stops` : "";
     html += `<div class="tiles">
       ${tile("Mean Rate", "--rate", signed(state.x, 1), "s/d", "")}
-      ${tile("Largest Difference", "--rate", num(state.d_rate, 1), "s/d", "between positions")}
+      ${tile(`Largest Difference${over}`, "--rate", num(state.d_rate, 1), "s/d", "between positions")}
       ${tile("Mean Amplitude", "--amplitude", num(state.amplitude_mean, 0), "°", Number.isFinite(state.dvh_amplitude) ? `vertical minus horizontal ${signed(state.dvh_amplitude, 0)}°` : "")}
       ${state.beat_error_max ? tile("Largest Beat Error", "--beat-error", num(state.beat_error_max.beat_error_ms, 2), typeof maxPm === "string" ? `± ${esc(maxPm)} ms` : "ms", `in ${esc(positionName(state.beat_error_max.position))}`) : ""}
     </div>`;

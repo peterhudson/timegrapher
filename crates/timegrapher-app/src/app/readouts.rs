@@ -1154,10 +1154,7 @@ impl TimegrapherApp {
     pub(super) fn spark_trend(&self, r: &LiveReading) -> Vec<TrendPoint> {
         // Just stopped: the take as its saved take opens (#2151).
         let stopped = self.stopped_take();
-        let Some(live) = stopped
-            .map(|s| &s.live)
-            .or(self.bench.recording.live.as_ref())
-        else {
+        let Some(live) = self.engine_read() else {
             return Vec::new();
         };
         let key = SparkKey {

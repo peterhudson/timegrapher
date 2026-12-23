@@ -1408,6 +1408,13 @@ impl Session {
         Some(audio_s.clamp(0.0, r.duration_s()))
     }
 
+    /// [`Self::audio_of`], none in a pause, where no sound was kept.
+    pub fn sound_at(&self, t: f64) -> Option<f64> {
+        let advancing = |i: usize| self.audio_timeline[i].advancing;
+        self.audio_of(t)
+            .filter(|_| self.anchor_at(t).is_none_or(advancing))
+    }
+
     /// `audio_s` seconds of kept sound as elapsed seconds, the other way
     /// from [`Self::audio_of`]: the pauses before that sound added back.
     pub fn elapsed_of(&self, audio_s: f64) -> Option<f64> {

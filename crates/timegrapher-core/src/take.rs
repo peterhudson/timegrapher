@@ -324,8 +324,8 @@ pub use lift::{file_lift_known, kept_at_lift, lift_setting, LiftSetting};
 mod cycled;
 pub(crate) use cycled::positions_measured;
 pub use cycled::{
-    cycled_run, measure_cycled, read_cycled, run_note, run_note_over, CycledLeft, CycledPosition,
-    CycledRead, RunRead, RUN_NOTE,
+    cycled_run, measure_cycled, read_cycled, run_note, run_note_over, test_positions, CycledLeft,
+    CycledPosition, CycledRead, RunRead, RUN_NOTE,
 };
 #[path = "take_settle.rs"]
 mod settle;

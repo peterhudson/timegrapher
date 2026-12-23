@@ -180,7 +180,7 @@ impl TimegrapherApp {
         if edit_plans {
             self.open_settings(Tab::TestPlans);
         }
-        let none = picked.is_none().then_some(NO_PLAN);
+        let why = (picked.is_none().then_some(NO_PLAN)).or(self.new_test_why_not());
         let running = self.plan_running();
         if !self.test_listening() && !running {
             theme::bar_gap(ui);
@@ -201,7 +201,7 @@ impl TimegrapherApp {
                 "New Test",
                 "Set the plan up on a clear Bench, then press Start Plan on the Listen card",
                 true,
-                none,
+                why,
             ) {
                 self.new_take(NewTake::TestPlan, false);
             }

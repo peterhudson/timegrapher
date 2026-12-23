@@ -244,7 +244,7 @@ call it a reading at full wind, and pass on `report.run_note` where there is one
 
 JSON body (`record/3`): `take`, `library_watch` (null when FOLDER was
 given), `session_file`, `position`, `wind_h`,
-`seconds`, `source`, `sample_rate`, `check` (`watch_heard`,
+`seconds` (the sound recorded), `source`, `sample_rate`, `check` (`watch_heard`,
 `timing_scatter_ms`, `timing_scatter_fraction`, `bph` (null where no
 regular beat is heard and no rate was set), `beats_found` (0 where no
 regular beat is heard), `beats_expected` (null where no beats are counted), `rate_s_per_day`, `amplitude_deg`, `beat_error_ms`,
@@ -278,8 +278,9 @@ way.
 | `--notch` | none | Steady tones to remove, Hz (mains hum, whines) |
 | `--highpass` | 1500 | High-pass corner, Hz |
 | `--escape-teeth` | the calibre's, or 15 | Escape wheel teeth. With no calibre, the escape wheel is named only when this is given |
-| `--beats` | | CSV, one row per beat: `index,time_s,quality,residual_us` |
+| `--beats` | | CSV, one row per beat: `index,time_s,quality,residual_us`. `quality` is how well the beat matches the watch's beat sound: about 1 for a typical beat, near 0 for a lost one. Only beats over 0.4 are timed from. A beat that was followed but lay off the watch's line is given just under 0.4, written `0.400`, and the rate leaves it out (core `Beat::is_good`, `Beat::is_tracked`). `residual_us` is the beat's distance from the fitted line, µs |
 | `--windows` | | CSV of rate (10 s windows) and amplitude (2 s windows): `kind,start_s,end_s,rate_s_per_day,beat_error_ms,beat_error_unlock_ms,amplitude_even_deg,amplitude_odd_deg,unlock_even_ms,unlock_odd_ms,drop_even_ms,drop_odd_ms,clock_ppm` (`unlock_*` and `drop_*`: where the unlock and the drop fall on each side). Rates are on the headline's clock: `clock_ppm` is the correction's ppm, blank on the sound card's clock, as in `--trend`. A figure the headline withholds is empty: the rate off every standard rate on Auto (`off_standard_rate`); where no regular beat is found, no rows |
+| `--trend` | | CSV of the readings over time, as the app's charts read them: `t_s,average_s,rate_s_per_day,amplitude_deg,amplitude_even_deg,amplitude_odd_deg,beat_error_unlock_ms,beat_error_ms,heard,clock_ppm`. Each row is the reading over the `average_s` seconds (`--trend-average`, 10 by default) up to `t_s`. `beat_error_unlock_ms` is read from the unlock, `beat_error_ms` from the drop. `heard` is whether a watch is heard in that reading (core `TrendReading::heard`); it can be `true` with the figures empty, as where too few beats are heard to fit, so `true` doesn't mean the row has a rate. A row has no figures, and `heard` is `false`, until about a whole averaging time and at least 10 s have been heard since the start or a break: that is waiting, not a watch missing. `clock_ppm` as in `--windows` |
 
 `--beats`, `--windows` and `--trend` exit 2, before anything is read or
 written, when they name the recording read, a file of its take (its
@@ -437,7 +438,7 @@ wheels. With no calibre, no wheel is named but `--escape-teeth`'s and
 (`label`, `period_s`) as periods to mark, not wheels. The lift angle is
 `--lift`, else the calibre's when `--calibre` is given, else 52°. Output folder (default `<recording>_long/` beside it):
 `report.html`, `summary.json` (the same as `--json`), `beats.csv`
-(`index,time_s,true_time_s,quality`), `amplitude.csv`
+(`index,time_s,true_time_s,quality`, `quality` as in `analyze --beats`), `amplitude.csv`
 (`start_s,end_s,true_start_s,even_deg,odd_deg,beat_error_ms,beat_error_unlock_ms`),
 `slices.csv`
 (`start_s,end_s,rate_s_per_day,beat_error_ms,beat_error_unlock_ms,amplitude_deg`),

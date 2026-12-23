@@ -41,3 +41,11 @@ test("the largest beat error carries its ± as core writes it (#2893)", () => {
   const bare = context.sessionView(doc, null, null, { states: [{ beat_error_max: null }] });
   assert.ok(bare.includes("[Largest Beat Error|0.70|ms|in Crown Left (CL, 6H)]"), bare);
 });
+
+test("a test not of the six names how many stops its largest difference is over (#3727)", () => {
+  const row = (position, rate_s_per_day) => ({ position, rate_s_per_day });
+  const state = { wind_h: 0, x: 1, d_rate: 4, positions: [row("CB", 3), row("10H30", -1)] };
+  const markup = (more) => context.sessionView({ readings: [], report: { states: [state], position_lines: [], ...more } }, null);
+  assert.ok(markup({ test_positions: ["CB", "10H30"] }).includes("[Largest Difference over 2 stops|4.0|"), markup());
+  assert.ok(markup().includes("[Largest Difference|4.0|"), markup());
+});

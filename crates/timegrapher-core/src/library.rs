@@ -848,6 +848,37 @@ pub fn is_positions_test(take_dir: &Path) -> bool {
     take_dir.join(POSITIONS_TEST_FILE).is_file()
 }
 
+/// The positions the Positions Test kept in `take_dir` was of
+/// ([`crate::stop::table::kept_list`]); `None` for a take that isn't one.
+/// A results file that can't be read is an error, as a Power Reserve
+/// Test's is: which positions the test was of isn't known.
+pub fn positions_test_list(take_dir: &Path) -> Result<Option<Vec<Position>>, String> {
+    #[derive(serde::Deserialize)]
+    struct Kept {
+        #[serde(default)]
+        positions: Vec<Row>,
+        // Absent for the six or ten; a later build's stop reads as absent.
+        #[serde(default)]
+        stops: serde_json::Value,
+    }
+    #[derive(serde::Deserialize)]
+    struct Row {
+        position: String,
+    }
+    if !is_positions_test(take_dir) {
+        return Ok(None);
+    }
+    let path = take_dir.join(POSITIONS_TEST_FILE);
+    let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let text = fs::read_to_string(&path).map_err(|e| failed(&e))?;
+    let kept: Kept = serde_json::from_str(&text).map_err(|e| failed(&e))?;
+    let stops: Vec<crate::stop::Stop> = serde_json::from_value(kept.stops).unwrap_or_default();
+    let read = kept.positions.iter().map(|r| Position::parse(&r.position));
+    let read: Vec<Position> = read.flatten().collect();
+    Ok((!stops.is_empty() || !read.is_empty())
+        .then(|| crate::stop::table::kept_list(&stops, &read)))
+}
+
 /// The guided test a take was made by, known by the file it keeps beside
 /// its sound ([`take_test`]): its row and its facts name the test, never
 /// one window of it as if it stood for the test.
