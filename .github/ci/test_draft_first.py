@@ -48,9 +48,9 @@ class DraftRule(unittest.TestCase):
                 continue
             rule = job_if(text)
             if name == "test-macos-result":
-                # As below, and also on a push to main whose macOS halves
-                # skipped as already tested; the mode job gives no answer on
-                # a pull request (tested_at.py), so a draft still skips it.
+                # As below, and also when the macOS halves skipped as already
+                # tested; the mode job gives no such answer on a draft
+                # (tested_at.py), so a draft still skips it.
                 self.assertEqual(rule, "${{ !cancelled() && (needs.test-macos.result != 'skipped'"
                                        " || needs.mode.outputs.macos_tested_at != '') }}")
                 continue
@@ -60,8 +60,8 @@ class DraftRule(unittest.TestCase):
                 self.assertEqual(rule, f"${{{{ !cancelled() && needs.{summaries[name]}.result != 'skipped' }}}}")
                 continue
             if name == "test-macos":
-                # The full-suite rule, and not on a push to main whose tree
-                # a pull request's full run already passed (tested_at.py).
+                # The full-suite rule, and not when an earlier pass stands
+                # (tested_at.py).
                 self.assertEqual(rule, "${{ needs.mode.outputs.full == 'true'"
                                        " && needs.mode.outputs.macos_tested_at == '' }}")
                 self.assertRegex(text, r"(?m)^    needs: mode$", name)
