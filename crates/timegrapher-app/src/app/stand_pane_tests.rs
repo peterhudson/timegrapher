@@ -1927,3 +1927,110 @@ fn hovering_a_value_on_the_drawing_names_it() {
     }
     DETAILS.with(|d| *d.borrow_mut() = None);
 }
+
+/// Details' values and the drawing from before a turn made while nothing
+/// drew the pane (a locked screen) are not shown under where the stand is
+/// now: neither shows until the next read and picture.
+#[test]
+fn nothing_from_before_a_hidden_turn_is_shown_after_it() {
+    use crate::app::position::Position;
+    let pictures = |out: &egui::FullOutput| {
+        let textured = |s: &egui::Shape| matches!(s, egui::Shape::Mesh(m) if m.texture_id != Default::default());
+        out.shapes.iter().filter(|c| textured(&c.shape)).count()
+    };
+    DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    still_stand(&mut app);
+    app.stands.details_open = true;
+    let drawn = |app: &mut TimegrapherApp| {
+        for _ in 0..2000 {
+            let (texts, out) = frame(app, &ctx, Vec::new());
+            if has(&texts, "Voltage") && pictures(&out) == 1 {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
+    };
+    assert!(drawn(&mut app), "read and drawn at Dial Down");
+    let id = app.station().stand.clone().unwrap();
+    let motion = app.stand_motion(&id);
+    motion.starts(Some(&Position::CrownRight.core().into()));
+    motion.ended(true);
+    app.set_position(Position::CrownRight);
+    let pose = StandPose {
+        tilt_deg: 0.0,
+        rotation_deg: 0.0,
+    };
+    app.stands.pane_pose = Some((id, Position::CrownRight, Some(pose)));
+    // The next read fails, so no value shown is a new one.
+    DETAILS.with(|d| *d.borrow_mut() = Some(|_| Err("no answer".into())));
+    let (texts, out) = frame(&mut app, &ctx, Vec::new());
+    assert!(
+        has(&texts, "Crown Right") && has(&texts, STILL),
+        "{texts:?}"
+    );
+    assert!(!has(&texts, "Voltage"), "{texts:?}");
+    assert_eq!(pictures(&out), 0, "Dial Down's picture under Crown Right");
+    DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
+    assert!(drawn(&mut app), "read and drawn at Crown Right");
+    DETAILS.with(|d| *d.borrow_mut() = None);
+}
+
+/// A stand read away from where a test turned it: the pane says its
+/// position isn't known and draws it where it reads, never the test's
+/// position beside values that deny it. A read of a stand resting where it
+/// should, or one the app isn't told of the turn of yet, changes nothing.
+#[test]
+fn a_stand_knocked_in_a_test_is_not_known() {
+    use crate::app::position::Position;
+    DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
+    let read = timegrapher_core::stand::bench::sim_details()
+        .pose()
+        .unwrap();
+    let off = StandPose {
+        rotation_deg: read.rotation_deg + 30.0,
+        ..read
+    };
+    let near = StandPose {
+        rotation_deg: read.rotation_deg + 1.5,
+        ..read
+    };
+    let (here, other) = (Position::DialDown, Position::CrownUp);
+    for (goal, turned_to, in_test, known) in [
+        (off, here, true, false),
+        (near, here, true, true),
+        (off, other, true, true),
+        // The card's to notice (#3658).
+        (off, here, false, true),
+    ] {
+        let ctx = themed();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        let motion = turning_stand(&mut app);
+        let id = app.station().stand.clone().unwrap();
+        motion.starts(Some(&turned_to.core().into()));
+        motion.ended(true);
+        app.stands.pane_pose = Some((id, here, Some(goal)));
+        if in_test {
+            app.bench.test.guided = Some(guided::Test::new());
+        }
+        assert_eq!(app.position_editable(), !in_test);
+        app.stands.details_open = true;
+        let mut texts = Vec::new();
+        for _ in 0..400 {
+            texts = frame(&mut app, &ctx, Vec::new()).0;
+            if has(&texts, "Voltage") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(has(&texts, "Voltage"), "{texts:?}");
+        let what = format!("{goal:?} {turned_to:?} {in_test}: {texts:?}");
+        assert_eq!(motion.lost(), !known, "{what}");
+        assert_eq!(has(&texts, "Dial Down"), known, "{what}");
+        assert_eq!(has(&texts, "Not known"), !known, "{what}");
+        app.bench.test.stand = None;
+    }
+    DETAILS.with(|d| *d.borrow_mut() = None);
+}

@@ -243,6 +243,9 @@ pub(crate) struct PaneDetails {
     /// ([`super::stand_turn::Motion::turns`]): a turn that ended while
     /// the pane was hidden is read after too (#3384).
     turns_read: usize,
+    /// The same count when `got` was read, one more if as it turned: once
+    /// still, values from before its last turn say nothing.
+    got_turns: usize,
     /// When Copy Details was pressed, egui time.
     copied_at: Option<f64>,
     /// When the last read began, egui time: the next is due
@@ -691,20 +694,28 @@ impl TimegrapherApp {
         let live = (self.stands.motions.get(&id)).and_then(|m| m.live.last());
         let d = &mut self.stands.details;
         let of_this = d.of.as_ref() == Some(&id);
+        let edge = std::mem::replace(&mut d.was_turning, turning) && !turning;
+        // Nor one a turn ended during: it is of neither place.
+        let came = came.filter(|_| turning || d.turns_read == turns);
+        let read_now = came.is_some() && !turning;
         if let Some(got) = came {
             d.got = Some((got, local_now()));
+            d.got_turns = d.turns_read;
         }
         if let Some((n, read)) = live {
-            // Read as it turned: while still, already older than what
-            // Details read since.
-            if turning && n != d.live_read {
+            // Read as it turned, the last of them as it arrived; else
+            // older than what Details read since.
+            if n != d.live_read && (turning || edge) && !read_now {
                 d.got = Some((Ok(read), local_now()));
+                d.got_turns = turns + usize::from(turning);
             }
             d.live_read = n;
         }
+        if !turning && d.got_turns != turns {
+            d.got = None;
+        }
         // A turn ended now, or since the last read began while the pane
         // was hidden.
-        let edge = std::mem::replace(&mut d.was_turning, turning) && !turning;
         let ended = edge || (!turning && d.turns_read != turns);
         let every = self.stands.read_every.seconds();
         let since = d.read_at.map_or(f64::INFINITY, |t| now - t);
@@ -713,10 +724,39 @@ impl TimegrapherApp {
         if wanted {
             self.read_stand_details(now);
         }
+        if read_now {
+            self.notice_a_knock(&id);
+        }
         if turning || wanted || self.stands.details.reading.is_some() {
             ctx.request_repaint_after(Duration::from_millis(50));
         } else if let Some(s) = every {
             ctx.request_repaint_after(Duration::from_secs_f64((s - since).max(0.0)));
+        }
+    }
+
+    /// Stand `id`, still, was just read for Details: resting away from where
+    /// a test or a run holds it, its position isn't known until it next
+    /// turns, so the pane doesn't name one its values deny. Where the card
+    /// sets the position, that is the card's to notice (#3658).
+    fn notice_a_knock(&mut self, id: &StandId) {
+        let Some((Ok(read), _)) = &self.stands.details.got else {
+            return;
+        };
+        let at = read.pose();
+        let here = self.shown_position().core().into();
+        let motion = self.stand_motion(id);
+        if self.position_editable()
+            || self.stand_doing() != Some(position_card::StandDoing::Held)
+            || motion.last_stop() != Some(here)
+        {
+            return;
+        }
+        let Some(goal) = self.stand_pane_pose() else {
+            return;
+        };
+        if !timegrapher_core::stand::turn::rests_at(at, goal) {
+            applog::warn("the stand no longer holds the watch where its test turned it");
+            motion.set_lost(true);
         }
     }
 

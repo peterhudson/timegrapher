@@ -2382,6 +2382,9 @@ impl TimegrapherApp {
         let mut taken = 0;
         let mut ended = false;
         let mut failure = None;
+        // Up to when the sound sent is taken in: a stand's arrival waits
+        // for the sound up to it ([`stand_turn::TestStand::hears`]).
+        let mut heard_to = None;
         while self.bench.recording.live.is_some() {
             let Some(cap) = self.bench.recording.capture.as_ref() else {
                 break;
@@ -2390,10 +2393,18 @@ impl TimegrapherApp {
                 break;
             }
             let is_file = cap.is_file;
+            let asked = Instant::now();
             let event = match cap.rx.try_recv() {
-                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Empty) => {
+                    heard_to = Some(asked);
+                    break;
+                }
                 event => event,
             };
+            if let Ok(Event::Audio(b)) = &event {
+                let ago = b.at.elapsed().unwrap_or_default();
+                heard_to = asked.checked_sub(ago).or(heard_to);
+            }
             let audio = matches!(event, Ok(Event::Audio(_)));
             taken += usize::from(audio);
             let (came, end, fail) = self.input_event(event, is_file);
@@ -2421,6 +2432,11 @@ impl TimegrapherApp {
                 "No sound is arriving from this input.".to_string(),
             ));
             ended = true;
+        }
+        if heard_to.is_some() || !self.running() {
+            for s in self.bench_stands() {
+                s.hears(heard_to);
+            }
         }
         (taken, ended, failure)
     }

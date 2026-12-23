@@ -530,3 +530,64 @@ fn a_stretch_not_yet_read_back_is_not_in_the_reads() {
     b.app.bench.test.reserve.as_mut().unwrap().now_s += 20.0;
     assert_eq!(b.app.plan_reads(T0 + 75.0).len(), 2, "a third, unread");
 }
+
+/// A listening that runs behind hears the position before for a while
+/// after the stand arrives: the next visit starts only once the sound up
+/// to the arrival is taken in, so none of it goes under the new position.
+/// Until then the stand turns, for the app.
+#[test]
+fn a_visit_never_starts_in_sound_from_before_its_turn() {
+    use crate::app::stand_turn::tests::open_fakes_holding;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    const TICKS: usize = 32;
+    const BEHIND: usize = 15;
+    let release = std::sync::Arc::new(AtomicBool::new(false));
+    let mut b = bench("behind", &[cycle(HOURS)]);
+    open_fakes_holding(&b.log, CorePosition::CB, &release);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run began", |a| a.reserve_running());
+    // The sound's own clock is the computer's, as a microphone's is.
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let first = since.unwrap().as_secs() as usize - (TICKS + BEHIND);
+    for k in 0..TICKS {
+        hear_run_on(&mut b, first - 1_000 + k, 1, 0, T0);
+    }
+    assert_eq!(b.turns(), ["turn CH", "turn CB"]);
+    // 15 s heard at Dial Up, waiting to be taken in as the stand arrives.
+    let tx = b.input.clone().unwrap();
+    for k in 0..BEHIND {
+        let block = timegrapher_core::capture::Block {
+            samples: vec![0.0; 48_000],
+            at: std::time::UNIX_EPOCH + std::time::Duration::from_secs((first + TICKS + k) as u64),
+        };
+        tx.send(Event::Audio(block)).unwrap();
+    }
+    release.store(true, Ordering::SeqCst);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let before = b.app.heard_s();
+    let turning = |b: &mut Bench| {
+        let id = b.app.station().stand.clone().unwrap();
+        b.app.stand_motion(&id).moving()
+    };
+    let visits = |b: &Bench| b.app.reserve_visits().unwrap().len();
+    // One block a turn of the listening thread, as on a slow computer.
+    while b.app.heard_s() < before + BEHIND as f64 - 3.0 {
+        b.app.poll_for(std::time::Duration::ZERO);
+        b.app.reserve_follow();
+        assert_eq!(visits(&b), 1, "arrived at {} s heard", b.app.heard_s());
+        assert!(turning(&mut b));
+    }
+    for _ in 0..10 {
+        b.app.poll_for(std::time::Duration::ZERO);
+        b.app.reserve_follow();
+    }
+    assert_eq!(visits(&b), 2);
+    let from = b.app.reserve_visits().unwrap()[1].from_s;
+    let to = before + BEHIND as f64;
+    assert!(
+        (to - 1.5..to + 0.1).contains(&from),
+        "from {from}, not {to}"
+    );
+    assert!(!turning(&mut b));
+}

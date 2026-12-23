@@ -1002,6 +1002,15 @@ fn placed_pose(stand: &Stand, stop: &Stop) -> Option<Pose> {
     })
 }
 
+/// Whether a stand whose servos read `at` (`None`: one is outside its
+/// limits) rests where `planned` has it, each within [`REST_DEG`].
+pub fn rests_at(at: Option<Pose>, planned: Pose) -> bool {
+    at.is_some_and(|at| {
+        (at.tilt_deg - planned.tilt_deg).abs() <= REST_DEG
+            && (at.rotation_deg - planned.rotation_deg).abs() <= REST_DEG
+    })
+}
+
 fn target(stand: &Stand, stop: &Stop) -> Result<Angles, TurnError> {
     match stop {
         Stop::Position(p @ Position::Typed(_)) => Ok(crate::stand::geometry::ways(*p)[0]),

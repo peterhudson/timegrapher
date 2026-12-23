@@ -628,7 +628,7 @@ fn run_port(
     struct Ends<'a>(&'a Motion, &'a Flags);
     impl Drop for Ends<'_> {
         fn drop(&mut self) {
-            if self.0.moving() {
+            if self.0.moving.load(Ordering::Relaxed) {
                 self.0.ended(false);
             }
             self.1.lent.store(true, Ordering::SeqCst);
@@ -754,6 +754,9 @@ pub(crate) struct Motion {
     turns: AtomicUsize,
     to: Mutex<Option<Stop>>,
     pub(crate) live: Live,
+    /// When its last turn arrived, and up to when the sound of the bench
+    /// that turns it is taken in ([`Self::hears`]).
+    sound: Mutex<(Option<Instant>, Option<Instant>)>,
 }
 
 impl Default for Motion {
@@ -764,13 +767,38 @@ impl Default for Motion {
             turns: AtomicUsize::new(0),
             to: Mutex::new(None),
             live: Live::default(),
+            sound: Mutex::default(),
         }
     }
 }
 
 impl Motion {
+    /// Whether it turns, or has arrived but the sound taken in is still
+    /// from before that ([`Self::unheard`]).
     pub(crate) fn moving(&self) -> bool {
-        self.moving.load(Ordering::Relaxed)
+        self.moving.load(Ordering::Relaxed) || self.unheard()
+    }
+
+    fn sound(&self) -> std::sync::MutexGuard<'_, (Option<Instant>, Option<Instant>)> {
+        self.sound.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The bench that turns it has taken in its sound up to `to`; None
+    /// where it waits for none.
+    fn hears(&self, to: Option<Instant>) {
+        self.sound().1 = to;
+    }
+
+    /// Whether the sound up to the last arrival is still to be taken in:
+    /// a listening that runs behind is hearing the position before, so the
+    /// turn ends for the app only once that sound is in.
+    fn unheard(&self) -> bool {
+        matches!(*self.sound(), (Some(arrived), Some(to)) if to < arrived)
+    }
+
+    /// The last stop asked of it.
+    pub(super) fn last_stop(&self) -> Option<Stop> {
+        self.to.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub(crate) fn lost(&self) -> bool {
@@ -789,13 +817,13 @@ impl Motion {
     /// A turn starts, to `to` where that is known yet.
     pub(super) fn starts(&self, to: Option<&Stop>) {
         *self.to.lock().unwrap_or_else(|e| e.into_inner()) = to.cloned();
+        self.sound().0 = None;
         self.moving.store(true, Ordering::Relaxed);
     }
 
     /// Where the turn under way goes, once its thread has it.
     pub(super) fn to(&self) -> Option<Stop> {
-        let to = self.to.lock().unwrap_or_else(|e| e.into_inner());
-        to.clone().filter(|_| self.moving())
+        self.last_stop().filter(|_| self.moving())
     }
 
     /// A turn ended: there (`arrived`), or not known where. One that
@@ -805,6 +833,7 @@ impl Motion {
             applog::info(&line);
         }
         self.set_lost(!arrived);
+        self.sound().0 = arrived.then(Instant::now);
         self.turns.fetch_add(1, Ordering::Relaxed);
         self.moving.store(false, Ordering::Relaxed);
     }
@@ -831,6 +860,9 @@ pub(crate) struct TestStand {
     held_asked: usize,
     /// What the stand is doing, shared with its thread and the app.
     motion: Arc<Motion>,
+    /// Its thread said it arrived, and the sound up to then is still to be
+    /// taken in ([`Self::next_answer`]).
+    arrived: bool,
 }
 
 /// What a cycled run's stand did, in order ([`TestStand::cycle_answer`]).
@@ -943,6 +975,7 @@ impl TestStand {
             held_at: None,
             held_asked: 0,
             motion,
+            arrived: false,
         }
     }
 
@@ -952,6 +985,7 @@ impl TestStand {
     pub(super) fn hold(&mut self) {
         self.flags.held.store(true, Ordering::SeqCst);
         self.flags.stop.store(true, Ordering::SeqCst);
+        self.hears(None);
         self.held_at = None;
         self.held_asked += 1;
         self.ask(Ask::Held);
@@ -1026,6 +1060,30 @@ impl TestStand {
         (self.flags.details.lock().unwrap_or_else(|e| e.into_inner())).take()
     }
 
+    /// The bench has taken in its sound up to `to`, None where it listens
+    /// to none. Held or let go, the stand waits for no sound.
+    pub(super) fn hears(&self, to: Option<Instant>) {
+        let waits = self.asks.is_some() && !self.flags.held.load(Ordering::SeqCst);
+        self.motion.hears(to.filter(|_| waits));
+    }
+
+    /// Its thread's next answer. An arrival comes only once the sound up
+    /// to it is taken in, so the second it is noted at is never one still
+    /// in the position before ([`Motion::unheard`]).
+    fn next_answer(&mut self) -> Result<Answer, TryRecvError> {
+        if !self.arrived {
+            match self.answers.try_recv()? {
+                Answer::Arrived => self.arrived = true,
+                a => return Ok(a),
+            }
+        }
+        if self.motion.unheard() {
+            return Err(TryRecvError::Empty);
+        }
+        self.arrived = false;
+        Ok(Answer::Arrived)
+    }
+
     fn ask(&self, ask: Ask) {
         if let Some(a) = &self.asks {
             // Turning from the ask, before its thread takes it up; one
@@ -1062,7 +1120,7 @@ impl TestStand {
     /// turns or waits.
     pub(super) fn cycle_answer(&mut self) -> Option<Cycled> {
         loop {
-            match self.answers.try_recv() {
+            match self.next_answer() {
                 Ok(Answer::Confirm(pose)) => self.asking = Some(Box::new((pose, None))),
                 Ok(a) if self.kept_held(&a) => {}
                 Ok(Answer::Arrived) => return Some(Cycled::Arrived),
@@ -1127,6 +1185,7 @@ impl TestStand {
         self.flags.stop.store(true, Ordering::SeqCst);
         self.asks = None;
         self.asking = None;
+        self.hears(None);
     }
 }
 
@@ -1200,7 +1259,7 @@ impl TimegrapherApp {
         };
         let mut answers = Vec::new();
         let gone = loop {
-            match stand.answers.try_recv() {
+            match stand.next_answer() {
                 Ok(Answer::Confirm(pose)) => stand.asking = Some(Box::new((pose, None))),
                 Ok(a) if stand.kept_held(&a) => {}
                 Ok(a) => answers.push(a),

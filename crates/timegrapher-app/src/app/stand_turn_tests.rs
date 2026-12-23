@@ -1545,3 +1545,50 @@ fn a_test_thrown_away_at_once_leaves_the_card_where_a_pick_turned_the_stand() {
         }
     }
 }
+
+/// A Positions Test whose listening runs behind: the position settles from
+/// the second of sound taken in up to the stand's arrival, never from one
+/// heard before it. Held by the E-STOP or let go, the stand waits for no
+/// sound.
+#[test]
+fn a_test_settles_from_the_sound_of_the_arrival() {
+    let log = Log::default();
+    let test = guided::Test::new().timed(0.5, 2.0);
+    let (mut app, _gone) = bench_with(test, fake(&log), "behind");
+    let heard_to = |app: &mut TimegrapherApp, to: Option<Instant>| {
+        app.bench.test.stand.as_mut().unwrap().hears(to);
+    };
+    let long_ago = Instant::now();
+    heard_to(&mut app, Some(long_ago));
+    let landed = |a: &TimegrapherApp| {
+        !a.bench
+            .test
+            .stand
+            .as_ref()
+            .unwrap()
+            .motion
+            .moving
+            .load(Ordering::Relaxed)
+    };
+    while !landed(&app) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    for t in [70.0, 80.0, 90.0] {
+        app.follow_stand_at(Some(t));
+        assert!(
+            moving(&app),
+            "arrived at {t}, the sound before it still to come"
+        );
+        assert!(app.bench.test.stand.as_ref().unwrap().motion.moving());
+    }
+    heard_to(&mut app, Some(Instant::now()));
+    follow_until(&mut app, 100.0, |a| !moving(a));
+    assert_eq!(test_of(&app).began_s(), Some(100.0));
+    let stand = app.bench.test.stand.as_mut().unwrap();
+    stand.hears(Some(long_ago));
+    assert!(stand.motion.moving());
+    stand.hold();
+    assert!(!stand.motion.moving(), "held where it arrived");
+    stand.hears(Some(long_ago));
+    assert!(!stand.motion.moving());
+}

@@ -855,7 +855,17 @@ pub(crate) struct Pose {
     pub tilt_deg: f64,
 }
 
+/// How far a picture may be from the pose it is shown for, degrees: what a
+/// turning stand covers between one picture and the next.
+const NEAR_DEG: f64 = 10.0;
+
 impl Pose {
+    /// Whether a picture of `self` can stand for `of`.
+    fn near(self, of: Pose) -> bool {
+        (self.rotation_deg - of.rotation_deg).abs() <= NEAR_DEG
+            && (self.tilt_deg - of.tilt_deg).abs() <= NEAR_DEG
+    }
+
     /// Where the level-`lv` point `p` (built at 3 Down) lies at this pose.
     pub(crate) fn place(self, p: V3, lv: usize) -> V3 {
         let h = dims::h();
@@ -1413,11 +1423,13 @@ impl StandDrawing {
             }
         }
         match &self.shown {
-            Some((_, tex)) => {
+            Some((made, tex)) if made.pose.near(pose) => {
                 let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
                 ui.painter().image(tex.id(), rect, uv, Color32::WHITE);
             }
-            None => {
+            // None yet, or the last is of somewhere else, as when the stand
+            // turned while nothing drew it: the next comes in a moment.
+            _ => {
                 ui.painter().rect_filled(rect, 6.0, pal.card);
             }
         }
