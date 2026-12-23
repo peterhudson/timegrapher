@@ -450,6 +450,13 @@ impl ServoRow {
     /// faults, named, in the units of the ST table's registers.
     fn reported(&self) -> Vec<(&'static str, String)> {
         let [low_v, high_v] = self.voltage_range_v;
+        let protection = match self.overload_protection {
+            true => format!(
+                "{}% for {} s",
+                self.overload_torque_pct, self.protection_time_s
+            ),
+            false => "off".into(),
+        };
         vec![
             ("Speed", format!("{:.1}°/s", self.speed_deg_per_s)),
             ("Load", format!("{:.1}%", self.load_pct)),
@@ -462,21 +469,10 @@ impl ServoRow {
             ("Fault above", format!("{} °C", self.max_temperature_c)),
             ("Fault outside", format!("{low_v:.1} to {high_v:.1} V")),
             ("Torque limit", format!("{:.1}%", self.max_torque_pct)),
-            ("Overload protection", self.protection()),
+            // On two rows: a wider value would push Details under the drawing.
+            ("Overload protection", protection),
+            ("Then holds at", format!("{}%", self.holding_torque_pct)),
         ]
-    }
-
-    /// Its own protection from an overload: "80% for 2 s, then 20%", the
-    /// load that sets it off and the torque it drops to; or "off". No
-    /// wider than the limits, so Details still fit beside the drawing.
-    fn protection(&self) -> String {
-        if !self.overload_protection {
-            return "off".into();
-        }
-        format!(
-            "{}% for {} s, then {}%",
-            self.overload_torque_pct, self.protection_time_s, self.holding_torque_pct
-        )
     }
 }
 

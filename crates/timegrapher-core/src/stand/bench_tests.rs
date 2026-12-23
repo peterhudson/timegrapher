@@ -1030,7 +1030,8 @@ fn a_read_gives_every_value_the_servo_reports_in_its_units() {
             "Fault above",
             "Fault outside",
             "Torque limit",
-            "Overload protection"
+            "Overload protection",
+            "Then holds at"
         ]
     );
     let text = r.to_string();
@@ -1043,7 +1044,7 @@ fn a_read_gives_every_value_the_servo_reports_in_its_units() {
         "moving yes",
         "firmware 3.10",
         "fault outside 4.0 to 8.0 V",
-        "overload protection 75% for 1.5 s, then 30%",
+        "overload protection 75% for 1.5 s, then holds at 30%",
     ] {
         assert!(text.contains(want), "{want} in {text}");
     }
