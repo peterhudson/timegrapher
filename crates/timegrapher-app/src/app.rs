@@ -1768,6 +1768,8 @@ impl TimegrapherApp {
             no_beat_stop_min: self.no_beat_stop_min,
             listen_at_open: self.listen_at_open,
             stand_details_open: self.stands.details_open,
+            stand_details_on_drawing: self.stands.details_on_drawing,
+            stand_read_every: self.stands.read_every,
             mic_set_up: first.mic_set_up,
             setup_declined: first.setup_declined,
             stations,
@@ -1809,6 +1811,8 @@ impl TimegrapherApp {
             no_beat_stop_min,
             listen_at_open,
             stand_details_open,
+            stand_details_on_drawing,
+            stand_read_every,
             mic_set_up,
             setup_declined,
             library,
@@ -1825,6 +1829,8 @@ impl TimegrapherApp {
         self.settings_last = Tab::from_key(&settings_section);
         (self.listen_at_open, self.bench.test.ten_positions) = (listen_at_open, ten_positions);
         self.stands.details_open = stand_details_open;
+        self.stands.details_on_drawing = stand_details_on_drawing;
+        self.stands.read_every = stand_read_every;
         self.bench.test.reserve_positions = reserve_positions.unwrap_or(RunDownPositions::Current);
         self.bench.test.positions_list = positions_list;
         self.my_list = my_list::MyList::of_kept(my_list);
@@ -1943,9 +1949,11 @@ impl TimegrapherApp {
     }
 
     /// Whether to hold the computer awake now: listening to the
-    /// microphone, while the app asks to stay awake (`asks_awake`).
+    /// microphone or a test plan running, waiting for a step's time
+    /// included (#3424), while the app asks to stay awake (`asks_awake`).
     pub(crate) fn wants_awake(&self) -> bool {
-        self.asks_awake() && self.running() && self.bench.session.mic()
+        let listens = self.running() && self.bench.session.mic();
+        self.asks_awake() && (listens || self.plan_running())
     }
 
     /// Seconds of sound heard so far in this session, for the log.
@@ -1997,7 +2005,8 @@ impl TimegrapherApp {
         };
         live.follow_numbering(&mut rec.anchor, &mut rec.numbering_seen);
         let now = recording::RebuildSeen::of(live);
-        if now.switch_s != rec.rebuild_seen.switch_s {
+        // A template only dropped (the beat lost) leaves the points as they were read.
+        if now.switch_s.is_some() && now.switch_s != rec.rebuild_seen.switch_s {
             self.bench.results.bg.trend = None;
             self.bench.results.trend = live.trend(self.bench.take.average_s);
         }
@@ -2201,7 +2210,7 @@ impl TimegrapherApp {
             Pane::Complication => self.complication_tools(ui, title),
             Pane::PowerReserve => self.reserve_toolbar(ui, title),
             Pane::TestPlan => self.plan_tools(ui, title),
-            Pane::Stand => theme::pane_toolbar(ui, title, stand_pane::HELP, |_| {}),
+            Pane::Stand => self.stand_tools(ui, title),
             Pane::Distributions => theme::pane_toolbar(ui, title, &help::HISTOGRAMS, |ui| {
                 steady::series_switches(ui, &mut self.bench.panes_view.dist_series);
                 theme::bar_gap(ui);

@@ -337,12 +337,22 @@ impl TimegrapherApp {
 
     /// Keep listening while the window isn't drawing: save and read the
     /// sound that has come in, follow a Power Reserve Test to its end,
-    /// and stop a take with no beat heard (Stop With No Beat). Called from [`crate::pump`]'s thread.
+    /// and stop a take with no beat heard (Stop With No Beat). A test
+    /// plan is followed too, listening or waiting for a step's time, so
+    /// each step starts and ends when due (#3424). Called from
+    /// [`crate::pump`]'s thread.
     pub(crate) fn pump(&mut self) -> usize {
-        if self.bench.recording.capture.is_none() {
+        let plan = self.plan_goes_on();
+        if self.bench.recording.capture.is_none() && !plan {
             return 0;
         }
+        // With no input too: a step's save is seen to end there, which the
+        // plan waits for (#3481).
         let taken = self.poll_for(super::PUMP_BUDGET);
+        if plan {
+            self.guided_follow();
+            self.bench_frame(false);
+        }
         self.reserve_follow();
         self.no_beat_follow();
         taken
@@ -481,15 +491,12 @@ impl TimegrapherApp {
         let Some((log, fit, breaks)) = self.reserve_inputs() else {
             return Vec::new();
         };
-        power_reserve::hours_from(
-            &log,
-            fit.as_ref(),
-            &breaks,
-            &self.bench.take.masked,
-            first,
-            to,
-            from_hour,
-        )
+        // A visit left out is read in no hour (Norm 262 on #3415).
+        let unread = self.reserve_visits().map_or_else(Vec::new, |v| {
+            power_reserve::cycle::unread_visits(v, log.duration_s)
+        });
+        let masked = timegrapher_core::session::with_holes(&self.bench.take.masked, &unread);
+        power_reserve::hours_from(&log, fit.as_ref(), &breaks, &masked, first, to, from_hour)
     }
 
     /// The Power Reserve pane's row as the pane is first shown: at its

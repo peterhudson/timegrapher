@@ -164,7 +164,7 @@ fn n4_a_poise_due_under_150_is_skipped_and_at_150_runs() {
     // A skipped step reads as such, and the plan goes on past it.
     run.skip(1, &utc(30.0), 149.9).unwrap();
     assert_eq!(
-        row_state(&run, 1, now),
+        row_state(&run, 1, now, 6),
         Some(RowState::Skipped { mean_deg: 149.9 })
     );
     assert_eq!(
@@ -322,13 +322,13 @@ fn a_cycle_ends_by_the_clock_and_a_stop_ends_the_plan() {
     run.end_stopped(1, &utc(41.2 + STOP_H), &utc(41.2), None)
         .unwrap();
     assert_eq!(next(&run, T0 + 42.0 * H, &[]), Next::Done);
-    let state = row_state(&run, 1, T0 + 42.0 * H).unwrap();
+    let state = row_state(&run, 1, T0 + 42.0 * H, 6).unwrap();
     assert_eq!(
         words::row_state_utc(state),
         "Stopped at 41.2 h, before the verticals averaged 190°"
     );
     assert_eq!(
-        row_state(&run, 2, T0 + 42.0 * H),
+        row_state(&run, 2, T0 + 42.0 * H, 6),
         Some(RowState::NeverStarts)
     );
 }
@@ -341,6 +341,7 @@ fn whole_visits_are_cut_from_the_cycle_its_pauses_and_its_settle() {
         measure_from_s: from + 20.0,
         to_s: to,
         held: Vec::new(),
+        left_out: None,
     };
     // Three positions: closed visits read from the end of their Settle;
     // one cut short by a lost turn, one with a pause in it, isn't whole;
@@ -392,26 +393,32 @@ fn needs_reference_names_a_position_no_step_visits_within_2_h() {
         steps,
     };
     // A first Cycle visits its own positions at once.
-    assert_eq!(needs_reference(&plan(vec![fallen.clone()]), 0, &list), None);
+    assert_eq!(
+        needs_reference(&plan(vec![fallen.clone()]), 0, &list, list.len()),
+        None
+    );
     // After 30 h on CL, neither DU nor CU is visited in time.
     let late = plan(vec![
         cycle(&["CL"], Until::ForH { h: 30.0 }),
         fallen.clone(),
     ]);
-    assert_eq!(needs_reference(&late, 1, &list), Some(p("DU")));
+    assert_eq!(needs_reference(&late, 1, &list, list.len()), Some(p("DU")));
     // A Positions Test at full wind covers DU, not CU.
     let test = plan(vec![
         Step::positions_test(Wind::FullWind),
         cycle(&["CL"], Until::ForH { h: 30.0 }),
         fallen.clone(),
     ]);
-    assert_eq!(needs_reference(&test, 2, &list), Some(p("CU")));
+    assert_eq!(needs_reference(&test, 2, &list, list.len()), Some(p("CU")));
     // A step of no known length before it: nothing is sure.
     let unknown = plan(vec![
         cycle(&["CL"], Until::Steady),
         cycle(&["DU"], Until::FallenBy { deg: 70.0 }),
     ]);
-    assert_eq!(needs_reference(&unknown, 1, &list), Some(p("DU")));
+    assert_eq!(
+        needs_reference(&unknown, 1, &list, list.len()),
+        Some(p("DU"))
+    );
     // A Dynamic Poise step is timed as its eight stops: at 920 s each
     // they end at 7,360 s, past the 2 h, so DU is not visited in time
     // (timed as four, 3,680 s, it would be).
@@ -422,7 +429,10 @@ fn needs_reference_names_a_position_no_step_visits_within_2_h() {
         },
         fallen.clone(),
     ]);
-    assert_eq!(needs_reference(&poise_first, 1, &list), Some(p("DU")));
+    assert_eq!(
+        needs_reference(&poise_first, 1, &list, list.len()),
+        Some(p("DU"))
+    );
     let short_poise = plan(vec![
         Step::DynamicPoise {
             settle_s: Some(20.0),
@@ -430,11 +440,49 @@ fn needs_reference_names_a_position_no_step_visits_within_2_h() {
         },
         fallen.clone(),
     ]);
-    assert_eq!(needs_reference(&short_poise, 1, &list), None);
+    assert_eq!(needs_reference(&short_poise, 1, &list, list.len()), None);
     assert_eq!(
         words::needs_reference(p("DU"), PositionNames::Crown),
         "Needs a visit in DU within 2 h of the wind: add a step before it that visits DU."
     );
+}
+
+/// A Positions Test before the step is timed by all its stops, My List's
+/// unnamed ones too, as the row's hours are (Vernon 405 on #3469): at
+/// 1,320 s a stop, one named stop alone ends in time for a visit in CU,
+/// six end at 7,920 s, past the 2 h.
+#[test]
+fn a_reference_counts_a_tests_unnamed_stops() {
+    let list = [p("DU")];
+    let plan = Plan {
+        name: "x".into(),
+        steps: vec![
+            Step::positions_test(Wind::FullWind).timed(20.0, 1300.0),
+            cycle(&["CU"], Until::FallenBy { deg: 70.0 }),
+        ],
+    };
+    assert_eq!(needs_reference(&plan, 1, &list, 1), None);
+    assert_eq!(needs_reference(&plan, 1, &list, 6), Some(p("CU")));
+}
+
+/// A Cycle at the current position as the first step reads its fall
+/// against its own first visits, so the plan can start; after a step that
+/// leaves no visit there in time it can't, as the position held then
+/// isn't known (#3423).
+#[test]
+fn a_first_cycle_at_the_current_position_is_its_own_reference() {
+    let here = |until: Until| Step::cycle(RunDownPositions::Current, until);
+    let plan = |steps: Vec<Step>| Plan {
+        name: "x".into(),
+        steps,
+    };
+    let fallen = here(Until::FallenBy { deg: 70.0 });
+    assert_eq!(
+        needs_reference(&plan(vec![fallen.clone()]), 0, &[], 0),
+        None
+    );
+    let late = plan(vec![here(Until::ForH { h: 30.0 }), fallen]);
+    assert!(needs_reference(&late, 1, &[], 0).is_some());
 }
 
 #[test]
@@ -609,7 +657,7 @@ fn a_fall_with_no_reference_runs_until_the_watch_stops() {
         .unwrap();
     assert_eq!(next(&run, T0 + 42.0 * H, &late), Next::Done);
     assert_eq!(
-        words::row_state_utc(row_state(&run, 1, T0 + 42.0 * H).unwrap()),
+        words::row_state_utc(row_state(&run, 1, T0 + 42.0 * H, 6).unwrap()),
         "Stopped at 41.2 h, before it had fallen 40°"
     );
 }
@@ -624,7 +672,7 @@ fn norm_244_a_one_position_fall_takes_the_full_wind_tests_one_visit() {
     ];
     let run = run_at(steps, 2, 4.2, &["DU"]);
     let list = [p("DU"), p("CL"), p("CR")];
-    assert_eq!(needs_reference(&run.plan, 2, &list), None);
+    assert_eq!(needs_reference(&run.plan, 2, &list, list.len()), None);
     let full = visits(0, &[("DU", 300.0), ("CL", 270.0), ("CR", 265.0)], 0.1);
     let now = |amp: f64| -> Vec<Read> {
         full.iter()
@@ -863,7 +911,7 @@ fn the_editor_and_the_fall_time_a_reference_by_the_visits_start() {
     ];
     let run = run_at(steps, 1, 2.0, &["DU", "CL"]);
     let list = [p("DU"), p("CL"), p("CR")];
-    assert_eq!(needs_reference(&run.plan, 1, &list), None);
+    assert_eq!(needs_reference(&run.plan, 1, &list, list.len()), None);
     let settled = |r: Read| Read {
         from_unix: r.visit_unix + 20.0,
         ..r
@@ -988,4 +1036,94 @@ fn the_until_menu_offers_each_kind_in_order_keeping_the_number() {
         words::plan_caption(&plan(vec![Step::dynamic_poise()])),
         "1 step · ends after step 1"
     );
+}
+
+/// Norm 262 on #3415: a visit left out is never whole, so the means pass
+/// over it and Steady starts again; one position's closed visit still
+/// reads as its stretches.
+#[test]
+fn a_visit_left_out_is_read_by_no_until() {
+    let v = |pos: &str, from: f64, to: f64, left_out| Visit {
+        position: pos.into(),
+        from_s: from,
+        measure_from_s: from + 20.0,
+        to_s: Some(to),
+        held: Vec::new(),
+        left_out,
+    };
+    let moved = Some(crate::power_reserve::LeftOut::Moved);
+    let visits = [
+        v("CL", 0.0, 320.0, None),
+        v("CR", 330.0, 650.0, moved),
+        // Its turn missed: no length at all.
+        v("CL", 650.0, 650.0, moved),
+        v("CR", 660.0, 980.0, None),
+    ];
+    let whole = |s: &[until::Span]| s.iter().map(|s| s.whole).collect::<Vec<_>>();
+    let s = until::spans(&visits, 2, 300.0, &[], 2000.0);
+    assert_eq!(whole(&s), [true, false, false, true]);
+    // 150° in the slipped visit would meet 190°; the whole ones don't.
+    let reads: Vec<Read> = (s.iter())
+        .map(|s| Read {
+            step: 0,
+            position: p(&s.position),
+            visit_unix: s.visit_s,
+            from_unix: s.from_s,
+            to_unix: s.to_s,
+            amplitude_deg: Some(if s.whole { 200.0 } else { 150.0 }),
+            rate_s_per_day: Some(0.0),
+            whole: s.whole,
+        })
+        .collect();
+    let judged = |reads: &[Read]| {
+        let at = Until::VerticalsAtOrUnder { deg: 190.0 };
+        until::judge(at, &[p("CL"), p("CR")], 0, reads, 0.0, 3000.0)
+    };
+    let twice = [&reads[..], &reads[..]].concat();
+    assert_eq!(judged(&twice), Some(until::Judged::Mean(Some(200.0))));
+    let kept: Vec<Read> = reads.iter().map(|r| Read { whole: true, ..*r }).collect();
+    assert_eq!(
+        judged(&[&kept[..], &kept[..]].concat()),
+        Some(until::Judged::Met),
+        "read, it would have ended the step"
+    );
+    let one = [v("CL", 0.0, 650.0, None), v("CL", 650.0, 700.0, moved)];
+    let s = until::spans(&one, 1, 300.0, &[], 2000.0);
+    assert_eq!(whole(&s), [true, true, false]);
+}
+
+/// A turn that missed its position leaves a visit of no length, and that
+/// has no figures: a poise due under an amplitude never reads it.
+#[test]
+fn a_visit_of_no_length_has_no_figures() {
+    use crate::scenarios::{beat_log, Scenario};
+    let log = beat_log(
+        &Scenario {
+            name: "steady",
+            summary: "",
+            expect: "",
+            finds: &[],
+            duration_s: 120.0,
+            rate: Box::new(|_| 5.0),
+            amplitude: Box::new(|_| 270.0),
+            beat_error: Box::new(|_| 0.4),
+        },
+        7,
+    );
+    let read = |from_s: f64, to_s: f64| {
+        let span = until::Span {
+            position: "CL".into(),
+            visit_s: from_s,
+            from_s,
+            to_s,
+            whole: false,
+        };
+        until::figures(&log, None, &[], &[], &span)
+    };
+    let (amplitude, rate) = read(30.0, 90.0);
+    assert!(amplitude.is_some() && rate.is_some());
+    // On a window's edge, inside one, and settling past its end.
+    for (from, to) in [(60.0, 60.0), (61.0, 61.0), (80.0, 60.0)] {
+        assert_eq!(read(from, to), (None, None), "{from} to {to}");
+    }
 }

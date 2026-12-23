@@ -272,13 +272,15 @@ impl TimegrapherApp {
                     .wrap(),
                 );
                 ui.add_space(8.0);
+                let list_n = self.positions_list_n();
                 let rows: Vec<StepRow> = (0..p.steps.len())
                     .map(|i| StepRow {
                         name: words::step_name(&p.steps[i]).to_string(),
                         settings: words::settings_line(&p.steps[i], names),
-                        state: plan::row_before_start(p, i).map(words::row_state),
+                        state: plan::row_before_start(p, i, list_n).map(words::row_state),
                         mark: None,
                         progress: None,
+                        left_out: Vec::new(),
                     })
                     .collect();
                 step_rows(ui, &rows, window_w);
@@ -296,6 +298,8 @@ pub(super) struct StepRow {
     pub(super) mark: Option<&'static str>,
     /// The step running now, where its length is known: how far through.
     pub(super) progress: Option<f32>,
+    /// The visits a Cycle left out, a line each, under its settings.
+    pub(super) left_out: Vec<String>,
 }
 
 /// The pane while a plan runs, or once it has: its title line and its
@@ -326,9 +330,10 @@ impl TimegrapherApp {
         let r = self.bench.test.plan_run.as_ref()?;
         let names = self.position_names;
         let steps = &r.run.plan.steps;
+        let list_n = self.positions_list_n();
         let rows = (0..steps.len())
             .map(|i| {
-                let state = plan::row_state(&r.run, i, now).map(|s| match s {
+                let state = plan::row_state(&r.run, i, now, list_n).map(|s| match s {
                     // A test's length is the app's: its positions, settled
                     // and measured.
                     plan::RowState::Now {
@@ -359,6 +364,7 @@ impl TimegrapherApp {
                     state: state.map(words::row_state),
                     mark,
                     progress,
+                    left_out: words::left_out_lines(&r.run, i, names),
                 }
             })
             .collect();
@@ -403,9 +409,6 @@ fn running_body(ui: &mut egui::Ui, rows: &RunningRows, window_w: f32) -> bool {
     }
     ui.add_space(8.0);
     step_rows(ui, &rows.rows, window_w);
-    // Its times move on by the second.
-    ui.ctx()
-        .request_repaint_after(std::time::Duration::from_secs(1));
     pressed
 }
 
@@ -508,6 +511,14 @@ fn step_rows(ui: &mut egui::Ui, rows: &[StepRow], window_w: f32) {
                                     .wrap(),
                                 );
                                 progress_bar(ui, r.progress, name_w);
+                            }
+                            for line in &r.left_out {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(line).size(SMALL_PT).color(pal.text),
+                                    )
+                                    .wrap(),
+                                );
                             }
                         },
                     );

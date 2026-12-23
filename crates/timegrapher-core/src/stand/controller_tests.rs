@@ -123,6 +123,9 @@ impl ByteStream for FailOnce {
     fn clear_input(&mut self) -> io::Result<()> {
         self.inner.clear_input()
     }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.inner.set_reply_wait(wait)
+    }
 }
 
 fn failing(bus: &SharedSim, fail_at: usize) -> Controller {
@@ -343,8 +346,8 @@ struct StartsLate {
 
 impl ByteStream for StartsLate {
     fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
-        if self.held.is_some() && self.since == 2 {
-            // One poll (moving flag, position) has been answered: the
+        if self.held.is_some() && self.since == 1 {
+            // One poll (its position and moving flag in one read) has been answered: the
             // servo starts now.
             let goal = self.held.take().unwrap();
             self.inner.write_all(&goal)?;
@@ -369,6 +372,9 @@ impl ByteStream for StartsLate {
     }
     fn clear_input(&mut self) -> io::Result<()> {
         self.inner.clear_input()
+    }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.inner.set_reply_wait(wait)
     }
 }
 
@@ -1003,6 +1009,9 @@ impl ByteStream for Meddles {
     fn clear_input(&mut self) -> io::Result<()> {
         self.inner.clear_input()
     }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.inner.set_reply_wait(wait)
+    }
 }
 
 /// Vernon 416: the write that takes the torque off at an Esc fails, the
@@ -1171,6 +1180,9 @@ impl ByteStream for LateAfter {
     fn clear_input(&mut self) -> io::Result<()> {
         self.late.clear_input()
     }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.late.set_reply_wait(wait)
+    }
 }
 
 /// Vernon 416: a servo that starts late as it goes on after a hold isn't
@@ -1198,4 +1210,30 @@ fn a_servo_that_goes_on_late_after_a_hold_is_not_taken_for_arrived() {
     assert!(bus.bus().position(ROTATION) < Some(2000), "it held");
     window.frame_ends();
     assert_eq!(moves.join().unwrap().unwrap(), 2000);
+}
+
+/// The Stand pane reads a stand no one holds open on its own (#3510): a
+/// turn, or Set Up, that opens the controller meanwhile waits for the
+/// read's port to close, where a real one would be refused as in use.
+#[test]
+fn opening_a_controller_waits_for_a_stand_being_read_alone() {
+    let info = ControllerInfo {
+        port: "sim:8".into(),
+        key: crate::stand::port::ControllerKey::Sim(8),
+        product: None,
+        usb_ids: None,
+    };
+    let reading = reading_alone();
+    let (opened, open) = std::sync::mpsc::channel();
+    let turn = std::thread::spawn(move || {
+        // No such stand here, which is only found out once it waited.
+        assert!(Controller::open(&info).is_err());
+        opened.send(()).unwrap();
+    });
+    let while_read = open.recv_timeout(Duration::from_millis(50));
+    assert!(while_read.is_err(), "opened while it was read");
+    drop(reading);
+    open.recv_timeout(Duration::from_secs(10))
+        .expect("then it opens");
+    turn.join().unwrap();
 }

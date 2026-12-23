@@ -90,7 +90,7 @@ pub fn try_turn_name(names: PositionNames) -> String {
 /// positions named in `names`: "Turning to 4:30 Down…".
 pub fn try_words(n: usize, names: PositionNames) -> String {
     match n {
-        0 => format!("Turning to {}…", try_turn_name(names)),
+        0 => crate::stand::turning_to(&try_turn_name(names)),
         1 => "Tilting the clamp toward you…".into(),
         _ => format!("Coming back to {}…", rest_words(names)),
     }
@@ -543,8 +543,14 @@ impl SetUp {
     }
 
     /// The stand set up already on the same bus IDs as this one, if any:
-    /// Which Motor copies its motors at once (Hugh 189 on #3219).
+    /// Which Motor copies its motors at once (Hugh 189 on #3219). None
+    /// once this stand has Which Motor's answers of its own: a copy would
+    /// write over them and its limits (#3445).
     pub fn twin(&self) -> Option<StandId> {
+        let answered = |s: &ServoSettings| s.direction.is_some();
+        if (self.kept()).is_some_and(|s| answered(&s.rotation) || answered(&s.tilt)) {
+            return None;
+        }
         (self.copies().into_iter()).find(|c| c.bus_ids == self.id.bus_ids)
     }
 

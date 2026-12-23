@@ -383,7 +383,7 @@ impl TimegrapherApp {
 
     /// What the pane's readings are read for: the take's revision, the
     /// position on show and Average Over.
-    fn dist_key(&self) -> DistKey {
+    pub(super) fn dist_key(&self) -> DistKey {
         DistKey {
             rev: self.bench.take.rev,
             position: self.bench.take.position,
@@ -398,7 +398,9 @@ impl TimegrapherApp {
     /// sound comes (Norm 210 on #3179).
     fn visits_key(&self) -> Option<(usize, u64)> {
         self.reserve_visits().map(|v| {
-            let at: f64 = v.iter().map(|v| v.from_s + v.to_s.unwrap_or(0.0)).sum();
+            let at: f64 = (v.iter().filter(|v| v.counts()))
+                .map(|v| v.from_s + v.to_s.unwrap_or(0.0))
+                .sum();
             (v.len(), at.to_bits())
         })
     }

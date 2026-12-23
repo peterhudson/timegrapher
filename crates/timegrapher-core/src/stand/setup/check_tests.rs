@@ -5,6 +5,7 @@ use std::fs;
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use super::*;
 use crate::session::Position;
@@ -470,6 +471,37 @@ fn a_twin_is_on_the_same_bus_ids_only() {
     assert_eq!(s.twin(), Some(near));
 }
 
+/// #3445: a stand with Which Motor's answers of its own has no twin, set
+/// up all the way or not, so opening Set Up on it copies nothing over its
+/// motors and limits.
+#[test]
+fn a_stand_with_its_own_answers_has_no_twin() {
+    let p = scratch("twin-own");
+    let (_bus, mut s) = set_up([2048, 2048], &p);
+    let near = other_stand(&p);
+    assert_eq!(s.twin(), Some(near), "new: copied");
+    let answer = |bus_id, saw| Answer {
+        bus_id,
+        way: 1,
+        saw,
+    };
+    s.keep_motors([answer(LOW, Saw::ClampToward), answer(HIGH, Saw::Clockwise)])
+        .unwrap();
+    assert_eq!(s.twin(), None, "its own answers, not yet matched");
+    // One motor's answer alone is its own too.
+    for keep_rotation in [true, false] {
+        StandStore::update_at(&p, |st| {
+            let mut own = st.get(&s.id).unwrap().clone();
+            own.rotation.direction = keep_rotation.then_some(Direction::Forward);
+            own.tilt.direction = (!keep_rotation).then_some(Direction::Forward);
+            st.set(own);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(s.twin(), None, "rotation's: {keep_rotation}");
+    }
+}
+
 #[test]
 fn copy_from_another_stand_keeps_match_and_try_it() {
     let p = scratch("copy");
@@ -677,6 +709,9 @@ impl ByteStream for Failing {
     }
     fn clear_input(&mut self) -> io::Result<()> {
         self.bus.clear_input()
+    }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.bus.set_reply_wait(wait)
     }
 }
 
