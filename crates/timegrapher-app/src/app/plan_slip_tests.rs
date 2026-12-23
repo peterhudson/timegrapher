@@ -208,6 +208,24 @@ fn a_run_down_that_slips_twice_goes_on_unturned() {
     assert_eq!(row_lines(&b), [DD_MOVED]);
 }
 
+/// The input lost once the stand has stopped turning still stops the
+/// plan, saying so (Paul 71 on #3469 and #3415).
+#[test]
+fn an_input_lost_after_the_stand_stopped_stops_the_plan() {
+    let slip = [Fault::Slip("ends CB"), Fault::Slip("turn 9H")];
+    let mut b = run("then-lost", cycle(plan::Until::Stops), &slip, 65);
+    assert!(b.app.reserve_running(), "goes on unturned");
+    let input = b.input.as_ref().unwrap();
+    input
+        .send(Event::Error("microphone unplugged".into()))
+        .unwrap();
+    b.app.poll();
+    stopped(&mut b);
+    let said = message(&b);
+    assert!(said.starts_with(INPUT_WENT), "{said}");
+    assert!(said.contains("microphone unplugged"), "{said}");
+}
+
 /// The last visit is read back too, whatever ends it: slipped, it is left
 /// out, and the run's time stays (Norm 262, point 3).
 #[test]
