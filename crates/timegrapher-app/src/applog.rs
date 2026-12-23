@@ -2,8 +2,8 @@
 //!
 //! `timegrapher.log` in the settings folder (rotated at 1 MB, three files
 //! kept) records devices opened and closed, sample rates, beat lock gained
-//! and lost, input level changes, warnings and errors: never audio, and no
-//! paths outside a recording. A panic writes `crash-<utc>.txt` beside it
+//! and lost, input level changes, warnings and errors: never audio, and
+//! never a watch's name (#3645); a report takes out the paths. A panic writes `crash-<utc>.txt` beside it
 //! with the message, where it happened, a backtrace, the version and
 //! platform, and the last 200 log lines; the next launch offers it for a
 //! report.
@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
 use timegrapher_core::recorder::utc;
-use timegrapher_core::redact::Redactor;
+use timegrapher_core::redact::{without_watches, Redactor};
 
 /// Largest log file before it is rotated, bytes.
 const MAX_BYTES: u64 = 1 << 20;
@@ -115,8 +115,11 @@ pub fn dir() -> Option<PathBuf> {
         .map(|l| l.dir.clone())
 }
 
-/// Add a line to the log: `level` is info, warn or error.
+/// Add a line to the log: `level` is info, warn or error. The names of the
+/// watches are taken out now, while they are known: by the time of a
+/// report one may have been renamed or deleted (#3645).
 pub fn line(level: &str, text: &str) {
+    let text = without_watches(text);
     let Ok(mut g) = LOGGER.lock() else { return };
     let Some(log) = g.as_mut() else { return };
     let l = format!("{} {level:<5} {text}", utc(SystemTime::now()));
@@ -155,6 +158,7 @@ fn crash(message: &str, place: &str, trace: &str) {
         return;
     }
     let now = utc(SystemTime::now());
+    let message = without_watches(message);
     let mut text = format!(
         "{}\nCrashed at {now}\n\n{message}\nat {place}\n\nBacktrace:\n{trace}\n\nThe last log lines:\n",
         version()
@@ -188,9 +192,10 @@ pub fn unseen_crashes(dir: &Path) -> Vec<PathBuf> {
 
 /// The crash record at `path` as it is shown and copied for a public
 /// report: the home folder, user name and host name taken out by `private`
-/// (#3411). The file keeps them.
+/// (#3411), and the watches, folders and files it names (#3645). The file
+/// keeps them.
 pub fn crash_text(path: &Path, private: &mut Redactor) -> String {
-    private.apply(&fs::read_to_string(path).unwrap_or_default())
+    private.apply_log(&fs::read_to_string(path).unwrap_or_default())
 }
 
 /// Mark a crash record as looked at, so it isn't offered again.
@@ -249,6 +254,21 @@ mod tests {
         assert!(fs::read_to_string(dir.join(LOGS).join(LOG))
             .unwrap()
             .contains("microphone opened"));
+
+        // A watch's name is never written, in the log or in a crash: a
+        // report made after it is renamed or deleted couldn't know it
+        // (#3645).
+        timegrapher_core::redact::know_watch("Qv Huber Chrono");
+        error("Couldn't save to Qv Huber Chrono: full");
+        fs::remove_file(&records[0]).unwrap();
+        crash("no take of Qv Huber Chrono", "src/app.rs:1", "frames");
+        let record = fs::read_to_string(&unseen_crashes(&dir)[0]).unwrap();
+        let log = fs::read_to_string(dir.join(LOGS).join(LOG)).unwrap();
+        for text in [&record, &log] {
+            assert!(text.contains("Couldn't save to <watch>: full"), "{text}");
+            assert!(!text.contains("Huber"), "{text}");
+        }
+        assert!(record.contains("no take of <watch>\nat src/"), "{record}");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -291,6 +311,9 @@ mod tests {
                 assert!(!text.contains(name), "{name} is left in {text}");
             }
             assert_eq!(text.matches('~').count(), 4, "{text}");
+            // Nor the folder a take is in, or its own name (#3645).
+            assert!(!text.contains("Takes"), "{text}");
+            assert_eq!(text.matches("….flac").count(), 2, "{text}");
             assert!(
                 text.contains(&format!("at ~{sep}src{sep}app.rs:1")),
                 "{text}"

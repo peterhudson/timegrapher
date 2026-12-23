@@ -374,11 +374,13 @@ fn a_visit_that_cant_be_noted_in_the_plan_is_said() {
 }
 
 /// The run's hours read nothing of a visit left out, and the hours so far
-/// that did are dropped, to be measured again (Norm 262 on #3415).
+/// that did are dropped, to be measured again (Norm 262 on #3415). How
+/// much less is read shows held in one position: a cycle of several reads
+/// only whole rounds, and this run is too short for one (#3430).
 #[test]
 fn the_hours_are_measured_again_without_a_visit_left_out() {
-    let run_of = |tag: &str, faults: &[Fault], read: Option<&str>| {
-        let mut b = run(tag, cycle(HOURS), faults, 40);
+    let run_of = |tag: &str, plan: Plan, faults: &[Fault], read: Option<&str>| {
+        let mut b = run(tag, plan, faults, 40);
         let so_far = |b: &mut Bench| -> usize {
             let t = b.app.bench.test.reserve.as_mut().unwrap();
             t.so_far.iter().filter(|h| h.whole()).count()
@@ -396,11 +398,20 @@ fn the_hours_are_measured_again_without_a_visit_left_out() {
     // An hour read whole before the slip in it was known.
     let hour = r#"{"hour":0,"span_s":3600.0,"read_s":3600.0}"#;
     let slip = [Fault::Slip("ends CB")];
-    assert_eq!(run_of("whole-held", &[], Some(hour)).0, 1);
-    assert_eq!(run_of("whole-slip", &slip, Some(hour)).0, 0);
-    let held = run_of("read-held", &[], None).1;
-    let slipped = run_of("read-slip", &slip, None).1;
-    assert!(slipped < held, "{slipped} s of {held} s");
+    assert_eq!(run_of("whole-held", cycle(HOURS), &[], Some(hour)).0, 1);
+    assert_eq!(run_of("whole-slip", cycle(HOURS), &slip, Some(hour)).0, 0);
+    let hold = || Plan {
+        name: "Hold".into(),
+        steps: vec![Step::hold("DD", Some(5.0 * H))],
+    };
+    // The slip is in its second 20 s.
+    let slip = [Fault::None("ends CB"), Fault::Slip("ends CB")];
+    let held = run_of("read-held", hold(), &[], None).1;
+    let slipped = run_of("read-slip", hold(), &slip, None).1;
+    assert!(
+        slipped > 0.0 && held - slipped > 15.0,
+        "{slipped} s of {held} s"
+    );
 }
 
 /// A step held in one position for a time reads the servos back at the end

@@ -134,7 +134,8 @@ calibres and the user's own.
 `library` names another), so they work while the app has it open. A take's
 `reading` is its own reading, its last position as `run_session` reads it,
 worked out once (about a minute for a 9 h take) and kept in the user's
-settings folder; `at_end` is what the app showed when the take was saved,
+settings folder (null for a take a stand turned through positions, where
+`run_session` gives each one's reading); `at_end` is what the app showed when the take was saved,
 to be retired; a take with `audio` false kept only its analysis, which
 its reading is read from. A take's `wind_h` is its hours from full wind
 to its start, null where the wind was not given, which is never taken as

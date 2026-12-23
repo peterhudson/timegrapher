@@ -741,17 +741,23 @@ impl TimegrapherApp {
     /// That the Rate figure `rate` is on the sound card's clock until the
     /// recording's own is read (#1721): only with a figure it is about,
     /// as a wait has none (Walter on #2036, where a cleared take's clock
-    /// line followed New Session).
+    /// line followed New Session), and never once the take is stopped and
+    /// read, as its file's reading waits for nothing (#3640).
     pub(super) fn clock_not_yet(&self, rate: Option<f64>) -> Option<String> {
-        rate.and_then(|_| self.live_usb_not_yet())
+        rate.filter(|_| self.stopped_take().is_none())
+            .and_then(|_| self.live_usb_not_yet())
     }
 
     /// What the recording's own clock, once read live, did to the Rate
-    /// figure `rate` (#2283), or for a take opened, why its USB lines are
-    /// not used, in the words the live Rate says it with (core's
-    /// `UsbClock::not_used_text`, #2298): only with a figure it is about.
+    /// figure `rate` (#2283), or for a take opened, or stopped and read
+    /// (#3640), why its USB lines are not used, in the words the live Rate
+    /// says it with (core's `UsbClock::not_used_text`, #2298): only with a
+    /// figure it is about.
     pub(super) fn clock_read_note(&self, rate: Option<f64>) -> Option<String> {
         rate.and_then(|_| {
+            if let Some(s) = self.stopped_take() {
+                return s.usb_not_used.as_ref()?.not_used_text();
+            }
             self.live_usb_read_note().or_else(|| {
                 let lines = self.bench.take.take_usb_not_used.as_ref()?;
                 lines.not_used_text()
@@ -1482,11 +1488,11 @@ impl TimegrapherApp {
         steady::reading_breaks(self.bench.take.take_breaks.clone().unwrap_or_default(), log)
     }
 
-    /// The take's own clock error the readings are corrected by, ppm fast:
+    /// The take's own clock error the figures are corrected by, ppm fast:
     /// none where its clock log measures the clock too loosely to correct
     /// by (core's `ClockFit::corrects`).
     pub(super) fn take_rate_ppm(&self) -> Option<f64> {
-        self.take_rate_clock().map(|f| f.ppm)
+        Self::rate_clock(self.figures_clock().0).map(|f| f.ppm)
     }
 
     /// The take's own clock the readings are corrected on, where it
@@ -1504,6 +1510,19 @@ impl TimegrapherApp {
         clock.as_ref().filter(|f| f.corrects())
     }
 
+    /// The clock the figures are on and where it came from, in core's
+    /// words: just stopped, the take's as its saved take opens, which its
+    /// clock log is read for only then (#3640); else the take's on show.
+    fn figures_clock(&self) -> (&Option<timegrapher_core::clock::ClockFit>, Option<&str>) {
+        match self.stopped_take() {
+            Some(s) => (&s.clock, s.clock_source.as_deref()),
+            None => {
+                let t = &self.bench.take;
+                (&t.take_clock, t.take_clock_source.as_deref())
+            }
+        }
+    }
+
     /// The rate `rate` on the clock kept for the input, for the Rate
     /// figure's hover, while one is kept. Readings on a clock of their
     /// own (a take's, or while listening the clock it would be reopened
@@ -1512,7 +1531,8 @@ impl TimegrapherApp {
     /// before the first poll puts the readings on it (a take opened keeps
     /// no input clock, Walter).
     pub(super) fn true_clock_words(&self, rate: f64) -> Option<String> {
-        if let Some(f) = &self.bench.take.take_clock {
+        let (clock, source) = self.figures_clock();
+        if let Some(f) = clock {
             // What a log measured but doesn't apply, and why, in core's words.
             let note = f.withheld.map(|w| {
                 let note = w.note();
@@ -1529,12 +1549,7 @@ impl TimegrapherApp {
                 ));
             }
             let ppm = timegrapher_core::clock::ppm_words(f.ppm, Some(f.ppm_sd));
-            let from = self
-                .bench
-                .take
-                .take_clock_source
-                .as_deref()
-                .map_or(String::new(), |s| format!(", {s}"));
+            let from = source.map_or(String::new(), |s| format!(", {s}"));
             // The recording's USB lines set the rate over a log kept for its
             // breaks: what the log measured follows.
             let note = note.map_or(String::new(), |n| format!(" {n}."));

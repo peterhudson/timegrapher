@@ -514,10 +514,11 @@ fn analyze_guessed(audio: &Audio, cfg: &AnalysisConfig, env: &[f32]) -> Analysis
 /// its span holds (`kept_of`), by more than 2 standard errors of the
 /// difference; within that, at exactly 2:1, the higher rate, as a read at
 /// half the watch's rate keeps every other beat at a full share; else the
-/// one whose rate fit's residuals (robust SD, seconds, over the beats
-/// kept) are smaller. A read at a harmonic of the watch's rate sets beats
-/// on the wrong sound or between beats, or keeps only the cleanest few.
-/// A tie keeps the first.
+/// one whose scatter within 10 s windows (`overall.jitter_us`) is smaller:
+/// about one line through a long take, the drift of its rate, the same at
+/// both, would hide the difference (Norm 263 on #3638). A read at a
+/// harmonic of the watch's rate sets beats on the wrong sound or between
+/// beats, or keeps only the cleanest few. A tie keeps the first.
 pub fn reads_better(again: &Summary, first: &Summary) -> bool {
     if !again.watch_heard {
         return false;
@@ -626,7 +627,7 @@ fn analyze_read(
             0.0
         },
         watch_heard,
-        overall: fits.overall,
+        overall: fits.overall.map(|f| heard.scatter_of(f)),
         beat_error_source: None,
         beat_error_unlock_ms: fits.figures.beat_error_unlock_ms,
         rate_p05: percentile(&rates, 0.05),
@@ -688,6 +689,18 @@ struct Heard {
     /// every place of the rate's
     /// ([`crate::measure::skipped_places::holds_every_place`]).
     every_place: bool,
+}
+
+impl Heard {
+    /// The whole take's `fit` with its jitter the scatter within the 10 s
+    /// windows, where one is fitted: about one line through the take, a
+    /// rate that drifts counts as scatter (Norm 263 on #3638).
+    fn scatter_of(&self, fit: TimingFit) -> TimingFit {
+        TimingFit {
+            jitter_us: self.jitter_us.unwrap_or(fit.jitter_us),
+            ..fit
+        }
+    }
 }
 
 /// The shape of a take's beats in `env` at `fs`, on its fitted beat period.
