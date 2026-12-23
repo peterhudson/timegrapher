@@ -106,6 +106,10 @@ pub(crate) fn forget(id: &StandId) {
 /// Walter 199 on #3107).
 const TAUGHT: &str = "a taught stand doesn't turn the watch in a test yet";
 
+/// How often the app reads that a stand still rests where it was turned,
+/// while its bench listens ([`Turner::still_at`], #3658).
+pub const REST_READ_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Why a stand kept in the stands' settings can't turn the watch in a
 /// test ([`Turner::unready`]), as [`Turner::open`] refuses it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -574,6 +578,17 @@ impl Turner {
         placed_pose(&stand, stop)
     }
 
+    /// Whether stand `id`, held open by no one, still holds the watch at
+    /// `stop`: both servos read now, each within [`REST_DEG`] of the angles
+    /// that hold it there, as a cycled run's visit is read (#3658). Opens
+    /// its controller and closes it; moves nothing. Refused when the stand
+    /// can't be read, or its set-up has no angles for `stop`.
+    pub fn still_at(id: &StandId, stop: &Stop) -> Result<bool, String> {
+        let read = super::bench::details(id)?;
+        let planned = Turner::pose_at(id, stop).ok_or(NOT_SET_UP)?;
+        Ok(rests_at(read.pose(), planned))
+    }
+
     /// Why stand `id` can't turn the watch in a test, read from the
     /// stands' settings without opening its controller, by the check
     /// [`Turner::open`] makes: none once Set Up has matched it to the
@@ -970,6 +985,15 @@ fn placed_pose(stand: &Stand, stop: &Stop) -> Option<Pose> {
     Some(Pose {
         tilt_deg: stand.axis(Role::Tilt).limits().place(a.tilt_deg)?,
         rotation_deg: stand.axis(Role::Rotation).limits().place(a.rotation_deg)?,
+    })
+}
+
+/// Whether a stand whose servos read `at` (`None`: one is outside its
+/// limits) rests where `planned` has it, each within [`REST_DEG`].
+fn rests_at(at: Option<Pose>, planned: Pose) -> bool {
+    at.is_some_and(|at| {
+        (at.tilt_deg - planned.tilt_deg).abs() <= REST_DEG
+            && (at.rotation_deg - planned.rotation_deg).abs() <= REST_DEG
     })
 }
 

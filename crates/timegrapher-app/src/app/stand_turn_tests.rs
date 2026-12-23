@@ -1521,13 +1521,21 @@ fn a_test_thrown_away_at_once_leaves_the_card_where_a_pick_turned_the_stand() {
             std::thread::sleep(Duration::from_millis(1));
         }
     };
-    for kind in [NewTake::Positions, NewTake::PowerReserve] {
-        for under_way in [false, true] {
+    // In one position too, where the stand turns nothing (#3667); Start
+    // Test waits there for a pick's turn.
+    let (six, stays) = (RunDownPositions::CycleSix, RunDownPositions::Current);
+    for (kind, positions, picks) in [
+        (NewTake::Positions, &six, &[false, true][..]),
+        (NewTake::PowerReserve, &six, &[false, true]),
+        (NewTake::PowerReserve, &stays, &[false]),
+        (NewTake::Complication, &stays, &[false]),
+    ] {
+        for &under_way in picks {
             let release = Arc::new(AtomicBool::new(false));
             let (mut app, _log) = ready(kind, |l| {
                 open_fakes_holding(l, Position::CrownUp.core(), &release);
             });
-            app.bench.test.reserve_positions = RunDownPositions::CycleSix;
+            app.bench.test.reserve_positions = positions.clone();
             picked(&mut app);
             if under_way {
                 app.pick_position(Position::CrownUp);
@@ -1541,7 +1549,11 @@ fn a_test_thrown_away_at_once_leaves_the_card_where_a_pick_turned_the_stand() {
             app.pause();
             app.new_session();
             let at = app.shown_position();
-            assert_eq!(at, Position::CrownDown, "{kind:?}, {under_way}");
+            assert_eq!(
+                at,
+                Position::CrownDown,
+                "{kind:?}, {positions:?}, {under_way}"
+            );
         }
     }
 }

@@ -252,6 +252,9 @@ fn kept_connected(
         .collect()
 }
 
+/// How often the app looks for a kept stand that isn't connected (#3656).
+pub const LOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Which of the stands `ids` (the ones the stations keep) have their
 /// controller plugged in now. Lists the ports and opens none, so it sends
 /// nothing to any device: what a page may do before the user asks it to

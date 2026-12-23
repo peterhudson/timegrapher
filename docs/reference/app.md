@@ -189,7 +189,14 @@ connected, the status bar says why it didn't turn (#3236).
 A stand set up and connected whose position nobody knows (since the app
 started, after a turn that failed or was refused, or once Set Up closed
 unfinished) leaves the card with no name and no picture, its picker
-reading **Not known** (`app/not_known.rs`, #3449). Nothing turns it until
+reading **Not known** (`app/not_known.rs`, #3449). So does a stand plugged
+in after the app started, looked for every 2 s until it is found (#3656),
+and one read more than 2° from the card's position (`app/stand_watch.rs`,
+#3658): while a station listens with no test's or plan's stand open, its
+stand is read as listening starts there and every 5 s, and one that has
+moved is masked from its last good read on. A Set Up that moved the stand
+and closed with it not set up leaves the card the same way, until a pick
+says where the watch is (#3657). Nothing turns it until
 a position is picked, on the card, in its menu or with the arrows, the
 one the card had before among them. What is heard until that turn arrives
 is masked, "Position not known" on the strip, and the reading cards say

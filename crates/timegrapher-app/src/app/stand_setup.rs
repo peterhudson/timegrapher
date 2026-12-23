@@ -36,6 +36,7 @@ use timegrapher_core::stand::setup::{
     self, Role, Roles, Saw, SetUp, StandLimits, TaughtRow, ANTICLOCKWISE, CLAMP_AWAY_FROM_YOU,
     CLAMP_TOWARD_YOU, CLOCKWISE, JOG_STEPS_DEG, SHOW_AGAIN, TAP_DEG,
 };
+use timegrapher_core::stand::turn;
 
 #[path = "stand_checks.rs"]
 mod checks;
@@ -796,13 +797,16 @@ impl TimegrapherApp {
         #[cfg(test)]
         if super::stand_turn::tests::OPENER.with(|o| o.borrow().is_some()) {
             let mut s = StandSetup::opening(&self.station_title(i));
+            self.stand_motion(&id).set_up_opens(&s.moved);
             (s.id, s.rematch) = (Some(id), at_match);
             // Which Motor moves a servo as soon as Set Up opens.
             s.moved.store(true, Ordering::Relaxed);
             self.stands.setup = Some(s);
             return;
         }
+        let motion = self.stand_motion(&id);
         let mut s = StandSetup::open(ctx, id, self.station_title(i), self.stand_called(i));
+        motion.set_up_opens(&s.moved);
         s.mark = Some(self.station_mark(i));
         s.rematch = at_match;
         self.stands.set_ups.retain(|f| f.strong_count() > 0);
@@ -915,11 +919,13 @@ impl TimegrapherApp {
         let taught = s.differently;
         close |= finished.is_some();
         // Closed while teaching, the stand is kept as being taught, so not
-        // set up, though it was before (Walter 189).
+        // set up, though it was before (Walter 189); nor is one whose
+        // motors were answered otherwise than before (#3657).
         let teaching = s.step == Step::Teach || s.busy == Some(Busy::Starting);
-        let left = (close && teaching && finished.is_none())
-            .then(|| s.id.clone())
-            .flatten();
+        let left = (s.id.clone()).filter(|id| {
+            let undone = || stand_turn::unready(id) == Some(turn::Unready::NotSetUp);
+            close && finished.is_none() && (teaching || undone())
+        });
         if close {
             s.let_go();
             self.stands.setup = None;

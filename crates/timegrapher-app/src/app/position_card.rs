@@ -373,11 +373,12 @@ impl TimegrapherApp {
             }
             None => RichText::new(label),
         };
-        let hint = if editable && not_known {
+        let turns = self.stand_turns_picks();
+        let hint = if editable && not_known && turns {
             position_not_known::PICKER_HOVER.to_string()
         } else if editable {
             let keys = cursor_keys(ui.ctx());
-            format!("{} {settle}", picker_hint(keys, self.stand_turns_picks()))
+            format!("{} {settle}", picker_hint(keys, turns))
         } else {
             self.position_lock_words().to_string()
         };

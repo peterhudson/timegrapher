@@ -1,0 +1,158 @@
+//! Whether the station's stand is still what the Current Position card
+//! says, looked at now and then (#3656, #3658): one plugged in since the
+//! app started is found, and while its bench listens with nothing holding
+//! the stand open, one read away from the card's position is lost from its
+//! last good read on ([`super::not_known`]). A test, run or plan step that
+//! turns the stand reads it by its own rules.
+
+use super::*;
+use position_card::StandDoing;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::{Duration, Instant};
+use timegrapher_core::stand::pairing::{FoundStand, StandId, LOOK_EVERY};
+use timegrapher_core::stand::turn::REST_READ_EVERY;
+
+/// The look and the read under way for one bench's stand, and when each
+/// was last begun.
+#[derive(Default)]
+pub(super) struct StandWatch {
+    looked: Option<Instant>,
+    look: Option<(StandId, Receiver<Vec<FoundStand>>)>,
+    pub(super) read_at: Option<Instant>,
+    read: Option<Read>,
+    /// The second of the take's sound at which the stand was last known to
+    /// be where the card says; none while it isn't read.
+    good: Option<f64>,
+}
+
+/// A read of the stand under way: what was asked, and the second of the
+/// take's sound at the ask.
+struct Read {
+    of: (StandId, Position),
+    heard: f64,
+    answer: Receiver<Result<bool, String>>,
+}
+
+/// `job` on a thread of its own, or in tests at once, as what stands in
+/// for a stand there is the test thread's own.
+fn aside<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> Receiver<T> {
+    let (tx, rx) = mpsc::channel();
+    let run = move || {
+        let _ = tx.send(job());
+    };
+    if cfg!(test) {
+        run();
+    } else {
+        let _ = std::thread::Builder::new()
+            .name("stand watch".into())
+            .spawn(run);
+    }
+    rx
+}
+
+/// Whether stand `id` still holds the watch at `p`.
+#[cfg(not(test))]
+fn still_at(id: &StandId, p: Position) -> Result<bool, String> {
+    use timegrapher_core::{stand::turn::Turner, stop::Stop};
+    Turner::still_at(id, &Stop::Position(p.core()))
+}
+
+#[cfg(test)]
+use tests::still_at;
+
+/// Whether `every` has gone by since `last`, or it never was.
+fn due(last: Option<Instant>, every: Duration) -> bool {
+    last.is_none_or(|t| t.elapsed() >= every)
+}
+
+impl TimegrapherApp {
+    /// Each frame of each bench.
+    pub(super) fn follow_stand_watch(&mut self) {
+        let Some(id) = self.station().stand.clone() else {
+            return;
+        };
+        self.look_for_stand(&id);
+        self.read_held_stand(id);
+    }
+
+    /// Stand `id`, not connected when last listed, is found once it is
+    /// plugged in: nobody knows then where it is (#3656).
+    fn look_for_stand(&mut self, id: &StandId) {
+        if !self.stands_known() || self.found_stand(id).is_some() || self.stands.finding.is_some() {
+            self.bench.test.stand_watch.look = None;
+            return;
+        }
+        let watch = &mut self.bench.test.stand_watch;
+        if watch.look.is_none() && due(watch.looked, LOOK_EVERY) {
+            watch.looked = Some(Instant::now());
+            let (lister, of) = (self.stands.lister, id.clone());
+            let rx = aside(move || lister(std::slice::from_ref(&of)));
+            watch.look = Some((id.clone(), rx));
+        }
+        let Some((of, rx)) = watch.look.take() else {
+            return;
+        };
+        match rx.try_recv() {
+            Err(TryRecvError::Empty) => watch.look = Some((of, rx)),
+            Ok(listed) if of == *id && listed.iter().any(|s| s.id == of) => {
+                applog::info("a stand not connected before is plugged in");
+                self.stand_listed(id, &listed);
+                self.stand_motion(id).set_lost(true);
+            }
+            _ => {}
+        }
+    }
+
+    /// Stand `id`, held by nothing while its bench listens in the card's
+    /// position, is read now and then: one no longer there is lost, and
+    /// what was heard since its last good read is masked (#3658).
+    fn read_held_stand(&mut self, id: StandId) {
+        let held = self.running()
+            && self.position_editable()
+            && self.stand_doing() == Some(StandDoing::Held)
+            && self.stands.setup.is_none()
+            && !self.stands.find.running()
+            && self.bench_stands().is_empty();
+        let now = self.heard_now().unwrap_or(0.0);
+        let of = (id, self.shown_position());
+        let watch = &mut self.bench.test.stand_watch;
+        // A read asked before a turn, a pick or a stop says nothing now.
+        if !held || watch.read.as_ref().is_some_and(|r| r.of != of) {
+            (watch.read, watch.good, watch.read_at) = (None, None, None);
+        }
+        if !held {
+            return;
+        }
+        let good = *watch.good.get_or_insert(now);
+        if watch.read.is_none() && due(watch.read_at, REST_READ_EVERY) {
+            watch.read_at = Some(Instant::now());
+            let (id, p) = of.clone();
+            watch.read = Some(Read {
+                of,
+                heard: now,
+                answer: aside(move || still_at(&id, p)),
+            });
+        }
+        let Some(read) = watch.read.take() else {
+            return;
+        };
+        match read.answer.try_recv() {
+            Err(TryRecvError::Empty) => watch.read = Some(read),
+            Ok(Ok(true)) => watch.good = Some(read.heard),
+            Ok(Ok(false)) => {
+                applog::warn(&format!(
+                    "the stand no longer holds the watch in {}",
+                    read.of.1.code()
+                ));
+                self.stand_motion(&read.of.0).set_lost(true);
+                self.not_known_from(good);
+            }
+            // Not read: nothing is known against it.
+            Ok(Err(_)) | Err(TryRecvError::Disconnected) => {}
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "stand_watch_tests.rs"]
+mod tests;

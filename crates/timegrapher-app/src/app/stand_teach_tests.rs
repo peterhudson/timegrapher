@@ -5,6 +5,7 @@
 //! rows and fits a short window.
 
 use super::*;
+use crate::app::stand_turn::tests::{open_fakes, UNREADY};
 use crate::app::tests::themed;
 use timegrapher_core::stand::pairing::{Found, FoundStand};
 use timegrapher_core::stand::setup::TAUGHT;
@@ -285,6 +286,25 @@ fn a_taught_stand_outside_its_limits_shows_teachs_jog_words() {
 fn a_stand_closed_while_taught_again_is_not_set_up() {
     // Walter 189: a finished taught stand reopened and closed at Teach is
     // kept as being taught, so its row no longer says "Set up.".
+    open_fakes(&Default::default());
+    let (s, _asked, _answer) = at_teach();
+    assert!(!set_up_after_close(s), "not set up until Finish");
+}
+
+/// #3657: a stand set up before, Which Motor answered otherwise and Set Up
+/// closed there, is no longer; one closed as it was still is.
+#[test]
+fn a_stand_closed_with_its_motors_answered_otherwise_is_not_set_up() {
+    open_fakes(&Default::default());
+    assert!(set_up_after_close(opened(false).0), "closed as it was");
+    UNREADY.with(|u| u.set(Some(turn::Unready::NotSetUp)));
+    let after = set_up_after_close(opened(false).0);
+    UNREADY.with(|u| u.set(None));
+    assert!(!after);
+}
+
+/// Whether the row of a stand set up before says it is, once `s` is closed.
+fn set_up_after_close(mut s: StandSetup) -> bool {
     let ctx = themed();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     let id: StandId = serde_json::from_str(r#"{"controller":{"sim":1},"bus_ids":[1,2]}"#).unwrap();
@@ -297,7 +317,6 @@ fn a_stand_closed_while_taught_again_is_not_set_up() {
         }],
         ..Default::default()
     });
-    let (mut s, _asked, _answer) = at_teach();
     s.id = Some(id);
     app.stands.setup = Some(s);
     // A click outside closes it (Esc is the E-STOP alone, #3285).
@@ -319,6 +338,5 @@ fn a_stand_closed_while_taught_again_is_not_set_up() {
         let _ = ctx.run(input, |ctx| app.stand_setup_dialog(ctx));
     }
     assert!(app.stands.setup.is_none(), "a click outside closes it");
-    let row = &app.stands.found.as_ref().unwrap().stands[0];
-    assert!(!row.set_up, "not set up until Finish");
+    app.stands.found.as_ref().unwrap().stands[0].set_up
 }

@@ -121,6 +121,7 @@ pub(crate) mod stand_pane;
 mod stand_row;
 mod stand_setup;
 mod stand_turn;
+mod stand_watch;
 mod station_card;
 mod stations;
 mod steadiness_panes;

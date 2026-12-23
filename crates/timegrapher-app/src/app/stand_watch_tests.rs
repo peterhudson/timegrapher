@@ -1,0 +1,139 @@
+//! A stand plugged in later, and one knocked while a plain Listen goes on.
+
+use super::*;
+use crate::app::card_turn::tests::{found, idle};
+use crate::app::not_known::tests::{card_texts, names_any, waits, Heard};
+use crate::app::stand_turn::tests::{open_fakes, Log};
+use std::cell::RefCell;
+
+thread_local! {
+    /// How a read of a held stand answers in these tests.
+    static STILL_AT: RefCell<Result<bool, String>> = const { RefCell::new(Ok(true)) };
+    /// What was asked: each read's position.
+    static ASKED: RefCell<Vec<Position>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(super) fn still_at(_: &StandId, p: Position) -> Result<bool, String> {
+    ASKED.with(|a| a.borrow_mut().push(p));
+    STILL_AT.with(|s| s.borrow().clone())
+}
+
+fn reads(answer: Result<bool, String>) {
+    STILL_AT.with(|s| *s.borrow_mut() = answer);
+}
+
+/// A frame of the bench once each interval has gone by.
+fn later(app: &mut TimegrapherApp) {
+    let w = &mut app.bench.test.stand_watch;
+    (w.looked, w.read_at) = (None, None);
+    app.follow_stand_watch();
+    app.follow_not_known();
+}
+
+/// A bench listening with its stand holding `p`.
+fn held(p: Position, tag: &str) -> (Heard, Log) {
+    let log = Log::default();
+    open_fakes(&log);
+    let mut app = idle();
+    let id = app.station().stand.clone().unwrap();
+    app.list_stands();
+    app.stand_motion(&id).set_lost(false);
+    app.bench.take.position = p;
+    (Heard::from(app, tag), log)
+}
+
+/// #3656: the stand's controller plugged in while the app listens. It is
+/// found; the card names no position from then on, and nothing more is
+/// read, until a pick turns the stand.
+#[test]
+fn a_stand_plugged_in_later_is_found_and_not_known() {
+    let log = Log::default();
+    open_fakes(&log);
+    let mut app = idle();
+    // Known until it was unplugged, and turned who knows where since.
+    let id = app.station().stand.clone().unwrap();
+    app.stand_motion(&id).set_lost(false);
+    app.stands.lister = |_| Vec::new();
+    app.list_stands();
+    let mut b = Heard::from(app, "plugged-in");
+    b.hears(40.0);
+    later(&mut b.app);
+    assert_eq!(b.app.stand_doing(), Some(StandDoing::NotConnected));
+    assert_eq!(waits(&b.app), None, "the person's picker, figures at once");
+    let now = b.now();
+
+    b.app.stands.lister = |ids| ids.iter().map(found).collect();
+    b.app.follow_stand_watch();
+    assert_eq!(b.app.stand_doing(), Some(StandDoing::NotConnected), "waits");
+    later(&mut b.app);
+    assert_eq!(b.app.stand_doing(), Some(StandDoing::NotKnown));
+    assert!(!names_any(&card_texts(&mut b.app)));
+    b.hears(5.0);
+    assert_eq!(waits(&b.app).as_deref(), Some("Position Not Known"));
+    assert_eq!(b.app.masked_drawn(), [(now, b.now())]);
+    assert!(log.lock().unwrap().is_empty(), "nothing turned");
+
+    b.app.pick_position(Position::CrownDown);
+    let turned = b.now();
+    b.arrives();
+    assert_eq!(b.app.bench.take.masked, [(now, turned)]);
+    assert_eq!(b.app.stand_doing(), Some(StandDoing::Held));
+    assert_eq!(b.app.shown_position(), Position::CrownDown);
+}
+
+/// #3658: a stand knocked during a plain Listen. Read away from where the
+/// card says, it is not known, and what was heard since the last good read
+/// is masked: the knock was somewhere in it.
+#[test]
+fn a_stand_knocked_while_listening_is_not_known_from_its_last_good_read() {
+    let (mut b, _log) = held(Position::DialDown, "knocked");
+    b.hears(30.0);
+    later(&mut b.app);
+    let good = b.now();
+    assert_eq!(
+        ASKED.with(|a| a.borrow().last().copied()),
+        Some(Position::DialDown)
+    );
+    b.hears(5.0);
+    assert!(b.app.masked_drawn().is_empty(), "held there still");
+
+    reads(Ok(false));
+    later(&mut b.app);
+    assert_eq!(b.app.stand_doing(), Some(StandDoing::NotKnown));
+    assert_eq!(waits(&b.app).as_deref(), Some("Position Not Known"));
+    assert!(!names_any(&card_texts(&mut b.app)));
+    b.hears(5.0);
+    let now = b.now();
+    assert_eq!(b.app.masked_drawn(), [(good, now)]);
+    // Kept as it was up to then.
+    b.app.stop();
+    let (_, m) = b.saved("kept");
+    assert_eq!(m.recordings[0].position.as_deref(), Some("DD"));
+    assert_eq!(m.recordings[0].masked, [[good, now]]);
+}
+
+/// Read with nothing against it, or not read at all, a stand is still
+/// where the card says; and none is read that something turns, that isn't
+/// known, or that nothing listens to.
+#[test]
+fn a_stand_is_lost_only_by_a_read_away_from_the_card() {
+    let (mut b, _log) = held(Position::DialDown, "unread");
+    b.hears(5.0);
+    reads(Err("its controller isn't connected".into()));
+    later(&mut b.app);
+    assert_eq!(b.app.stand_doing(), Some(StandDoing::Held));
+
+    let asked = || ASKED.with(|a| a.borrow().len());
+    reads(Ok(false));
+    let before = asked();
+    b.app.follow_stand_watch();
+    assert_eq!(asked(), before, "not every frame");
+    b.app.pick_position(Position::CrownDown);
+    later(&mut b.app);
+    assert_eq!(asked(), before, "a turn under way");
+    assert!(b.app.not_known_open().is_none());
+    b.app.stop();
+    b.arrives();
+    later(&mut b.app);
+    assert_eq!(asked(), before, "nothing listens");
+}

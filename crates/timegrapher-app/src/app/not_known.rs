@@ -25,14 +25,25 @@ pub(super) struct NotKnown {
 }
 
 impl TimegrapherApp {
-    /// Whether the card's stand is set up and connected and nobody knows
-    /// where it is.
+    /// Whether nobody knows where the card's stand is: set up and
+    /// connected, or left not set up by a Set Up that moved it.
     fn stand_not_known(&self) -> bool {
         use position_card::StandDoing::{EStopped, NotKnown};
         // Held by the E-STOP since, it is no better known.
-        matches!(self.stand_doing(), Some(NotKnown | EStopped))
-            && self.position_editable()
-            && self.stand_lost()
+        self.position_editable()
+            && (matches!(self.stand_doing(), Some(NotKnown | EStopped)) && self.stand_lost()
+                || self.left_by_set_up())
+    }
+
+    /// Whether Set Up moved the station's stand and closed with it unable
+    /// to turn to a pick: the watch isn't where the card had it, until the
+    /// person says where it is (Hugh 211 on #3657).
+    fn left_by_set_up(&self) -> bool {
+        self.stands.setup.is_none()
+            && self.station().stand.as_ref().is_some_and(|id| {
+                (self.stands.motions.get(id)).is_some_and(|m| m.set_up_moved())
+                    && stand_turn::unready(id).is_some()
+            })
     }
 
     /// Whether the station's stand is set up, so it turns to a position
@@ -96,9 +107,14 @@ impl TimegrapherApp {
     /// Each frame: whether the stand's position is known, and a take
     /// listening while it isn't masked from now on.
     pub(super) fn follow_not_known(&mut self) {
+        self.not_known_from(self.heard_now().unwrap_or(0.0));
+    }
+
+    /// [`Self::follow_not_known`], what is heard masked from `from` on.
+    pub(super) fn not_known_from(&mut self, from: f64) {
         self.bench.test.not_known = self.stand_not_known();
         if self.running() && self.not_known_open().is_none() {
-            self.open_not_known();
+            self.open_not_known(from);
         }
     }
 
@@ -107,12 +123,12 @@ impl TimegrapherApp {
     pub(super) fn take_starts(&mut self) {
         self.list_stands();
         self.bench.test.not_known = self.stand_not_known();
-        self.open_not_known();
+        self.open_not_known(self.heard_now().unwrap_or(0.0));
     }
 
-    /// The take is masked from what is heard now, where its stand's
-    /// position isn't known and nothing else has the stand.
-    fn open_not_known(&mut self) {
+    /// The take is masked from `from` on, where its stand's position isn't
+    /// known and nothing else has the stand.
+    fn open_not_known(&mut self, from: f64) {
         // A look or Find on the Stations page changes nothing here: the
         // position isn't known all the same. A pick's turn under way, held
         // or not, says where the take will be.
@@ -124,7 +140,6 @@ impl TimegrapherApp {
         if !self.bench.test.not_known || !free {
             return;
         }
-        let from = self.heard_now().unwrap_or(0.0);
         self.bench.take.not_known = Some(NotKnown {
             from,
             to: from,
@@ -249,10 +264,14 @@ impl TimegrapherApp {
             }
             _ => false,
         };
-        (stays && self.position_not_known()).then(|| words::PICKER_HOVER.into())
+        let why = match self.stand_turns_picks() {
+            true => words::PICKER_HOVER,
+            false => words::BY_HAND,
+        };
+        (stays && self.position_not_known()).then(|| why.into())
     }
 }
 
 #[cfg(test)]
 #[path = "not_known_tests.rs"]
-mod tests;
+pub(in crate::app) mod tests;
