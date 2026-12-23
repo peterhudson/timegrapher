@@ -2066,16 +2066,6 @@ mod tests {
             Some("Under 10 s")
         );
         assert_eq!(wait_short_title("No Beats Heard"), None);
-        let mark = "Not Used for Positions Test";
-        assert_eq!(
-            says(Wait::NotUsed { mark }),
-            pair(
-                mark,
-                "The test didn't use this stretch: nothing in it is read."
-            )
-        );
-        assert_eq!(wait_short_title(mark).as_deref(), Some("Not Used"));
-        assert_eq!(wait_short_title("Before Test"), None);
         assert_eq!(
             says(Wait::TestStart),
             pair(
@@ -2119,6 +2109,22 @@ mod tests {
                 "The figures need sound: nothing is being listened to."
             )
         );
+    }
+
+    /// A test's time not used says the strip's words for it, short where
+    /// they don't fit (#3392).
+    #[test]
+    fn a_tests_time_not_used_says_so() {
+        use super::Wait;
+        let mark = "Not Used for Positions Test";
+        let w = Wait::NotUsed { mark };
+        assert_eq!(w.title(), mark);
+        assert_eq!(
+            w.text(),
+            "The test didn't use this stretch: nothing in it is read."
+        );
+        assert_eq!(wait_short_title(mark).as_deref(), Some("Not Used"));
+        assert_eq!(wait_short_title("Before Test"), None);
     }
 
     #[test]
