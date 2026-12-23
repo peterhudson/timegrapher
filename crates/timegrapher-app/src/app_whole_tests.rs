@@ -941,6 +941,55 @@ fn a_stopped_take_saved_leaves_its_beats_for_its_open() {
     assert_eq!(beat_cache::encode(&log, 0.0), beat_cache::encode(&own, 0.0));
 }
 
+/// From Stop on, the Rate's hover names the clock its figure is on, in
+/// the words the take saved and opened again uses (#3640): the correction
+/// kept for its input, and why its clock log isn't used.
+#[test]
+fn a_stopped_takes_rate_hover_names_its_clock_as_its_file_does() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let base = std::env::temp_dir().join(format!("tg-stop-hover-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let cfg = SynthConfig {
+        bph: 28_800,
+        duration_s: 58.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    let mut app = stopped_listened(&base, &audio, |app| {
+        app.bench.recording.clock = Some(timegrapher_core::clockstore::DeviceClock {
+            device: "short return".into(),
+            id: None,
+            ppm: -20.0,
+            ppm_sd: None,
+            span_s: 600.0,
+            measured_utc: "2026-10-20T10:00:00Z".into(),
+            source: "measure".into(),
+        });
+    });
+    let said = |app: &TimegrapherApp| {
+        let rate = app
+            .reading()
+            .and_then(|r| r.rate_s_per_day)
+            .expect("a rate");
+        (rate, app.true_clock_words(rate).expect("a clock's words"))
+    };
+    let stopped = said(&app);
+    app.save_into(&base.join("saved"));
+    app.wait_for_save();
+    let saved = said(&app);
+    let kept = app.bench.session.saved_to().expect("saved").to_path_buf();
+    let opened = said(&opened_take(&kept));
+    let _ = std::fs::remove_dir_all(&base);
+    assert!(
+        (stopped.0 - opened.0).abs() < 1e-6,
+        "{stopped:?} {opened:?}"
+    );
+    assert_eq!(stopped.1, opened.1, "stopped");
+    assert_eq!(saved.1, opened.1, "saved");
+    assert!(opened.1.contains("not applied"), "{}", opened.1);
+}
+
 /// A take saved part way while listening, listened on, then stopped:
 /// that save holds less than the Stop read read, so nothing is kept for
 /// it, and the Save Again that follows into the same place is kept

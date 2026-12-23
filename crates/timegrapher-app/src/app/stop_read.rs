@@ -46,6 +46,8 @@ pub(in crate::app) struct StoppedTake {
     pub(in crate::app) live: LiveAnalyzer,
     inputs: OpenInputs,
     pub(in crate::app) clock: Option<timegrapher_core::clock::ClockFit>,
+    /// Where the clock came from, in core's words.
+    pub(in crate::app) clock_source: Option<String>,
     pub(in crate::app) breaks: Vec<timegrapher_core::breaks::Break>,
     pub(in crate::app) unlisted: Option<timegrapher_core::breaks::Unlisted>,
     /// The beats as the sound gave them, which core kept no copy of while
@@ -254,6 +256,7 @@ impl StoppedTake {
             live,
             inputs,
             clock,
+            clock_source,
             breaks,
             unlisted,
             unkept,
@@ -263,6 +266,7 @@ impl StoppedTake {
             live,
             inputs,
             clock,
+            clock_source,
             breaks,
             unlisted,
             unkept: unkept.map(Arc::new),

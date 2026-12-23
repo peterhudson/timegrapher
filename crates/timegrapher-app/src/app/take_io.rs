@@ -2711,7 +2711,7 @@ pub(super) struct Opened {
     trend: Vec<TrendPoint>,
     pub(super) clock: Option<timegrapher_core::clock::ClockFit>,
     /// Where the clock came from, in core's words.
-    clock_source: Option<String>,
+    pub(super) clock_source: Option<String>,
     /// Its USB lines, when core keeps them out of its clock (#2298).
     usb_not_used: Option<timegrapher_core::usbclock::UsbClock>,
     pub(super) breaks: Vec<timegrapher_core::breaks::Break>,

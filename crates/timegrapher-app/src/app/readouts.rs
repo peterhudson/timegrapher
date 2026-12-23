@@ -1465,11 +1465,11 @@ impl TimegrapherApp {
         steady::reading_breaks(self.bench.take.take_breaks.clone().unwrap_or_default(), log)
     }
 
-    /// The take's own clock error the readings are corrected by, ppm fast:
+    /// The take's own clock error the figures are corrected by, ppm fast:
     /// none where its clock log measures the clock too loosely to correct
     /// by (core's `ClockFit::corrects`).
     pub(super) fn take_rate_ppm(&self) -> Option<f64> {
-        self.take_rate_clock().map(|f| f.ppm)
+        Self::rate_clock(self.figures_clock().0).map(|f| f.ppm)
     }
 
     /// The take's own clock the readings are corrected on, where it
@@ -1487,6 +1487,19 @@ impl TimegrapherApp {
         clock.as_ref().filter(|f| f.corrects())
     }
 
+    /// The clock the figures are on and where it came from, in core's
+    /// words: just stopped, the take's as its saved take opens, which its
+    /// clock log is read for only then (#3640); else the take's on show.
+    fn figures_clock(&self) -> (&Option<timegrapher_core::clock::ClockFit>, Option<&str>) {
+        match self.stopped_take() {
+            Some(s) => (&s.clock, s.clock_source.as_deref()),
+            None => {
+                let t = &self.bench.take;
+                (&t.take_clock, t.take_clock_source.as_deref())
+            }
+        }
+    }
+
     /// The rate `rate` on the clock kept for the input, for the Rate
     /// figure's hover, while one is kept. Readings on a clock of their
     /// own (a take's, or while listening the clock it would be reopened
@@ -1495,7 +1508,8 @@ impl TimegrapherApp {
     /// before the first poll puts the readings on it (a take opened keeps
     /// no input clock, Walter).
     pub(super) fn true_clock_words(&self, rate: f64) -> Option<String> {
-        if let Some(f) = &self.bench.take.take_clock {
+        let (clock, source) = self.figures_clock();
+        if let Some(f) = clock {
             // What a log measured but doesn't apply, and why, in core's words.
             let note = f.withheld.map(|w| {
                 let note = w.note();
@@ -1512,12 +1526,7 @@ impl TimegrapherApp {
                 ));
             }
             let ppm = timegrapher_core::clock::ppm_words(f.ppm, Some(f.ppm_sd));
-            let from = self
-                .bench
-                .take
-                .take_clock_source
-                .as_deref()
-                .map_or(String::new(), |s| format!(", {s}"));
+            let from = source.map_or(String::new(), |s| format!(", {s}"));
             // The recording's USB lines set the rate over a log kept for its
             // breaks: what the log measured follows.
             let note = note.map_or(String::new(), |n| format!(" {n}."));
