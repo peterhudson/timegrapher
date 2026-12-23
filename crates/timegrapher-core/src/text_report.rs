@@ -443,8 +443,8 @@ fn notes(readings: &[Reading], ix: &StateIndices, name: &dyn Fn(Position) -> Str
 }
 
 /// The conditions found in one position's measurement, as plain facts:
-/// no regular beat, clipping, a short stretch of beats, and how its beat
-/// error and sides were read.
+/// no regular beat, clipping, a short stretch of beats, how its beat
+/// error and sides were read, and what was left out as another watch's.
 pub fn conditions(label: &str, bph_set: Option<u32>, m: &Measurement) -> Vec<String> {
     let mut out = Vec::new();
     if !m.watch_heard {
@@ -461,7 +461,11 @@ pub fn conditions(label: &str, bph_set: Option<u32>, m: &Measurement) -> Vec<Str
             format!("{label}: clipping on {pct:.0}% of beats")
         });
     }
-    out.extend(m.caveats.iter().filter_map(|c| caveat_condition(label, c)));
+    // Another watch heard in part of it (#3723); alone, it is said above.
+    out.extend(m.caveats.iter().filter_map(|c| match c {
+        Caveat::OtherRateHeard { .. } if !m.watch_heard => None,
+        c => caveat_condition(label, c),
+    }));
     out
 }
 
@@ -477,6 +481,14 @@ fn caveat_condition(label: &str, c: &Caveat) -> Option<String> {
             "{label}: Tick and Tock named by the beat count across {count} break{}, \
              not told apart by their sound",
             crate::measure::plural(*count)
+        )),
+        Caveat::OtherRateHeard {
+            heard,
+            from_s,
+            to_s,
+        } => Some(format!(
+            "{label}: {:.0} s heard at {heard} bph left out",
+            to_s - from_s
         )),
         _ => None,
     }

@@ -128,6 +128,29 @@ fn a_position_says_how_its_beat_error_was_given() {
     assert_eq!(caveat_condition("Dial Up", &Caveat::LiftUnknown), None);
 }
 
+/// A position with another watch in part of it says how much was left out
+/// and at which rate; with that watch alone, only the rate heard (#3723).
+#[test]
+fn a_position_says_how_much_was_another_watchs() {
+    let other = Caveat::OtherRateHeard {
+        heard: 28_800,
+        from_s: 100.2,
+        to_s: 140.0,
+    };
+    let mut m = Measurement {
+        watch_heard: true,
+        caveats: vec![other],
+        ..at_rate(Position::CB, 0.0).measurement
+    };
+    let said = |m: &Measurement| conditions("Dial Down", Some(21_600), m);
+    assert_eq!(said(&m), ["Dial Down: 40 s heard at 28800 bph left out"]);
+    m.watch_heard = false;
+    assert_eq!(
+        said(&m),
+        ["Dial Down: Heard at 28800 bph, not at the test's beat rate"]
+    );
+}
+
 /// Each report names a position in its notes as its table names it
 /// (Hugh 102 on #2128): Dynamic Poise by the hour, "Crown Down (9H)",
 /// the Positions Test with both codes, "Crown Up (CU, 3H)".

@@ -244,3 +244,64 @@ fn a_cycled_run_is_not_asked_for_the_rate_heard() {
     assert!(t.six.0.len() == 2, "{said}");
     assert!(!said.contains("14400"), "{said}");
 }
+
+/// A test whose last stop holds only another watch says that watch's rate
+/// on the cards and the Tick Tock Profile at the take's end, and on the
+/// strip dragged as far as it goes, with a settle or without; with nothing
+/// heard there, it gives the last figures, as before. Moved back into the
+/// stop before, the cards read it (#3723).
+#[test]
+fn a_test_ending_on_another_watch_names_its_rate_on_the_cards() {
+    let stops = [
+        ("DU", 21_600),
+        ("DD", 28_800),
+        ("DD", 28_800),
+        ("CD", 21_600),
+    ];
+    for (last, settle_s) in [(21_600, 0.0), (21_600, 10.0), (0, 0.0)] {
+        let mut stops = stops;
+        stops[3].1 = last;
+        let dir = take("ends", &stops, true);
+        settle(&dir, &[0.0, 0.0, 0.0, settle_s]);
+        let mut app = reopened(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        let what = format!("{last} bph, settle {settle_s} s");
+        let words = |app: &TimegrapherApp| app.cards_state(app.card_reading()).2.map(|w| w.0);
+        let says = (last > 0).then(|| "21600 bph Heard".to_string());
+        assert_eq!(words(&app), says, "{what}");
+        let end = app.strip_end_s();
+        assert_eq!(app.profiles_at(end).wait, says, "{what}, the profile");
+        let note = app.strip_note_shown(false, &[], false, end);
+        let named = note.is_some_and(|n| n.contains("21600 bph Heard"));
+        assert_eq!(named, says.is_some(), "{what}, the strip");
+        if settle_s == 0.0 {
+            app.bench.panes_view.strip_end = Some(99.0);
+            assert_eq!(words(&app), says, "{what}, dragged on");
+        }
+        app.bench.panes_view.strip_end = Some(70.0);
+        assert_eq!(words(&app), None, "{what}, moved back");
+        assert!(app.card_reading().and_then(|r| r.rate_s_per_day).is_some());
+    }
+}
+
+/// A stop heard in part at another rate says under the table how much of
+/// it was left out, and its figures are the other part's (#3723).
+#[test]
+fn a_stop_partly_another_watchs_says_what_was_left_out() {
+    let stops = [
+        ("DU", 28_800),
+        ("DU", 28_800),
+        ("DD", 21_600),
+        ("DD", 28_800),
+    ];
+    let dir = take("part", &stops, true);
+    let app = reopened(&dir);
+    let t = app.free_table(&egui::Context::default()).expect("a table");
+    let _ = std::fs::remove_dir_all(&dir);
+    let dd = t.six.0.iter().find(|r| r.position == P::CB).expect("read");
+    assert!(dd.measurement.rate_s_per_day.is_some());
+    let notes = guided::opened_test_table(&t, &app.free_marks(&t)).notes;
+    let note = "Dial Down (DD): 25 s heard at 21600 bph left out";
+    assert!(notes.iter().any(|n| n == note), "{notes:?}");
+    assert!(!notes.iter().any(|n| n.contains("Dial Up")), "{notes:?}");
+}
