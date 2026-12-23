@@ -297,7 +297,8 @@ impl SetUp {
             return Err(format!("the stands' settings can't be read: {e}"));
         }
         let store = p.ok_or("there is no settings folder")?;
-        let bench = Bench::open(Some(&info.port))?;
+        let mut bench = Bench::open(Some(&info.port))?;
+        (bench.controller().let_go(&id.bus_ids)).map_err(|e| e.to_string())?;
         let mut s = SetUp::on(bench, id.clone(), store);
         s.stop_on(e_stop);
         Ok(s)

@@ -615,6 +615,19 @@ pub fn sim_slow(n: usize, counts: u16) {
     }
 }
 
+/// Simulated controller `n` as one unplugged part way through a move: its
+/// rotation servo under way, and nothing driving it.
+#[cfg(feature = "sim")]
+pub fn sim_left_turning(n: usize) {
+    use super::feetech::{Bus, Torque, MID_POSITION};
+    let mut bus = Bus::new(port::sim_stream(n, false));
+    let id = port::SIM_ROTATION_ID;
+    let sent = (bus.set_goal_speed(id, 1))
+        .and_then(|_| bus.set_torque(id, Torque::On))
+        .and_then(|_| bus.set_goal_position(id, MID_POSITION / 2));
+    sent.expect("a simulated bus answers");
+}
+
 /// Whether a servo of simulated controller `n` has its torque on, seen
 /// without a word on its bus.
 #[cfg(feature = "sim")]

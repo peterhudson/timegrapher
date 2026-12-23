@@ -270,7 +270,11 @@ reaches the window, though the app is busy; while the window is over
 0.75 s in one frame and can't get an Esc, it holds where it is, torque
 on, then goes on (#3536, core's `stand::window`). Quitting stops every
 moving stand too, before anything is saved, and waits until its torque is
-off, at most 3 s for Set Up's and Find Pairs' (#3587). While any stand is held, Find
+off, at most 3 s for Set Up's and Find Pairs' (#3587). Both switch off a
+servo nothing in the app drives too, one whose controller was unplugged
+part way through a turn and plugged in again, whatever window is open, and
+so does opening a stand to turn it; one that doesn't answer is asked again
+every 2 s while it is held (#3655). While any stand is held, Find
 Stands, Find Pairs, each Stand menu and Remove Station (#3420) are
 greyed, saying why, and so is Start Test on a held station (#3458); a
 Stand menu is greyed too while a test, plan or turn has its stand. Each

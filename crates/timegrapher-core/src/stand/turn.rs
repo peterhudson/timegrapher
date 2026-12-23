@@ -473,8 +473,9 @@ impl Turner {
 
     /// Open the controller of stand `id`, wherever it is plugged in now,
     /// for a test: a move stops part way, its torque off, once `stop` is
-    /// set. Moves nothing. Refused when the stand isn't connected, its
-    /// settings can't be read, or Set Up hasn't given both servos their
+    /// set. Moves nothing, and lets both servos go
+    /// ([`Controller::let_go`]). Refused when the stand isn't connected,
+    /// its settings can't be read, or Set Up hasn't given both servos their
     /// zeros and limits. A refusal names positions in `names`.
     pub fn open(
         id: &StandId,
@@ -498,9 +499,11 @@ impl Turner {
         let info = (infos.iter())
             .find(|i| i.has(&id.controller))
             .ok_or_else(|| format!("its controller isn't connected ({})", id.detail()))?;
+        let mut bench = Bench::open(Some(&info.port))?;
+        // Before anything can refuse (#3655).
+        (bench.controller().let_go(&id.bus_ids)).map_err(|e| e.to_string())?;
         let (_, store, unreadable) = load_store();
         let (stand, tilt, rotation) = kept_set_up(&store, unreadable, id)?;
-        let mut bench = Bench::open(Some(&info.port))?;
         bench.controller().stop_on(Some(stop));
         Ok(Turner {
             names,

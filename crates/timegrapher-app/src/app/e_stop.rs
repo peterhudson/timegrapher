@@ -29,9 +29,10 @@ use super::stand_turn::{HeldAt, TestStand};
 use super::*;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::sync::Weak;
+use std::sync::{Arc, Weak};
 use timegrapher_core::plan;
 use timegrapher_core::stand::pairing::{self, StandId};
+use timegrapher_core::stand::turn::Turner;
 pub(super) use timegrapher_core::stand::window::QUIT_WAIT;
 
 /// The held station's Current Position card, under its name, and the
@@ -328,6 +329,27 @@ fn read_back(
     rx
 }
 
+/// Open each of `stands` once more, on a thread of its own, which takes its
+/// torque off: one unplugged part way through a turn goes on with nothing
+/// here driving it (#3655). One not plugged in, or held open by its own
+/// thread, is refused.
+fn let_go(stands: impl Iterator<Item = StandId>) -> Option<Weak<AtomicBool>> {
+    let stands: Vec<StandId> = stands.collect();
+    if stands.is_empty() {
+        return None;
+    }
+    let ends = Arc::new(AtomicBool::new(true));
+    let ending = Arc::downgrade(&ends);
+    let _ = std::thread::Builder::new()
+        .name("stands let go".into())
+        .spawn(move || {
+            for id in stands {
+                drop(Turner::open(&id, Arc::clone(&ends), Default::default()));
+            }
+        });
+    Some(ending)
+}
+
 /// Now, local time, as the sheet says when it stopped.
 fn local_now() -> String {
     chrono::Local::now().format("%H:%M").to_string()
@@ -482,6 +504,11 @@ impl TimegrapherApp {
             }
         }
         e.rows.sort_by_key(|r| r.station);
+        // The read-backs, which let each stand go, wait for Set Up to
+        // close, and its own port may have been unplugged under it.
+        if self.stands.setup.is_some() || self.stands.hold.is_some() {
+            let_go((self.stations.iter()).filter_map(|s| s.stand.clone()));
+        }
         self.e_stop_follow();
     }
 
@@ -565,6 +592,9 @@ impl TimegrapherApp {
         self.stands.backs.clear();
         let mut ending = std::mem::take(&mut self.stands.set_ups);
         ending.extend(self.stands.find.stop_to_quit());
+        ending.extend(let_go(
+            (self.stations.iter()).filter_map(|s| s.stand.clone()),
+        ));
         ending
     }
 
@@ -767,6 +797,10 @@ impl TimegrapherApp {
             if let (true, true, Some(id)) = (list || r.unplugged.is_none(), failed, &id) {
                 let was = r.unplugged.replace(!plugged_in(id));
                 again |= was == Some(true) && r.unplugged == Some(false);
+                // Plugged in, it may not have heard: let go again.
+                if !again && r.unplugged == Some(false) {
+                    let_go([id.clone()].into_iter());
+                }
             }
             if again {
                 (r.read, r.tick, r.unplugged) = (None, true, None);

@@ -1602,3 +1602,25 @@ fn a_servo_blocked_as_it_goes_on_after_a_hold_stalls() {
     assert!(stalled, "{end:?}");
     assert!((1.0..1.5).contains(&took), "{took} s");
 }
+
+/// Letting go asks again until a servo reads off (Vernon 416 on
+/// #3655), and asks every servo though one never answers.
+#[test]
+fn letting_go_asks_again_and_asks_every_servo() {
+    let bus = sim(1000);
+    let mut c = controller(&bus);
+    for id in [1, 2] {
+        c.bus.set_torque(id, Torque::On).unwrap();
+    }
+    for lost in [Fault::Unheard, Fault::Drop] {
+        bus.bus().queue_fault(lost);
+    }
+    c.let_go(&[1, 2]).unwrap();
+    assert_eq!([1, 2].map(|id| bus.bus().torque_on(id)), [Some(false); 2]);
+    c.bus.set_torque(2, Torque::On).unwrap();
+    for _ in 0..REPLY_TRIES {
+        bus.bus().queue_fault(Fault::Drop);
+    }
+    assert!(c.let_go(&[1, 2]).is_err());
+    assert_eq!(bus.bus().torque_on(2), Some(false));
+}

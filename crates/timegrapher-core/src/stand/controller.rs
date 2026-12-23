@@ -415,6 +415,26 @@ impl Controller {
         first.map_or(Ok(()), |e| Err(e.into()))
     }
 
+    /// Before anything drives them, switch the torque off on the servos on
+    /// `ids`, each asked again until it reads off, up to [`REPLY_TRIES`]
+    /// times: one whose controller was unplugged part way through a move
+    /// goes on, and holds there, with nothing driving it (#3655).
+    pub(crate) fn let_go(&mut self, ids: &[u8]) -> Result<()> {
+        let mut all = Ok(());
+        // Every one is asked, though one fails.
+        for &id in ids {
+            let off = self.again(|b| {
+                b.set_torque(id, Torque::Off)?;
+                match b.torque(id)?.value {
+                    Torque::Off => Ok(()),
+                    Torque::On => Err(feetech::Error::NoReply),
+                }
+            });
+            all = all.and(off.map_err(ControlError::from));
+        }
+        all
+    }
+
     /// Give the servo on `id` the bus ID `new_id`, kept through power off
     /// ([`feetech::Bus::set_id`]). Moves nothing.
     pub(crate) fn set_bus_id(&mut self, id: u8, new_id: u8) -> Result<()> {
