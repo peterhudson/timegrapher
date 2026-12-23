@@ -63,6 +63,10 @@ impl TimegrapherApp {
         match tab.map(|i| self.bench_at(i)) {
             Some(b) if b.running() => Some(format!("{title} is listening.")),
             Some(b) if b.recording.batch.is_some() => Some(format!("{title} is reading a take.")),
+            // Between its steps too, when it doesn't listen (#3487).
+            Some(b) if b.plan_running_at(plan_run::plan_clock()) => {
+                Some(format!("{title} is running a test plan."))
+            }
             _ if set_up.is_some() => {
                 let test = set_up.map_or("", test_name);
                 Some(format!("{title} has a {test} set up."))
@@ -165,19 +169,17 @@ impl TimegrapherApp {
 
     /// Why New Take's buttons are greyed, said beside its title. With no
     /// station free: on a take's own tab, its refusal, which points to +;
-    /// with one station, the Bench's busy words; else that every station
-    /// is busy. Then a watch some station already listens to.
+    /// with one station, the Bench's busy words, or the station's own
+    /// between a plan's steps (#3487); else that every station is busy.
+    /// Then a watch some station already listens to.
     pub(super) fn new_take_why(&self) -> Option<String> {
         if self.free_stations().is_empty() {
-            let why = self
-                .mic_refused()
-                .or_else(|| {
-                    (self.stations.len() < 2)
-                        .then(|| self.watches_busy())
-                        .flatten()
-                })
-                .unwrap_or(EVERY_STATION_BUSY);
-            return Some(why.to_string());
+            let one = self.shown_station().filter(|_| self.stations.len() < 2);
+            let why = (self.mic_refused())
+                .or_else(|| one.and_then(|_| self.watches_busy()))
+                .map(str::to_string)
+                .or_else(|| one.and_then(|s| self.station_busy(s)));
+            return why.or_else(|| Some(EVERY_STATION_BUSY.to_string()));
         }
         self.listening_words(self.watches_view.shown().watch.as_deref()?, false)
     }
