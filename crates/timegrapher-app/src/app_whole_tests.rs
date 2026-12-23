@@ -909,8 +909,8 @@ fn a_stopped_take_of_two_watches_reads_one_and_names_the_other() {
         generate(&cfg, |_| 270.0, |_| 0.0)
     };
     for ((a, a_s), (b, b_s)) in [
-        ((28_800, 45.0), (21_600, 90.0)),
-        ((21_600, 90.0), (28_800, 45.0)),
+        ((28_800, 30.0), (21_600, 60.0)),
+        ((21_600, 60.0), (28_800, 30.0)),
     ] {
         let mut audio = watch(a, a_s, 43.0, 1.0);
         audio.samples.extend(watch(28_800, 20.0, 0.0, 0.0).samples);
