@@ -2378,35 +2378,59 @@ unix_s,frames
         assert!((fit.ppm - 30.0).abs() < 0.01, "{fit:?}");
     }
 
-    /// A step back is taken out beside a sleep before it, and again when a
-    /// listed short pause has the log fitted a second time.
+    /// A step back is taken out beside a sleep before it or after it, and
+    /// again when a listed short pause has the log fitted a second time.
     #[test]
     fn a_clock_set_back_leaves_a_pause_its_gap() {
-        let mut pairs = set_back(0.6, 30.0);
-        for q in &mut pairs[120..] {
-            q.1 += 100.0;
+        for woke in [120, 270] {
+            let mut pairs = set_back(0.6, 30.0);
+            for q in &mut pairs[woke..] {
+                q.1 += 100.0;
+            }
+            let mut fit = ClockFit::new(&pairs).unwrap();
+            let slept = |fit: &ClockFit| {
+                let b = fit.breaks.iter().find(|b| b.gap_s > 50.0).unwrap();
+                assert!((b.gap_s - 100.0).abs() < 1e-3, "{fit:?}");
+                assert_eq!(b.audio_s, woke as f64 * 10.0);
+                assert!((fit.ppm - 30.0).abs() < 0.01, "{fit:?}");
+            };
+            slept(&fit);
+            assert_eq!(fit.breaks.len(), 1);
+            fit.place_breaks(&[Break {
+                audio_s: 2505.0,
+                gap_s: 0.0,
+            }]);
+            slept(&fit);
+            assert_eq!(fit.breaks.len(), 2, "{:?}", fit.breaks);
         }
-        let mut fit = ClockFit::new(&pairs).unwrap();
-        let slept = |fit: &ClockFit| {
-            let b = fit.breaks.iter().find(|b| b.gap_s > 50.0).unwrap();
-            assert!((b.gap_s - 100.0).abs() < 1e-3, "{fit:?}");
-            assert_eq!(b.audio_s, 1200.0);
-            assert!((fit.ppm - 30.0).abs() < 0.01, "{fit:?}");
-        };
-        slept(&fit);
-        assert_eq!(fit.breaks.len(), 1);
-        fit.place_breaks(&[Break {
-            audio_s: 2505.0,
-            gap_s: 0.0,
-        }]);
-        slept(&fit);
-        assert_eq!(fit.breaks.len(), 2, "{:?}", fit.breaks);
+        // Set back within a listed pause, it is that break's step alone.
+        let pairs = set_back(0.6, 0.0);
+        let found = breaks::from_clock_at(&pairs, &[1795.0]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(breaks::steps_back(&pairs, &found), []);
+    }
+
+    /// The entries after a step back have their own offset, so the error
+    /// is only as sure as the scatter within each stretch makes it.
+    #[test]
+    fn a_clock_set_back_widens_the_standard_error() {
+        let mut pairs = noisy_log(40, 10.0, 0.0, 0.002, 0, 0.0, 3);
+        for q in &mut pairs[20..] {
+            q.1 -= 0.6;
+        }
+        let back = ClockFit::new(&pairs).unwrap();
+        for q in &mut pairs[20..] {
+            q.1 += 60.0;
+        }
+        let paused = ClockFit::new(&pairs).unwrap();
+        let ratio = back.ppm_sd / paused.ppm_sd;
+        assert!((ratio - 1.0).abs() < 1e-6, "{back:?} {paused:?}");
     }
 
     /// Entries that come in late and fall back are not the clock set back:
     /// a late one or two, one far later than the drain after it (too little
-    /// of that rise is kept for a break), and a 60 s stall read 60, 50, … 0 s late (the
-    /// entries after it pull its gap down).
+    /// of that rise is kept for a break), and a 60 s stall read 60, 50, …
+    /// 0 s late (the entries after it pull its gap down).
     #[test]
     fn late_entries_falling_back_are_no_step_back() {
         for late in [
@@ -2425,6 +2449,18 @@ unix_s,frames
             let lost: f64 = fit.breaks.iter().map(|b| b.gap_s).sum();
             assert!(lost < 5.0, "{late:?}: {:?}", fit.breaks);
         }
+        // A step back under the limit is none for a late entry before it,
+        // and late entries after a longer one are one step still.
+        let mut pairs = set_back(0.3, 0.0);
+        pairs[179].1 += 0.3;
+        assert_eq!(breaks::steps_back(&pairs, &[]), []);
+        let mut pairs = set_back(100.0, 0.0);
+        for (q, l) in pairs[180..].iter_mut().zip([40.0, 30.0, 20.0, 10.0]) {
+            q.1 += l;
+        }
+        assert_eq!(breaks::steps_back(&pairs, &[]).len(), 1);
+        let listed = breaks::from_clock_at(&pairs, &[1795.0]);
+        assert_eq!(breaks::steps_back(&pairs, &listed), []);
         // Nor is a card's own drift, over a long run.
         let slow: Vec<(f64, f64)> = (0..5000)
             .map(|i| (i as f64 * 60.0, i as f64 * 60.0 * card_scale(150.0)))
