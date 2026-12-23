@@ -19,8 +19,8 @@ name: Gates
 #   GATES_APP_KEY), because what the built-in token does starts no other
 #   workflow: a PR it marked ready would never run full CI, and a merge it
 #   made would never run main's CI. The app cannot bypass main's ruleset.
-# - The repository variable AUTO_MERGE is the off switch: "on" marks ready
-#   and merges, "ready" only marks ready, anything else (or unset) only posts
+# - The repository variable AUTO_MERGE is the off switch: "on" marks ready,
+#   merges main in and merges, "ready" only marks ready, anything else (or unset) only posts
 #   the status.
 on:
   issue_comment:

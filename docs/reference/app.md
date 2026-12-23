@@ -3489,7 +3489,7 @@ without asking, except a Quick Listen take's: New Session, opening a
 recording, starting a take of a watch, closing the window and File > Quit
 ask whether to save it first, while unsaved Quick Listen sound goes
 without a question, unless a watch is picked or a New Test set up over
-it. Until it is
+it, and the hover on its "Not saved" says so. Until it is
 saved it is kept in a folder of the app's own (`timegrapher/unsaved`
 under `~/.local/share` on Linux, `~/Library/Application Support` on a
 Mac, `%LOCALAPPDATA%` on Windows), which the system doesn't clear. When
@@ -3498,10 +3498,14 @@ the Dock, which can't be held back; on any system, a logout or a
 shutdown) with more than 5 s of unsaved sound other than a Quick Listen
 take's, or is stopped by a crash,
 the sound stays there, and the next start says so in the status bar,
-**Unsaved Take Found…**, which opens the message with when it started (in this computer's time), its length and
+**Unsaved Take Found…** (with more than one, their number, "3 Unsaved
+Takes Found…"), which opens the message with when it started (in this computer's time), its length and
 size, and **Open** (analysed here with the calibre, escapement, lift angle, beat rate and position it was heard with, from its `session.json`, as No Watch; sound kept by a version before #2396 has no calibre there, so opens with Calibre Not Set; offered again next time, #2376),
 **Move To…** (the recording's folder moved into one you pick, to open
-with Open Folder…), **Delete…** (asking first) and **Later**. When the
+with Open Folder…), **Delete…** (asking first) and **Later**, which leaves it for the next
+start. With more than one, the message says how many are left and goes on
+to the next once one is answered, Later included; with several stations
+it says which one recorded it, "This one was recorded on Station 2." (#3453). When the
 sound was from a take recording into its own folder as it went, that take
 already holds all of it but its last few seconds, so what is kept is a
 copy, and not of all of it: each closed hour the take holds whole is deleted

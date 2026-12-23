@@ -896,11 +896,6 @@ impl TimegrapherApp {
                     ui.add(egui::Label::new(words).wrap());
                 }
             });
-        // The press on Set Up… lifts Settings to the top on the frame Set
-        // Up first shows, so Set Up is kept above it.
-        if !egui::Popup::is_any_open(ctx) {
-            ctx.move_to_top(modal.response.layer_id);
-        }
         // A click outside stops a moving stand first.
         let s = self.stands.setup.as_mut().expect("shown above");
         if modal.should_close() {

@@ -589,7 +589,7 @@ impl TimegrapherApp {
             _ => (egui::Align2::CENTER_TOP, [0.0, 48.0]),
         };
         let area = egui::Modal::default_area(id).anchor(anchor.0, anchor.1);
-        egui::Modal::new(id)
+        theme::sheet(id)
             .area(area)
             .backdrop_color(egui::Color32::from_black_alpha(40))
             .show(ctx, |ui| {
@@ -933,11 +933,11 @@ impl TimegrapherApp {
             return self.streamed_notice(ui, &k, &to);
         }
         let (mut open, mut move_to, mut delete, mut later) = (false, false, false, false);
-        let what = k.notice();
+        let what = self.kept_lead(&k) + &k.notice();
         notice(ui, Some(theme::Alert::Warning), &what, |ui| {
             later = ui
                 .add(egui::Button::new("Later").frame_when_inactive(false))
-                .on_hover_text("Leave it where it is: it is offered again next time")
+                .on_hover_text(LATER_HINT)
                 .clicked();
             delete = ui
                 .add(egui::Button::new("Delete…"))
@@ -974,7 +974,7 @@ impl TimegrapherApp {
         } else if delete {
             self.bench.keeping.kept_delete_ask = Some(k.dir.clone());
         } else if later {
-            self.bench.keeping.kept.clear();
+            self.bench.keeping.kept.remove(0);
         }
     }
 
@@ -987,8 +987,9 @@ impl TimegrapherApp {
         let name = to
             .file_name()
             .map_or_else(|| to.display().to_string(), |n| n.to_string_lossy().into());
+        let lead = self.kept_lead(k);
         let what = format!(
-            "Open Timegrapher stopped while \"{name}\" was recording into its folder: the take \
+            "{lead}Open Timegrapher stopped while \"{name}\" was recording into its folder: the take \
              there holds all but its last few seconds. A copy with those seconds is \
              kept too, {}. Open the take, or delete the copy?",
             size_text(k.bytes),
@@ -996,7 +997,7 @@ impl TimegrapherApp {
         notice(ui, Some(theme::Alert::Warning), &what, |ui| {
             later = ui
                 .add(egui::Button::new("Later").frame_when_inactive(false))
-                .on_hover_text("Leave the copy where it is: it is offered again next time")
+                .on_hover_text(LATER_HINT)
                 .clicked();
             delete = ui
                 .add(egui::Button::new("Delete Copy…"))
@@ -1015,7 +1016,7 @@ impl TimegrapherApp {
         } else if delete {
             self.bench.keeping.kept_delete_ask = Some(k.dir.clone());
         } else if later {
-            self.bench.keeping.kept.clear();
+            self.bench.keeping.kept.remove(0);
         }
     }
 
@@ -1084,7 +1085,7 @@ impl TimegrapherApp {
         let mut private = timegrapher_core::redact::Redactor::from_env();
         let text = applog::crash_text(&path, &mut private);
         let (mut report, mut show, mut dismiss) = (false, false, false);
-        notice(
+        let notice = notice(
             ui,
             Some(theme::Alert::Warning),
             "The timegrapher closed unexpectedly last time. Make a report?",
@@ -1112,14 +1113,20 @@ impl TimegrapherApp {
             },
         );
         if self.bench.keeping.crash_shown {
-            crate::theme::scroll(egui::ScrollArea::vertical())
-                .id_salt("crash-record")
-                .max_height(200.0)
-                .show(ui, |ui| {
-                    ui.add(
-                        egui::Label::new(RichText::new(&text).monospace().small()).selectable(true),
-                    );
-                });
+            // Placed under the notice by hand: the pop-over leaves no height
+            // there, and egui would start it halfway back up the notice, over
+            // its buttons (#3595).
+            let below = notice.rect.height() + ui.spacing().item_spacing.y;
+            let mut under = notice.rect.translate(Vec2::Y * below);
+            under.set_height(200.0);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(under), |ui| {
+                crate::theme::scroll(egui::ScrollArea::vertical())
+                    .id_salt("crash-record")
+                    .show(ui, |ui| {
+                        let text = RichText::new(&text).monospace().small();
+                        ui.add(egui::Label::new(text).selectable(true));
+                    });
+            });
         }
         if show {
             self.bench.keeping.crash_shown = !self.bench.keeping.crash_shown;
@@ -1183,6 +1190,9 @@ impl TimegrapherApp {
 pub(super) fn yes_no<R>(choice: Option<bool>, modal: &egui::ModalResponse<R>) -> Option<bool> {
     choice.or_else(|| modal.should_close().then_some(false))
 }
+
+/// Later's hover on an unsaved take's notice, which goes on to the next.
+const LATER_HINT: &str = "Leave it where it is: it is offered again at the next start";
 
 /// The title of the question before Remove Station closes a listening
 /// station's tab (Hugh 198).
