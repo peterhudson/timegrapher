@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::app::card_turn::tests::{found, idle};
-use crate::app::not_known::tests::{card_texts, names_any, waits, Heard};
+use crate::app::not_known::tests::{card_texts, names_any, opened, waits, Heard};
 use crate::app::stand_turn::tests::{open_fakes, Log};
 use std::cell::RefCell;
 
@@ -168,11 +168,59 @@ fn a_knock_while_the_stand_isnt_read_is_masked_from_the_last_good_read() {
         later(&mut b.app);
         assert_eq!(b.app.stand_doing(), Some(StandDoing::NotKnown));
         assert_eq!(b.app.masked_drawn(), [(good, b.now())], "{set_up}");
-        // The next take is read from its own start.
+        // A new take has no second of the one before.
         b.app.stop();
-        let id = b.app.station().stand.clone().unwrap();
-        b.app.bench.test.stand_watch.good = Some(((id, Position::DialDown), good));
         b.app.take_starts();
-        assert!(b.app.bench.test.stand_watch.good.is_none());
+        let known = b.app.bench.test.stand_watch.good.as_ref();
+        assert_eq!(known.map(|g| g.1), Some(0.0));
     }
+}
+
+/// Walter 299 on #3658: a crash, or a Save, while the position isn't known
+/// keeps none of that time under the old one.
+#[test]
+fn a_take_cut_off_or_saved_after_a_knock_ends_its_position_there() {
+    let (mut b, _log) = held(Position::DialDown, "knock-kept");
+    b.hears(60.0);
+    later(&mut b.app);
+    let good = b.now();
+    reads(Ok(false));
+    b.hears(5.0);
+    later(&mut b.app);
+    b.hears(60.0);
+    let end = b.now();
+    let left = opened(&b.cut_off("left"));
+    let read_to = left.bench.session.ends().0.expect("read to the knock");
+    assert!((read_to - good).abs() < 0.1, "{read_to}, {good}");
+    assert_eq!(left.shown_position(), Position::DialDown);
+
+    let (_, m) = b.saved("kept");
+    assert_eq!(m.recordings[0].position.as_deref(), Some("DD"));
+    assert_eq!(m.recordings[0].masked, [[good, end]]);
+    assert!(b.app.not_known_open().is_some(), "listening goes on");
+}
+
+/// Vernon 416 on #3658: knocked before Listen, or while stopped, a stand is
+/// not known from where the sound starts or carries on, however much was
+/// heard before the first frame.
+#[test]
+fn a_stand_knocked_while_nothing_listens_is_not_known_from_the_start() {
+    let (mut b, _log) = held(Position::DialDown, "before");
+    b.hears(0.2);
+    reads(Ok(false));
+    later(&mut b.app);
+    b.hears(20.0);
+    assert_eq!(b.app.masked_drawn(), [(0.0, b.now())]);
+    assert!(b.app.never_placed(), "in no position");
+
+    reads(Ok(true));
+    let (mut b, _log) = held(Position::DialDown, "stopped");
+    b.hears(30.0);
+    later(&mut b.app);
+    let stopped = b.now();
+    b.app.bench.test.stand_watch.good = None;
+    b.app.pause();
+    b.app.follow_stand_watch();
+    let known = b.app.bench.test.stand_watch.good.as_ref();
+    assert_eq!(known.map(|g| g.1), Some(stopped));
 }

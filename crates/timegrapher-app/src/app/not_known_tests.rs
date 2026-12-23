@@ -87,6 +87,17 @@ impl Heard {
         self.app.follow_not_known();
     }
 
+    /// What a crash now would leave of the take.
+    pub(in crate::app) fn cut_off(&self, to: &str) -> std::path::PathBuf {
+        let recorder = self.app.bench.session.recorder.as_ref().unwrap();
+        let to = self.dir.join(to);
+        std::fs::create_dir_all(&to).unwrap();
+        for f in std::fs::read_dir(recorder.dir()).unwrap().flatten() {
+            std::fs::copy(f.path(), to.join(f.file_name())).unwrap();
+        }
+        to
+    }
+
     /// The take saved now, and its session file.
     pub(in crate::app) fn saved(&mut self, to: &str) -> (std::path::PathBuf, Manifest) {
         self.app.save_into(&self.dir.join(to));
@@ -238,7 +249,7 @@ fn the_position_kept_from_before_is_named_nowhere() {
 }
 
 /// The take at `at` opened in an app of its own.
-fn opened(at: &std::path::Path) -> TimegrapherApp {
+pub(in crate::app) fn opened(at: &std::path::Path) -> TimegrapherApp {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.start_batch(at);
     let began = std::time::Instant::now();
@@ -259,18 +270,7 @@ fn a_take_cut_off_before_any_pick_opens_in_no_position() {
     open_fakes(&log);
     let mut b = Heard::from(idle(), "cut-off");
     b.hears(32.0);
-    let copied = |b: &Heard, to: &str| {
-        let (from, to) = (
-            b.app.bench.session.recorder.as_ref().unwrap().dir(),
-            b.dir.join(to),
-        );
-        std::fs::create_dir_all(&to).unwrap();
-        for f in std::fs::read_dir(from).unwrap().flatten() {
-            std::fs::copy(f.path(), to.join(f.file_name())).unwrap();
-        }
-        to
-    };
-    let left = copied(&b, "left");
+    let left = b.cut_off("left");
     assert!(!left.join("session.toml").exists());
     let mut again = opened(&left);
     let end = again.heard_now().unwrap();
@@ -295,7 +295,7 @@ fn a_take_cut_off_before_any_pick_opens_in_no_position() {
     b.app.pick_position(Position::CrownDown);
     b.arrives();
     b.hears(30.0);
-    let picked = opened(&copied(&b, "picked"));
+    let picked = opened(&b.cut_off("picked"));
     assert_eq!(picked.shown_position(), Position::CrownDown);
     assert!(picked.bench.take.masked.is_empty());
 }

@@ -42,7 +42,8 @@ pub struct RecordedSetup {
     pub first_position: Option<String>,
     /// Each move of the watch noted as it recorded ([`MOVED_TO`]), oldest
     /// first: the second of sound it was moved at and the position's code
-    /// as written, a code that names no position left out.
+    /// as written, empty where nobody knew it from there on (#3658); any
+    /// other code that names no position left out.
     pub moves: Vec<(f64, String)>,
 }
 
@@ -216,7 +217,7 @@ pub fn recorded_setup(dir: &Path) -> Option<RecordedSetup> {
             .filter_map(|n| serde_json::from_value::<WrittenNote>(n).ok())
             .filter(|n| n.audio_s.is_finite())
             .filter_map(|n| Some((n.audio_s, n.text.strip_prefix(MOVED_TO)?.to_string())))
-            .filter(|(_, code)| session::Position::parse(code).is_some())
+            .filter(|(_, code)| code.is_empty() || session::Position::parse(code).is_some())
             .collect(),
     })
 }
@@ -425,6 +426,22 @@ mod tests {
         assert!(of(Some("")).unplaced());
         assert!(!of(Some("DU")).unplaced());
         assert!(!of(None).unplaced(), "an older file, which never says");
+        // Not known from the 60th second on: read in DU to there, and in
+        // the next position once it has settled.
+        let lost = |moves: &[(f64, &str)]| {
+            let r = RecordedSetup {
+                moves: moves.iter().map(|&(s, c)| (s, c.to_string())).collect(),
+                ..got.clone()
+            };
+            let read = r.stretches("DU", 20.0, 200.0);
+            (read.into_iter())
+                .map(|e| (e.position.unwrap(), e.start_s, e.end_s))
+                .collect::<Vec<_>>()
+        };
+        let du = ("DU".to_string(), Some(0.0), Some(60.0));
+        assert_eq!(lost(&[(60.0, "")]), std::slice::from_ref(&du));
+        let back = ("DU".to_string(), Some(120.0), None);
+        assert_eq!(lost(&[(60.0, ""), (100.0, "DU")]), [du, back]);
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -473,6 +490,9 @@ mod tests {
         let got = recorded_setup(r.dir()).unwrap();
         assert_eq!(got.moves, [(5.0, "DD".to_string())]);
         assert_eq!(r.notes().len(), 2, "the pause noted stays");
+        r.not_known_from(7.5).unwrap();
+        let got = recorded_setup(r.dir()).unwrap();
+        assert_eq!(got.moves, [(5.0, "DD".to_string()), (7.5, String::new())]);
         r.never_moved(0.0, "CU").unwrap();
         let got = recorded_setup(r.dir()).unwrap();
         assert_eq!(got.first_position.as_deref(), Some("CU"), "from the start");

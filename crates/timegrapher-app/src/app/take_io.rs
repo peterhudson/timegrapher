@@ -1221,13 +1221,12 @@ impl TimegrapherApp {
         // The stretches masked out, in the saved sound's own time. Every
         // entry lists them all, so each comes back when the take is
         // opened, even one in a settling gap; `timegrapher session`
-        // counts only the part inside an entry's stretch.
+        // counts only the part inside an entry's stretch. One still open
+        // (the stand turning, held or not known where) is masked so far.
         let masked: Vec<[f64; 2]> = self
-            .bench
-            .take
-            .masked
-            .iter()
-            .filter_map(|&(a, b)| {
+            .masked_drawn()
+            .into_iter()
+            .filter_map(|(a, b)| {
                 Some([
                     self.bench.session.audio_of(a)?,
                     self.bench.session.audio_of(b)?,
@@ -1810,6 +1809,10 @@ impl TimegrapherApp {
             }
             None => {
                 let length = info.frames.map(|f| f as f64 / f64::from(info.sample_rate));
+                // Cut off with its position no longer known: read to there.
+                let m = Manifest::default();
+                let entries = self.recorded_entries(path, length);
+                self.bench.take.pending_ends = ends_of(listed_in(&m, &entries, length, None), &m);
                 self.recorded_positions(path, length)
             }
         };

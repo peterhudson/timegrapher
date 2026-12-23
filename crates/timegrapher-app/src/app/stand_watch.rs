@@ -9,7 +9,7 @@ use super::*;
 use position_card::StandDoing;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
-use timegrapher_core::stand::pairing::{FoundStand, StandId, LOOK_EVERY};
+use timegrapher_core::stand::pairing::{FoundStand, StandId, LIST_EVERY_S};
 use timegrapher_core::stand::turn::REST_READ_EVERY;
 
 /// The look and the read under way for one bench's stand, and when each
@@ -27,9 +27,10 @@ pub(super) struct StandWatch {
 }
 
 impl StandWatch {
-    /// A take starts: no second of the one before is one of its.
-    pub(super) fn take_starts(&mut self) {
-        (self.read, self.good, self.read_at) = (None, None, None);
+    /// Known at `good` alone, and read afresh: before a turn, a pick or a
+    /// stop, what was read says nothing now.
+    fn afresh(&mut self, good: Option<((StandId, Position), f64)>) {
+        (self.read, self.good, self.read_at) = (None, good, None);
     }
 }
 
@@ -90,8 +91,9 @@ impl TimegrapherApp {
             self.bench.test.stand_watch.look = None;
             return;
         }
+        let every = Duration::from_secs_f64(LIST_EVERY_S);
         let watch = &mut self.bench.test.stand_watch;
-        if watch.look.is_none() && due(watch.looked, LOOK_EVERY) {
+        if watch.look.is_none() && due(watch.looked, every) {
             watch.looked = Some(Instant::now());
             let (lister, of) = (self.stands.lister, id.clone());
             let rx = aside(move || lister(std::slice::from_ref(&of)));
@@ -111,12 +113,19 @@ impl TimegrapherApp {
         }
     }
 
+    /// A take starts, its stand held where the card says until a read says
+    /// otherwise, which masks it from its start.
+    pub(super) fn stand_watch_starts(&mut self) {
+        let of = (self.station().stand.clone(), self.shown_position());
+        let good = of.0.map(|id| ((id, of.1), 0.0));
+        self.bench.test.stand_watch.afresh(good);
+    }
+
     /// Stand `id`, held by nothing while its bench listens in the card's
     /// position, is read now and then: one no longer there is lost, and
     /// what was heard since its last good read is masked (#3658).
     fn read_held_stand(&mut self, id: StandId) {
-        let held = self.running()
-            && self.position_editable()
+        let held = self.position_editable()
             && self.stand_doing() == Some(StandDoing::Held)
             && self.bench_stands().is_empty();
         // Set Up or Find on any stand only puts the reads off: a knock
@@ -124,12 +133,15 @@ impl TimegrapherApp {
         let paused = self.stands.setup.is_some() || self.stands.find.running();
         let now = self.heard_now().unwrap_or(0.0);
         let of = (id, self.shown_position());
-        let watch = &mut self.bench.test.stand_watch;
-        // What was read before a turn, a pick or a stop says nothing now.
-        if !held || watch.good.as_ref().is_some_and(|g| g.0 != of) {
-            watch.take_starts();
-        }
+        let (running, watch) = (self.running(), &mut self.bench.test.stand_watch);
         if !held {
+            return watch.afresh(None);
+        }
+        // Stopped, it is read from where the sound carries on.
+        if !running || watch.good.as_ref().is_some_and(|g| g.0 != of) {
+            watch.afresh(Some((of.clone(), now)));
+        }
+        if !running {
             return;
         }
         let good = watch.good.get_or_insert_with(|| (of.clone(), now)).1;

@@ -121,7 +121,7 @@ impl TimegrapherApp {
     /// A take starts: not known where the stand is, it is masked from its
     /// start, before its recording is named.
     pub(super) fn take_starts(&mut self) {
-        self.bench.test.stand_watch.take_starts();
+        self.stand_watch_starts();
         self.list_stands();
         self.bench.test.not_known = self.stand_not_known();
         self.open_not_known(self.heard_now().unwrap_or(0.0));
@@ -146,6 +146,12 @@ impl TimegrapherApp {
             to: from,
             open: true,
         });
+        // Its own file says so at once, for a take a crash cuts off.
+        let at = self.bench.session.audio_of(from).filter(|&at| at > 0.0);
+        let r = self.bench.session.recorder.as_mut();
+        if let Some(Err(e)) = at.zip(r).map(|(at, r)| r.not_known_from(at)) {
+            self.session_write_failed(&e);
+        }
         self.bench.session.set_unplaced(self.never_placed());
         self.mask_engine();
     }
