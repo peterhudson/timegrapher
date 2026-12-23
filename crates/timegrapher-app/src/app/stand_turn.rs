@@ -74,6 +74,9 @@ pub(crate) trait Drive: Send {
     fn details(&mut self) -> Result<Details, String> {
         Err(NO_DETAILS.into())
     }
+    /// Tell `live` what both servos read as it turns, for the Stand pane
+    /// (#3510).
+    fn tell(&mut self, _live: Live) {}
 }
 
 impl Drive for Turner {
@@ -97,6 +100,9 @@ impl Drive for Turner {
     }
     fn details(&mut self) -> Result<Details, String> {
         Turner::details(self)
+    }
+    fn tell(&mut self, live: Live) {
+        Turner::tell(self, live)
     }
 }
 
@@ -736,12 +742,10 @@ impl TestStand {
             return TestStand::spawn(stop, motion, lent, Box::new(move || open()));
         }
         let flag = Arc::clone(&stop);
-        let live = motion.live.clone();
         // The one opener, again for each time it is taken back from Set
         // Up: core's, which reads the set-up as kept then.
         let open = move || {
-            let mut t = Turner::open(&id, Arc::clone(&flag), names)?;
-            t.tell(live.clone());
+            let t = Turner::open(&id, Arc::clone(&flag), names)?;
             Ok(Box::new(t) as Box<dyn Drive>)
         };
         TestStand::spawn(stop, motion, lent, Box::new(open))
@@ -760,7 +764,19 @@ impl TestStand {
 
     /// A stand opened by `open` on a thread of its own, stopped by `stop`;
     /// lent from the start when `lent`.
-    fn spawn(stop: Arc<AtomicBool>, motion: Arc<Motion>, lent: bool, open: Opener) -> TestStand {
+    fn spawn(
+        stop: Arc<AtomicBool>,
+        motion: Arc<Motion>,
+        lent: bool,
+        mut open: Opener,
+    ) -> TestStand {
+        // However it is opened, and each time, it tells the pane.
+        let live = motion.live.clone();
+        let open: Opener = Box::new(move || {
+            let mut stand = open()?;
+            stand.tell(live.clone());
+            Ok(stand)
+        });
         let (asks, asked) = mpsc::channel();
         let (answered, answers) = mpsc::channel();
         let flags = Flags {

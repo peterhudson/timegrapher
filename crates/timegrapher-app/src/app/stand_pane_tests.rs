@@ -956,11 +956,26 @@ fn details_asked_of_a_holder_that_lets_go_are_read_alone() {
     DETAILS.with(|d| *d.borrow_mut() = None);
 }
 
-/// While Set Up holds the stand's controller, Details start no read,
-/// neither at the interval nor as a turn ends: it would open its port
-/// twice (#3342, Vernon 395 on #3364).
+/// While Set Up holds the stand's controller, or Find Stands every
+/// controller, Details start no read, neither at the interval, as a turn
+/// ends nor as they are turned on: it would open a port twice (#3342,
+/// Vernon 395 on #3364, Vernon 415 on #3567).
 #[test]
 fn details_read_nothing_while_set_up_holds_the_controller() {
+    use crate::app::{stand_find::Finds, stand_setup::StandSetup};
+    let set_up = |a: &mut TimegrapherApp, on: bool| {
+        a.stands.setup = on.then(|| StandSetup::opening("Set Up"));
+    };
+    let find = |a: &mut TimegrapherApp, on: bool| {
+        a.stands.find = if on { Finds::held() } else { Finds::default() };
+    };
+    read_nothing_while(set_up);
+    read_nothing_while(find);
+}
+
+/// Details read nothing while `held` holds the controllers, and once when
+/// it lets them go.
+fn read_nothing_while(held: impl Fn(&mut TimegrapherApp, bool)) {
     DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
     let ctx = themed();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
@@ -972,9 +987,14 @@ fn details_read_nothing_while_set_up_holds_the_controller() {
         texts = frame(&mut app, &ctx, Vec::new()).0;
     }
     assert!(has(&texts, "Voltage"), "{texts:?}");
-    app.stands.setup = Some(crate::app::stand_setup::StandSetup::opening("Set Up"));
+    held(&mut app, true);
     let before = reads();
-    // The interval, then a turn's end.
+    // Off and on again, the interval, then a turn's end.
+    for _ in 0..2 {
+        let events = click(&ctx, "Details");
+        frame(&mut app, &ctx, events);
+    }
+    assert!(app.stands.details_open);
     frame_at(&mut app, &ctx, Some(100.0), Vec::new());
     let motion = app.stand_motion(&id);
     motion
@@ -987,12 +1007,162 @@ fn details_read_nothing_while_set_up_holds_the_controller() {
     for _ in 0..3 {
         frame(&mut app, &ctx, Vec::new());
     }
-    assert_eq!(reads(), before, "nothing read while Set Up holds it");
+    assert_eq!(reads(), before, "nothing read while it is held");
     assert!(app.stands.details.reading.is_none(), "nor asked");
-    // Closed, the read that was due is made.
-    app.stands.setup = None;
+    // Let go, the read that was due is made.
+    held(&mut app, false);
     frame(&mut app, &ctx, Vec::new());
-    assert_eq!(reads(), before + 1, "read once Set Up closed");
+    assert_eq!(reads(), before + 1, "read once let go");
+    DETAILS.with(|d| *d.borrow_mut() = None);
+}
+
+/// What was read of one stand is never shown under another's name once
+/// that one is on show, nor is an answer that comes after (Vernon 415 on
+/// #3567): here while Set Up is open, so the other isn't read either.
+#[test]
+fn one_stands_answer_is_not_shown_under_anothers_name() {
+    DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.station_mut().stand = Some(sim_stand(1));
+    app.stands.details_open = true;
+    for _ in 0..2 {
+        frame(&mut app, &ctx, Vec::new());
+    }
+    assert!(app.stands.details.got.is_some());
+    let (tx, rx) = mpsc::channel();
+    app.stands.details.reading = Some(Reading::Own(rx));
+    app.station_mut().stand = Some(sim_stand(2));
+    app.stands.setup = Some(crate::app::stand_setup::StandSetup::opening("Set Up"));
+    let (texts, _) = frame(&mut app, &ctx, Vec::new());
+    assert!(!has(&texts, "Voltage"), "{texts:?}");
+    let read = timegrapher_core::stand::bench::sim_details();
+    tx.send(Ok(read)).unwrap();
+    let (texts, _) = frame(&mut app, &ctx, Vec::new());
+    assert!(app.stands.details.reading.is_none(), "come");
+    assert!(!has(&texts, "Voltage"), "{texts:?}");
+    DETAILS.with(|d| *d.borrow_mut() = None);
+}
+
+/// While the thread that held a stand is still letting it go, its port
+/// is open: Details wait, then read it alone (Vernon 415 on #3567).
+#[test]
+fn details_wait_for_a_stand_still_being_let_go() {
+    DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.station_mut().stand = Some(sim_stand(1));
+    let (go, gone) = std::sync::mpsc::channel::<()>();
+    let mut stand =
+        stand_turn::TestStand::with(Default::default(), Default::default(), move || {
+            let _ = gone.recv();
+            Err("let go while opening".into())
+        });
+    stand.let_go();
+    app.bench.test.stand = Some(stand);
+    app.stands.details_open = true;
+    let before = reads();
+    for _ in 0..3 {
+        frame(&mut app, &ctx, Vec::new());
+    }
+    assert_eq!(reads(), before, "its port is still open");
+    go.send(()).unwrap();
+    while app.bench.test.stand.as_ref().unwrap().closing() {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    frame(&mut app, &ctx, Vec::new());
+    assert_eq!(reads(), before + 1, "read once it is closed");
+    DETAILS.with(|d| *d.borrow_mut() = None);
+}
+
+/// On a take's own tab, the stand is Station 1's, which that station's
+/// bench may hold open; on a later station's tab, its own bench may:
+/// Details are asked of the thread that holds it, its port never opened
+/// twice (Vernon 415 on #3567).
+#[test]
+fn details_are_asked_of_whichever_bench_holds_the_stand() {
+    DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let asked = |app: &mut TimegrapherApp| {
+        app.stands.details = Default::default();
+        app.stands.details_open = true;
+        let before = reads();
+        frame(app, &ctx, Vec::new());
+        // Its thread may have answered within the frame.
+        let d = &app.stands.details;
+        let asked = matches!(d.reading, Some(Reading::Asked)) || d.got.is_some();
+        assert!(asked && reads() == before, "station {}", app.bench.station);
+    };
+    turning_stand(&mut app);
+    let tab = app.add_take_bench(std::path::Path::new("a.wav"));
+    app.show_bench(tab);
+    assert!(app.bench.test.stand.is_none(), "held by the other bench");
+    asked(&mut app);
+    app.show_bench(0);
+    app.bench.test.stand = None;
+    app.add_station();
+    let second = app.add_bench(1).unwrap();
+    app.show_bench(second);
+    turning_stand(&mut app);
+    asked(&mut app);
+    DETAILS.with(|d| *d.borrow_mut() = None);
+}
+
+/// A read that failed as a turn began isn't shown: the turn's own reads
+/// follow. Still, it is (Vernon 415 on #3567).
+#[test]
+fn a_read_that_fails_as_a_turn_begins_is_not_shown() {
+    DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
+    for turning in [true, false] {
+        let ctx = themed();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        still_stand(&mut app);
+        app.stands.details_open = true;
+        for _ in 0..2 {
+            frame(&mut app, &ctx, Vec::new());
+        }
+        let (tx, rx) = mpsc::channel();
+        tx.send(Err("no answer".into())).unwrap();
+        app.stands.details.reading = Some(Reading::Own(rx));
+        if turning {
+            let id = app.station().stand.clone().unwrap();
+            app.stand_motion(&id).starts(None);
+        }
+        let (texts, _) = frame(&mut app, &ctx, Vec::new());
+        let failed = (texts.iter()).any(|t| t.0.starts_with("Couldn't read"));
+        assert_eq!(failed, !turning, "{texts:?}");
+        assert_eq!(has(&texts, "Voltage"), turning, "{texts:?}");
+    }
+    DETAILS.with(|d| *d.borrow_mut() = None);
+}
+
+/// Details turned off and on again light nothing: what changed while they
+/// were off isn't changing now (Vernon 415 on #3567).
+#[test]
+fn details_turned_on_again_light_nothing() {
+    DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.station_mut().stand = Some(sim_stand(1));
+    app.stands.details_open = true;
+    for _ in 0..3 {
+        frame(&mut app, &ctx, Vec::new());
+    }
+    let events = click(&ctx, "Details");
+    frame(&mut app, &ctx, events);
+    assert!(!app.stands.details_open);
+    // Every value kept is another than the next read's.
+    let was = &mut app.stands.details.lit.0;
+    assert!(!was.is_empty());
+    was.values_mut().for_each(|v| v.0.push('!'));
+    let events = click(&ctx, "Details");
+    let mut out = frame(&mut app, &ctx, events).1;
+    assert!(app.stands.details_open);
+    for _ in 0..3 {
+        assert_eq!(lit_plates(&ctx, &out), 0);
+        out = frame(&mut app, &ctx, Vec::new()).1;
+    }
     DETAILS.with(|d| *d.borrow_mut() = None);
 }
 
@@ -1255,13 +1425,12 @@ fn turning_stand(app: &mut TimegrapherApp) -> std::sync::Arc<stand_turn::Motion>
     let id = app.station().stand.clone().unwrap();
     let motion = app.stand_motion(&id);
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let (flag, live) = (stop.clone(), motion.live.clone());
+    let flag = stop.clone();
     app.bench.test.stand = Some(stand_turn::TestStand::with(
         stop,
         motion.clone(),
         move || {
-            let mut t = timegrapher_core::stand::bench::sim_turner(flag);
-            t.tell(live);
+            let t = timegrapher_core::stand::bench::sim_turner(flag);
             Ok(Box::new(t))
         },
     ));
@@ -1446,8 +1615,25 @@ fn the_drawing_stays_where_a_turn_stalled() {
     );
     assert!(!has(&texts, pick), "{texts:?}");
     app.all_clear();
+    // Read by Details since, where that says; with Details off, where the
+    // turn's checks last did.
+    let read = timegrapher_core::stand::bench::sim_details();
+    let since = read.pose().unwrap();
+    assert_ne!(since, last);
+    let d = &mut app.stands.details;
+    d.of = app.stations[0].stand.clone();
+    d.got = Some((Ok(read), "12:00:00".into()));
+    d.live_read = motion.live.last().unwrap().0;
+    for (open, at) in [(true, since), (false, last)] {
+        app.stands.details_open = open;
+        let doing = app.stand_doing();
+        assert_eq!(app.stand_drawn_at(doing, None), Some(at), "{open}");
+    }
     // Set Up moves it: those angles say nothing any more.
-    motion.live.clear();
+    stand_turn::tests::open_fakes(&Default::default());
+    app.open_set_up(&ctx, 0, false);
+    stand_turn::tests::OPENER.with(|o| *o.borrow_mut() = None);
+    assert!(app.stands.setup.is_some());
     frame(&mut app, &ctx, Vec::new());
     assert!(app.stands.pane_drawn.is_none());
 }
@@ -1599,6 +1785,17 @@ fn held_part_way_no_position_is_named_though_earlier_turns_arrived() {
     assert!(!motion.lost(), "it had arrived");
     app.e_stop();
     names(&mut app, "Not known", "Held by E-STOP");
+    // Held, it isn't turning: Details are read again, by its thread, at
+    // the interval too.
+    app.stands.details_open = true;
+    for t in [100.0, 200.0] {
+        app.stands.details.reading = None;
+        frame_at(&mut app, &ctx, Some(t), Vec::new());
+        assert_eq!(app.stands.details.read_at, Some(t));
+        let alone = matches!(app.stands.details.reading, Some(Reading::Own(_)));
+        assert!(!alone, "asked of its thread at {t}");
+    }
+    app.stands.details_open = false;
     app.all_clear();
     names(&mut app, "Dial Down", "Turning");
     app.bench.test.stand = None;

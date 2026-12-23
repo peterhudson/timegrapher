@@ -588,6 +588,12 @@ impl TimegrapherApp {
         let Some(id) = self.station().stand.clone() else {
             return;
         };
+        // Another stand's values go at once, though this one's wait.
+        let d = &mut self.stands.details;
+        if d.of.as_ref() != Some(&id) {
+            d.got = None;
+            d.lit = Lit::default();
+        }
         if self.stands.setup.is_some()
             || self.stands.find.running()
             || self.stands.details.reading.is_some()
@@ -595,12 +601,7 @@ impl TimegrapherApp {
             return;
         }
         let turns = self.stand_turns(&id);
-        let d = &mut self.stands.details;
-        if d.of.as_ref() != Some(&id) {
-            d.got = None;
-            d.lit = Lit::default();
-        }
-        d.of = Some(id.clone());
+        self.stands.details.of = Some(id.clone());
         let asked = self.stand_holders(|s| s.ask_details().then_some(()));
         if asked.is_none() && self.stand_holders(|s| s.closing().then_some(())).is_some() {
             return;
@@ -663,18 +664,18 @@ impl TimegrapherApp {
         let turning = self.stand_turning(&id);
         let turns = self.stand_turns(&id);
         // One that failed as a turn began is nothing to say: the turn's
-        // own reads follow.
+        // own reads follow. One of another stand's goes again below.
         let came = (self.stand_details_came()).filter(|d| d.is_ok() || !turning);
         let live = (self.stands.motions.get(&id)).and_then(|m| m.live.last());
         let d = &mut self.stands.details;
         let of_this = d.of.as_ref() == Some(&id);
-        if let (Some(got), true) = (came, of_this) {
+        if let Some(got) = came {
             d.got = Some((got, local_now()));
         }
         if let Some((n, read)) = live {
             // Read as it turned: while still, already older than what
             // Details read since.
-            if turning && of_this && n != d.live_read {
+            if turning && n != d.live_read {
                 d.got = Some((Ok(read), local_now()));
             }
             d.live_read = n;
@@ -686,10 +687,8 @@ impl TimegrapherApp {
         let every = self.stands.read_every.seconds();
         let since = d.read_at.map_or(f64::INFINITY, |t| now - t);
         let due = !turning && every.is_some_and(|s| since >= s);
-        // Set Up and Find Stands draw again as they close.
-        let others = self.stands.setup.is_some() || self.stands.find.running();
-        let wanted = (ended || due || !of_this) && !others;
-        if wanted && d.reading.is_none() {
+        let wanted = ended || due || !of_this;
+        if wanted {
             self.read_stand_details(now);
         }
         if turning || wanted || self.stands.details.reading.is_some() {

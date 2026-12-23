@@ -91,6 +91,38 @@ fn bit_15_is_the_direction_not_twos_complement() {
     assert_eq!(signed_word(0xFF, 0x7F), 32767);
 }
 
+/// A bus that keeps the last reply wait asked for.
+struct Waits(SimBus, Vec<Duration>);
+
+impl ByteStream for Waits {
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.0.write_all(bytes)
+    }
+    fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        self.0.read_exact(buf)
+    }
+    fn clear_input(&mut self) -> io::Result<()> {
+        self.0.clear_input()
+    }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.1.push(wait);
+        self.0.set_reply_wait(wait)
+    }
+}
+
+/// A read nothing depends on waits less for its reply, answered or not;
+/// the reads after it wait as long as ever (Vernon 415 on #3567).
+#[test]
+fn a_short_reply_wait_is_for_its_read_alone() {
+    let short = Duration::from_millis(20);
+    let sim = SimBus::new(vec![SimServo::new(1, 2048)]);
+    let mut bus = Bus::new(Waits(sim, Vec::new()));
+    assert!(bus.present_within(1, short).is_ok());
+    assert!(bus.present_within(3, short).is_err(), "no such servo");
+    let waits = &bus.stream_mut().1;
+    assert_eq!(*waits, [short, REPLY_TIMEOUT, short, REPLY_TIMEOUT]);
+}
+
 // Against the simulated bus.
 
 #[test]
