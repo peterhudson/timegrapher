@@ -211,11 +211,25 @@ fn a_stand_knocked_while_nothing_listens_is_not_known_from_before() {
     b.hears(0.2);
     reads(Ok(false));
     later(&mut b.app);
-    b.hears(20.0);
+    b.hears(60.0);
     assert_eq!(b.app.masked_drawn(), [(0.0, b.now())]);
     assert!(b.app.never_placed(), "in no position");
-
+    // Cut off there, its file named the card's position as it started.
+    let mut left = opened(&b.cut_off("left"));
+    assert_eq!(waits(&left).as_deref(), Some("Masked"));
+    assert!(!names_any(&card_texts(&mut left)));
+    // Then picked: masked up to the pick.
+    let pick = b.now();
     reads(Ok(true));
+    b.app.pick_position(Position::CrownDown);
+    b.arrives();
+    b.hears(60.0);
+    let picked = opened(&b.cut_off("picked"));
+    assert_eq!(picked.shown_position(), Position::CrownDown);
+    let masked = picked.bench.take.masked.clone();
+    assert!(masked.len() == 1 && masked[0].0 == 0.0, "{masked:?}");
+    assert!((masked[0].1 - pick).abs() < 0.1, "{masked:?}, {pick}");
+
     let (mut b, _log) = held(Position::DialDown, "paused");
     b.hears(30.0);
     later(&mut b.app);

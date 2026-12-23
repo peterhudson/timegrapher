@@ -291,12 +291,15 @@ fn a_take_cut_off_before_any_pick_opens_in_no_position() {
         .map(|e| (e.position.as_deref(), e.masked.clone()))
         .collect();
     assert_eq!(kept, [(None, vec![[0.0, masked[0].1]])]);
+    let pick = b.now();
     b.app.pick_position(Position::CrownDown);
     b.arrives();
     b.hears(30.0);
     let picked = opened(&b.cut_off("picked"));
     assert_eq!(picked.shown_position(), Position::CrownDown);
-    assert!(picked.bench.take.masked.is_empty());
+    let masked = picked.bench.take.masked.clone();
+    assert!(masked.len() == 1 && masked[0].0 == 0.0, "{masked:?}");
+    assert!((masked[0].1 - pick).abs() < 0.1, "{masked:?}, {pick}");
 }
 
 /// Stopped and saved before any pick: kept with no position named and
