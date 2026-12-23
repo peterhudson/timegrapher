@@ -61,7 +61,10 @@ impl TimegrapherApp {
             return;
         };
         let k = positions.len();
-        let spans = until::spans(c.visits(), k, each_s, &t.heard.pauses, t.now_s);
+        // A stand's visit is read as far as the stand was last read in
+        // place (#3415); with no stand's visits, to now.
+        let end = (t.cycle.as_ref()).map_or(t.now_s, |c| c.read_to(t.now_s));
+        let spans = until::spans(c.visits(), k, each_s, &t.heard.pauses, end);
         let key: LiveKey = (i, spans.len(), self.bench.take.masked.clone());
         let made = (self.bench.test.plan_run.as_ref())
             .and_then(|r| r.live_reads.as_ref())
