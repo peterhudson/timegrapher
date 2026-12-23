@@ -366,8 +366,7 @@ without stopping: the readings take the watch's calibre, lift angle and
 beat rate from then (a beat rate already heard stays), and Stop saves it
 into the watch as any take of it is. A watch another station listens to,
 or has a test set up for, can't be picked for it: greyed in both menus,
-with "Station 1 is listening to this watch." in its hover, and refused
-with the same words from the Watches list (#3451). Once it has stopped, **Keep in a
+with "Station 1 is listening to this watch." in its hover (#3451). Once it has stopped, **Keep in a
 Watch** saves it into the watch picked from the Save menu (or **New Watch…** there adds one
 first, and the take is kept in it when the form's button is pressed),
 with the watch's calibre, lift angle and beat rate (a beat rate heard
@@ -424,18 +423,19 @@ they use once it is 1 MB or more; a "—" while the Bench records a take
 into it, as that take's row has, until it stops, and its hover says so (#2034). The row picked is marked. While a search is typed, a line under the
 list says how many it shows of how many, "1 of 4 watches", and what it
 found in each row's name and the line under it is in the accent blue.
-Picking a watch while a Quick Listen is listening, or adding one with
-New Watch…, does what the Watch line does: the Quick Listen is kept in
-the watch, listening goes on, and the watch's page shows, with no
-question (#2107). While the bench on show listens to a watch's take,
-picking another watch picks it on the first free station instead
-(#1862): that station's bench becomes the one behind the Watches view,
-its tab added if it had none, and the listening bench goes on with its
-own watch. With no free station, the pick is refused until the take
-stops. A take of another watch on the bench, opened or heard and
+While the bench on show listens, a Quick Listen or a watch's take, a
+click on a watch or on Unsorted Takes only shows its page, as adding one
+with New Watch… here does: nothing is filed in it, and the bench goes on
+with what it listens to (#3489). To keep a Quick Listen in a watch, pick
+it on the Calibre card's title, or **Keep in a Watch** in the Save menu.
+**New Take** on the page shown starts on the first free station, with
+that watch (below). While nothing listens, a click picks the watch for
+the bench. A take of another watch on the bench, opened or heard and
 stopped, is put away when a watch is picked, so the card and the status
 bar never name one watch over another's take; marks not yet saved are
-asked about first (#1303, #3104). A station is **free** when its bench neither listens nor reads a
+asked about first (#1303, #3104). A recording opened from outside the
+Watches folder stays on show, to be kept in the watch picked (#1966),
+and one that names its own watch keeps that name on both (#3049). A station is **free** when its bench neither listens nor reads a
 take, nor (when not on show) has a test set up waiting for Start Test,
 and it has a microphone picked (the bench on show's station may listen to the System Default with none); the first free station is the bench on
 show's, then the stations with a tab in tab order, then the rest in
@@ -1136,6 +1136,15 @@ positions test:
   one ("+2.1 ± 0.3", as the table under a test writes it).
 - **Duration** is the time marked in the position, less the Settle at
   the start of each stretch and less masked time.
+- **A run turned through positions on a stand** (a Power Reserve Test, or
+  a test plan's Cycle step) reads each position over its own visits, each
+  from the end of its Settle to the next turn's start, as its record keeps
+  them (core `power_reserve::cycle::measured_in`, #3414), since its session
+  names only the first position. So do Compare With and the take opened
+  again. What the E-STOP holds adds nothing, live too, and a run ended
+  while held ends its visit where the hold began. While it runs, the row
+  the stand holds the watch in is the one lit and, at each visit, the one
+  counting its Settle down.
 - **The opening stretch,** before the first move, has no Settle cut from
   its start. If the take then moves on and that stretch lasted no longer
   than the Settle, it is the watch being handled: nothing of it is read,
@@ -1772,7 +1781,14 @@ position now: Stop Test to end the run.", the Info panel says the run is
 in "no named position, where the stand stopped turning it", and the
 record names no position from there. Use Positions with the six in their
 order is the "Cycle DU DD CD CL CU CR" item. The turns are kept in the run's record, not as moves
-in the take's session; the Paper Strip's position band follows the
+in the take's session. While the run goes on, that record is written so
+far beside the take's sound (at each turn, and once a minute as the hours are read),
+so a take left by a crash or a power cut opens with each visit under its
+own position, its hours up to the last minute kept, and the run
+`recording_failed`, "at least" as long as heard (#3483). Until the run
+ends, the file says the same to anything else that reads it, such as
+`timegrapher watches`: what a crash at that moment would leave. The
+Paper Strip's position band follows the
 visits, a band per visit and none over a turn. A plan's Run Down step runs the same way with the
 step's own choice.
 
