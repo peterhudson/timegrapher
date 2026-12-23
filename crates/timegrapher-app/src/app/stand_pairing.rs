@@ -582,9 +582,6 @@ impl TimegrapherApp {
                 ui.spacing_mut().item_spacing.y = 10.0;
                 act = self.pairing_page(ui, room.x);
             });
-        if !egui::Popup::is_any_open(ctx) {
-            ctx.move_to_top(modal.response.layer_id);
-        }
         if self.stands.find.running() {
             ctx.request_repaint_after(Duration::from_millis(50));
         }

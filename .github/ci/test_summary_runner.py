@@ -51,9 +51,8 @@ class Workflow(unittest.TestCase):
                 self.assertIn("    name: test (${{ matrix.os }})\n", text)
                 # Not run when cancelled; not run (so never "passing") when
                 # its halves were skipped; run after a failed half, to fail.
-                # macOS's also runs, to say so, when its halves skipped on a
-                # push to main whose tree already passed (tested_at.py), and
-                # so needs the mode job.
+                # macOS's also runs, to say so, when its halves skipped as
+                # already tested (tested_at.py), and so needs the mode job.
                 if name == "test-macos-result":
                     self.assertIn("    needs: [mode, test-macos]\n", text)
                     self.assertIn("    if: ${{ !cancelled() && (needs.test-macos.result != 'skipped'"
@@ -73,7 +72,7 @@ class Workflow(unittest.TestCase):
                 self.assertIn(
                     f"    runs-on: ${{{{ fromJSON(needs.{halves}.outputs.summary_runner || '{HOSTED}') }}}}\n",
                     found[name])
-                self.assertIn("    outputs:\n      summary_runner: ${{ steps.summary.outputs.quick }}\n",
+                self.assertIn("    outputs:\n      summary_runner: ${{ steps.summary.outputs.summary }}\n",
                               found[halves])
                 self.assertIn("    steps: *test-steps\n", found[halves])
 
@@ -118,7 +117,7 @@ class DryRun(unittest.TestCase):
             full.update(env)
             subprocess.run(["bash", str(SCRIPT)], env=full, check=True, capture_output=True)
             picks = dict(line.split("=", 1) for line in out.read_text().split())
-            return runs_on(picks.get("quick", ""))
+            return runs_on(picks.get("summary", ""))
 
     def test_one_idle_workstation_runner_takes_the_summary(self):
         self.assertEqual(self.summary_runner(idle="1 0"), SELF)
@@ -168,7 +167,7 @@ class WithoutGh(unittest.TestCase):
                    "TRUSTED": "true", "SWITCH": "", "GH_TOKEN": "secret-token"}
             subprocess.run([shutil.which("bash"), str(SCRIPT)], env=env, check=True, capture_output=True)
             picks = dict(line.split("=", 1) for line in out.read_text().split())
-            return runs_on(picks.get("quick", "")), seen.read_text()
+            return runs_on(picks.get("summary", "")), seen.read_text()
 
     def test_one_idle_runner_read_through_curl(self):
         got, seen = self.run_without_gh(self.RUNNERS)

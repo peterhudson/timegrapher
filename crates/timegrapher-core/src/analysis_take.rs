@@ -162,6 +162,17 @@ pub struct StoredShape {
     pub summary: ShapeSummary,
 }
 
+impl StoredShape {
+    /// The shape with where it was measured from, which takes kept before
+    /// the summary gave it hold only beside it.
+    pub fn summary_from(&self) -> ShapeSummary {
+        ShapeSummary {
+            from_s: self.summary.from_s.or(Some(self.from_s)),
+            ..self.summary.clone()
+        }
+    }
+}
+
 /// The Tick Tock profiles of one stretch.
 #[derive(Debug, Clone)]
 pub struct StretchProfiles {
@@ -393,6 +404,17 @@ pub fn shape_stretches(m: &Manifest, duration_s: f64) -> Vec<Option<(f64, f64)>>
 /// unmasked stretch from `from_s` to `to_s` that is [`SHAPE_S`] long, else
 /// the longest; start and length, seconds. None when all of it is masked.
 pub fn shape_stretch(masked: &[(f64, f64)], from_s: f64, to_s: f64) -> Option<(f64, f64)> {
+    let clear = clear_of(masked, from_s, to_s);
+    let pick = clear.iter().find(|(a, b)| b - a >= SHAPE_S).or_else(|| {
+        clear
+            .iter()
+            .max_by(|x, y| (x.1 - x.0).total_cmp(&(y.1 - y.0)))
+    })?;
+    Some((pick.0, SHAPE_S.min(pick.1 - pick.0)))
+}
+
+/// What of `from_s` to `to_s` is clear of the `masked` stretches, in order.
+pub(crate) fn clear_of(masked: &[(f64, f64)], from_s: f64, to_s: f64) -> Vec<(f64, f64)> {
     let mut clear = Vec::new();
     let mut at = from_s;
     for &(a, b) in masked {
@@ -402,13 +424,8 @@ pub fn shape_stretch(masked: &[(f64, f64)], from_s: f64, to_s: f64) -> Option<(f
         at = at.max(b);
     }
     clear.push((at, to_s));
-    let clear: Vec<(f64, f64)> = clear.into_iter().filter(|(a, b)| b > a).collect();
-    let pick = clear.iter().find(|(a, b)| b - a >= SHAPE_S).or_else(|| {
-        clear
-            .iter()
-            .max_by(|x, y| (x.1 - x.0).total_cmp(&(y.1 - y.0)))
-    })?;
-    Some((pick.0, SHAPE_S.min(pick.1 - pick.0)))
+    clear.retain(|(a, b)| b > a);
+    clear
 }
 
 /// Measure the take whose sound is `files` (in the order it is read) for

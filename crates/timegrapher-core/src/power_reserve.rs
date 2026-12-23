@@ -232,6 +232,30 @@ pub struct Visit {
     /// owed back to the visit (Norm 245).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub held: Vec<(f64, f64)>,
+    /// Why the visit is left out: nothing of it is measured, and it names
+    /// no position (#3415). None for a visit the stand held.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<LeftOut>,
+}
+
+impl Visit {
+    /// Whether the visit is read: not left out (#3415). The one rule for
+    /// every reader of visits.
+    pub fn counts(&self) -> bool {
+        self.left_out.is_none()
+    }
+}
+
+/// Why a cycled run leaves a visit out: both servos must read in place as
+/// its Settle ends and again as it ends (Norm 262 on #3415).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LeftOut {
+    /// The stand was found off the position: at either read, or as the
+    /// turn to it ended.
+    Moved,
+    /// The stand couldn't be read, so it may have moved.
+    NotRead,
 }
 
 /// Where the beats heard so far put the run.
@@ -1045,19 +1069,45 @@ pub fn from_long_take(
     started_utc: &str,
     sound_kept: bool,
 ) -> Option<Results> {
-    let mut r = run_of(
-        log,
-        clock,
-        positions,
-        started_utc,
-        sound_kept,
-        Ending::TakeEnded,
-    )?;
-    if r.run_s < LONG_TAKE_S {
-        return None;
-    }
-    r.source = Source::LongTake;
+    let mut r = long_run_of(log, clock, positions, started_utc, sound_kept)?;
     r.hours = hours(log, clock, breaks, masked, r.first_beat_s, r.last_beat_s);
+    Some(r)
+}
+
+/// [`from_long_take`] of a take still being heard, so with its sound,
+/// `before` its reading a little earlier on the same breaks and masks and
+/// the same clock, one fit and not one made again for the longer take: its
+/// settled hours are kept, and only the rest measured, the last of them
+/// with a beat error among the rest. None is kept where that one's beat
+/// error reads otherwise now: Tick and Tock can change names hours into a
+/// take. Nor where the first beat or the beat rate has changed, which that
+/// beat error need not show: each hour is placed from the one and carries
+/// the other. Reading every hour again each minute cost more the longer
+/// the take (#3494).
+pub fn from_long_take_so_far(
+    log: &crate::stream::BeatLog,
+    clock: Option<&crate::clock::ClockFit>,
+    breaks: &[crate::breaks::Break],
+    masked: &[(f64, f64)],
+    positions: &[&str],
+    before: Option<&Results>,
+) -> Option<Results> {
+    let mut r = long_run_of(log, clock, positions, "", true)?;
+    let (first, last) = (r.first_beat_s, r.last_beat_s);
+    r.hours = before
+        .filter(|b| b.first_beat_s == first)
+        .filter(|b| b.hours.iter().all(|h| h.bph == Some(log.bph)))
+        .map_or_else(Vec::new, Results::settled_hours);
+    let from = |hour| hours_from(log, clock, breaks, masked, first, last, hour);
+    let known = r.hours.iter().rposition(|h| h.beat_error_ms.is_some());
+    let again = known.and_then(|i| r.hours.drain(i..).next());
+    let mut rest = from(r.hours.len() as u32);
+    let beat_error = |h: Option<&Hour>| h.and_then(|h| h.beat_error_ms);
+    if again.is_some() && beat_error(again.as_ref()) != beat_error(rest.first()) {
+        r.hours.clear();
+        rest = from(0);
+    }
+    r.hours.extend(rest);
     Some(r)
 }
 
@@ -1098,6 +1148,20 @@ pub fn of_take(
         true => from_parts(log, clock, breaks, masked, positions, ""),
         false => from_long_take(log, clock, breaks, masked, positions, "", sound_kept),
     }
+}
+
+/// The run of [`from_long_take`], without its hours.
+fn long_run_of(
+    log: &crate::stream::BeatLog,
+    clock: Option<&crate::clock::ClockFit>,
+    positions: &[&str],
+    started_utc: &str,
+    sound_kept: bool,
+) -> Option<Results> {
+    let ended = Ending::TakeEnded;
+    let mut r = run_of(log, clock, positions, started_utc, sound_kept, ended)?;
+    r.source = Source::LongTake;
+    (r.run_s >= LONG_TAKE_S).then_some(r)
 }
 
 /// The run of [`from_long_take`] and [`from_parts`] on `clock`, without
@@ -1165,8 +1229,13 @@ pub fn sentence(
     )
 }
 
-/// [`sentence`] from the run and its ending already in words.
+/// [`sentence`] from the run and its ending already in words. A run whose
+/// every visit was left out has no `position` to name (#3415).
 fn worded(run: &str, ended: &str, source: Source, position: &str) -> String {
+    let position = match position {
+        "" => "no named position",
+        p => p,
+    };
     match source.text() {
         None => format!("Power reserve {run} in {position}. {ended}."),
         Some(from) => format!("Ran {run} in {position} from the take's start. {ended}. {from}."),
@@ -1315,6 +1384,16 @@ impl Results {
             self.source,
             position,
         )
+    }
+
+    /// The whole hours nothing heard later moves: an hour with few values
+    /// borrows from the hour after it for its ± (`BORROW_LOOK_S` in
+    /// `session_windows`), so those followed by a whole hour and
+    /// [`READ_AGAIN_S`] more.
+    fn settled_hours(&self) -> Vec<Hour> {
+        let ran_on = self.hours.last().map_or(0.0, |h| h.span_s);
+        let open = if ran_on < READ_AGAIN_S { 3 } else { 2 };
+        self.hours[..self.hours.len().saturating_sub(open)].to_vec()
     }
 
     /// A long take's run read while the take is still being heard: one
@@ -1938,6 +2017,53 @@ mod tests {
             "",
         );
         assert_eq!(short.map(|r| r.ending), Some(Ending::RecordingFailed));
+    }
+
+    /// Read as it is heard, a long take's run keeps its hours that had
+    /// ended a minute before and measures only the rest, on the same grid:
+    /// it is the run read whole.
+    #[test]
+    fn a_long_take_heard_on_measures_only_its_newest_hours() {
+        let cut = [(LONG_TAKE_S + 900.0, LONG_TAKE_S + 960.0)];
+        // Every other beat late, `named` first or second.
+        let take = |run: f64, named: i64| {
+            let mut log = take_of(run, 0.0);
+            for b in &mut log.beats {
+                b.time += 2e-4 * (b.index % 2) as f64;
+                b.index += named;
+            }
+            log
+        };
+        let read = |log: &crate::stream::BeatLog, before: Option<&Results>| {
+            from_long_take_so_far(log, None, &[], &cut, &["DU"], before).unwrap()
+        };
+        let (soon, later) = (LONG_TAKE_S + 1800.0, LONG_TAKE_S + 5400.0);
+        let before = read(&take(soon, 0), None);
+        let whole = read(&take(later, 0), None);
+        assert_eq!(read(&take(later, 0), Some(&before)), whole);
+        // How many hours are kept: all of them are marked, so one measured
+        // again shows. Of six whole hours and half of one more, the last
+        // two aren't settled, and the one before them is measured again.
+        let kept = |change: fn(&mut Results), named: i64| {
+            let mut b = before.clone();
+            b.hours.iter_mut().for_each(|h| h.read_s = -1.0);
+            change(&mut b);
+            let r = read(&take(later, named), Some(&b));
+            r.hours.iter().filter(|h| h.read_s == -1.0).count()
+        };
+        assert_eq!(kept(|_| {}, 0), 4);
+        // Its last whole hour just ended: one more again.
+        assert_eq!(kept(|b| b.hours[6].span_s = 30.0, 0), 3);
+        // One at another beat rate: none kept.
+        let slower = |b: &mut Results| b.hours.iter_mut().for_each(|h| h.bph = Some(21_600));
+        assert_eq!(kept(slower, 0), 0);
+        // On hours placed from another first beat: none kept.
+        assert_eq!(kept(|b| b.first_beat_s += 10.0, 0), 0);
+        // Tick and Tock named the other way round since: none kept.
+        assert_eq!(kept(|_| {}, 1), 0);
+        let swapped = read(&take(later, 1), None);
+        assert_ne!(swapped.hours[0].beat_error_ms, whole.hours[0].beat_error_ms);
+        assert_eq!(read(&take(later, 1), Some(&before)), swapped);
     }
 
     /// A long take's settling, left out as a mask is

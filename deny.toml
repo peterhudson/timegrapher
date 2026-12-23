@@ -1,6 +1,9 @@
 # cargo deny's licence and bans checks, run in CI (architecture guide,
 # section 12). Advisories are tracked by the hygiene audit instead, since
-# they change from day to day.
+# they change from day to day. One is known and waits for a new flacenc:
+# heapless 0.8.0 has soundness notices (RUSTSEC-2026-0574 to -0582), and
+# flacenc 0.5.1 uses only its Vec, only for numbers, which none of them
+# reaches (#3544).
 
 [licenses]
 # Licences that fit with the project's GPL-3.0-or-later. A library under

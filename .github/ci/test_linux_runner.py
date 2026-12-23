@@ -23,7 +23,7 @@ WORKFLOW = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
 HOSTED = '"ubuntu-24.04"'
 SELF = '["self-hosted","otg-linux"]'
 OLD = '["self-hosted","tg-linux"]'
-PICKS = {"test-linux": "linux_test", "quick": "linux_quick", "regress": "linux_regress"}
+PICKS = {"test-linux": "linux_test", "regress": "linux_regress"}
 
 
 def jobs():
@@ -51,8 +51,8 @@ class Script(unittest.TestCase):
             picks = dict(line.split("=", 1) for line in out.read_text().split())
             return picks, called
 
-    def picks(self, test, regress, quick, heavy=HOSTED):
-        return {"test": test, "regress": regress, "heavy": heavy, "quick": quick}
+    def picks(self, test, regress, summary, heavy=HOSTED):
+        return {"test": test, "regress": regress, "heavy": heavy, "summary": summary}
 
     def test_groups_go_to_the_workstation_only_when_they_fit_on_idle_runners(self):
         cases = {
@@ -276,7 +276,7 @@ class Workflow(unittest.TestCase):
         self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", mode)
         self.assertIn("!github.event.pull_request.head.repo.fork", mode)
         self.assertIn("github.event.pull_request.user.login != 'dependabot[bot]'", mode)
-        for group in ("test", "regress", "quick"):
+        for group in ("test", "regress"):
             self.assertIn(f"linux_{group}: ${{{{ steps.runner.outputs.{group} }}}}", mode)
         self.assertIn("linux_regress_heavy: ${{ steps.runner.outputs.heavy }}", mode)
         self.assertIn("REGRESS: ${{ vars.SELF_HOSTED_REGRESS }}", mode)

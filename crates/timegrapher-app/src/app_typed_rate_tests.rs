@@ -542,6 +542,49 @@ fn the_rate_boxs_hover_names_the_rate_heard() {
     assert!(found.contains("nearest standard rate"), "{found}");
 }
 
+/// The beat rates in the title's menu, their box hidden for width: the
+/// hover never tells the user to type in the box or press its ⏷ (#2983).
+#[test]
+fn the_title_menus_rates_hover_names_no_hidden_box() {
+    for (mut app, starts) in [
+        (
+            TimegrapherApp::with_devices(Vec::new(), None),
+            "Beats per hour: Auto finds it",
+        ),
+        (heard_found(28_800), "Beats per hour: Auto, found"),
+        (heard_on_auto(20.0), "This take is read on Auto"),
+        (set_to(21_600), "Beats per hour, set here"),
+    ] {
+        let ctx = themed();
+        let mut hover = None;
+        for t in 0..12 {
+            let input = egui::RawInput {
+                time: Some(f64::from(t) * 0.25),
+                // Moved once, then still: a hover waits for that.
+                events: (t == 1)
+                    .then(|| egui::Event::PointerMoved(egui::pos2(30.0, 16.0)))
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.watch_line_menu(ui, true));
+            });
+            hover = super::tests::painted_text(&out)
+                .lines()
+                .find(|l| l.starts_with(starts))
+                .map(str::to_string)
+                .or(hover);
+        }
+        let hover = hover.unwrap_or_else(|| panic!("no hover: {starts}"));
+        assert!(!hover.contains('⏷'), "{hover}");
+        assert!(
+            hover.ends_with("Pick a rate below, or widen the window to type one."),
+            "{hover}"
+        );
+    }
+}
+
 /// Each text drawn on the Bench `w` wide, after two frames: its words,
 /// where it is drawn and the clip it is drawn in.
 fn bench_texts(app: &mut TimegrapherApp, w: f32) -> Vec<(String, egui::Rect, egui::Rect)> {
