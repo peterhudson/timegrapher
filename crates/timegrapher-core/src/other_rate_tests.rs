@@ -287,6 +287,20 @@ fn a_second_watch_masked_by_hand_is_not_named() {
     assert!(m.caveats.iter().any(hand), "{:?}", m.caveats);
 }
 
+/// A bump masked by hand in the take's own part: the masked caveat counts
+/// it alone, not the other watch's part, which its own caveat names.
+#[test]
+fn a_mask_by_hand_is_counted_apart_from_the_other_watchs_part() {
+    let sound = swapped((28_800, 21_600), 60.0);
+    let (_, m) = read("masked-own", sound, None, &[[90.0, 95.0]]);
+    assert_eq!(named(&m).len(), 1);
+    let hand = m.caveats.iter().find_map(|c| match c {
+        Caveat::Masked { seconds } => Some(*seconds),
+        _ => None,
+    });
+    assert_eq!(hand, Some(5.0), "{:?}", m.caveats);
+}
+
 /// Acceptance 6: nothing is named where one watch, or none, is heard.
 #[test]
 fn one_watch_alone_names_no_other() {
