@@ -103,9 +103,50 @@ pub const SHEET_NARROW: f32 = 900.0;
 pub const SHEET_WIDE: f32 = 1400.0;
 
 /// A sheet with id `id`, over [`SHEET_BACKDROP`].
-pub fn sheet(id: egui::Id) -> egui::Modal {
-    egui::Modal::new(id).backdrop_color(SHEET_BACKDROP)
+pub fn sheet(id: egui::Id) -> Sheet {
+    Sheet(egui::Modal::new(id).backdrop_color(SHEET_BACKDROP))
 }
+
+/// A modal that stays above the sheets opened before it
+/// ([`popups_above_dialogs`]).
+pub struct Sheet(egui::Modal);
+
+impl Sheet {
+    pub fn frame(self, frame: egui::Frame) -> Self {
+        Self(self.0.frame(frame))
+    }
+
+    pub fn area(self, area: egui::Area) -> Self {
+        Self(self.0.area(area))
+    }
+
+    pub fn backdrop_color(self, c: Color32) -> Self {
+        Self(self.0.backdrop_color(c))
+    }
+
+    pub fn show<T>(
+        self,
+        ctx: &egui::Context,
+        content: impl FnOnce(&mut Ui) -> T,
+    ) -> egui::ModalResponse<T> {
+        let modal = self.0.show(ctx, content);
+        let (layer, pass) = (modal.response.layer_id, ctx.cumulative_pass_nr());
+        ctx.data_mut(|d| {
+            let open: &mut Vec<(egui::LayerId, u64)> =
+                d.get_temp_mut_or_default(egui::Id::new(SHEETS_OPEN));
+            open.retain(|(_, last)| last + 1 >= pass);
+            match open.iter_mut().find(|(l, _)| *l == layer) {
+                Some((_, last)) => *last = pass,
+                None => open.push((layer, pass)),
+            }
+        });
+        modal
+    }
+}
+
+/// Where the sheets open are kept, each with the pass it last showed in,
+/// in the order they opened.
+const SHEETS_OPEN: &str = "sheets open";
 
 /// A masked stretch is hatched in the faint text colour: on the track at
 /// full strength, down the plot at [`MASK_WASH`] of it.
@@ -197,6 +238,12 @@ pub const LIGHT: Palette = from_core(&core_palette::LIGHT, [0.80, 0.62, 0.36]);
 pub fn position_series(ui: &Ui, i: usize) -> Color32 {
     let set = &pal(ui).position_series;
     set[i % set.len()]
+}
+
+/// What shows where no panel paints (the seams between panels): the
+/// window colour, not eframe's near-black.
+pub fn behind_panels(visuals: &egui::Visuals) -> [f32; 4] {
+    palette(visuals.dark_mode).window.to_normalized_gamma_f32()
 }
 
 pub fn palette(dark: bool) -> &'static Palette {
@@ -421,6 +468,15 @@ pub fn card() -> Frame {
 /// reading.
 pub fn caption(text: &str) -> RichText {
     RichText::new(text).font(semibold(12.5))
+}
+
+/// What a pane says in place of its empty state while its take is read.
+pub fn reading_line(ui: &mut Ui, words: &str) {
+    let color = pal(ui).text_secondary;
+    ui.horizontal(|ui| {
+        ui.add(egui::Spinner::new().size(12.0).color(color));
+        ui.label(RichText::new(words).small().color(color));
+    });
 }
 
 /// A small round "?" whose explanation shows while the pointer is on it,
@@ -2767,6 +2823,8 @@ pub enum Icon {
     /// stand with servos once one is paired.
     Cradle,
     ServoStand,
+    /// The Stand pane's Details, over its drawing.
+    OnDrawing,
 }
 
 /// What an alert says about itself: a warning (a triangle in the text
@@ -3095,7 +3153,11 @@ impl MenuSearch {
     }
 }
 
-/// Keep every open menu and pop-up above any dialog. egui lifts a dialog
+/// Keep every open menu and pop-up above any dialog, and with none open,
+/// the sheet opened last above the others. A click that lands in one frame
+/// lifts both the sheet pressed and the question it opens, and egui then
+/// keeps the order they had, which can leave the question behind (#3452,
+/// #3485). egui lifts a dialog
 /// to the top on each press inside it, so a menu that opens on that same
 /// press, from a dialog shown a second time, can land behind it. Called
 /// once a frame, after every dialog is drawn.
@@ -3120,6 +3182,14 @@ pub fn popups_above_dialogs(ctx: &egui::Context) {
         if l.order == egui::Order::Foreground && egui::Popup::is_id_open(ctx, l.id) {
             ctx.move_to_top(l);
         }
+    }
+    let pass = ctx.cumulative_pass_nr();
+    let open: Vec<(egui::LayerId, u64)> = ctx
+        .data(|d| d.get_temp(egui::Id::new(SHEETS_OPEN)))
+        .unwrap_or_default();
+    let newest = open.iter().rev().find(|(_, last)| *last == pass);
+    if let Some(&(l, _)) = newest.filter(|_| !egui::Popup::is_any_open(ctx)) {
+        ctx.move_to_top(l);
     }
 }
 

@@ -555,10 +555,21 @@ pub struct StateFit {
     /// Hours after full wind, 0 at full wind; `None` where the wind was
     /// not given, as the session report's states name them.
     pub wind_h: Option<f64>,
+    /// The cycled run its readings are over, in words, as the session
+    /// report's state gives it; left out for any other state.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
     pub fit: PoiseFit,
     /// What a surface draws of it, as a plot or round a dial
     /// ([`crate::poise_picture`]).
     pub picture: crate::poise_picture::Picture,
+}
+
+impl StateFit {
+    /// The state in words ([`crate::reading_text::state_words`]).
+    pub fn words(&self) -> String {
+        crate::reading_text::state_words(self.wind_h, self.run.as_deref())
+    }
 }
 
 /// The [`shown_fit`] of each state of wind whose upright readings give
@@ -578,6 +589,7 @@ pub fn by_state(readings: &[crate::session::Reading]) -> Vec<StateFit> {
             let fit = shown_fit(at.iter().map(|r| (r.position, &r.measurement)))?;
             Some(StateFit {
                 wind_h: k.map(|k| k as f64 / 10.0),
+                run: crate::session::run_of(at.iter()),
                 picture: crate::poise_picture::picture(&at, Some(&fit)),
                 fit,
             })

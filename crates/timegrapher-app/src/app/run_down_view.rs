@@ -4,10 +4,12 @@
 //! by position (#3272 step 3, Hugh 199). Opened by Open Run-Down in the
 //! Test Plan pane, or Open on the run's row in Watches (#3437).
 
+use super::watches_view::Picked;
 use super::{Confirm, Pane, TimegrapherApp};
 use crate::reserve;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
+use timegrapher_core::library::Library;
 use timegrapher_core::plan::run_down::{self, RunDown};
 use timegrapher_core::plan::Run;
 
@@ -131,6 +133,21 @@ impl TimegrapherApp {
         // resumed while this waited on a save would take the run's place.
         self.stop();
         self.new_session();
+        // Its watch may be only looked at in Watches, another picked.
+        let of = |l: &Library| {
+            l.watches
+                .iter()
+                .find(|e| e.dir == dir)
+                .map(|e| e.watch.id.clone())
+        };
+        if let Some(id) = self
+            .library
+            .as_ref()
+            .ok()
+            .and_then(|l| l.as_ref().and_then(of))
+        {
+            self.pick_shown(Picked::watch(id));
+        }
         let plan = run.plan.name.clone();
         let line = run_down::reading(&plan);
         let takes = run_down::take_dirs(&dir, &run.plan, &run);
@@ -165,7 +182,7 @@ impl TimegrapherApp {
         }
         let reading = self.run_down_reading();
         if self.run_down_shown().is_some() && reading {
-            self.fit_reserve_row();
+            self.grow_reserve_row();
             self.reveal_pane(Pane::Isochronism);
         }
     }

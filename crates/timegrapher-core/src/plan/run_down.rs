@@ -156,6 +156,7 @@ pub fn isochronism(takes: &[Take], bph: u32) -> Isochronism {
                 measure_from_s: a,
                 to_s: Some(b),
                 held: Vec::new(),
+                left_out: None,
             })
         })
         .collect();
@@ -426,6 +427,7 @@ fn cycle_visits(r: &power_reserve::Results) -> Vec<Visit> {
             measure_from_s: r.first_beat_s,
             to_s: Some(r.last_beat_s),
             held: Vec::new(),
+            left_out: None,
         }],
     }
 }
@@ -443,6 +445,7 @@ fn listed_visits(ctx: &crate::take_context::TakeContext, m: &Manifest) -> Vec<Vi
             measure_from_s,
             to_s,
             held: Vec::new(),
+            left_out: None,
         })
         .collect()
 }

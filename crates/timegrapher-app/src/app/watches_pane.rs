@@ -328,7 +328,9 @@ impl TimegrapherApp {
 
     /// A watch picked in the Watches view's list, or just added there.
     /// While the Bench listens, its page shows and the Bench is left as it
-    /// is: looking at a watch never files the take in it (#3489).
+    /// is: looking at a watch never files the take in it (#3489), nor a
+    /// take stopped and not saved (#3565), nor moves a test
+    /// set up for another watch (#3577).
     pub(super) fn list_pick(&mut self, id: String) {
         if self.running() {
             return (self.watches_view).look_at(watches_view::Picked::watch(id));
@@ -336,6 +338,9 @@ impl TimegrapherApp {
         let again = id.clone();
         if self.behind_save(move |a| a.list_pick(again)) {
             return;
+        }
+        if self.unsaved_held() || self.holds_watchs() {
+            return (self.watches_view).look_at(watches_view::Picked::watch(id));
         }
         self.pick_watch(&id);
     }
@@ -473,7 +478,7 @@ impl TimegrapherApp {
                 self.bench.keeping.take_picked = pick;
             }
             Some(watches::TakeAction::OpenRun { run, pick }) => {
-                let found = self.open_watch().and_then(|e| {
+                let found = self.shown_watch().and_then(|e| {
                     let kept = e.plan_runs.iter().find(|r| r.id() == run)?;
                     Some((e.dir.clone(), kept.clone()))
                 });
@@ -491,7 +496,10 @@ impl TimegrapherApp {
             }
             Some(watches::TakeAction::Open(dir)) => {
                 // A page looked at while the Bench listened, since stopped.
-                if !self.pick_shown(self.watches_view.shown()) {
+                // Over a take to be asked about, the watch
+                // is picked once that is answered (#3565).
+                let asks = self.unsaved_held() && self.needs_save_confirmation();
+                if !asks && !self.pick_shown(self.watches_view.shown()) {
                     return;
                 }
                 self.watches_view.view = View::Bench;
@@ -590,8 +598,9 @@ impl TimegrapherApp {
         self.scan_library();
     }
 
-    /// Move a take into another watch (by its id): one in Unsorted is
-    /// filed under it. One being read or analysed moves once that ends
+    /// Move a take into another watch (by its id), or back to Unsorted
+    /// Takes (an empty id, its entry's): one in Unsorted is filed under
+    /// the watch. One being read or analysed moves once that ends
     /// ([`Self::move_when_read`], #3311).
     pub(super) fn move_take(&mut self, take: &Path, id: &str) {
         if let Some(busy) = self.take_refusal(take, false) {
@@ -609,13 +618,19 @@ impl TimegrapherApp {
         let moved = match &mut self.library {
             Ok(Some(l)) => {
                 filed = l.is_unsorted(take);
-                l.move_take(take, id)
+                match id.is_empty() {
+                    true => l.unfile_take(take),
+                    false => l.move_take(take, id),
+                }
             }
             _ => Err("There is no Watches folder".into()),
         };
         match moved {
             Ok(to) => {
                 self.take_moved(take, &to);
+                if id.is_empty() {
+                    return self.unfiled(&to);
+                }
                 let watch = self
                     .library
                     .as_ref()
@@ -654,6 +669,21 @@ impl TimegrapherApp {
                 }
             }
             Err(err) => self.error(format!("The take couldn't be moved: {err}")),
+        }
+    }
+
+    /// The take now at `to`, moved back to Unsorted Takes (#3506): it
+    /// names no watch any more, and the next Listen is a Quick Listen.
+    pub(super) fn unfiled(&mut self, to: &Path) {
+        if self.take_on_show().or_else(|| self.take_held()).as_deref() == Some(to) {
+            self.watches_view.quick_defaults = true;
+        }
+        let name = file_name(to);
+        match library::unname_take(to) {
+            Ok(()) => self.info_msg(format!("Moved \"{name}\" to Unsorted Takes.")),
+            Err(e) => self.error(format!(
+                "\"{name}\" is in Unsorted Takes, but still names its watch\n{e}"
+            )),
         }
     }
 
@@ -777,8 +807,12 @@ impl TimegrapherApp {
         }
     }
 
-    /// The name of the watch whose id is `id`, or none.
+    /// The name of the watch whose id is `id`, or none; Unsorted Takes
+    /// for its empty id.
     fn watch_name(&self, id: &str) -> String {
+        if id.is_empty() {
+            return "Unsorted Takes".into();
+        }
         match &self.library {
             Ok(Some(l)) => l.watches.iter().find(|w| w.watch.id == id),
             _ => None,
@@ -896,15 +930,22 @@ impl TimegrapherApp {
         self.bench_paths_moved(from, to);
         if opened {
             // The take on show is the watch's it went to now: the Bench's
-            // card and the status line name that one (#1280).
+            // card and the status line name that one (#1280), or none in
+            // Unsorted Takes (#3506).
             let went = match &self.library {
                 Ok(Some(l)) => l
                     .watch_of(to)
-                    .map(|e| (e.watch.id.clone(), e.watch.name.clone())),
+                    .map(|e| {
+                        let p = watches_view::Picked::watch(e.watch.id.clone());
+                        (p, e.watch.name.clone())
+                    })
+                    .or_else(|| {
+                        (l.is_unsorted(to)).then(|| (watches_view::Picked::UNSORTED, String::new()))
+                    }),
                 _ => None,
             };
-            if let Some((id, name)) = went {
-                self.watches_view.pick(watches_view::Picked::watch(id));
+            if let Some((p, name)) = went {
+                self.watches_view.pick(p);
                 // The take as saved names that watch now (#3043).
                 if saved_here {
                     self.bench.session.watch_moved(&name);

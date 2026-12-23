@@ -17,6 +17,7 @@ fn visits(positions: &[&str], settle_s: f64, each_s: f64, end_s: f64) -> Vec<Vis
                 measure_from_s: from_s + settle_s,
                 to_s: Some(from_s + step),
                 held: Vec::new(),
+                left_out: None,
             }
         })
         .collect()
