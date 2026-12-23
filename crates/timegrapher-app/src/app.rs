@@ -1664,6 +1664,9 @@ pub struct TimegrapherApp {
     station_removing: Option<usize>,
     /// The window may close: the user has said what to do with the sound.
     may_close: bool,
+    /// The window's close waits for a test plan to be stopped, or goes on
+    /// with it ([`Self::quit_asks_about_plans`]).
+    quit_stops_plan: bool,
     /// Light, dark or following the system, kept for the next start.
     theme: egui::ThemePreference,
 
@@ -1921,6 +1924,7 @@ impl TimegrapherApp {
             confirm: None,
             station_removing: None,
             may_close: false,
+            quit_stops_plan: false,
             // As the settings first are.
             theme: egui::ThemePreference::System,
             agc_on: Vec::new(),
@@ -3098,6 +3102,9 @@ impl TimegrapherApp {
                 "Your watches are still being moved: Open Timegrapher can be closed once it is done."
                     .into(),
             );
+        }
+        if self.library_moving.is_none() && self.quit_asks_about_plans(ctx) {
+            return;
         }
         // Closing the window on a take recording into its folder: Stop,
         // which saves the last seconds, then close once that is written.
