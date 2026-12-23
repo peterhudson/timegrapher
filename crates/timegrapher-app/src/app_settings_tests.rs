@@ -1306,6 +1306,118 @@ fn the_strips_own_readings_wait_for_a_whole_step_of_sound() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// Listening, a step more of sound works out only the strip's newest
+/// readings: the ones before stand, and are what working every one out
+/// again gives. All of a 30 s window's again on every frame held the
+/// window of a slow computer for good (#3494).
+#[test]
+fn a_step_of_sound_works_out_only_the_strips_newest_readings() {
+    let (mut app, base, _tx) = listening_with_a_sparse_run("new");
+    let average_s = app.bench.take.average_s;
+    let (first, step) = app.strip_trend(70.0, 100.0, average_s);
+    // Marked, so one worked out again shows.
+    for (p, _) in &mut app.bench.results.strip_points.as_mut().unwrap().1 {
+        p.amplitude_deg = Some(-1.0);
+    }
+    let live = app.bench.recording.live.as_mut().unwrap();
+    live.push(&vec![0.0; (step * f64::from(live.sample_rate())) as usize]);
+    let (next, _) = app.strip_trend(70.0 + step, 100.0 + step, average_s);
+    let stood = |p: &&TrendPoint| p.amplitude_deg == Some(-1.0);
+    let again = next.iter().filter(|p| !stood(p)).count();
+    // Those within 5 s of the newest, every half second.
+    assert!((1..=11).contains(&again), "{again} of {}", next.len());
+    assert!(next.iter().rev().take(again).all(|p| !stood(&p)));
+    assert!(next.len() >= first.len());
+    // Unmarked, the run is what working every one out again gives.
+    app.bench.results.strip_points = None;
+    let _ = app.strip_trend(70.0, 100.0, average_s);
+    let _ = strip_a_step_on(&mut app, average_s);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A guided test that begins lets go of the settlings of the one before,
+/// which moves nothing the strip's key holds: the readings kept over them
+/// are worked out again all the same (Norm on #3559).
+#[test]
+fn the_strips_readings_follow_the_masks_a_test_lets_go_of() {
+    let (mut app, base, _tx) = listening_with_a_sparse_run("masks");
+    app.bench.test.guided_unused = vec![(70.0, 80.0, guided::SETTLING)];
+    app.mask_engine();
+    let average_s = app.bench.take.average_s;
+    let (settling, _) = app.strip_trend(70.0, 100.0, average_s);
+    let blank = |pts: &[TrendPoint]| pts.iter().filter(|p| p.rate_s_per_day.is_none()).count();
+    assert!(blank(&settling) > 10, "nothing read in the settling");
+    let rev = app.bench.take.rev;
+    app.start_guided_test(guided::Kind::Complication, None);
+    assert!(app.bench.test.guided.is_some(), "begun");
+    assert_eq!(app.bench.take.rev, rev);
+    let live = app.bench.recording.live.as_ref().unwrap();
+    assert!(live.masked().is_empty(), "let go of");
+    let whole = strip_a_step_on(&mut app, average_s);
+    assert!(blank(&whole) < blank(&settling));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The strip's kept readings are left for new ones when the clock they are
+/// shown on changes, or Average Over.
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test's clock fixture, not a take being opened"
+)]
+fn the_strips_readings_follow_the_clock_and_the_average() {
+    let (mut app, base, _tx) = listening_with_a_sparse_run("clock");
+    let average_s = app.bench.take.average_s;
+    let (before, _) = app.strip_trend(70.0, 100.0, average_s);
+    let clock = timegrapher_core::clock::ClockFit::fixed(50.0, 40.0);
+    app.put_take_clock(Some(clock), None);
+    let whole = strip_a_step_on(&mut app, average_s);
+    let rate = |pts: &[TrendPoint]| pts[20].rate_s_per_day.unwrap();
+    assert!(
+        (rate(&whole) - rate(&before)).abs() > 1.0,
+        "the clock tells"
+    );
+    // Both short enough to rest on one look back, so only the average
+    // tells their readings apart.
+    let _ = app.strip_trend(70.0, 100.0, 5.0);
+    let _ = strip_a_step_on(&mut app, 2.0);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Listening for 100 s of a synthetic watch, with no run for the strip.
+fn listening_with_a_sparse_run(name: &str) -> (TimegrapherApp, std::path::PathBuf, impl Sized) {
+    let mut app = synthetic(100.0, 20.0);
+    let base = std::env::temp_dir().join(format!("tg-strip-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&base).unwrap();
+    let tx = super::tests::queued_capture(&mut app, &base);
+    assert!(app.running());
+    app.bench.results.trend.clear();
+    (app, base, tx)
+}
+
+/// The strip's readings from 70 to 100 s after a step more of sound, which
+/// are what working every one out again gives.
+fn strip_a_step_on(app: &mut TimegrapherApp, average_s: f64) -> Vec<TrendPoint> {
+    let step = strip_step(30.0);
+    let live = app.bench.recording.live.as_mut().unwrap();
+    live.push(&vec![0.0; (step * f64::from(live.sample_rate())) as usize]);
+    // Without the "±", which the strip draws none of.
+    let read = |app: &mut TimegrapherApp| {
+        let (mut pts, _) = app.strip_trend(70.0 + step, 100.0 + step, average_s);
+        for p in &mut pts {
+            p.rate_error_s_per_day = None;
+            p.amplitude_error_deg = None;
+            p.beat_error_unlock_error_ms = None;
+        }
+        pts
+    };
+    let kept = read(app);
+    app.bench.results.strip_points = None;
+    let whole = read(app);
+    assert_eq!(kept, whole);
+    whole
+}
+
 /// Listening, the charts' run is read again off the window's thread when
 /// what it rests on changes: a long take's 4,000 readings held the window
 /// and the listening (#1825). The run on show stays until the new one
