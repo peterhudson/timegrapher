@@ -1073,8 +1073,9 @@ impl TimegrapherApp {
                 report = ui
                     .add(theme::primary(ui, "Make a Report…"))
                     .on_hover_text(
-                        "Copy the crash record and open a new bug report on GitHub in \
-                     your browser, to paste it into. Nothing is sent until you submit it.",
+                        "Copy the crash record, without your user and computer names, and open a \
+                         new bug report on GitHub to paste it into. Bug reports are public: read \
+                         it before you submit it.",
                     )
                     .clicked();
             },
