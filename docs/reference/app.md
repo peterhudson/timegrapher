@@ -1804,7 +1804,9 @@ so a take left by a crash or a power cut opens with each visit under its
 own position, its hours up to the last minute kept, and the run
 `recording_failed`, "at least" as long as heard (#3483). Until the run
 ends, the file says the same to anything else that reads it, such as
-`timegrapher watches`: what a crash at that moment would leave. The
+`timegrapher watches`: what a crash at that moment would leave. A slip in
+the visit a crash ended goes unnoticed: the stand is never read back after
+it. The
 Paper Strip's position band follows the
 visits, a band per visit and none over a turn or a visit left out. A plan's Run Down step runs the same way with the
 step's own choice.
