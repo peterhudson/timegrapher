@@ -15,8 +15,8 @@ in a test is in [chapter 20](20-positions-test.md#on-a-motorised-stand),
 
 **Find Stands**, in **Settings > Stations**, finds the stands, and its
 **Find Pairs** finds which microphone hears which: it wiggles one stand
-at a time while the free microphones listen, and pairs nothing until you
-press **Pair Only** or **Pair and Set Up**.
+at a time while the free microphones listen, and keeps no pair
+until you say so.
 
 ## The Words
 
@@ -59,8 +59,9 @@ The stand reaches Dial Up and Dial Down by rotating first, then tilting.
 
 Plug the controller into the computer and switch on the servos' power.
 The app looks for stands every few seconds, without opening or moving
-one. When it finds a stand no station has, it opens the pairing screen,
-once for each stand.
+one. When a stand no station has is plugged in, it opens the pairing screen:
+once each time the app starts, and once more when you plug in a
+controller.
 
 **With one stand and one free microphone** there is nothing to find: the
 screen shows the two together already, and nothing moves. Press **Pair
@@ -89,12 +90,13 @@ When every stand has moved, choose:
 - **Pair and Set Up** does the same, then runs Set Up (below) for each
   new pair in turn.
 
-Nothing is paired until you press one of them. A microphone with no
-station that hears a stand gets a new station.
+No pair is kept until you press one of these, or **Pick by Hand** (below).
+A microphone with no station that hears a stand gets a new station.
 
 - **"Couldn't tell"** means no one microphone clearly heard that stand.
-  **Wiggle Again** tries that stand once more, and **Pick by Hand**
-  leaves you to choose it in its station's **Stand** menu.
+  **Wiggle Again** tries that stand once more. **Pick by Hand** keeps the
+  pairs already heard and opens **Settings > Stations**, where you choose
+  this one in its station's **Stand** menu.
 - **A Check tile** is for a stand the app has paired before but can't
   tell from another just like it. Find Pairs checks which is which.
 - **A watch's take goes on.** Find Pairs leaves its microphone alone,

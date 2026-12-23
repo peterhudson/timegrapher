@@ -2844,8 +2844,9 @@ Average Over) stays on the readings' cards, beside what it sets.
 
 **Pairing stands.** The pairing screen (#3220) pairs each servo stand with
 the microphone on it. The app lists the ports every 2 s, opening none, and
-opens the screen once for a stand no station keeps, at launch or when it
-is plugged in, and for a kept pair it can't tell from a twin's. **Find
+opens the screen for a stand no station keeps, or a kept pair it can't
+tell from a twin's, once at each launch and once each time a controller is
+plugged in. **Find
 Stands**, in Settings › Stations, opens it at any time. It then opens each
 controller and asks which servos answer, off the screen's thread, and
 moves nothing. Its title says "Looking for stands…", "Stand to pair",
@@ -2857,10 +2858,10 @@ one free microphone the two are paired on the tile at once, with no move.
 Otherwise the screen asks "Find which microphone hears each stand?", and
 **Find Pairs** turns each stand a few degrees and back four times, one
 stand after another, while every free microphone listens: a station's that
-has no stand and isn't timing a watch, and each one offered that no
-station has. A Quick Listen stops first; a watch's take goes on. A strip
-shows each microphone's level, and no station starts to listen until it
-ends. With none free, Find Pairs is greyed: "No
+has no stand and isn't timing a watch, that of a stand being checked, and
+each one offered that no station has. A Quick Listen stops first; a watch's take goes on. In a
+window 1400 points wide or more a strip shows each microphone's level. No
+station starts to listen until Find Pairs ends. With none free, Find Pairs is greyed: "No
 free microphone to listen on. Plug one in, or stop a watch's take."
 
 Core decides (`stand::find`): the microphone that hears the moves loudest

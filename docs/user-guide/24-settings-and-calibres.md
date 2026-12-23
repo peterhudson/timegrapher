@@ -24,7 +24,8 @@ Its pages are across the top. **Stations** is in
 
 The marks are the page's groups: 1 **Appearance**, 2 **Position Names**,
 3 **Listening**, 4 **Headphones**, 5 **Watches Folder** (below) and 6
-**More**.
+**More**. The picture has some switches off that are on in a new
+installation; the table says which start on.
 
 | Setting | What it does | Why you'd change it |
 | --- | --- | --- |
