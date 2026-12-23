@@ -710,12 +710,16 @@ fn until_value(ui: &mut egui::Ui, (c, i): (usize, usize), until: &mut Until, not
     ) else {
         return;
     };
+    let format = match until {
+        Until::ForH { .. } | Until::HoursAfterWind { .. } => &HOURS,
+        _ => &MS,
+    };
     if fields::entry(
         ui,
         &format!("plan {c} step {i} until"),
         &mut v,
         range,
-        &MS,
+        format,
         NUMBER_W,
     ) {
         *until = until.with_value(v);

@@ -556,6 +556,13 @@ fn with_no_tile_the_title_says_why() {
     app.stations[0].stand = Some(sim_stand(1));
     app.stands_found(found(1));
     assert_eq!(app.pairing_title(), "Every stand plugged in is paired");
+    // Nothing to pair: no count of none, no greyed Pair, and a plain Close
+    // (#3462).
+    let text = painted(&mut app);
+    for gone in ["0 of 0", "Pair Only", "Pair and Set Up", "Not Now"] {
+        assert!(!text.contains(gone), "{gone}: {text}");
+    }
+    assert!(text.contains("Close"), "{text}");
     assert!(painted(&mut app).contains("Every stand plugged in is paired"));
 }
 

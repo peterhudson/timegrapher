@@ -146,7 +146,10 @@ impl TimegrapherApp {
             g.icon_row(
                 theme::Icon::Listen,
                 "Listen When the App Opens",
-                theme::Caption::Text("Off: press Listen to start."),
+                theme::Caption::Text(match self.listen_at_open {
+                    true => "On: listening starts as the app opens.",
+                    false => "Off: press Listen to start.",
+                }),
                 hint,
                 |ui| theme::switch(ui, &mut self.listen_at_open).on_hover_text(hint),
             );

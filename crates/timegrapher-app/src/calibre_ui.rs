@@ -18,7 +18,7 @@ use crate::theme;
 use eframe::egui::{self, RichText, Vec2};
 use std::path::PathBuf;
 use std::sync::OnceLock;
-use timegrapher_core::calibre_page::{self, figure_words};
+use timegrapher_core::calibre_page::{self, figure_words, without_pointers};
 use timegrapher_core::calibre_store::{
     Catalog, CustomCalibre, CustomWheel, Entry, Origin, Slot, UserCalibres,
 };
@@ -2366,15 +2366,17 @@ fn slot_tip(s: &Slot, worked: Option<&train::Worked>) -> String {
         let given = slot_tip(s, None);
         return format!("{}. The teeth give {how}", given.trim_end_matches('.'));
     }
+    // Read here, its papers are named, not pointed to (#3505).
+    let basis = s.basis.as_deref().map(without_pointers);
     match s.origin {
-        Origin::Counts => s.basis.clone().unwrap_or_default(),
+        Origin::Counts => basis.unwrap_or_default(),
         Origin::Shipped => format!(
             "From the list: {}",
-            s.basis.clone().unwrap_or_else(|| "no basis given".into())
+            basis.unwrap_or_else(|| "no basis given".into())
         ),
         Origin::User => match s.shipped_period_s {
             Some(p) => format!("Custom; the list says {} s", (PERIOD.show)(p)),
-            None => match &s.basis {
+            None => match &basis {
                 Some(b) => format!("Custom: {b}"),
                 None => "Custom, typed in".into(),
             },

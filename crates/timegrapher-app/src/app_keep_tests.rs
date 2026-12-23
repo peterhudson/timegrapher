@@ -1072,8 +1072,15 @@ fn quick_listen_keeps_its_take_in_unsorted_until_filed() {
         app.watch_takes_dir(),
         Some(root.join("Pepsi").join(library::TAKES))
     );
+    // Nothing is asked, so its name promises no question (#3505).
+    let save = |app: &TimegrapherApp| app.menu_name(menus::MenuCommand::Save);
+    assert_eq!(save(&app), Some("Save"));
+    assert_eq!(app.save_as_off_hint(), "Save once first");
     app.watches_view.watch_open = None;
     assert_eq!(app.watch_takes_dir(), None, "no watch: Save… asks where");
+    assert_eq!(save(&app), Some("Save…"));
+    app.bench.recording.quick_listen = true;
+    assert_eq!(save(&app), Some("Save"), "into Unsorted");
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }

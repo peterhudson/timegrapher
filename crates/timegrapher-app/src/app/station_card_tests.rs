@@ -766,6 +766,36 @@ fn show_every_input_and_rescan_are_in_the_menu() {
     assert!(app.bench.recording.all_inputs, "Show Every Input picked");
 }
 
+/// With two stations, a station's microphone menu says System default may
+/// be one of the others, so one microphone isn't given to both; with one
+/// station it doesn't matter and isn't said (#3462).
+#[test]
+fn the_menu_says_system_default_may_be_another_microphone_here() {
+    for two in [false, true] {
+        let ctx = themed();
+        let mut app = three();
+        let ids = [
+            "alsa:hw:CARD=A,DEV=0",
+            "alsa:hw:CARD=B,DEV=0",
+            "alsa:default",
+        ];
+        for (d, id) in app.bench.recording.devices.iter_mut().zip(ids) {
+            d.id = id.into();
+        }
+        app.bench.recording.device = Some(ids[0].into());
+        if two {
+            app.add_station();
+        }
+        let out = settled(&mut app, &ctx, 2560.0, 1440.0);
+        let menu = placed(&out, &app.mic_label(0))[0].center();
+        click(&mut app, &ctx, menu, (2560.0, 1440.0));
+        let text = painted_text(&settled(&mut app, &ctx, 2560.0, 1440.0));
+        assert!(text.contains(SHOW_EVERY_INPUT), "the menu is open: {text}");
+        let said = text.contains("System default may be one of the others here.");
+        assert_eq!(said, two, "{text}");
+    }
+}
+
 /// Clocks kept for microphones no station has are counted under the
 /// grid, and open to their rows, each with Forget; a station's own is on
 /// its card.

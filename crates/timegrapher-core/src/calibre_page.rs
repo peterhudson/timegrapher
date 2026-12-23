@@ -882,7 +882,22 @@ pub fn export() -> Export {
 /// "https://docs.google.com/… (lift angle sheet linked from
 /// watchrepairtalk.com/topic/…) (…)", is named "Lift angle sheet
 /// (watchrepairtalk.com)".
+///
+/// One of this project's own pages, "docs/research/32xx-train-wheel-counts.md
+/// (…)", is named "This project: 32xx train wheel counts" and linked (#3505).
 pub fn source_parts(s: &str) -> (String, Option<String>, String) {
+    if let Some((page, rest)) = own_page(s) {
+        let says = rest.trim_start_matches([' ', '—']);
+        let says = match paren_groups(says).as_deref() {
+            Some([one]) => one.clone(),
+            _ => says.to_string(),
+        };
+        return (
+            format!("This project: {}", page.replace('-', " ")),
+            Some(format!("{RESEARCH_URL}{page}.md")),
+            says,
+        );
+    }
     let (url, rest) = match s.split_once(' ') {
         Some((u, r)) if u.starts_with("http") => (Some(u.to_string()), r.trim()),
         None if s.starts_with("http") => (Some(s.to_string()), ""),
@@ -913,6 +928,36 @@ pub fn source_parts(s: &str) -> (String, Option<String>, String) {
         _ => (host(&url), rest.to_string()),
     };
     (name, Some(url), drop_calibre_name(&says))
+}
+
+/// Where this project's research pages are read.
+const RESEARCH_URL: &str = "https://github.com/peterhudson/timegrapher/blob/main/docs/research/";
+
+/// A source that is one of this project's research pages: the page's name,
+/// and what follows it.
+fn own_page(s: &str) -> Option<(&str, &str)> {
+    s.strip_prefix("docs/research/")?.split_once(".md")
+}
+
+/// The calibre table's note or a wheel's basis as a reader sees it: with
+/// no issue number, "(#1820)", and no pointer to one of this project's
+/// files, "See docs/research/….md" (#3505). The table keeps both.
+pub fn without_pointers(s: &str) -> String {
+    let mut out = s.to_string();
+    for (open, close) in [
+        (" (#", ")"),
+        (" (issue #", ")"),
+        (" See docs/", ".md."),
+        ("; see docs/", ".md"),
+    ] {
+        while let Some(at) = out.find(open) {
+            let Some(len) = out[at..].find(close) else {
+                break;
+            };
+            out.replace_range(at..at + len + close.len(), "");
+        }
+    }
+    out
 }
 
 /// `s` as nothing but bracketed groups, "(a) (b (c))", each group's

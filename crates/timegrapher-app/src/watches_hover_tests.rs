@@ -527,7 +527,7 @@ fn a_take_still_being_recorded_shows_no_first_write_figures() {
     };
     let rec = cx(Some(dir.as_path()));
     assert_eq!(take_tags(&e, &take, &rec), "Recording");
-    let (cells, dim) = row_cells(&take, &dir, &rec);
+    let (cells, dim) = row_cells(&take, &dir, &rec, Names::Crown);
     assert!(dim);
     assert!(cells[1..].iter().all(|c| c == "—"), "{cells:?}");
     let h = take_hover(&take, &rec, &dir, None, readings.reading(&dir));
@@ -535,9 +535,16 @@ fn a_take_still_being_recorded_shows_no_first_write_figures() {
     // Stopped: its row is the take's own again.
     let done = cx(None);
     assert_eq!(take_tags(&e, &take, &done), "On Show");
-    let (cells, dim) = row_cells(&take, &dir, &done);
+    let (cells, dim) = row_cells(&take, &dir, &done, Names::Crown);
     assert!(!dim);
     assert_eq!((cells[2].as_str(), cells[3].as_str()), ("0:05", "+5.4"));
+    // Its row and "+" › Open a Take name its position as the strip does
+    // (#3462).
+    for (names, at) in [(Names::Crown, "DU"), (Names::HourUp, "CH")] {
+        assert_eq!(row_cells(&take, &dir, &done, names).0[1], at);
+        let words = take_menu_words(&take, &dir, names);
+        assert!(words.ends_with(&format!(" · {at}")), "{words}");
+    }
 }
 
 /// A watch's size in the list is a dash while the Bench records into
@@ -710,7 +717,7 @@ fn poise_row(take: &Take, dir: &Path, state: Option<PoiseRow>) -> ([String; 7], 
         now_unix: 0.0,
         list_n: 6,
     };
-    let (cells, dim) = row_cells(take, dir, &cx);
+    let (cells, dim) = row_cells(take, dir, &cx, Names::Crown);
     (cells, dim, take_hover(take, &cx, dir, None, None))
 }
 

@@ -1551,6 +1551,29 @@ fn the_detail_shows_specs_and_documents_and_leaves_out_empty_parts() {
     }
 }
 
+/// Its sources and notes name the project's own pages, never as a file,
+/// and give no issue number (#3505).
+#[test]
+fn the_details_sources_show_no_file_name_or_issue_number() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let pointer = |s: &str| s.contains("docs/") || s.contains(".md") || s.contains("(#");
+    let own = (timegrapher_core::calibres::all().iter())
+        .find(|c| {
+            c.sources.iter().any(|s| s.starts_with("docs/research/"))
+                && c.notes.as_deref().is_some_and(pointer)
+        })
+        .expect("a calibre counted by this project");
+    let mut c = Calibres::in_memory();
+    c.selected = Some(own.calibre.clone());
+    let (seen, _) = texts_at(&ctx, &mut c, (2560.0, 1440.0), vec![]);
+    let named = |s: &str| s.starts_with("This project: ");
+    assert!(seen.iter().any(|(s, _)| named(s)), "{seen:?}");
+    for (s, _) in &seen {
+        assert!(!pointer(s), "{s}");
+    }
+}
+
 /// Wide, the calibre sits beside the table and the table shows Jewels;
 /// at 1000, the calibre is under the table and Jewels goes, with any sort
 /// on it (#3240).

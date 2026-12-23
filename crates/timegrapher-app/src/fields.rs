@@ -82,6 +82,22 @@ pub fn parse_duration(s: &str) -> Option<f64> {
     Some(v * k)
 }
 
+/// Read hours: a bare number is hours, "1:30" is an hour and a half, and
+/// a length with its unit, "30 min", is as [`parse_duration`] reads it.
+pub fn parse_hours(s: &str) -> Option<f64> {
+    let a_unit = s.chars().any(char::is_alphabetic);
+    match s.matches(':').count() {
+        0 if !a_unit => parse_number(s),
+        1 => Some(parse_duration(s)? / 60.0),
+        _ => Some(parse_duration(s)? / 3600.0),
+    }
+}
+
+/// Hours to a hundredth, so "45 min" typed shows as 0.75.
+pub fn hours(v: f64) -> String {
+    format!("{}", (v * 100.0).round() / 100.0)
+}
+
 /// A text box for `value`. While it has focus the typed text is kept as is;
 /// Enter or clicking away reads it, clamps it to `range` and returns true if
 /// the value changed (#2518). Esc is the E-STOP alone (#3285).
@@ -499,6 +515,23 @@ mod tests {
         assert_eq!(duration_range(45.0, 60.0), "45 s to 1 min");
         assert_eq!(plain(62.5), "62.5");
         assert_eq!(plain(10.0), "10");
+    }
+
+    /// A Cycle's hours: what is typed is what is read (#3462).
+    #[test]
+    fn reads_hours() {
+        for (typed, h) in [
+            ("24", 24.0),
+            ("1,5", 1.5),
+            ("30 min", 0.5),
+            ("3 h", 3.0),
+            ("1:30", 1.5),
+            ("1:30:00", 1.5),
+        ] {
+            assert_eq!(parse_hours(typed), Some(h), "{typed}");
+        }
+        assert_eq!(parse_hours("5 fortnights"), None);
+        assert_eq!((hours(24.0), hours(0.75)), ("24".into(), "0.75".into()));
     }
 
     /// The beat rate field typed into, `typed` then Return, from `bph`

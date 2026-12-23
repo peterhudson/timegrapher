@@ -2,6 +2,7 @@
 //! details and takes, and the form for a watch's details. The app owns
 //! the library and acts on what these return.
 
+use crate::app::position::Names;
 use crate::app::DEFAULT_LIFT_DEG;
 use crate::calibre_ui::Calibres;
 use crate::fields;
@@ -1040,16 +1041,20 @@ fn positions_summary(dir: &std::path::Path) -> Option<(usize, [Option<f64>; 3], 
 /// a dash when either has none; a Power Reserve Test's are hour by hour
 /// in the take, so its row shows a dash. Never a test's last window as if
 /// it stood for the test.
-pub fn take_cells(
+///
+/// Its positions are named in `names`, as the strip and the tests name
+/// them (#3462).
+pub fn take_cells_in(
     t: &Take,
     test: Option<(TakeTest, [Option<f64>; 3])>,
     reading: Option<&Reading>,
+    names: Names,
 ) -> [String; 7] {
     let dash = dashed(t, test);
     let codes: Vec<String> = t
         .positions
         .iter()
-        .map(|p| Position::parse(p).map_or_else(|| p.clone(), |x| x.common().to_string()))
+        .map(|p| Position::parse(p).map_or_else(|| p.clone(), |x| x.short_in(names)))
         .collect();
     let position = if t.power_reserve.is_some() {
         "Power Reserve".to_string()
@@ -1096,6 +1101,16 @@ pub fn take_cells(
         figure(be),
         size_text(t.bytes),
     ]
+}
+
+/// [`take_cells_in`] in Crown's names.
+#[cfg(test)]
+pub fn take_cells(
+    t: &Take,
+    test: Option<(TakeTest, [Option<f64>; 3])>,
+    reading: Option<&Reading>,
+) -> [String; 7] {
+    take_cells_in(t, test, reading, Names::Crown)
 }
 
 /// The takes row's hover on a test's figures: what they stand for, from
@@ -1206,8 +1221,8 @@ pub const OPEN_IN_TAB: (&str, &str) = (
 
 /// A take as "+" › Open a Take lists it: its start, then its position,
 /// as the takes table words them ("2026-12-17 09:02 · DU").
-pub fn take_menu_words(t: &Take, dir: &Path) -> String {
-    let cells = take_cells(t, row_test(dir), None);
+pub fn take_menu_words(t: &Take, dir: &Path, names: Names) -> String {
+    let cells = take_cells_in(t, row_test(dir), None, names);
     match cells[1].is_empty() {
         true => cells[0].clone(),
         false => format!("{} · {}", cells[0], cells[1]),
@@ -1391,10 +1406,11 @@ pub fn takes_table(
 fn take_widths(ui: &egui::Ui, e: &WatchEntry, cx: &TakesContext, w: f32) -> Vec<f32> {
     // Each column as wide as its heading or its widest cell; Started
     // takes what the others leave.
+    let names = crate::app::position::names(ui.ctx());
     let rows: Vec<[String; 7]> = e
         .takes
         .iter()
-        .map(|t| row_cells(t, &e.take_dir(t), cx).0)
+        .map(|t| row_cells(t, &e.take_dir(t), cx, names).0)
         .collect();
     let pal = theme::pal(ui);
     let text_w = |t: &str, size: f32| text_width(ui.ctx(), t, size, pal.text);
@@ -1733,18 +1749,18 @@ const BEING_WRITTEN: &str = "This take is being recorded on the Bench. Its posit
 /// A take's cells in the takes table and whether its figures are dim: a
 /// take still being recorded shows a dim dash after Started, never the
 /// positions or figures of its first write (#2027; Gus on #2032).
-fn row_cells(t: &Take, dir: &Path, cx: &TakesContext) -> ([String; 7], bool) {
+fn row_cells(t: &Take, dir: &Path, cx: &TakesContext, names: Names) -> ([String; 7], bool) {
     let row = row_test(dir);
     let poise = cx.readings.poise().of(dir);
     if poise_unread(row, poise) && !cx.being_written(dir) {
         // Its figures blank, as any take's until they are worked out; the
         // hover says where its read is.
-        let mut cells = take_cells(t, None, None);
+        let mut cells = take_cells_in(t, None, None, names);
         cells[1] = TakeTest::Poise.name().to_string();
         return (cells, false);
     }
     let test = poise_figures(row, poise);
-    let mut cells = take_cells(t, test, cx.readings.reading(dir));
+    let mut cells = take_cells_in(t, test, cx.readings.reading(dir), names);
     if !cx.being_written(dir) {
         return (cells, dashed(t, test));
     }
@@ -2676,6 +2692,8 @@ mod tests {
             ]
             .map(String::from)
         );
+        // In Hour Up its position is as the strip names it (#3462).
+        assert_eq!(take_cells_in(&t, None, r, Names::HourUp)[1], "CH");
         let named = |name: &str| {
             started_words(&Take {
                 name: name.into(),
