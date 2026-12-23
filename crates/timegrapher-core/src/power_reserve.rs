@@ -890,7 +890,8 @@ impl Results {
     pub fn read_hours(&mut self, sound: &Sound) {
         let run = (self.first_beat_s, self.last_beat_s);
         let rounds = self.cycle.as_ref().and_then(|c| c.rounds(&self.pauses));
-        let hours = hours_of_run(sound, run, 0, rounds.as_ref());
+        let visits = self.cycle.as_ref().map_or(&[][..], |c| &c.visits);
+        let hours = hours_of_run(sound, run, 0, visits, rounds.as_ref());
         self.keep_hours(hours);
     }
 
@@ -1020,26 +1021,23 @@ pub struct Sound<'a> {
 
 /// A test's hours from hour `from` on, its first and last beats at `run`:
 /// a run turned through several positions over its whole `rounds`
-/// ([`rounds`]), any other as [`hours_from`] reads it. The one way a
-/// running chart, an ended run and an old run read again get their hours.
+/// ([`rounds`]), any other as [`hours_from`] reads it, less those of its
+/// `visits` left out (Norm 262 on #3415). The one way a running chart, an
+/// ended run and an old run read again get their hours.
 pub fn hours_of_run(
     sound: &Sound,
     run: (f64, f64),
     from: u32,
+    visits: &[Visit],
     rounds: Option<&rounds::Rounds>,
 ) -> Vec<Hour> {
-    match rounds {
-        Some(r) => rounds::hours(sound, run, from, r),
-        None => hours_from(
-            sound.log,
-            sound.clock,
-            sound.breaks,
-            sound.masked,
-            run.0,
-            run.1,
-            from,
-        ),
+    if let Some(r) = rounds {
+        return rounds::hours(sound, run, from, r);
     }
+    let (log, clock, breaks) = (sound.log, sound.clock, sound.breaks);
+    let unread = cycle::unread_visits(visits, log.duration_s);
+    let masked = crate::session::with_holes(sound.masked, &unread);
+    hours_from(log, clock, breaks, &masked, run.0, run.1, from)
 }
 
 /// One figure's ± from an hour's measurement, None where it has none.

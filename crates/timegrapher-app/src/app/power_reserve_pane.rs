@@ -490,20 +490,16 @@ impl TimegrapherApp {
         from: u32,
     ) -> Option<(Vec<power_reserve::Hour>, Option<u32>)> {
         let (log, fit, breaks) = self.reserve_inputs()?;
-        // A visit left out is read in no hour (Norm 262 on #3415).
-        let unread = self.reserve_visits().map_or_else(Vec::new, |v| {
-            power_reserve::cycle::unread_visits(v, log.duration_s)
-        });
-        let masked = timegrapher_core::session::with_holes(&self.bench.take.masked, &unread);
         let sound = power_reserve::Sound {
             log: &log,
             clock: fit.as_ref(),
             breaks: &breaks,
-            masked: &masked,
+            masked: &self.bench.take.masked,
         };
+        let visits = self.reserve_visits().unwrap_or_default();
         let t = self.bench.test.reserve.as_ref()?;
         let rounds = (t.cycle.as_ref()).and_then(|c| c.rounds(&t.heard.pauses));
-        let hours = power_reserve::hours_of_run(&sound, run, from, rounds.as_ref());
+        let hours = power_reserve::hours_of_run(&sound, run, from, visits, rounds.as_ref());
         Some((hours, rounds.map(|r| r.settled(&sound, run.0))))
     }
 

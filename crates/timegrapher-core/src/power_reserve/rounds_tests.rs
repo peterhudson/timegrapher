@@ -6,7 +6,7 @@
 use super::*;
 use crate::plan::run_down;
 use crate::power_reserve::cycle::Cycle;
-use crate::power_reserve::{hours, hours_of_run, Ending, Heard, Results};
+use crate::power_reserve::{hours, hours_of_run, Ending, Heard, LeftOut, Results};
 use crate::scenarios::{beat_log, Scenario};
 use crate::session::Position;
 use crate::synth::Rng;
@@ -130,7 +130,13 @@ impl Run {
 
     fn hours(&self) -> Vec<Hour> {
         let rounds = self.cycle.rounds(&self.pauses);
-        hours_of_run(&self.sound(), (0.0, self.end_s), 0, rounds.as_ref())
+        hours_of_run(
+            &self.sound(),
+            (0.0, self.end_s),
+            0,
+            self.cycle.visits(),
+            rounds.as_ref(),
+        )
     }
 
     /// Its results as the test keeps them, no hours read yet.
@@ -282,7 +288,13 @@ fn a_masked_visit_leaves_its_round_out() {
         ..run.sound()
     };
     let rounds = run.cycle.rounds(&[]).unwrap();
-    let h = hours_of_run(&sound, (0.0, run.end_s), 0, Some(&rounds));
+    let h = hours_of_run(
+        &sound,
+        (0.0, run.end_s),
+        0,
+        run.cycle.visits(),
+        Some(&rounds),
+    );
     let whole = &run.hours()[0];
     near(&h[0], 260.0, (0.5, 0.2));
     assert!((whole.read_s - h[0].read_s - 360.0).abs() < 1.0);
@@ -341,6 +353,49 @@ fn a_run_in_one_position_reads_as_before() {
     assert_eq!((&r.hours, r.hours_read), (&before, None));
     let kept = Results::from_json(&r.to_json()).unwrap();
     assert_eq!((kept.hours.len(), kept.hours_left_out()), (2, false));
+}
+
+/// A run in one position reads nothing of a visit left out (Norm 262 on
+/// #3415): here the first half of its hour.
+#[test]
+fn a_run_in_one_position_leaves_out_a_visit() {
+    let mut run = made(Make {
+        list: &["DU"],
+        end_s: H,
+        ..slow_run(H, H)
+    });
+    run.cycle.leave_out(LeftOut::Moved);
+    run.cycle.turned(0.5 * H, 0.5 * H);
+    let mut r = run.results();
+    r.read_hours(&run.sound());
+    assert_eq!(r.hours, run.hours());
+    let read = r.hours[0].read_s;
+    assert!((read - 0.5 * H).abs() < 10.0, "{read} s read");
+}
+
+/// A visit left out, and a turn that missed, drop their round, so an hour
+/// with no other has no figure.
+#[test]
+fn a_visit_left_out_drops_its_round() {
+    let run = made(slow_run(600.0, 84.0 * 60.0));
+    let read = |change: fn(&mut Vec<Visit>)| {
+        let mut r = run.results();
+        change(&mut r.cycle.as_mut().unwrap().visits);
+        r.read_hours(&run.sound());
+        r.hours.remove(0)
+    };
+    near(&read(|_| ()), 260.0, (0.5, 0.2));
+    blank(&read(|v| v[3].left_out = Some(LeftOut::NotRead)));
+    blank(&read(|v| {
+        let at = v[3].from_s;
+        let missed = Visit {
+            measure_from_s: at + 60.0,
+            to_s: Some(at),
+            left_out: Some(LeftOut::Moved),
+            ..v[3].clone()
+        };
+        v.insert(3, missed);
+    }));
 }
 
 /// Acceptance 10: two Cycle takes, each ending part way through a round,
