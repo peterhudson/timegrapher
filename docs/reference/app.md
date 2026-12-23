@@ -504,7 +504,10 @@ picked once that is answered (#3565). A watch's own take not
 saved, or a test or a plan set up for a watch and waiting for Start,
 keeps that watch in the same way: a click on
 another only shows its page, and **New Take** there sets up for the
-watch shown (#3577). A take of another watch on the bench, opened or heard and
+watch shown (#3577). A test plan keeps its watch from Start Plan to its
+end, its waits between steps included: a click only shows the page, and
+the Watch line's menu greys its watches under "Stop the test plan to pick
+another watch" (#3642). A take of another watch on the bench, opened or heard and
 stopped, is put away when a watch is picked, so the card and the status
 bar never name one watch over another's take; marks not yet saved are
 asked about first (#1303, #3104). A recording opened from outside the
@@ -565,9 +568,10 @@ under it its calibre, beat rate, lift angle and added fields, with
   title the row says where it starts, "On Station 1 · A Mic". The six
   are greyed when no station is free ("No station is free. Stop a take,
   or pick a microphone in +."), when a station already listens to the
-  watch on show ("Station 1 is listening to this watch.") or has a
-  Power Reserve Test set up for it ("Station 3 has a Power Reserve Test
-  set up for this watch."). The Bench's Listen, and every other way to
+  watch on show ("Station 1 is listening to this watch."), runs a test
+  plan on it, waiting between steps too ("Station 1 is running a test
+  plan on this watch.", #3647), or has a Power Reserve Test set up for it
+  ("Station 3 has a Power Reserve Test set up for this watch."). The Bench's Listen, and every other way to
   listen there, refuse the same watch with the same words, so one watch
   is never heard on two stations at once (#3109); on a take's own tab New Take moves to a
   free station, and with none free says the take tab's reason. With
@@ -1087,7 +1091,10 @@ no watch picked. Each step runs as core's `plan::next` says: a test
 through the bench's guided test, its stand turning the watch; a Cycle, one
 held in a single position among them, as a Power Reserve Test
 (#3525); a 24 Hours After step waiting for its time. Each step
-keeps its own take in the watch, its session file naming the run. The
+keeps its own take in the watch the plan was started on, even where
+another watch's take was opened during a wait (#3642), its session file
+naming the run; with that watch not in the Watches folder any more, the
+plan stops, saying so. The
 listening thread follows the plan too, so a step starts and ends when
 due with the window hidden (#3424). A plan stops, saying why, when a
 step's input or recording fails or a Cycle ends at the Power Reserve
@@ -1103,7 +1110,9 @@ keeps every step's take and starts no more. From its start to its end,
 between its steps too, the Position card shows where the plan has the
 watch and is greyed, and so is New Test in every test's pane, each hover
 saying why. The plan runs only while the
-app is open. **After a cut** (#3198: no Resume): at launch the app ends
+app is open: Quit, or closing the window, asks Stop Plan…'s question
+first, on the plan's station, and closes once the plan is stopped, also
+when the stop can't be written to the watch's folder (#3664). **After a cut** (#3198: no Resume): at launch the app ends
 every run it stopped in, as Stop Plan would have (core
 `plan::interrupted`: the step under way, ending or due; when it stopped,
 the latest time the run notes or the end of the sound of a take of the

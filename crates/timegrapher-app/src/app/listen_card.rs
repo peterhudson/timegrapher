@@ -781,14 +781,17 @@ impl TimegrapherApp {
             self.title_rates(ui);
             ui.separator();
         }
-        let free = !self.running();
+        let plan = self.plan_running();
+        let free = !self.running() && !plan;
         // A Quick Listen heard can still be given its watch.
-        let keeps = free || self.bench.recording.quick_listen;
+        let keeps = free || !plan && self.bench.recording.quick_listen;
         if !free {
             // Said once, above what it dims, so no hint covers a row.
             ui.label(
                 RichText::new(if keeps {
                     "Keep this take in a watch: listening goes on"
+                } else if plan {
+                    "Stop the test plan to pick another watch"
                 } else {
                     "Stop listening to pick another watch"
                 })
@@ -864,6 +867,10 @@ impl TimegrapherApp {
             if let Some(id) = id.filter(|_| self.bench.recording.quick_listen) {
                 self.keep_in_watch(&id);
             }
+            return;
+        }
+        // A plan's takes are its own watch's (#3642).
+        if self.plan_running() {
             return;
         }
         let again = id.clone();
@@ -1617,7 +1624,7 @@ impl TimegrapherApp {
         // A Quick Listen still heard goes on: it is the watch's take from
         // now, saved into it as it goes.
         let heard = self.running();
-        if heard && !self.bench.recording.quick_listen {
+        if heard && !self.bench.recording.quick_listen || self.plan_step_under_way().is_some() {
             return;
         }
         // One watch, one station listening (#3109, #3451).

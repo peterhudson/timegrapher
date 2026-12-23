@@ -113,6 +113,9 @@ pub(super) fn plan_clock() -> f64 {
 /// Why the plan stopped when its input went with no error of its own.
 pub(super) const INPUT_LOST: &str = "The input stopped or didn't open.";
 
+/// Why the plan stopped when another Watches folder was chosen.
+const WATCH_GONE: &str = "Its watch isn't in the Watches folder now.";
+
 /// The plan stopping because its stand couldn't turn the watch or hold
 /// it, `said` in a sentence, for every kind of step: the outcome on the
 /// first line, which the status bar shows (Hugh 160 on #3095).
@@ -481,8 +484,9 @@ impl TimegrapherApp {
         }
     }
 
-    /// The step this bench's plan has under way: begun, not ended.
-    fn plan_step_under_way(&self) -> Option<usize> {
+    /// The step this bench's plan has under way: begun, not ended (its take
+    /// kept).
+    pub(super) fn plan_step_under_way(&self) -> Option<usize> {
         let r = self.bench.test.plan_run.as_ref()?;
         if r.run.stopped.is_some() {
             return None;
@@ -600,9 +604,26 @@ impl TimegrapherApp {
         !self.bench.keeping.after_save.is_empty() || self.bench.keeping.saving.is_some()
     }
 
+    /// The watch the run on bench `b` was started on, by id, in the library
+    /// open now.
+    pub(super) fn plan_watch(&self, b: &bench::Bench) -> Option<String> {
+        let r = b.test.plan_run.as_ref()?;
+        let Ok(Some(l)) = &self.library else {
+            return None;
+        };
+        let own = l.watches.iter().find(|e| e.dir == r.watch_dir)?;
+        Some(own.watch.id.clone())
+    }
+
     /// A new take for step `i`: the take before is kept already, so the
-    /// Bench is cleared for it, and its session file names the run.
+    /// Bench is cleared for it, and its session file names the run. It is
+    /// the run's own watch's, though a take of another watch was opened
+    /// while the plan waited (#3642).
     fn plan_take(&mut self, i: usize) {
+        if let Some(id) = self.plan_watch(&self.bench) {
+            self.watches_view
+                .pick_behind(watches_view::Picked::watch(id));
+        }
         self.take_setup();
         self.bench.test.guided = None;
         self.bench.test.test_ready = None;
@@ -612,6 +633,12 @@ impl TimegrapherApp {
 
     /// Step `i` begins at `now`: noted in the run, then run.
     fn begin_plan_step(&mut self, i: usize, now: f64) {
+        // Another Watches folder was chosen while the plan waited: its
+        // take would go into no watch of the run's (#3642).
+        if self.plan_watch(&self.bench).is_none() {
+            return self
+                .stop_plan_because(now, format!("{}\n{WATCH_GONE}", plan::words::PLAN_STOPPED));
+        }
         let at = utc_of(now);
         let positions = self.plan_cycle_positions(i);
         let Some(r) = self.bench.test.plan_run.as_mut() else {
@@ -928,7 +955,12 @@ impl TimegrapherApp {
         let stopped = store::update_run(&r.path, |run| run.stop(&at, take.as_deref()));
         match stopped {
             Ok(run) => r.run = run,
-            Err(e) => return self.error(format!("Couldn't note that the plan stopped: {e}")),
+            Err(e) => {
+                // Stopped here all the same, so no step starts and Quit
+                // closes (#3664); the next launch ends the run in its file.
+                let _ = r.run.stop(&at, take.as_deref());
+                return self.error(format!("Couldn't note that the plan stopped: {e}"));
+            }
         }
         let why = r.stop_why.take();
         if let Some(why) = &why {
@@ -1019,6 +1051,42 @@ impl TimegrapherApp {
             Some(_) => self.stop_plan(),
             None => {}
         }
+    }
+
+    /// The window's close asked for while a plan runs on any station: the
+    /// app closing ends it, so Stop Plan…'s question comes first, on that
+    /// station (#3664). Stopped, and its take kept, the close goes on; kept,
+    /// it is called off. Returns whether the close waits.
+    pub(super) fn quit_asks_about_plans(&mut self, ctx: &egui::Context) -> bool {
+        let now = plan_clock();
+        let find = |is: &dyn Fn(&Running) -> bool| {
+            let run = |i: usize| self.bench_at(i).test.plan_run.as_ref();
+            (0..self.bench_count()).find(|&i| run(i).is_some_and(is))
+        };
+        let stopping = find(&|r| r.stopping.is_some()).is_some();
+        let running = find(&|r| r.runs_at(now));
+        if ctx.input(|i| i.viewport().close_requested()) {
+            if !stopping && running.is_none() {
+                return false;
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.quit_stops_plan = true;
+            if let Some(i) = running {
+                self.show_bench(i);
+                if let Some(r) = self.bench.test.plan_run.as_mut() {
+                    r.stop_ask = true;
+                }
+            }
+        } else if self.quit_stops_plan && !stopping {
+            let asked = self.bench.test.plan_run.as_ref();
+            if !asked.is_some_and(|r| r.stop_ask && r.runs_at(now)) {
+                self.quit_stops_plan = false;
+                if !asked.is_some_and(|r| r.runs_at(now)) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        }
+        self.quit_stops_plan
     }
 
     /// The status bar's words while a plan runs: core's, naming the step,

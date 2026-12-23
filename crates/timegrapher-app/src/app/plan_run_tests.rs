@@ -3204,6 +3204,17 @@ pub(in crate::app) fn waiting_plan() -> Bench {
 
 /// Click New Test on the toolbar `bar` draws.
 fn press_new_test(app: &mut TimegrapherApp, bar: fn(&mut TimegrapherApp, &mut egui::Ui)) {
+    click_word(app, "New Test", |app, ui| {
+        theme::pane_toolbar(ui, "Test", &[], |ui| bar(app, ui))
+    });
+}
+
+/// Click `word` in what `draw` draws; the texts drawn before the click.
+fn click_word(
+    app: &mut TimegrapherApp,
+    word: &str,
+    draw: impl Fn(&mut TimegrapherApp, &mut egui::Ui),
+) -> Vec<String> {
     let ctx = crate::app::tests::themed();
     let mut frame = |events: Vec<egui::Event>| {
         let input = egui::RawInput {
@@ -3215,21 +3226,23 @@ fn press_new_test(app: &mut TimegrapherApp, bar: fn(&mut TimegrapherApp, &mut eg
             ..Default::default()
         };
         ctx.run(input, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                theme::pane_toolbar(ui, "Test", &[], |ui| bar(app, ui))
-            });
+            egui::CentralPanel::default().show(ctx, |ui| draw(app, ui));
         })
     };
     let _ = frame(Vec::new());
     let out = frame(Vec::new());
-    let at = (out.shapes.iter())
-        .find_map(|c| match &c.shape {
-            egui::Shape::Text(t) if t.galley.text() == "New Test" => {
-                Some(c.shape.visual_bounding_rect().center())
-            }
-            _ => None,
-        })
-        .expect("New Test");
+    let drawn = |c: &egui::epaint::ClippedShape| match &c.shape {
+        egui::Shape::Text(t) => Some((
+            t.galley.text().to_string(),
+            c.shape.visual_bounding_rect().center(),
+        )),
+        _ => None,
+    };
+    let texts: Vec<_> = out.shapes.iter().filter_map(drawn).collect();
+    let at = (texts.iter())
+        .find(|t| t.0 == word)
+        .unwrap_or_else(|| panic!("{word}: {texts:?}"))
+        .1;
     assert!(at.x < 2560.0 && at.y < 300.0, "on screen: {at:?}");
     let button = |pressed| egui::Event::PointerButton {
         pos: at,
@@ -3240,6 +3253,7 @@ fn press_new_test(app: &mut TimegrapherApp, bar: fn(&mut TimegrapherApp, &mut eg
     let _ = frame(vec![egui::Event::PointerMoved(at)]);
     let _ = frame(vec![button(true)]);
     let _ = frame(vec![button(false)]);
+    texts.into_iter().map(|t| t.0).collect()
 }
 
 /// How the reason starts where the step's input went part way.
@@ -3482,6 +3496,422 @@ fn waiting_a_day(tag: &str) -> Bench {
     .unwrap();
     assert!(b.app.plan_running() && !b.app.running(), "waiting");
     b
+}
+
+/// The step's take is the plan's own watch's, whatever was picked or
+/// opened while it waited (#3642): saved in its folder, with its name, lift
+/// angle and beat rate as they are now. The page looked at stays.
+#[test]
+fn a_waiting_plans_next_take_goes_into_its_own_watch() {
+    type Way = fn(&mut TimegrapherApp, &str, &Path);
+    let ways: [(&str, Way); 5] = [
+        ("list", |a, seiko, _| a.list_pick(seiko.into())),
+        ("line", |a, seiko, _| a.line_pick(Some(seiko.into()), false)),
+        ("no-watch", |a, _, _| a.line_pick(None, false)),
+        ("unsorted", |a, _, _| a.unsorted_clicked()),
+        ("opened", |a, seiko, take| {
+            a.list_pick(seiko.into());
+            a.take_action(Some(watches::TakeAction::Open(take.into())));
+        }),
+    ];
+    for (way, pick) in ways {
+        for hidden in [false, true] {
+            let what = format!("{way}, hidden {hidden}");
+            let mut b = waiting_a_day(&format!("own-watch-{way}-{hidden}"));
+            let Ok(Some(lib)) = &mut b.app.library else {
+                panic!("a library");
+            };
+            let mut w = lib.find("W").unwrap().watch.clone();
+            (w.lift, w.bph) = (Some(46.0), Some(21_600));
+            lib.update(&w).unwrap();
+            let mut s = library::Watch::new("Seiko");
+            (s.lift, s.bph) = (Some(53.0), Some(28_800));
+            let seikos = lib.add(&s).unwrap().join(library::TAKES);
+            let seiko = lib.find("Seiko").unwrap().watch.id.clone();
+            let old = seikos.join("old one");
+            drop(crate::app::tests::opened_recording(
+                &old,
+                "take_part01-001.wav",
+                10.0,
+            ));
+            b.app.scan_library();
+            let status = b.app.status_words();
+            assert!(status.contains(" · W · "), "{status}");
+
+            pick(&mut b.app, &seiko, &old);
+            assert_eq!(b.app.confirm, None, "{what}");
+            let opened = way == "opened";
+            if opened {
+                b.until(T0 + H, "opened", |a| a.bench.recording.batch.is_none());
+                assert_eq!(b.app.watches_view.watch_open, Some(seiko.clone()));
+            } else {
+                assert_eq!(b.app.watches_view.watch_open, Some(w.id.clone()), "{what}");
+                assert_eq!(b.app.status_words(), status, "{what}");
+            }
+            let page = b.app.watches_view.shown();
+            if hidden {
+                b.app.stations.push(Default::default());
+                let i = b.app.add_bench(1).expect("a second station's tab");
+                b.app.show_bench(i);
+            }
+            let shown = b.app.watches_view.shown();
+
+            let due = T0 + 24.0 * H;
+            CLOCK.with(|c| c.set(Some(due)));
+            end_day_after(&mut b, 0, due);
+            let run = |a: &mut TimegrapherApp| a.bench.test.plan_run.as_ref().unwrap().run.clone();
+            let run = b.app.with_bench(0, run).unwrap();
+            // Compared with its own watch's full wind, in its own folder.
+            let full = |a: &mut TimegrapherApp| a.bench.test.guided.as_ref()?.full.clone();
+            let (full, _) = b.app.with_bench(0, full).flatten().expect("compared");
+            assert_eq!((full.watch.as_str(), full.began_unix), ("W", T0), "{what}");
+            let take = run.steps[1].take.clone().expect("a take kept");
+            assert_ne!(Some(&take), run.steps[0].take.as_ref(), "{what}");
+            let dir = b.watch_dir.join(library::TAKES).join(take);
+            let (m, _) = read_manifest(&dir).unwrap().expect("in the plan's watch");
+            assert_eq!(m.watch.as_deref(), Some("W"), "{what}");
+            assert_eq!((m.lift, m.bph), (Some(46.0), Some(21_600)), "{what}");
+            let left = std::fs::read_dir(&seikos).unwrap().count();
+            assert_eq!(left, 1, "{what}: nothing new in Seiko");
+            assert_eq!(b.app.watches_view.shown(), shown, "{what}: the page moved");
+            if !hidden {
+                assert_eq!(shown, page);
+            }
+        }
+    }
+}
+
+/// A recording's Keep in a Watch… or Add to a Watch asked while the plan
+/// waits and answered, or its copy ended, once the next step has begun:
+/// the step's take stays the plan's watch's, and it goes on (#3642). With the recording opened in no watch, a click on another
+/// watch only looks, as before it.
+#[test]
+fn an_answer_after_a_step_has_begun_leaves_the_plan_its_watch() {
+    for way in ["cancel", "keep", "copy", "add and open"] {
+        let mut b = waiting_a_day(&format!("late-{}", way.replace(' ', "-")));
+        let Ok(Some(lib)) = &mut b.app.library else {
+            panic!("a library");
+        };
+        let own = lib.find("W").unwrap().watch.id.clone();
+        let seikos = lib.add(&library::Watch::new("Seiko")).unwrap();
+        let seikos = seikos.join(library::TAKES);
+        let seiko = lib.find("Seiko").unwrap().watch.id.clone();
+        let outside = b.base.join("outside");
+        drop(crate::app::tests::opened_recording(
+            &outside,
+            "plain.wav",
+            10.0,
+        ));
+        let outside = outside.join("plain.wav");
+        b.app.bench.recording.input = Input::File;
+        b.app.open_recording_as(&outside, true, true);
+        b.until(T0 + H, "opened", |a| a.bench.recording.batch.is_none());
+        assert_eq!(b.app.watches_view.watch_open, None);
+        b.app.list_pick(seiko.clone());
+        assert_eq!(b.app.watches_view.watch_open, None, "only looked at");
+
+        b.app.keep_into(&seiko);
+        assert_eq!(b.app.watches_view.watch_open, Some(seiko.clone()));
+        let mut ask = b.app.bench.keeping.open_ask.take().expect("asked");
+        let due = T0 + 24.0 * H;
+        b.until(due, "began", |a| a.guided_running());
+        ask.started = "2026-10-22 14:30".into();
+        ask.keeping = way != "add and open";
+        let need = b.app.open_need(&ask);
+        match way {
+            "cancel" => b.app.keep_cancelled(),
+            "copy" => {
+                // Only a take, with its session file, is copied so.
+                let kept = b.run().steps[0].take.clone().unwrap();
+                let kept = b.watch_dir.join(library::TAKES).join(kept);
+                let take = b.base.join("a take");
+                std::fs::create_dir(&take).unwrap();
+                for f in std::fs::read_dir(kept).unwrap().flatten() {
+                    std::fs::copy(f.path(), take.join(f.file_name())).unwrap();
+                }
+                b.app.start_take_add(take, seiko.clone(), true);
+                assert!(b.app.bench.keeping.take_add.is_some());
+                b.until(due, "copied", |a| a.bench.keeping.take_add.is_none());
+            }
+            _ => b.app.answer_open_ask(ask, need),
+        }
+        assert_eq!(b.app.watches_view.watch_open, Some(own), "{way}");
+        assert!(b.app.running(), "{way}: the step goes on");
+        b.end_test(1, due);
+        let take = b.run().steps[1].take.clone();
+        let take = take.unwrap_or_else(|| panic!("{way}: no take kept"));
+        assert!(
+            b.watch_dir.join(library::TAKES).join(take).is_dir(),
+            "{way}"
+        );
+        let kept = std::fs::read_dir(&seikos).map_or(0, |d| d.count());
+        assert_eq!(kept, usize::from(way != "cancel"), "{way}: only the copy");
+    }
+}
+
+/// Another Watches folder chosen while a plan waits: the plan stops, saying
+/// why, and no take goes into the new folder (#3642).
+#[test]
+fn a_plan_whose_watch_is_not_in_the_folder_stops() {
+    let mut b = waiting_a_day("watch-gone");
+    let other = b.base.join("Other Data");
+    drop(library::Library::create(&other).unwrap());
+    b.app.use_library(Some(other));
+    b.app.plan_tick_at(T0 + 24.0 * H);
+    assert!(!b.app.plan_running() && !b.app.opening_input());
+    assert_eq!(b.run().steps[1].began, None);
+    let said = b.app.message.clone().expect("said why").0;
+    assert_eq!(
+        said,
+        "The plan stopped\nIts watch isn't in the Watches folder now."
+    );
+}
+
+/// While a plan waits, no other station listens to its watch, which would
+/// stop the plan at its next step (#3647): New Take on the watch's page and
+/// every way to listen there say which station runs it. Another watch may
+/// be listened to, even one whose take is open where the plan runs.
+/// Stopped, the plan's watch is free again.
+#[test]
+fn a_waiting_plans_watch_is_kept_from_other_stations() {
+    let mut b = waiting_a_day("kept-from-others");
+    let Ok(Some(lib)) = &mut b.app.library else {
+        panic!("a library");
+    };
+    let own = lib.find("W").unwrap().watch.id.clone();
+    lib.add(&library::Watch::new("Seiko")).unwrap();
+    let seiko = lib.find("Seiko").unwrap().watch.id.clone();
+    b.app.stations.push(Default::default());
+    let i = b.app.add_bench(1).expect("a second station's tab");
+    let why = "Station 1 is running a test plan on this watch.";
+    assert_eq!(b.app.listen_refused(), None, "its own plan goes on");
+    // A take of Seiko opened on the plan's station picks Seiko there.
+    for there in [&own, &seiko] {
+        b.app.watches_view.watch_open = Some(there.clone());
+        b.app.show_bench(i);
+        b.app.list_pick(own.clone());
+        assert_eq!(b.app.new_take_why().as_deref(), Some(why));
+        assert_eq!(b.app.listen_refused().as_deref(), Some(why));
+        b.app.start_microphone();
+        assert!(!b.app.running() && !b.app.opening_input());
+        assert_eq!(b.app.message.as_ref().map(|m| m.0.as_str()), Some(why));
+        b.app.list_pick(seiko.clone());
+        assert_eq!(b.app.new_take_why(), None);
+        assert_eq!(b.app.listen_refused(), None);
+        b.app.show_bench(0);
+    }
+    b.app.stop_plan();
+    b.app.show_bench(i);
+    b.app.list_pick(own);
+    assert_eq!(b.app.new_take_why(), None);
+    assert_eq!(b.app.listen_refused(), None);
+}
+
+/// While a plan waits, the Watch line's menu greys the watches and says
+/// why once; stopped, they can be picked again (#3642).
+#[test]
+fn a_waiting_plan_greys_the_watch_lines_watches() {
+    let mut b = waiting_a_day("line-greyed");
+    let Ok(Some(lib)) = &mut b.app.library else {
+        panic!("a library");
+    };
+    lib.add(&library::Watch::new("Seiko")).unwrap();
+    let why = "Stop the test plan to pick another watch";
+    let click =
+        |a: &mut TimegrapherApp| click_word(a, "Seiko", |a, ui| a.watch_line_menu(ui, false));
+    let texts = click(&mut b.app);
+    assert_eq!(texts.iter().filter(|t| *t == why).count(), 1, "{texts:?}");
+    assert_eq!(b.app.open_watch().unwrap().watch.name, "W");
+    b.app.stop_plan_at(T0 + H);
+    let texts = click(&mut b.app);
+    assert!(!texts.iter().any(|t| t == why), "{texts:?}");
+    assert_eq!(b.app.open_watch().unwrap().watch.name, "Seiko");
+}
+
+/// One frame, with the window's close asked for or not: what it told the
+/// window, and whether Stop Plan…'s question shows, `keep` on its button.
+fn quit_frame(
+    a: &mut TimegrapherApp,
+    close: bool,
+    keep: &str,
+) -> (Vec<egui::ViewportCommand>, bool) {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let mut input = egui::RawInput::default();
+    if close {
+        let root = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+        root.events.push(egui::ViewportEvent::Close);
+    }
+    // A sheet's first frame only measures it.
+    let mut shown = String::new();
+    let mut told = Vec::new();
+    for input in [input, egui::RawInput::default()] {
+        let out = ctx.run(input, |ctx| {
+            a.close_requests(ctx);
+            a.stop_plan_dialog(ctx);
+        });
+        shown = format!("{:?}", out.shapes);
+        told.extend(
+            out.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .clone(),
+        );
+    }
+    let asks = shown.contains(STOP_PLAN_TITLE) && shown.contains(keep);
+    (told, asks)
+}
+
+/// Quit, or the window's close, while a plan waits or measures, on show or
+/// hidden, asks what Stop Plan… asks (#3664). Keep calls the close off and
+/// the plan goes on; Stop Plan stops it as Stop Plan does, its take kept,
+/// then the window closes. So a step cut short never reads as finished
+/// (#3665).
+#[test]
+fn quitting_asks_before_it_ends_a_plan() {
+    for (measuring, hidden) in [(false, false), (false, true), (true, false)] {
+        let what = format!("measuring {measuring}, hidden {hidden}");
+        let mut b = waiting_a_day(&format!("quit-{measuring}-{hidden}"));
+        let due = T0 + 24.0 * H;
+        let keep = if measuring {
+            "Keep Measuring"
+        } else {
+            "Keep Waiting"
+        };
+        if measuring {
+            b.until(due, "began", |a| a.guided_running());
+        }
+        if hidden {
+            b.app.stations.push(Default::default());
+            let i = b.app.add_bench(1).expect("a second station's tab");
+            b.app.show_bench(i);
+        }
+        let cancel = [egui::ViewportCommand::CancelClose];
+        let (told, _) = quit_frame(&mut b.app, true, keep);
+        assert_eq!(told, cancel, "{what}");
+        assert_eq!(b.app.shown_at, 0, "{what}: the plan's station shows");
+        let (told, asks) = quit_frame(&mut b.app, false, keep);
+        assert!(told.is_empty() && asks, "{what}: {told:?}");
+        // Keep: nothing closes, and the plan goes on.
+        b.app.bench.test.plan_run.as_mut().unwrap().stop_ask = false;
+        for _ in 0..2 {
+            let (told, asks) = quit_frame(&mut b.app, false, keep);
+            assert!(told.is_empty() && !asks, "{what}: {told:?}");
+        }
+        assert!(b.app.plan_running(), "{what}");
+
+        assert_eq!(quit_frame(&mut b.app, true, keep).0, cancel, "{what}");
+        b.app.stop_plan();
+        let mut told = Vec::new();
+        let began = std::time::Instant::now();
+        while told.is_empty() {
+            assert!(began.elapsed().as_secs() < 20, "{what}: never closed");
+            told = quit_frame(&mut b.app, false, keep).0;
+            b.app.poll();
+            b.app.plan_tick_at(due);
+        }
+        assert_eq!(told, [egui::ViewportCommand::Close], "{what}");
+        let run = b.run();
+        assert!(run.stopped.is_some(), "{what}: its row reads Stopped");
+        assert_eq!(run.steps[1].take.is_some(), measuring, "{what}");
+        assert!(quit_frame(&mut b.app, true, keep).0.is_empty(), "{what}");
+    }
+}
+
+/// Kept waiting after Quit's question, the plan stopped later leaves the app
+/// open: that Quit is over (Vernon 411 on #3648).
+#[test]
+fn a_quit_called_off_doesnt_close_the_app_later() {
+    let mut b = waiting_a_day("quit-off");
+    let (told, asks) = quit_frame(&mut b.app, true, "Keep Waiting");
+    assert!(asks && told == [egui::ViewportCommand::CancelClose]);
+    b.app.bench.test.plan_run.as_mut().unwrap().stop_ask = false;
+    assert_eq!(quit_frame(&mut b.app, false, "").0, []);
+    b.app.stop_plan();
+    assert!(b.run().stopped.is_some());
+    assert_eq!(quit_frame(&mut b.app, false, "").0, []);
+}
+
+/// Stop Plan closes the app though the stop can't be written, its watch's
+/// drive gone: the plan has stopped here, and the next launch ends the run
+/// in its file (Vernon 411 on #3648).
+#[test]
+fn quitting_closes_though_the_plans_stop_cant_be_written() {
+    let mut b = waiting_a_day("quit-unwritten");
+    std::fs::rename(&b.watch_dir, b.base.join("unplugged")).unwrap();
+    let cancel = [egui::ViewportCommand::CancelClose];
+    assert_eq!(quit_frame(&mut b.app, true, "").0, cancel);
+    b.app.stop_plan();
+    let said = b.app.message.clone().expect("said").0;
+    assert!(
+        said.contains("Couldn't note that the plan stopped"),
+        "{said}"
+    );
+    assert!(!b.app.plan_running());
+    let close = [egui::ViewportCommand::Close];
+    assert_eq!(quit_frame(&mut b.app, false, "").0, close);
+    assert_eq!(quit_frame(&mut b.app, true, "").0, [], "nothing asks again");
+}
+
+/// While Move Watches… moves the plan's watch, Quit is refused as it is
+/// without a plan, and doesn't ask about the plan (Vernon 411 on #3648).
+#[test]
+fn quitting_while_the_watches_move_is_refused_before_the_plan_is_asked_about() {
+    let mut b = waiting_a_day("quit-moving");
+    let (_tx, rx) = std::sync::mpsc::channel();
+    b.app.library_moving = Some((b.base.join("moved"), rx));
+    let (told, asks) = quit_frame(&mut b.app, true, "");
+    assert!(!asks && told == [egui::ViewportCommand::CancelClose]);
+    let said = b.app.message.clone().expect("said").0;
+    assert!(said.contains("still being moved"), "{said}");
+}
+
+/// Keep in a Watch ▸ New Watch… asked while the plan waits and saved once
+/// the next step has begun, its input not yet open: the step stays the
+/// plan's watch's (Vernon 411 on #3648).
+#[test]
+fn a_new_watch_saved_as_a_step_begins_leaves_the_plan_its_watch() {
+    let mut b = waiting_a_day("new-watch-late");
+    let own = b.app.watches_view.watch_open.clone();
+    b.app.keep_in_new_watch();
+    let form = b.app.watches_view.watch_form.as_mut().expect("asked");
+    form.watch.name = "Seiko".into();
+    let due = T0 + 24.0 * H;
+    CLOCK.with(|c| c.set(Some(due)));
+    b.app.plan_tick_at(due);
+    assert!(b.app.plan_step_under_way() == Some(1) && !b.app.running());
+    b.app.save_watch_form();
+    assert!(b.app.watches_view.watch_form.is_none());
+    assert_eq!(b.app.watches_view.watch_open, own);
+    assert_eq!(b.app.bench.take.watch, "W");
+}
+
+/// The 24 Hours After test of [`waiting_a_day`]'s plan, on bench `i`,
+/// begins at `now`, is stopped and its take kept.
+fn end_day_after(b: &mut Bench, i: usize, now: f64) {
+    let began = std::time::Instant::now();
+    let (mut stopped, mut kept) = (false, false);
+    let base = b.base.join("day-after-input");
+    while !kept {
+        assert!(began.elapsed().as_secs() < 20, "{:?}", b.app.message);
+        b.app.with_bench(i, |a| {
+            if a.opening_input() {
+                let (capture, tx) = quiet_input(&base);
+                a.opened_with(capture);
+                b.input = Some(tx);
+            }
+            a.poll();
+            a.plan_tick_at(now);
+            if a.guided_running() && !stopped {
+                stopped = true;
+                a.stop_test();
+            }
+            kept = a.bench.test.plan_run.as_ref().unwrap().run.steps[1]
+                .take
+                .is_some();
+        });
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    b.input = None;
 }
 
 /// The listening thread's turns alone at `now`, as while the window is

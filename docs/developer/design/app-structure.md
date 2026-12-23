@@ -113,7 +113,7 @@ The card's width follows today's readings-card rules: 250 pt from about 1000 pt 
 
 **Picking from the Watch line when a take is on show.** The card shows one take's figures, so picking a watch, or No Watch, puts the take on show away first:
 
-- **Listening, or a test running:** the menu's other rows are greyed, and its top line says once: "Stop listening to pick another watch." Nothing is stopped from the menu.
+- **Listening, or a test running:** the menu's other rows are greyed, and its top line says once: "Stop listening to pick another watch." Nothing is stopped from the menu. While a test plan runs, its waits between steps included, the line is "Stop the test plan to pick another watch".
 - **A stopped take with no unsaved sound** (a watch's take, saved on Stop, or a take opened from disk): it is put away without a question.
 - **A stopped take with unsaved sound** (a Quick Listen take not yet saved): today's unsaved-sound question comes first, exactly as for New Take, with Cancel leaving everything as it was. The question uses today's threshold, so every place that asks behaves the same: more than 5 s of unsaved sound asks, and less is put away silently, since it holds no reading.
 - Then the picked watch goes on the mic, with its calibre, lift and beat rate on the card. A watch made with the menu's New Watch… goes on the mic the same way. Its order is New Watch sheet first, then the unsaved-sound question after Add Watch. Cancel on the question keeps the take on show, and the new watch exists but isn't picked. The sound is never put at risk for a sheet the user might still cancel.
