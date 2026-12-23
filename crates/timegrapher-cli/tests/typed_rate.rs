@@ -296,3 +296,42 @@ fn a_session_begun_on_a_calibre_rate_outside_the_range_is_left_on_auto() {
     );
     assert!(!text.lines().any(|l| l.starts_with("bph")), "{text}");
 }
+
+/// `session --init` given no beat rate and no calibre writes none (#3471):
+/// it says the rate is found from the sound, and a 21,600 bph watch then
+/// reads. One given, or a calibre's, is written.
+#[test]
+fn a_session_begun_with_no_beat_rate_is_left_on_auto() {
+    let dir = Dir::new("init-auto");
+    let wav = dir.0.join("DU.wav").to_string_lossy().into_owned();
+    let out = run(&["synth", &wav, "--duration=40", "--bph=21600", "--rate=0"]);
+    assert!(out.status.success(), "{out:?}");
+    let folder = dir.0.to_string_lossy().into_owned();
+    let file = dir.0.join("session.toml");
+    let init = |extra: &[&str]| {
+        let _ = std::fs::remove_file(&file);
+        let out = run(&[&["session", "--init", &folder], extra].concat());
+        assert!(out.status.success(), "{out:?}");
+        std::fs::read_to_string(&file).unwrap()
+    };
+    let set = |text: &str| {
+        text.lines()
+            .find(|l| l.starts_with("bph"))
+            .map(str::to_string)
+    };
+    assert_eq!(set(&init(&["--bph=18000"])).as_deref(), Some("bph = 18000"));
+    let cal = init(&["--calibre=Seiko NH35A"]);
+    assert_eq!(set(&cal).as_deref(), Some("bph = 21600"));
+    let text = init(&[]);
+    assert_eq!(set(&text), None, "{text}");
+    assert!(
+        text.contains("# bph = <the watch's beat rate>  # left out, it is found from the sound"),
+        "{text}"
+    );
+    let out = run(&["session", &folder, "--no-shape", "--no-cycles", "--json"]);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let r = &doc["readings"][0];
+    assert_eq!(r["bph"], 21600);
+    assert!(r["bph_set"].is_null(), "{r}");
+    assert_eq!(r["measurement"]["watch_heard"], true);
+}

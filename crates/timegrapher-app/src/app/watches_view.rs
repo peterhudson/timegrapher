@@ -148,6 +148,13 @@ impl WatchesView {
         self.pick_again(p);
     }
 
+    /// Pick `p` for the Bench, the page on show left as it is.
+    pub(super) fn pick_behind(&mut self, p: Picked) {
+        let page = self.shown();
+        self.pick_again(p);
+        self.looking_at = (!self.is_picked(&page)).then_some(page);
+    }
+
     /// Pick `p` again, as benches are swapped.
     pub(super) fn pick_again(&mut self, p: Picked) {
         self.watch_open = p.watch;

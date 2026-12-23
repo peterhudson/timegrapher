@@ -136,8 +136,10 @@ change them on its card.
   the app does. The window can be minimised or behind another. With
   **Keep Awake** on, the computer stays awake until the plan ends, while
   a step waits for its time too.
+- **Quit asks first** while a plan runs on any station, the same question
+  as **Stop Plan…**. **Stop Plan** ends the plan and then closes the app.
 - **If the app stops while a plan runs** (the computer loses power, or
-  the app is closed or crashes), the plan can't be taken up again. The
+  the app crashes), the plan can't be taken up again. The
   next launch ends it where it got to, as Stop Plan would have: every
   take made so far is kept, the take under way too (a Cycle's with each
   position it had reached), and the plan's row

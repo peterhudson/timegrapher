@@ -1630,11 +1630,13 @@ impl Bench {
                 tilt_deg,
                 rotation_deg,
             } => {
-                // An angle left out: where the servo reads, which must be
-                // inside its limits (if either is in its gap, nothing moves).
+                // An angle given must itself lie inside the limits: 400 is a
+                // slip of the finger, never 40 (#3473). One left out: where
+                // the servo reads, which must be inside its limits (if
+                // either is in its gap, nothing moves).
                 let angle = |role: Role, deg: Option<f64>| match deg {
-                    Some(d) if d.is_finite() => Ok(d),
-                    Some(_) => Err("an angle is a number of degrees".to_string()),
+                    Some(d) if !d.is_finite() => Err("an angle is a number of degrees".to_string()),
+                    Some(d) => (stand.axis(role).limits().typed(d)).map_err(|e| refusal(role, e)),
                     None => match stand.axis(role).reading(raw_of(role)) {
                         Reading::Inside { deg } => Ok(deg),
                         Reading::Outside {
