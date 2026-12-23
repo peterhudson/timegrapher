@@ -1223,6 +1223,16 @@ fn a_page_looked_at_stays_with_its_bench() {
     let _tx = queued_capture(&mut app, &base);
     app.list_pick(seiko.clone());
     assert_eq!(page(&app), Some(seiko.clone()));
+    // Another bench's pick, as its take is moved to a watch, isn't this one's.
+    app.with_bench(1, |a| {
+        (a.watches_view).pick(watches_view::Picked::watch(pepsi.clone()))
+    });
+    assert_eq!(app.bench_at(1).picked.watch, Some(pepsi.clone()));
+    assert_eq!(page(&app), Some(seiko));
+    app.show_station(1);
+    app.pick_unsorted();
+    app.show_station(0);
+    app.list_pick(pepsi.clone());
     app.show_station(1);
     assert_eq!(app.watches_view.shown(), watches_view::Picked::UNSORTED);
     app.list_pick(pepsi.clone());

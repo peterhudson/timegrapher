@@ -488,6 +488,12 @@ fn the_page_looked_at_is_what_the_watches_view_draws() {
     draw(&mut app, 800.0, Vec::new());
     assert!(page(&draw(&mut app, 800.0, Vec::new()).0));
     assert_eq!(app.watches_view.watch_open, Some(pepsi));
+    // A Quick Listen, as the app starts one at launch: no watch is picked.
+    let seiko = watch_id(&app, "Seiko");
+    app.watches_view.pick(watches_view::Picked::UNSORTED);
+    app.list_pick(seiko);
+    draw(&mut app, 800.0, Vec::new());
+    assert!(page(&draw(&mut app, 800.0, Vec::new()).0));
     drop(app);
     let _ = std::fs::remove_dir_all(base);
 }
