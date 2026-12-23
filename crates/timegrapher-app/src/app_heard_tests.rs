@@ -439,6 +439,23 @@ fn a_drifting_watchs_line_and_chip_give_one_number() {
     }
 }
 
+/// The hover's advice, followed in the opened take `app`, reads it: its
+/// beat rate set to the one heard, `bph` (Norm 263 on #3725).
+fn reads_once_set_to(app: &mut TimegrapherApp, bph: u32) {
+    app.put_masked(Vec::new());
+    app.change_bph(Some(bph));
+    let t = std::time::Instant::now();
+    while app.bench.recording.batch.is_some() {
+        app.poll();
+        assert!(t.elapsed().as_secs() < 120, "still opening");
+    }
+    assert!(app.whole_take().is_some_and(|w| w.m.watch_heard));
+    let r = app.card_reading().expect("a reading");
+    let rate = r.rate_s_per_day.expect("a rate");
+    assert!((rate - 5.0).abs() < 0.1, "{r:?}");
+    assert_eq!(app.cards_unheard(), None);
+}
+
 /// A 28,800 watch listened to at 18,000 set, then stopped, then opened:
 /// at every average the status bar names 28800 bph as listening did, and
 /// where the cards and the strip have no figure they say what was heard, not
@@ -508,23 +525,8 @@ fn a_take_set_to_another_rate_names_the_watchs_once_stopped_and_opened() {
         let said = app.cards_unheard().map(|w| w.0);
         let fine = [Wait::Masked.title(), words.0.clone()];
         assert!(said.iter().all(|s| fine.contains(s)), "{what}: {said:?}");
-        // The hover's advice, followed in the opened take, reads it (Norm
-        // 263 on #3725).
         if what == "opened" {
-            app.put_masked(Vec::new());
-            app.change_bph(Some(28_800));
-            let t = std::time::Instant::now();
-            while app.bench.recording.batch.is_some() {
-                app.poll();
-                assert!(t.elapsed().as_secs() < 120, "still opening");
-            }
-            assert!(app.whole_take().is_some_and(|w| w.m.watch_heard));
-            let r = app.card_reading().expect("a reading");
-            assert!(
-                r.rate_s_per_day.is_some_and(|r| (r - 5.0).abs() < 0.1),
-                "{r:?}"
-            );
-            assert_eq!(app.cards_unheard(), None);
+            reads_once_set_to(&mut app, 28_800);
         }
     }
     // At 19,800 the whole take reads as a watch at another rate than its
