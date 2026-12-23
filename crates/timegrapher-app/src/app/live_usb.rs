@@ -278,6 +278,9 @@ mod tests {
         };
         let rates = |app: &TimegrapherApp| -> Vec<f64> {
             let test = app.bench.test.guided.as_ref().unwrap();
+            // Read once on a clock, not again at every tick.
+            let ppm = app.reading_clock(40.0).map(|c| c.ppm);
+            assert!(!test.read_on_another_clock(ppm), "{ppm:?}");
             (test.readings_so_far().iter())
                 .map(|r| r.measurement.rate_s_per_day.expect("a rate"))
                 .collect()
