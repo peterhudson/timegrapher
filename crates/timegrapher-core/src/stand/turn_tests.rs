@@ -7,6 +7,7 @@
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use super::*;
 use crate::stand::controller::tests::OnItsWay;
@@ -83,6 +84,9 @@ impl ByteStream for Watched {
     }
     fn clear_input(&mut self) -> io::Result<()> {
         self.bus.clear_input()
+    }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.bus.set_reply_wait(wait)
     }
 }
 
@@ -466,6 +470,9 @@ impl ByteStream for StopOnTurn {
     }
     fn clear_input(&mut self) -> io::Result<()> {
         self.inner.clear_input()
+    }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.inner.set_reply_wait(wait)
     }
 }
 
@@ -1025,6 +1032,9 @@ impl ByteStream for NudgeTilt {
     fn clear_input(&mut self) -> io::Result<()> {
         self.inner.clear_input()
     }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.inner.set_reply_wait(wait)
+    }
 }
 
 /// Norm 200 on #3182, check 3: the tilt levelled and rested, then pushed
@@ -1120,6 +1130,9 @@ impl ByteStream for SlipRotation {
     }
     fn clear_input(&mut self) -> io::Result<()> {
         self.inner.clear_input()
+    }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.inner.set_reply_wait(wait)
     }
 }
 
