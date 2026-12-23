@@ -283,13 +283,19 @@ impl Controller {
             }
             std::thread::sleep(ARRIVAL_POLL);
         }
-        if self.stopped() {
-            return Err(ControlError::Stopped { id });
-        }
+        self.go_on(id)
+    }
+
+    /// Refused once an Esc is heard or a stop is set, the servo's torque
+    /// off at an Esc ([`Controller::end_for_esc`]).
+    fn go_on(&mut self, id: u8) -> Result<()> {
         if self.window.esc_waits() {
             return Err(self.end_for_esc(id));
         }
-        Ok(())
+        match self.stopped() {
+            true => Err(ControlError::Stopped { id }),
+            false => Ok(()),
+        }
     }
 
     /// Open the controller `info` lists.
@@ -464,8 +470,10 @@ impl Controller {
         };
         self.again(|b| b.set_goal_speed(id, speed))?;
         self.again(|b| b.set_goal_position(id, present))?;
-        // Again: reading the turns, or forgetting them, takes its time.
-        self.may_start(id)?;
+        // Again: reading the turns, or forgetting them, takes its time. No
+        // wait for the window here, where a servo still limp could be
+        // turned by hand: [`Controller::arrive`] holds it.
+        self.go_on(id)?;
         self.again(|b| b.set_torque(id, Torque::On))?;
         self.again(|b| b.set_goal_position(id, goal))?;
         self.arrive(id, goal)
@@ -491,12 +499,7 @@ impl Controller {
                 return Ok(now);
             }
             last = Some(now);
-            if self.window.esc_waits() {
-                return Err(self.end_for_esc(id));
-            }
-            if self.stopped() {
-                return Err(ControlError::Stopped { id });
-            }
+            self.go_on(id)?;
             match (self.window.unanswered(), held) {
                 (true, None) => {
                     self.again(|b| b.set_goal_position(id, now))?;
