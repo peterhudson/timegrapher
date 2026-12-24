@@ -819,12 +819,17 @@ impl Test {
         self
     }
 
-    /// The same positions again, after the full-wind test `full`, with
-    /// the watch neither wound nor worn since: the stops it kept,
-    /// else the six, or ten where it measured a 45° stop
+    /// A test of the positions saved test `full` ran, in its order: the
+    /// stops it kept, else the six, or ten where it measured a 45° stop
     /// ([`List::holding`]).
+    fn again(full: &FullWind) -> Self {
+        Test::of_stops(&full.stops).unwrap_or_else(|| Test::of_list(full.list()))
+    }
+
+    /// The same positions [again](Test::again), after the full-wind test
+    /// `full`, with the watch neither wound nor worn since.
     pub fn after(full: FullWind) -> Self {
-        let mut t = Test::of_stops(&full.stops).unwrap_or_else(|| Test::of_list(full.list()));
+        let mut t = Test::again(&full);
         let h = timegrapher_core::full_wind::hours_since(full.began_unix, t.began_unix);
         t.full = Some((full, h.max(0.1)));
         t
@@ -2688,8 +2693,7 @@ pub fn pane(
         list: list.0,
         first: list.1,
     };
-    let rows = (body.opened()).unwrap_or_else(|| upper_order(test, saved));
-    let lines = crate::position_lanes::in_rows_order(body.lines(shown), &rows);
+    let lines = crate::position_lanes::in_rows_order(body.lines(shown), &body.rows());
     let mut action = None;
     theme::with_info(ui, info, egui::Id::new("positions info"), panel, |ui| {
         saved_read_line(ui, test, phase);
@@ -2771,6 +2775,43 @@ impl Body<'_> {
         Some(cores(free_marks::opened_order(t, marks)))
     }
 
+    /// The positions a Full Wind table lists, top to bottom: those of the
+    /// table above it, which the charts sit beside (a running test's in its
+    /// order, an opened 24 hour half's as saved, an opened Positions Test's
+    /// ([`Self::opened`]), else This Take's, [`card_order`]). With no table
+    /// above, those the 24 hour half is about to run, so its rows stay
+    /// where they are once it starts (#3097).
+    fn rows(&self) -> Vec<session::Position> {
+        if let Some(list) = self.opened() {
+            return list;
+        }
+        match (self.test, self.saved, self.free, self.earlier) {
+            (Some(t), ..) => cores(t.order()),
+            (None, Some(s), ..) => kept_figures(s).iter().map(|f| f.0).collect(),
+            (None, None, None, Some(full)) => cores(Test::again(full).order()),
+            _ => card_order(),
+        }
+    }
+
+    /// The Full Wind tables: an opened 24 hour half's own full-wind test,
+    /// as its run showed it (#3003), then the results loaded for the next
+    /// test. Results that are both show once, with Remove.
+    fn full_winds(&self, ui: &mut egui::Ui) -> Option<Action> {
+        let order = self.rows();
+        let own = (self.saved.filter(|_| self.test.is_none()))
+            .and_then(|s| s.against.as_deref())
+            .filter(|&own| self.earlier != Some(own));
+        if let Some(full) = own {
+            ui.add_space(10.0);
+            full_wind_section(ui, full, &order, FullWindOf::Saved);
+        }
+        let full = self.earlier?;
+        ui.add_space(10.0);
+        let running = self.phase.is_some_and(|p| p != Phase::Finished);
+        full_wind_section(ui, full, &order, FullWindOf::Loaded { running })
+            .then_some(Action::ClearEarlier)
+    }
+
     /// The body, top to bottom; what a button asked for.
     fn show(&self, ui: &mut egui::Ui) -> Option<Action> {
         let pal = theme::pal(ui);
@@ -2780,13 +2821,7 @@ impl Body<'_> {
         }
         let mut action = self.tables(ui);
         self.comparison(ui);
-        if let Some(full) = self.earlier {
-            ui.add_space(10.0);
-            let order = (self.opened()).unwrap_or_else(|| upper_order(self.test, self.saved));
-            if earlier_section(ui, full, &order, self.phase) {
-                action = Some(Action::ClearEarlier);
-            }
-        }
+        action = self.full_winds(ui).or(action);
         ui.add_space(10.0);
         let about = about_text_for(
             self.test,
@@ -2998,26 +3033,39 @@ fn info_lines(settle_s: f64) -> Vec<String> {
     ]
 }
 
-/// The full-wind results loaded from earlier, with Remove while no test
+/// Which full-wind results a Full Wind table gives.
+#[derive(Clone, Copy, PartialEq)]
+enum FullWindOf {
+    /// Those an opened 24 hour half was set against, saved with it.
+    Saved,
+    /// Those loaded for the next test, or for the one `running`.
+    Loaded { running: bool },
+}
+
+/// A full-wind test's results, with Remove on loaded ones while no test
 /// runs: whether Remove was pressed.
-fn earlier_section(
+fn full_wind_section(
     ui: &mut egui::Ui,
     full: &FullWind,
     order: &[session::Position],
-    phase: Option<Phase>,
+    of: FullWindOf,
 ) -> bool {
     let pal = theme::pal(ui);
     let mut removed = false;
     ui.horizontal(|ui| {
-        heading(
-            ui,
-            "Full Wind",
-            "The results loaded from the test just after winding, to set the next \
-                 test against",
-        );
+        let hover = match of {
+            FullWindOf::Saved => {
+                "The results of the test just after winding that this test was set \
+                 against, saved with it"
+            }
+            FullWindOf::Loaded { .. } => {
+                "The results loaded from the test just after winding, to set the next \
+                 test against"
+            }
+        };
+        heading(ui, "Full Wind", hover);
         ui.label(RichText::new(earlier_line(full)).color(pal.text_secondary));
-        let running = phase.is_some_and(|p| p != Phase::Finished);
-        if !running
+        if of == (FullWindOf::Loaded { running: false })
             && ui
                 .add(egui::Button::new("Remove").frame_when_inactive(false))
                 .on_hover_text(
@@ -3029,9 +3077,13 @@ fn earlier_section(
             removed = true;
         }
     });
+    let id = match of {
+        FullWindOf::Saved => "saved against",
+        FullWindOf::Loaded { .. } => "earlier",
+    };
     table_grid(
         ui,
-        ("earlier", Kind::Positions),
+        (id, Kind::Positions),
         &kept_table_in(full, order),
         None,
         None,
@@ -3262,18 +3314,6 @@ fn order_kept(stops: &[Stop], figures: &[SourcedFigures]) -> Vec<Position> {
     let read: Vec<session::Position> = figures.iter().map(|f| f.0).collect();
     let list = timegrapher_core::stop::table::kept_list(stops, &read);
     list.into_iter().filter_map(Position::of_core).collect()
-}
-
-/// The positions of the table the charts sit beside, above the Full Wind
-/// section, top to bottom: a running test's in its order, an opened 24 hour half's as
-/// saved, else This Take's ([`card_order`]). An opened Positions Test's is
-/// [`Body::opened`].
-fn upper_order(test: Option<&Test>, saved: Option<&FullWind>) -> Vec<session::Position> {
-    match (test, saved) {
-        (Some(t), _) => t.order().iter().map(|p| p.core()).collect(),
-        (None, Some(s)) => kept_figures(s).iter().map(|f| f.0).collect(),
-        (None, None) => card_order(),
-    }
 }
 
 /// A saved test's figures, as core reads them, each with the ±s it was
@@ -3979,6 +4019,10 @@ pub fn csv_dialog(kind: Kind, watch: &str, dir: &std::path::Path) -> rfd::FileDi
     }
     d
 }
+
+#[cfg(test)]
+#[path = "guided/full_wind_tests.rs"]
+mod full_wind_tests;
 
 #[cfg(test)]
 #[path = "guided/wash_tests.rs"]

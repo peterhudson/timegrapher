@@ -1512,7 +1512,8 @@ the same watch, kept in its folder or named for it; a take of another
 watch keeps its own lift, core `library::beside_settings`, #2879): the
 pane shows those results as
 a Full Wind table with when that test began, the watch and the calibre,
-and **Remove** sets them aside. Start Test then runs the six again
+its rows in the order the next test runs them (under another table, in
+that table's order), and **Remove** sets them aside. Start Test then runs the six again
 against them, and the banner names the hours since the full-wind test
 began. As it goes, the pane adds a Full Wind Against N Hours table: each
 position's rate and amplitude at full wind and now, and the change, then
@@ -1524,9 +1525,9 @@ since and that table, its text report adds the table under "Against the
 Full-Wind Test", and the session file marks its stretches with
 `wind_h`, the hours since full wind. Saving the session keeps this
 test's results as `positions-test.json` too, with `wind_h` and `against`
-(below), so the take opens on This Test, N h After Full Wind and the
-Full Wind Against N Hours table again, built from the saved figures
-alone, and Watches lists it as a Positions Test (#1347). Moved to a watch
+(below), so the take opens on This Test, N h After Full Wind, the
+Full Wind Against N Hours table and the Full Wind table again (with no
+Remove, as nothing is loaded), built from the saved figures alone, and Watches lists it as a Positions Test (#1347). Moved to a watch
 with another lift angle or beat rate, its own figures are worked out again
 from the take first, the pane saying "Reading the take…" (#3696); the
 full-wind test's stay as they were. Compare With
