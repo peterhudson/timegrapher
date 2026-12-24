@@ -27,12 +27,14 @@ impl TimegrapherApp {
     }
 
     /// What a take opening now rests on, its positions beginning at
-    /// `stretches` with `settles` before their readings.
+    /// `stretches` with `settles` before their readings, a cycled run's
+    /// own settling with them.
     pub(super) fn open_inputs(
         &self,
         stretches: &[(f64, Position)],
         settles: &[(f64, f64)],
     ) -> OpenInputs {
+        let cycled = self.cycle_settles(f64::MAX);
         OpenInputs {
             bph: self.bench.take.bph,
             lift_deg: self.bench.take.lift_deg,
@@ -41,8 +43,10 @@ impl TimegrapherApp {
             usb_whine: self.bench.take.usb_whine,
             average_s: self.bench.take.average_s,
             masked: self.bench.take.masked.clone(),
-            changes: stretches.iter().map(|s| s.0).collect(),
-            settles: settles.to_vec(),
+            changes: (stretches.iter().map(|s| s.0))
+                .chain(cycled.iter().map(|s| s.0))
+                .collect(),
+            settles: [settles, &cycled].concat(),
         }
     }
 
@@ -1096,7 +1100,7 @@ impl TimegrapherApp {
         }
         self.bench.keeping.close_after_save = false;
         // A move waiting for it is off, or its message would hide this one.
-        (self.watches_view.move_waiting).take_if(|(take, _)| dest.starts_with(take));
+        (self.watches_view.moves_waiting).retain(|(take, _)| !dest.starts_with(take));
         if streamed == Streamed::Yes {
             // The promise holds only while the take records: once its
             // recording has failed, nothing is tried again (#1380).
@@ -2182,15 +2186,11 @@ impl TimegrapherApp {
                     self.bench.recording.kept_live.cut();
                     live.skip(gap);
                     self.bench.session.resumed_at(live.duration_s());
-                    live.set_masked(&super::masks::engine_masks(
-                        &self.bench.take.masked,
-                        &self.bench.session,
-                        &self.bench.test.guided_unused,
-                    ));
                 }
                 if let Some(t) = self.bench.recording.clock_track.as_mut() {
                     t.restart(live.sample_rate());
                 }
+                self.mask_engine();
                 if let Some(m) = said {
                     applog::warn(&m);
                     self.message = Some((m, false));
@@ -2432,6 +2432,13 @@ impl TimegrapherApp {
         let mut taken = 0;
         let mut ended = false;
         let mut failure = None;
+        // Up to when the sound sent is taken in: a stand's arrival waits
+        // for the sound up to it ([`stand_turn::TestStand::hears`]). None
+        // while no block gets past the gap rule: an input gone quiet says
+        // nothing of now (Norm 262 on #3710).
+        let mut heard_to = None;
+        // The same for a watch moved by hand ([`Self::late_s`]).
+        let (mut last, mut emptied) = (None, false);
         while self.bench.recording.live.is_some() {
             let Some(cap) = self.bench.recording.capture.as_ref() else {
                 break;
@@ -2440,8 +2447,13 @@ impl TimegrapherApp {
                 break;
             }
             let is_file = cap.is_file;
+            let asked = Instant::now();
             let event = match cap.rx.try_recv() {
-                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Empty) => {
+                    heard_to = heard_to.map(|t: Instant| t.max(asked));
+                    emptied = true;
+                    break;
+                }
                 event => event,
             };
             let audio = matches!(event, Ok(Event::Audio(_)));
@@ -2450,6 +2462,19 @@ impl TimegrapherApp {
             ended |= end;
             if fail.is_some() {
                 failure = fail;
+            }
+            // Held by the gap rule, it isn't in, nor is what comes after.
+            heard_to = heard_to.filter(|_| !audio);
+            for l in &came {
+                if let Live::Block(b) = l {
+                    let came = match b.at.elapsed() {
+                        Ok(ago) => asked.checked_sub(ago),
+                        Err(ahead) => asked.checked_add(ahead.duration()),
+                    };
+                    heard_to = came.or(heard_to);
+                    // A recording replayed was heard long ago.
+                    last = heard_to.filter(|_| !is_file);
+                }
             }
             self.bench.recording.due.extend(came);
             if let Err(e) = self.take_due() {
@@ -2473,7 +2498,37 @@ impl TimegrapherApp {
             ));
             ended = true;
         }
+        let r = &mut self.bench.recording;
+        let held = r.gaps.as_ref().is_some_and(GapWatch::holds);
+        r.behind = match emptied && !held {
+            true => None,
+            false => last.or(r.behind).or(held.then_some(started)),
+        };
+        if heard_to.is_some() || !self.running() {
+            for s in self.bench_stands() {
+                s.hears(heard_to);
+            }
+        }
         (taken, ended, failure)
+    }
+
+    /// How many seconds of sound already sent are still to be taken in: what
+    /// is heard next is from before now, so a watch moved now by hand, or
+    /// held until now, settles only after them (#3710). 0 where listening
+    /// keeps up.
+    pub(super) fn late_s(&self) -> f64 {
+        let behind = self.bench.recording.behind.filter(|_| self.running());
+        behind.map_or(0.0, |t| t.elapsed().as_secs_f64())
+    }
+
+    /// [`Self::late_s`] for a watch moved by hand: none where the bench's
+    /// stand moves it, its arrival waiting for the sound
+    /// ([`stand_turn::TestStand::hears`]).
+    pub(super) fn late_by_hand_s(&mut self) -> f64 {
+        match self.bench_stands().is_empty() {
+            true => self.late_s(),
+            false => 0.0,
+        }
     }
 
     /// Stop when the input ended and say why it failed, if it did.

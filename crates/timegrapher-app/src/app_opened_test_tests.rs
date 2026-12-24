@@ -93,6 +93,10 @@ fn an_opened_positions_test_shows_its_own_table() {
         assert!(drawn.contains(words), "{words}: {drawn}");
     }
     assert!(!drawn.contains("This Take"), "{drawn}");
+    // The charts beside it, in the same order (#3694).
+    let up = ["CD", "CL", "CU"];
+    let lanes: Vec<&str> = drawn.lines().filter(|l| up.contains(l)).take(3).collect();
+    assert_eq!(lanes, up, "{drawn}");
     // Dial Down's watch is named once: the whole take's read names it, and
     // the table doesn't look for it again (#3450).
     let t = app.free_table(&egui::Context::default()).expect("a table");
