@@ -254,7 +254,10 @@ fn a_take_no_reader_accepts_keeps_its_sound() {
     let args = ["watches", "keep-analysis-only", kept.to_str().unwrap()];
     let e = refused(&base, &args);
     assert!(e.contains("nothing was changed"), "{e}");
-    assert!(e.contains("lift angle must be from 10 to 90"), "{e}");
+    assert!(
+        e.contains("lift angle must be from 10 to 90 degrees, not 95"),
+        "{e}"
+    );
     assert!(kept.join("take_part01-001.wav").is_file());
     assert!(!kept.join("analysis").exists());
     std::fs::write(&toml, format!("lift = 90.0\n{good}")).unwrap();

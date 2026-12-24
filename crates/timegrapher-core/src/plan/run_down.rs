@@ -266,8 +266,8 @@ fn gone_words(steps: &[usize]) -> Option<String> {
 fn not_its_own_words(steps: &[usize]) -> Option<String> {
     steps_words(
         steps,
-        "left out: the take with its name isn't marked as its own.",
-        "left out: the takes with their names aren't marked as their own.",
+        "left out: the take filed under its name wasn't made by this step.",
+        "left out: the takes filed under their names weren't made by these steps.",
     )
 }
 

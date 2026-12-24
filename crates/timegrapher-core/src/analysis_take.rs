@@ -278,7 +278,7 @@ pub fn plan_keep(
         return Err(why);
     }
     m.validate_analysis_inputs()
-        .map_err(|e| format!("Can't read {}: {e}", file.display()))?;
+        .map_err(|e| format!("its {MANIFEST} can't be read: {e}"))?;
     let files = take::sound_files(&[take.to_path_buf()])?;
     let mut total_s = 0.0;
     for f in &files {

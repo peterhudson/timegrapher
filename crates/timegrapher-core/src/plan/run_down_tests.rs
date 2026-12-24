@@ -689,7 +689,7 @@ fn a_take_of_the_steps_name_is_read_only_where_it_names_the_step() {
         keep(&four, "CL", link);
         assert_eq!(
             said(),
-            out("left out: the take with its name isn't marked as its own."),
+            out("left out: the take filed under its name wasn't made by this step."),
             "{whose}"
         );
         std::fs::remove_dir_all(&four).unwrap();

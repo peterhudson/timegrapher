@@ -63,7 +63,9 @@ fn a_value_no_reader_accepts_is_refused_before_anything_is_written() {
         let dir = take("bad", &format!("{key} = {value}\n\n{WHOLE}"));
         let before = all_of(&dir);
         let e = plan_keep(&dir, &user).expect_err(value);
-        assert!(e.contains(&format!("{key}: ")), "{key} = {value}: {e}");
+        let named = e.contains(&format!("{key}: ")) && e.contains(", not ");
+        let found = value.trim_end_matches(".0");
+        assert!(named && e.ends_with(found), "{key} = {value}: {e}");
         assert_eq!(all_of(&dir), before, "{key} = {value}");
     }
     let ends = [
