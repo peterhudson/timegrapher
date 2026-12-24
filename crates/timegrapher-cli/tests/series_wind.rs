@@ -82,5 +82,7 @@ fn series_takes_the_wind_from_the_takes_session_file() {
     assert!(wind(&[]).is_null(), "two winds");
     take(["wind_h = 0.0", ""]);
     assert!(wind(&[]).is_null(), "one entry with none");
+    take(["wind_h = -5.0", "wind_h = -5.0"]);
+    assert!(wind(&[]).is_null(), "a wind below 0, as the flag refuses");
     let _ = std::fs::remove_dir_all(&dir);
 }

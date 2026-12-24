@@ -261,3 +261,31 @@ fn a_folder_with_only_session_json_is_read_at_its_lift() {
         assert_eq!(lift, 50.0, "{command}: the flag comes first");
     }
 }
+
+/// The calibre and beat rate the folder was recorded with are used too:
+/// the calibre is named, and the sound, a 28800 bph watch, is read at the
+/// rate the file gives rather than the one it would be guessed at.
+#[test]
+fn a_folder_with_only_session_json_is_read_at_its_calibre_and_rate() {
+    let f = Fixture::new();
+    let dir = f.0.join("recorded");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(f.wav(), dir.join("watch.wav")).unwrap();
+    let doc = json!({
+        "calibre": "Bench 44", "lift_deg": 44.0, "bph": 14400, "segments": ["watch.wav"]
+    });
+    std::fs::write(dir.join("session.json"), doc.to_string()).unwrap();
+    let dir = dir.to_str().unwrap();
+    let out_dir = f.0.join("out");
+    let out_dir = out_dir.to_str().unwrap();
+    let long: &[&str] = &["long", dir, "--json", "--out", out_dir];
+    for args in [long, &["series", dir, "--json"]] {
+        let out = f.run(args);
+        assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let set = &doc["input"]["settings"];
+        assert_eq!(set["calibre"], "Bench 44", "{args:?}");
+        assert_eq!(set["bph"], 14400, "{args:?}");
+        assert_eq!(doc["bph"], 14400, "{args:?}: the rate it is read at");
+    }
+}

@@ -144,6 +144,7 @@ fn a_usb_port_is_no_name_for_a_clock_correction() {
     let error = String::from_utf8_lossy(&set.stderr);
     assert!(!set.status.success());
     assert!(error.contains("is a USB port"), "{error}");
+    assert!(error.contains("go by the input's name"), "{error}");
     assert!(!f.0.join("clocks.json").exists());
     let wav = f.0.join("watch.wav");
     let wav = wav.to_str().unwrap();

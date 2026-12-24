@@ -149,14 +149,14 @@ pub fn ambiguous_text(input: &InputId) -> String {
 }
 
 /// Why `which` names no input here, where it is the USB port a station
-/// keeps a microphone by ([`crate::capture::kept_id`]): the store tells
-/// inputs apart by name or endpoint id, so a correction kept under a port
-/// would never be used (#3628).
+/// keeps a microphone by ([`crate::capture::kept_id`]): a correction kept
+/// under a port would never be used (#3628). It points to the name, since a
+/// new correction set by an endpoint id is kept as a name too.
 fn kept_by_port(which: &str) -> Option<String> {
     which.starts_with("alsa:usb:").then(|| {
         format!(
-            "'{which}' is a USB port, which only listening takes; clock corrections are kept by \
-             an input's name or id, as `timegrapher devices` lists them"
+            "'{which}' is a USB port, which only listening takes; clock corrections go by the \
+             input's name, as `timegrapher devices` lists it"
         )
     })
 }

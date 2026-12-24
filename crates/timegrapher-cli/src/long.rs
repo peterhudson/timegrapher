@@ -393,11 +393,12 @@ pub(crate) struct Read {
 }
 
 /// The hours since full wind a take's session file gives its start
-/// ([`full_wind::take_wind_h`]), where its entries all give the same: read
+/// ([`full_wind::take_wind_h`]), where its entries all give the same and it is one
+/// `--wind-h` would take: read
 /// as one recording, entries at two winds have no one count of hours.
 fn wind_of(m: &session::Manifest) -> Option<f64> {
     let first = full_wind::take_wind_h(m);
-    first.filter(|_| m.recordings.iter().all(|e| e.wind_h == first))
+    first.filter(|h| *h >= 0.0 && m.recordings.iter().all(|e| e.wind_h == first))
 }
 
 /// The watch settings of a take folder with no session file, from the

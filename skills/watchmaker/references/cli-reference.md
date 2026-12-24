@@ -90,7 +90,7 @@ Lists sound inputs. JSON body: `devices`: list of
 where each config is `{ min_channels, max_channels, min_sample_rate, max_sample_rate,
 sample_format }`. `kept_id` is the id to keep an input by: on Linux a USB
 card's input by its USB port path (`alsa:usb:1-2,DEV=0`, which `--device`
-takes to listen; `clock` takes `name` or `id`), so identical microphones keep their place after a restart; `sure`
+takes to listen; `clock` takes `name`), so identical microphones keep their place after a restart; `sure`
 is false where it can't be told from a twin. `input.host` names the audio
 system (ALSA, CoreAudio, WASAPI).
 

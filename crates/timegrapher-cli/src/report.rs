@@ -443,7 +443,7 @@ fn raster(c: &Component, kind: RasterKind, unit: &str) -> String {
     let _ = write!(
         s,
         r#"<svg viewBox="0 0 {W} {}" role="img" aria-label="raster" shape-rendering="crispEdges">"#,
-        h + 34.0
+        h + 40.0
     );
     for (i, row) in merged.iter().enumerate() {
         for (j, &v) in row.iter().enumerate() {
