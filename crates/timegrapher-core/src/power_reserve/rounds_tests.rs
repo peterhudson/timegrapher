@@ -146,6 +146,7 @@ impl Run {
             first_s: Some(0.0),
             last_s: Some(self.end_s),
             pauses: self.pauses.clone(),
+            lost: Vec::new(),
         };
         let mut r = Results::of(&heard, Ending::ByHand, "", "DU", false, |s| s).unwrap();
         self.cycle.keep(&mut r);
