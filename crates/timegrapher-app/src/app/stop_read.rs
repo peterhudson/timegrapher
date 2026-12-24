@@ -85,7 +85,7 @@ impl TimegrapherApp {
             .bench
             .session
             .recorder
-            .as_mut()
+            .as_ref()
             .filter(|r| r.keeps_sound())
         else {
             return;
@@ -93,22 +93,32 @@ impl TimegrapherApp {
         // Read from the session's folder, so none of its hours goes from
         // there until this read is done (#2779). An hour kept in the saved
         // take alone (#2040) is no longer there: the saved take is read
-        // where it holds all the sound (#3799). A kept take listened to
-        // again since, as a guided test's last position measured again is
-        // (#3012), is whole in neither: the cards read the live engine
-        // then.
+        // where it holds all the sound (#3799). One that no longer holds
+        // this take's hours is not read: it may be another take put in its
+        // place (#2650), and the session's folder lacks them, so the read
+        // says its fault; but while a move has them on their way, it waits
+        // for its end. A kept take listened to again since, as a guided
+        // test's last position measured again is (#3012), is whole in
+        // neither: the cards read the live engine then.
         let duration_s = r.duration_s();
-        let files = r.segment_paths();
-        let here = r.hours_reachable() && files.iter().all(|p| p.starts_with(r.dir()));
+        let here = r.segment_paths().iter().all(|p| p.starts_with(r.dir()));
+        let reachable = r.hours_reachable();
+        let session = r.dir().to_path_buf();
+        let saved = (self.bench.session.saved_copy())
+            .filter(|(through_s, _)| *through_s == duration_s)
+            .map(|(_, take)| take.to_path_buf())
+            .filter(|_| !(here && reachable))
+            .filter(|take| reachable || self.moving_holds(take));
         let hold = Arc::new(());
-        let dir = if here {
-            r.hold_hours_for(&hold);
-            r.dir().to_path_buf()
-        } else {
-            match self.bench.session.saved_copy() {
-                Some((through_s, take)) if through_s == duration_s => take.to_path_buf(),
-                _ => return,
+        let dir = match saved {
+            Some(take) => take,
+            None if here => {
+                if let Some(r) = self.bench.session.recorder.as_mut() {
+                    r.hold_hours_for(&hold);
+                }
+                session
             }
+            None => return,
         };
         let label = match self.bench.session.saved_to() {
             Some(p) => capture_label(p),
