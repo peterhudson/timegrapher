@@ -61,7 +61,7 @@ The words this guide uses, each with where to read more.
 | **Steadiness** | The panes that ask how the readings move over a take, and how sure each answer is. | Chapter 9 |
 | **STFT map** (Short-Time Fourier Transform) | The FFT of each 20 minutes of readings in turn: each period's size through the take, window by window. | Chapter 17, M11 |
 | **Take** | One recording of a watch, kept as a folder: its sound, its clock and its settings. | Chapter 23 |
-| **Test plan** | Several tests and holds run in turn on a motorised stand after one full wind, each keeping its own take. | Chapter 20d |
+| **Test plan** | Several tests run in turn on a motorised stand after one full wind, each keeping its own take. | Chapter 20d |
 | **Tick and Tock** | The app's names for the two kinds of beat, blue and orange. They don't say which pallet stone is which. | Chapter 1 |
 | **Two states** | Readings flipping between two levels, such as the balance swinging at two amplitudes in turn. | Chapter 10 |
 | **Unlock** | The first sound of a beat: the impulse pin striking the fork. Amplitude and beat error are timed from it. | Chapter 1 |

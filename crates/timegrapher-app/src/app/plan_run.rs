@@ -737,6 +737,8 @@ impl TimegrapherApp {
             }
             Step::Cycle { positions, .. } => {
                 self.plan_take(i);
+                // Read each frame, so gone before its input opens (#3851).
+                self.bench.test.reserve_fault = None;
                 self.bench.test.reserve = None;
                 self.bench.test.reserve_plan_positions = Some(positions);
                 self.plan_doing(Doing::RunDown { i });
@@ -894,6 +896,10 @@ impl TimegrapherApp {
                 _ if self.reserve_running() && !by_hand => self.plan_ends_reserve(),
                 _ => self.stop_listening(),
             }
+        } else if doing.is_some() {
+            // Its input still opening would start the step's test with no
+            // plan behind it (#3851).
+            self.drop_opening();
         }
         // A stand still turning stops where it is, torque off, as `doing`
         // goes.
