@@ -107,7 +107,7 @@ impl TimegrapherApp {
                     return; // the folder dialog is open or was cancelled, or saving failed
                 }
             }
-            Some(1) => {}
+            Some(1) => self.may_let_go(),
             Some(_) => {
                 self.confirm = None;
                 self.station_removing = None;
@@ -672,6 +672,7 @@ impl TimegrapherApp {
             }
             Some(None) => {
                 self.bench.test.test_keep = None;
+                self.may_let_go();
                 self.new_session();
             }
             None => {}

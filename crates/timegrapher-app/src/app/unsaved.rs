@@ -180,15 +180,27 @@ impl TimegrapherApp {
         (self.bench.session.recorder.as_ref()).is_some_and(Recorder::saved_copy_gone)
     }
 
+    /// The user said the session's sound may go, or a rule they know throws
+    /// it away: [`Self::let_go_of_sound`] deletes it. It holds for this
+    /// recording alone.
+    pub(super) fn may_let_go(&mut self) {
+        let gone = self.saved_copy_gone();
+        self.bench.keeping.let_go = self.recording_dir().map(|d| (d, gone));
+    }
+
     /// Let go of the session's own copy of its sound, for a new session.
-    /// Its take is looked at first: `knew` says whether it was known gone
-    /// when the user could be asked, and one found gone since leaves the
-    /// only copy, which nobody was asked about, for the next start to offer
-    /// back (#3897).
-    pub(super) fn let_go_of_sound(&mut self, knew: bool) {
+    /// Its take is looked at first: sound it lacks that nobody was asked
+    /// about, as a plan goes on to its next step, is kept for the next
+    /// start to offer back ([`Self::exit_keeps`]). An answer given while
+    /// the take was there says nothing of the only copy left (#3897).
+    pub(super) fn let_go_of_sound(&mut self) {
         self.look_at_saved_copy();
-        if self.saved_copy_gone() && !knew {
-            applog::warn("the take is gone from its folder: its sound is kept for the next start");
+        let gone = self.saved_copy_gone();
+        let here = self.recording_dir();
+        let said = self.bench.keeping.let_go.take();
+        let answered = said.is_some_and(|(d, knew)| Some(d) == here && (knew || !gone));
+        if self.exit_keeps(answered) {
+            applog::warn("sound its take lacks is kept for the next start");
             self.bench.session.keep_recording();
         }
         self.bench.session.discard_recording();

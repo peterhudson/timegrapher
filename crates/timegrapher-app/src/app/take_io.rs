@@ -95,10 +95,9 @@ impl TimegrapherApp {
 
     pub(super) fn reset_session(&mut self, sample_rate: u32, label: String) {
         // Never throw away the sound a save is still copying.
-        let knew = self.saved_copy_gone();
         self.wait_for_save();
         self.take_thrown_away();
-        self.let_go_of_sound(knew);
+        self.let_go_of_sound();
         self.bench.session.clear();
         self.bench.recording.due.clear();
         self.bench.recording.crashes = None;
@@ -475,10 +474,9 @@ impl TimegrapherApp {
         }
         // An input still opening counts: its session is the one cleared.
         let listening = (self.running() && self.bench.session.mic()) || self.opening_input();
-        let knew = self.saved_copy_gone();
         let close_error = self.stop_to_let_go();
         self.take_thrown_away();
-        self.let_go_of_sound(knew);
+        self.let_go_of_sound();
         self.bench.session.clear();
         self.bench.recording.live = None;
         self.bench.recording.take_no += 1;

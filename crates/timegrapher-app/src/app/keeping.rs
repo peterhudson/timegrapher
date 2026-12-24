@@ -47,6 +47,10 @@ pub(super) struct Keeping {
     /// Quitting once the save that ends a take recording into its folder
     /// is written.
     pub(super) close_after_save: bool,
+    /// The recording whose sound the user said may go, by its folder, and
+    /// whether its take was known gone then (#3897;
+    /// [`TimegrapherApp::may_let_go`]).
+    pub(super) let_go: Option<(std::path::PathBuf, bool)>,
     /// What was asked while a take's save into its folder was written.
     pub(super) after_save: Vec<take_io::AfterSave>,
     /// Kept as its analysis alone: the 2 s profiles in its sound's place.
@@ -79,6 +83,7 @@ impl Default for Keeping {
             saving: None,
             stream_wait: None,
             close_after_save: false,
+            let_go: None,
             after_save: Vec::new(),
             no_sound: None,
             analysis_kept_to: None,

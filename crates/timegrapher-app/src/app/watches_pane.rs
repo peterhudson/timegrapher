@@ -1154,6 +1154,7 @@ impl TimegrapherApp {
                         .is_some_and(|p| p.starts_with(take))
                 });
                 if saved_into && !a.running() {
+                    a.may_let_go();
                     a.new_session();
                 }
             });

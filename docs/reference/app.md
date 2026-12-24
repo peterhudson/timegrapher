@@ -3759,8 +3759,8 @@ shutdown) with more than 5 s of unsaved sound other than a Quick Listen
 take's, or is stopped by a crash,
 the sound stays there, and so does any its take's last save couldn't add,
 all of it where the take's folder is gone (Remove Station keeps it the same
-way, its question saying so, and so does a new session that finds the
-folder gone only as it begins, #3897), and the next start says so in the status bar,
+way, its question saying so, and so does whatever starts a new session with
+no question about that sound, a test plan's next step too, #3897), and the next start says so in the status bar,
 **Unsaved Take Found…** (with more than one, their number, "3 Unsaved
 Takes Found…"), on every station's tab (#3685), which opens the message with when it started (in this computer's time), its length and
 size, and **Open** (analysed here with the calibre, escapement, lift angle, beat rate and position it was heard with, from its `session.json`, as the watch it was heard with, or as No Watch when none in Watches has that name, or more than one; sound kept by a version before #2396 has no calibre there, so opens with Calibre Not Set; offered again next time, #2376),

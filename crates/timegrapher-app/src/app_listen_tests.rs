@@ -1558,11 +1558,13 @@ fn the_only_copy_of_a_take_is_offered_again() {
 
 /// #3897: so is a take deleted since it was saved whole and nobody has
 /// looked, and one whose folder is there but whose last save failed, for
-/// however little it lacks. One saved whole leaves nothing behind.
+/// however little it lacks. One saved whole leaves nothing behind. A new
+/// session nobody was asked about does the same.
 #[test]
 fn a_quit_keeps_what_the_take_lacks() {
-    for (tag, kept) in [("whole", 0), ("deleted", 1), ("last-save", 1)] {
-        let name = format!("quit-lacks-{tag}");
+    let cases = [("whole", 0), ("deleted", 1), ("last-save", 1)];
+    for (n, (tag, kept)) in cases.into_iter().chain(cases).enumerate() {
+        let name = format!("quit-lacks-{n}-{tag}");
         let (mut app, base, take, _tx) = recording_into_its_take(&name, |_| {});
         let r = app.bench.session.recorder.as_mut().unwrap();
         r.write(&silence(2, 3)).unwrap();
@@ -1578,9 +1580,12 @@ fn a_quit_keeps_what_the_take_lacks() {
         if tag == "deleted" {
             std::fs::remove_dir_all(&take).unwrap();
         }
-        eframe::App::on_exit(&mut app, None);
+        match n < cases.len() {
+            true => eframe::App::on_exit(&mut app, None),
+            false => app.new_session(),
+        }
         let found = unsaved::kept_sounds(&base.join("unsaved"));
-        assert_eq!(found.len(), kept, "{tag}");
+        assert_eq!(found.len(), kept, "{name}");
         let _ = std::fs::remove_dir_all(&base);
     }
 }
@@ -1619,22 +1624,34 @@ fn closing_on_a_take_whose_folder_went_asks_and_keeps_it() {
 /// #3897: a take gone since anyone looked is found gone only as its session
 /// ends: by New Session, by another take opened or listened to, or by an
 /// answer given while the take was there. Nobody was asked about the only
-/// copy, so it stays. A take still there, or known gone and answered,
-/// leaves nothing.
+/// copy, so it stays; so does one known gone that nobody was asked about,
+/// as a plan goes on to its next step (Felix 89). A take still there, or
+/// known gone and answered, leaves nothing.
 #[test]
 fn a_take_found_gone_as_its_session_ends_is_kept() {
     type End = fn(&mut TimegrapherApp);
     let new: End = |a| a.new_session();
     let another: End = |a| a.reset_session(48000, "another".into());
-    let answered: End = |a| a.bench_exit(true);
+    let quit: End = |a| a.bench_exit(true);
+    let said: End = |a| {
+        a.may_let_go();
+        a.new_session()
+    };
+    // Whether the user was asked: then what they knew gone goes.
     let ends = [
-        ("new", new),
-        ("new-listening", new),
-        ("another", another),
-        ("answered", answered),
+        ("new", new, false),
+        ("new-listening", new, false),
+        ("another", another, false),
+        ("said", said, true),
+        ("quit", quit, true),
     ];
-    for (tag, end) in ends {
-        for (deleted, known, kept) in [(false, false, 0), (true, false, 1), (true, true, 0)] {
+    for (tag, end, asked) in ends {
+        let known_kept = usize::from(!asked);
+        for (deleted, known, kept) in [
+            (false, false, 0),
+            (true, false, 1),
+            (true, true, known_kept),
+        ] {
             let name = format!("found-gone-{tag}-{deleted}-{known}");
             let (mut app, base, take, _tx) = recording_into_its_take(&name, |_| {});
             if tag != "new-listening" {

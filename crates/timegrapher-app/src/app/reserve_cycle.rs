@@ -416,6 +416,7 @@ impl TimegrapherApp {
     /// before it began unless part of a position was `measured`.
     pub(super) fn stopped_before_begun(&mut self, name: &str, why: &str, measured: bool) {
         self.pause();
+        self.may_let_go();
         self.new_session();
         // A save still busy refuses that: the test ends as a Stop ends it
         // rather than stay half begun (Felix 48).

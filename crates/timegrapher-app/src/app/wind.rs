@@ -183,7 +183,7 @@ impl TimegrapherApp {
     }
 
     /// The take's recording folder; none without one.
-    fn recording_dir(&self) -> Option<PathBuf> {
+    pub(super) fn recording_dir(&self) -> Option<PathBuf> {
         Some(self.bench.session.recorder.as_ref()?.dir().to_path_buf())
     }
 
