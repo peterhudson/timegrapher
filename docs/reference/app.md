@@ -2963,7 +2963,8 @@ station's colour: its icon (a mic stand with servos once a servo stand
 is paired, else a cradle mic; not a button, its hover says which), its
 name to edit ("Station 1" until changed; empty, the station is called by
 its number) with a pencil 6 points after its text, which selects the
-whole name to type over and hides while the name is edited, "Listening"
+whole name to type over and hides while the name is edited (a name too
+long for the header ends in "…", whole in its hover), "Listening"
 (its tab listens), "● Listening for Settings" (below) or "Not listening"
 (the reason its microphone didn't open in the hover), its seven colour
 dots (under the name on a card below 540 points wide), and a **headphones
@@ -2991,8 +2992,8 @@ serves one station; a microphone a station keeps that the menu doesn't
 offer is still named: by name and id when it is listed only under Show
 Every Input, else "(not connected)" after it once the inputs are listed;
 an input that won't open, or stops, says its cause in one line, as
-core words it (`capture::error_cause`: "This input is busy or
-missing.", "The computer fell behind reading this input.", "The sound
+core words it (`capture::error_cause`: "This microphone isn't
+connected.", "This input is busy or missing.", "The computer fell behind reading this input.", "The sound
 card refused this input.", …; else "Can't open the input." or "Input
 stopped."), the whole message in its hover),
 **Level** (below), **Stand** (a paired stand is

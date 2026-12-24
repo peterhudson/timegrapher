@@ -263,16 +263,19 @@ impl TimegrapherApp {
     /// Station `i`'s beat, live, `w` wide, under its Reduce USB Whine:
     /// the Tick profile in dB with its Unlock marked and, under it, the
     /// filter's state line, or a dashed box saying what to do while no beat
-    /// is found. Nothing for a station with no microphone (Hugh 197).
+    /// is found, as tall as the beat and its line so the card holds still
+    /// as a beat comes and goes (#3455). Nothing for a station with no
+    /// microphone (Hugh 197).
     pub(super) fn beat_view(&self, ui: &mut egui::Ui, i: usize, w: f32) {
         if self.station_mic(i).is_none() {
             return;
         }
         let pal = theme::pal(ui);
         let h = beat_h(w);
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), egui::Sense::hover());
         let scope = self.scope_of(i);
         let Some(beat) = scope.and_then(Scope::tick_db) else {
+            let all = h + ui.spacing().item_spacing.y + whine_line_h(ui);
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(w, all), egui::Sense::hover());
             ui.painter().rect_filled(rect, 6.0, pal.card);
             super::station_card::dashed_outline(ui.painter(), rect, pal.text_tertiary);
             ui.painter().text(
@@ -284,6 +287,7 @@ impl TimegrapherApp {
             );
             return;
         };
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), egui::Sense::hover());
         draw_beat(ui, rect, &beat);
         let (w, left) = scope.map_or((Whine::Off, 0.0), Scope::whine);
         whine_line(ui, w, left, beat.unlock_at_ms.is_some());
@@ -340,6 +344,12 @@ fn draw_beat(ui: &egui::Ui, rect: egui::Rect, beat: &station_scope::BeatDb) {
     ));
 }
 
+/// The room [`whine_line`] keeps: two lines.
+fn whine_line_h(ui: &egui::Ui) -> f32 {
+    let font = egui::FontId::proportional(theme::CAPTION_PT);
+    2.0 * ui.fonts_mut(|f| f.row_height(&font))
+}
+
 /// The line under the beat, in core's words, room kept for two lines so
 /// the card holds still as they change: while the filter looks, led by a
 /// ring filling as its first block passes.
@@ -352,7 +362,8 @@ fn whine_line(ui: &mut egui::Ui, w: Whine, left: f64, unlock: bool) {
     let width = ui.available_width();
     let words = station_scope::whine_words(w, unlock);
     let text = ui.fonts_mut(|f| f.layout(words, font, pal.text_secondary, width - ring_w));
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 2.0 * row), egui::Sense::hover());
+    let (rect, _) =
+        ui.allocate_exact_size(Vec2::new(width, whine_line_h(ui)), egui::Sense::hover());
     let p = ui.painter();
     if ring {
         let c = egui::pos2(rect.left() + CHIP_RING / 2.0, rect.top() + row / 2.0);
