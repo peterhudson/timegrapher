@@ -1053,7 +1053,7 @@ fn a_question_nobody_answered_stops_the_plan() {
         cycle(HOURS).steps.remove(0),
         20,
         None,
-        |log| open_fakes_unconfirmed(log),
+        open_fakes_unconfirmed,
     );
     stopped(&mut b);
     let why = b.app.bench.test.plan_run.as_ref().unwrap().stopped_why();
