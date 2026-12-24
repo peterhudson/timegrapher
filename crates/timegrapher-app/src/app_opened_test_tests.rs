@@ -559,3 +559,28 @@ fn a_poise_test_stopped_after_one_stop_opens_as_it_stopped() {
     assert!(table(&stopped).contains(" ± "), "{stopped}");
     assert_eq!(table(&opened), table(&stopped));
 }
+
+/// Only a Dynamic Poise Test's own take leaves the free take's words out of
+/// the Dynamic Poise pane: a Positions Test's, opened, still says there
+/// which stops were not marked (#3775).
+#[test]
+fn a_positions_tests_take_says_not_marked_in_dynamic_poise() {
+    use timegrapher_core::test_marks::FILE;
+    let base = std::env::temp_dir().join(format!("tg-other-poise-{}", std::process::id()));
+    let test = guided::Test::poise().timed(5.0, 20.0);
+    let (_, saved) = stopped_and_saved(&base, test, 35, |_| {});
+    let not_marked = || {
+        let mut app = reopened(&saved);
+        app.free_table(&egui::Context::default()).expect("a table");
+        let drawn = draw(&mut app, Pane::DynamicPoise);
+        drawn.matches("Not marked").count()
+    };
+    let own = not_marked();
+    let marks = std::fs::read_to_string(saved.join(FILE)).unwrap();
+    let positions = marks.replace("dynamic_poise", "positions");
+    assert_ne!(marks, positions);
+    std::fs::write(saved.join(FILE), positions).unwrap();
+    let other = not_marked();
+    let _ = std::fs::remove_dir_all(&base);
+    assert_eq!((own, other), (0, 7));
+}

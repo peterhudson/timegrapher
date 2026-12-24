@@ -165,7 +165,7 @@ impl TimegrapherApp {
     #[cfg(test)]
     pub(super) fn whole_take(&self) -> Option<WholeTake> {
         if let Err(key) = self.whole_read()? {
-            let w = self.whole_reader(key.spans.clone())();
+            let w = self.whole_reader(&key)();
             *self.bench.results.whole_take.borrow_mut() = Some((key, w));
         }
         if let Some((key, listen)) = self.other_rate_wanted() {
@@ -192,7 +192,7 @@ impl TimegrapherApp {
         };
         let mut job = self.bench.results.whole_job.borrow_mut();
         if job.as_ref().is_none_or(|j| j.key != key) {
-            let read = self.whole_reader(key.spans.clone());
+            let read = self.whole_reader(&key);
             *job = Some(Job::start(key, ctx, read));
             return None;
         }
@@ -326,16 +326,20 @@ impl TimegrapherApp {
             Some(_) => self.bench.session.audio_of(t).unwrap_or(t),
             None => t,
         };
-        let spans: Vec<(f64, f64)> = self
-            .current_spans()
-            .into_iter()
-            .map(|(a, b)| (in_take(a), in_take(b)))
-            .map(|(a, b)| (a.max(0.0), b.min(end)))
-            .filter(|(a, b)| a < b)
-            .collect();
+        let within = |spans: Vec<(f64, f64)>| -> Vec<(f64, f64)> {
+            (spans.into_iter())
+                .map(|(a, b)| (in_take(a), in_take(b)))
+                .map(|(a, b)| (a.max(0.0), b.min(end)))
+                .filter(|(a, b)| a < b)
+                .collect()
+        };
+        let every = stretches_in(&self.bench.session, self.bench.take.position);
+        let mut read = within(every.iter().map(|s| (s.1, s.2)).collect());
+        read.sort_by(|a, b| a.0.total_cmp(&b.0));
         let key = WholeKey {
             beats: live.beats().len(),
-            spans: spans.clone(),
+            spans: within(self.current_spans()),
+            read,
             masked: stopped.map_or_else(|| self.bench.take.masked.clone(), |s| s.masked().to_vec()),
             rev: self.bench.take.rev,
             stopped: stopped.is_some(),
@@ -425,16 +429,25 @@ impl TimegrapherApp {
             return w.as_ref().map(|w| w.m.clone());
         }
         drop(kept);
-        let w = self.whole_reader(key.spans.clone())();
+        let w = self.whole_reader(&key)();
         let m = w.as_ref().map(|w| w.m.clone());
         *self.bench.results.own_span.borrow_mut() = Some((key, w));
         m
     }
 
-    /// The reading of the whole take over its stretches `spans` (see
+    /// The reading of the whole take over the stretches of `key` (see
     /// [`Self::whole_read`]), with what it reads copied in, ready to run
-    /// here or in the background.
-    fn whole_reader(&self, spans: Vec<(f64, f64)>) -> WholeRead {
+    /// here or in the background. As its row in the take's table, it
+    /// borrows its noise from every position's stretches, and keeps the
+    /// cut at its start where another position came before.
+    fn whole_reader(&self, key: &WholeKey) -> WholeRead {
+        let (spans, every) = (key.spans.clone(), key.read.clone());
+        // Its own stretches, and the others before and after them: what is
+        // between its own is left out whole.
+        let mut cut = spans.clone();
+        if let (Some(&(from, _)), Some(&(_, to))) = (spans.first(), spans.last()) {
+            cut.extend(every.iter().filter(|s| s.1 <= from || s.0 >= to));
+        }
         let ppm = self.bench.recording.clock.as_ref().map(|c| c.ppm);
         let lift_known = self.lift_known();
         let bph_set = (self.stopped_take().map(|s| &s.live))
@@ -444,7 +457,7 @@ impl TimegrapherApp {
         let (opened, log, masks, take_clock, take_breaks, unlisted) = match self.stopped_take() {
             Some(s) => (
                 true,
-                log_over(&s.live, s.masked(), spans.clone()),
+                log_over(&s.live, s.masked(), cut),
                 s.masked().to_vec(),
                 s.clock.clone(),
                 Some(s.breaks.clone()),
@@ -453,7 +466,7 @@ impl TimegrapherApp {
             None => (
                 self.bench.take.take_breaks.is_some(),
                 (self.bench.recording.live.as_ref())
-                    .and_then(|l| log_over(l, &self.bench.take.masked, spans.clone())),
+                    .and_then(|l| log_over(l, &self.bench.take.masked, cut)),
                 self.bench.take.masked.clone(),
                 self.bench.take.take_clock.clone(),
                 self.bench.take.take_breaks.clone(),
@@ -472,7 +485,7 @@ impl TimegrapherApp {
                 clock.as_ref(),
                 &breaks,
                 &masks,
-                (&spans, &spans),
+                (&spans, &every),
             )?;
             m.take_doubts(lift_known, unlisted);
             // On Auto, a lock off every standard rate gives no rate in s/d,

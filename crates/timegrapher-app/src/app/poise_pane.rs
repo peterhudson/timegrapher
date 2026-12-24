@@ -562,13 +562,19 @@ fn poise_body_marked(
     let free = marks.filter(|_| test.is_none()).map(|m| (short, m));
     let shown =
         kept.is_some() || free.is_some_and(|(short, m)| !short.is_empty() || m.upright_marked());
-    // A test's stops not reached stay blank, as in its own table.
+    // A test's stops not reached stay blank, as in its own table: neither
+    // drawn nor measured with a free take's words.
     let row_marks = marks.filter(|_| !opened_test);
     let fit = guided::poise_fit(readings);
     let mean = guided::poise_mean(readings);
     let bottom = ui.available_rect_before_wrap().bottom();
     let layout = test_body::Layout {
-        table_ws: guided::poise_table_ws(ui, readings, live, free.filter(|_| !opened_test)),
+        table_ws: guided::poise_table_ws(
+            ui,
+            readings,
+            live,
+            free.and(row_marks).map(|m| (short, m)),
+        ),
         result_min_w: PICTURE_MIN_W,
         info_beside_w: INFO_BESIDE_W,
         rule_h: PICTURE_H,

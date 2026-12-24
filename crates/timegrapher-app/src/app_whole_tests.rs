@@ -166,8 +166,53 @@ fn a_mask_across_the_settle_is_no_break() {
     let app = super::tests::reopened(&root.join("takes").join(take.id));
     let w = app.whole_take().expect("whole take");
     let codes = timegrapher_core::edge_takes::caveat_codes(&w.m);
+    let table = app.free_table(&egui::Context::default()).expect("a table");
+    let row = timegrapher_core::edge_takes::caveat_codes(&table.six.0[0].measurement);
     let _ = std::fs::remove_dir_all(&root);
     assert_eq!(codes, ["masked"], "{codes:?}");
+    assert_eq!(row, ["masked"], "its row in the table");
+}
+
+/// The whole take is its position's row in the take's table to the bit,
+/// just stopped and opened: its windows never run on into the settling
+/// before it, and its ± is borrowed from every position's stretches
+/// (Norm 263 and Vernon 416 on #3832).
+#[test]
+fn the_whole_take_is_its_positions_row_just_stopped_and_opened() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    // One position, after 3 s of the watch being put there.
+    let one = [(3.0, Position::DialDown)];
+    let three = [(40.0, Position::DialDown), (80.0, Position::CrownDown)];
+    for (moves, to) in [(&one[..], 95.0), (&three[..], 135.0)] {
+        let n = moves.len();
+        let base = std::env::temp_dir().join(format!("tg-row-{to}-{n}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let cfg = SynthConfig {
+            duration_s: to,
+            snr_db: 20.0,
+            ..Default::default()
+        };
+        let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+        let (mut app, _) = stopped_listened_moved(&base, &audio, |_| {}, moves);
+        let stopped = app.whole_take().expect("just stopped").m;
+        app.save_into(&base.join("saved"));
+        app.wait_for_save();
+        let saved = app.bench.session.saved_to().expect("saved");
+        let app = super::tests::reopened(saved);
+        let opened = app.whole_take().expect("opened").m;
+        let table = app.free_table(&egui::Context::default()).expect("a table");
+        let last = moves[n - 1].1.core();
+        let row = table.six.0.iter().find(|r| r.position == last);
+        let row = &row.expect("its row").measurement;
+        let _ = std::fs::remove_dir_all(&base);
+        for (what, m) in [("just stopped", &stopped), ("opened", &opened)] {
+            assert_eq!(m.amplitude_deg, row.amplitude_deg, "{what}, {n}");
+            assert_eq!(m.confidence, row.confidence, "{what}, {n}");
+        }
+        let pm = row.confidence.and_then(|c| c.amplitude.se);
+        assert!(pm.is_some(), "{n}: {:?}", row.confidence);
+    }
 }
 
 /// A take whose session file gives the default lift with no `lift_known`,
@@ -856,6 +901,17 @@ pub(super) fn stopped_listened_locked(
     audio: &timegrapher_core::audio::Audio,
     prep: impl FnOnce(&mut TimegrapherApp),
 ) -> (TimegrapherApp, Option<u32>) {
+    stopped_listened_moved(base, audio, prep, &[])
+}
+
+/// [`stopped_listened_locked`], the watch moved at each of `moves`,
+/// seconds into the sound, to a position.
+fn stopped_listened_moved(
+    base: &Path,
+    audio: &timegrapher_core::audio::Audio,
+    prep: impl FnOnce(&mut TimegrapherApp),
+    moves: &[(f64, Position)],
+) -> (TimegrapherApp, Option<u32>) {
     use timegrapher_core::capture::{Block, Event};
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     prep(&mut app);
@@ -864,7 +920,12 @@ pub(super) fn stopped_listened_locked(
     let info = app.info("short return", 48000, 16);
     app.bench.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
     let tx = super::tests::queued_capture(&mut app, base);
+    let mut moves = moves.iter().peekable();
     for (k, samples) in audio.samples.chunks(960).enumerate() {
+        while let Some(&(_, to)) = moves.next_if(|m| m.0 <= k as f64 * 0.02) {
+            while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+            app.change_position(to);
+        }
         let us = 3e6 + (k * 960) as f64 / 48_000.0 * 1e6;
         let at = std::time::UNIX_EPOCH + std::time::Duration::from_micros(us as u64);
         let samples = samples.to_vec();
