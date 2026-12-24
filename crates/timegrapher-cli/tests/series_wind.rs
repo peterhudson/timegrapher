@@ -138,7 +138,9 @@ fn series_counts_the_time_before_a_late_start() {
     let wav = dir.join("watch.wav");
     let out = run(&dir, &["synth", wav.to_str().unwrap(), "--duration", "150"]);
     assert!(out.status.success());
-    let breaks = r#"{"breaks": [{"audio_s": 30.0, "gap_s": 3600.0}]}"#;
+    // The gap at second 0 is before the take's first sound: not counted.
+    let breaks = r#"{"breaks": [{"audio_s": 0.0, "gap_s": 7200.0},
+        {"audio_s": 30.0, "gap_s": 3600.0}]}"#;
     std::fs::write(dir.join("session.json"), breaks).unwrap();
     for (field, at) in [
         ("start_s = 90\nsettle_s = 0", 90.0),

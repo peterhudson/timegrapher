@@ -394,12 +394,16 @@ pub(crate) struct Read {
 
 /// The hours since full wind where the reading of a take starts: those its
 /// session file gives the take's start ([`full_wind::take_wind_h`]) and the
-/// time from there to the one stretch read, `at` true seconds, where its entries all give the same and it
-/// is one `--wind-h` would take: read as one recording, entries at two
-/// winds have no one count of hours. Hours are counted along the sound
-/// read, so none is given either where time is left out of it: stretches
-/// joined end to end, or `alone`, one file of the take in `base`, that is
-/// not its first (Norm on #3802).
+/// time from there to the one stretch read, `at` true seconds. The take
+/// starts at its first sound, so a gap listed at second 0 is not counted; a
+/// later one before the stretch is.
+///
+/// Given only where its entries all give the same and it is one `--wind-h`
+/// would take: read as one recording, entries at two winds have no one
+/// count of hours. Hours are counted along the sound read, so none is given
+/// either where time is left out of it: stretches joined end to end, or
+/// `alone`, one file of the take in `base`, that is not its first (Norm on
+/// #3802).
 fn wind_of(
     m: &session::Manifest,
     stretches: Option<&[(f64, f64)]>,
