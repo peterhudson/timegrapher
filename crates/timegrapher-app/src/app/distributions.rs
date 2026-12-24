@@ -1024,6 +1024,66 @@ mod source_tests {
         });
     }
 
+    /// On a short plot whose values run under both top corners, the box
+    /// goes whole to a clear bottom corner where a two-row box would have
+    /// fitted at the top; and where the values leave room for the median
+    /// alone, the count off the scale stays with it (#2186).
+    #[test]
+    fn a_box_goes_to_the_bottom_before_it_sheds_and_keeps_its_two_rows() {
+        use timegrapher_core::distribution::{self as dist, Distribution};
+        let v: Vec<f64> = (0..400)
+            .map(|i| f64::from(i % 50) * 0.1 + if i % 97 == 0 { 40.0 } else { 0.0 })
+            .collect();
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let _ = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                // A point across and a point down to one unit.
+                let frame =
+                    egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1200.0, 90.0));
+                let t = egui_plot::PlotTransform::new(
+                    frame,
+                    egui_plot::PlotBounds::from_min_max([0.0, -90.0], [1200.0, 0.0]),
+                    egui::Vec2b::new(false, false),
+                );
+                for kind in [dist::RATE, dist::BEAT_ERROR] {
+                    let d = dist::distribution(&v, kind, "readings", 10.0).unwrap();
+                    let rows = d.fact_rows(kind);
+                    let shed = Distribution::fact_shed(&rows);
+                    let mut b = facts_box(ui, kind.series, rows.clone(), shed);
+                    let run = |from: f32, to: f32, down: f64| {
+                        (from as u32..=to as u32).map(move |x| [f64::from(x), -down])
+                    };
+                    // Under two rows on the left, high on the right.
+                    b.tops = run(0.0, 600.0, 45.0)
+                        .chain(run(601.0, 1200.0, 20.0))
+                        .collect();
+                    let (shown, r) = b.layout(&t);
+                    assert_eq!(shown.len(), 4, "{}: {shown:?}", kind.series);
+                    assert!(
+                        r.bottom() > 80.0 && r.right() > 1190.0,
+                        "{}: bottom right, {r:?}",
+                        kind.series
+                    );
+                    // Under one row on the left, over a second beside it or
+                    // below it, and through both bottom corners.
+                    let one = b.rect(frame, 1).right() + 2.0;
+                    b.tops = run(0.0, one, 45.0)
+                        .chain(run(one, 1200.0, 30.0))
+                        .chain(run(0.0, 1200.0, 60.0))
+                        .collect();
+                    let shown = b.layout(&t).0;
+                    let names: Vec<&str> = shown.iter().map(|&i| rows[i].0.as_str()).collect();
+                    assert!(
+                        names.contains(&"Median") && names.contains(&"Off the scale"),
+                        "{}: {names:?}",
+                        kind.series
+                    );
+                }
+            });
+        });
+    }
+
     /// Three plots stacked keep the last one's axis inside the pane: each
     /// gap's layout spacing is counted (Walter's walk of #1535).
     #[test]

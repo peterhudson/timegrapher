@@ -2622,7 +2622,8 @@ most extreme 0.5% at each end so stray readings can't squeeze the rest
 together. Each plot's title names its reading, and the position counted
 when the take has positions; a facts box in the plot's top left gives
 the count, the median, the middle 80%, the values off the scale when
-there are any and the peaks when there is more than one. The beat error's
+there are any and the peaks when there is more than one; where the values
+run under both top corners, it goes to a bottom corner they leave clear. The beat error's
 source is a grey chip under its title, with its caveats in the chip's
 hover. The
 statistics are in `timegrapher_core::histogram`, so the CLI and reports can
@@ -2689,7 +2690,8 @@ as a line; and a note giving the line's swing, highest less lowest, beside
 the boxes' median height), **Autocorrelation** (with the ±1.96/√n band
 dashed, the repeat marked and the Ljung–Box p-value), **Allan Deviation**
 (log-log, against the dashed line independent readings follow, named
-where it ends, with the averaging time of least scatter labelled; times on
+where it ends, with the averaging time of least scatter labelled, to the
+second; times on
 fewer differences than core's `ALLAN_JUDGED_DIFFERENCES` (8) hollow, their
 line faint, noted once "hollow: too few differences to judge" beside the
 first. Each of the three sits on a plate in the nearest place that neither

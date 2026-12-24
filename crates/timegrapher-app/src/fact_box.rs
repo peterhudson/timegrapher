@@ -272,13 +272,15 @@ impl FactBox {
 
     /// The rows drawn and where: those [`Self::shown`] keeps, in the top
     /// left corner, or the top right where the trace runs under the left
-    /// and not the right. Where the trace runs under both top corners the
-    /// box keeps fewer rows, Unlock to Drop last. Where even one row would
-    /// sit on it in both, all the rows go in the bottom corner the trace
-    /// leaves clear, the emptier of two ([`emptiest`]), or else top left
-    /// anyway, on the box's plate: a fact is never dropped (Hugh, #1626).
-    /// A layout other than the one last drawn must clear the trace by
-    /// [`FACT_HOLD`] more.
+    /// and not the right. Where the trace runs under both top corners, a
+    /// box with a shed order takes a bottom corner the trace leaves clear,
+    /// the emptier of two ([`emptiest`]), before it sheds a row, and never
+    /// sheds a row left out of that order (#2186); another keeps fewer
+    /// rows, Unlock to Drop last. Where even those would sit on it in
+    /// every corner tried, all the rows go in a clear bottom corner, or
+    /// else top left anyway, on the box's plate: a fact is never dropped
+    /// (Hugh, #1626). A layout other than the one last drawn must clear
+    /// the trace by [`FACT_HOLD`] more.
     pub(crate) fn layout(&self, t: &egui_plot::PlotTransform) -> (Vec<usize>, egui::Rect) {
         let (shown, r, _) = self.placed(t);
         (shown, r)
@@ -316,7 +318,31 @@ impl FactBox {
                 FACT_HOLD
             }
         };
-        for n in (1..=all).rev() {
+        let trace: Vec<egui::Pos2> = self
+            .tops
+            .iter()
+            .map(|p| egui::pos2(t.position_from_point_x(p[0]), t.position_from_point_y(p[1])))
+            .collect();
+        // The rows, however many, in a bottom corner the trace leaves clear.
+        let bottom = |n: usize| {
+            self.column_tries(frame, n).into_iter().find_map(|cols| {
+                let (_, _, left, right) = self.four(t, n, cols);
+                let clear: Vec<(egui::Rect, Corner)> =
+                    [(left, Corner::BottomLeft), (right, Corner::BottomRight)]
+                        .into_iter()
+                        .filter(|&(r, at)| !self.covers_from(t, r, hold(n, at)))
+                        .collect();
+                emptiest(&clear, |c| c.0, &trace).map(|&(r, at)| (r, cols, at))
+            })
+        };
+        // A box with a shed order never sheds the rows left out of it.
+        let ordered = !self.shed.is_empty();
+        let least = if ordered {
+            (self.rows.len() - self.shed.len()).clamp(1, all)
+        } else {
+            1
+        };
+        for n in (least..=all).rev() {
             for cols in self.column_tries(frame, n) {
                 let (left, right) = self.corners(t, n, cols);
                 for (r, at) in [(left, Corner::TopLeft), (right, Corner::TopRight)] {
@@ -330,22 +356,15 @@ impl FactBox {
                     }
                 }
             }
-        }
-        let trace: Vec<egui::Pos2> = self
-            .tops
-            .iter()
-            .map(|p| egui::pos2(t.position_from_point_x(p[0]), t.position_from_point_y(p[1])))
-            .collect();
-        for cols in self.column_tries(frame, all) {
-            let (_, _, left, right) = self.four(t, all, cols);
-            let clear: Vec<(egui::Rect, Corner)> =
-                [(left, Corner::BottomLeft), (right, Corner::BottomRight)]
-                    .into_iter()
-                    .filter(|&(r, at)| !self.covers_from(t, r, hold(all, at)))
-                    .collect();
-            if let Some(&(r, at)) = emptiest(&clear, |c| c.0, &trace) {
-                return (shown, r, cols, at);
+            // It takes a bottom corner before it sheds one (#2186).
+            if ordered {
+                if let Some((r, cols, at)) = bottom(n) {
+                    return (self.kept(n), r, cols, at);
+                }
             }
+        }
+        if let Some((r, cols, at)) = bottom(all) {
+            return (shown, r, cols, at);
         }
         let r = self.corners(t, all, first_cols).0;
         (shown, r, first_cols, Corner::TopLeft)

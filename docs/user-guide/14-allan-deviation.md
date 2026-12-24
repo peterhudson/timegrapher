@@ -49,11 +49,11 @@ the standard way clocks and oscillators are compared for stability (M9).
 from chapter 8. Single 10 s readings scatter by about 5 s/d. Were they
 independent, an hour's average would scatter by about 0.3 s/d, the
 dashed line. Instead the curve leaves the line at once and hardly falls:
-the least scatter is 2.39 s/d, for averages of 11 minutes, and averages
+the least scatter is 2.39 s/d, for averages of 10 min 40 s, and averages
 of 20 to 40 minutes scatter more again, about 3 s/d, lifted by the slow
 changes Readings Over Time shows (chapter 10). What it means at the
 bench: on this watch, two readings taken one after the other, each
-averaged over 11 minutes, differ by about 3.4 s/d (root mean square,
+averaged over 10 min 40 s, differ by about 3.4 s/d (root mean square,
 √2 × 2.39), and averaging longer doesn't narrow that: over 20 to
 40 minutes they differ by about 4 s/d.
 
