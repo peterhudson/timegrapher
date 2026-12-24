@@ -12,8 +12,8 @@
 //!
 //! The lines time the card against whichever crystal makes the 1 ms
 //! frames: behind a hub, dock or Thunderbolt device with its own USB
-//! controller, that one's, not the computer's. A reading no sound card's
-//! crystal could give ([`MAX_CARD_PPM`]) is kept, but applied only where
+//! controller, that one's, not the computer's. A reading past most
+//! sound cards' crystals ([`MAX_CARD_PPM`]) is kept, but applied only where
 //! the card's timing against the computer's clock agrees with it
 //! ([`UsbClock::applies`], #2283, #3920).
 

@@ -577,7 +577,8 @@ When the recording has USB lines, they set the rate even with a
 about 0.1 ppm, where a log of an entry a minute for half an hour
 measures it to about 13 ppm. The log then only places its breaks; `from`
 names both, and `withheld` gives what the log measured with `reason`
-`usb_lines`. Without USB lines, a `--clock` log that can't measure the
+`usb_lines`. Lines more than 100 ppm off are used only where the log
+measures the card within 5 ppm of them. Without USB lines, a `--clock` log that can't measure the
 clock well enough to correct by (under 10 entries, or a standard error
 over 20 ppm, as a log of a minute or two gives) still places its breaks
 but corrects nothing: the stored correction is used, with `from` naming
