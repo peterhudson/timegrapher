@@ -52,7 +52,7 @@ use crate::stop::Stop;
 use super::bench::{load_store, Bench};
 #[cfg(doc)]
 use super::controller::ARRIVE_DEG;
-use super::controller::{ControlError, Controller, Pace, REST_DEG};
+use super::controller::{ControlError, Controller, Pace, REST_DEG, TURN_DEG_PER_S};
 use super::geometry::{
     Angles, Axis, Limits, Move, PlanError, Reading, Role, Stand, StandError, Unreached,
     EDGE_SLACK_DEG,
@@ -1018,11 +1018,22 @@ fn placed_pose(stand: &Stand, stop: &Stop) -> Option<Pose> {
 
 /// Whether a stand whose servos read `at` (`None`: one is outside its
 /// limits) rests where `planned` has it, each within [`REST_DEG`].
-fn rests_at(at: Option<Pose>, planned: Pose) -> bool {
-    at.is_some_and(|at| {
-        (at.tilt_deg - planned.tilt_deg).abs() <= REST_DEG
-            && (at.rotation_deg - planned.rotation_deg).abs() <= REST_DEG
-    })
+pub fn rests_at(at: Option<Pose>, planned: Pose) -> bool {
+    at.is_some_and(|at| within(at, planned, REST_DEG))
+}
+
+/// How old a picture of a turning stand may be and still be shown, seconds.
+const PICTURE_S: f64 = 1.0 / 3.0;
+
+/// Whether a picture made at `made` can stand for the stand at `now`: no
+/// further than it turns in [`PICTURE_S`], so never one of another
+/// position (#3707).
+pub fn pictures(made: Pose, now: Pose) -> bool {
+    within(made, now, TURN_DEG_PER_S * PICTURE_S)
+}
+
+fn within(a: Pose, b: Pose, deg: f64) -> bool {
+    (a.tilt_deg - b.tilt_deg).abs() <= deg && (a.rotation_deg - b.rotation_deg).abs() <= deg
 }
 
 fn target(stand: &Stand, stop: &Stop) -> Result<Angles, TurnError> {

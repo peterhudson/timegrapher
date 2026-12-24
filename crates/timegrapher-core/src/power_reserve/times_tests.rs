@@ -107,6 +107,28 @@ fn a_turned_run_kept_before_is_placed_in_its_sound() {
     assert_eq!(take.read(&r).unwrap(), r);
 }
 
+/// Sound lost before a turn that failed, and in the Settle after it
+/// (#3714, Felix 88): the turn is kept where its sound is, and a file that
+/// names its clock is read as it stands.
+#[test]
+fn a_turn_that_failed_after_a_loss_is_placed_in_its_sound() {
+    let take = Take::new("failed");
+    let mut c = turned();
+    c.lost(825.0);
+    // The stand stopped at 828 s: with 5 s of Settle, to 833 s.
+    c.lost_at(828.0);
+    let kept = old(Some(&c), 900.0, Ending::ByHand, &[]);
+    let lost_s = |r: &Results| r.cycle.as_ref().unwrap().lost_s;
+    assert_eq!(lost_s(&kept), Some((825.0, 833.0)));
+    // 40 s and 700 s before it, then 3 s in its Settle, from 829 s.
+    let breaks = [(15.0, 40.0), (43.0, 700.0), (89.0, 3.0)];
+    take.lists(160.0, &breaks);
+    let r = take.read(&kept).unwrap();
+    assert_eq!(lost_s(&r), Some((85.0, 90.0)));
+    assert_eq!(visits(&r)[2], (57.0, 62.0, Some(85.0)));
+    assert_eq!(take.read(&r).unwrap(), r);
+}
+
 /// Sound lost before the first visit, in a Settle, in a turn and in what
 /// the E-STOP held, each time inside a gap taken as the break's.
 #[test]
