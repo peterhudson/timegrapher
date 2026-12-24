@@ -110,8 +110,7 @@ impl TimegrapherApp {
         {
             self.bench.test.ten_positions = true;
         }
-        let stand = self.station().stand.is_some();
-        self.test_places(stand && kind != guided::Kind::Complication);
+        self.test_places();
         // Thrown away before the stand gets anywhere, the watch is where
         // the card has it now (#3447).
         if self.station().stand.is_some() {

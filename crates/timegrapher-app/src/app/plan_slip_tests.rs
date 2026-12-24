@@ -282,6 +282,10 @@ fn a_run_whose_turn_failed_names_no_position() {
     assert!(b.app.reserve_running(), "goes on unturned");
     let words = timegrapher_core::stand::position_not_known::PICKER;
     assert_eq!(b.app.known_position_name(), words);
+    // The run over, the card's position is the person's to say again.
+    b.app.stop_plan_at(T0 + 600.0);
+    b.until(T0 + 600.0, "the run ended", |a| !a.reserve_running());
+    assert!(!b.app.names_no_position());
 }
 
 /// The input lost once the stand has stopped turning still stops the

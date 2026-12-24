@@ -141,6 +141,8 @@ fn nothing_heard_while_a_tests_stand_turns_is_read() {
             assert_eq!(rate(app), None, "{t}");
             assert_eq!(waits(app).as_deref(), Some("Masked"), "{t}");
             assert_eq!(app.masked_drawn(), [(0.0, TURN), (asked, t)]);
+            let live = app.bench.recording.live.as_ref().unwrap();
+            assert_eq!(live.masked(), [(0.0, TURN + SETTLE), (asked, f64::MAX)]);
         });
         b.arrives();
         assert_eq!(b.app().settle_count(), Some(SETTLE));
@@ -194,19 +196,21 @@ fn a_test_begun_from_another_position_settles_from_the_arrival_alone() {
     assert_eq!(b.app().settlings(settled), [(TURN, settled)]);
 }
 
-/// Held by the E-STOP while a position settles, the readings are cut at no
-/// moment more: the Settling only goes on (Norm 262 on #3782).
+/// While a position settles, held by the E-STOP or not, the readings are
+/// cut at no moment more: only where the Settle ends (Norm 262 on #3782).
 #[test]
 fn a_settle_the_e_stop_holds_is_not_cut_at_every_look() {
     let mut b = Bench::new("held-settle", 10.0);
     b.to(TURN, |_, _| {});
     b.arrives();
     b.follows = true;
-    b.to(TURN + 1.0, |_, _| {});
-    b.follows = false;
-    b.app().e_stop();
     let breaks = |app: &TimegrapherApp| app.bench.recording.live.as_ref().unwrap().breaks().len();
     let before = breaks(b.app());
+    for s in [0.5, 1.0] {
+        b.to(TURN + s, |app, t| assert_eq!(breaks(app), before, "{t}"));
+    }
+    b.follows = false;
+    b.app().e_stop();
     for i in 1..=6 {
         b.to(TURN + 1.0 + f64::from(i), |app, t| {
             assert_eq!(breaks(app), before, "{t}");

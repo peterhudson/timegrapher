@@ -1445,7 +1445,7 @@ impl TimegrapherApp {
             return;
         };
         test.turning_from = Some(now);
-        // From a plan too: where the first turn starts isn't known.
+        // Where the first turn starts isn't known, in a plan too.
         if self.stand_lost() && self.not_known_open().is_none() {
             self.bench.take.not_known = Some(not_known::NotKnown {
                 from: now,

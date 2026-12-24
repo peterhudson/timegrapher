@@ -297,14 +297,11 @@ impl TimegrapherApp {
     }
 
     /// A test begins on the take just started: it says where the watch is
-    /// from here. With `stand`, which turns it there, nothing heard is read
-    /// until it arrives ([`Self::now_known`], Norm 262 on #3749).
-    pub(super) fn test_places(&mut self, stand: bool) {
-        let Some(mut n) = self.bench.take.not_known.take() else {
+    /// from here, turned there by the stand.
+    pub(super) fn test_places(&mut self) {
+        if self.bench.take.not_known.take().is_none() {
             return;
-        };
-        n.named = true;
-        self.bench.take.not_known = Some(n).filter(|_| stand);
+        }
         self.bench.test.not_known = false;
         self.bench.session.set_unplaced(false);
         self.mask_engine();
