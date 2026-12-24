@@ -386,6 +386,11 @@ class Sweep(unittest.TestCase):
                job(3, "test (ubuntu-24.04)", "failure")]
         self.assertEqual([j["name"] for j in watchdog.own_failures(mac)],
                          ["test (macos-latest 1/2)", "test (ubuntu-24.04)"])
+        # Windows's two required checks report its build and its parts.
+        for lost in ("test (windows-latest part 2/3)", "test (windows-latest build)"):
+            windows = [job(1, lost, "failure"), job(2, "test (windows-latest 1/2)", "failure"),
+                       job(3, "test (windows-latest 2/2)", "failure")]
+            self.assertEqual([j["name"] for j in watchdog.own_failures(windows)], [lost])
         # A summary that failed with neither half failed is a failure of its own.
         alone = [job(1, "test (ubuntu-24.04)", "failure"), job(2, "mcp-renderer", "failure")]
         self.assertEqual(watchdog.own_failures(alone), alone)

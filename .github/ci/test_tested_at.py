@@ -229,7 +229,8 @@ class Wiring(unittest.TestCase):
         key = "needs.mode.outputs.macos_tested_at"
         self.assertIn(f"{key} == ''", jobs["test-macos"])
         self.assertIn(f"{key} != ''", jobs["test-macos-result"])
-        for name in ("test", "test-linux", "test-linux-result", "mcp-renderer",
+        for name in ("test-windows-build", "test-windows", "test-windows-result", "test-linux-build",
+                     "test-linux", "test-linux-result", "mcp-renderer",
                      "quick", "regress"):
             self.assertNotIn(key, jobs[name], name)
 

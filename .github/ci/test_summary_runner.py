@@ -1,4 +1,4 @@
-"""Offline tests of where ci.yml's two test summaries run (Colin 29, 29 Nov):
+"""Offline tests of where ci.yml's test summaries run (Colin 29, 29 Nov):
 `test (ubuntu-24.04)` and `test (macos-latest)` only read their halves'
 results, so they take the workstation when one of its runners is idle as
 the halves end, and GitHub's ubuntu-24.04 otherwise. Their names and their
@@ -19,7 +19,8 @@ SCRIPT = HERE / "linux_runner.sh"
 WORKFLOW = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
 HOSTED = '"ubuntu-24.04"'
 SELF = '["self-hosted","otg-linux"]'
-SUMMARIES = {"test-linux-result": ("test-linux", "Linux"), "test-macos-result": ("test-macos", "macOS")}
+SUMMARIES = {"test-windows-result": "test-windows", "test-linux-result": "test-linux",
+             "test-macos-result": "test-macos"}
 
 
 def jobs():
@@ -30,7 +31,7 @@ def jobs():
 
 def summary_step():
     """The Summary runner step's text, from the shared test steps."""
-    found = re.search(r"(?ms)^      - name: Summary runner\n(.*?)(?=^      - |^\n)", WORKFLOW)
+    found = re.search(r"(?ms)^      - &summary-runner\n        name: Summary runner\n(.*?)(?=^      - |^\n)", WORKFLOW)
     assert found, "no Summary runner step"
     return found.group(1)
 
@@ -44,11 +45,12 @@ def runs_on(output):
 class Workflow(unittest.TestCase):
     def test_summaries_keep_their_names_and_rule(self):
         found = jobs()
-        for name, (halves, label) in SUMMARIES.items():
+        for name, halves in SUMMARIES.items():
             with self.subTest(name):
                 text = found[name]
                 # The required check's name (branch protection, release gate).
-                self.assertIn("    name: test (${{ matrix.os }})\n", text)
+                half = " ${{ matrix.half }}" if name == "test-windows-result" else ""
+                self.assertIn("    name: test (${{ matrix.os }}%s)\n" % half, text)
                 # Not run when cancelled; not run (so never "passing") when
                 # its halves were skipped; run after a failed half, to fail.
                 # macOS's also runs, to say so, when its halves skipped as
@@ -58,8 +60,8 @@ class Workflow(unittest.TestCase):
                     self.assertIn("    if: ${{ !cancelled() && (needs.test-macos.result != 'skipped'"
                                   " || needs.mode.outputs.macos_tested_at != '') }}\n", text)
                 else:
-                    self.assertIn(f"    needs: {halves}\n", text)
-                    self.assertIn(f"    if: ${{{{ !cancelled() && needs.{halves}.result != 'skipped' }}}}\n", text)
+                    self.assertIn(f"    needs: [mode, {halves}-build, {halves}]\n", text)
+                    self.assertIn("    if: ${{ !cancelled() && needs.mode.outputs.full == 'true' }}\n", text)
                 self.assertIn(f"          RESULT: ${{{{ needs.{halves}.result }}}}\n", text)
                 self.assertIn('          test "$RESULT" = success\n', text)
                 # Its one step needs no checkout, so any runner will do.
@@ -67,22 +69,22 @@ class Workflow(unittest.TestCase):
 
     def test_summaries_run_where_their_halves_found_room(self):
         found = jobs()
-        for name, (halves, _) in SUMMARIES.items():
+        for name, halves in SUMMARIES.items():
             with self.subTest(name):
                 self.assertIn(
                     f"    runs-on: ${{{{ fromJSON(needs.{halves}.outputs.summary_runner || '{HOSTED}') }}}}\n",
                     found[name])
                 self.assertIn("    outputs:\n      summary_runner: ${{ steps.summary.outputs.summary }}\n",
                               found[halves])
-                self.assertIn("    steps: *test-steps\n", found[halves])
+                self.assertRegex(found[halves], r"    steps: (\*test-steps|[&*]part-steps)\n")
 
-    def test_the_step_asks_after_a_failure_never_fails_a_half_and_skips_windows(self):
+    def test_the_step_asks_after_a_failure_never_fails_a_part(self):
         step = summary_step()
         self.assertIn("        id: summary\n", step)
         # A failed half still asks (its summary must run, and fail); a
         # cancelled one does not, and its summary does not run either.
-        # Windows (job `test`) has no summary.
-        self.assertIn("        if: ${{ !cancelled() && github.job != 'test' }}\n", step)
+        # A build job has nothing for it to ask.
+        self.assertIn("        if: ${{ !cancelled() && matrix.part != 'build' }}\n", step)
         self.assertIn("        continue-on-error: true\n", step)
         self.assertIn("        run: bash .github/ci/linux_runner.sh\n", step)
         # The token only for our own code, as mode decided it.
