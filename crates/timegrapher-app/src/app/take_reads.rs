@@ -165,7 +165,7 @@ impl TimegrapherApp {
     #[cfg(test)]
     pub(super) fn whole_take(&self) -> Option<WholeTake> {
         if let Err(key) = self.whole_read()? {
-            let w = self.whole_reader(key.spans.clone())();
+            let w = self.whole_reader(&key)();
             *self.bench.results.whole_take.borrow_mut() = Some((key, w));
         }
         if let Some((key, listen)) = self.other_rate_wanted() {
@@ -192,7 +192,7 @@ impl TimegrapherApp {
         };
         let mut job = self.bench.results.whole_job.borrow_mut();
         if job.as_ref().is_none_or(|j| j.key != key) {
-            let read = self.whole_reader(key.spans.clone());
+            let read = self.whole_reader(&key);
             *job = Some(Job::start(key, ctx, read));
             return None;
         }
@@ -334,16 +334,20 @@ impl TimegrapherApp {
             Some(_) => self.bench.session.audio_of(t).unwrap_or(t),
             None => t,
         };
-        let spans: Vec<(f64, f64)> = self
-            .current_spans()
-            .into_iter()
-            .map(|(a, b)| (in_take(a), in_take(b)))
-            .map(|(a, b)| (a.max(0.0), b.min(end)))
-            .filter(|(a, b)| a < b)
-            .collect();
+        let within = |spans: Vec<(f64, f64)>| -> Vec<(f64, f64)> {
+            (spans.into_iter())
+                .map(|(a, b)| (in_take(a), in_take(b)))
+                .map(|(a, b)| (a.max(0.0), b.min(end)))
+                .filter(|(a, b)| a < b)
+                .collect()
+        };
+        let every = stretches_in(&self.bench.session, self.bench.take.position);
+        let mut read = within(every.iter().map(|s| (s.1, s.2)).collect());
+        read.sort_by(|a, b| a.0.total_cmp(&b.0));
         let key = WholeKey {
             beats: live.beats().len(),
-            spans: spans.clone(),
+            spans: within(self.current_spans()),
+            read,
             masked: stopped.map_or_else(|| self.bench.take.masked.clone(), |s| s.masked().to_vec()),
             rev: self.bench.take.rev,
             stopped: stopped.is_some(),
@@ -433,16 +437,29 @@ impl TimegrapherApp {
             return w.as_ref().map(|w| w.m.clone());
         }
         drop(kept);
-        let w = self.whole_reader(key.spans.clone())();
+        let w = self.whole_reader(&key)();
         let m = w.as_ref().map(|w| w.m.clone());
         *self.bench.results.own_span.borrow_mut() = Some((key, w));
         m
     }
 
-    /// The reading of the whole take over its stretches `spans` (see
+    /// The reading of the whole take over the stretches of `key` (see
     /// [`Self::whole_read`]), with what it reads copied in, ready to run
-    /// here or in the background.
-    fn whole_reader(&self, spans: Vec<(f64, f64)>) -> WholeRead {
+    /// here or in the background. As its row in the take's table, it
+    /// borrows its noise from every position's stretches, and keeps the
+    /// cut at its start where another position came before.
+    fn whole_reader(&self, key: &WholeKey) -> WholeRead {
+        let (spans, every) = (key.spans.clone(), key.read.clone());
+        // Its own stretches, and the others before and after them: what is
+        // between its own is left out whole.
+        let mut cut = spans.clone();
+        if let (Some(&(from, _)), Some(&(_, to))) = (spans.first(), spans.last()) {
+            cut.extend(every.iter().filter(|s| s.1 <= from || s.0 >= to));
+        }
+        // A cycled run is one stretch, its turns and settlings inside it.
+        let turns = self.cycle_settles(f64::MAX);
+        let heard =
+            |live: &LiveAnalyzer, masked: &[(f64, f64)]| log_over(live, masked, &turns, cut);
         let ppm = self.bench.recording.clock.as_ref().map(|c| c.ppm);
         let lift_known = self.lift_known();
         let bph_set = (self.stopped_take().map(|s| &s.live))
@@ -452,7 +469,7 @@ impl TimegrapherApp {
         let (opened, log, masks, take_clock, take_breaks, unlisted) = match self.stopped_take() {
             Some(s) => (
                 true,
-                steady::log_of(&s.live),
+                heard(&s.live, s.masked()),
                 s.masked().to_vec(),
                 s.clock.clone(),
                 Some(s.breaks.clone()),
@@ -460,7 +477,8 @@ impl TimegrapherApp {
             ),
             None => (
                 self.bench.take.take_breaks.is_some(),
-                self.bench.recording.live.as_ref().and_then(steady::log_of),
+                (self.bench.recording.live.as_ref())
+                    .and_then(|l| heard(l, &self.bench.take.masked)),
                 self.bench.take.masked.clone(),
                 self.bench.take.take_clock.clone(),
                 self.bench.take.take_breaks.clone(),
@@ -469,13 +487,8 @@ impl TimegrapherApp {
         };
         let read = move || {
             spans.first()?;
-            let mut log = log?;
+            let log = log?;
             let clock = reading_clock(take_clock.as_ref(), opened, ppm, log.duration_s);
-            // The cuts the app adds (a settling's end, a move, a mask's ends)
-            // at the reading's or a mask's edges change nothing it reads, and
-            // session has none there (#682).
-            log.jumps
-                .retain(|&j| !timegrapher_core::take_context::cut_at_edge(j, &spans, &masks));
             let breaks = steady::reading_breaks(take_breaks.unwrap_or_default(), &log);
             // The time between the stretches, another position or its
             // settling, is left out as a mask is (core's rule).
@@ -484,7 +497,7 @@ impl TimegrapherApp {
                 clock.as_ref(),
                 &breaks,
                 &masks,
-                (&spans, &spans),
+                (&spans, &every),
             )?;
             m.take_doubts(lift_known, unlisted);
             // On Auto, a lock off every standard rate gives no rate in s/d,
@@ -700,8 +713,9 @@ impl TimegrapherApp {
     }
 
     /// `stretches` cut where the table reads to, and the take's masked
-    /// spans, what the E-STOP holds now among them, as the engine masks it
-    /// ([`Self::mask_engine`]); none with no take.
+    /// spans, what the E-STOP holds now and the time in a position not known
+    /// yet among them, as the engine masks them ([`Self::mask_engine`]);
+    /// none with no take.
     fn as_read(&self, stretches: Vec<(core_session::Position, f64, f64)>) -> Option<TakeSpans> {
         let live = self.bench.recording.live.as_ref()?;
         let end = self.read_end(live);
@@ -713,6 +727,11 @@ impl TimegrapherApp {
                 .iter()
                 .copied()
                 .chain(self.e_stop_masked())
+                .chain(
+                    self.not_known_open()
+                        .map(|a| (a, end))
+                        .filter(|s| s.0 < s.1),
+                )
                 .map(|(a, b)| [a, b])
                 .collect::<Vec<_>>(),
         );
@@ -792,6 +811,8 @@ impl TimegrapherApp {
             analysis: live.config().analysis.clone(),
             ..Default::default()
         };
+        let spans = stretches.iter().map(|s| (s.1, s.2)).collect();
+        let log = log_over(live, &masked, &[], spans);
         let read = move |log: BeatLog| {
             let clock = reading_clock(take_clock.as_ref(), opened.is_some(), ppm, log.duration_s);
             let breaks = steady::reading_breaks(opened.unwrap_or_default(), &log);
@@ -802,7 +823,6 @@ impl TimegrapherApp {
             }
             t
         };
-        let log = steady::log_of(live);
         let shown = self
             .bench
             .results
@@ -1140,6 +1160,28 @@ fn name_rates_heard(
         own.sort_by(|a, b| a.0.total_cmp(&b.0));
         timegrapher_core::take::name_rate_heard(&mut r.measurement, r.bph, sound, &own, masked);
     }
+}
+
+/// The log a take's positions are read from, over the stretches `spans`:
+/// `live`'s with the stretches `masked` by hand left out and its settlings
+/// kept, as `session` reads a recording. With a settling culled, a lone
+/// stop had too little sound round it to read its ± from (#3775). `turns`,
+/// a cycled run's turns and settlings read over as one stretch, are left
+/// out too, their cuts kept. The cuts
+/// the app adds (a settling's end, a move, a mask's ends) at the reading's
+/// or a mask's edges change nothing it reads, and session has none there
+/// (#682).
+pub(super) fn log_over(
+    live: &LiveAnalyzer,
+    masked: &[(f64, f64)],
+    turns: &[(f64, f64)],
+    mut spans: Vec<(f64, f64)>,
+) -> Option<BeatLog> {
+    let mut log = steady::log_masked(live, &core_session::with_holes(masked, turns))?;
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    log.jumps
+        .retain(|&j| !timegrapher_core::take_context::cut_at_edge(j, &spans, masked));
+    Some(log)
 }
 
 /// The Positions Test table of `log` over `stretches`, on `clock`, cut

@@ -3,7 +3,7 @@
 use super::*;
 use crate::synth::{generate, SynthConfig};
 
-const FS: usize = 48_000;
+pub(super) const FS: usize = 48_000;
 
 /// 60 s of a watch, `snr_db` over its noise.
 fn watch_at(snr_db: f64, bph: u32, seed: u64, odd_gains: Option<[f64; 3]>) -> Vec<f32> {
@@ -19,12 +19,12 @@ fn watch_at(snr_db: f64, bph: u32, seed: u64, odd_gains: Option<[f64; 3]>) -> Ve
     generate(&cfg, |_| 280.0, |_| 0.0).samples
 }
 
-fn watch(bph: u32, seed: u64) -> Vec<f32> {
+pub(super) fn watch(bph: u32, seed: u64) -> Vec<f32> {
     watch_at(30.0, bph, seed, None)
 }
 
 /// Even noise between -1 and 1.
-fn noise(seed: u64) -> impl FnMut() -> f32 {
+pub(super) fn noise(seed: u64) -> impl FnMut() -> f32 {
     let mut s = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
     move || {
         s ^= s << 13;
@@ -50,9 +50,17 @@ fn knocked(x: &[f32], seed: u64) -> Vec<f32> {
     y
 }
 
+/// 8 s of a quiet stand, the last of them handling as a watch is set down.
+pub(super) fn handling(seed: u64) -> Vec<f32> {
+    let mut n = noise(seed);
+    (0..8 * FS)
+        .map(|i| n() * if i > 7 * FS { 0.17 } else { 0.02 })
+        .collect()
+}
+
 /// Live after `sound`, with the rate set or on Auto, and each rate it was
 /// locked on to in turn, with when, seconds.
-fn heard(sound: &[f32], set: Option<u32>) -> (LiveAnalyzer, Vec<(u32, f64)>) {
+pub(super) fn heard(sound: &[f32], set: Option<u32>) -> (LiveAnalyzer, Vec<(u32, f64)>) {
     let mut cfg = LiveConfig::default();
     cfg.analysis.bph = set;
     let mut live = LiveAnalyzer::new(FS as u32, cfg);
@@ -65,32 +73,33 @@ fn heard(sound: &[f32], set: Option<u32>) -> (LiveAnalyzer, Vec<(u32, f64)>) {
     (live, rates)
 }
 
-fn names(rates: &[(u32, f64)]) -> Vec<u32> {
+pub(super) fn names(rates: &[(u32, f64)]) -> Vec<u32> {
     rates.iter().map(|r| r.0).collect()
 }
 
-/// Knocks as a watch is put back name Auto's lock 14,400, and every beat it
-/// finds there is good. Once the 10 s judged are the watch's alone, its own
-/// rate is locked on to; before, 14,400 stayed for as long as it was
-/// listened to (#3763). The same sound read as a file names 28,800.
+/// Knocks as a watch is put down name Auto's first lock 14,400, and every
+/// beat it finds there is good. Once the 10 s judged are the watch's alone,
+/// its own rate is locked on to; before, 14,400 stayed for as long as it was
+/// listened to (#3763). Lifted off and put back later in the listen, its
+/// rate is the one named throughout: 14,400 waits, and knocks don't name it
+/// for long enough (#3846). The same sound read as a file names 28,800.
 #[test]
 fn a_watch_put_back_with_knocks_is_read_again_at_its_own_rate() {
     for seed in 1..=4 {
         let x = watch(28_800, seed);
-        let mut n = noise(seed);
-        let mut y = x[..20 * FS].to_vec();
-        // Lifted off, and a second of handling as it is set down at 28 s.
-        y.extend((0..8 * FS).map(|i| n() * if i > 7 * FS { 0.17 } else { 0.02 }));
-        y.extend_from_slice(&x[..30 * FS]);
-        let (live, rates) = heard(&y, None);
-        assert_eq!(names(&rates), [28_800, 14_400, 28_800], "{seed}");
-        // 10 s of the watch, within 10 s more, and a lock's window.
-        let again = rates[2].1 - 28.0;
-        assert!(again < 10.0 + 10.0 + 4.0, "{seed}: {again} s");
-        let rate = live.reading(10.0).rate_s_per_day.unwrap();
-        assert!(rate.abs() < 1.0, "{seed}: {rate} s/d");
-        let file = crate::stream::locked_in_sound((&y, 0), FS as f64, &[], &Default::default());
-        assert_eq!(file.map(|f| f.0), Some(28_800), "{seed}");
+        let handled = handling(seed);
+        for (before, locks) in [(0, &[14_400, 28_800][..]), (20, &[28_800])] {
+            let y = [&x[..before * FS], &handled[..], &x[..30 * FS]].concat();
+            let (live, rates) = heard(&y, None);
+            assert_eq!(names(&rates), locks, "{seed} after {before} s");
+            // 10 s of the watch, within 10 s more, and a lock's window.
+            let again = rates[locks.len() - 1].1 - (before + 8) as f64;
+            assert!(again < 10.0 + 10.0 + 4.0, "{seed}: {again} s");
+            let rate = live.reading(10.0).rate_s_per_day.unwrap();
+            assert!(rate.abs() < 1.0, "{seed}: {rate} s/d");
+            let file = crate::stream::locked_in_sound((&y, 0), FS as f64, &[], &Default::default());
+            assert_eq!(file.map(|f| f.0), Some(28_800), "{seed}");
+        }
     }
 }
 

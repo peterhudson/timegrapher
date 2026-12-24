@@ -796,7 +796,8 @@ to the front, so a take another program added meanwhile
 (`timegrapher watches add-take`, which works while the app is open, or a
 sync) is listed without a restart; only takes whose files changed are
 read again.
-Watches another copy of the app has open are read only: New Watch…, Edit…, Add Photos… and a photo's Delete… are
+Watches another copy of the app has open are read only until that copy
+closes or turns to another folder; this one then takes them over within a few seconds, with no click (#3491). Until then New Watch…, Edit…, Add Photos… and a photo's Delete… are
 off, Save refuses masks and positions painted on a take there, says why and keeps them unsaved, the Listen icon says Quick Listen can't keep its take, and Save…
 asks where. **New Session**, in the File menu, clears what is shown,
 and lets go of a recording opened, listening or not (listening carries
@@ -1214,7 +1215,8 @@ launch; and the step's take, which is kept). The run then opens as saved:
 its Takes list row says "Stopped · 2 of 5 steps done", and the row's
 hover gives the step it reached as "Stopped 03:00 · 41:00". A copy that only reads the library
 (another copy holds its lock) ends none; the next launch that holds the
-lock does.
+lock does. A copy that takes the library over ends none either: the
+other may only have turned to another folder, and still run the plan.
 
 **Open Run-Down** (#3272 step 3, #3437, Hugh 199, Hugh 213, Norm 246): under an
 ended run's rows, where two or more of its Cycle steps have a take
@@ -1630,7 +1632,9 @@ positions' figure. With no test on the Bench the table of the take's own
 stops shows from the first upright stop marked, with a Duration column;
 each stop with no reading says, as This Take does, the Settle counting
 down while it settles, "Ended in Settle", its time and "Under 10 s", or
-"Not marked" (#2966). Beside it, or under it on a narrow pane, each rate is
+"Not marked" (#2966). A Dynamic Poise Test's take, opened, shows the table
+its test ended with: a stop the test never reached is blank, and each figure
+and ± is `timegrapher session`'s (#3775). Beside it, or under it on a narrow pane, each rate is
 drawn at its hour with its ± (one standard error) in magenta, on a line
 from 12H to 12H with a mark every 45°, or round a watch face, further out
 when faster, and the average as a dotted ring,
@@ -3363,8 +3367,9 @@ is not a Watches folder and can be deleted),
 **Choose Another…** (a Watches folder elsewhere, or an empty folder
 for a new one; nothing is moved) and, once another is chosen, **Use the
 Default**. Only one copy of the app at a time can change your watches: a
-second copy opens them to read only and says so in Settings, and the
-folder can't be moved while another copy has it open. The Watches view adds watches to it and saves takes into them.
+second copy opens them to read only and says so in Settings, until the
+first closes or turns to another folder and it takes them over, and the folder can't be moved while
+another copy has it open. The Watches view adds watches to it and saves takes into them.
 
 - **Input.** The microphone, chosen in Settings under Stations or on
   the Set Up the Microphone sheet, or a WAV or FLAC file
@@ -3893,7 +3898,7 @@ in the Watches folder that is still a WAV (saved before hours were kept
 as FLAC, or stopped before one was converted), and renames it in that
 take's `session.json`. The status bar says **Keeping saved takes as
 FLAC: 2 of 5** while it works. A take being recorded is left alone, and
-so is the whole folder when another copy of the app has it open. An hour
+so is the whole folder while another copy of the app has it open. An hour
 that can't be converted stays a whole WAV, and the status line names it.
 
 Opening a recording or folder that has a `session.toml` beside it (or in
