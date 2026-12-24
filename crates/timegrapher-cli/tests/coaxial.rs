@@ -324,3 +324,21 @@ fn doctor_says_which_settings_it_read_with() {
         );
     }
 }
+
+/// `doctor --file` reads a take at its session file's beat rate and lift
+/// angle, and a `--bph` given comes before the file's (#3931). At the
+/// default 52° this watch's amplitude is over the gate and its beat error
+/// is the drop's; at its own 36° it is the unlock's.
+#[test]
+fn doctor_reads_at_the_takes_beat_rate_and_lift() {
+    let (d, wav) = take("doctor-lift", Some("bph = 28800\nlift = 36"));
+    let w = wav.to_str().unwrap();
+    let check = |bph: &[&str]| {
+        let args = [&["doctor", "--file", w, "--json"], bph].concat();
+        json(&run(&d, &args))["check"].clone()
+    };
+    assert_eq!(check(&[])["bph"], 28_800, "the take's");
+    let given = check(&["--bph", "21600"]);
+    assert_eq!(given["bph"], 21_600, "the one given");
+    assert_eq!(given["beat_error_source"], "unlock", "{given}");
+}
