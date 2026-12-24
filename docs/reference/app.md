@@ -1003,7 +1003,9 @@ its settling) in that stretch, it combines the sizes either side, as
 differs either side of a cut". The whole take's hover also names the
 breaks it is read across and, on an opened take whose Tick and Tock
 were named by the beat count across them, says so, as `session` does.
-No reading is graded. That the input's clock hasn't been measured is
+Where the whole take has no amplitude because its sides read out of
+range, the Amplitude hover says so, with the lift angle and the range
+(#2875). No reading is graded. That the input's clock hasn't been measured is
 said in the Rate card's **?** rather than on the card, with how to
 measure it. When the beats found don't come at regular intervals (their
 timing scatter is 2% of a beat or more, `beats::watch_heard`, as
@@ -1017,7 +1019,9 @@ were regular, but no run of them lasted the 10 s a reading needs)**
 (core's `measure::too_short`, #2257). When nothing in the take has
 had a regular beat after its first few seconds, the strip shows the
 sounds that might be beats as faint dots, under the line **No regular
-beat found yet. The faint dots are sounds that might be beats.** Nothing
+beat found yet. The faint dots are sounds that might be beats.** Once
+stopped or opened, the line starts **No regular beat was found anywhere
+in this take** (#2777). Nothing
 is measured from them; the readings and charts appear once a regular
 beat is found. With nothing heard at all, one card says so in the
 strip's place. With beats heard but no faint dots to draw, that card
@@ -2781,8 +2785,8 @@ opened, level changes, beat lock gained and lost, position changes and
 every message the app shows. It is kept under 1 MB, with the two files
 before it. If the app panics it also writes `crash-<time>.txt` there with
 the message, where it happened and the last 200 log lines, and the next
-start shows **Closed Unexpectedly…** in the status bar, which opens
-**The timegrapher closed unexpectedly last time. Make a report?** with **Make a Report…** (copies the record and opens a new GitHub
+start shows **Crashed Last Time…** in the status bar, which opens
+**Part of the app crashed last time. Make a report?** with **Make a Report…** (copies the record and opens a new GitHub
 issue to paste it into), **Show the Record** and **Dismiss**. The record
 shown and copied has the home folder, user name and computer's name taken
 out (#3411), and the watches, folders and files it names (#3645,
@@ -2863,7 +2867,7 @@ loudness, not the shape of the tick, so hum, knocks or a holder that
 smears the sound aren't caught by it. Then how much sound the session
 holds and whether it is saved, and the latest message. It repeats
 nothing the cards show. On the right are its notices, one short word
-each for what needs you: an error, behind a red failure icon; **Closed Unexpectedly…**
+each for what needs you: an error, behind a red failure icon; **Crashed Last Time…**
 after a crash; **Unsaved Take Found…** for sound kept from an earlier
 session; **Open Timegrapher 0.2.0 Available…**. A click opens the whole
 message over the window with its buttons. Nothing ever appears above the
@@ -3898,6 +3902,12 @@ waited out for as long as a watch is given without a beat, 10 min, with the
 status line saying so until sound arrives again. Any time lost is a break,
 as after a sleep, and a late backlog is read as it is, so one stall never
 ends a run of days (#2004).
+
+A crash in the app's own work on a station while it records doesn't stop it: the
+take goes on with a break there, no sound lost, the other stations are
+untouched, and the status bar says so with the time (#3755). Three crashes in a
+row, each within a minute of the last, stop that station's recording as a
+failed write does, its sound so far kept in the folder shown.
 
 Copy the folder shown in the warning to a location outside the app's
 folder for unsaved sound before attempting manual recovery or cleanup; do

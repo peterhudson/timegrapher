@@ -1071,7 +1071,12 @@ fn a_stopped_takes_rate_hover_names_its_clock_as_its_file_does() {
         measured_utc: "2026-10-20T10:00:00Z".into(),
         source: "measure".into(),
     };
-    let rate_hover = |app: &mut TimegrapherApp| whole_hovers(app).remove(0);
+    // The window reads the whole take in the background, and a slow
+    // machine can draw every frame before it comes: read it first.
+    let rate_hover = |app: &mut TimegrapherApp| {
+        app.whole_take().expect("a whole take");
+        whole_hovers(app).remove(0)
+    };
     // The hover stopped, saved and opened, the same words each time.
     let hover = |base: &Path, audio: &Audio, clock: Option<DeviceClock>| {
         std::fs::create_dir_all(base).unwrap();
@@ -2113,6 +2118,53 @@ fn a_stopped_take_reads_its_profile_as_its_file_does_at_every_moment() {
         assert_eq!(stopped, profile_shown_at(&mut file, end), "at {end}");
     }
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A whole take with no amplitude because its sides read out of range says
+/// why in the Amplitude hover, in core's words, where the stretch shown
+/// doesn't say so itself (#2875).
+#[test]
+fn a_whole_take_out_of_range_says_why_in_the_amplitude_hover() {
+    use timegrapher_core::measure::OutOfRange;
+    let mut app = synthetic(60.0, 12.0);
+    let mut w = app.whole_take().expect("whole take");
+    assert_eq!(readouts::whole_out_text(&w, 52.0), "", "it has a figure");
+    let out = Caveat::AmplitudeOutOfRange(OutOfRange {
+        sides: 19,
+        windows: 14,
+        two_sided: 0,
+        windows_in_span: 30,
+    });
+    w.m.amplitude_deg = None;
+    assert_eq!(readouts::whole_out_text(&w, 52.0), "", "for another reason");
+    w.m.caveats.push(out);
+    app.bench
+        .results
+        .whole_take
+        .borrow_mut()
+        .as_mut()
+        .unwrap()
+        .1 = Some(w);
+    let figure = readouts::amplitude_figure(&app.shown_on_cards().unwrap()).unwrap();
+    let hover = super::tests::painted_over(&figure, |ctx| app.panels(ctx));
+    let whole = "Tick 279°, Tock 279°: each side's own amplitude. Worked out with a lift angle of \
+                 52°, on the Calibre card.\n\n± 1° is one standard error (0.08, rounded up). It \
+                 comes from at least 30 readings of 2 s each: those in this average, or if it has \
+                 fewer, the 30 nearest in this take.\n\nWhole take over 1:00, no amplitude: at a \
+                 lift angle of 52°, 19 sides in 14 windows read outside 74° to 380°, and no \
+                 window read both sides inside it. Every amplitude is worked out from the lift \
+                 angle.";
+    assert!(hover.ends_with(&format!("\n{whole}")), "{hover}");
+    // The stretch shown out of range too: its own sentence, and no other.
+    app.set_lift(90.0);
+    let r = app.shown_on_cards().unwrap();
+    let out = |c: &Caveat| matches!(c, Caveat::AmplitudeOutOfRange(_));
+    assert!(r.caveats.iter().any(out), "{r:?}");
+    let w = app.whole_take().expect("whole take");
+    assert!(w.m.caveats.iter().any(out), "{:?}", w.m.caveats);
+    let hover = super::tests::painted_over("Out of", |ctx| app.panels(ctx));
+    assert!(hover.contains("No amplitude: at a lift angle"), "{hover}");
+    assert!(!hover.contains("no amplitude: at"), "{hover}");
 }
 
 /// Opening another recording lets the first one's masks and the Mask tool
