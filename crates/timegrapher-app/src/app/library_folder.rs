@@ -311,8 +311,10 @@ impl TimegrapherApp {
     }
 
     /// While another copy of the app has the Watches folder open, ask each
-    /// [`TAKE_OVER_EVERY`] whether it has ended: this copy then takes the
-    /// folder over, and does there what a launch does (#3491).
+    /// [`TAKE_OVER_EVERY`] whether it has let go of it: this copy then
+    /// takes the folder over (#3491), and keeps its saved WAVs as FLAC, as
+    /// a launch does. A plan run there is left to the next launch: the
+    /// other copy may only have turned to another folder, and still run it.
     pub(super) fn take_over_library(&mut self, ctx: &egui::Context) {
         let Ok(Some(l)) = &mut self.library else {
             return;
@@ -334,8 +336,7 @@ impl TimegrapherApp {
         // is no longer so.
         self.message
             .take_if(|(m, _)| why.is_some_and(|w| m.contains(&w)));
-        applog::info("The other copy of the app closed: this one can change the watches now");
-        self.stop_cut_short_plans();
+        applog::info("The other copy let go of the Watches folder: this one can change it now");
         if self.wav_keep.is_none() {
             self.keep_saved_wavs();
         }
@@ -636,8 +637,8 @@ mod tests {
     use super::*;
 
     /// The copy of the app left open when the other closes takes the
-    /// Watches folder over with no click (#3491), and then does what a
-    /// launch does there: a saved hour still a WAV is kept as FLAC.
+    /// Watches folder over with no click (#3491), and then keeps a saved
+    /// hour still a WAV there as FLAC, as a launch does.
     #[test]
     fn the_copy_left_open_takes_the_watches_folder_over() {
         let base = std::env::temp_dir().join(format!("tg-app-take-over-{}", std::process::id()));

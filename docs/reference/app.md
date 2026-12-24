@@ -773,7 +773,7 @@ to the front, so a take another program added meanwhile
 sync) is listed without a restart; only takes whose files changed are
 read again.
 Watches another copy of the app has open are read only until that copy
-closes; this one then takes them over within a few seconds, with no click (#3491). Until then New Watch…, Edit…, Add Photos… and a photo's Delete… are
+closes or turns to another folder; this one then takes them over within a few seconds, with no click (#3491). Until then New Watch…, Edit…, Add Photos… and a photo's Delete… are
 off, Save refuses masks and positions painted on a take there, says why and keeps them unsaved, the Listen icon says Quick Listen can't keep its take, and Save…
 asks where. **New Session**, in the File menu, clears what is shown,
 and lets go of a recording opened, listening or not (listening carries
@@ -1174,7 +1174,8 @@ launch; and the step's take, which is kept). The run then opens as saved:
 its Takes list row says "Stopped · 2 of 5 steps done", and the row's
 hover gives the step it reached as "Stopped 03:00 · 41:00". A copy that only reads the library
 (another copy holds its lock) ends none; the next launch that holds the
-lock does, or this copy once it takes the library over.
+lock does. A copy that takes the library over ends none either: the
+other may only have turned to another folder, and still run the plan.
 
 **Open Run-Down** (#3272 step 3, #3437, Hugh 199, Hugh 213, Norm 246): under an
 ended run's rows, where two or more of its Cycle steps have a take
@@ -3267,7 +3268,7 @@ is not a Watches folder and can be deleted),
 for a new one; nothing is moved) and, once another is chosen, **Use the
 Default**. Only one copy of the app at a time can change your watches: a
 second copy opens them to read only and says so in Settings, until the
-first closes and it takes them over, and the folder can't be moved while
+first closes or turns to another folder and it takes them over, and the folder can't be moved while
 another copy has it open. The Watches view adds watches to it and saves takes into them.
 
 - **Input.** The microphone, chosen in Settings under Stations or on

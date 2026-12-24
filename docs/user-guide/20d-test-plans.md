@@ -149,7 +149,7 @@ change them on its card.
   example "Stopped 03:00 · 41:00".
   The time is when the plan was last heard running. A second copy of the
   app, opened while the first has the Watches folder, leaves the plan
-  alone until the first closes.
+  alone, and so does it once the first closes: the next start ends the plan.
 
 ## Reading the Whole Run
 

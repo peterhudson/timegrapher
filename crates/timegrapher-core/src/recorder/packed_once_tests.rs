@@ -83,6 +83,30 @@ fn an_hour_closed_while_streaming_is_encoded_once() {
     clean_up(r, &base);
 }
 
+/// The hour kept as FLAC here, and its WAV here gone, after a save has
+/// begun and before it writes: the save still adds to the copy only the
+/// sound it lacks, never the whole hour again, and the hour is whole there;
+/// the next save gives it its FLAC (Vernon 407 on #3842).
+#[test]
+fn an_hour_packed_during_a_save_is_whole_in_the_copy() {
+    let (mut r, base, take, held) = closing("packed-during");
+    let unsorted = base.join("unsorted");
+    let save = r.begin_stream_save(&unsorted, "", None, &[]).unwrap();
+    packed(&r, held);
+    assert!(!r.dir().join("audio-001.wav").exists(), "gone here");
+    let only_added = |_: SaveStep, at: &Path| match at.ends_with("audio-001.wav") {
+        true => Err(io::Error::other("the whole hour written again")),
+        false => Ok(()),
+    };
+    r.note_saved(&save.write_using(only_added).unwrap());
+    let both = hours(&[("audio-001.wav", 3), ("audio-002.wav", 1)]);
+    assert_eq!(listed(&take), both);
+    stream(&mut r, &unsorted);
+    let both = hours(&[("audio-001.flac", 3), ("audio-002.wav", 1)]);
+    assert_eq!(listed(&take), both);
+    clean_up(r, &base);
+}
+
 /// A stop of the program with the hour not yet kept as FLAC: the copy
 /// lists both hours and holds each whole, and the next start keeps the
 /// first as FLAC there.

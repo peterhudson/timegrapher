@@ -70,3 +70,20 @@ fn only_a_library_another_copy_held_and_left_is_taken_over() {
     assert!(second.held_elsewhere() && !root.exists());
     let _ = fs::remove_dir_all(&to);
 }
+
+/// A library moved across disks is copied, then deleted where it was with
+/// `library.toml` first and its lock let go: the copy that read it never
+/// takes over a folder being deleted (Vernon 407 on #3842).
+#[test]
+fn a_library_being_deleted_after_a_move_is_not_taken_over() {
+    let root = scratch("deleted");
+    let first = Library::create(&root).unwrap();
+    let mut second = Library::open(&root).unwrap();
+    assert!(second.held_elsewhere());
+    fs::remove_file(root.join(LIBRARY_FILE)).unwrap();
+    drop(first);
+    assert!(!second.take_over() && !second.take_over());
+    assert!(second.held_elsewhere());
+    drop(second);
+    let _ = fs::remove_dir_all(&root);
+}
