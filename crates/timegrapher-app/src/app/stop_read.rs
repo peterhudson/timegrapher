@@ -14,7 +14,8 @@
 //! rate went (#3692): the strip shows them until listening goes on.
 //! While it reads, the session keeps its own copy of every hour it reads,
 //! none let go to the take kept in a watch until it is done (#2779). Once
-//! they have gone there, a later read is of that take (#3799).
+//! they have gone there, a later read is of that take (#3799), and waits
+//! while the Watches folder it is in moves.
 
 use super::*;
 use crate::app::take_io::{
@@ -37,6 +38,8 @@ pub(in crate::app) struct StopRead {
     pub(in crate::app) label: String,
     /// The folder its sound is read from.
     dir: PathBuf,
+    /// The read waits for that folder's move to end before it starts.
+    held: bool,
     /// The beat rate set it is read at, or Auto.
     bph: Option<u32>,
     /// The take read, once it is.
@@ -96,7 +99,7 @@ impl TimegrapherApp {
         // then.
         let duration_s = r.duration_s();
         let files = r.segment_paths();
-        let here = files.iter().all(|p| p.starts_with(r.dir()));
+        let here = r.hours_reachable() && files.iter().all(|p| p.starts_with(r.dir()));
         let hold = Arc::new(());
         let dir = if here {
             r.hold_hours_for(&hold);
@@ -107,6 +110,30 @@ impl TimegrapherApp {
                 _ => return,
             }
         };
+        let label = match self.bench.session.saved_to() {
+            Some(p) => capture_label(p),
+            None => "the take".to_string(),
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let progress = Arc::new(AtomicU64::new(0));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut read = StopRead {
+            rx,
+            progress: progress.clone(),
+            cancel: cancel.clone(),
+            duration_s,
+            started: Instant::now(),
+            label,
+            held: self.moving_holds(&dir),
+            dir: dir.clone(),
+            bph: None,
+            read: None,
+        };
+        if read.held {
+            // Started again from `poll_stop_read` once the move ends.
+            self.bench.results.bg.stop_read = Some(read);
+            return;
+        }
         let m = self.take_manifest();
         let entries = m.recordings.clone();
         let opening = match take_entry(&dir, Some(&(m, entries))) {
@@ -114,21 +141,10 @@ impl TimegrapherApp {
             Err(e) => return self.stop_read_failed(&e.to_string()),
         };
         let inputs = ready_engine_inputs(self.open_inputs(&[], &[]), &opening.1, duration_s);
-        let bph = inputs.bph;
+        read.bph = inputs.bph;
         let settings = self.entry_settings(&opening.1);
-        let (tx, rx) = std::sync::mpsc::channel();
         let (read_tx, read_rx) = std::sync::mpsc::channel();
-        let progress = Arc::new(AtomicU64::new(0));
-        let cancel = Arc::new(AtomicBool::new(false));
-        open_in_background(
-            opening,
-            settings,
-            read_tx,
-            progress.clone(),
-            cancel.clone(),
-            None,
-            inputs,
-        );
+        open_in_background(opening, settings, read_tx, progress, cancel, None, inputs);
         // The hours go once the read's thread is done, whether or not the
         // window has taken in what it read yet.
         let _ = std::thread::Builder::new()
@@ -139,21 +155,7 @@ impl TimegrapherApp {
                 }
                 drop(hold);
             });
-        let label = match self.bench.session.saved_to() {
-            Some(p) => capture_label(p),
-            None => "the take".to_string(),
-        };
-        self.bench.results.bg.stop_read = Some(StopRead {
-            rx,
-            progress,
-            cancel,
-            duration_s,
-            started: Instant::now(),
-            label,
-            dir,
-            bph,
-            read: None,
-        });
+        self.bench.results.bg.stop_read = Some(read);
     }
 
     /// Whether the read of the take just stopped still holds: the take
@@ -179,6 +181,13 @@ impl TimegrapherApp {
             let dropped = self.bench.results.bg.stop_read.take();
             if dropped.is_some_and(|s| s.read.is_some()) {
                 self.read_run_again();
+            }
+            return;
+        }
+        let waits = (self.bench.results.bg.stop_read.as_ref()).filter(|s| s.held);
+        if let Some(dir) = waits.map(|s| s.dir.clone()) {
+            if !self.moving_holds(&dir) {
+                self.start_stop_read();
             }
             return;
         }

@@ -1289,11 +1289,14 @@ fn a_stopped_take_kept_is_read_again_from_its_saved_take() {
     app.poll_stop_read();
     let busy = app.take_refusal(&from, false);
     assert!(busy.is_some_and(|b| b.ends), "a move waits for the read");
+    let folder = app.move_wait(&base);
+    assert_eq!(folder, Some(library_folder::STOP_READING_INSIDE));
     stopped_at(&mut app, 21_600, 4.0);
     app.change_bph(None);
     stopped_at(&mut app, 28_800, 40.0);
 
     assert_eq!(app.take_busy(&from, false), None);
+    assert_eq!(app.move_wait(&base), None);
     let to = base.join("moved");
     std::fs::rename(&from, &to).unwrap();
     app.take_moved(&from, &to);
@@ -1304,6 +1307,30 @@ fn a_stopped_take_kept_is_read_again_from_its_saved_take() {
     stopped_at(&mut app, 21_600, 4.0);
     app.change_bph(None);
     stopped_at(&mut app, 28_800, 40.0);
+
+    // A rate set while the Watches folder moves is read once the move
+    // ends, where the take is then.
+    let (_moving, rx) = std::sync::mpsc::channel();
+    app.library_moving = Some((base.clone(), rx));
+    app.change_bph(Some(21_600));
+    for _ in 0..50 {
+        app.poll_stop_read();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let still = std::sync::atomic::Ordering::Relaxed;
+    let read = app.stop_read_waits().map(|s| s.progress.load(still));
+    assert_eq!(read, Some(0), "it waits, with nothing read");
+    // The take gone from its old place, the move not yet taken in.
+    let last = base.join("last");
+    std::fs::rename(&to, &last).unwrap();
+    app.change_bph(None);
+    app.poll_stop_read();
+    app.change_bph(Some(21_600));
+    app.poll_stop_read();
+    assert!(app.stop_read_waits().is_some(), "it still waits");
+    app.library_moving = None;
+    app.paths_moved(&to, &last);
+    stopped_at(&mut app, 21_600, 4.0);
     assert!(!app.message.as_ref().is_some_and(|m| m.1), "a fault said");
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
