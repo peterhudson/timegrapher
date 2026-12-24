@@ -338,14 +338,6 @@ impl TimegrapherApp {
         }
     }
 
-    /// Whether [`Self::clock_shown`] is the whole take's, as opened or just
-    /// stopped and read: with none, the input's kept clock doesn't stand in
-    /// (`live_usb::reading_clock`).
-    pub(in crate::app) fn clock_is_whole(&self) -> bool {
-        self.bench.take.take_breaks.is_some()
-            || (self.stopped_take()).is_some_and(|s| s.in_session.is_some())
-    }
-
     /// [`Self::clock_shown`] where it corrects: its mapping, which may drift
     /// over the take.
     pub(in crate::app) fn take_rate_clock(&self) -> Option<&timegrapher_core::clock::ClockFit> {
