@@ -6,10 +6,15 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
+# One test program (tests/all.rs), not one for each file (#3774).
+autotests = false
 
 [[bin]]
 name = "timegrapher-mcp"
 path = "src/main.rs"
+
+[[test]]
+name = "all"
 
 [dependencies]
 rmcp = { version = "3.5", default-features = false, features = ["server", "transport-io"] }

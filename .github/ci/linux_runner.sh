@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Which runner the heavy Linux jobs of ci.yml use (agents#48): the
 # self-hosted runners labelled otg-linux on Peter's workstation, or GitHub's
-# ubuntu-24.04. Writes test=, regress=, heavy= and summary= to $GITHUB_OUTPUT,
-# each JSON for runs-on: test for the two Linux test halves, regress for the
-# MCP regress check, heavy for the engine and app regress checks, summary for
-# the halves' summary checks, which take seconds.
+# ubuntu-24.04. Writes regress=, heavy= and summary= to $GITHUB_OUTPUT, each
+# JSON for runs-on: regress for the MCP regress check, heavy for the engine
+# and app regress checks, summary for the test jobs' summary checks, which
+# take seconds. Linux's tests run on GitHub's runners only (#3774).
 #
 # Repository variable SELF_HOSTED_REGRESS picks one of two arms (agents#47,
 # Otto 10's trial, 29 Nov):
@@ -27,11 +27,9 @@
 # Idle, not just online (agents#47): a few runners would otherwise queue
 # every run's Linux jobs behind each other while GitHub's sat free. So each
 # group goes to the workstation only if it fits there now:
-#   arm B: idle >= 3: the MCP check and the test halves; 2: the test
-#   halves (two jobs off GitHub's cap, not one); 1: the MCP check (its
-#   corpus audio is kept on the machine; on GitHub it restores 7 GB).
-#   arm A: idle >= 5: the three regress checks and the test halves; 3 or 4:
-#   the regress checks; 2: the test halves.
+#   arm B: idle >= 1: the MCP check (its corpus audio is kept on the
+#   machine; on GitHub it is fetched).
+#   arm A: idle >= 3: the three regress checks.
 #   Either arm: a summary check needs 1.
 # Two runs deciding at once can both count the same idle runners; one then
 # waits a job's length, as it would for a busy hosted runner.
@@ -81,25 +79,15 @@ else
 fi
 echo "idle $label runners: $idle"
 self="[\"self-hosted\",\"$label\"]"
-regress="$hosted" heavy="$hosted" test="$hosted" summary="$hosted"
+regress="$hosted" heavy="$hosted" summary="$hosted"
 if [ "${REGRESS:-}" = all ]; then
   echo "SELF_HOSTED_REGRESS is all: the three regress checks together (arm A)."
-  if [ "$idle" -ge 5 ]; then
-    regress="$self" heavy="$self" test="$self"
-  elif [ "$idle" -ge 3 ]; then
-    regress="$self" heavy="$self"
-  elif [ "$idle" -ge 2 ]; then
-    test="$self"
-  fi
-elif [ "$idle" -ge 3 ]; then
-  regress="$self" test="$self"
-elif [ "$idle" -ge 2 ]; then
-  test="$self"
+  if [ "$idle" -ge 3 ]; then regress="$self" heavy="$self"; fi
 elif [ "$idle" -ge 1 ]; then
   regress="$self"
 fi
 if [ "$idle" -ge 1 ]; then summary="$self"; fi
-for pair in "test=$test" "regress=$regress" "heavy=$heavy" "summary=$summary"; do
+for pair in "regress=$regress" "heavy=$heavy" "summary=$summary"; do
   echo "$pair"
   echo "$pair" >> "$GITHUB_OUTPUT"
 done
