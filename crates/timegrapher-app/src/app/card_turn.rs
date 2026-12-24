@@ -160,19 +160,19 @@ impl TimegrapherApp {
     /// The stand couldn't turn the watch back after Set Up: nothing heard
     /// from here is in the position named, so what listens stops, a test
     /// by its own rule for a stand that fails (#3625).
-    fn not_turned_back(&mut self, why: String) {
+    pub(super) fn not_turned_back(&mut self, why: String) {
         let said = reserve_cycle::couldnt_turn(&why);
         if self.guided_running() {
             return self.stand_failed(why);
         }
-        let said = match self.reserve_running() {
-            true => format!("The Power Reserve Test stopped\n{said}"),
-            false => reserve_cycle::turn_failed(&why),
-        };
+        if self.reserve_running() {
+            self.stand_ends_reserve();
+            return self.stand_error(format!("The Power Reserve Test stopped\n{said}"));
+        }
         if self.running() {
             self.stop_listening();
         }
-        self.error(said);
+        self.stand_error(reserve_cycle::turn_failed(&why));
     }
 
     /// Set Up finished on stand `id`, which it leaves at 6 down: the card
@@ -424,7 +424,7 @@ impl TimegrapherApp {
                         said += " ";
                         said += &words::card_back(at.name_in(self.position_names));
                     }
-                    return self.error(said);
+                    return self.stand_error(said);
                 }
             }
         }

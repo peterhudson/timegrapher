@@ -15,7 +15,7 @@ fn halves() -> FullWind {
         beat_error_ms: Some(be),
         beat_error_source: Some(timegrapher_core::session::BeatErrorSource::Unlock),
         ses: timegrapher_core::session::FigureSes::NONE,
-        stand_note: None,
+        stand_notes: Vec::new(),
     };
     let full = FullWind {
         format: RESULTS_FORMAT.into(),

@@ -7,6 +7,7 @@ use super::{Kind, Test};
 use crate::app::position::Names;
 use timegrapher_core::figure_text::duration_text;
 use timegrapher_core::session;
+use timegrapher_core::stand::note::{self, StandNote};
 
 /// A position as the app names it: "Crown Up (CU, 3H)", the hobby
 /// code with the Swiss laboratory name beside it, or "Dial Up (DU)".
@@ -23,6 +24,12 @@ impl Kind {
             Kind::Poise => p.label(),
             Kind::Positions | Kind::Complication => position_label(p),
         }
+    }
+
+    /// A motorised stand's `notes` in core's words, each once, naming the
+    /// positions as the test's rows do.
+    pub fn stand_words(self, notes: &[StandNote]) -> Vec<String> {
+        note::words(notes, |p| self.row_label(p))
     }
 
     /// A position's row label as shown in `names` (#1994): in Crown,

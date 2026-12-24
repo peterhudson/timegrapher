@@ -611,7 +611,7 @@ fn poise_body_marked(
     let names = super::position::names(ui.ctx());
     let mut notes: Vec<String> = guided::poise_table_notes(readings)
         .into_iter()
-        .chain(stand_info_notes(test, marks).into_iter().map(String::from))
+        .chain(stand_info_notes(test, marks))
         .map(|n| names.rename(&n))
         .collect();
     let mut lead = lead_notes(
@@ -1586,15 +1586,15 @@ fn poise_new_test_hint(names: super::position::Names) -> String {
 }
 
 /// The stand's notes for Info: those on readings it moved during follow
-/// (#3030), or, with no test on the Bench, those its take kept (#3053).
-fn stand_info_notes<'a>(
-    test: Option<&'a guided::Test>,
-    marks: Option<&'a guided::FreeMarks>,
-) -> Vec<&'a str> {
-    let kept = marks.filter(|_| test.is_none()).map(|m| &m.stand_notes);
-    (test.into_iter().flat_map(guided::Test::stand_notes))
-        .chain(kept.into_iter().flatten().map(String::as_str))
-        .collect()
+/// (#3030), or, with no test on the Bench, those its take kept on the
+/// upright stops, the pane's rows (#3053, #3191).
+fn stand_info_notes(test: Option<&guided::Test>, marks: Option<&guided::FreeMarks>) -> Vec<String> {
+    if let Some(t) = test {
+        return t.stand_notes().collect();
+    }
+    let kept = marks.into_iter().flat_map(|m| m.stand_notes.iter());
+    let shown = kept.filter(|n| n.at().is_none_or(|p| p.is_vertical()));
+    guided::Kind::Poise.stand_words(&shown.cloned().collect::<Vec<_>>())
 }
 
 #[cfg(test)]
@@ -1612,6 +1612,7 @@ mod turn_dial_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use timegrapher_core::stand::note::StandNote;
 
     /// A flagged Dynamic Poise take opened with no test on the Bench:
     /// Info has the note it kept. With a test on the Bench, only the
@@ -1624,6 +1625,17 @@ mod tests {
         };
         assert_eq!(stand_info_notes(None, Some(&marks)), ["DD moved"]);
         assert!(stand_info_notes(None, None).is_empty());
+        // A Positions Test's Dial Up is no stop of the pane's (Walter 221).
+        let of = |p: &str| StandNote {
+            position: Some(p.into()),
+            ..StandNote::from(p)
+        };
+        let marks_of = |stand_notes| guided::FreeMarks {
+            stand_notes,
+            ..guided::FreeMarks::default()
+        };
+        let six = marks_of(vec![of("DU"), of("CD")]);
+        assert_eq!(stand_info_notes(None, Some(&six)), ["CD"]);
         let mut t = guided::Test::poise().timed(20.0, 60.0);
         t.tick(0.0);
         assert_eq!(t.tick(99.0), guided::Phase::Turn);

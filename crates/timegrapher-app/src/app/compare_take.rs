@@ -6,6 +6,7 @@
 use super::*;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use timegrapher_core::session::Manifest;
+use timegrapher_core::stand::note::{self, StandNote};
 use timegrapher_core::take;
 
 /// A take being read to compare with, and its folder's name.
@@ -54,21 +55,17 @@ pub(super) fn folder_of(path: &Path) -> Option<PathBuf> {
     }
 }
 
-/// The stand's notes `m`'s entries keep, each on the row of the position
-/// its entry is of (#3053), so a comparison with a flagged reading says
-/// so: one to a line, each once
-/// ([`timegrapher_core::session::distinct_notes`]).
-fn note_rows(rows: &mut [guided::KeptRow], m: &Manifest) {
+/// Put the stand's `notes` on the rows of the positions `m`'s entries give
+/// their sound (#3053), so a comparison with a flagged reading says so.
+fn note_rows(rows: &mut [guided::KeptRow], m: &Manifest, notes: &[StandNote]) {
     for row in rows {
-        let notes = timegrapher_core::session::distinct_notes(
+        let at = Position::from_name(&row.position);
+        let on = |n: &&StandNote| {
             (m.recordings.iter())
-                .filter(|e| {
-                    e.position.as_deref().and_then(Position::from_name)
-                        == Position::from_name(&row.position)
-                })
-                .filter_map(|e| e.stand_note.as_deref()),
-        );
-        row.stand_note = (!notes.is_empty()).then(|| notes.join("\n"));
+                .filter(|e| e.position.as_deref().and_then(Position::from_name) == at)
+                .any(|e| n.overlaps(e.start_s, e.end_s))
+        };
+        row.stand_notes = notes.iter().filter(on).cloned().collect();
     }
 }
 
@@ -93,7 +90,9 @@ pub(super) fn full_wind_of_take(
     );
     let table = table_of_take(dir, m, settings)?;
     let mut positions = kept_rows(&table);
-    note_rows(&mut positions, m);
+    let mut notes = note::in_entries(&m.recordings);
+    notes.extend(note::in_folder(dir));
+    note_rows(&mut positions, m, &notes);
     if positions.is_empty() {
         return Err("it holds none of the six positions".into());
     }
@@ -229,7 +228,7 @@ pub(super) fn kept_rows(table: &guided::FreeTable) -> Vec<guided::KeptRow> {
                 beat_error_ms: m.beat_error(),
                 beat_error_source: m.beat_error_source,
                 ses: timegrapher_core::session::FigureSes::of(m),
-                stand_note: None,
+                stand_notes: Vec::new(),
             })
         })
         .collect()
@@ -394,12 +393,48 @@ mod stand_tests {
             beat_error_ms: None,
             beat_error_source: None,
             ses: timegrapher_core::session::FigureSes::NONE,
-            stand_note: None,
+            stand_notes: Vec::new(),
         };
-        let mut rows = vec![row("DU"), row("DD"), row("CU")];
-        note_rows(&mut rows, &m);
-        let notes: Vec<Option<&str>> = rows.iter().map(|r| r.stand_note.as_deref()).collect();
-        assert_eq!(notes, [None, Some("DD moved"), None]);
+        let mut rows = [row("DU"), row("DD"), row("CU")];
+        note_rows(&mut rows, &m, &note::in_entries(&m.recordings));
+        let notes = rows.map(|r| guided::Kind::Positions.stand_words(&r.stand_notes));
+        assert_eq!(notes, [vec![], vec!["DD moved".to_string()], vec![]]);
+    }
+
+    /// So has one whose `session.json` has the note (#3801), on the
+    /// position its sound is in.
+    #[test]
+    fn a_compared_take_gives_the_note_its_session_json_keeps() {
+        let dir = std::env::temp_dir().join(format!("tg-compared-note-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = timegrapher_core::synth::SynthConfig {
+            duration_s: 40.0,
+            ..Default::default()
+        };
+        let audio = timegrapher_core::synth::generate(&cfg, |_| 280.0, |_| 0.0);
+        timegrapher_core::audio::write_wav(&dir.join("take.wav"), &audio).unwrap();
+        let about = serde_json::json!({ "started_utc": "2026-12-24T08:00:00Z",
+            "stand_notes": [{ "position": "DD", "start_s": 20.0, "end_s": 40.0,
+                "fault": "left_limits" }] });
+        std::fs::write(dir.join(take::RECORD), about.to_string()).unwrap();
+        let m: Manifest = toml::from_str(
+            "bph = 28800\n\n\
+             [[recording]]\nfile = \".\"\nposition = \"DU\"\nend_s = 20.0\nsettle_s = 0.0\n\n\
+             [[recording]]\nfile = \".\"\nposition = \"DD\"\nstart_s = 20.0\nsettle_s = 0.0\n",
+        )
+        .unwrap();
+        let settings = take::EntrySettings {
+            stream: take::stream_settings(&m, None, take::Given::default()),
+            card_clock: false,
+            settle_s: None,
+        };
+        let full = full_wind_of_take(&dir, &m, settings).unwrap();
+        let notes: Vec<_> = (full.positions.iter())
+            .map(|r| (r.position.as_str(), r.stand_notes.len()))
+            .collect();
+        assert_eq!(notes, [("DU", 0), ("DD", 1)]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
 
