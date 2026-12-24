@@ -95,6 +95,12 @@ fn a_turn_that_failed_after_sound_was_lost_is_left_out_where_it_was() {
     let whole = opened.whole_take().expect("the run read whole").m;
     assert_eq!(whole.beats, outside);
     assert_eq!(whole_at_stop.beats, outside);
+    // Nor is an amplitude read with a turn's or settling's beats at its edge.
+    let clear = |w: &&timegrapher_core::amplitude::AmplitudeWindow| {
+        (left_out.iter()).all(|&(a, z)| w.end_s <= a || w.start_s >= z)
+    };
+    let clear = live.amplitude_windows().iter().filter(clear).count();
+    assert_eq!(whole.amplitude_windows, clear);
 }
 
 /// An input that fails just after sound was lost, before the run is read
