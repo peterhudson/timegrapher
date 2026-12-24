@@ -28,8 +28,8 @@ table as the app's **Save as CSV…** writes it (core `csv_report`,
 with a byte-order mark, given in the JSON (without the mark) in
 `csv_reports`. In every CSV file, a name
 or other text that starts as a spreadsheet formula does (`=`, `+`, `-`,
-`@`) has a `'` before it, so it opens as text; numbers are written as they
-are. Into a folder an
+`@`), at its start or after a semicolon, has a `'` before it, so it opens
+as text; numbers are written as they are. Into a folder an
 earlier run wrote (`--out`), a text or CSV report this run does not
 write is taken out, so the folder holds only the reports `summary.json`
 lists;
