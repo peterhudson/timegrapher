@@ -8,6 +8,9 @@ use eframe::egui::{self, RichText, Vec2};
 /// Between one chip and the next, and between them and the line before.
 const CHIP_GAP: f32 = 4.0;
 const CHIPS_OFF: f32 = 8.0;
+/// The least width of the words beside the chips (#3604): in less, the
+/// chips are left out.
+const WORDS_MIN_W: f32 = 150.0;
 
 /// Every line of what happens next the step panel can show in `test`,
 /// at each step settling, measuring, paused and waiting to be turned,
@@ -37,7 +40,7 @@ pub(super) fn detail_line(ui: &mut egui::Ui, detail: &str, test: &Test, room: f3
     let words = chip_words(test);
     let (chip_font, w) = chip_size(ui, &words);
     let chips_w = words.len() as f32 * (w + CHIP_GAP) - CHIP_GAP;
-    let beside = room >= CHIPS_OFF + chips_w + 60.0;
+    let beside = room >= CHIPS_OFF + chips_w + WORDS_MIN_W;
     let detail_w = if beside {
         room - CHIPS_OFF - chips_w
     } else {

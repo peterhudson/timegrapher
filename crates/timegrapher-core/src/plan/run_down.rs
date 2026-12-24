@@ -20,6 +20,7 @@ use super::{Plan, Run, RunDownPositions, Step};
 use crate::breaks::Break;
 use crate::clock::ClockFit;
 use crate::figure_text::fixed_text;
+use crate::position_names::PositionNames;
 use crate::power_reserve::{self, Hour, Visit};
 use crate::session::Manifest;
 use crate::steadiness::{hours_since_wind, isochronism_by_position, Config, PositionIsochronism};
@@ -37,8 +38,8 @@ pub struct Take {
     pub clock: Option<ClockFit>,
     /// What it measured in each position: whole visits, audio seconds.
     pub visits: Vec<Visit>,
-    /// Hours since the run's wind at the take's start; none where not
-    /// given.
+    /// Hours since the run's wind at the take's start, to the second
+    /// where its results have it ([`start_wind_h`]); none where not given.
     pub wind_h: Option<f64>,
     /// Its Power Reserve hours, on its own grid; none where the Cycle was
     /// cut before its results were written.
@@ -61,27 +62,57 @@ pub struct Placed {
     pub step: usize,
     pub from_h: f64,
     pub to_h: f64,
+    /// What it is of, where the run's hours differ in it (#3748).
+    pub of: Option<Of>,
     pub hour: Hour,
 }
 
+/// What a take's hours are of: one position, by its code, or the mean of
+/// several.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Of {
+    One(String),
+    Mean(usize),
+}
+
 impl Placed {
-    /// Its row's words: "20.3–21.3 h", hours since the wind to a tenth.
-    pub fn label(&self) -> String {
-        format!(
-            "{}–{} h",
-            fixed_text(self.from_h, 1),
-            fixed_text(self.to_h, 1)
-        )
+    /// Its row's words: "20.3–21.3 h", hours since the wind to a tenth,
+    /// and what it is of where the run's hours differ, a position in
+    /// `names`: "20.3–21.3 h · DU", "20.3–21.3 h · 6 positions".
+    pub fn label(&self, names: PositionNames) -> String {
+        let (from, to) = (fixed_text(self.from_h, 1), fixed_text(self.to_h, 1));
+        let of = match &self.of {
+            None => return format!("{from}–{to} h"),
+            Some(Of::One(code)) => power_reserve::cycle::codes_in(code, names),
+            Some(Of::Mean(k)) => format!("{k} positions"),
+        };
+        format!("{from}–{to} h \u{b7} {of}")
     }
+}
+
+/// What `t`'s hours are of; none without hours, or a visit to name.
+fn of(t: &Take) -> Option<Of> {
+    t.hours.first()?;
+    let one = || Some(Of::One(t.visits.first()?.position.clone()));
+    t.mean_over.map(Of::Mean).or_else(one)
+}
+
+/// Whether the hours of `takes` are not all of the same: then each says
+/// what it is of, and the caption doesn't (#3748).
+fn hours_differ(takes: &[Take]) -> bool {
+    let mut of = takes.iter().filter_map(of);
+    of.next().is_some_and(|first| of.any(|o| o != first))
 }
 
 /// Every take's hours, placed at their hours since the wind and in time
 /// order (Norm 246 (a)): the hour's start in true hours from its take's
 /// start, the first beat's offset included, after the take's `wind_h`.
 pub fn placed_hours(takes: &[Take]) -> Vec<Placed> {
+    let differ = hours_differ(takes);
     let mut placed: Vec<Placed> = takes
         .iter()
         .flat_map(|t| {
+            let of = of(t).filter(|_| differ);
             t.hours.iter().filter_map(move |h| {
                 let start = t.first_beat_h + f64::from(h.hour);
                 let from_h = hours_since_wind(t.wind_h, start)?;
@@ -89,6 +120,7 @@ pub fn placed_hours(takes: &[Take]) -> Vec<Placed> {
                     step: t.step,
                     from_h,
                     to_h: from_h + h.span_s / 3600.0,
+                    of: of.clone(),
                     hour: h.clone(),
                 })
             })
@@ -195,14 +227,12 @@ pub fn caption(plan: &str, takes: usize, from_wind_s: Option<f64>) -> String {
 }
 
 /// `caption` over the hours of `takes`, saying what they are the mean of
-/// (#3430): "… · Mean of 6 positions", each number once where the takes
-/// differ, as it stands where every hour is of one position.
+/// (#3430): "… · Mean of 6 positions"; as it stands where they are of one
+/// position, or differ, when each hour says its own ([`Placed::label`]).
 pub fn hours_caption(caption: &str, takes: &[Take]) -> String {
-    let over: std::collections::BTreeSet<usize> =
-        takes.iter().filter_map(|t| t.mean_over).collect();
-    over.into_iter().fold(caption.to_string(), |line, k| {
-        power_reserve::rounds::titled(line, Some(k))
-    })
+    let over = takes.iter().find_map(|t| t.mean_over);
+    let same = over.filter(|_| !hours_differ(takes));
+    power_reserve::rounds::titled(caption.to_string(), same)
 }
 
 /// The Power Reserve pane's line while the run-down of `plan` is read
@@ -426,6 +456,7 @@ pub fn open(step: usize, dir: &Path) -> Result<Take, String> {
     let on = |s: f64| ctx.clock.as_ref().map_or(s, |c| c.map(s));
     let reserve_s = results.as_ref().map(power_reserve::Results::reserve_s);
     let mean_over = results.as_ref().and_then(power_reserve::Results::mean_over);
+    let wind_s = results.as_ref().map_or(0.0, |r| r.wind_s);
     let (visits, hours, first_beat_h) = match results {
         Some(r) => (
             cycle_visits(&r),
@@ -434,17 +465,30 @@ pub fn open(step: usize, dir: &Path) -> Result<Take, String> {
         ),
         None => (listed_visits(&ctx, &m), Vec::new(), 0.0),
     };
+    let wind_h = start_wind_h(crate::full_wind::take_wind_h(&m), wind_s, first_beat_h);
     Ok(Take {
         step,
         log,
         breaks: ctx.breaks,
         clock: ctx.clock,
         visits,
-        wind_h: crate::full_wind::take_wind_h(&m),
+        wind_h,
         hours,
         mean_over,
         first_beat_h,
         reserve_s,
+    })
+}
+
+/// Hours from the wind to a take's start: from its results' own true time
+/// from the wind to the first beat, `wind_s`, less the `first_beat_h` it
+/// took to hear it, since the session file's `wind_h` is rounded to a
+/// tenth, which can swap two short Cycles (#3747). `wind_h` where they
+/// have none (0); none where no wind was given.
+fn start_wind_h(wind_h: Option<f64>, wind_s: f64, first_beat_h: f64) -> Option<f64> {
+    wind_h.map(|h| match wind_s > 0.0 {
+        true => wind_s / 3600.0 - first_beat_h,
+        false => h,
     })
 }
 

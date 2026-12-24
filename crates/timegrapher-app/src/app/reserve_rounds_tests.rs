@@ -88,7 +88,7 @@ fn a_cycled_run_reads_its_positions_mean_running_ended_and_opened() {
     let tx = b.input.clone().unwrap();
     for k in 0..SECS {
         let samples = watch.second(heard_in(&b.app));
-        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + k as u64);
+        let at = b.clock + std::time::Duration::from_secs(k as u64);
         tx.send(Event::Audio(timegrapher_core::capture::Block {
             samples,
             at,

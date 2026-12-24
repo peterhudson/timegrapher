@@ -295,6 +295,31 @@ fn the_beat_shows_with_the_whine_countdown_and_none_says_what_to_do() {
     assert_eq!(text.matches(NO_BEAT).count(), 1, "Station 1 alone: {text}");
 }
 
+/// A beat found on a card moves nothing under it: the room is kept while
+/// there is none (#3455).
+#[test]
+fn a_beat_found_moves_nothing_on_the_page() {
+    let ctx = themed();
+    let mut app = bench_of_three();
+    let place = |out: &egui::FullOutput, words: &str| -> Vec<egui::Pos2> {
+        (out.shapes.iter())
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == words => Some(t.pos),
+                _ => None,
+            })
+            .collect()
+    };
+    // Station 1's and 2's Remove Station; 3's is below the window.
+    let under = ["Remove Station", "Add Station"];
+    let out = shown(&mut app, &ctx, 2);
+    let before = under.map(|w| place(&out, w));
+    assert_eq!(before.each_ref().map(Vec::len), [2, 1]);
+    hear("coreaudio:a", &watch(8.0));
+    let out = shown(&mut app, &ctx, 2);
+    assert_eq!(place(&out, UNLOCK).len(), 1, "{}", painted_text(&out));
+    assert_eq!(under.map(|w| place(&out, w)), before);
+}
+
 #[test]
 fn the_beat_view_is_at_least_96_pt_tall_on_a_card_in_a_1000_window() {
     let ctx = themed();

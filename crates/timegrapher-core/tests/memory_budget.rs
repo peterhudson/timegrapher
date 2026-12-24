@@ -5,7 +5,8 @@
 //! its stores grows no faster than its rule allows. It then works out
 //! what each store holds after [`RUN_S`] by that rule and checks that the
 //! total stays under [`BUDGET_BYTES`], at each of [`RATES`]. Memory is
-//! counted as each list's capacity, not its length. The stores are the beats (capped),
+//! counted as each list's capacity, not its length. The stores are the beats (capped
+//! at a whole run's, as the app caps them),
 //! the amplitude windows (one a window step), the tick and tock sound
 //! kept for the Tick Tock Profile (thinned by core's `thin_sound`), and
 //! the capture queue (bounded at `QUEUE_BLOCKS`).
@@ -23,16 +24,20 @@ use timegrapher_core::beats::Beat;
 use timegrapher_core::capture::QUEUE_BLOCKS;
 use timegrapher_core::cores::on_every_core;
 use timegrapher_core::live::{LiveAnalyzer, LiveConfig};
+use timegrapher_core::power_reserve::{LIMIT_S, STOP_AFTER_S};
 use timegrapher_core::profile::{thin_sound, TickProfile};
 use timegrapher_core::sound_sample::SOUND_SAMPLE_BEATS;
 use timegrapher_core::synth::{generate, SynthConfig};
 
 /// The run the budget is for: an 80 h Power Reserve test.
-const RUN_S: f64 = 80.0 * 3600.0;
+const RUN_S: f64 = LIMIT_S;
 /// What the stores above may hold together after [`RUN_S`]: 160 MB until
-/// #1333 gave each amplitude window its culled sides (Peter, 13 Nov:
-/// 165 MB).
-const BUDGET_BYTES: f64 = 165e6;
+/// #1333 gave each amplitude window its culled sides, and 165 MB until
+/// #3433 counted every beat of the run, not only the engine's default cap.
+const BUDGET_BYTES: f64 = 240e6;
+/// The beats the app keeps, its `reserve::RUN_BEATS_KEPT`: a whole run at
+/// 43,200 bph, to its limit and the stop after it.
+const RUN_BEATS: usize = (LIMIT_S as usize + STOP_AFTER_S as usize) * 12;
 /// The input rates the budget holds at (decided on #1115).
 const RATES: [u32; 2] = [48_000, 96_000];
 /// The shortest amplitude window step the test allows: the budget counts
@@ -137,10 +142,7 @@ fn run_at(rate: u32) -> (usize, String) {
     // the curves of the entries it drops (#1115).
     let held = |len: usize| len.next_power_of_two();
     let stores = [
-        (
-            "beats",
-            held(LiveConfig::default().max_beats + 1) * size_of::<Beat>(),
-        ),
+        ("beats", held(RUN_BEATS + 1) * size_of::<Beat>()),
         (
             "amplitude windows",
             held((RUN_S / WINDOW_STEP_S).ceil() as usize) * size_of::<AmplitudeWindow>(),

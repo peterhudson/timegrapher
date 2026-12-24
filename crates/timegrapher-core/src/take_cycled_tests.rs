@@ -130,6 +130,7 @@ fn run(visits: Vec<Visit>, log: &BeatLog) -> Results {
             visits,
             pause_positions: Vec::new(),
             stopped_in: None,
+            lost_s: None,
         }),
     }
 }

@@ -52,7 +52,7 @@ use crate::stop::Stop;
 use super::bench::{load_store, Bench};
 #[cfg(doc)]
 use super::controller::ARRIVE_DEG;
-use super::controller::{ControlError, Controller, Pace, REST_DEG};
+use super::controller::{ControlError, Controller, Pace, REST_DEG, TURN_DEG_PER_S};
 use super::geometry::{
     Angles, Axis, Limits, Move, PlanError, Reading, Role, Stand, StandError, Unreached,
     EDGE_SLACK_DEG,
@@ -564,17 +564,6 @@ impl Turner {
         e
     }
 
-    /// Whether the limits Set Up gave stand `id` reach `stop`, read from
-    /// the stands' settings without opening its controller: My List
-    /// refuses typed angles as they are entered (#3062, step A1c), in the
-    /// words a turn to them would refuse them with ([`reach`]). Refused
-    /// too when the settings can't be read or Set Up hasn't given both
-    /// servos their limits. A refusal names positions in `names`.
-    pub fn reaches(id: &StandId, stop: &Stop, names: PositionNames) -> Result<(), String> {
-        let (_, store, unreadable) = load_store();
-        reaches_in(&store, unreadable, id, stop, names)
-    }
-
     /// Where stand `id` holds the watch at `stop`, by the stands'
     /// settings, read without opening its controller: the stand as the
     /// app believes it is, which the Stand pane draws (#3286). None until
@@ -931,7 +920,7 @@ impl Turner {
 
 /// Stand `id` as the stands' settings keep it, set up
 /// ([`set_up`]): refused when the settings couldn't be read
-/// (`unreadable`), as [`Turner::open`] and [`Turner::reaches`] refuse.
+/// (`unreadable`), as [`Turner::open`] refuses.
 fn kept_set_up(
     store: &StandStore,
     unreadable: Option<String>,
@@ -941,18 +930,6 @@ fn kept_set_up(
         return Err(format!("the stands' settings can't be read: {e}"));
     }
     Ok(set_up(store, id)?)
-}
-
-/// [`Turner::reaches`] in the stands' settings `store`, as read.
-fn reaches_in(
-    store: &StandStore,
-    unreadable: Option<String>,
-    id: &StandId,
-    stop: &Stop,
-    names: PositionNames,
-) -> Result<(), String> {
-    let (stand, _, _) = kept_set_up(store, unreadable, id)?;
-    reach(&stand, stop).map_err(|e| e.in_names(names).to_string())
 }
 
 /// Stand `id` as `store` keeps it, once Set Up has given both servos
@@ -1018,11 +995,22 @@ fn placed_pose(stand: &Stand, stop: &Stop) -> Option<Pose> {
 
 /// Whether a stand whose servos read `at` (`None`: one is outside its
 /// limits) rests where `planned` has it, each within [`REST_DEG`].
-fn rests_at(at: Option<Pose>, planned: Pose) -> bool {
-    at.is_some_and(|at| {
-        (at.tilt_deg - planned.tilt_deg).abs() <= REST_DEG
-            && (at.rotation_deg - planned.rotation_deg).abs() <= REST_DEG
-    })
+pub fn rests_at(at: Option<Pose>, planned: Pose) -> bool {
+    at.is_some_and(|at| within(at, planned, REST_DEG))
+}
+
+/// How old a picture of a turning stand may be and still be shown, seconds.
+const PICTURE_S: f64 = 1.0 / 3.0;
+
+/// Whether a picture made at `made` can stand for the stand at `now`: no
+/// further than it turns in [`PICTURE_S`], so never one of another
+/// position (#3707).
+pub fn pictures(made: Pose, now: Pose) -> bool {
+    within(made, now, TURN_DEG_PER_S * PICTURE_S)
+}
+
+fn within(a: Pose, b: Pose, deg: f64) -> bool {
+    (a.tilt_deg - b.tilt_deg).abs() <= deg && (a.rotation_deg - b.rotation_deg).abs() <= deg
 }
 
 fn target(stand: &Stand, stop: &Stop) -> Result<Angles, TurnError> {

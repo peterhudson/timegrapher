@@ -244,6 +244,7 @@ fn a_24_hour_half_gives_the_full_wind_test_against_it() {
         figures: &full,
         hours: WindHours::measured(24.43),
         lifts: [Some(52.0); 2],
+        picked: &Position::ALL,
     };
     let text = positions(&head, &later, &[], Some(e), &order_of(&later), ',');
     assert!(
@@ -341,6 +342,7 @@ fn the_csv_names_positions_as_chosen() {
         figures: &full,
         hours: WindHours::measured(24.0),
         lifts: [Some(52.0); 2],
+        picked: &Position::ALL,
     };
     let head = Head {
         names: HourDown,
@@ -381,4 +383,15 @@ fn the_csv_names_positions_as_chosen() {
         poise(&crown, &[read_at(Position::H9)], &Position::UPRIGHT, ',')
             .contains("\nCrown Down (9H),")
     );
+}
+
+/// A watch or calibre named as a formula is written as text (#3808).
+#[test]
+fn a_name_that_starts_as_a_formula_is_written_as_text() {
+    let h = Head {
+        watch: "=1+1".into(),
+        calibre: "@SUM(1,2)".into(),
+        ..Default::default()
+    };
+    assert!(head(&h, ',').starts_with("Watch,'=1+1\nCalibre,\"'@SUM(1,2)\"\n"));
 }

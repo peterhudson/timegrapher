@@ -26,7 +26,10 @@ Ie. The JSON gives both whole in `text_reports`. Beside each, the same
 table as the app's **Save as CSV…** writes it (core `csv_report`,
 #2851): `positions-report.csv` and `poise-report.csv`, UTF-8 opening
 with a byte-order mark, given in the JSON (without the mark) in
-`csv_reports`. Into a folder an
+`csv_reports`. In every CSV file, a name
+or other text that starts as a spreadsheet formula does (`=`, `+`, `-`,
+`@`) has a `'` before it, so it opens as text; numbers are written as they
+are. Into a folder an
 earlier run wrote (`--out`), a text or CSV report this run does not
 write is taken out, so the folder holds only the reports `summary.json`
 lists;
@@ -280,13 +283,15 @@ and ignored: the report judges nothing against a tolerance.
 A recording's `masked` list leaves stretches out of its reading: each an
 `[start, end]` pair in seconds into the file or folder (the sound's own
 seconds, which leave out any pause), such as `masked = [[600.0, 612.5]]`
-for a bump of the stand. The app writes it when stretches were masked on
-its Paper Strip. A masked stretch is cut at both ends, as the gap of a
-restart in listening is: its beats and the amplitude windows reaching
-into it are left out, and no fit, 10 s window or two-state sample reaches
-into it from either side, so the few beats at its edge that fill no
-whole 10 s window are left out of the 10 s rates rather than averaged
-across it. The beats expected and the time listened to leave out its
+for a bump of the stand. The app writes it when stretches were masked by
+hand on its Paper Strip, and for what it masks itself: while a motorised
+stand turned the watch, was held by the E-STOP, or wasn't known to be in
+position. The list doesn't say which. A masked stretch is cut at both
+ends, as the gap of a restart in listening is: its beats and the
+amplitude windows reaching into it are left out, and no fit, 10 s window
+or two-state sample reaches into it from either side, so the few beats at
+its edge that fill no whole 10 s window are left out of the 10 s rates
+rather than averaged across it. The beats expected and the time listened to leave out its
 seconds, and the reading's `measurement` gives `masked_s` (the masked
 seconds inside the measured stretch) and the caveat `masked`
 (`seconds`). The seconds measured (`measured_s` in `readings.csv`, the
@@ -376,7 +381,7 @@ start_s = 600
 | 3H | CU | PU | crown up |
 | 12H | CR | PR | crown right |
 
-Angles typed for a stand (a My List stop in the app) are written by
+Angles typed for a stand (in takes the app made before #3705) are written by
 their name with the tilt and rotation, `position = "Wrist Out (tilt 30°,
 rotation 90°)"`, and a reading's `position` in the JSON is that text.
 Each is a row of its own, never taken for a named position even on one's
@@ -765,6 +770,19 @@ positions](#a-test-of-other-positions), following Witschi:
 | D, DV, DH | largest rate difference between positions; over vertical and horizontal positions only |
 | DVH | vertical mean minus horizontal mean (rate and amplitude) |
 | Di | 6H minus CH |
+
+### A test that measured nothing
+
+The app keeps the sound of a Positions Test or Dynamic Poise Test stopped
+before any position was measured, and its session file lists where the
+watch lay. `session` reads that sound as any take's and says before the
+figures, in the terminal and in every report: "The test was stopped before
+any position was measured. These figures are of the take's sound, not of a
+test." (`report.test_note` in the JSON, left out of any other take.) Such a
+take is known by an empty `measured` in its own `test-marks.json`; one that
+can't be read is said, and the take is read all the same. A position
+painted on the take in the app since is read as marked by hand, with no
+note. `watches show` gives such a take no figures (`reading` null).
 
 ### A test of other positions
 

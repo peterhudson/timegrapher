@@ -37,7 +37,7 @@ take's reading covers each position's measured stretch.
 | **Pause** | Listening stopped and started again, or the computer slept. |
 | **Jump** | A sudden step in the beats' timing: a knock, lost sound. |
 | **Position change** | The watch turned to another position. |
-| **Mask** | A stretch you masked by hand on the Paper Strip. |
+| **Mask** | A stretch you masked on the Paper Strip, or one the app masked: while a motorised stand turned the watch, was held by the E-STOP, or wasn't known to be in position. |
 | **Pause between beats** | More than 2 s with no beat. |
 | **New beat rate** | A second watch at another beat rate: while listening on Auto, and in a take you saved or opened. Two watches at the same beat rate can't be told apart this way: press **New Session** between them. |
 | **Clock step** | A step of 0.5 s or more in the clock log that no listed pause explains. |

@@ -649,9 +649,6 @@ pub struct TakesContext<'a> {
     pub plans_open: &'a std::collections::BTreeSet<String>,
     pub plans_running: &'a [String],
     pub now_unix: f64,
-    /// How many stops the Positions Test's list has, for a plan step's
-    /// words.
-    pub list_n: usize,
 }
 
 impl TakesContext<'_> {
@@ -1748,6 +1745,10 @@ fn take_hover(
             .push_str(&format!(
                 "\n\nRate, Amplitude and Beat Error: the take couldn't be read: {why}"
             )),
+        (Some(TakeReading::Read(Ok(r))), _) if test.is_none() && !r.watch_heard => {
+            let why = r.no_watch_said().unwrap_or_default();
+            figures.push_str(&format!("\n\nRate, Amplitude and Beat Error: none. {why}."));
+        }
         (Some(TakeReading::Read(Ok(_))), _) => figures.push_str(&format!("\n\n{}", engine_line())),
         _ => {}
     }
@@ -1804,12 +1805,31 @@ fn row_cells(t: &Take, dir: &Path, cx: &TakesContext, names: Names) -> ([String;
     let test = poise_figures(row, poise);
     let mut cells = take_cells(t, test, cx.readings.reading(dir), names);
     if !cx.being_written(dir) {
-        return (cells, dashed(t, test));
+        let none = test.is_none() && cx.readings.of(dir).is_some_and(reads_no_figure);
+        if none {
+            let [_, _, _, rate, amplitude, beat_error, _] = &mut cells;
+            for c in [rate, amplitude, beat_error] {
+                *c = "—".into();
+            }
+        }
+        return (cells, none || dashed(t, test));
     }
     for c in &mut cells[1..] {
         *c = "—".to_string();
     }
     (cells, true)
+}
+
+/// Whether a take's reading is worked out and gives no figure: its row
+/// then shows a dash, as blank says it is still being read (#3744).
+fn reads_no_figure(r: &TakeReading) -> bool {
+    match r {
+        TakeReading::Reading => false,
+        TakeReading::Read(Err(_)) => true,
+        TakeReading::Read(Ok(r)) => {
+            (r.rate_s_per_day.or(r.amplitude_deg).or(r.beat_error_ms)).is_none()
+        }
+    }
 }
 
 /// A row's test with its figures: a Dynamic Poise Test's are the pane's
@@ -2860,7 +2880,6 @@ mod tests {
                 plans_open: &crate::watches::NO_PLANS_OPEN,
                 plans_running: &[],
                 now_unix: 0.0,
-                list_n: 6,
             };
             let ctx = egui::Context::default();
             crate::theme::install(&ctx);
@@ -2981,7 +3000,6 @@ mod tests {
             plans_open: &crate::watches::NO_PLANS_OPEN,
             plans_running: &[],
             now_unix: 0.0,
-            list_n: 6,
         };
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
