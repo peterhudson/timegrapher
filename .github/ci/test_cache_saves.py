@@ -42,18 +42,6 @@ def field(step, name):
     return got.group(1).strip() if got else None
 
 
-def path_block(step):
-    """The lines of a step's `path: |` block."""
-    lines = step.splitlines()
-    start = next(i for i, line in enumerate(lines) if line.strip() == "path: |")
-    out = []
-    for line in lines[start + 1:]:
-        if indent(line) <= indent(lines[start]):
-            break
-        out.append(line.strip())
-    return out
-
-
 def only_on_main(expression):
     """True when the expression can be true only on main: main's test is
     one term of a chain of && with no ||, so no other term can stand in."""
@@ -88,29 +76,12 @@ class NoCacheSaveOffMain(unittest.TestCase):
     def test_every_cache_kind_is_found(self):
         # So the test above cannot pass by finding nothing.
         self.assertGreaterEqual(len(steps_using(WORKFLOW, "Swatinem/rust-cache")), 3)
-        self.assertEqual(len(steps_using(WORKFLOW, "actions/cache/restore")), 1)
-        self.assertEqual(len(steps_using(WORKFLOW, "actions/cache/save")), 1)
 
-    def test_the_audio_save_uses_the_restores_key_on_a_miss(self):
-        (step,) = steps_using(WORKFLOW, "actions/cache/save")
-        self.assertEqual(field(step, "key"), "${{ steps.audio.outputs.cache-primary-key }}")
-        self.assertIn("steps.audio.outputs.cache-hit != 'true'", field(step, "if"))
-        self.assertIn("success()", field(step, "if"))
-
-    def test_the_audio_save_keeps_the_restores_paths(self):
-        # The cache's version hashes its paths, so a save under other paths
-        # would never be restored.
-        (restore,) = steps_using(WORKFLOW, "actions/cache/restore")
-        (save,) = steps_using(WORKFLOW, "actions/cache/save")
-        self.assertEqual(path_block(save), path_block(restore))
-        self.assertEqual(path_block(save), ["corpus/takes/**/*.flac"])
-
-    def test_the_audio_save_follows_dropping_the_example_take(self):
-        # The example take's audio stays out of the cache, as before the split.
-        (save,) = steps_using(WORKFLOW, "actions/cache/save")
-        drop = "- name: Leave the example take's audio out of the cache"
-        self.assertIn(drop, WORKFLOW)
-        self.assertLess(WORKFLOW.index(drop), WORKFLOW.index(save))
+    def test_the_corpus_audio_is_in_no_cache(self):
+        # It filled the repository's whole 10 GB, and Linux's builds found no
+        # cache of theirs (#3774).
+        self.assertEqual(steps_using(WORKFLOW, "actions/cache/restore"), [])
+        self.assertEqual(steps_using(WORKFLOW, "actions/cache/save"), [])
 
     def test_the_old_shapes_are_caught(self):
         old = """jobs:

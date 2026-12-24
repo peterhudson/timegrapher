@@ -6,10 +6,25 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
+# One test program (tests/all.rs), not one for each file (#3774).
+autotests = false
 
 [[bin]]
 name = "timegrapher"
 path = "src/main.rs"
+
+[[test]]
+name = "all"
+
+# Apart from the rest: CI's regress job builds and runs these alone
+# (.github/workflows/ci.yml).
+[[test]]
+name = "record_reserve_corpus"
+
+# These set environment variables, which every test of a program shares
+# when `cargo test` runs them.
+[[test]]
+name = "session_cycled"
 
 [dependencies]
 timegrapher-core.workspace = true

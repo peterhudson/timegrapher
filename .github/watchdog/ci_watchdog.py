@@ -52,12 +52,14 @@ TIME_LIMIT = "exceeded the maximum execution time"
 # Step conclusions of a job that ran to its end.
 PASSED_STEPS = {"success", "skipped"}
 # Checks that only report other jobs (ci.yml), each with the start of the
-# names of the jobs it reports: `test (ubuntu-24.04)` fails when one of
-# Linux's two test halves, `test (ubuntu-24.04 1/2)` and `2/2`, does, and
-# `test (macos-latest)` when one of macOS's does. Beside such a failure it
-# says nothing of its own, so the halves decide.
-SUMMARY_JOBS = {"test (ubuntu-24.04)": "test (ubuntu-24.04 ",
-                "test (macos-latest)": "test (macos-latest "}
+# names of the jobs it reports: `test (ubuntu-24.04)` fails when Linux's
+# build or one of its three parts does, both of Windows's when one of its
+# does, and `test (macos-latest)` when one of macOS's halves does. Beside
+# such a failure it says nothing of its own, so the jobs it reports decide.
+SUMMARY_JOBS = {"test (ubuntu-24.04)": ("test (ubuntu-24.04 ",),
+                "test (windows-latest 1/2)": ("test (windows-latest part ", "test (windows-latest build)"),
+                "test (windows-latest 2/2)": ("test (windows-latest part ", "test (windows-latest build)"),
+                "test (macos-latest)": ("test (macos-latest ",)}
 
 
 class API:
