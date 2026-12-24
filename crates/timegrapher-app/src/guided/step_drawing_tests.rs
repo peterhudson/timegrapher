@@ -370,6 +370,46 @@ fn the_amplitude_so_far_never_grows_the_step_panel() {
     }
 }
 
+/// The chips are drawn only where they leave the words beside them a
+/// width that reads, 150 points (#3604: at 60, a column a word wide).
+#[test]
+fn the_chips_leave_the_words_beside_them_room() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let test = Test::poise().timed(20.0, 60.0);
+    let (mut with, mut without) = (0, 0);
+    for w in (420..=1000).step_by(10) {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(w as f32, 400.0))),
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                super::super::banner(ui, &test, Phase::Measuring(30.0), None);
+            });
+        });
+        let words = out.shapes.iter().find_map(|c| match &c.shape {
+            Shape::Text(t) if t.galley.text().starts_with("Measuring") => Some(t.pos.x),
+            _ => None,
+        });
+        let chip = out.shapes.iter().find_map(|c| match &c.shape {
+            Shape::Rect(r) if r.rect.height() == 16.0 => Some(r.rect.left()),
+            _ => None,
+        });
+        let Some(chip) = chip else {
+            without += 1;
+            continue;
+        };
+        with += 1;
+        let room = chip - words.expect("the words");
+        assert!(room >= 150.0, "at {w}: {room} points of words");
+    }
+    assert!(
+        with > 0 && without > 0,
+        "{with} with chips, {without} without"
+    );
+}
+
 /// Every position has its chip in every phase and choice of names, its
 /// words inside it and all of them inside the panel, or, in a panel too
 /// narrow for them, none has (#2820, #3058, Walter 299 on #3597).
