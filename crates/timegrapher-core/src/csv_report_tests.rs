@@ -302,6 +302,9 @@ fn an_average_row_comes_with_the_second_position() {
     };
     let row = |text: &str| text.lines().any(|l| l.starts_with("Average,"));
     assert!(!row(&of(1)), "{}", of(1));
+    let text = of(1);
+    let read = text.lines().find(|l| l.starts_with("Dial Up")).unwrap();
+    assert_eq!(read.split(',').nth(3), Some(""), "no From Average: {read}");
     assert!(row(&of(2)), "{}", of(2));
 }
 

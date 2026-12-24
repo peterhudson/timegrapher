@@ -95,7 +95,7 @@ fn washed_row(ui: &egui::Ui, t: &FreeTable, extra: &[ExtraRow]) -> Option<usize>
     if let Some(i) = six.into_iter().position(|p| p == now) {
         return Some(1 + i);
     }
-    let means = if t.read >= 2 { 2 } else { 0 };
+    let means = means_cells(t).len();
     let j = extra.iter().position(|e| e.1 == now.common())?;
     Some(1 + t.rows.len() + means + j)
 }

@@ -185,3 +185,43 @@ fn series_says_the_filter_a_take_is_read_through() {
     }
     assert_ne!(read[0], read[1], "series reads through the filter");
 }
+
+/// `session`'s text says where the set beat rate isn't the one heard, for
+/// each reading (#2906), and once that its characteristic values are over
+/// the six (#2998).
+#[test]
+fn the_text_says_a_set_rate_not_heard_and_values_over_the_six() {
+    let dir = Dir(std::env::temp_dir().join(format!("otg-said-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&dir.0);
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let wav = dir.0.join("take.wav");
+    let made = tg(&[
+        "synth".as_ref(),
+        wav.as_os_str(),
+        "--bph=17570".as_ref(),
+        "--duration=20".as_ref(),
+    ]);
+    assert!(made.status.success(), "{made:?}");
+    let entry = |p: &str| format!("[[recording]]\nfile = \"take.wav\"\nposition = \"{p}\"\n");
+    let toml = ["DU", "1H30"].map(entry).concat();
+    std::fs::write(dir.0.join("session.toml"), toml).unwrap();
+    let text = |bph: &str| {
+        let out = tg(&[
+            "session".as_ref(),
+            dir.0.as_os_str(),
+            "--settle=2".as_ref(),
+            bph.as_ref(),
+        ]);
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let set = text("--bph=18000");
+    assert_eq!(set.matches("Set rate     ").count(), 2, "{set}");
+    assert_eq!(
+        set.matches("The characteristic values take in only")
+            .count(),
+        1,
+        "{set}"
+    );
+    assert!(!text("--bph=17570").contains("Set rate     "));
+}
