@@ -1,0 +1,50 @@
+name: Max 105 throwaway Windows check
+on:
+  push:
+    branches: [claude/project-thread-d63ly7]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    env:
+      T: --release --locked -p timegrapher-mcp --test child_lifecycle --test child_outcome --test retry_paths
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup default stable && cargo test $T --no-run
+      - name: As written
+        run: cargo test $T 2>&1 | grep -v "^ALSA"
+      - name: Fifteen times, three programs at once
+        run: |
+          fail=0
+          for i in $(seq 15); do
+            pids=()
+            for t in child_lifecycle child_outcome retry_paths; do
+              e=$(ls target/release/deps/$t-*.exe | head -1)
+              "$e" > "$t.$i.log" 2>&1 & pids+=($!)
+            done
+            for p in "${pids[@]}"; do wait $p || fail=$((fail+1)); done
+          done
+          grep -h "^test result\|panicked\|bounded" *.log | sort | uniq -c | sort -rn | head -40
+          echo "failed programs: $fail"
+          tasklist | grep -ci "cmd.exe" || true
+          test $fail = 0
+      - name: Without the kill (these must fail)
+        if: always()
+        run: |
+          sed -i 's/\.kill_on_drop(true)/.kill_on_drop(false)/; s/let _ = child\.start_kill();//' crates/timegrapher-mcp/src/cli.rs
+          git diff --stat
+          cargo test --release --locked -p timegrapher-mcp --test child_lifecycle 2>&1 | grep "^test \|panicked\|bounded"
+      - name: JSON alone read as success (these must fail)
+        if: always()
+        run: |
+          git checkout crates
+          sed -i 's/exit_code: status\.code(),/exit_code: Some(0),/' crates/timegrapher-mcp/src/cli.rs
+          git diff --stat
+          cargo test --release --locked -p timegrapher-mcp --test child_lifecycle --test child_outcome --no-fail-fast 2>&1 | grep "^test \|panicked\|bounded"
