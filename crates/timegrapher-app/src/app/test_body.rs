@@ -47,6 +47,9 @@ pub(super) struct Parts<'a> {
     /// With no test on the Bench, the take's own table read again, drawn
     /// in `about`'s place (#1619).
     pub kept: Option<&'a dyn Fn(&mut egui::Ui)>,
+    /// Whether that table is an opened test's, stopped with nothing
+    /// measured, which says so as it did after Stop (#3762).
+    pub none_measured: bool,
     /// A table drawn in the test's table's place, a test running or not:
     /// two Dynamic Poise tests compared (#2672).
     pub table: Option<&'a dyn Fn(&mut egui::Ui)>,
@@ -104,6 +107,9 @@ pub(super) fn test_body(
                 }
             }
             guided::saved_read_line(ui, test, phase);
+            if parts.none_measured {
+                guided::none_measured_line(ui);
+            }
             // Beside the result at the first of the table's widths that
             // leaves the result its least width; else under it.
             let side = layout

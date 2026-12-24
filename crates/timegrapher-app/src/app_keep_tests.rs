@@ -3573,7 +3573,7 @@ fn what_an_earlier_run_left_is_offered_on_every_tab() {
                 _ => None,
             })
             .collect();
-        ["2 Unsaved Takes Found…", "Closed Unexpectedly…"]
+        ["2 Unsaved Takes Found…", "Crashed Last Time…"]
             .map(|words| texts.iter().any(|t| t == words))
     };
     for station in [0, 1, 0] {
