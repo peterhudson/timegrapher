@@ -114,8 +114,9 @@ impl ClockNote {
             }
             State::Ready(words) => {
                 theme::chip_sentence(ui, words);
-                if open && ui.add(theme::primary(ui, "Keep")).clicked() {
-                    self.keep.set(true);
+                if open {
+                    let keep = ui.horizontal(|ui| ui.add(theme::primary(ui, "Keep")));
+                    self.keep.set(keep.inner.clicked());
                 }
                 theme::chip_sentence(
                     ui,
