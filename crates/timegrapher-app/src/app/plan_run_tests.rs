@@ -1467,6 +1467,20 @@ fn opened_after_a_crash(from: &Path, to: &Path) -> TimegrapherApp {
     app
 }
 
+/// The take recording into its watch, holding the sound as it does heard
+/// live: all but its last few seconds. A test's sound comes faster than it
+/// is saved, so on a slow machine the save under way can have begun long
+/// before the end; the app starts the next at its next look (#3847).
+fn take_as_live(app: &mut TimegrapherApp) -> PathBuf {
+    app.wait_for_save();
+    app.wait_for_so_far();
+    app.poll();
+    app.wait_for_save();
+    let unsaved = app.bench.session.unsaved_s();
+    assert!(unsaved < STREAM_EVERY_S, "{unsaved} s not in the watch");
+    app.bench.session.saved_to().unwrap().to_path_buf()
+}
+
 /// A crash part way through a Cycle leaves each position's sound under
 /// that position (#3483), in the take recording into its watch and in the
 /// sound kept beside it: the visits so far, the run at least as long as
@@ -1482,12 +1496,11 @@ fn a_crash_during_a_cycle_leaves_each_visit_under_its_position() {
             .is_some_and(|v| v.len() == 3 && a.heard_s() > v[2].measure_from_s + 12.0)
     };
     assert!(hear_until(&mut b, 120, T0, third), "DU, DD, then in CD");
-    b.app.wait_for_save();
+    let take = take_as_live(&mut b.app);
     let visits = b.app.reserve_visits().unwrap().to_vec();
     let rec = b.app.bench.session.recorder.as_mut().unwrap();
     rec.flush().unwrap();
     let kept = rec.dir().to_path_buf();
-    let take = b.app.bench.session.saved_to().unwrap().to_path_buf();
     for (from, name) in [(take, "in the watch"), (kept, "kept beside it")] {
         let app = opened_after_a_crash(&from, &b.base.join(name));
         assert_eq!(app.reserve_visits(), Some(&visits[..]), "{name}");
@@ -1601,8 +1614,7 @@ fn a_crash_during_a_cycles_turn_ends_the_visit_it_left() {
     b.until(T0, "the run-down began", |a| a.reserve_running());
     hear_run(&mut b, 40, 0, T0);
     assert_eq!(b.turns().len(), 2, "turning to DD");
-    b.app.wait_for_save();
-    let take = b.app.bench.session.saved_to().unwrap().to_path_buf();
+    let take = take_as_live(&mut b.app);
     let app = opened_after_a_crash(&take, &b.base.join("crashed"));
     let [v] = app.reserve_visits().expect("a cycled run") else {
         panic!("Dial Up alone: {:?}", app.reserve_visits());

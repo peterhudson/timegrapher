@@ -54,8 +54,8 @@ pub(super) const TITLE: &str = "Seen from the back";
 #[derive(Default)]
 pub(crate) struct TrialState {
     /// What the trial was looked for with, what was found, and the files
-    /// its kept tests are read from as they were then ([`trial_files`]).
-    found: Option<(TrialKey, Option<TrialTests>, Vec<Stamp>)>,
+    /// that rests on, each as it was then ([`trial_files`]).
+    found: Option<(TrialKey, Option<TrialTests>, Files)>,
     /// The kept tests the trial rests on being read, off the window's
     /// thread, then each one's upright positions.
     rx: Option<Receiver<Result<Vec<State>, String>>>,
@@ -85,21 +85,36 @@ struct TrialKey {
 /// where it can't be looked at.
 type Stamp = Option<(std::time::SystemTime, u64)>;
 
+/// Files, each as it was when looked at.
+type Files = Vec<(PathBuf, Stamp)>;
+
 fn stamp(file: &Path) -> Stamp {
     let m = std::fs::metadata(file).ok()?;
     Some((m.modified().ok()?, m.len()))
 }
 
-/// The files a trial's kept tests are read from, as they are now: the
-/// trial, each kept test's session file (its wind, masks, positions and
-/// beat rate) and the user's calibres. Any of them written since, from
-/// any bench or the command line, and the tests are read again (#3427).
-fn trial_files(tests: Option<&TrialTests>) -> Vec<Stamp> {
-    let Some(t) = tests else { return Vec::new() };
-    let manifests = kept_tests(t).map(|(d, _)| stamp(&d.join(timegrapher_core::take::MANIFEST)));
-    std::iter::once(stamp(&t.before.join(balance_core::TRIAL_FILE)))
+/// The files the trial found among the takes of `e` rests on, each as it
+/// is now: every Dynamic Poise take's trial, there or not, so one put back
+/// or mended is found (#3495); each kept test's session file (its wind,
+/// masks, positions and beat rate); and the user's calibres. Any of them
+/// written since, from any bench or the command line, and the trial is
+/// looked for and its tests read again (#3427).
+fn trial_files(e: &library::WatchEntry, tests: Option<&TrialTests>) -> Files {
+    let trials = e.takes.iter().map(|t| e.take_dir(t));
+    let trials = trials
+        .filter(|d| library::is_poise_test(d))
+        .map(|d| d.join(balance_core::TRIAL_FILE));
+    let manifests = tests
+        .into_iter()
+        .flat_map(kept_tests)
+        .map(|(d, _)| d.join(timegrapher_core::take::MANIFEST));
+    trials
         .chain(manifests)
-        .chain(timegrapher_core::calibre_store::default_path().map(|p| stamp(&p)))
+        .chain(timegrapher_core::calibre_store::default_path())
+        .map(|f| {
+            let now = stamp(&f);
+            (f, now)
+        })
         .collect()
 }
 
@@ -906,7 +921,7 @@ impl TimegrapherApp {
             let found = st
                 .found
                 .as_ref()
-                .is_some_and(|f| f.0 == key && f.2 == trial_files(f.1.as_ref()));
+                .is_some_and(|f| f.0 == key && f.2.iter().all(|(file, was)| stamp(file) == *was));
             (key, (!found).then(|| e.clone()))
         };
         if let Some(e) = takes {
@@ -916,9 +931,10 @@ impl TimegrapherApp {
                 self.error(why);
                 None
             });
+            let files = trial_files(&e, tests.as_ref());
             let st = &mut self.bench.test.poise_trial;
             (st.rx, st.read, st.answer) = (None, None, None);
-            st.found = Some((key, tests.clone(), trial_files(tests.as_ref())));
+            st.found = Some((key, tests.clone(), files));
             if let Some(Err(why)) = tests.map(|t| self.read_trial_tests(ctx, &e, &t)) {
                 let why = balance_core::tests_unread(&why);
                 self.bench.test.poise_trial.read = Some(Err(why.clone()));
