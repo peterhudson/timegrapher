@@ -398,19 +398,22 @@ fn pieces<'a>(beats: &'a [Beat], cuts: &[f64]) -> Vec<&'a [Beat]> {
 /// give a rate several s/d out.
 pub const MIN_PIECE_S: f64 = 10.0;
 
-/// Whether a stretch spans [`MIN_PIECE_S`] from its first beat to its last,
-/// so a stretch exactly 10 s long between cuts, whose beats span a beat
-/// less, is left out too.
+/// Whether a stretch between cuts can be [`MIN_PIECE_S`] long: its first
+/// to last beat spans that less two of its own beat periods, as a stretch
+/// exactly 10 s long starts and ends up to a beat outside its beats
+/// (Norm on #3930).
 fn whole(p: &[Beat]) -> bool {
-    match (p.first(), p.last()) {
-        (Some(a), Some(b)) => spans_piece(a, b),
-        _ => false,
-    }
+    let (Some(a), Some(b)) = (p.first(), p.last()) else {
+        return false;
+    };
+    let periods = (b.index - a.index) as f64;
+    periods > 0.0 && span(p) * (1.0 + 2.0 / periods) >= MIN_PIECE_S - 1e-9
 }
 
-/// Whether the beats from `a` to `b` span [`MIN_PIECE_S`]: the one length
-/// rule for [`whole`] and the watch's last beat
-/// (`beats::last_watch_beat_s`).
+/// Whether the beats from `a` to `b` themselves span [`MIN_PIECE_S`], for
+/// the watch's last beat (`beats::last_watch_beat_s`). Not [`whole`]'s
+/// rule: that asks how long a stretch between two cuts is, this how long
+/// the watch was heard beating, which has no cuts to allow for.
 pub(crate) fn spans_piece(a: &Beat, b: &Beat) -> bool {
     b.time - a.time >= MIN_PIECE_S - 1e-9
 }

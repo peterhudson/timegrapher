@@ -179,9 +179,8 @@ fn round_read(
     stops: &[(f64, f64)],
     round: &[Span],
 ) -> Vec<Read> {
-    // A reach doubles until it is BORROW_LOOK_S or more: under twice it.
-    let lo = round.first().map_or(0.0, |s| s.from_s) - 2.0 * BORROW_LOOK_S;
-    let hi = round.last().map_or(0.0, |s| s.to_s) + 2.0 * BORROW_LOOK_S;
+    let lo = round.first().map_or(0.0, |s| s.from_s) - BORROW_LOOK_S;
+    let hi = round.last().map_or(0.0, |s| s.to_s) + BORROW_LOOK_S;
     let near = |spans: &[(f64, f64)]| -> Vec<(f64, f64)> {
         let inside = spans.iter().filter(|(a, b)| *b > lo && *a < hi);
         inside.copied().collect()

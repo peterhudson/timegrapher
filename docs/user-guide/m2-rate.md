@@ -38,7 +38,7 @@ the strip.
 
 **Over several stretches,** separated by breaks, each stretch is fitted on
 its own, and the rates are averaged weighted by the beats each used. A
-stretch whose beats span under 10 s gives no rate.
+stretch under 10 s long gives no rate.
 
 **A long reading,** one that hears 35 min or more, gives the time the
 watch gained over the time it was heard, worked out from the beats at
