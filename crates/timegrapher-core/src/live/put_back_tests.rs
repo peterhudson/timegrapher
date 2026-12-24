@@ -179,10 +179,7 @@ fn only_another_watch_lets_the_lock_go() {
         buf.extend_from_slice(&after[..12 * FS]);
         change(&mut live);
         let bph = live.bph().unwrap();
-        let first = live.heard_at_another_rate(&buf, bph, 31.5);
-        // Once let go, not again for the 10 s judged.
-        assert!(!first || !live.heard_at_another_rate(&buf, bph, 41.0));
-        first
+        live.heard_at_another_rate(&buf, bph, 31.5)
     };
     let keep = |_: &mut LiveAnalyzer| {};
     let other = watch(21_600, 1);
@@ -201,7 +198,14 @@ fn only_another_watch_lets_the_lock_go() {
     };
     let off = generate(&cfg, |_| 280.0, |_| 0.0).samples;
     assert!(!asked(&off, keep));
-    // A rate set, and sound masked or silent within the 10 s judged.
+    // The lock's own watch heard through the 10 s judged.
+    let mut both = heard(&watch(28_800, 1)[..34 * FS], None).0;
+    assert!(both.timing_hears_at(28_800, 31.5));
+    (both.other_rate_due, both.buf0) = (0.0, 20 * FS as u64);
+    both.held_guess = Default::default();
+    assert!(!both.heard_at_another_rate(&other[20 * FS..32 * FS], 28_800, 31.5));
+    // A rate set, and a lock found, sound masked or silent within the 10 s.
+    assert!(!asked(&other, |l| l.note_lock(25.0, &[])));
     assert!(!asked(&other, |l| l.cfg.analysis.bph = Some(28_800)));
     assert!(!asked(&other, |l| l.silence_to = Some(25.0)));
     assert!(!asked(&other, |l| l.masked.push((24.0, 25.0))));

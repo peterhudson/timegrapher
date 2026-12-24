@@ -311,11 +311,10 @@ impl LiveAnalyzer {
     /// were in the lock's own guess, and every beat it finds can be good
     /// (#3763). The timing hears no watch at `bph`, and hears one at the
     /// rate the sound held (`buf`) guesses ([`held_guess`]), its beats
-    /// filled ([`LOCK_GOOD_SHARE`]) and near a standard rate; all of it since the lock, and clear of
-    /// breaks, masks and silence. Asked once in each
-    /// [`measure::RATE_WINDOW_STEP_S`], and a lock let go here is the only
-    /// one for the length of sound judged. A rate set is never let go
-    /// (Norm on #3763).
+    /// filled ([`LOCK_GOOD_SHARE`]) and near a standard rate; all of it since
+    /// the lock, so one goes at most once in that span, and clear of breaks,
+    /// masks and silence. Asked once in each [`measure::RATE_WINDOW_STEP_S`].
+    /// A rate set is never let go (Norm on #3763).
     pub(super) fn heard_at_another_rate(&mut self, buf: &[f32], bph: u32, to: f64) -> bool {
         let since = to - measure::SHORT_SPAN_S;
         let locked_from = self.locks.0.last().map_or(0.0, |l| l.from_s);
@@ -330,7 +329,7 @@ impl LiveAnalyzer {
         }
         let guess = self.guess_held(buf, to);
         // The locked rate or a whole fraction of it is the same watch, one
-        // side of it gone quiet, say, not another.
+        // side of it gone quiet, say, not another: no beats to find.
         if bph.is_multiple_of(guess) {
             return false;
         }
@@ -355,18 +354,15 @@ impl LiveAnalyzer {
         // A few knocks can fall in time at a rate: a watch fills its beats.
         let good = peaks.iter().filter(|b| b.is_good()).count();
         let slots = (measure::SHORT_SPAN_S * f64::from(guess) / 3600.0).floor();
-        // And they beat within reach of a standard rate, not the lock's or a
-        // fraction of it: with knocks beside it, two in three beats of a
-        // 28,800 watch fitted 19,800, some 2,600 s/d slow.
+        // And they beat within reach of a standard rate, not the lock's (a
+        // 17,280 watch can be guessed as 18,000) or a fraction of it: with
+        // knocks beside it, two in three beats of a 28,800 watch fitted
+        // 19,800, some 2,600 s/d slow.
         let near = crate::timing::lock_rate(&peaks, guess, &[])
             .and_then(|r| crate::timing::OffStandard::nearest_in_reach(guess, r));
-        let another = good as f64 >= LOCK_GOOD_SHARE * slots
+        good as f64 >= LOCK_GOOD_SHARE * slots
             && by_timing::timing_hears_peaks(&peaks, guess, to, &self.pass_cuts(to))
-            && near.is_some_and(|n| !bph.is_multiple_of(n));
-        if another {
-            self.other_rate_due = to + measure::SHORT_SPAN_S;
-        }
-        another
+            && near.is_some_and(|n| !bph.is_multiple_of(n))
     }
 
     /// Whether the lock that holds at `t` (the latest found by then) is

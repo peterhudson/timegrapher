@@ -48,8 +48,8 @@ are found again at the new rate. Knocks as a watch is put back can name
 a rate at which every beat found still looks good. So the lock also goes
 when the timing of the last 10 s hears no watch at the locked rate but
 hears one at the rate those 10 s name, with at least 3 in 4 of its beats
-there, all of them after the lock and clear of breaks, masks and
-silence. Half the locked rate, or another whole fraction of it, never
+there and within 1,000 s/d of a standard rate, all of them after the
+lock and clear of breaks, masks and silence. Half the locked rate, or another whole fraction of it, never
 counts: it can be one side of the same watch gone quiet. After a pause,
 the lock that read the watch is put back. A rate set by hand is never
 let go.
