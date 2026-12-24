@@ -1069,9 +1069,13 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
         return init(paths, o);
     }
     let (m, base, selection) = open_take(paths, o)?;
-    // The take's files in the order a folder of them is joined in, as the
-    // app opens it.
-    if let Ok(files) = take::sound_files(std::slice::from_ref(&base)) {
+    // The files its entries read, in the order they are joined in: never
+    // others that lie in the same folder (#3881), and one gone back to
+    // only once.
+    let named: Vec<PathBuf> = m.recordings.iter().map(|e| base.join(&e.file)).collect();
+    if let Ok(mut files) = take::sound_files(&named) {
+        let mut seen = std::collections::HashSet::new();
+        files.retain(|f| seen.insert(f.clone()));
         crate::long::note_join_order(&files);
     }
     let cal = selection.train.calibre.as_ref();
