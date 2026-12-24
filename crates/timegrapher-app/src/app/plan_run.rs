@@ -676,22 +676,22 @@ impl TimegrapherApp {
         change.is_some()
     }
 
-    /// Whether the take on the bench is one this plan's steps made, by its
-    /// folder's name; `None` for a recording that is no take in the Watches
-    /// folder.
+    /// Whether the take on the bench is one this plan's steps made, in the
+    /// plan's own watch; `None` for a recording that is no take in the
+    /// Watches folder.
     fn last_take_of_plan(&self) -> Option<bool> {
-        let k = &self.bench.keeping;
         let dir = match self.bench.session.saved_to() {
             Some(saved) => saved.to_path_buf(),
-            None => compare_take::folder_of(Path::new(&k.opened_path))?,
+            None => compare_take::folder_of(Path::new(&self.bench.keeping.opened_path))?,
         };
-        let root = library::resolved(&self.watches_root()?);
-        if !library::resolved(&dir).starts_with(root) {
+        let dir = library::resolved(&dir);
+        if !dir.starts_with(library::resolved(&self.watches_root()?)) {
             return None;
         }
-        let run = &self.bench.test.plan_run.as_ref()?.run;
-        let name = dir.file_name()?.to_string_lossy();
-        let of_plan = (run.steps.iter()).any(|s| s.take.as_deref() == Some(&*name));
+        let r = self.bench.test.plan_run.as_ref()?;
+        let takes = library::resolved(&r.watch_dir.join(library::TAKES));
+        let of_plan = (r.run.steps.iter().filter_map(|s| s.take.as_ref()))
+            .any(|name| dir == takes.join(name));
         (of_plan || library::is_take_folder(&dir)).then_some(of_plan)
     }
 
