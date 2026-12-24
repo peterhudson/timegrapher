@@ -73,6 +73,13 @@ fn watches(doc: &Value) -> String {
             )
         }
     }
+    // The app's library may have been moved elsewhere (#3907).
+    if let (true, Some(at)) = (list.is_empty(), doc["library"].as_str()) {
+        s += &format!(
+            " The folder read was {at}. A library moved elsewhere in the app's Settings \
+             has to be named with `library`."
+        );
+    }
     s + &unreadable(doc)
 }
 
@@ -1460,6 +1467,7 @@ mod tests {
     #[test]
     fn the_watches_leads_count_takes_and_say_what_is_missing() {
         let list = json!({"schema": "timegrapher.watches/1",
+            "library": "/home/me/Timegrapher Data",
             "watches": [{"takes": 3}, {"takes": 1}], "unsorted": 1, "unreadable": ["x"]});
         assert_eq!(
             lead(&list).unwrap(),
@@ -1468,6 +1476,13 @@ mod tests {
         );
         let empty = json!({"schema": "timegrapher.watches/1", "watches": [], "unsorted": 0});
         assert_eq!(lead(&empty).unwrap(), "0 watches, 0 takes.");
+        let moved = json!({"schema": "timegrapher.watches/1", "watches": [], "unsorted": 0,
+            "library": "/home/me/Timegrapher Data"});
+        assert_eq!(
+            lead(&moved).unwrap(),
+            "0 watches, 0 takes. The folder read was /home/me/Timegrapher Data. A library \
+             moved elsewhere in the app's Settings has to be named with `library`."
+        );
         let one = json!({"schema": "timegrapher.watch/1", "name": "Pepsi", "unsorted": false,
             "archived": true, "takes": [
                 {"audio": true, "started_utc": "2026-10-20T21:32:00Z"},

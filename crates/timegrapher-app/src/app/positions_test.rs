@@ -773,14 +773,30 @@ impl TimegrapherApp {
         if test.guided.is_some() || self.take_on_show().is_none() || !tests_take {
             return None;
         }
+        Some(lengths_words(&self.settled_lengths()).unwrap_or_else(|| "—".into()))
+    }
+
+    /// How long the watch settled before each stretch measured, by the
+    /// marks an opened take's test kept: none where it kept none.
+    pub(super) fn settled_lengths(&self) -> Vec<f64> {
+        let test = &self.bench.test;
         // Each stretch measured, by the last settling before it.
         let settled = |&(from, _): &(f64, f64)| {
             (test.guided_unused.iter().rev())
                 .find(|u| u.2 == guided::SETTLING && u.0 < from)
                 .map(|u| u.1 - u.0)
         };
-        let lengths: Vec<f64> = test.guided_measured.iter().filter_map(settled).collect();
-        Some(lengths_words(&lengths).unwrap_or_else(|| "—".into()))
+        test.guided_measured.iter().filter_map(settled).collect()
+    }
+
+    /// When an opened take's test began, seconds into the take, by the
+    /// marks it kept: the first after the time before it.
+    pub(super) fn opened_test_began_s(&self) -> Option<f64> {
+        let test = &self.bench.test;
+        let measured = test.guided_measured.first()?.0;
+        let marks = test.guided_unused.iter();
+        let first = marks.filter(|u| u.2 != guided::BEFORE_TEST).map(|u| u.0);
+        Some(first.fold(measured, f64::min))
     }
 
     /// The Positions Test settings' Save as CSV…, Save as Text…, Copy and
