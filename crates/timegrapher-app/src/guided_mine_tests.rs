@@ -1,4 +1,5 @@
-//! A Positions Test of My List (#3062, step A1c).
+//! A Positions Test of positions picked, and one of a My List with typed
+//! angles, made before #3705 (#3062, step A1c).
 
 use super::tests::{six_readings, ten_readings};
 use super::*;
@@ -30,15 +31,15 @@ fn my_list_test() -> (Vec<Stop>, Test) {
 #[test]
 fn a_my_list_test_runs_and_keeps_its_stops() {
     let (stops, t) = my_list_test();
-    assert_eq!(t.list(), List::Mine);
+    assert_eq!(t.list, List::Picked);
     assert_eq!(
         t.order(),
         [Position::CrownUp, Position::DialUp, Position::Up7h30]
     );
     assert_eq!(t.stops(), stops);
-    assert_eq!(turn_title(&t, 2), "All 3 stops measured");
+    assert_eq!(turn_title(&t, 2), "All 3 positions measured");
     let one = Test::of_stops(&stops[..1]).unwrap();
-    assert_eq!(turn_title(&one, 0), "The test's one stop measured");
+    assert_eq!(turn_title(&one, 0), "1 position measured");
     assert!(Test::of_stops(&[]).is_none());
     // Typed angles run too, since step A1d2 (more in
     // `a_my_list_with_typed_angles_runs_and_keeps_them`).
@@ -55,7 +56,7 @@ fn a_my_list_test_runs_and_keeps_its_stops() {
     };
     let full = t.kept(&about).expect("a Positions Test keeps its results");
     assert_eq!(full.stops, stops);
-    assert_eq!(full.list(), List::Mine);
+    assert_eq!(full.list(), List::Picked);
     let json = full.to_json();
     assert!(
         json.contains("\"stops\": [\n    \"3H\",\n    \"CH\",\n    \"7H30\"\n  ]"),
@@ -66,23 +67,23 @@ fn a_my_list_test_runs_and_keeps_its_stops() {
     assert_eq!(kept_table(&full).order, t.order());
 
     let half = Test::after(full.clone());
-    assert_eq!(half.list(), List::Mine);
+    assert_eq!(half.list, List::Picked);
     assert_eq!(half.order(), t.order());
     assert!(half.full.is_some());
     let none = (false, false, false);
     assert_eq!(
         about_text_for(None, Some(&full), none, (List::Six, "Dial Up")),
-        "Start Test runs the same stops again, in the same order, and sets them against these \
-         results."
+        "Start Test runs the same positions again, in the same order, and sets them against \
+         these results."
     );
     assert_eq!(
-        about_text_for(None, None, none, (List::Mine, "Crown Up")),
-        "New Test leads you through the stops of My List."
+        about_text_for(None, None, none, (List::Picked, "Crown Up")),
+        "New Test leads you through the positions picked."
     );
     // Set up by New Test, it names the stop the test begins in (Walter
     // 204).
     assert_eq!(
-        about_text_for(None, None, (true, false, true), (List::Mine, "Crown Up")),
+        about_text_for(None, None, (true, false, true), (List::Picked, "Crown Up")),
         "Wind the watch, then press Start Test on the Listen card. It begins in Crown Up."
     );
 
@@ -92,7 +93,7 @@ fn a_my_list_test_runs_and_keeps_its_stops() {
     let kept = six.kept(&about).unwrap();
     assert!(kept.stops.is_empty());
     assert!(!kept.to_json().contains("stops"));
-    assert_eq!(Test::after(kept).list(), List::Six);
+    assert_eq!(Test::after(kept).list, List::Six);
 }
 
 /// A results file whose `stops` this build can't read (a later build's

@@ -64,6 +64,8 @@ pub struct Earlier<'a> {
     /// The lift angles the two were read at, full wind first, as
     /// [`session::comparison`] takes them.
     pub lifts: [Option<f64>; 2],
+    /// The positions it was of, read or not.
+    pub picked: &'a [Position],
 }
 
 /// When a take began, as its folder's name records it (the app and
@@ -368,14 +370,15 @@ fn table(rows: &[Vec<String>], head: usize, summary: usize) -> String {
 /// The 24 hour half set against the full-wind test
 /// ([`session::comparison`], as the app's pane reads it): each position's
 /// rate and amplitude at full wind and now, and the change, then Im and
-/// Ie. Positions read in only one of the two are left out, and Im and Ie
-/// where the later test's `list` doesn't hold the six.
+/// Ie. Positions read in only one of the two are left out.
+/// Im and Ie only where both were of the six.
 fn comparison(
     e: Earlier,
     (later, list): (&[SourcedFigures], &[Position]),
     name: &dyn Fn(Position) -> String,
 ) -> String {
-    let Some(c) = session::comparison(e.figures, e.hours.hours, later, e.lifts) else {
+    let picked = [e.picked, list];
+    let Some(c) = session::comparison(e.figures, e.hours.hours, later, e.lifts, picked) else {
         return String::new();
     };
     // The hours at the precision of their source, as the pane and the CSV
@@ -427,7 +430,7 @@ fn comparison(
     }
     let mut out = format!("\nAgainst the Full-Wind Test, {now}\n\n");
     out += &table(&rows, 3, 0);
-    if crate::stop::table::holds_the_six(list) {
+    if c.six {
         out.push('\n');
         out += &facts(&[
             (session::IM_NAME, unit(signed(c.im, r), " s/d")),
@@ -460,8 +463,8 @@ fn notes(readings: &[Reading], ix: &StateIndices, name: &dyn Fn(Position) -> Str
 }
 
 /// The conditions found in one position's measurement, as plain facts:
-/// no regular beat, clipping, a short stretch of beats, and how its beat
-/// error and sides were read.
+/// no regular beat, clipping, a short stretch of beats, how its beat
+/// error and sides were read, and what was left out as another watch's.
 pub fn conditions(label: &str, bph_set: Option<u32>, m: &Measurement) -> Vec<String> {
     let mut out = Vec::new();
     if !m.watch_heard {
@@ -478,6 +481,12 @@ pub fn conditions(label: &str, bph_set: Option<u32>, m: &Measurement) -> Vec<Str
             format!("{label}: clipping on {pct:.0}% of beats")
         });
     }
+    // Another watch heard in part of it (#3723); alone, it is said above.
+    let part = |r: &&(u32, f64)| m.watch_heard && r.1 >= 0.5;
+    out.extend(
+        (m.other_rates_s.iter().filter(part))
+            .map(|(bph, s)| format!("{label}: {s:.0} s heard at {bph} bph left out")),
+    );
     out.extend(m.caveats.iter().filter_map(|c| caveat_condition(label, c)));
     out
 }

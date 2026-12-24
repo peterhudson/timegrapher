@@ -357,6 +357,13 @@ impl TimegrapherApp {
             breaks.dedup();
             live.set_breaks(breaks);
         }
+        self.settles_changed();
+    }
+
+    /// A settling began, moved or went: the engine leaves it out from now
+    /// on, not only once something else masks it again (#3740), and what
+    /// was read is read again.
+    pub(super) fn settles_changed(&mut self) {
         self.mask_engine();
         self.bench.take.rev.breaks += 1;
     }

@@ -763,3 +763,25 @@ fn a_stopped_test_is_not_offered(app: &mut TimegrapherApp, takes: &Path, stop: &
     assert!(st.rows().is_empty());
     st.listed = None;
 }
+
+/// A plan's Dynamic Poise takes nothing from its pane: Wind at Let Down and
+/// a test picked in Compare With there, its take is marked with neither,
+/// and the pane keeps both (#3705).
+#[test]
+fn a_plans_dynamic_poise_takes_no_wind_from_its_pane() {
+    use crate::app::plan_run::tests::{bench, T0};
+    use timegrapher_core::plan::{Plan, Step};
+    let plan = Plan {
+        name: "Poise".into(),
+        steps: vec![Step::dynamic_poise()],
+    };
+    let mut b = bench("poise-own", &[plan]);
+    b.app.bench.test.poise_compare.let_down = true;
+    b.app.bench.test.poise_compare.picked = Some(b.watch_dir.join("another"));
+    b.app.start_plan_at(T0);
+    b.until(T0, "the poise test began", |a| a.guided_running());
+    let mark = b.app.poise_mark();
+    assert_eq!((mark.wind, mark.compare_with), (None, None));
+    let st = &b.app.bench.test.poise_compare;
+    assert!(st.let_down && st.picked.is_some(), "the pane's own stay");
+}

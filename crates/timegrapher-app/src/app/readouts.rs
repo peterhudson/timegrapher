@@ -702,7 +702,13 @@ impl TimegrapherApp {
             // Its sound read again at another beat rate (#3692).
             Wait::Analysing
         } else {
-            self.rate_named().unwrap_or(Wait::NoBeatsHeard)
+            let no_run = r.is_some_and(|r| r.no_run);
+            let fact = if no_run {
+                Wait::NoRun
+            } else {
+                Wait::NoBeatsHeard
+            };
+            self.rate_named().unwrap_or(fact)
         };
         if let Some(r) = r {
             // Another watch's beats, heard at another rate (#3450).
@@ -1175,12 +1181,39 @@ impl TimegrapherApp {
 
     /// The reading the cards show: the newest, or where the strip is
     /// moved off the newest beats, the one ending at its newest edge, as
-    /// the sound panes show that moment.
+    /// the sound panes show that moment. At the end of a stopped take whose
+    /// last position holds only another watch, the one in that watch's
+    /// part, which names its rate (#3723).
     pub(super) fn card_reading(&self) -> Option<LiveReading> {
+        if let Some(r) = self.reading_of_other_watch() {
+            return Some(r);
+        }
         match self.bench.panes_view.strip_end {
             Some(_) => self.reading_at_time(self.strip_end_s()),
             None => self.reading(),
         }
+    }
+
+    /// With the strip at a stopped or opened take's end, its reading where
+    /// the other watch was last heard, if the position the take ends in
+    /// holds that watch alone. The strip ends before that part, at the
+    /// take's own last beat. Under [`measure::SHORT_SPAN_S`] of the take's
+    /// own beats there don't count: they give no figures. While listening,
+    /// the log names no other watch, so there is none.
+    fn reading_of_other_watch(&self) -> Option<LiveReading> {
+        if self.strip_looking_back(self.strip_end_s()) {
+            return None;
+        }
+        let live = self.engine_read()?;
+        let o = live.log_other_rates().last()?;
+        let from = self.current_spans().last()?.0;
+        let from = self.bench.session.audio_of(from).unwrap_or(from);
+        let beats = live.beats();
+        let own = &beats[beats.partition_point(|b| b.time < from)..];
+        let own = own.iter().filter(|b| b.is_good()).count() as f64;
+        let r = (o.to_s > from).then(|| live.reading_at(o.to_s, self.bench.take.average_s))?;
+        let own_s = own * 3600.0 / f64::from(r.bph?);
+        (own_s < measure::SHORT_SPAN_S).then_some(r)
     }
 
     /// The figures the reading cards showed each whole second over the
@@ -2378,7 +2411,22 @@ impl TimegrapherApp {
             no_regular_beat,
         );
         let hover = reading.and_then(no_watch_why);
-        (line, no_watch_below(self.running()).to_string(), hover)
+        let named = reading.and_then(|r| {
+            r.caveats.iter().find_map(|c| match c {
+                Caveat::SetRateDisagrees { heard } => Some(*heard),
+                _ => None,
+            })
+        });
+        // Waiting won't read a watch at another rate than the one set
+        // (#3743).
+        let below = match named.filter(|_| self.running()) {
+            Some(heard) => format!(
+                "To read it, set the beat rate to {heard} on the Calibre card, or check \
+                 that the right watch is picked there."
+            ),
+            None => no_watch_below(self.running()).to_string(),
+        };
+        (line, below, hover)
     }
 
     /// Recording chosen while a stopped microphone session is in hand: the

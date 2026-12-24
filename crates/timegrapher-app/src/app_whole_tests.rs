@@ -2011,15 +2011,31 @@ fn a_stopped_take_masked_reads_its_profile_as_its_file_does() {
         ..Default::default()
     };
     let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    let few = Some(timegrapher_core::measure::Wait::NoRun.title());
     let mut app = stopped_listened(&base, &audio, |a| a.set_average(10.0));
-    let (k, mask) = mask_before_kept(&mut app, 15.0);
-    let mut file = opened_masked(&base.join("live"), mask);
-    let mut end = mask.1 + 0.5;
-    while end <= (k + 2.0).min(app.latest_s()) {
-        let stopped = profile_shown_at(&mut app, end);
-        assert!(stopped.is_ok(), "at {end}: {stopped:?}");
-        assert_eq!(stopped, profile_shown_at(&mut file, end), "at {end}");
-        end += 0.5;
+    // The moments picked by hand, not by which sounds this machine kept:
+    // near the take's end, where the cards say too few beats in a row and
+    // the profile still draws (#3690), then in its middle.
+    let near_end = (49.17, few);
+    let (mut k, mut file) = (0.0, TimegrapherApp::with_devices(Vec::new(), None));
+    for (at, says) in [near_end, (31.0, None)] {
+        app.set_masked(Vec::new());
+        let kept = app.bench.results.sound_history[0].1.clone();
+        app.bench.results.sound_history = vec![(at, kept)];
+        let mask;
+        (k, mask) = mask_before_kept(&mut app, at);
+        app.poll_stop_read();
+        file = opened_masked(&base.join("live"), mask);
+        for a in [&app, &file] {
+            assert_eq!(a.cards_unheard().map(|w| w.0), says, "{at}");
+        }
+        let mut end = mask.1 + 0.5;
+        while end <= (k + 2.0).min(app.latest_s()) {
+            let stopped = profile_shown_at(&mut app, end);
+            assert!(stopped.is_ok(), "at {end}: {stopped:?}");
+            assert_eq!(stopped, profile_shown_at(&mut file, end), "at {end}");
+            end += 0.5;
+        }
     }
     // No Stop read (it failed): worked out from the sound kept, with the
     // live engine's beats, never Masked.

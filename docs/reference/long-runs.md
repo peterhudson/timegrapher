@@ -95,8 +95,13 @@ share would be read twice), is read whole. A take whose entries name several
 recordings is read whole as its folder, in the order above; masks in such
 a take, or entries naming two clock logs, are refused rather than placed
 wrong. The JSON's `input.settings` gives the session file read as `take`,
-the stretches left out by hand as `masked`, and the stretches read, audio
+the stretches left out as `masked`, and the stretches read, audio
 seconds, as `stretches` (null when the take is read whole).
+
+A folder of recordings with no `session.toml`, given alone, is read at
+the calibre, escapement, beat rate and lift angle its `session.json`
+says it was recorded with, as the app opens it, with the flags given
+first.
 
 Options as for `analyze` (`--bph`, `--lift`, `--notch`, `--highpass`),
 plus three that name the periodic components after wheels:

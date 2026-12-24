@@ -649,9 +649,6 @@ pub struct TakesContext<'a> {
     pub plans_open: &'a std::collections::BTreeSet<String>,
     pub plans_running: &'a [String],
     pub now_unix: f64,
-    /// How many stops the Positions Test's list has, for a plan step's
-    /// words.
-    pub list_n: usize,
 }
 
 impl TakesContext<'_> {
@@ -2883,7 +2880,6 @@ mod tests {
                 plans_open: &crate::watches::NO_PLANS_OPEN,
                 plans_running: &[],
                 now_unix: 0.0,
-                list_n: 6,
             };
             let ctx = egui::Context::default();
             crate::theme::install(&ctx);
@@ -3004,7 +3000,6 @@ mod tests {
             plans_open: &crate::watches::NO_PLANS_OPEN,
             plans_running: &[],
             now_unix: 0.0,
-            list_n: 6,
         };
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);

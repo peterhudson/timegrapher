@@ -27,7 +27,7 @@ menu.
 | --- | --- | --- | --- |
 | | **Series** (three icons, at the left) | Turns each chart on or off: Rate, Amplitude, Beat Error. The charts sit beside the table, or above it in a narrow pane: each position a dot on a lane of its own, with a bar through it for its ± where it has one, Horizontal then Vertical, the averages as grey dashed lines. With all three off, the table stands alone. | To see at a glance which position stands out, or to give the table the whole pane. |
 | | **New Test** | Sets a test up on a clear Bench and starts nothing; **Start Test** on the Listen card starts it. **Cancel Test** takes its place until then. Sound not saved is asked about first. | To begin. |
-| | **6 \| 10** | Which positions the next test measures: the six, or ten with the four 45° stops between the upright ones. Each one's hover lists them in order. Greyed while a test runs, and for a 24-hour half, which runs the list of its full-wind test. | Ten adds the 45° stops to the table and its Average. |
+| | **Positions** (its button the number picked) | Which positions the next test measures: **Dial Up/Down**, **4 Verticals**, **6 Positions**, **10 Positions**, or any of the ten boxes you tick. The line under the boxes gives the order, which is always the same. Greyed while a test runs, and for a 24-hour half, which runs its full-wind test's positions. | Ten adds the 45° stops to the table and its Average. A few positions make a short test of just those. |
 | | **Wind** | For a watch picked in the Watches view: **Full Wind**, just after winding, or **24 Hours After**, set against a full-wind test picked in **Compare With**. | To run the 24-hour half of the comparison (below). |
 | | **Load Full Wind…** | With no watch picked, loads the full-wind half from a file. | The same, without a watch. |
 | 1 | **Settle** | The seconds the watch settles after each turn before it is measured: 20 s unless set, 5 to 600 s. A field to type in, with a menu of 10, 20, 30 and 60 s. | A balance takes some seconds to steady after the watch is turned. |
@@ -127,7 +127,7 @@ you press nothing between positions.
 | 9 | A position's row | Its name with both codes ("Crown Left (CL, 6H)"), its rate, its rate less the average of the positions measured (**From Average**), its amplitude and its beat error (as a size). Rate, amplitude and beat error each carry their ± (M7), "+2.1 ± 0.3", where core gives one; From Average, Average and Largest Difference carry none. The position under way reads "Settling…", then "Measuring…", then its figures so far. |
 | 10 | **Average** | The mean rate, amplitude and beat error over the positions measured: X in M8, the usual letter for it on a timegrapher. The Beat Error average, the beat error's Largest Difference and the largest beat error are over the positions read from one source, the unlock where any is; when a position is left out, a note under the table says which: "The Beat Error figures across positions use only the 5 positions read from the unlock; Crown Down (CD, 9H), read from the drop, is left out." With fewer than two from that source there is no Beat Error average. |
 | 11 | **Largest Difference** | The highest less the lowest of each: D (for difference) for the rate. |
-| 12 | Vertical less horizontal | The mean of the crown positions less the mean of dial up and dial down, for rate and amplitude: DVH (difference, vertical less horizontal). |
+| 12 | Vertical less horizontal | The mean of the crown positions less the mean of dial up and dial down, for rate and amplitude: DVH (difference, vertical less horizontal). Only when all six positions were picked. |
 
 Under the table, **Largest beat error** gives the largest of the
 positions' beat errors with its ±, and the position it was read in:
@@ -207,7 +207,8 @@ The pane adds a **Full Wind Against N Hours** table, such as "Full
 Wind Against 24.1 Hours": each position's rate
 and amplitude at full wind and now, and the change; the largest change in
 rate with crown right left out (**Im**); and the size of the change in the
-mean rate (**Ie**). M8 gives how each is worked out.
+mean rate (**Ie**). M8 gives how each is worked out. Im and Ie are there
+only when both tests had all six positions picked.
 
 Saving the session keeps the 24-hour test's results with the full-wind
 results it was set against. Opened again later, the take shows its own
