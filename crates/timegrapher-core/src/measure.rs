@@ -2169,7 +2169,7 @@ mod tests {
         assert_eq!(
             w.text(),
             "The figures are read at 18000 bph, and the beats here were heard at 28800 bph. To \
-             read them, set the beat rate to 28800 in the opened take."
+             read them, set the beat rate to 28800."
         );
     }
 
