@@ -3,7 +3,7 @@ its last.
 
   cut_corpus.py SOURCE CUT [--files N]
 
-SOURCE is a corpus checkout with its audio fetched. CUT, which must not
+SOURCE is a corpus checkout, its audio fetched or not. CUT, which must not
 exist yet, gets the same layout: corpus.json, and takes/<id>/ for each take,
 with only the first N sound files (3 by default) of each take, in the order
 corpus.json lists them, and its last. A take's last file is often short (the
