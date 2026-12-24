@@ -35,7 +35,9 @@ For each open pull request to main it works out:
 Then, when AUTO_MERGE allows it and the pull request has the `slot` label
 (the coordinator's pacing), from the same repository:
 
-- a draft whose gates are all CLEAR is marked ready, which starts full CI;
+- a draft whose gates are all CLEAR is marked ready, which starts full CI. If
+  main's changes would stop its merge (the rule below), main is merged in
+  first, so that full CI doesn't run on a head that can't merge (#3785);
 - a ready one is merged at its head once its gates are all CLEAR, every
   required check on main's ruleset has concluded success there (skipped is
   not success), GitHub says it is mergeable and clean, and main has changed
@@ -45,6 +47,9 @@ Then, when AUTO_MERGE allows it and the pull request has the `slot` label
 - one that only main's changes hold up gets main merged in, when git merges
   it without a conflict. CI then runs again at the new head, with macOS's
   tests standing from the head before (tested_at.py).
+
+One whose gates are all CLEAR and that conflicts with main says so in its
+status, draft or ready: GitHub starts no CI run on it until main is merged in by hand.
 """
 
 import base64
@@ -123,6 +128,8 @@ DEFAULT_REQUIRED_CHECKS = (
 # link check reads these pages (held to the tree by test_gates.py), and most
 # pull requests edit the first.
 PLAIN_DOCS = ("docs/reference/app.md", "docs/developer/")
+
+CONFLICT = "conflict: merge main by hand"
 
 COMPARE_FILE_CAP = 300  # the compare API lists at most this many files
 
@@ -372,13 +379,16 @@ def plan(pr, gates, checks_ok, checks_bad, behind, mergeable_state, auto):
     same_repo = pr["head"]["repo"] and pr["head"]["repo"]["full_name"] == pr["base"]["repo"]["full_name"]
     if gates != "success":
         return None, ""
+    if pr.get("mergeable") is False:
+        return None, CONFLICT
     if pr["draft"]:
         if SLOT not in labels:
             return None, "next: slot label"
         if auto == "off" or not same_repo:
             return None, "auto off" if auto == "off" else "fork: by hand"
-        return "ready", "marking ready"
-    if not checks_ok:
+        if not behind:
+            return "ready", "marking ready"
+    elif not checks_ok:
         return None, f"CI: {len(checks_bad)} of the required checks not green yet"
     if behind:
         files = ", ".join(behind)[:60]
@@ -483,7 +493,7 @@ def merge_main_in(api, repo, pr, main_sha):
         )
     except urllib.error.HTTPError as err:
         if err.code == 409:
-            return None, "conflict: merge main by hand"
+            return None, CONFLICT
         print(f"#{pr['number']}: merging main in: {err.code} {err.read().decode(errors='replace')[:300]}")
         return None, f"merging main in refused ({err.code}): merge it by hand"
     if made is None or [p["sha"] for p in made["parents"]] != [head, main_sha]:
@@ -562,22 +572,22 @@ def evaluate(api, repo, number, required, auto, log, summary):
     if state == "success" and not pr["draft"]:
         runs = api.pages(f"/repos/{repo}/commits/{head}/check-runs", key="check_runs", limit=5)
         checks_ok, checks_bad = checks_state(runs, required)
-        if checks_ok:
-            main_sha = api.get(f"/repos/{repo}/branches/main")["commit"]["sha"]
-            cmp = api.get(f"/repos/{repo}/compare/{main_sha}...{head}")
-            if cmp["behind_by"]:
-                base = cmp["merge_base_commit"]["sha"]
-                gained = api.get(f"/repos/{repo}/compare/{base}...{main_sha}")
-                main_files = [f["filename"] for f in gained.get("files", [])]
-                behind = behind_main_problems(files, main_files, len(main_files) >= COMPARE_FILE_CAP)
-            if not behind:
-                # GitHub counts a pending `gates` status against "clean", so
-                # post the CLEAR before asking.
-                set_status(api, repo, head, state, describe(parts, "CI green; merging if GitHub says clean"))
-                live = mergeable_state(api, repo, number)
-                if live["head"]["sha"] != head:
-                    return  # a push landed; its own run judges it
-                merge_state = live.get("mergeable_state") or "unknown"
+    if checks_ok or (state == "success" and pr["draft"] and SLOT in labels):
+        main_sha = api.get(f"/repos/{repo}/branches/main")["commit"]["sha"]
+        cmp = api.get(f"/repos/{repo}/compare/{main_sha}...{head}")
+        if cmp["behind_by"]:
+            base = cmp["merge_base_commit"]["sha"]
+            gained = api.get(f"/repos/{repo}/compare/{base}...{main_sha}")
+            main_files = [f["filename"] for f in gained.get("files", [])]
+            behind = behind_main_problems(files, main_files, len(main_files) >= COMPARE_FILE_CAP)
+    if checks_ok and not behind:
+        # GitHub counts a pending `gates` status against "clean", so
+        # post the CLEAR before asking.
+        set_status(api, repo, head, state, describe(parts, "CI green; merging if GitHub says clean"))
+        live = mergeable_state(api, repo, number)
+        if live["head"]["sha"] != head:
+            return  # a push landed; its own run judges it
+        merge_state = live.get("mergeable_state") or "unknown"
 
     action, note = plan(pr, state, checks_ok, checks_bad, behind, merge_state, auto)
     new = None
@@ -601,13 +611,18 @@ def evaluate(api, repo, number, required, auto, log, summary):
         )
         summary.append(f"#{number}: marked ready")
     elif new:
+        then = (
+            "Gates marks it ready there, which starts full CI."
+            if pr["draft"]
+            else f"CI runs again there; macOS's tests stand from {head[:7]}."
+        )
         comment(
             api,
             repo,
             number,
             f"Gates: merged main in at {new}, from {head}.\n\n"
             f"Main had changed since this branch's base: {', '.join(behind[:10])}. The CLEARs at {head[:7]} "
-            f"carry to {new[:7]}. CI runs again there; macOS's tests stand from {head[:7]}. "
+            f"carry to {new[:7]}. {then} "
             "Fetch the branch before you push to it.",
         )
     elif action == "merge":
