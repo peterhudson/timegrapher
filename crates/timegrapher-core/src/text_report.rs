@@ -45,7 +45,7 @@ pub struct Header {
     pub calibre: Option<String>,
     /// The beat rate set or found. On Auto off every standard rate the
     /// Beat Rate line gives the first reading's rate heard instead
-    /// ([`crate::set_rate::off_standard_text`]).
+    /// ([`crate::set_rate::test_off_standard_text`]).
     pub bph: Option<u32>,
     pub lift_angle_deg: Option<f64>,
     pub settle_s: Option<f64>,
@@ -212,8 +212,7 @@ pub fn poise(header: &Header, readings: &[Reading]) -> String {
 }
 
 /// The heading: the test's name, then the watch and how it was read, a
-/// line each, with the names lined up. The beat rate heard is the first
-/// reading's with a watch in it: a first stop can be empty.
+/// line each, with the names lined up.
 fn heading_of(title: &str, h: &Header, readings: &[Reading]) -> String {
     let mut lines: Vec<(&str, String)> = Vec::new();
     let mut add = |k, v: Option<String>| {
@@ -226,10 +225,7 @@ fn heading_of(title: &str, h: &Header, readings: &[Reading]) -> String {
     add("Calibre", h.calibre.clone());
     add(
         "Beat Rate",
-        readings
-            .iter()
-            .find(|r| r.measurement.watch_heard)
-            .and_then(crate::set_rate::off_standard_text)
+        crate::set_rate::test_off_standard_text(readings)
             .or_else(|| h.bph.map(|b| format!("{} bph", grouped(u64::from(b))))),
     );
     add(

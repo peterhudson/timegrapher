@@ -581,6 +581,24 @@ fn reading_ends_notes_only_a_reading_the_stand_moved_during() {
     assert!(note.contains("moved 2.0°"), "{note}");
 }
 
+/// Knocked past the end of its range and across the gap, the rotation
+/// reads near its other limit: the note gives the way round it went, not
+/// the rest of the turn (#3855), and the reading is flagged all the same.
+#[test]
+fn a_knock_across_the_gap_is_noted_by_the_shorter_way_round() {
+    let (mut t, w, _) = wide();
+    // 270°, its limit 300°.
+    t.turn(Position::H3).unwrap();
+    t.reading_starts().unwrap();
+    let at = w.bus.bus().position(ROTATION).unwrap();
+    // 48° by hand: 546 counts, to 318°, which reads −42°.
+    w.bus
+        .bus()
+        .turn_by_hand(ROTATION, (at + 546) % COUNTS_PER_TURN);
+    let note = t.reading_ends().unwrap().words("CU");
+    assert!(note.contains("moved 48.0°"), "{note}");
+}
+
 /// A stand is turned for a test only once Set Up has kept both servos'
 /// zeros and limits: one not kept, or kept part way, is refused.
 #[test]

@@ -78,6 +78,15 @@ impl TimegrapherApp {
             && id.is_some_and(|id| self.stands.motions.get(id).is_some_and(|m| m.turning()))
     }
 
+    /// Whether the station's stand is held where nobody knows, as once
+    /// Stop Plan ended the turn the E-STOP had stopped part way: a test or
+    /// plan started since names no position either, until its turn (#3854).
+    fn held_lost(&self) -> bool {
+        !self.opened_position()
+            && self.stand_doing() == Some(position_card::StandDoing::EStopped)
+            && self.stand_lost()
+    }
+
     /// Whether a test's stand was read away from the position it holds the
     /// watch in (#3708), which the test's next turn makes good.
     fn knocked(&self) -> bool {
@@ -102,6 +111,7 @@ impl TimegrapherApp {
     pub(super) fn names_no_position(&self) -> bool {
         self.position_not_known()
             || self.held_part_way()
+            || self.held_lost()
             || self.knocked()
             || self.run_lost()
             || self.bench.test.reserve_unread
@@ -224,9 +234,15 @@ impl TimegrapherApp {
         (self.bench.take.not_known).is_some_and(|n| n.open && n.from == 0.0 && !n.named)
     }
 
-    /// The take's position as its files name it: none while never placed.
+    /// Whether the take's files name no position: never placed, or a run's
+    /// whose stand hasn't reached its first one yet (#3876).
+    fn unnamed(&self) -> bool {
+        self.never_placed() || self.reserve_first_turning()
+    }
+
+    /// The take's position as its files name it: none while in none.
     pub(super) fn position_code(&self) -> String {
-        match self.never_placed() {
+        match self.unnamed() {
             true => String::new(),
             false => self.bench.take.position.code().into(),
         }
@@ -246,6 +262,7 @@ impl TimegrapherApp {
     /// stand is masked, and goes with that pick.
     pub(super) fn listed_code(&self, code: String) -> Option<String> {
         match code.is_empty() {
+            _ if self.reserve_first_turning() => None,
             false => Some(code),
             true if self.never_placed() => None,
             true => {

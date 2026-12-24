@@ -1474,7 +1474,9 @@ table, the averages, the largest differences and those lines, as a CSV file a
 spreadsheet opens; **Copy** puts the same on the clipboard with tabs
 between the columns. Both are written by core `csv_report::positions`,
 the one writer `timegrapher session` uses for `positions-report.csv`
-(#2851). Units are in brackets in every head (`Beat Rate (bph)`,
+(#2851). On Auto off every standard rate, its Beat Rate line gives the
+rate heard, "Auto, 17571 bph heard", as Save as Text… does (#3882). Units
+are in brackets in every head (`Beat Rate (bph)`,
 `Rate (s/d)`). Each Rate, Amplitude and Beat Error has a Standard Error
 column after it: the text the table writes after its "±", at the
 figure's place and rounded up (core `figure_text::pm_text`), empty where
@@ -3159,7 +3161,8 @@ colour, for 1.5 s of sound, so tapping a microphone shows which station
 it is. **Remove
 Station**, at the bottom right while there are two stations or more,
 forgets its name and microphone choice, closes its tab (asking first, as
-above, where the tab is listening or holds sound not saved) and touches
+above, where the tab is listening, runs a test plan or holds sound not
+saved) and touches
 nothing saved. The **Add Station** tile adds a station named "Station N" by the first
 number no station is shown as, on the first microphone listed that no station
 has, none when every one is taken or none are listed yet. Under it,
