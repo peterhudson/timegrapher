@@ -1299,8 +1299,15 @@ pub(crate) fn measure_reading_joined(
     let map = |t: f64| holes.true_time(t);
     let in_range: Vec<Beat> = log.beats[stretch_beats(&log.beats, from_s, to_s)].to_vec();
     let beats = holes.beats(&in_range);
-    let cuts = holes.fit_cuts(&beats);
     let (from_t, to_t) = (map(from_s), map(to_s));
+    // A hole outside the reading, or at its edge, cuts nothing in it
+    // (#3930). Its sound ends just before `to_s`: a pause there adds its
+    // gap to `to_t`.
+    let cuts = if holes.clear(from_t, map(to_s - crate::clean::EDGE_S)) {
+        Cuts::none().fit_cuts(&beats)
+    } else {
+        holes.fit_cuts(&beats)
+    };
     let part = window_part_s(&log.amplitude_windows);
     let windows = scatter_windows(&holes, &beats, log.bph, from_t, to_t, part);
     let rates: Vec<f64> = windows.iter().map(|w| w.fit.rate_s_per_day).collect();
