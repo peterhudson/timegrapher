@@ -271,7 +271,7 @@ impl TimegrapherApp {
         let now = self.heard_now().map(|n| n + late);
         if let (Some(from), Some(at)) = (self.now_known(now), now) {
             self.bench.session.settle_after_turn(from, at);
-            self.bench.take.rev.breaks += 1;
+            self.settles_changed();
         }
     }
 
@@ -436,7 +436,7 @@ impl TimegrapherApp {
     fn never_moved(&mut self, picked: (f64, f64), at: Position) {
         let written = self.bench.session.take_back_moves(picked, at);
         self.bench.take.position = at;
-        self.bench.take.rev.breaks += 1;
+        self.settles_changed();
         if let Err(e) = written {
             self.session_write_failed(&e);
         }
@@ -458,7 +458,7 @@ impl TimegrapherApp {
                 Some(from) => session.settle_after_turn(from, at),
                 None => session.start_settle(at),
             }
-            self.bench.take.rev.breaks += 1;
+            self.settles_changed();
         }
     }
 
@@ -479,7 +479,7 @@ impl TimegrapherApp {
     pub(super) fn held_settling(&mut self, now: Option<f64>) {
         if let Some(at) = now.filter(|_| self.settles_now()) {
             if self.bench.session.settle_through(at) {
-                self.bench.take.rev.breaks += 1;
+                self.settles_changed();
             }
         }
     }
