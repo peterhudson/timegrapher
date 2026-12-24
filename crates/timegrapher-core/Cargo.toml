@@ -6,6 +6,51 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
+# One test program (tests/all.rs), not one for each file (#3774).
+autotests = false
+
+[[test]]
+name = "all"
+
+# Apart from the rest: CI's regress job builds and runs these alone
+# (.github/workflows/ci.yml).
+[[test]]
+name = "equivalence"
+
+[[test]]
+name = "live_lag"
+
+[[test]]
+name = "take_context"
+
+[[test]]
+name = "wheel_lines"
+
+# These set environment variables, which every test of a program shares
+# when `cargo test` runs them.
+[[test]]
+name = "every_reader_stale_files"
+
+[[test]]
+name = "library_reading_inputs"
+
+[[test]]
+name = "settings_folder"
+
+[[test]]
+name = "stand_find_stop"
+
+[[test]]
+name = "stand_pairing"
+
+[[test]]
+name = "stand_still_at"
+
+[[test]]
+name = "stored_clock"
+
+[[test]]
+name = "take_note"
 
 [dependencies]
 claxon = "0.4"

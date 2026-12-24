@@ -176,6 +176,11 @@ fn after_stop_every_pane_is_on_the_cards_clock() {
         let mean = twos.iter().sum::<f64>() / twos.len() as f64;
         assert!((mean - card(&app)).abs() < 0.2, "{what}: 2 s, {mean}");
         assert_near(&twos, &dist_rates_2s(&mut opened), what);
+        // Values kept from the live engine are never carried on from.
+        let kept = &mut app.bench.panes_view.dist.rate_2s;
+        assert!(kept.stopped, "{what}");
+        (kept.stopped, kept.values[0].1) = (false, 999.0);
+        assert_eq!(dist_rates_2s(&mut app), twos, "{what}");
         assert_near(&table, &table_rates(&opened), what);
         assert_eq!(steady(&app), steady(&opened), "{what}");
     }

@@ -98,12 +98,13 @@ impl TimegrapherApp {
 
     /// Whether the card names none: its stand's isn't known or was knocked
     /// from it in a test, the E-STOP stopped it part way, or the take opened never was in one
-    /// ([`Self::opened_not_known`]).
+    /// ([`Self::opened_not_known`]) or is a run whose results can't be read.
     pub(super) fn names_no_position(&self) -> bool {
         self.position_not_known()
             || self.held_part_way()
             || self.knocked()
             || self.run_lost()
+            || self.bench.test.reserve_unread
             || !self.bench.session.mic() && self.bench.session.unplaced()
     }
 
@@ -228,6 +229,15 @@ impl TimegrapherApp {
         match self.never_placed() {
             true => String::new(),
             false => self.bench.take.position.code().into(),
+        }
+    }
+
+    /// The position a problem report names: none for a run whose results
+    /// can't be read either (Norm 268 on #3886).
+    pub(super) fn reported_position(&self) -> String {
+        match self.bench.test.reserve_unread {
+            true => String::new(),
+            false => self.position_code(),
         }
     }
 

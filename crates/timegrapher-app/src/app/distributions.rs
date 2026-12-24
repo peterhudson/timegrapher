@@ -876,7 +876,7 @@ fn value_grid(g: egui_plot::GridInput) -> Vec<GridMark> {
 pub(super) struct RateTwoS {
     /// Read of the take just stopped, not of the live engine, whose beats
     /// differ a little.
-    stopped: bool,
+    pub(super) stopped: bool,
     first: Option<f64>,
     beats: usize,
     bph: Option<u32>,

@@ -200,8 +200,8 @@ take or one opened. It corrects the position record after the fact.
   painted stretch on the track to take the painting off.
 - Drag a change of position along the track to move it.
 - Greyed during a Power Reserve Test, during or after a Positions Test
-  (the test's take keeps its own positions), and while nothing is on show
-  yet.
+  (the test's take keeps its own positions), on a Power Reserve take whose
+  results can't be read, and while nothing is on show yet.
 
 ---
 
