@@ -1038,7 +1038,7 @@ impl TimegrapherApp {
                     }
                 }
                 if s.streamed == Streamed::No {
-                    self.info_msg(format!(
+                    self.done_msg(format!(
                         "Saved {} of sound in {}",
                         length_text(s.secs),
                         copy.dir.display()
@@ -2110,6 +2110,27 @@ impl TimegrapherApp {
     pub(super) fn info_msg(&mut self, m: String) {
         applog::info(&m);
         self.message = Some((m, false));
+    }
+
+    /// Say that a stand's failure stopped what listened, and why.
+    pub(super) fn stand_error(&mut self, m: String) {
+        self.error(m);
+        self.stand_said = self.message.as_ref().map(|(m, _)| m.clone());
+    }
+
+    /// Say that the take is saved, or its test read again. Why a stand
+    /// stopped it stays while it is on the status bar, `m` under it in
+    /// place of any such line before (#3742). Any other message goes: a
+    /// save that works puts right the one that failed.
+    pub(super) fn done_msg(&mut self, m: String) {
+        let shown = self.message.as_ref().filter(|(_, error)| *error);
+        let why = (self.stand_said.clone())
+            .filter(|why| shown.is_some_and(|(all, _)| all.starts_with(why.as_str())));
+        self.info_msg(m);
+        if let (Some(why), Some((m, error))) = (why, self.message.as_mut()) {
+            *m = format!("{why}\n{m}");
+            *error = true;
+        }
     }
 
     pub(super) fn refuse_faulted_recording(&mut self) -> bool {

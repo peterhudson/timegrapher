@@ -293,7 +293,7 @@ impl TimegrapherApp {
         self.bench.recording.kept_live.writing = None;
         match written {
             (Ok(dir), Some(u)) => {
-                self.info_msg(format!(
+                self.done_msg(format!(
                     "Kept {} of analysis in {} ({}), without the sound.",
                     length_text(u.total_s),
                     dir.display(),
@@ -724,7 +724,7 @@ impl TimegrapherApp {
         match done {
             Ok(dir) => {
                 let size = folder_size(&dir);
-                self.info_msg(format!(
+                self.done_msg(format!(
                     "Kept the analysis of {} of sound in {}, without the sound ({}).",
                     length_text(job.total_s),
                     dir.display(),
