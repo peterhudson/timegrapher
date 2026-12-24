@@ -295,7 +295,11 @@ impl TimegrapherApp {
             .session
             .positions_read(self.bench.take.position)
             .len();
-        crate::watches::whole_named(Some(self.bench.take.position.core()), read)
+        crate::watches::whole_named(
+            Some(self.bench.take.position.core()),
+            read,
+            self.position_names,
+        )
     }
 
     /// The whole take as kept (`Ok`), or what it is to be read from
