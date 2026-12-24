@@ -240,7 +240,6 @@ impl TimegrapherApp {
         }
         let session = &self.bench.session;
         live.put_read(&read.live, |t| session.elapsed_of(t).unwrap_or(t));
-        self.read_run_again();
     }
 
     /// The take just stopped, read as its saved take opens, once read.
