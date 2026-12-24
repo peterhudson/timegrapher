@@ -1645,3 +1645,15 @@ fn with_fewer_positions_the_count_and_the_ask_for_eight_stay() {
         )
     );
 }
+
+/// With stops still to measure only "Stop here" is held back; every other
+/// answer is said (Norm 268 on #3903).
+#[test]
+fn only_stop_here_waits_for_the_last_stop() {
+    let c = Case { se: 0.3, ..BASE };
+    let share = c.run(&mut Rng::new(3903)).outcome;
+    assert!(matches!(share, Outcome::Share(_)), "{share:?}");
+    assert!(share.said_part_way());
+    assert!(Outcome::NotSeen.said_part_way());
+    assert!(!Outcome::Done.said_part_way());
+}
