@@ -79,3 +79,10 @@ test("a call that records nothing clears the last call's live frame, and only th
   h.input({ recording: "/tmp/test/CU.wav" });
   assert.equal(h.root.innerHTML, drawn, "a result stays until the next one");
 });
+
+test("the Beats tile takes its words from the result's own key (#3011)", () => {
+  const h = host();
+  h.result({ structuredContent: { schema: "timegrapher.analyze/3", watch_heard: true, beats_found: 0, duration_s: 8, lift_deg: 52 },
+    _meta: { "timegrapher/beats_not_counted": "not counted yet" } });
+  assert.match(h.root.innerHTML, /Beats<[\s\S]*–[\s\S]*not counted yet/);
+});

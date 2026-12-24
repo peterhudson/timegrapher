@@ -274,6 +274,37 @@ fn no_regular_beat_reaches_the_view_in_cores_words() {
     }
 }
 
+/// The Beats tile's words reach the view while no beats are counted yet,
+/// and only then (#3011).
+#[test]
+fn beats_not_counted_yet_reach_the_view_in_cores_words() {
+    let dir = Scratch(std::env::temp_dir().join(format!(
+        "timegrapher-mcp-not-counted-{}",
+        std::process::id()
+    )));
+    for (name, duration_s, words) in [
+        ("waiting", 8, json!("beats not counted under 10 s of sound")),
+        ("counted", 12, json!(null)),
+    ] {
+        let doc = json!({
+            "schema": "timegrapher.analyze/3", "watch_heard": true,
+            "duration_s": duration_s, "bph": 28800, "lift_deg": 52,
+        });
+        let cli = analysis_double(&dir.0.join(name), &doc);
+        let mut client = Client::start(&cli, &dir.0.join("config"));
+        let result = client.request(
+            "tools/call",
+            json!({ "name": "analyze_recording",
+                "arguments": { "recording": dir.0.join("unused.wav").to_string_lossy() } }),
+        );
+        assert_ne!(result["isError"], true, "{result}");
+        assert_eq!(
+            result["_meta"]["timegrapher/beats_not_counted"], words,
+            "{name}"
+        );
+    }
+}
+
 #[test]
 fn invalid_capture_seconds_never_spawn_a_child() {
     let dir = Scratch(std::env::temp_dir().join(format!(
