@@ -490,9 +490,15 @@ pub(crate) fn info_lines_in(
         let name = p
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into());
-        // Read only while the panel shows: whether the sound is gone yet.
-        let alone = (!t.keep_sound).then(|| timegrapher_core::analysis_take::is_analysis_only(p));
-        lines.push(format!("Kept in {place}. {}.", kept_words(&name, alone)));
+        // Read only while the panel shows: whether its save never finished,
+        // and whether the sound is gone yet.
+        if timegrapher_core::checkpoint::only(p) {
+            lines.push(cut_words(&name));
+        } else {
+            let alone =
+                (!t.keep_sound).then(|| timegrapher_core::analysis_take::is_analysis_only(p));
+            lines.push(format!("Kept in {place}. {}.", kept_words(&name, alone)));
+        }
     }
     let n = t.heard.pauses.len();
     if n > 0 {
@@ -585,6 +591,15 @@ fn before_line(ui: &mut egui::Ui, free: Option<(u64, u64)>, set_up: &str, ready:
         }
     }
     let _ = line;
+}
+
+/// What is kept, in the folder `name`, of a run recorded with Analysis Only
+/// that the app stopped in: no sound was ever saved, and nothing is being
+/// (#3617).
+fn cut_words(name: &str) -> String {
+    format!(
+        "Its beats and readings up to when the app stopped are kept in \"{name}\", without sound."
+    )
 }
 
 /// Where the run's take is kept, named `name`, for the run line's hover:

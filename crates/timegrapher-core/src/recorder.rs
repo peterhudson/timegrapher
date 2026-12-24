@@ -11,7 +11,9 @@
 //! keeps whole should the program stop. Once the hour closes (it is full,
 //! listening pauses), a thread of its own keeps it as FLAC ([`crate::flac::keep_as_flac`], #503), and `session.json` names
 //! the FLAC from then on. A copy saved meanwhile holds every closed hour
-//! as FLAC too; only an hour still being written is copied as a WAV.
+//! as FLAC too; only an hour still being written is copied as a WAV, and
+//! one a take recording into its copy is still keeping as FLAC here stays
+//! the WAV it was there until that ends ([`closed_hour`], #3575).
 //!
 //! A pause leaves the audio running straight on but the time between out:
 //! listening again starts a new file, the clock log gets a line either side
@@ -40,6 +42,8 @@ mod no_sound_tests;
 mod on_disk;
 #[cfg(test)]
 mod on_disk_tests;
+#[cfg(test)]
+mod packed_once_tests;
 mod recorded;
 mod released;
 #[cfg(test)]
@@ -778,22 +782,25 @@ impl Recorder {
         ended: Option<String>,
         result: Option<&serde_json::Value>,
     ) -> io::Result<()> {
-        let text = self.session_text(ended, result, false)?;
+        let text = self.session_text(ended, result, None)?;
         crate::library::write_atomic(&self.dir.join(take::RECORD), text.as_bytes())
             .map_err(io::Error::other)
     }
 
-    /// `session.json`'s text; for a saved copy (`copy`), naming every
-    /// closed hour as the FLAC the copy holds it as.
+    /// `session.json`'s text; for a saved copy, naming each hour as the
+    /// copy holds it (`copy`, one file for each of `segments`).
     fn session_text(
         &self,
         ended: Option<String>,
         result: Option<&serde_json::Value>,
-        copy: bool,
+        copy: Option<&[PendingFile]>,
     ) -> io::Result<String> {
-        let name = |n: &String| match copy && !self.is_open(n) {
-            true => as_flac(n),
-            false => n.clone(),
+        let name = |n: &String| {
+            let i = self.segments.iter().position(|s| s == n);
+            match copy.zip(i).and_then(|(files, i)| files.get(i)) {
+                Some(f) => f.name().to_string_lossy().into_owned(),
+                None => n.clone(),
+            }
         };
         let breaks: Vec<Break> = self
             .breaks
@@ -919,7 +926,7 @@ impl Recorder {
         self.flush()?;
         let mut name = self.copy_name(calibre);
         name.push("_analysis");
-        let session = self.session_text(Some(utc(SystemTime::now())), result, false)?;
+        let session = self.session_text(Some(utc(SystemTime::now())), result, None)?;
         let mut files = vec![(take::RECORD.to_string(), session.into_bytes())];
         let mut names: Vec<_> = fs::read_dir(&self.dir)?
             .filter_map(|e| e.ok())
@@ -1077,7 +1084,6 @@ impl Recorder {
         if self.reap(false) {
             self.write_session(None, None)?;
         }
-        let session = self.session_text(Some(utc(SystemTime::now())), result, true)?;
         let mut files = Vec::new();
         // Enumerate the hours explicitly: a missing one must not disappear
         // from read_dir and turn an incomplete take into a success.
@@ -1088,9 +1094,11 @@ impl Recorder {
             // Again stage every file, as before.
             if !log_end {
                 f.grow_from = self.grown_from(&dest.join(f.name()), &f);
+                self.leave_until_packed(&mut f, n, &dest)?;
             }
             files.push(f);
         }
+        let session = self.session_text(Some(utc(SystemTime::now())), result, Some(&files))?;
         // The other files, but any sound file the hours left (a WAV beside
         // its FLAC, a FLAC being written).
         let mut sources = std::collections::BTreeSet::from([self.dir.join(take::CLOCK_LOG)]);
@@ -1305,7 +1313,8 @@ struct PendingFile {
     /// Its length at the start of the save: no more is copied.
     len: u64,
     /// Its first bytes then, copied instead of what is there by the time
-    /// of the copy. Empty for a closed audio file.
+    /// of the copy. Empty for a closed audio file, but one left a WAV
+    /// ([`Recorder::leave_until_packed`]).
     head: Vec<u8>,
     /// The file `head` was read from, held open from the start of the save:
     /// the open hour may be kept as FLAC, its WAV gone, before the copy (#1409).
@@ -1336,19 +1345,30 @@ impl PendingFile {
     }
 
     /// Whether `there`, in the copy already, holds it whole: a closed audio
-    /// file at its full length, or with the same samples as the WAV it is
-    /// the FLAC of. A file still being written is always copied again.
+    /// file at its full length (and with its first bytes, where those were
+    /// kept: grown in place, they are written last), or with the same
+    /// samples as the WAV it is the FLAC of. A file still being written is
+    /// always copied again.
     fn already(&self, there: &Path, len: u64) -> bool {
         match (&self.held, self.as_flac) {
             (Some(held), true) => crate::flac::same_samples_file(held, there).unwrap_or(false),
-            (Some(_), false) => len == self.len,
+            (Some(_), false) => len == self.len && self.starts(there).unwrap_or(false),
             (None, _) => false,
         }
     }
 
+    /// Whether `there` starts with the first bytes kept.
+    fn starts(&self, there: &Path) -> io::Result<bool> {
+        let mut head = vec![0; self.head.len()];
+        if !head.is_empty() {
+            File::open(there)?.read_exact(&mut head)?;
+        }
+        Ok(head == self.head)
+    }
+
     /// The file to copy from: held open since the save began, else by name.
     fn reader(&self) -> io::Result<File> {
-        match &self.opened {
+        match self.opened.as_ref().or(self.held.as_ref()) {
             Some(f) => f.try_clone(),
             None => File::open(&self.source),
         }

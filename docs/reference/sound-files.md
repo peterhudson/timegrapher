@@ -17,8 +17,10 @@ is known to go wrong. Everything here is in core `flac.rs`, `recorder.rs`,
 - **The hour being recorded is a WAV.** Each hour is kept as FLAC once it
   closes (`flac::keep_as_flac`): the FLAC is written under a temporary name,
   checked sample for sample against the WAV, and renamed. Only then is the
-  WAV deleted. At start-up the app does the same for any hour still left as
-  a WAV. A folder holding both reads the FLAC; a WAV named on its own is
+  WAV deleted. A take recording into its folder keeps the hour there as a
+  whole WAV until then, and its next save copies the FLAC in its place, so
+  the hour is encoded once (#3575). At start-up the app does the same for
+  any hour still left as a WAV. A folder holding both reads the FLAC; a WAV named on its own is
   the one read while it is there, and its FLAC once it is gone (#3402).
 - **A WAV copied into a take is kept as 16-bit FLAC too** (#1176, Peter
   2026-11-06). 16 bits or fewer keep as they are. A 24- or 32-bit integer

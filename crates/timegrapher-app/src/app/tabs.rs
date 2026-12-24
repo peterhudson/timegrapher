@@ -787,9 +787,10 @@ impl TimegrapherApp {
 
     /// Whether closing the bench on show asks first: it is recording, or
     /// holds sound or changes not saved, a Quick Listen's sound too: its
-    /// tab goes with it, and removing a station says nothing of sound.
+    /// tab goes with it, and removing a station says nothing of sound. Or a
+    /// test plan runs on it, between its steps too (#3862).
     pub(super) fn close_asks(&self) -> bool {
-        self.running() || self.line_pick_asks()
+        self.running() || self.plan_running() || self.line_pick_asks()
     }
 
     /// The × on bench `i`'s tab, a take's own: it shows, then closes,
@@ -826,6 +827,10 @@ impl TimegrapherApp {
         let station = self.shown_station();
         let i = self.shown_at;
         let name = self.tab_name(i);
+        // A plan under way ends with it as Stop Plan ends it.
+        if self.plan_running() {
+            self.stop_plan();
+        }
         self.bench_exit(answered);
         self.show_bench(if i > 0 { i - 1 } else { 1 });
         let h = self.hidden_index(i);

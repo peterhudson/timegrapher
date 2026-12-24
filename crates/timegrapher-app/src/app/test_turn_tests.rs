@@ -236,6 +236,14 @@ fn an_opened_test_leaves_its_turns_out_and_unmasking_one_moves_no_row() {
     b.follows = true;
     b.to(asked + TURN + SETTLE + EACH, |_, _| {});
     b.app().stop_test();
+    // Read whole after Stop, which puts the rows on the take's clock.
+    let began = std::time::Instant::now();
+    while b.app().stop_read_waits().is_some() {
+        assert!(began.elapsed().as_secs() < 120, "the Stop read");
+        b.app().poll_stop_read();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(b.app().stopped_take().is_some(), "read whole");
     let turns = [(0.0, TURN), (asked, asked + TURN)];
     let rows = |app: &TimegrapherApp| -> Vec<String> {
         let done = app.bench.test.guided.as_ref().unwrap().readings_so_far();

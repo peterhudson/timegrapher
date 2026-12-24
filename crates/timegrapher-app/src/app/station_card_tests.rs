@@ -929,8 +929,8 @@ fn remove_station_is_live_on_every_card() {
     assert_eq!(a[0], a[1], "neither is greyed: {a:?}");
     assert_eq!(
         REMOVE_HINT,
-        "Forget this station and close its tab, asking first while it listens or holds sound \
-         not saved. Nothing saved is touched."
+        "Forget this station and close its tab, asking first while it listens, runs a test \
+         plan or holds sound not saved. Nothing saved is touched."
     );
 }
 
