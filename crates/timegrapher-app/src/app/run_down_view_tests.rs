@@ -10,6 +10,7 @@ fn hours(n: u32) -> Vec<run_down::Placed> {
     (0..n)
         .map(|h| run_down::Placed {
             step: 1,
+            of: None,
             from_h: f64::from(h),
             to_h: f64::from(h + 1),
             hour: serde_json::from_value(serde_json::json!({

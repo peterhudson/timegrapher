@@ -1364,9 +1364,7 @@ impl Test {
     fn stopped_unmeasured(&self) -> Option<&'static str> {
         let finished_empty = self.readings.as_ref().is_some_and(Vec::is_empty);
         (finished_empty && self.spans.is_empty()).then_some(match self.kind {
-            Kind::Positions | Kind::Poise => {
-                "The test was stopped before any position was measured."
-            }
+            Kind::Positions | Kind::Poise => timegrapher_core::test_marks::NONE_MEASURED,
             Kind::Complication => "The test was stopped before anything was measured.",
         })
     }
@@ -2651,10 +2649,14 @@ pub fn pane(
         list: list.0,
         first: list.1,
     };
-    let lines = body.lines(shown);
+    let rows = (body.opened()).unwrap_or_else(|| upper_order(test, saved));
+    let lines = crate::position_lanes::in_rows_order(body.lines(shown), &rows);
     let mut action = None;
     theme::with_info(ui, info, egui::Id::new("positions info"), panel, |ui| {
         saved_read_line(ui, test, phase);
+        if test.is_none() && free.is_some_and(|f| f.0.none_measured()) {
+            none_measured_line(ui);
+        }
         action = crate::position_lanes::beside(ui, area, &lines, |ui| body.show(ui));
     });
     action
@@ -2903,9 +2905,18 @@ pub(crate) fn test_table(
 pub(crate) fn saved_read_line(ui: &mut egui::Ui, t: Option<&Test>, phase: Option<Phase>) {
     let finished = phase.is_none_or(|p| p == Phase::Finished);
     if let Some(n) = t.filter(|_| finished).and_then(Test::saved_read_note) {
-        ui.label(RichText::new(n).color(theme::pal(ui).text));
-        ui.add_space(6.0);
+        line_over_table(ui, &n);
     }
+}
+
+/// The same line over an opened test's empty table.
+pub(crate) fn none_measured_line(ui: &mut egui::Ui) {
+    line_over_table(ui, timegrapher_core::test_marks::NONE_MEASURED);
+}
+
+fn line_over_table(ui: &mut egui::Ui, words: &str) {
+    ui.label(RichText::new(words).color(theme::pal(ui).text));
+    ui.add_space(6.0);
 }
 
 /// This take's positions, as marked on the card, with what the table
@@ -3214,8 +3225,8 @@ fn order_kept(stops: &[Stop], figures: &[SourcedFigures]) -> Vec<Position> {
     list.into_iter().filter_map(Position::of_core).collect()
 }
 
-/// The positions of the table shown above the Full Wind section, top to
-/// bottom: a running test's in its order, an opened 24 hour half's as
+/// The positions of the table the charts sit beside, above the Full Wind
+/// section, top to bottom: a running test's in its order, an opened 24 hour half's as
 /// saved, else This Take's ([`card_order`]). An opened Positions Test's is
 /// [`Body::opened`].
 fn upper_order(test: Option<&Test>, saved: Option<&FullWind>) -> Vec<session::Position> {
@@ -3345,7 +3356,7 @@ pub enum FreeCell {
 /// duration and readings, then the mean and the largest difference of
 /// rate, amplitude and beat error over the positions read. The figures
 /// are core `session::positions_table`'s.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct FreeTable {
     /// Each position's label, duration, cell and ±s (#2085).
     pub rows: Vec<(String, f64, FreeCell, FigureSes)>,
@@ -3376,6 +3387,15 @@ pub struct FreeTable {
     pub beat_error_max: Option<String>,
     pub dvh: [Option<f64>; 2],
     pub beat_error_note: Option<String>,
+}
+
+impl FreeTable {
+    /// Whether it is an opened Positions Test's stopped before any
+    /// position was measured: the default, with no row, where every take
+    /// read has the six (#3756).
+    fn none_measured(&self) -> bool {
+        self.rows.is_empty()
+    }
 }
 
 /// A take's positions read again, as readings: each position marked long

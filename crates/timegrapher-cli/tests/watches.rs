@@ -560,6 +560,43 @@ fn show_gives_each_takes_folder_to_pass_on() {
     let _ = std::fs::remove_dir_all(config_dir());
 }
 
+/// The take of a test stopped before any position was measured is listed by
+/// its test, with no figures: not the sound's, as if the test had read them
+/// (#3756, #3762).
+#[test]
+fn show_gives_no_figures_for_a_test_that_measured_nothing() {
+    let root = library("nothing");
+    let lib = root.to_string_lossy().into_owned();
+    let dir = root
+        .join("Pepsi")
+        .join(TAKES)
+        .join("2026-10-20 14.32 Dial Up");
+    std::fs::write(dir.join("positions-test.json"), "{}").unwrap();
+    let show = |measured: &str, more: &[&str]| {
+        let marks = format!(
+            r#"{{"format":"timegrapher.test-marks/1","test":"positions","marks":[],"measured":{measured}}}"#
+        );
+        std::fs::write(dir.join("test-marks.json"), marks).unwrap();
+        let args = [&["watches", "show", "Pepsi", "--library", &lib][..], more].concat();
+        let out = run(&args);
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let reading = |measured: &str| -> serde_json::Value {
+        let doc: serde_json::Value = serde_json::from_str(&show(measured, &["--json"])).unwrap();
+        doc["takes"][0]["reading"].clone()
+    };
+    assert!(reading("[[20.0, 40.0]]").is_object(), "one measured");
+    assert!(reading("[]").is_null());
+    let text = show("[]", &[]);
+    assert!(
+        text.contains("Positions Test") && !text.contains("s/d"),
+        "{text}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(config_dir());
+}
+
 /// With no `--library`, `list` before the app has made its library in the
 /// home folder lists no watches, as the app says "No watches yet"
 /// (#2342 item 10); a `--library` with none is still refused.
