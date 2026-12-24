@@ -26,7 +26,10 @@ Ie. The JSON gives both whole in `text_reports`. Beside each, the same
 table as the app's **Save as CSV…** writes it (core `csv_report`,
 #2851): `positions-report.csv` and `poise-report.csv`, UTF-8 opening
 with a byte-order mark, given in the JSON (without the mark) in
-`csv_reports`. Into a folder an
+`csv_reports`. In every CSV file, a name
+or other text that starts as a spreadsheet formula does (`=`, `+`, `-`,
+`@`) has a `'` before it, so it opens as text; numbers are written as they
+are. Into a folder an
 earlier run wrote (`--out`), a text or CSV report this run does not
 write is taken out, so the folder holds only the reports `summary.json`
 lists;
@@ -302,20 +305,27 @@ is not after its start is ignored. Builds from before `masked` refuse a
 session file that has it, as they refuse any field they don't know.
 
 Where a motorised stand turned the watch for a guided test and flagged a
-reading (a servo moved more than 1° while it was measured, left its
-limits, ended more than 2° from the position, or couldn't be read back),
-that reading's entry keeps the stand's note as `stand_note`, in the
-words the test showed under its table, such as `stand_note = "Dial Down
-(DD): the stand moved 2.5° while this position was measured, more than
-the 1° a reading allows."` (#3053). An entry with none was not flagged,
-or not turned by a stand. Where painted positions put one stretch over
-more than one flagged reading, its `stand_note` holds each note once,
-one to a line; every reader shows each note once. The app shows the note again when the take is
-opened. `timegrapher session` reads the entry as it reads any and does
-not yet report the note. Builds from before `stand_note` refuse a
-session file that has it, as they refuse any field they don't know, so
-a take with a flagged reading never opens there as if nothing was
-flagged.
+reading, the take's `session.json` keeps it in `stand_notes` (#3053,
+#3191), never this file: one entry per flagged reading, with `position`
+(its code, as in `recording`), `start_s` and `end_s` (its stretch, as in
+its entry here) and `fault`:
+
+| `fault` | With | The stand |
+|---|---|---|
+| `moved` | `deg`, `allowed_deg` | moved this far while the reading was measured, more than was allowed |
+| `off_position` | `deg`, `allowed_deg` | was this far from the position as it ended |
+| `left_limits` | | left its limits during it |
+| `not_read_back` | `why` | couldn't be read back after it |
+| `words` | `words` | a note kept as finished words, from an older take |
+
+Each reader words them as it shows them, in the position names chosen. An
+entry of a kind this build doesn't know still flags its reading. The note
+is of the sound, so positions painted over it later leave it as it is.
+The app shows the notes when the take is opened; `timegrapher session`
+does not yet report them. A version before 1.3 opens the take and shows no
+note. A take saved by a development build of 1.3 may keep the finished
+words as `stand_note` on its entry here instead; they are read too, but
+versions before 1.3 refuse that take.
 
 A Complication Test's take lists its three stretches as recordings in one
 position, each with `complication = "off"` or `complication = "on"`, in

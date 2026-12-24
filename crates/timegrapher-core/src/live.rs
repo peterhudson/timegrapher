@@ -15,6 +15,7 @@ use crate::analysis::{AnalysisConfig, Clipping};
 use crate::beats::{self, Beat};
 use crate::breaks::Break;
 use crate::clean::Cuts;
+use crate::confidence;
 use crate::dsp::{envelope, envelope_reusing, median_f32};
 use crate::measure::{self, Caveat, NoWatchReason};
 use crate::profile::{self, Side, TickProfile};
@@ -41,8 +42,12 @@ pub fn profile_span_s(seconds: f64) -> f64 {
 
 /// How far back the rate's ± looks for its 10 s windows, seconds: the
 /// latest unbroken run of beats, up to this long. The averaging time
-/// holds too few windows to judge the rate on its own.
-pub const RATE_RUN_S: f64 = 300.0;
+/// holds too few windows to judge the rate on its own. As long as the
+/// ±'s [`confidence::MIN_NOISE_VALUES`] rates need wherever the run falls
+/// on the windows' grid: 300 s held one too few unless it ended on it
+/// (#3809).
+pub const RATE_RUN_S: f64 =
+    confidence::rate_span_of(confidence::rate_windows_for(confidence::MIN_NOISE_VALUES));
 
 /// The least time back from a reading's end, within the sound heard since
 /// the latest break, whose 10 s windows judge whether a watch is heard
@@ -506,6 +511,9 @@ pub struct LiveAnalyzer {
     /// The rate a fresh guess names instead of Auto's lock, and the
     /// passes of doubt it holds ([`LiveAnalyzer::lock_doubted`]).
     doubt: Option<(u32, u32)>,
+    /// When Auto's lock is next asked whether the sound is a watch at
+    /// another rate, seconds ([`Self::heard_at_another_rate`]).
+    other_rate_due: f64,
     template: Option<crate::templates::Template>,
     /// Building the template again from the first chunk (#1327).
     rebuild: rebuild::Rebuild,
@@ -656,6 +664,11 @@ const CANDIDATES_KEPT: usize = 2000;
 /// but a pass doubted on that alone whose guess is a whole fraction or
 /// multiple of the locked rate (one side of the watch found now and then)
 /// counts as one with enough beats (Norm 143 on #2905).
+///
+/// [`LiveAnalyzer::heard_at_another_rate`] asks it of the beats at the
+/// other rate, and there it decides: it must stand clear above the 0.67
+/// that a watch read at twice its rate can fill, or a watch would be
+/// locked on to at twice its rate (Norm on #3763).
 const LOCK_GOOD_SHARE: f64 = 0.75;
 
 /// The doubt that lets Auto's lock go, seconds: passes of doubt times
@@ -674,6 +687,7 @@ impl LiveAnalyzer {
             found_bph: false,
             log_read_on_auto: false,
             doubt: None,
+            other_rate_due: 0.0,
             whine: cfg.analysis.usb_whine.canceller(sample_rate as f64),
             whine_finder: None,
             raw_held: (!cfg.analysis.usb_whine.is_off()).then(Vec::new),
@@ -995,6 +1009,7 @@ impl LiveAnalyzer {
         self.silence_to = None;
         self.lost_passes = 0;
         self.held_guess = HeldGuess::default();
+        self.other_rate_due = 0.0;
         self.candidates.clear();
         self.intrinsic_breaks.clear();
         self.log_other_rates.clear();
@@ -1613,7 +1628,7 @@ impl LiveAnalyzer {
         }
         // Auto locked on to a rate the beats don't bear out: let it go,
         // and the next pass guesses again (#1617).
-        if self.lock_doubted(x, &env, &local) {
+        if self.lock_doubted(x, &env, &local) || self.heard_at_another_rate(buf, bph, from) {
             self.let_go_of_lock();
             self.jump_at(to, false);
             self.settled_to = to;
@@ -1853,17 +1868,22 @@ impl LiveAnalyzer {
         if bph_set.is_some() {
             return found;
         }
-        let since = self.pass_cuts(to).look_back_from(to).max(0.0);
-        let (buf0, fs, a) = (self.buf0, self.fs, &self.cfg.analysis);
-        let guess = self
-            .held_guess
-            .at(to, || held_guess(buf, buf0, since, fs, a));
+        let guess = self.guess_held(buf, to);
         if guess == found.0 {
             return found;
         }
         let escapement = self.cfg.analysis.amplitude.escapement;
         let d = crate::templates::detect_for_first_seconds(env, self.fs, guess, escapement);
         (guess, d.beats)
+    }
+
+    /// The rate guessed over the sound held (`buf`) for a pass at `to`
+    /// seconds, since the latest break or mask ([`held_guess`]).
+    fn guess_held(&mut self, buf: &[f32], to: f64) -> u32 {
+        let since = self.pass_cuts(to).look_back_from(to).max(0.0);
+        let (buf0, fs, a) = (self.buf0, self.fs, &self.cfg.analysis);
+        self.held_guess
+            .at(to, || held_guess(buf, buf0, since, fs, a))
     }
 
     /// Whether the timing of the peaks heard by `end_s`, at `bph`, hears
@@ -2860,6 +2880,8 @@ mod jump_tests;
 mod newest_tests;
 #[cfg(test)]
 mod pause_sides_tests;
+#[cfg(test)]
+mod put_back_tests;
 #[cfg(test)]
 mod silence_tests;
 

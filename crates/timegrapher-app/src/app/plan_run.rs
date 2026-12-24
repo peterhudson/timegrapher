@@ -413,14 +413,30 @@ impl TimegrapherApp {
     /// the plan saying why, its take kept (#3421). The stand failing to
     /// turn the watch to the first position stops the plan saying why, as
     /// for any step; failing part way, a Cycle until it stops goes on where
-    /// it stopped, and any other stops the plan (Hugh 211 on #3415).
+    /// it stopped, and any other stops the plan (Hugh 211 on #3415). One
+    /// whose time is up while its stand still waits to be told it matches
+    /// its drawing never began, so it stops the plan too (#3869).
     fn follow_plan_run_down(&mut self, i: usize, now: f64) {
         let reads = self.plan_reads(now);
         let met = (self.bench.test.plan_run.as_ref()).is_some_and(|r| {
             plan::next(&r.run, now, &reads) == Next::End(i) || r.continued == Some(i)
         });
         if met && self.reserve_running() {
-            self.plan_ends_reserve();
+            // What is noted here is noted in this step.
+            self.plan_doing(Doing::RunDown { i });
+            if self.reserve_first_asks() {
+                let said = reserve_cycle::couldnt_turn(stand_turn::NOT_ANSWERED);
+                return self.stop_plan_because(now, stand_stopped(&said));
+            }
+            // A turn under way finishes first: cut, nobody would know where
+            // the stand is, and the next step would ask (#3869). What the
+            // stand has answered by now is taken in.
+            if let Some(heard) = self.heard_now() {
+                self.reserve_stand_follow(heard);
+            }
+            if self.reserve_running() && !self.reserve_turning() {
+                self.plan_ends_reserve();
+            }
         }
         let t = self.bench.test.reserve.as_ref();
         let never_turned = t.is_some_and(|t| t.cycle.is_none());
@@ -737,6 +753,8 @@ impl TimegrapherApp {
             }
             Step::Cycle { positions, .. } => {
                 self.plan_take(i);
+                // Read each frame, so gone before its input opens (#3851).
+                self.bench.test.reserve_fault = None;
                 self.bench.test.reserve = None;
                 self.bench.test.reserve_plan_positions = Some(positions);
                 self.plan_doing(Doing::RunDown { i });
@@ -894,6 +912,10 @@ impl TimegrapherApp {
                 _ if self.reserve_running() && !by_hand => self.plan_ends_reserve(),
                 _ => self.stop_listening(),
             }
+        } else if doing.is_some() {
+            // Its input still opening would start the step's test with no
+            // plan behind it (#3851).
+            self.drop_opening();
         }
         // A stand still turning stops where it is, torque off, as `doing`
         // goes.

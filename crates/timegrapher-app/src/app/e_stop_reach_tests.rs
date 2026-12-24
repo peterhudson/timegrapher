@@ -19,6 +19,7 @@ use crate::app::stand_turn::Drive;
 use crate::app::tests::{painted_text, screen, themed};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use timegrapher_core::stand::note::Fault;
 use timegrapher_core::stand::setup;
 use timegrapher_core::stop::Stop;
 
@@ -72,7 +73,7 @@ impl Drive for Stand {
     fn reading_starts(&mut self) -> Result<(), String> {
         Ok(())
     }
-    fn reading_ends(&mut self, _: &str) -> Option<String> {
+    fn reading_ends(&mut self) -> Option<Fault> {
         None
     }
     fn confirmed(&self) -> bool {

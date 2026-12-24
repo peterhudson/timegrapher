@@ -43,6 +43,7 @@
 //! take ([`Library::open_to_add`]), which needs none.
 
 use crate::session::{Manifest, Position};
+use crate::stand::note::{self, StandNote};
 use crate::take;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -69,8 +70,9 @@ pub const CACHE_FILE: &str = ".cache.json";
 /// (#3062). 9: a take gained its stand's notes, `stand_notes` (#3053).
 /// 10: a take a stand turned lists every position it measured, and gained
 /// `by_position` (#3593). 11: a turned run is placed in its sound, and a
-/// stop that was lost sound isn't confirmed (#3735).
-const CACHE_FORMAT: u32 = 11;
+/// stop that was lost sound isn't confirmed (#3735). 12: `stand_notes`
+/// are facts, `session.json`'s too (#3191).
+const CACHE_FORMAT: u32 = 12;
 pub const LOCK_FILE: &str = ".library.lock";
 /// The folder of takes not yet filed under a watch.
 pub const UNSORTED: &str = "Unsorted";
@@ -724,11 +726,10 @@ pub struct Take {
     /// ([`crate::plan::takes::rows`]). None where no plan made it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan_run: Option<crate::plan::PlanLink>,
-    /// The notes a motorised stand kept on readings it flagged, as its
-    /// session file's entries give them, in order (#3053): the Takes list
-    /// tags such a take and its hover gives them. None for any other.
+    /// The readings a motorised stand flagged, in order (#3053): the Takes
+    /// list tags such a take and its hover words them. None for any other.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub stand_notes: Vec<String>,
+    pub stand_notes: Vec<StandNote>,
 }
 
 impl Take {
@@ -2534,6 +2535,10 @@ fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool)
             }
         });
     let started_utc = about.as_ref().and_then(started_utc_of);
+    let mut stand_notes = about.as_ref().map(note::in_record).unwrap_or_default();
+    if let Some(m) = &manifest {
+        stand_notes.extend(note::in_entries(&m.recordings));
+    }
     let name = file_name(dir);
     let take = Take {
         named_start: started_utc.is_none().then(|| named_start(&name)).flatten(),
@@ -2560,7 +2565,7 @@ fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool)
         wind_h: manifest.as_ref().and_then(crate::full_wind::take_wind_h),
         notes: manifest.as_ref().and_then(crate::take_note::take_notes),
         plan_run: manifest.as_ref().and_then(|m| m.plan_run.clone()),
-        stand_notes: manifest.iter().flat_map(Manifest::stand_notes).collect(),
+        stand_notes,
     };
     Ok((take, unread.get()))
 }

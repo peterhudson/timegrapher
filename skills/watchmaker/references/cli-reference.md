@@ -89,7 +89,7 @@ Lists sound inputs. JSON body: `devices`: list of
 `{ id, name, manufacturer, is_default, default_config, supported, kept_id, sure }`,
 where each config is `{ min_channels, max_channels, min_sample_rate, max_sample_rate,
 sample_format }`. `kept_id` is the id to keep an input by: on Linux a USB
-card's input by its USB port path (`alsa:usb:1-2,DEV=0`, which `--device`
+card's `hw:` input by its USB port path (`alsa:usb:1-2,DEV=0`, which `--device`
 takes to listen; `clock` takes `name`), so identical microphones keep their place after a restart; `sure`
 is false where it can't be told from a twin. `input.host` names the audio
 system (ALSA, CoreAudio, WASAPI).
@@ -226,9 +226,11 @@ exit 1; `ending`: `stopped`, `by_hand`, `limit`, or
 `stop_not_confirmed` when the live check found a stop that the saved
 sound doesn't show (a beat heard less than 10 minutes before the end, or,
 in a file kept before `times`, sound lost where the stop was); the app's tests can also end `plan_ended` (their test plan ended the
-step, or stopped on its own), or `recording_failed` or `input_failed`
-(an unplugged or silent sound input); `stop_not_confirmed`,
-`recording_failed` and `input_failed` are each a run at least that long;
+step, or stopped on its own), `recording_failed`, `input_failed`
+(an unplugged or silent sound input) or `turn_back_failed` (the stand couldn't
+turn the watch back after Set Up); `stop_not_confirmed`,
+`recording_failed`, `input_failed` and `turn_back_failed` are each a run at
+least that long;
 `run_s` in true seconds; `wind_s`, a plan Cycle's true seconds from the
 plan's full wind to its first beat heard, left out at 0 (the power reserve
 is `wind_s + run_s`); the silences of 30 s or more; `times`, `sound`: every

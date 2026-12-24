@@ -15,6 +15,7 @@
 //!   folder.
 //! - [`bench`]: what `timegrapher stand` does with them.
 //! - [`live`]: both servos as a turn's own checks read them, for the app.
+//! - [`note`]: what it found wrong with a reading, kept with the take.
 //! - [`setup`]: Set Up's Which Motor, Match and Try It: which servo does
 //!   what, jogs, the rest pose kept as both zeros, and the limits.
 //! - [`find`]: Find, which free microphone hears a stand's wiggle, by a
@@ -46,6 +47,7 @@ pub mod find;
 pub mod find_run;
 pub(crate) mod geometry;
 pub mod live;
+pub mod note;
 pub mod pairing;
 pub(crate) mod port;
 pub mod position_not_known;

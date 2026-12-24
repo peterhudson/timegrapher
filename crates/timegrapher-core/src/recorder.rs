@@ -26,6 +26,7 @@
 //! `segment`, `utc` and `device` are for people.
 
 use crate::capture::Block;
+use crate::stand::note::StandNote;
 use crate::take;
 use serde::Serialize;
 use std::fs::{self, File};
@@ -153,6 +154,9 @@ struct SessionFile<'a> {
     /// paused reads as it always has.
     #[serde(skip_serializing_if = "<[Break]>::is_empty")]
     breaks: &'a [Break],
+    /// The readings a motorised stand flagged (#3801).
+    #[serde(skip_serializing_if = "<[StandNote]>::is_empty")]
+    stand_notes: &'a [StandNote],
     /// Readings at the end, as the program saw them.
     result: Option<&'a serde_json::Value>,
 }
@@ -285,6 +289,8 @@ pub struct Recorder {
     bph_heard_longest: Option<u32>,
     breaks: Vec<Break>,
     notes: Vec<Note>,
+    /// See [`Recorder::set_stand_notes`].
+    stand_notes: Vec<StandNote>,
     /// The folder name the first copy was saved under, so Save Again lands
     /// in the same place.
     saved_name: Option<std::ffi::OsString>,
@@ -426,6 +432,7 @@ impl Recorder {
             bph_heard_longest: None,
             breaks: Vec::new(),
             notes: Vec::new(),
+            stand_notes: Vec::new(),
             saved_name: None,
             copies: Vec::new(),
             claimed: None,
@@ -750,6 +757,12 @@ impl Recorder {
         self.write_session(None, None)
     }
 
+    /// The readings a motorised stand flagged, as every `session.json`
+    /// written from now on lists them.
+    pub fn set_stand_notes(&mut self, notes: Vec<StandNote>) {
+        self.stand_notes = notes;
+    }
+
     /// Update the settings saved with the recording (a new position, lift
     /// angle or calibre).
     pub fn set_info(&mut self, info: SessionInfo) -> io::Result<()> {
@@ -809,6 +822,7 @@ impl Recorder {
             segments: self.segments.iter().map(name).collect(),
             notes: &self.notes,
             breaks: &breaks,
+            stand_notes: &self.stand_notes,
             result,
         };
         serde_json::to_string_pretty(&f).map_err(io::Error::other)
