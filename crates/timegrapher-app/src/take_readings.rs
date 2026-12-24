@@ -534,7 +534,7 @@ impl TakeReadings {
     /// Whether the take's figures come from its own reading: not a test's,
     /// whose figures are its Mean row or hour by hour.
     pub fn read_for(t: &Take, dir: &Path) -> bool {
-        t.power_reserve.is_none() && timegrapher_core::library::take_test(dir).is_none()
+        !t.is_power_reserve() && timegrapher_core::library::take_test(dir).is_none()
     }
 
     #[cfg(test)]

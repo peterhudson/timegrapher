@@ -1621,6 +1621,24 @@ fn readings_cover_only_the_run_since_a_pause() {
     assert!(a.duration_s() > 69.0);
 }
 
+/// Each skip of the clock is kept as sound lost, through a beat rate set
+/// and set back, which brings the reading held back; one of no time is no
+/// stretch (#3729).
+#[test]
+fn the_clocks_skips_are_kept_as_sound_lost() {
+    let mut a = LiveAnalyzer::new(48000, LiveConfig::default());
+    let sound = generate(&SynthConfig::default(), |_| 270.0, |_| 0.0).samples;
+    feed(&mut a, &sound[..48_000 * 10]);
+    a.skip(0.0);
+    assert!(a.lost().is_empty());
+    a.skip(120.0);
+    feed(&mut a, &sound[..48_000 * 10]);
+    assert!(a.set_bph(Some(18_000)) || a.beats().is_empty());
+    a.skip(1.0);
+    a.set_bph(None);
+    assert_eq!(a.lost(), [(10.0, 130.0), (140.0, 141.0)]);
+}
+
 #[test]
 fn profiles_cover_more_than_one_pass() {
     let cfg = SynthConfig {

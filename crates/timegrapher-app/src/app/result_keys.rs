@@ -23,6 +23,19 @@ pub(super) struct WholeKey {
     pub(super) stopped: bool,
 }
 
+/// What [`super::results::Results::other_rate`] was listened for in: the
+/// take's sound, its stretches and masks, the beat rate set and the USB
+/// whine filter. Not the lift angle nor Average Over, which change nothing
+/// in it.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct OtherRateKey {
+    pub(super) files: Vec<PathBuf>,
+    pub(super) spans: Vec<(f64, f64)>,
+    pub(super) masked: Vec<(f64, f64)>,
+    pub(super) bph: u32,
+    pub(super) usb_whine: timegrapher_core::whine::UsbWhine,
+}
+
 /// What [`super::results::Results::free_table`] was read from: the beats
 /// heard, each position's settled stretches, the masks and what the
 /// readings rest on.
