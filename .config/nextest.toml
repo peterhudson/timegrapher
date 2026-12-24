@@ -18,15 +18,16 @@ path = "junit.xml"
 [profile.pr]
 default-filter = "not test(/_on_main$/)"
 
-# Pull requests on macOS and Windows (ci.yml) also leave out the 18 heaviest
+# Pull requests on macOS and Windows (ci.yml) also leave out 12 heavy
 # pure-maths tests: each builds a synthetic watch's sound in memory and
 # checks core's numbers, with no files, devices, threads of the app or
 # drawing, so on a pull request Linux runs them for every platform. Every
 # push to main runs them on all three, since floating-point results can
 # still differ in the last digit by platform (the FFT's fast path on
-# Apple Silicon, each OS's maths library). Together they took about
-# 1,100 CPU-seconds of a test job on 14 Nov (#1755). A test renamed here
-# runs everywhere again until this list is updated.
+# Apple Silicon, each OS's maths library). Together they and the six that
+# have since moved to main (#3215) took about 1,100 CPU-seconds of a test
+# job on 14 Nov (#1755). A test renamed here runs everywhere again until
+# this list is updated.
 #
 # A draft's quick check (ci.yml, quick) leaves them out too: on 1 Dec they
 # took 1,975 of the 6,388 test-seconds of quick's core tests on #2696, whose
@@ -43,27 +44,21 @@ not (
         | test(=noise_lead::a_watch_fading_in_or_after_noise_reads_as_the_watch)
         | test(=guess_bph_sweep::faster_standard_rates_keep_their_rate_with_large_beat_error)
         | test(=guess_bph_sweep::slower_standard_rates_keep_their_rate_with_large_beat_error)
-        | test(=guess_bph_sweep::vintage_standard_rates_keep_their_rate_with_large_beat_error)
-        | test(=live_places::a_live_figure_keeps_its_place_as_its_plus_minus_moves)))
+        | test(=guess_bph_sweep::vintage_standard_rates_keep_their_rate_with_large_beat_error)))
     | (binary_id(timegrapher-core) & (
-        test(=longterm::null::tests::a_walk_read_as_white_holds_its_false_alarms)
-        | test(=scenarios::tests::a_steady_watch_with_red_noise_names_little_on_the_whole_pane)
-        | test(=scenarios::tests::a_steady_watch_names_nothing_on_the_whole_pane)
-        | test(=scenarios::tests::the_analysis_finds_what_each_scenario_hides)
+        test(=scenarios::tests::a_steady_watch_with_red_noise_names_little_on_the_whole_pane)
         | test(=steadiness::tests::a_pure_alias_is_no_cycle_at_whole_half_or_third_turns)
         | test(=steadiness::tests::a_real_slow_line_beside_an_alias_is_the_only_cycle_found)
-        | test(=beats::tests::a_dropout_the_tracker_follows_noise_through_keeps_the_sides)
         | test(=live::tests::a_watch_heard_briefly_after_the_stand_noise_is_no_watch_live_or_saved)
         | test(=steady_views::tests::a_once_a_minute_swing_gives_every_view)
-        | test(=live::relock_tests::a_right_lock_is_never_let_go)
-        | test(=poise_correction::tests::a1_to_a9_the_range_and_place_hold_the_truth)))
+        | test(=live::relock_tests::a_right_lock_is_never_let_go)))
 )
 """
 
 # A hung app test fails with its name instead of holding its runner until
 # the job's timeout (#2683: one ran 35 minutes on a self-hosted runner).
 # Terminated after ten periods of 60 s: 600 s. The slowest app tests run
-# about 73 s (app::readouts_tests::beat_error_after_a_splice_is_a_figure_or_worded
+# about 73 s (app::readouts_tests::beat_error_after_a_splice_is_a_figure_or_worded_on_main
 # on Linux, main's push runs of 30 Nov), so about eight times as long.
 # Kept in the default profile, so pr-off-linux has it too.
 [[profile.default.overrides]]

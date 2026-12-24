@@ -238,8 +238,9 @@ fn scattering_then_noise(
 /// line is founded on that noise: no reading wholly after the watch has
 /// figures. (The founding window's cap itself is tested in
 /// `beats::slide`; this noise does not reach it.)
+/// Main only (Norm 263 on #3215).
 #[test]
-fn a_scattering_watch_that_stops_gives_no_figures_on_the_noise_after() {
+fn a_scattering_watch_that_stops_gives_no_figures_on_the_noise_after_on_main() {
     let (watch_s, end_s) = (60.0, 150.0);
     for seed in 1..=6 {
         let audio = scattering_then_noise(0.001, watch_s, end_s, 15.0, seed);

@@ -2809,8 +2809,9 @@ fn relock_watch(bph: u32, seconds: f64) -> Vec<f32> {
     generate(&cfg, |_| 280.0, |_| 0.0).samples
 }
 
+/// Main only (Norm 263 on #3215).
 #[test]
-fn beat_error_after_a_splice_is_a_figure_or_worded() {
+fn beat_error_after_a_splice_is_a_figure_or_worded_on_main() {
     // Half a beat (62.5 ms at 28800) slipped: the same watch, later.
     let first = relock_watch(28_800, 25.0);
     let slipped: Vec<f32> = relock_watch(28_800, 8.0)[3_000..].to_vec();

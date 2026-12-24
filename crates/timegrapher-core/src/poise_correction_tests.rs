@@ -329,9 +329,9 @@ fn accept_cases_later() -> Vec<(&'static str, u64, Case, Vec<Check>)> {
 /// A1 to A5 and A7 to A9: Norm 79's bars on #2672, set before the run, which was made
 /// once on seeds 7921 to 7929 with nothing changed after (Norm 79's
 /// amendment: A6 is now deterministic, below). Every case runs
-/// before any bar is checked, each on a core of its own.
+/// before any bar is checked, each on a core of its own. Main only (Norm 263 on #3215).
 #[test]
-fn a1_to_a9_the_range_and_place_hold_the_truth() {
+fn a1_to_a9_the_range_and_place_hold_the_truth_on_main() {
     let mut cases = accept_cases();
     cases.extend(accept_cases_later());
     let results = crate::cores::on_every_core(&cases, |(name, seed, c, checks)| {
