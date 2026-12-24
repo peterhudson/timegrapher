@@ -251,7 +251,7 @@ the first and how many more ("12 s of Beats +1").
 | **3% Clipped** | Over 1% of the beats in the reading clipped (Amplitude and Beat Error). | Lower the input level. See chapter 3. |
 | **28800 bph Heard** | The beat rate set differs from the one heard. | Check the calibre or the beat rate. |
 | **1 Break** | The reading's stretch holds a break in listening, such as the computer sleeping. | Nothing; the reading is fitted either side. |
-| **6.8 s Masked** | Masked time in the stretch. | Nothing; it was left out by hand. |
+| **6.8 s Masked** | Masked time in the stretch. | Nothing; you masked it, or the app did while a motorised stand turned the watch, was held by the E-STOP, or wasn't known to be in position. |
 | **Sides Named by Count** (Beat Error) | On an opened take, Tick and Tock were named across a break by counting beats, not by their sound. | Treat the beat error's sign across that break with care. |
 | **Beat Error From the Drop** | The unlock wasn't found, so the beat error is timed from the drop. | Raise the level, or improve the contact, so the quiet unlock is heard. |
 | **Co-axial Escapement Estimate (beta)** (Amplitude) | The calibre is a co-axial, read in beta: the amplitude uses the Swiss lever's formula and hasn't been checked against a reference. At narrower widths, **Co-axial Estimate (beta)**, then **Beta**. | Treat it as an estimate (chapter 24). |
@@ -273,6 +273,10 @@ figures show there only when the beats' sound already shows a watch.
 When it can't tell yet, the cards show no figures, only **Listening**.
 Where a settle is running, the cards say **Settling** instead.
 
+On a stopped take or an opened recording, **Too Few Beats in a Row**
+means the watch was heard, but masks or breaks leave no run of 10 s to
+read. Unmask some of it, or pick another Average Over.
+
 ### No Regular Beat Found
 
 When the beats found don't come at regular intervals, the cards show no
@@ -285,7 +289,7 @@ example "(timing scatter 8.6 ms, 5.2% of a beat)".
   the input, and the level.
 - **28800 bph Heard** instead means the watch was heard at another beat
   rate than the one set, on a stopped take or an opened recording. The
-  hover names both; set the beat rate to the one heard in the opened take.
+  hover names both; set the beat rate to the one heard.
 - No reading is graded. The app never says whether a figure is good.
 
 When you put a watch on the stand after the app has been listening to

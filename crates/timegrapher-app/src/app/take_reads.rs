@@ -127,7 +127,7 @@ pub(super) struct Background {
     pub(super) results_again: Option<super::results_again::ResultsAgain>,
     /// The test marks a take opened with, as they went on show: the marks
     /// on show are the take's while they are these (#1957).
-    pub(super) opened_marks: Option<Vec<(f64, f64, &'static str)>>,
+    pub(super) opened_marks: Option<super::test_read::OpenedMarks>,
     /// The take just stopped, read as opening its saved take reads it
     /// (#2151).
     pub(super) stop_read: Option<stop_read::StopRead>,
@@ -235,8 +235,9 @@ impl TimegrapherApp {
     /// hears the watch over a quiet stand's hiss, or at a short return
     /// after it that is still finding the beat (core's
     /// `LiveAnalyzer::stopped_reading_at`, #2081, #2330); with no run of
-    /// beats long enough for that, at the last beat with a watch heard, as
-    /// before. One still finding the beat
+    /// beats long enough for that, just stopped at its end, and opened at the
+    /// last beat with a watch heard, or, where that has no run to fit
+    /// either, at its end too, so both say one thing (#3698). One still finding the beat
     /// there reads as the saved read of its own span (core's
     /// `LiveReading::read_as_saved`, Norm on #2311).
     pub(super) fn stopped_reading(&self, live: &LiveAnalyzer, average: f64) -> LiveReading {
@@ -250,11 +251,16 @@ impl TimegrapherApp {
             }
         }
         let (at, r) = live.stopped_reading_at(average).unwrap_or_else(|| {
-            let at = match stopped {
-                Some(_) => live.duration_s(),
-                None => self.latest_s().min(self.last_heard_s()),
-            };
-            (at, live.reading_at(at, average))
+            let read = |at: f64| (at, live.reading_at(at, average));
+            let end = read(live.duration_s());
+            if stopped.is_some() {
+                return end;
+            }
+            let (at, r) = read(self.latest_s().min(self.last_heard_s()));
+            match self.found_as_saved(r.clone(), at, average).no_run {
+                true => end,
+                false => (at, r),
+            }
         });
         // Never in the sound after an opened take stops being read.
         let (at, r) = match self.opened_end_s() {
@@ -496,6 +502,9 @@ impl TimegrapherApp {
     /// window reads it with [`Self::free_table_shown`].
     #[cfg(test)]
     pub(super) fn free_table(&self, ctx: &egui::Context) -> Option<guided::FreeTable> {
+        if let Some(kind) = self.opened_unmeasured() {
+            return (kind == guided::Kind::Positions).then(guided::FreeTable::default);
+        }
         let t = self.table_of(ctx, self.free_stretches(), false)?;
         Some(self.with_ended_in_settle(t))
     }
@@ -503,6 +512,9 @@ impl TimegrapherApp {
     /// [`Self::free_table`] for the window: a take on show's is read in
     /// the background when it is not kept, and none until it comes.
     pub(super) fn free_table_shown(&self, ctx: &egui::Context) -> Option<guided::FreeTable> {
+        if let Some(kind) = self.opened_unmeasured() {
+            return (kind == guided::Kind::Positions).then(guided::FreeTable::default);
+        }
         let t = self.table_of(ctx, self.free_stretches(), true)?;
         Some(self.with_ended_in_settle(t))
     }
@@ -585,6 +597,14 @@ impl TimegrapherApp {
         }
         let p = self.shown_position().core();
         let visits = self.reserve_visits();
+        // While a stand turns a run's watch, or after a turn that failed,
+        // it is in no position: no row settles (#3484).
+        let open = |v: &[timegrapher_core::power_reserve::Visit]| {
+            v.last().is_some_and(|v| v.to_s.is_none())
+        };
+        if visits.is_some_and(|v| !open(v)) || self.cycle_turning().is_some() {
+            return None;
+        }
         // A visit the E-STOP holds stands as the press left it: the cards
         // count a Settle over and over until All Clear (Walter 294).
         let held = visits.and(self.bench.test.e_stop_from);

@@ -172,7 +172,7 @@ impl TimegrapherApp {
     /// figures. Each says what fits, from all of it down to its figure.
     fn strip_cells(&mut self, ui: &mut egui::Ui, cells: [egui::Rect; 6]) {
         let inner = |c: egui::Rect| c.shrink2(Vec2::new(SPACE + 4.0, 0.0));
-        let here = self.shown_position();
+        let here = self.watch_at();
         let named = [
             // The code after the name where it is not the name (#3137).
             std::iter::once(strong(here.name_in(self.position_names), 15.0))

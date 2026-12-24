@@ -304,6 +304,22 @@ class Plan(unittest.TestCase):
         self.assertIsNone(gates.plan(pr(True, ["slot"]), "pending", False, [], [], "unknown", "on")[0])
         self.assertIsNone(gates.plan(pr(True, ["slot"], fork=True), "success", False, [], [], "unknown", "on")[0])
 
+    def test_a_draft_main_already_stops_is_not_marked_ready(self):
+        for auto, want in (("on", ("update", "merging main in: a.rs")), ("ready", (None, "merge main first: a.rs"))):
+            self.assertEqual(gates.plan(pr(True, ["slot"]), "success", False, [], ["a.rs"], "unknown", auto), want)
+        for args in ((pr(True, []), "on"), (pr(True, ["slot"], fork=True), "on"), (pr(True, ["slot"]), "off")):
+            self.assertIsNone(gates.plan(args[0], "success", False, [], ["a.rs"], "unknown", args[1])[0])
+
+    def test_a_conflict_with_main_is_said(self):
+        # #3759: ready, its fix pushed, and GitHub started no CI on it, as it
+        # conflicted with main. The status said only that CI was not green.
+        for draft, behind in ((False, []), (True, []), (True, ["a.rs"])):
+            conflicted = dict(pr(draft, ["slot"]), mergeable=False)
+            self.assertEqual(gates.plan(conflicted, "success", False, ["quick"], behind, "unknown", "on"),
+                             (None, "conflict: merge main by hand"), (draft, behind))
+        # Not worked out yet is not a conflict.
+        self.assertEqual(gates.plan(dict(pr(True, ["slot"]), mergeable=None), "success", False, [], [], "unknown", "on")[0], "ready")
+
     def test_a_ready_one_merges_only_when_everything_holds(self):
         good = (pr(False, ["slot"]), "success", True, [], [], "clean", "on")
         self.assertEqual(gates.plan(*good)[0], "merge")
@@ -369,10 +385,10 @@ class MergeMainIn(unittest.TestCase):
 
     MAIN, NEW = "a" * 40, "b" * 40
 
-    def run_at(self, head, comments, made=None, code=None, behind=1):
+    def run_at(self, head, comments, made=None, code=None, behind=1, draft=False):
         """What evaluate() posted: (path's last part, body) pairs."""
         test, calls = self, []
-        live = dict(pr(labels=["slot"]), state="open", number=7, node_id="n")
+        live = dict(pr(draft, ["slot"]), state="open", number=7, node_id="n")
         live["head"] = dict(live["head"], sha=head, ref="topic")
 
         class Api:
@@ -429,6 +445,20 @@ class MergeMainIn(unittest.TestCase):
         after = self.run_at(self.NEW, comments, behind=0)
         self.assertIn(("merge", {"sha": self.NEW, "merge_method": "merge"}), after)
         self.assertNotIn("merges", [p for p, _ in after])
+
+    def test_a_draft_gets_main_first_and_is_marked_ready_at_the_new_head(self):
+        calls = self.run_at(HEAD, self.CLEAR, self.merged(HEAD, self.MAIN), draft=True)
+        self.assertEqual([p for p, _ in calls], ["merges", HEAD, "comments"])  # not marked ready
+        said = calls[-1][1]["body"]
+        self.assertNotIn("macOS", said)  # no full CI ran at the head before
+        comments = self.CLEAR + [comment(said, "2026-12-22T01:00:00Z", gates.GATES_ACCOUNT)]
+        after = self.run_at(self.NEW, comments, behind=0, draft=True)
+        self.assertEqual([p for p, _ in after], [self.NEW, "graphql", "comments"])
+
+    def test_a_draft_in_conflict_is_not_marked_ready(self):
+        calls = self.run_at(HEAD, self.CLEAR, None, 409, draft=True)
+        self.assertEqual([p for p, _ in calls], ["merges", HEAD])
+        self.assertIn("conflict: merge main by hand", calls[-1][1]["description"])
 
     def test_a_conflict_or_a_new_push_carries_nothing(self):
         for made, code, words in ((None, 409, "conflict: merge main by hand"), (None, 403, "refused (403)"),

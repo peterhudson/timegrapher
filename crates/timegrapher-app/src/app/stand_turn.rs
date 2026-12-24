@@ -52,6 +52,8 @@ const NO_DETAILS: &str = "this stand can't read its servos";
 /// Why the stand turns nothing after the person said it doesn't match
 /// its drawing.
 const NOT_MATCHED: &str = "you said it doesn't match its drawing";
+/// Why a plan's step whose time ran out while that was still asked ended.
+pub(super) const NOT_ANSWERED: &str = "nobody said whether it matches its drawing";
 
 /// What a test asks of its stand: core's [`Turner`], or one in a test.
 pub(crate) trait Drive: Send {
@@ -628,7 +630,7 @@ fn run_port(
     struct Ends<'a>(&'a Motion, &'a Flags);
     impl Drop for Ends<'_> {
         fn drop(&mut self) {
-            if self.0.moving() {
+            if self.0.turning() {
                 self.0.ended(false);
             }
             self.1.lent.store(true, Ordering::SeqCst);
@@ -754,6 +756,9 @@ pub(crate) struct Motion {
     turns: AtomicUsize,
     to: Mutex<Option<Stop>>,
     pub(crate) live: Live,
+    /// When its last turn arrived, and up to when the sound of the bench
+    /// that turns it is taken in ([`Self::hears`]).
+    sound: Mutex<(Option<Instant>, Option<Instant>)>,
     /// Each Set Up's word on whether it sent the stand a move
     /// ([`super::stand_setup::StandSetup::moved`]), since the watch was
     /// last known where it is.
@@ -768,14 +773,52 @@ impl Default for Motion {
             turns: AtomicUsize::new(0),
             to: Mutex::new(None),
             live: Live::default(),
+            sound: Mutex::default(),
             set_ups: Mutex::default(),
         }
     }
 }
 
 impl Motion {
+    /// Whether it turns, or has arrived but the sound taken in is still
+    /// from before that ([`Self::unheard`]).
     pub(crate) fn moving(&self) -> bool {
+        self.turning() || self.unheard()
+    }
+
+    /// Whether the stand itself turns, whatever is heard.
+    pub(super) fn turning(&self) -> bool {
         self.moving.load(Ordering::Relaxed)
+    }
+
+    fn sound(&self) -> std::sync::MutexGuard<'_, (Option<Instant>, Option<Instant>)> {
+        self.sound.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The bench that turns it has taken in its sound up to `to`; None
+    /// where it waits for none.
+    fn hears(&self, to: Option<Instant>) {
+        self.sound().1 = to;
+    }
+
+    /// Whether the sound up to the last arrival is still to be taken in:
+    /// a listening that runs behind is hearing the position before, so the
+    /// turn ends for the app only once that sound is in.
+    pub(super) fn unheard(&self) -> bool {
+        matches!(*self.sound(), (Some(arrived), Some(to)) if to < arrived)
+    }
+
+    /// The E-STOP lets go of it: an arrival still unheard is from now, as
+    /// a hand could have moved the watch while it was held.
+    fn let_go_of(&self) {
+        if self.unheard() {
+            self.sound().0 = Some(Instant::now());
+        }
+    }
+
+    /// The last stop asked of it.
+    pub(super) fn last_stop(&self) -> Option<Stop> {
+        self.to.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub(crate) fn lost(&self) -> bool {
@@ -819,13 +862,13 @@ impl Motion {
     /// A turn starts, to `to` where that is known yet.
     pub(super) fn starts(&self, to: Option<&Stop>) {
         *self.to.lock().unwrap_or_else(|e| e.into_inner()) = to.cloned();
+        self.sound().0 = None;
         self.moving.store(true, Ordering::Relaxed);
     }
 
     /// Where the turn under way goes, once its thread has it.
     pub(super) fn to(&self) -> Option<Stop> {
-        let to = self.to.lock().unwrap_or_else(|e| e.into_inner());
-        to.clone().filter(|_| self.moving())
+        self.last_stop().filter(|_| self.moving())
     }
 
     /// A turn ended: there (`arrived`), or not known where. One that
@@ -835,6 +878,7 @@ impl Motion {
             applog::info(&line);
         }
         self.set_lost(!arrived);
+        self.sound().0 = arrived.then(Instant::now);
         self.turns.fetch_add(1, Ordering::Relaxed);
         self.moving.store(false, Ordering::Relaxed);
     }
@@ -860,7 +904,12 @@ pub(crate) struct TestStand {
     /// answer says where the stand is (#3419).
     held_asked: usize,
     /// What the stand is doing, shared with its thread and the app.
-    motion: Arc<Motion>,
+    pub(super) motion: Arc<Motion>,
+    /// How often its thread said it arrived, the sound up to then still to
+    /// be taken in ([`Self::next_answer`]).
+    arrived: usize,
+    /// It was lent to Set Up, and turns back.
+    back: bool,
 }
 
 /// What a cycled run's stand did, in order ([`TestStand::cycle_answer`]).
@@ -973,6 +1022,8 @@ impl TestStand {
             held_at: None,
             held_asked: 0,
             motion,
+            arrived: 0,
+            back: false,
         }
     }
 
@@ -996,6 +1047,9 @@ impl TestStand {
         // the ask up.
         if self.flags.lent.load(Ordering::SeqCst) && !self.ended() {
             self.motion.starts(None);
+            self.back = true;
+        } else {
+            self.motion.let_go_of();
         }
         self.flags.held.store(false, Ordering::SeqCst);
         self.ask(Ask::Release);
@@ -1056,6 +1110,47 @@ impl TestStand {
         (self.flags.details.lock().unwrap_or_else(|e| e.into_inner())).take()
     }
 
+    /// The bench has taken in its sound up to `to`, None where it listens
+    /// to none. Let go, the stand waits for no sound; held, it still does,
+    /// so All Clear settles nothing from before the turn (#3710).
+    pub(super) fn hears(&self, to: Option<Instant>) {
+        self.motion.hears(to.filter(|_| self.asks.is_some()));
+    }
+
+    /// Whether it is there, its turn waiting only for the sound up to then.
+    pub(super) fn catching_up(&self) -> bool {
+        self.motion.unheard()
+    }
+
+    /// Its thread's next answer. An arrival comes only once the sound up
+    /// to it is taken in, so the second it is noted at is never one still
+    /// in the position before ([`Motion::unheard`]), nor while the stand
+    /// turns back after Set Up.
+    fn next_answer(&mut self) -> Result<Answer, TryRecvError> {
+        if self.back && !self.motion.turning() {
+            self.back = false;
+            // It never got back: it is not there, but says why.
+            if self.motion.lost() {
+                self.arrived = 0;
+            }
+        }
+        loop {
+            if self.arrived > 0 && !self.back && !self.motion.unheard() {
+                self.arrived -= 1;
+                return Ok(Answer::Arrived);
+            }
+            // Where the E-STOP left it doesn't wait for the sound, or All
+            // Clear would.
+            if self.arrived > 0 && self.held_asked == 0 {
+                return Err(TryRecvError::Empty);
+            }
+            match self.answers.try_recv()? {
+                Answer::Arrived => self.arrived += 1,
+                a => return Ok(a),
+            }
+        }
+    }
+
     fn ask(&self, ask: Ask) {
         if let Some(a) = &self.asks {
             // Turning from the ask, before its thread takes it up; one
@@ -1092,7 +1187,7 @@ impl TestStand {
     /// turns or waits.
     pub(super) fn cycle_answer(&mut self) -> Option<Cycled> {
         loop {
-            match self.answers.try_recv() {
+            match self.next_answer() {
                 Ok(Answer::Confirm(pose)) => self.asking = Some(Box::new((pose, None))),
                 Ok(a) if self.kept_held(&a) => {}
                 Ok(Answer::Arrived) => return Some(Cycled::Arrived),
@@ -1157,6 +1252,7 @@ impl TestStand {
         self.flags.stop.store(true, Ordering::SeqCst);
         self.asks = None;
         self.asking = None;
+        self.hears(None);
     }
 }
 
@@ -1203,6 +1299,7 @@ impl TimegrapherApp {
         test.stand_moving = true;
         stand.ask(Ask::Turn(test.this_stop().clone()));
         self.bench.test.stand = Some(stand);
+        self.test_turns(self.heard_now());
     }
 
     /// The test's stand let go as the test ends (Stop Test, or its last
@@ -1230,7 +1327,7 @@ impl TimegrapherApp {
         };
         let mut answers = Vec::new();
         let gone = loop {
-            match stand.answers.try_recv() {
+            match stand.next_answer() {
                 Ok(Answer::Confirm(pose)) => stand.asking = Some(Box::new((pose, None))),
                 Ok(a) if stand.kept_held(&a) => {}
                 Ok(a) => answers.push(a),
@@ -1243,8 +1340,10 @@ impl TimegrapherApp {
         }
         // The test says it waits for the person while the sheet asks.
         let checking = (self.bench.test.stand.as_ref()).is_some_and(TestStand::asking);
+        let arrived = (self.bench.test.stand.as_ref()).is_some_and(TestStand::catching_up);
         if let Some(t) = self.bench.test.guided.as_mut() {
             t.stand_checking = checking;
+            t.stand_arrived = arrived;
         }
         // Its thread has ended, every answer taken in.
         if gone {
@@ -1279,6 +1378,7 @@ impl TimegrapherApp {
             if let Some(next) = test.next_stop().cloned() {
                 test.stand_moving = true;
                 stand.ask(Ask::Turn(next));
+                self.test_turns(Some(now));
             }
         }
     }
@@ -1333,9 +1433,63 @@ impl TimegrapherApp {
             return;
         }
         let measured = test.stretches().len() > test.step;
+        self.test_turned(now);
         if let (true, Some(now)) = (measured, now) {
             self.apply_guided_action(guided::Action::Next, now);
         }
+    }
+
+    /// The test's stand is asked to turn the watch at `now` in the take's
+    /// sound: nothing heard is read until it arrives (Norm 262 on #3749).
+    /// The first turn's settling is the test's own, from the arrival.
+    fn test_turns(&mut self, now: Option<f64>) {
+        let (Some(now), Some(test)) = (now, self.bench.test.guided.as_mut()) else {
+            return;
+        };
+        test.turning_from = Some(now);
+        // Where the first turn starts isn't known, in a plan too.
+        if self.stand_lost() && self.not_known_open().is_none() {
+            self.bench.take.not_known = Some(not_known::NotKnown {
+                from: now,
+                to: now,
+                open: true,
+                named: true,
+            });
+        }
+        self.bench.session.unsettle(now, f64::INFINITY);
+        if let Some(l) = self.bench.recording.live.as_mut() {
+            l.cut_at(now);
+        }
+    }
+
+    /// The test's stand has got there at `now`: its turn is masked, as a
+    /// pick's is (#3265), and the watch's position is known from here.
+    fn test_turned(&mut self, now: Option<f64>) {
+        let from = (self.bench.test.guided.as_mut()).and_then(|t| t.turning_from.take());
+        self.mask_turn(from, now);
+        self.now_known(now);
+    }
+
+    /// Cut the engine's readings where a test's stand's Settle ended, heard
+    /// up to `now`: a mask alone is a watch not moved, which a long average
+    /// reads back through.
+    pub(super) fn cut_test_settle(&mut self, now: f64) {
+        let Some(test) =
+            (self.bench.test.guided.as_ref()).filter(|_| self.bench.test.stand.is_some())
+        else {
+            return;
+        };
+        let last = (self.bench.test.guided_unused.iter()).rfind(|s| s.2 == guided::SETTLING);
+        // Held, its Settling goes on, though none is left to count.
+        let over = last.filter(|_| test.settling_left(now).is_none() && !test.is_held());
+        if let (Some(s), Some(l)) = (over, self.bench.recording.live.as_mut()) {
+            l.cut_at(s.1);
+        }
+    }
+
+    /// Where the turn under way of this bench's guided test was asked for.
+    pub(super) fn test_turning(&self) -> Option<f64> {
+        self.bench.test.guided.as_ref()?.turning_from
     }
 
     /// The stand couldn't be opened or failed to turn the watch: its torque
@@ -1514,3 +1668,7 @@ fn follow_reading(stand: &mut TestStand, test: &guided::Test, phase: guided::Pha
 #[cfg(test)]
 #[path = "stand_turn_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "test_turn_tests.rs"]
+mod turn_tests;

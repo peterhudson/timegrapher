@@ -54,7 +54,6 @@ fn a_takes_hover_names_the_engine_that_read_it() {
             plans_open: &crate::watches::NO_PLANS_OPEN,
             plans_running: &[],
             now_unix: 0.0,
-            list_n: 6,
         };
         take_hover(&take, &cx, &dir, None, readings.reading(&dir))
     };
@@ -118,7 +117,6 @@ fn a_takes_hover_names_the_position_its_figures_are_of() {
             plans_open: &crate::watches::NO_PLANS_OPEN,
             plans_running: &[],
             now_unix: 0.0,
-            list_n: 6,
         };
         take_hover(t, &cx, &dir, None, readings.reading(&dir))
     };
@@ -167,7 +165,6 @@ fn a_takes_hover_names_the_position_its_figures_are_of() {
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],
         now_unix: 0.0,
-        list_n: 6,
     };
     let h = take_hover(&take, &cx, &dir, Some(2), readings.reading(&dir));
     assert!(!h.contains("after settling"), "{h}");
@@ -300,7 +297,6 @@ fn positions_take_hover_explains_the_actual_beat_error_mean() {
             plans_open: &crate::watches::NO_PLANS_OPEN,
             plans_running: &[],
             now_unix: 0.0,
-            list_n: 6,
         };
         let take = Take {
             name: "test".into(),
@@ -395,7 +391,6 @@ fn positions_take_hover_has_no_beat_error_lines_when_none_was_read() {
             plans_open: &crate::watches::NO_PLANS_OPEN,
             plans_running: &[],
             now_unix: 0.0,
-            list_n: 6,
         };
         let take = Take {
             name: "test".into(),
@@ -470,7 +465,6 @@ fn the_take_on_the_bench_is_tagged_on_show_while_its_session_writes_it() {
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],
         now_unix: 0.0,
-        list_n: 6,
     };
     for (on_show, held) in [(Some(dir.as_path()), None), (None, Some(dir.as_path()))] {
         let cx = cx(on_show, held);
@@ -530,7 +524,6 @@ fn a_take_still_being_recorded_shows_no_first_write_figures() {
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],
         now_unix: 0.0,
-        list_n: 6,
     };
     let now = [Recording::on_show(&dir)];
     let rec = cx(&now);
@@ -722,6 +715,12 @@ fn poise_row(take: &Take, dir: &Path, state: Option<PoiseRow>) -> ([String; 7], 
     if let Some(s) = state {
         readings.poise_mut().set(dir, s);
     }
+    row_of(take, dir, &readings)
+}
+
+/// A take's row as `readings` has it: its cells, whether its figures are
+/// dim, and its hover.
+fn row_of(take: &Take, dir: &Path, readings: &TakeReadings) -> ([String; 7], bool, String) {
     let cx = TakesContext {
         others: &[],
         writable: true,
@@ -731,14 +730,93 @@ fn poise_row(take: &Take, dir: &Path, state: Option<PoiseRow>) -> ([String; 7], 
         on_show: None,
         held: None,
         writing: &[],
-        readings: &readings,
+        readings,
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],
         now_unix: 0.0,
-        list_n: 6,
     };
     let (cells, dim) = row_cells(take, dir, &cx, Names::Crown);
     (cells, dim, take_hover(take, &cx, dir, None, None))
+}
+
+/// A take read with no figure to give shows the dim dash, never the
+/// blank of one still being read, and its hover says why; one with any
+/// figure shows it as ever (#3744).
+#[test]
+fn a_take_read_with_no_figure_shows_a_dash_and_why() {
+    use timegrapher_core::measure::{Caveat, NoWatchReason};
+    let (dir, take) = poise_take("no-figure");
+    std::fs::remove_file(dir.join(timegrapher_core::library::POISE_TEST_FILE)).unwrap();
+    let row = |r: TakeReading| row_of(&take, &dir, &TakeReadings::known([(dir.clone(), r)]));
+    let silent = |caveats: Vec<Caveat>| {
+        TakeReading::Read(Ok(Reading {
+            caveats,
+            ..Default::default()
+        }))
+    };
+    let scatter = Caveat::NoWatch {
+        reason: NoWatchReason::Scatter,
+    };
+    for (r, why) in [
+        (
+            silent(vec![scatter, Caveat::SetRateDisagrees { heard: 21_600 }]),
+            "none. Heard at 21600 bph, not at the beat rate set.",
+        ),
+        (silent(vec![scatter]), "none. No regular beat found."),
+        (
+            TakeReading::Read(Err("no position known".into())),
+            "the take couldn't be read: no position known",
+        ),
+    ] {
+        let (cells, dim, hover) = row(r);
+        assert_eq!(&cells[3..6], ["—", "—", "—"], "{why}");
+        assert!(dim);
+        let why = format!("\n\nRate, Amplitude and Beat Error: {why}\n");
+        assert!(hover.contains(&why), "{hover}");
+    }
+    let (cells, dim, _) = row(TakeReading::Reading);
+    assert_eq!(
+        (&cells[3..6], dim),
+        (&["", "", ""].map(String::from)[..], false)
+    );
+    let (cells, dim, _) = row(TakeReading::Read(Ok(Reading {
+        amplitude_deg: Some(270.0),
+        watch_heard: true,
+        ..Default::default()
+    })));
+    assert_eq!(
+        (&cells[3..6], dim),
+        (&["", "270", ""].map(String::from)[..], false)
+    );
+    let only = |r: Reading| row(TakeReading::Read(Ok(r))).0[3..6].to_vec();
+    let error = only(Reading {
+        beat_error_ms: Some(0.3),
+        watch_heard: true,
+        ..Default::default()
+    });
+    assert_eq!(error, ["", "", "0.30"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A guided test's row and hover stay its own, whatever its take reads as
+/// a whole (#3744).
+#[test]
+fn a_tests_row_takes_no_dash_from_its_whole_reading() {
+    let (dir, take) = poise_take("own-figures");
+    let row = |r: Option<TakeReading>| {
+        let mut readings = TakeReadings::known(r.map(|r| (dir.clone(), r)));
+        let figures = [Some(4.0), Some(280.0), None];
+        readings
+            .poise_mut()
+            .set(&dir, poise_read(8, figures).unwrap());
+        row_of(&take, &dir, &readings)
+    };
+    let (cells, dim, _) = row(None);
+    let silent = TakeReading::Read(Ok(Reading::default()));
+    let (cells_too, dim_too, hover) = row(Some(silent));
+    assert_eq!((cells_too, dim_too), (cells, dim));
+    assert!(!hover.contains("Beat Error: none."), "{hover}");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A Dynamic Poise row read, its figures over `n` positions each.
@@ -1034,7 +1112,6 @@ fn the_take_being_recorded_offers_no_change_that_is_then_refused() {
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],
         now_unix: 0.0,
-        list_n: 6,
     };
     let (recording, stopped) = (cx(true), cx(false));
     let has = |texts: &[String], t: &str| texts.iter().any(|x| x == t);
@@ -1161,7 +1238,6 @@ fn positions_hover(
         readings: &readings,
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],
-        list_n: 6,
         now_unix: 0.0,
     };
     let text = take_hover(&take, &cx, &dir, Some(count), None);
@@ -1336,7 +1412,6 @@ fn a_turned_takes_hover_says_its_figures_are_by_position_too() {
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],
         now_unix: 0.0,
-        list_n: 6,
     };
     let h = take_hover(&take, &cx, &PathBuf::from("watch/test"), None, None);
     assert!(
@@ -1404,7 +1479,6 @@ fn a_run_that_cant_be_read_has_dashes_and_its_hover_says_why() {
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],
         now_unix: 0.0,
-        list_n: 6,
     };
     let hover = take_hover(&take, &cx, &dir, None, Some(&read));
     assert!(

@@ -1,9 +1,8 @@
 //! A Power Reserve Test that turns the watch through several positions
 //! on the station's stand as it runs down (#3062, pick 2A; A5). With a
-//! stand on the station the pane's toolbar has a Positions menu: Current
-//! Position Only (today's run, the default), the six, the Positions
-//! Test's list, or positions chosen in Choose Positions…. A plan's Run
-//! Down step runs the same way, with its own choice.
+//! stand on the station the pane's toolbar has the positions picker
+//! (#3705), with Current Position Only (the default) above it. A plan's
+//! Cycle step runs the same way, with its own positions.
 //!
 //! The stand turns the watch to the first position before the run
 //! begins, so the run's first beat is heard there. Then each visit is the
@@ -22,7 +21,7 @@
 
 use super::stand_turn::Cycled;
 use super::*;
-use timegrapher_core::plan::{words, RunDownPositions};
+use timegrapher_core::plan::{picks, words, RunDownPositions};
 use timegrapher_core::power_reserve::cycle::{self, Cycle, Next};
 use timegrapher_core::power_reserve::LeftOut;
 use timegrapher_core::session::Position as CorePosition;
@@ -32,17 +31,6 @@ const POSITIONS_HINT: &str = "Where the watch runs down: in the position held no
      turned by the stand through several, round and round, until it stops";
 /// Its hover while the run goes on.
 const POSITIONS_RUNNING_HINT: &str = "Where the watch runs down. Stop Test to change it.";
-/// The Choose Positions sheet's title, first line, Add a Position menu,
-/// and its greyed button's hover.
-const CHOOSE_TITLE: &str = "Choose Positions";
-const CHOOSE_FIRST_LINE: &str =
-    "The positions the stand turns the watch through as it runs down, in this order, round and \
-     round.";
-const ADD_A_POSITION: &str = "Add a Position";
-const NEEDS_A_POSITION: &str = "Add a position first";
-/// The Choose Positions sheet's width, points.
-const CHOOSE_W: f32 = 360.0;
-
 /// The one sentence for a stand that couldn't turn the watch, `why` as
 /// the stand gives it: a plan's stop, a run that can't begin and a run
 /// that turns no more all say it (Hugh 167 on #3114).
@@ -83,13 +71,6 @@ pub(super) fn turns_no_more(said: &str) -> String {
 
 /// The Current Position card's hover while the stand turns the run's
 /// watch, and after a turn failed part way (Hugh 167 on #3114).
-/// Why "Cycle the Positions Test's List" can't run with My List picked:
-/// none of its stops is a named position (Hugh 167 on #3114).
-pub(super) const NO_NAMED_STOP: &str =
-    "My List has no named position for the stand to turn the watch to";
-/// Why a run-down leaves My List's other stops out.
-const ONLY_NAMED: &str = "a run-down turns only to named positions";
-
 pub(super) const CARD_CYCLING: &str =
     "The stand turns the watch for this Power Reserve Test: Stop Test to change the positions.";
 pub(super) const CARD_LOST: &str = "The stand stopped part way from that position, so the watch \
@@ -157,21 +138,11 @@ impl ReserveStand {
 }
 
 impl TimegrapherApp {
-    /// The run's positions for its choice `p`: the position the card
-    /// holds now, the six, the Positions Test's list or the ones chosen,
-    /// core's one rule ([`RunDownPositions::positions`]).
+    /// The run's positions for its choice `p`: core's one rule
+    /// ([`RunDownPositions::positions`]), the card's position for Current
+    /// Position Only.
     pub(super) fn reserve_cycle_positions(&self, p: &RunDownPositions) -> Vec<CorePosition> {
-        // The Positions Test's list, six or ten, as its Positions menu
-        // sets it (A1b, #3091), or My List's named positions (#3116): a
-        // stand turns a cycle only to named positions, so its other stops
-        // are left out.
-        let list: Vec<CorePosition> = match self.bench.test.positions_list {
-            guided::List::Mine => (self.my_list.stops.iter())
-                .filter_map(timegrapher_core::stop::Stop::position)
-                .collect(),
-            l => l.order().iter().map(|q| q.core()).collect(),
-        };
-        p.positions(self.bench.take.position.core(), &list)
+        p.positions(self.bench.take.position.core())
     }
 
     /// The Paper Strip's position track for a cycled run, running, ended
@@ -182,7 +153,7 @@ impl TimegrapherApp {
     /// (Walter 203 on #3114).
     pub(super) fn reserve_cycle_track(&self) -> Option<Vec<(f64, f64, Position)>> {
         let visits = self.reserve_visits()?;
-        let end = self.latest_s();
+        let end = self.cycle_turning().unwrap_or_else(|| self.latest_s());
         let track = visits
             .iter()
             .filter(|v| v.counts())
@@ -201,8 +172,32 @@ impl TimegrapherApp {
         let t = self.bench.test.reserve.as_ref()?;
         match t.results.as_ref().and_then(|r| r.cycle.as_ref()) {
             Some(c) => Some(&c.visits[..]),
+            None if self.reserve_first_turning() => Some(&[]),
             None => Some(t.cycle.as_ref()?.visits()),
         }
+    }
+
+    /// Whether the stand is still turning the watch to a run's first
+    /// position: in no visit yet, so in no position (#3731).
+    fn reserve_first_turning(&self) -> bool {
+        (self.bench.test.reserve_stand.as_ref()).is_some_and(|r| r.first.is_some())
+    }
+
+    /// Whether a run's stand waits, before its first turn, for the person
+    /// to say it matches its drawing: no turn has begun, so the cards and
+    /// the strip say the position isn't known, not that it settles (Norm
+    /// 262 on #3749).
+    pub(super) fn reserve_first_asks(&self) -> bool {
+        (self.bench.test.reserve_stand.as_ref())
+            .is_some_and(|r| r.first.is_some() && r.stand.as_ref().is_some_and(|s| s.asking()))
+    }
+
+    /// Whether the run's stand has a turn to finish: asked for and not yet
+    /// arrived, or back from Set Up.
+    pub(super) fn reserve_turning(&self) -> bool {
+        self.bench.test.reserve_stand.as_ref().is_some_and(|r| {
+            (r.stand.as_ref()).is_some_and(|s| r.turning_from.is_some() || s.returning())
+        })
     }
 
     /// The stretches a cycled run's positions are read over, each visit's
@@ -210,9 +205,63 @@ impl TimegrapherApp {
     /// pane's This Take: the visit a turn is leaving ends where the turn
     /// began. `None` for any other take.
     pub(super) fn reserve_stretches(&self) -> Option<Vec<(CorePosition, f64, f64)>> {
-        let turning = (self.bench.test.reserve_stand.as_ref()).and_then(|r| r.turning_from);
-        let end = turning.unwrap_or(f64::INFINITY);
+        let end = self.cycle_turning().unwrap_or(f64::INFINITY);
         Some(cycle::measured_in(self.reserve_visits()?, end))
+    }
+
+    /// When the turn under way of a cycled run began: one that missed its
+    /// position goes on into the next (#3415).
+    pub(super) fn cycle_turning(&self) -> Option<f64> {
+        let c = (self.bench.test.reserve.as_ref()).and_then(|t| t.cycle.as_ref());
+        (c.and_then(Cycle::away)).or_else(|| (self.bench.test.reserve_stand.as_ref())?.turning_from)
+    }
+
+    /// The settling of a cycled run on the bench, its turns with it
+    /// ([`cycle::settlings`]), the turn under way running to `open_to`.
+    /// Empty for any other take.
+    pub(super) fn cycle_settles(&self, open_to: f64) -> Vec<(f64, f64)> {
+        let mut out = self
+            .reserve_visits()
+            .map_or_else(Vec::new, cycle::settlings);
+        out.extend(self.cycle_lost());
+        out.extend(self.cycle_turning().map(|from| (from, open_to)));
+        out
+    }
+
+    /// The turn that failed in a cycled run, and the Settle after it
+    /// ([`cycle::Cycled::lost_s`]).
+    pub(super) fn cycle_lost(&self) -> Option<(f64, f64)> {
+        let t = self.bench.test.reserve.as_ref()?;
+        match t.results.as_ref().and_then(|r| r.cycle.as_ref()) {
+            Some(c) => c.lost_s,
+            None => t.cycle.as_ref()?.lost_s(),
+        }
+    }
+
+    /// Cut the engine's readings at each turn's start and where each visit
+    /// begins to be read, once heard: a mask alone is a watch not moved,
+    /// which a long average and the watch verdict read back through.
+    pub(super) fn cut_cycle(&mut self) {
+        let settles = self.cycle_settles(f64::MAX);
+        if let Some(live) = self.bench.recording.live.as_mut() {
+            let heard = live.duration_s();
+            // The older ones are cut already.
+            for &(a, b) in settles.iter().rev().take(4) {
+                for t in [a, b].into_iter().filter(|&t| t <= heard) {
+                    live.cut_at(t);
+                }
+            }
+        }
+    }
+
+    /// Seconds of a cycled run's settling still to come at `at`: the whole
+    /// Settle while the stand turns, as a turn by the card counts it.
+    pub(super) fn cycle_settle_left(&self, at: f64) -> Option<f64> {
+        if self.cycle_turning().is_some_and(|from| at >= from) {
+            return Some(self.bench.session.settle_len());
+        }
+        let settles = self.cycle_settles(at);
+        (settles.iter().find(|s| at >= s.0 && at < s.1)).map(|s| s.1 - at)
     }
 
     /// The position the stand turns the watch to before a run begins, in
@@ -228,122 +277,49 @@ impl TimegrapherApp {
         Position::of_core(first).map(|p| p.label_in(self.position_names))
     }
 
-    /// With My List picked for the Positions Test, the short names of its
-    /// stops a run-down leaves out (none of them named positions), in
-    /// the user's Position Names, and whether it has a named position at
-    /// all. `None` with Six or Ten.
-    fn my_list_left(&self) -> Option<(Vec<String>, bool)> {
-        if self.bench.test.positions_list != guided::List::Mine {
-            return None;
-        }
-        let stops = &self.my_list.stops;
-        let named = stops.iter().any(|s| s.position().is_some());
-        let left = stops
-            .iter()
-            .filter(|s| s.position().is_none())
-            .map(|s| s.short_in(self.position_names))
-            .collect();
-        Some((left, named))
-    }
-
-    /// Whether "Cycle the Positions Test's List" can't run: My List
-    /// picked with no named position.
-    pub(super) fn cycle_list_unnamed(&self) -> bool {
-        self.my_list_left().is_some_and(|(_, named)| !named)
-    }
-
-    /// The hover of "Cycle the Positions Test's List" in the Positions
-    /// menu where it differs from the menu's own (Hugh 167 on #3114):
-    /// greyed, why; with My List's other stops left out, which.
-    pub(super) fn cycle_list_hover(&self) -> Option<String> {
-        let (left, named) = self.my_list_left()?;
-        if !named {
-            return Some(format!("{NO_NAMED_STOP}: {ONLY_NAMED}"));
-        }
-        (!left.is_empty()).then(|| {
-            format!(
-                "Turns the watch through My List's named positions, in its order, leaving out \
-                 {}: {ONLY_NAMED}",
-                left.join(", ")
-            )
-        })
-    }
-
-    /// Whether the Positions kept for a run can't run: a stand on the
-    /// station, "Cycle the Positions Test's List" picked, and My List
-    /// with no named position. Start Test is greyed, saying so.
-    pub(super) fn reserve_positions_blocked(&self) -> bool {
-        self.station().stand.is_some()
-            && self.bench.test.reserve_positions == RunDownPositions::CycleList
-            && self.cycle_list_unnamed()
-    }
-
-    /// The pane's line before a run: [`reserve::set_up_words`], or why
-    /// the Positions picked can't run.
+    /// The pane's line before a run ([`crate::reserve::set_up_words`]).
     pub(super) fn reserve_set_up_line(&self, card: &str) -> String {
-        if self.reserve_positions_blocked() {
-            return format!("{NO_NAMED_STOP}. Pick other Positions, then press Start Test.");
-        }
         crate::reserve::set_up_words(card, self.reserve_first_turn())
     }
 
     /// The Power Reserve pane's toolbar, with a stand on the station: the
-    /// Positions menu, greyed while a run goes on, showing the positions
-    /// that run turns through, a plan step's too (#3282).
+    /// positions picker, Current Position Only above its boxes; greyed while
+    /// a run goes on, showing the positions that run turns through, a plan
+    /// step's too (#3282).
     pub(super) fn reserve_positions_menu(&mut self, ui: &mut egui::Ui, running: bool) {
         let names = self.position_names;
-        let current = self.bench.take.position.core();
+        let item = words::current_item(self.bench.take.position.core(), names);
         let now = self.reserve_positions_shown_now(running);
-        let shown = words::run_down_item(&now, current, names);
-        let items = [
-            RunDownPositions::Current,
-            RunDownPositions::CycleSix,
-            RunDownPositions::CycleList,
-        ];
-        let unnamed = self.cycle_list_unnamed();
-        let list_hover = self.cycle_list_hover();
-        let mut picked = None;
-        let mut choose = false;
+        let ps = now.picked();
         let hint = if running {
             POSITIONS_RUNNING_HINT
         } else {
             POSITIONS_HINT
         };
+        let (shown, hover) = if ps.is_empty() {
+            (item.clone(), hint.to_string())
+        } else {
+            (picks::button(&ps, names), picks::hover(&ps, names))
+        };
+        let mut picked = None;
         ui.add_enabled_ui(!running, |ui| {
             theme::tool_field(ui, "Positions", hint, |ui| {
-                egui::ComboBox::from_id_salt("reserve positions")
-                    .selected_text(&shown)
-                    .show_ui(ui, |ui| {
-                        let chosen = matches!(now, RunDownPositions::Chosen(_)).then_some(&now);
-                        for p in items.iter().chain(chosen) {
-                            let words = words::run_down_item(p, current, names);
-                            let list = *p == RunDownPositions::CycleList;
-                            let live = !(list && unnamed);
-                            let mut item = ui
-                                .add_enabled_ui(live, |ui| ui.selectable_label(*p == now, words))
-                                .inner;
-                            if let Some(h) = list_hover.as_deref().filter(|_| list) {
-                                item = item.on_hover_text(h).on_disabled_hover_text(h);
-                            }
-                            if item.clicked() {
-                                picked = Some(p.clone());
-                            }
-                        }
-                        ui.separator();
-                        if ui
-                            .selectable_label(false, words::CHOOSE_POSITIONS)
-                            .clicked()
-                        {
-                            choose = true;
-                        }
-                    });
+                let id = egui::Id::new("reserve positions");
+                let current = |ui: &mut egui::Ui| {
+                    if ui.selectable_label(ps.is_empty(), &item).clicked() {
+                        picked = Some(RunDownPositions::Current);
+                    }
+                    ui.separator();
+                };
+                let ticked =
+                    position_picker::picker(ui, id, (&shown, &hover), (&ps, names), current);
+                if let Some(ps) = ticked {
+                    picked = Some(picks::kept(&ps));
+                }
             });
         });
         if let Some(p) = picked {
             self.bench.test.reserve_positions = p;
-        }
-        if choose {
-            self.open_choose_positions();
         }
     }
 
@@ -353,54 +329,6 @@ impl TimegrapherApp {
         let run = self.bench.test.reserve.as_ref().filter(|_| running);
         (run.and_then(|t| t.positions.clone()))
             .unwrap_or_else(|| self.bench.test.reserve_positions.clone())
-    }
-
-    /// Choose Positions…: the sheet opens on the positions the menu has
-    /// now, or none.
-    pub(super) fn open_choose_positions(&mut self) {
-        let now = &self.bench.test.reserve_positions;
-        let start = match now {
-            RunDownPositions::Current => Vec::new(),
-            p => self.reserve_cycle_positions(p),
-        };
-        self.bench.test.reserve_choose = Some(start);
-    }
-
-    /// The Choose Positions sheet, while it is open.
-    pub(super) fn choose_positions_dialog(&mut self, ctx: &egui::Context) {
-        let names = self.position_names;
-        let Some(list) = self.bench.test.reserve_choose.as_mut() else {
-            return;
-        };
-        let mut choice = None;
-        theme::sheet(egui::Id::new("choose positions")).show(ctx, |ui| {
-            ui.set_width(CHOOSE_W);
-            choice = choose_body(ui, list, names);
-        });
-        match choice {
-            Some(0) => self.use_chosen_positions(),
-            Some(_) => self.bench.test.reserve_choose = None,
-            None => {}
-        }
-    }
-
-    /// Use Positions: the menu takes the positions chosen, in their
-    /// order; the sheet closes. Nothing is taken with none.
-    pub(super) fn use_chosen_positions(&mut self) {
-        let Some(list) = self.bench.test.reserve_choose.take() else {
-            return;
-        };
-        if list.is_empty() {
-            self.bench.test.reserve_choose = Some(list);
-            return;
-        }
-        // The six in their order are the six's own item, never a copy
-        // with the same words (Hugh 167).
-        self.bench.test.reserve_positions = if list == CorePosition::ALL {
-            RunDownPositions::CycleSix
-        } else {
-            RunDownPositions::Chosen(list.iter().map(|p| p.code().to_string()).collect())
-        };
     }
 
     /// The run just begun: with a stand on the station and its choice
@@ -445,13 +373,15 @@ impl TimegrapherApp {
         self.bench.test.reserve_stand = Some(ReserveStand {
             stand: Some(stand),
             first: Some(positions),
-            turning_from: None,
+            // The take began with Start Test (#3720).
+            turning_from: Some(0.0),
             started: false,
             read_at: None,
             fell: None,
             kept: None,
             writing: None,
         });
+        self.mask_engine();
     }
 
     /// The test `name`, whose stand failed before a position was measured
@@ -493,7 +423,7 @@ impl TimegrapherApp {
                 Cycled::Stopped(why) => self.reserve_turn_failed(&why, now),
             }
         }
-        (self.bench.test.reserve_stand.as_ref()).is_some_and(|r| r.first.is_some())
+        self.reserve_first_turning()
     }
 
     /// The stand has turned the watch where it was asked, at `now`: the
@@ -516,6 +446,7 @@ impl TimegrapherApp {
             if let (Some(from), Some(c)) = (from, t.cycle.as_mut()) {
                 c.turned(from, now);
             }
+            self.mask_engine();
             return;
         };
         // Beats before the watch is there don't count.
@@ -530,6 +461,7 @@ impl TimegrapherApp {
             self.set_position(p);
         }
         self.bench.test.reserve_read_s = f64::NEG_INFINITY;
+        self.mask_engine();
     }
 
     /// The turn under way missed its position and the run carries on: the
@@ -603,8 +535,10 @@ impl TimegrapherApp {
         let from = rs.turning_from.take().unwrap_or(now);
         if let Some(c) = (self.bench.test.reserve.as_mut()).and_then(|t| t.cycle.as_mut()) {
             c.lost(from);
+            c.lost_at(now);
         }
         self.bench.test.reserve_fault = Some(said.clone());
+        self.mask_engine();
         if first {
             // A run that never began keeps no take: its 0 s are thrown
             // away as Throw Away would, with no question, and the stand's
@@ -659,6 +593,7 @@ impl TimegrapherApp {
             rs.started = false;
             rs.turning_from = Some(now);
             stand.turn(p.into());
+            self.mask_engine();
         }
     }
 
@@ -749,8 +684,8 @@ impl TimegrapherApp {
         let Some(mut rs) = self.bench.test.reserve_stand.take() else {
             return;
         };
+        let now = (self.bench.recording.live.as_ref()).map_or(0.0, |l| l.duration_s());
         if let Some(s) = rs.stand.as_mut() {
-            let now = (self.bench.recording.live.as_ref()).map_or(0.0, |l| l.duration_s());
             let c = (self.bench.test.reserve.as_ref()).and_then(|t| t.cycle.as_ref());
             let mut unread = rs.turning_from.is_none() && c.is_some_and(|c| c.measuring(now));
             if unread {
@@ -773,18 +708,28 @@ impl TimegrapherApp {
                 self.reserve_leaves_out(LeftOut::NotRead, false);
             }
         }
+        // Nothing heard before the stand first arrived is of the run's
+        // position: masked in the take, as a test's first turn is (#3869).
+        let cycled = (self.bench.test.reserve.as_ref()).filter(|t| t.cycle.is_some());
+        let Some(began) = cycled.map(|t| t.began_s) else {
+            // It never arrived: the whole take is, in no position.
+            return self.never_arrived(now);
+        };
+        self.mask_turn(Some(0.0), Some(began));
         let Some(c) = (self.bench.test.reserve.as_mut()).and_then(|t| t.cycle.as_mut()) else {
             return;
         };
         if let Some(from) = rs.turning_from {
             c.lost(from);
         }
+        c.lost_at(now);
         // The card, and the next take, name where the stand last held the
         // watch, not where the cycle began (Vernon 274 on #3114): kept for
         // what follows, never a move in the ended take's session.
         if let Some(p) = Position::from_name(c.last_held()) {
             self.bench.take.position = p;
         }
+        self.mask_engine();
     }
 
     /// Where the stand last held the running cycled run's watch, for the
@@ -841,86 +786,4 @@ impl TimegrapherApp {
                     .as_ref()
                     .is_some_and(|t| t.cycle.is_some()))
     }
-}
-
-/// The sheet's title, first line, positions with ↑ ↓ Remove, Add a
-/// Position and its buttons; gives the button pressed: 0 Use Positions,
-/// 1 Cancel.
-fn choose_body(
-    ui: &mut egui::Ui,
-    list: &mut Vec<CorePosition>,
-    names: timegrapher_core::position_names::PositionNames,
-) -> Option<usize> {
-    let pal = theme::pal(ui);
-    ui.label(RichText::new(CHOOSE_TITLE).font(theme::semibold(15.0)));
-    ui.add_space(4.0);
-    ui.add(egui::Label::new(RichText::new(CHOOSE_FIRST_LINE).color(pal.text_secondary)).wrap());
-    ui.add_space(8.0);
-    let n = list.len();
-    let mut asked = None;
-    egui::Grid::new("choose positions rows")
-        .num_columns(3)
-        .striped(true)
-        .spacing(egui::vec2(12.0, 6.0))
-        .show(ui, |ui| {
-            for (i, p) in list.iter().enumerate() {
-                ui.label(RichText::new(format!("{}", i + 1)).color(pal.text_secondary));
-                ui.label(p.label_in(names));
-                ui.horizontal(|ui| {
-                    let buttons = [
-                        (0, "↑", "Move the position up", i > 0),
-                        (1, "↓", "Move the position down", i + 1 < n),
-                        (2, "Remove", "Take the position out", true),
-                    ];
-                    for (a, label, hint, on) in buttons {
-                        if ui
-                            .add_enabled(on, egui::Button::new(label).small())
-                            .on_hover_text(hint)
-                            .clicked()
-                        {
-                            asked = Some((i, a));
-                        }
-                    }
-                });
-                ui.end_row();
-            }
-        });
-    match asked {
-        Some((i, 0)) if i > 0 => list.swap(i, i - 1),
-        Some((i, 1)) if i + 1 < n => list.swap(i, i + 1),
-        Some((i, 2)) => {
-            list.remove(i);
-        }
-        _ => {}
-    }
-    ui.add_space(6.0);
-    let mut add = None;
-    egui::ComboBox::from_id_salt("choose positions add")
-        .selected_text(ADD_A_POSITION)
-        .show_ui(ui, |ui| {
-            for p in CorePosition::TEN {
-                if ui.selectable_label(false, p.label_in(names)).clicked() {
-                    add = Some(p);
-                }
-            }
-        })
-        .response
-        .on_hover_text("Add a position at the end of the list");
-    if let Some(p) = add {
-        list.push(p);
-    }
-    ui.add_space(10.0);
-    let none = list.is_empty();
-    theme::dialog_buttons(
-        ui,
-        &[
-            DialogButton::new(
-                Role::Default,
-                "Use Positions",
-                "Run down through these positions, in this order, round and round",
-            )
-            .enabled_unless(!none, NEEDS_A_POSITION),
-            DialogButton::new(Role::Cancel, "Cancel", "Leave the Positions menu as it was"),
-        ],
-    )
 }

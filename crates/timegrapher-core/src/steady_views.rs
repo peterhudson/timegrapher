@@ -2759,6 +2759,23 @@ pub fn period_words(s: f64) -> String {
     }
 }
 
+/// An averaging time in words, to the second, so it names the point it
+/// stands by and agrees with `series` (#3493: 320 s read "5 min"): seconds
+/// under two minutes, then "5 min 20 s" and "1 h 25 min 20 s", with no
+/// part that is zero.
+pub fn averaging_words(s: f64) -> String {
+    if s < 120.0 {
+        return period_words(s);
+    }
+    let s = s.round() as u64;
+    [(s / 3600, "h"), (s / 60 % 60, "min"), (s % 60, "s")]
+        .iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, unit)| format!("{n} {unit}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// A name in title case: "escape wheel" as "Escape Wheel".
 pub fn title_case(name: &str) -> String {
     name.split(' ')
@@ -2900,5 +2917,21 @@ mod wheel_mark_tests {
         assert_eq!(mesh_short("third pinion"), "3rd Mesh");
         assert_eq!(mesh_short("odd arbor"), "Odd Arbor Mesh");
         assert_eq!(period_words(7200.0), "2.0 h");
+    }
+
+    /// An averaging time reads to the second, never rounded to a minute
+    /// that names another point (#3493).
+    #[test]
+    fn an_averaging_time_reads_to_the_second() {
+        for (s, want) in [
+            (80.0, "80 s"),
+            (160.0, "2 min 40 s"),
+            (320.0, "5 min 20 s"),
+            (600.0, "10 min"),
+            (3600.0, "1 h"),
+            (5120.0, "1 h 25 min 20 s"),
+        ] {
+            assert_eq!(averaging_words(s), want);
+        }
     }
 }

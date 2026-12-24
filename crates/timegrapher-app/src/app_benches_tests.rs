@@ -1015,11 +1015,11 @@ fn a_watch_lifted_off_leaves_the_charts_points_as_read() {
     hear(&mut app, &watch);
     assert!(seen(&mut app).is_some(), "no template took over");
     // A mark on the first point: a fresh read of the run would lose it.
-    app.with_bench(0, |a| a.bench.results.trend[0].t = -1.0);
+    app.with_bench(0, |a| a.bench.results.trend[0].t = 0.001);
     hear(&mut app, &empty);
     assert_eq!(seen(&mut app), None, "the beat was never lost");
     let marked =
-        |app: &mut TimegrapherApp| app.with_bench(0, |a| a.bench.results.trend[0].t) == Some(-1.0);
+        |app: &mut TimegrapherApp| app.with_bench(0, |a| a.bench.results.trend[0].t) == Some(0.001);
     assert!(marked(&mut app), "the whole run was read again");
     // Put back, the watch is found again and its readings carry on after the ones kept.
     hear(&mut app, &watch);
@@ -1039,6 +1039,74 @@ fn a_watch_lifted_off_leaves_the_charts_points_as_read() {
         "the whole run was read again on its return"
     );
     drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+}
+
+/// A watch lifted off and put back while the charts' whole run is being read in the background:
+/// when its template takes over, only the points since it came back are read there and then, and
+/// the run is read again in the background, never under the app's lock (#3820).
+#[test]
+fn a_watch_put_back_while_the_run_is_read_leaves_the_run_to_the_background() {
+    let b = base("put-back");
+    let mut app = two_benches();
+    let tx = listening(&mut app, 0, &b);
+    let c = SynthConfig {
+        // Past the first chunk read again, which takes over about a minute in.
+        duration_s: 70.0,
+        ..Default::default()
+    };
+    let watch = generate(&c, |_| 270.0, |_| 0.0).samples;
+    let mut r = timegrapher_core::synth::Rng::new(9);
+    let empty: Vec<f32> = (0..30 * 48000)
+        .map(|_| (r.normal() * 0.002) as f32)
+        .collect();
+    let mut at = 1.0;
+    let mut hear = |app: &mut TimegrapherApp, sound: &[f32]| {
+        for part in sound.chunks(9600) {
+            at += 0.2;
+            tx.send(Event::Audio(capture::Block {
+                samples: part.to_vec(),
+                at: std::time::UNIX_EPOCH + Duration::from_secs_f64(at),
+            }))
+            .unwrap();
+            app.pump_bench(0);
+        }
+    };
+    let seen = |app: &mut TimegrapherApp| {
+        app.with_bench(0, |a| a.bench.recording.rebuild_seen.switch_s)
+            .unwrap()
+    };
+    hear(&mut app, &watch);
+    hear(&mut app, &empty);
+    assert_eq!(seen(&mut app), None, "the beat was never lost");
+    let (first, rest) = watch.split_at(30 * 48000);
+    hear(&mut app, first);
+    assert_eq!(
+        seen(&mut app),
+        None,
+        "taken over before a run was asked for"
+    );
+    // A whole run asked for, still being read as the template takes over, and a mark on the
+    // first point: a read of the run here would lose it.
+    let ctx = tests::themed();
+    let (done, held) = std::sync::mpsc::channel::<()>();
+    app.with_bench(0, |a| {
+        a.bench.results.trend[0].t = 0.001;
+        a.bench.results.bg.trend = Some(take_reads::Job::start(a.trend_now(), &ctx, move || {
+            let _ = held.recv();
+            (Vec::new(), 0.0)
+        }));
+    });
+    hear(&mut app, rest);
+    assert!(seen(&mut app).is_some(), "no template took over");
+    app.with_bench(0, |a| {
+        assert_eq!(a.bench.results.trend[0].t, 0.001, "read under the lock");
+        assert!(a.bench.results.bg.trend.is_none(), "the old run still read");
+        assert!(!a.trend_current(), "the run is never read again");
+        a.refresh_trend_shown(&ctx);
+        assert!(a.bench.results.bg.trend.is_some(), "not in the background");
+    });
+    drop((done, app));
     let _ = std::fs::remove_dir_all(&b);
 }
 
@@ -1132,7 +1200,7 @@ fn a_take_being_saved_is_moved_or_deleted_only_once_saved() {
         Some(format!("\"{name}\" moves to Reverso once it is saved."))
     );
     app.move_when_read();
-    assert!(app.watches_view.move_waiting.is_some(), "still waits");
+    assert!(!app.watches_view.moves_waiting.is_empty(), "still waits");
     assert!(app.repaint_every().is_some(), "draws on, to move it");
     assert_eq!(takes_of(&root, "Reverso"), [] as [PathBuf; 0]);
     let delete = |take: &Path| watches::Ask::Delete {
@@ -1163,7 +1231,7 @@ fn a_take_being_saved_is_moved_or_deleted_only_once_saved() {
     app.watches_view.take_readings.set_now(None);
     // Its own figures are read next, and the move waits for those too.
     let began = Instant::now();
-    while app.watches_view.move_waiting.is_some() && began.elapsed().as_secs() < 300 {
+    while !app.watches_view.moves_waiting.is_empty() && began.elapsed().as_secs() < 300 {
         app.poll();
         app.tend_hidden_benches();
         app.move_when_read();
@@ -1206,6 +1274,62 @@ fn a_take_with_a_save_waiting_is_still_being_saved() {
     assert_eq!(ends(&mut app), None);
 }
 
+/// Two takes asked to move while each is busy, one with its save and one
+/// with its read for the list, both move once they are free, and the one
+/// only the person can free says it stays, last (#3678).
+#[test]
+fn every_take_asked_to_move_while_busy_moves_once_free() {
+    let b = base("two-moves");
+    let (root, reverso) = daytona_and_reverso(&b);
+    let mut app = two_benches();
+    app.use_library(Some(root.clone()));
+    let [a, c, d] = ["08.00", "09.00", "10.00"].map(|t| {
+        let take = (root.join("Daytona").join(library::TAKES)).join(format!("2026-12-23 {t}"));
+        std::fs::create_dir_all(&take).unwrap();
+        let entry = "watch = \"Daytona\"\n\n[[recording]]\nfile = \".\"\nposition = \"DU\"\n";
+        std::fs::write(take.join(MANIFEST), entry).unwrap();
+        take
+    });
+    let saving = |app: &mut TimegrapherApp, take: &Path| {
+        app.with_bench(1, |x| {
+            let m = x.bench.session.metadata_snapshot(x.save_metadata());
+            x.bench.session.mark_saved(1.0, take.into(), m);
+            x.bench.keeping.after_save.push(Box::new(|_| {}));
+        });
+    };
+    saving(&mut app, &a);
+    app.move_take(&a, "");
+    app.move_take(&a, &reverso);
+    app.watches_view.take_readings.set_now(Some(c.clone()));
+    app.move_take(&c, &reverso);
+    let waiting = app.watches_view.moves_waiting.clone();
+    assert_eq!(waiting, [&a, &c].map(|t| (t.clone(), reverso.clone())));
+    app.with_bench(1, |x| x.bench.keeping.after_save.clear());
+    app.move_when_read();
+    assert_eq!(takes_of(&root, "Reverso").len(), 1, "{:?}", app.message);
+    assert_eq!(app.watches_view.moves_waiting, waiting[1..], "still read");
+
+    saving(&mut app, &d);
+    app.move_take(&d, &reverso);
+    app.watches_view.moves_waiting.reverse();
+    app.with_bench(1, |x| x.bench.keeping.after_save.clear());
+    app.watches_view.take_readings.set_now(None);
+    app.bench.keeping.opened_path = d.join("take_part01-001.wav").display().to_string();
+    let (capture, _tx) = super::tests::quiet_input(&b);
+    app.bench.recording.capture = Some(capture);
+    app.move_when_read();
+    assert_eq!(app.watches_view.moves_waiting, []);
+    assert_eq!(takes_of(&root, "Reverso").len(), 2);
+    let said = app.message.clone().unwrap();
+    assert!(
+        said.0
+            .starts_with("\"2026-12-23 10.00\" didn't move to Reverso."),
+        "{said:?}"
+    );
+    assert_eq!(takes_of(&root, "Daytona"), [d]);
+    let _ = std::fs::remove_dir_all(&b);
+}
+
 /// A save that fails stays said: the move waiting for it is off, and the
 /// take stays where it is (#3663).
 #[test]
@@ -1217,11 +1341,11 @@ fn a_failed_save_calls_off_the_move_waiting_for_it() {
         (take.join("other"), false),
         (take.with_extension("2"), true),
     ] {
-        app.watches_view.move_waiting = Some((take.clone(), String::new()));
+        app.watches_view.moves_waiting = vec![(take.clone(), String::new())];
         app.with_bench(1, |a| {
             a.save_failed(Streamed::No, &dest, "No space left".into())
         });
-        assert_eq!(app.watches_view.move_waiting.is_some(), waits);
+        assert_eq!(!app.watches_view.moves_waiting.is_empty(), waits);
         assert_eq!(app.message.as_ref().map(|m| m.0.as_str()), Some(failed));
     }
 }
@@ -1456,4 +1580,224 @@ fn a_move_keeps_the_masks_painted_on_an_opened_take() {
     assert!(app.marks_unsaved(), "still to save");
     assert_eq!(app.bench.take.lift_deg, 44.0);
     let _ = std::fs::remove_dir_all(&b);
+}
+
+/// Two stations listening, a watch on each, and `crashes` blocks in a row
+/// that crash the reading of the one not on show; the app after, with each
+/// one's seconds recorded.
+fn heard_through(name: &str, crashes: u32) -> (TimegrapherApp, Vec<f64>, PathBuf) {
+    let b = base(name);
+    let mut app = two_benches();
+    let tx = [0, 1].map(|i| listening(&mut app, i, &b.join(i.to_string())));
+    let pump = |app: &mut TimegrapherApp, i| {
+        for _ in 0..200 {
+            app.pump_bench(i).unwrap();
+        }
+    };
+    for (i, bph) in [21600, 28800].into_iter().enumerate() {
+        send_watch(&tx[i], bph, 40.0);
+    }
+    pump(&mut app, 0);
+    crash::CRASHES.set(crashes);
+    pump(&mut app, 1);
+    crash::CRASHES.set(0);
+    let saved = recorded(&mut app);
+    (app, saved, b)
+}
+
+/// A crash in reading a station's sound (#3755): its take goes on with a
+/// break there and it locks on again, the other station's is untouched,
+/// each stays on its own tab, and the app says so.
+#[test]
+fn a_crash_in_the_reading_leaves_every_take_recording() {
+    let (mut app, saved, b) = heard_through("crash", 1);
+    let at = [0, 1].map(|i| {
+        app.with_bench(i, |a| {
+            let breaks = a.bench.session.recorder.as_ref().unwrap().breaks().len();
+            (
+                a.bench.station,
+                a.running(),
+                a.bench.take.locked_bph,
+                breaks,
+            )
+        })
+        .unwrap()
+    });
+    let said = app.message.clone();
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+    assert_eq!(at, [(0, true, Some(21600), 0), (1, true, Some(28800), 1)]);
+    assert!(saved.iter().all(|s| (s - 40.0).abs() < 1e-6), "{saved:?}");
+    let (said, error) = said.unwrap();
+    assert!(
+        error && said.contains("still records after a crash"),
+        "{said}"
+    );
+}
+
+/// A station that crashes again and again stops recording, its sound so
+/// far kept, and says so; the other goes on.
+#[test]
+fn a_station_that_keeps_crashing_stops_and_says_so() {
+    let (mut app, saved, b) = heard_through("crashes", 9);
+    let runs = [0, 1].map(|i| app.with_bench(i, |a| a.running()).unwrap());
+    let said = app.message.clone();
+    let kept = b.join("1").join("live").exists();
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+    assert_eq!(runs, [true, false]);
+    assert!((saved[0] - 40.0).abs() < 1e-6 && kept, "{saved:?}");
+    let (said, error) = said.unwrap();
+    assert!(error && said.starts_with("Recording stopped"), "{said}");
+}
+
+/// A crash in the rest of a station's turn, after its sound is taken in,
+/// costs it no sound either.
+#[test]
+fn a_crash_beside_the_sound_leaves_the_take_recording() {
+    let b = base("crash-beside");
+    let mut app = two_benches();
+    let tx = listening(&mut app, 1, &b);
+    app.with_bench(1, |a| {
+        a.bench
+            .keeping
+            .after_save
+            .push(Box::new(|_| panic!("a test's crash")));
+    });
+    send_watch(&tx, 28800, 5.0);
+    for _ in 0..100 {
+        app.pump_bench(1).unwrap();
+    }
+    let saved = recorded(&mut app);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+    assert!((saved[1] - 5.0).abs() < 1e-6, "{saved:?}");
+}
+
+/// A stall of 2 s, after which core's gap rule holds the sound back and
+/// then lets it all go at once: a crash in reading the first of it loses
+/// none (Felix 89 on #3769).
+#[test]
+fn a_crash_after_a_stall_loses_no_sound() {
+    let b = base("crash-stall");
+    let mut app = two_benches();
+    let tx = listening(&mut app, 1, &b);
+    let cfg = SynthConfig {
+        duration_s: 40.0,
+        bph: 28800,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    for (k, samples) in audio.samples.chunks(960).enumerate() {
+        if k == 1000 {
+            for _ in 0..200 {
+                app.pump_bench(1).unwrap();
+            }
+            crash::CRASHES.set(1);
+        }
+        let late = if k < 1000 { 0 } else { 2000 };
+        let at = std::time::UNIX_EPOCH + Duration::from_millis(1000 + late + 20 * k as u64);
+        let samples = samples.to_vec();
+        tx.send(Event::Audio(capture::Block { samples, at }))
+            .unwrap();
+    }
+    for _ in 0..200 {
+        app.pump_bench(1).unwrap();
+    }
+    let crashed = crash::CRASHES.replace(0) == 0;
+    // What the gap rule still holds at the end comes in at the stop.
+    app.with_bench(1, TimegrapherApp::pause);
+    let saved = recorded(&mut app);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+    assert!(crashed && (saved[1] - 40.0).abs() < 1e-6, "{saved:?}");
+}
+
+/// A station that three crashes stopped opens a recording as any other
+/// does, at once (Felix 89 on #3769).
+#[test]
+fn a_station_that_kept_crashing_opens_a_recording() {
+    let b = base("crashes-open");
+    let mut app = two_benches();
+    let take = b.join("take");
+    drop(super::tests::opened_recording(&take, "audio-001.wav", 2.0));
+    let opening = |a: &mut TimegrapherApp| a.bench.recording.batch.is_some();
+    app.with_bench(1, |a| {
+        a.bench.recording.crashes = Some((3, Instant::now()));
+        a.open_recording(&take, false);
+        assert!(opening(a), "{:?}", a.message);
+    });
+    let began = Instant::now();
+    while app.with_bench(1, opening).unwrap() && began.elapsed().as_secs() < 40 {
+        app.pump_bench(1).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let opened = !app.with_bench(1, opening).unwrap();
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+    assert!(opened, "still opening");
+}
+
+/// A crash in a bench's work puts back the one on show, so no other's take
+/// takes its place.
+#[test]
+fn a_crash_puts_back_the_bench_on_show() {
+    let mut app = two_benches();
+    let was = app.bench.station;
+    let crash = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        app.with_bench(1, |_| panic!("a test's crash"))
+    }));
+    assert!(crash.is_err() && app.bench.station == was);
+}
+
+/// Three crashes in a row stop a station's take, and no fewer; the count
+/// goes with a new take, so one crash in that leaves it recording (Vernon
+/// 407 on #3769).
+#[test]
+fn the_third_crash_in_a_row_stops_a_take_and_the_next_starts_afresh() {
+    let b = base("crash-third");
+    let mut app = two_benches();
+    let heard = |app: &mut TimegrapherApp, tx: &Sender<Event>, crashes| {
+        crash::CRASHES.set(crashes);
+        send_watch(tx, 28800, 1.0);
+        for _ in 0..60 {
+            app.pump_bench(1).unwrap();
+        }
+        assert_eq!(crash::CRASHES.replace(0), 0, "each crash came");
+        app.with_bench(1, |a| a.running()).unwrap()
+    };
+    let tx = listening(&mut app, 1, &b.join("first"));
+    let two = heard(&mut app, &tx, 2);
+    let third = heard(&mut app, &tx, 1);
+    let tx = listening(&mut app, 1, &b.join("next"));
+    let next = heard(&mut app, &tx, 1);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+    assert_eq!((two, third, next), (true, false, true));
+}
+
+/// A crash as a frame of the window takes the sound in: the take on show
+/// goes on with a break, and the app says so (Vernon 407 on #3769).
+#[test]
+fn a_crash_in_the_windows_own_frame_leaves_the_take_recording() {
+    let b = base("crash-frame");
+    let mut app = two_benches();
+    let tx = listening(&mut app, 0, &b);
+    crash::CRASHES.set(1);
+    send_watch(&tx, 28800, 1.0);
+    for _ in 0..60 {
+        app.poll();
+    }
+    crash::CRASHES.set(0);
+    let breaks = app.bench.session.recorder.as_ref().unwrap().breaks().len();
+    let (runs, said, saved) = (app.running(), app.message.clone(), recorded(&mut app));
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+    assert!(runs && breaks == 1, "{breaks}");
+    assert!((saved[0] - 1.0).abs() < 1e-6, "{saved:?}");
+    let (said, error) = said.unwrap();
+    assert!(
+        error && said.contains("still records after a crash"),
+        "{said}"
+    );
 }

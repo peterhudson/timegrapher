@@ -268,7 +268,7 @@ pub fn largest_beat_error(positions: &[PositionValue]) -> Option<LargestBeatErro
 
 /// Horizontal (dial up and down) or vertical (crown or any upright
 /// stop): the split a watchmaker reads a Positions Test by. Typed angles
-/// of My List are in neither: they are a group of their own, drawn after
+/// of a take made before #3705 are in neither: they are a group of their own, drawn after
 /// the two with no mean of their own (#3062, step A1d2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -740,6 +740,10 @@ pub struct Comparison {
     /// The size of the change in the mean rate over the positions
     /// measured in both ([`IE_NAME`]), s/d.
     pub ie: Option<f64>,
+    /// Both tests had all six positions picked, read or not, so Im and Ie
+    /// have what they are of. Else neither is given, and no row or line
+    /// names them (Norm 262 on #3705).
+    pub six: bool,
     /// Why the amplitude change is not given, where it isn't: amplitude
     /// scales with the lift, so two read at different lifts, or at one
     /// not recorded, don't compare (#1884). Each amplitude stands at its
@@ -808,12 +812,15 @@ impl Comparison {
 /// Full wind (`full`) against `later`, `hours` on, read by
 /// [`evaluate_states`] as `session` reads a file with both. `lifts` are
 /// the lift angles each was read at, full wind first, None where one
-/// wasn't recorded. None when either is empty.
+/// wasn't recorded; `picked` the positions each test was of, read or not,
+/// which say whether Im and Ie are given ([`Comparison::six`]). None when
+/// either is empty.
 pub fn comparison(
     full: &[SourcedFigures],
     hours: f64,
     later: &[SourcedFigures],
     lifts: [Option<f64>; 2],
+    picked: [&[Position]; 2],
 ) -> Option<Comparison> {
     if full.is_empty() || later.is_empty() {
         return None;
@@ -859,11 +866,13 @@ pub fn comparison(
             ))
         })
         .collect();
+    let six = picked.into_iter().all(crate::stop::table::holds_the_six);
     Some(Comparison {
         hours,
         rows,
-        im: report.im,
-        ie: report.ie,
+        im: report.im.filter(|_| six),
+        ie: report.ie.filter(|_| six),
+        six,
         lifts,
     })
 }
@@ -905,14 +914,15 @@ mod tests {
         let default = crate::take::DEFAULT_LIFT_DEG;
         // The later half's hours as its heads write them.
         let at = crate::reading_text::WindHours::measured(24.1);
-        let same = comparison(&full, 24.0, &later, [Some(default); 2]).unwrap();
+        const BOTH_SIX: [&[Position]; 2] = [&Position::ALL; 2];
+        let same = comparison(&full, 24.0, &later, [Some(default); 2], BOTH_SIX).unwrap();
         assert_eq!(same.lifts, None);
         assert!(same.amplitude_note(at).is_none());
         assert!(same.rows.iter().all(|(_, v)| v[5].is_some()));
         // Within a twentieth of a degree is the same lift: bit for bit.
         assert_eq!(
-            comparison(&full, 24.0, &later, [Some(55.0), Some(55.04)]).unwrap(),
-            comparison(&full, 24.0, &later, [Some(55.0); 2]).unwrap()
+            comparison(&full, 24.0, &later, [Some(55.0), Some(55.04)], BOTH_SIX).unwrap(),
+            comparison(&full, 24.0, &later, [Some(55.0); 2], BOTH_SIX).unwrap()
         );
         let withheld = |c: &Comparison| {
             for ((_, x), (_, y)) in same.rows.iter().zip(&c.rows) {
@@ -921,7 +931,7 @@ mod tests {
             }
             assert_eq!((c.im, c.ie), (same.im, same.ie));
         };
-        let apart = comparison(&full, 24.0, &later, [Some(default), Some(55.0)]).unwrap();
+        let apart = comparison(&full, 24.0, &later, [Some(default), Some(55.0)], BOTH_SIX).unwrap();
         assert_eq!(apart.lifts, Some(LiftGap::Differ(default, 55.0)));
         withheld(&apart);
         assert_eq!(
@@ -929,7 +939,7 @@ mod tests {
             "No amplitude change: the two tests used different lift angles \
              (52° at full wind, 55° at 24.1 h)."
         );
-        let tenth = comparison(&full, 24.0, &later, [Some(52.5), Some(52.0)]).unwrap();
+        let tenth = comparison(&full, 24.0, &later, [Some(52.5), Some(52.0)], BOTH_SIX).unwrap();
         assert!(tenth
             .amplitude_note(at)
             .unwrap()
@@ -942,7 +952,7 @@ mod tests {
             ([Some(default), None], "the 24.1 h test's lift angle wasn't"),
             ([None, None], "neither test's lift angle was"),
         ] {
-            let c = comparison(&full, 24.0, &later, lifts).unwrap();
+            let c = comparison(&full, 24.0, &later, lifts, BOTH_SIX).unwrap();
             withheld(&c);
             assert_eq!(
                 c.amplitude_note(at).unwrap(),
@@ -1464,6 +1474,22 @@ mod tests {
         m
     }
 
+    /// Too few beats in a row takes a watch heard, beats in the stretch and
+    /// none fitted (Norm 262 on #3698): with no beat there, none was heard.
+    #[test]
+    fn no_run_is_a_watch_heard_by_beats_none_of_them_fitted() {
+        let mut m = read_with((None, Some(270.0), None), None, None);
+        for (heard, beats, fitted, no_run) in [
+            (true, 42, 0, true),
+            (true, 0, 0, false),
+            (true, 42, 42, false),
+            (false, 42, 0, false),
+        ] {
+            (m.watch_heard, m.beats, m.beats_fitted) = (heard, beats, fitted);
+            assert_eq!(m.no_run(), no_run, "{heard} {beats} {fitted}");
+        }
+    }
+
     /// A reading's ±s are its confidence's, each only beside its own
     /// figure; the beat error's (of the unlock) only beside a figure from
     /// the unlock, never one from the drop; none where core gave none
@@ -1651,13 +1677,50 @@ mod tests {
             .enumerate()
             .map(|(i, p)| at(p, i as f64))
             .collect();
-        let c = comparison(&full, 24.0, &later, [Some(52.0); 2]).unwrap();
+        let c = comparison(&full, 24.0, &later, [Some(52.0); 2], [&Position::TEN; 2]).unwrap();
         assert_eq!(c.rows.len(), 10);
         assert!(Position::TEN
             .iter()
             .all(|p| c.rows.iter().any(|r| r.0 == *p)));
-        let six = comparison(&full[..6], 24.0, &later[..6], [Some(52.0); 2]).unwrap();
+        let six = comparison(
+            &full[..6],
+            24.0,
+            &later[..6],
+            [Some(52.0); 2],
+            [&Position::ALL; 2],
+        )
+        .unwrap();
         assert_eq!(six.rows.len(), 6);
         assert_eq!(c.im, six.im);
+    }
+
+    /// Im and Ie are given only where both tests had all six picked: for
+    /// Dial Down and 4:30 Down, whose changes are −2.0 and −3.0, neither
+    /// is, though Dial Down was read in both (Norm 262's known answer on
+    /// #3705). One of the six picked and not read still gives them.
+    #[test]
+    fn im_and_ie_need_all_six_picked_in_both_tests() {
+        use Position::{H1h30, CB, CH};
+        let at = |p: Position, rate: f64| (p, Some(rate), Some(270.0), None, None, FigureSes::NONE);
+        let of = |full: &[SourcedFigures], later: &[SourcedFigures], picked: [&[Position]; 2]| {
+            comparison(full, 24.0, later, [Some(52.0); 2], picked).unwrap()
+        };
+        let two = [CB, H1h30];
+        let full = [at(CB, 3.0), at(H1h30, -1.0)];
+        let later = [at(CB, 1.0), at(H1h30, -4.0)];
+        let c = of(&full, &later, [&two, &two]);
+        let changes: Vec<_> = c.rows.iter().map(|(p, v)| (*p, v[2])).collect();
+        assert_eq!(changes, [(CB, Some(-2.0)), (H1h30, Some(-3.0))]);
+        assert_eq!((c.six, c.im, c.ie), (false, None, None));
+        // The six in one test alone isn't enough, either way round.
+        for picked in [[&Position::ALL[..], &two], [&two, &Position::ALL[..]]] {
+            let c = of(&full, &later, picked);
+            assert_eq!((c.six, c.im, c.ie), (false, None, None));
+        }
+        // All six picked, Dial Up not read at 24 h.
+        let six = |rate: f64| Position::ALL.map(|p| at(p, rate)).to_vec();
+        let read: Vec<_> = six(3.0).into_iter().filter(|f| f.0 != CH).collect();
+        let c = of(&six(1.0), &read, [&Position::ALL; 2]);
+        assert_eq!((c.six, c.im, c.ie), (true, Some(2.0), Some(2.0)));
     }
 }

@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::{Plan, Run};
+use crate::session::Position;
 
 /// The plan store's schema name.
 pub(crate) const SCHEMA: &str = "timegrapher.plans/1";
@@ -73,6 +74,44 @@ impl PlanStore {
             serde_json::from_str(&text).map_err(|e| format!("{}: {e}", p.display()))?;
         store.check().map_err(|e| format!("{}: {e}", p.display()))?;
         Ok(store)
+    }
+
+    /// The store file `p` as the app opens it: a step kept before #3705
+    /// is given `list`, the positions the Positions Test holds, and
+    /// written so, once ([`Plan::fill_positions`]). Where it can't be
+    /// written the plans still open with them, and the next change made
+    /// through [`PlanStore::update_filled`] writes them.
+    pub fn open_at(p: &Path, list: &[Position]) -> Result<PlanStore, String> {
+        let mut s = PlanStore::load_from(p)?;
+        if !s.fill_positions(list) {
+            return Ok(s);
+        }
+        let written = PlanStore::update_filled(p, list, |_| Ok(()));
+        Ok(written.map_or(s, |(_, written)| written))
+    }
+
+    /// [`Plan::fill_positions`] on every plan; whether any step took them.
+    fn fill_positions(&mut self, list: &[Position]) -> bool {
+        let mut any = false;
+        for plan in &mut self.plans {
+            any |= plan.fill_positions(list);
+        }
+        any
+    }
+
+    /// [`PlanStore::update_at`] of plans opened with `list`
+    /// ([`PlanStore::open_at`]): a step the opening couldn't write takes
+    /// its positions first, so none is put back without them (Felix 89 on
+    /// #3765).
+    pub fn update_filled<T>(
+        p: &Path,
+        list: &[Position],
+        change: impl FnOnce(&mut PlanStore) -> Result<T, String>,
+    ) -> Result<(T, PlanStore), String> {
+        PlanStore::update_at(p, |s| {
+            s.fill_positions(list);
+            change(s)
+        })
     }
 
     /// Change the store file `p` under its lock: read, changed by

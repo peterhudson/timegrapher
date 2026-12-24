@@ -39,7 +39,7 @@ pub enum Position {
     Up4h30,
     Up7h30,
     Up10h30,
-    /// Angles typed for a stand, a My List stop (#3062, step A1d2): its
+    /// Angles typed for a stand, in a take made before #3705 (#3062, step A1d2): its
     /// own row, never one of the named positions (core's
     /// [`Core::Typed`]). The card has no button for it.
     Typed(Typed),
