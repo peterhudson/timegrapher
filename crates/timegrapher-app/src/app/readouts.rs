@@ -647,23 +647,15 @@ impl TimegrapherApp {
     /// While a test's stand turns the watch, or has and listening catches
     /// up, the cards name where it goes: no figure of the position before
     /// stands under that name (Walter 299 on #3710). The turn is masked
-    /// from its ask (#3749).
+    /// from its ask (#3749). A run's turn is its own Settling (#3484).
     fn turned_from(&self) -> Option<(String, String)> {
-        if self.bench.panes_view.strip_end.is_some() {
-            return None;
-        }
-        if self.test_turning().is_some() {
-            return Some(wait_words(if self.cards_not_known() {
+        let live = self.bench.panes_view.strip_end.is_none();
+        self.test_turning().filter(|_| live).map(|_| {
+            wait_words(if self.cards_not_known() {
                 measure::Wait::PositionNotKnown
             } else {
                 measure::Wait::Masked
-            }));
-        }
-        self.test_turns_to().map(|_| {
-            (
-                measure::LISTENING_TITLE.to_string(),
-                measure::listening_text(measure::HeardSince::Break),
-            )
+            })
         })
     }
 

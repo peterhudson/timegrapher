@@ -902,7 +902,7 @@ pub(crate) struct TestStand {
     /// answer says where the stand is (#3419).
     held_asked: usize,
     /// What the stand is doing, shared with its thread and the app.
-    motion: Arc<Motion>,
+    pub(super) motion: Arc<Motion>,
     /// How often its thread said it arrived, the sound up to then still to
     /// be taken in ([`Self::next_answer`]).
     arrived: usize,

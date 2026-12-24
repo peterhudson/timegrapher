@@ -1882,6 +1882,9 @@ fn a_cycles_turn_under_way_is_settling_from_its_start() {
         said.as_ref().is_some_and(|w| w.starts_with("Settling, ")),
         "{said:?}"
     );
+    on_show(&mut b.app);
+    assert!(b.app.test_turns_to().is_some(), "the stand on show turns");
+    assert_eq!(b.app.cards_unheard().map(|w| w.0), said);
     let t = b.app.free_table(&egui::Context::default()).unwrap();
     assert_eq!(b.app.free_marks(&t).settling, None, "no row's position");
     // A crash now opens with the turn settling still.
@@ -1952,6 +1955,14 @@ fn a_cycles_first_turn_is_settling_too() {
     none_read(&opened, "opened");
 }
 
+/// The run's stand is the station's, as the cards and the Stand pane
+/// have it.
+fn on_show(app: &mut TimegrapherApp) {
+    let motion = Arc::clone(&app.reserve_test_stand().unwrap().motion);
+    let id = app.station().stand.clone().unwrap();
+    app.stands.motions.insert(id, motion);
+}
+
 /// Norm 263 on #3714: while a Cycle's stand asks whether it matches its
 /// drawing, the cards and the strip say the position isn't known; after
 /// Yes, Settling, the same seconds left out from Start Test throughout.
@@ -1973,7 +1984,9 @@ fn a_cycle_whose_stand_asks_first_says_its_position_is_not_known() {
         assert_eq!(live.masked(), [(0.0, f64::MAX)], "the engine's own");
     };
     let words = timegrapher_core::measure::Wait::PositionNotKnown.title();
-    assert_eq!(said(&b.app), Some(words));
+    assert_eq!(said(&b.app).as_ref(), Some(&words));
+    on_show(&mut b.app);
+    assert_eq!(b.app.cards_unheard().map(|w| w.0), Some(words));
     let now = b.app.heard_now().unwrap();
     assert_eq!(b.app.not_known_shown(), Some((0.0, now)));
     assert_eq!(b.app.masked_drawn(), [], "words alone, in no file");
