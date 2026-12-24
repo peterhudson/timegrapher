@@ -1373,17 +1373,15 @@ fn a_finished_plan_stays_finished_as_its_station_goes() {
     assert!(run.stopped.is_none() && run.steps[0].ended.is_some());
 }
 
-/// #3915, Shane 13: a lift changed while the plan waits is saved with the
-/// step's take as the next step starts, so both halves of a 24-hour test
-/// are read with the same one.
-#[test]
-fn a_change_to_the_last_take_is_saved_as_the_next_step_starts() {
+/// A 24-hour test of two halves, waiting for the second, its first half's
+/// lift changed and not saved. With it, that take's folder and the lift.
+fn lift_changed(tag: &str) -> (Bench, PathBuf, f64) {
     let steps = [Wind::FullWind, Wind::DayAfter].map(Step::positions_test);
     let plan = Plan {
         name: "Day".into(),
         steps: steps.to_vec(),
     };
-    let mut b = bench("kept-before", &[plan]);
+    let mut b = bench(tag, &[plan]);
     b.timings(2.0, 10.0);
     b.app.start_plan_at(T0);
     b.until(T0, "the test began", |a| a.guided_running());
@@ -1391,17 +1389,86 @@ fn a_change_to_the_last_take_is_saved_as_the_next_step_starts() {
     b.until_within(T0 + 600.0, "the first half is kept", 60, |a| {
         a.plan_step_under_way().is_none()
     });
-    let takes = b.app.bench.test.plan_run.as_ref().unwrap();
-    let takes = takes.watch_dir().join(library::TAKES);
-    let take = takes.join(b.run().steps[0].take.as_ref().unwrap());
+    let take = b.run().steps[0].take.clone().unwrap();
+    let take = b.watch_dir.join(library::TAKES).join(take);
     let lift = b.app.bench.take.lift_deg + 1.0;
+    // As the Calibre card's field does.
     b.app.set_lift(lift);
+    b.app.save_card_to_watch();
     assert!(b.app.metadata_unsaved(), "a change to save");
+    (b, take, lift)
+}
+
+/// #3915, Shane 13: a lift changed while the plan waits is saved with the
+/// step's take as the next step starts, so both halves of a 24-hour test
+/// are read with the same one.
+#[test]
+fn a_change_to_the_last_take_is_saved_as_the_next_step_starts() {
+    let (mut b, take, lift) = lift_changed("kept-before");
     b.until(T0 + 24.5 * H, "the second half began", |a| {
         a.guided_running()
     });
     let kept = read_manifest(&take).unwrap().expect("its session file").0;
     assert_eq!(kept.lift, Some(lift), "{}", message(&b));
+    assert_eq!(b.app.bench.take.lift_deg, lift);
     let halves = b.app.bench.test.guided.as_ref().unwrap().lifts();
     assert_eq!(halves[0], Some(lift), "what the second half is set against");
+}
+
+/// #3915: where the change can't be saved, the plan stops and says so, and
+/// the change stays on the bench to save by hand.
+#[test]
+fn a_change_to_the_last_take_that_cant_be_saved_stops_the_plan() {
+    let (mut b, take, lift) = lift_changed("not-kept");
+    let takes = take.parent().unwrap();
+    std::fs::rename(takes, takes.with_extension("away")).unwrap();
+    std::fs::write(takes, "in its way").unwrap();
+    b.until(T0 + 24.5 * H, "the plan stopped", |a| !a.plan_running());
+    assert!(message(&b).contains("couldn't be saved"), "{}", message(&b));
+    let run = b.run();
+    assert!(run.stopped.is_some() && run.steps[1].began.is_none());
+    assert_eq!(b.app.bench.take.lift_deg, lift);
+    assert!(b.app.metadata_unsaved(), "still there to save");
+}
+
+/// A change saved so, the step waits too while the test is read again from
+/// its sound as saved, so the next half is set against those figures
+/// (#3915).
+#[test]
+fn a_step_waits_for_a_test_read_again_as_it_was_saved() {
+    let mut b = waiting_a_day("change-read-again");
+    let first = b.run().steps[0].take.clone().unwrap();
+    let saved = b.app.save_metadata();
+    b.app.bench.test.plan_run.as_mut().unwrap().keeping = Some(saved);
+    b.app
+        .test_read_of(&b.watch_dir.join(library::TAKES).join(first));
+    b.app.plan_tick_at(T0 + 24.0 * H);
+    assert_eq!(b.run().steps[1].began, None, "still being read");
+    b.app.bench.results.bg.test_read = None;
+    b.app.plan_tick_at(T0 + 24.0 * H);
+    assert!(b.run().steps[1].began.is_some());
+}
+
+/// Masks changed on a recording opened while the plan waits are saved to it
+/// before the next step begins (#3915).
+#[test]
+fn masks_not_saved_are_kept_before_the_next_step() {
+    let mut b = waiting_a_day("masks-kept");
+    let old = b.watch_dir.join(library::TAKES).join("old one");
+    drop(crate::app::tests::opened_recording(
+        &old,
+        "take_part01-001.wav",
+        10.0,
+    ));
+    b.app.scan_library();
+    b.app
+        .take_action(Some(watches::TakeAction::Open(old.clone())));
+    b.until(T0 + H, "opened", |a| a.bench.recording.batch.is_none());
+    b.app.put_masked(vec![(2.0, 4.0)]);
+    assert!(b.app.marks_unsaved());
+    let due = T0 + 24.0 * H;
+    CLOCK.with(|c| c.set(Some(due)));
+    end_day_after(&mut b, 0, due);
+    let (m, _) = read_manifest(&old).unwrap().expect("a take");
+    assert_eq!(m.recordings[0].masked, [[2.0, 4.0]]);
 }

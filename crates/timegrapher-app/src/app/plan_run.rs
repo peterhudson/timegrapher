@@ -69,8 +69,8 @@ pub(super) struct Running {
     pub(super) live_reads: Option<super::plan_reads::LiveReads>,
     /// Continue pressed on the Cycle step until Continue under way.
     continued: Option<usize>,
-    /// The step whose start saved the take before it (#3915).
-    kept_before: Option<usize>,
+    /// What the save of the last take that a step waits for holds (#3915).
+    keeping: Option<session::Metadata>,
 }
 
 impl Running {
@@ -117,6 +117,9 @@ pub(super) const INPUT_LOST: &str = "The input stopped or didn't open.";
 
 /// Why the plan stopped when another Watches folder was chosen.
 const WATCH_GONE: &str = "Its watch isn't in the Watches folder now.";
+
+/// Why the plan stopped when a change to the last take couldn't be saved.
+const NOT_KEPT: &str = "The change to the last take couldn't be saved. It is still on the Bench.";
 
 /// The plan stopping because its stand couldn't turn the watch or hold
 /// it, `said` in a sentence, for every kind of step: the outcome on the
@@ -224,7 +227,7 @@ impl TimegrapherApp {
             reads: Vec::new(),
             live_reads: None,
             continued: None,
-            kept_before: None,
+            keeping: None,
             stop_ask: false,
         });
         // Started while the E-STOP holds the stand: the run opens held,
@@ -367,7 +370,7 @@ impl TimegrapherApp {
             Some(Doing::Test { i }) => self.follow_plan_test(i, now),
             Some(Doing::RunDown { i }) => self.follow_plan_run_down(i, now),
             None => match plan::next(&r.run, now, &r.reads) {
-                Next::Start(i) if i > 0 && self.keeps_last_take(i) => {}
+                Next::Start(_) if self.keeps_last_take(now) => {}
                 Next::Start(i) => self.begin_plan_step(i, now),
                 Next::Skip { step, mean_deg } => self.skip_plan_step(step, mean_deg, now),
                 _ => {}
@@ -625,22 +628,34 @@ impl TimegrapherApp {
         self.bench.take.plan_link = link;
     }
 
-    /// Whether step `i` waits for the take on the bench to be saved, as
-    /// Save does: a change made to it since (its lift, its masks) would go
-    /// without a word, and nobody may be there to ask (#3915). Tried once;
-    /// a save that fails says so, and the plan goes on. Not before the
-    /// first step: what was unsaved was asked about as the plan was set up.
-    fn keeps_last_take(&mut self, i: usize) -> bool {
-        let r = self.bench.test.plan_run.as_mut();
-        if r.is_some_and(|r| r.kept_before.replace(i) != Some(i)) {
-            if self.marks_unsaved() {
-                self.save_marks();
-            }
-            if self.metadata_unsaved() {
-                self.save_again();
-            }
+    /// Whether the next step waits for the take on the bench to be saved,
+    /// as Save does: a change made to it since (its lift, its masks) would
+    /// go without a word, and nobody may be there to ask (#3915). One that
+    /// can't be saved stops the plan, and stays on the bench. A test saved
+    /// so is read again first ([`Self::read_test_again`]): the next half is
+    /// set against that.
+    fn keeps_last_take(&mut self, now: f64) -> bool {
+        let r = self.bench.test.plan_run.as_ref();
+        let kept = r.is_some_and(|r| r.keeping.is_some());
+        if self.plan_saving() || kept && self.bench.results.bg.test_read.is_some() {
+            return true;
         }
-        self.plan_saving()
+        if self.marks_unsaved() {
+            self.save_marks();
+        }
+        let change = self.metadata_unsaved().then(|| self.save_metadata());
+        let Some(r) = self.bench.test.plan_run.as_mut() else {
+            return false;
+        };
+        let tried = std::mem::replace(&mut r.keeping, change.clone());
+        if self.marks_unsaved() || change.is_some() && change == tried {
+            self.stop_plan_because(now, format!("{}\n{NOT_KEPT}", plan::words::PLAN_STOPPED));
+            return true;
+        }
+        if change.is_some() {
+            self.save_again();
+        }
+        change.is_some()
     }
 
     /// Step `i` begins at `now`: noted in the run, then run.
