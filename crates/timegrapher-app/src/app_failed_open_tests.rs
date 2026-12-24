@@ -282,3 +282,30 @@ fn a_take_of_watches_asked_about_leaves_the_microphones_session() {
     app.bench.session.discard_recording();
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// An unsaved take found at the start, opened over unsaved sound, asks
+/// first, and leaves the microphone's session on the strip too (#3576).
+#[test]
+fn an_unsaved_take_asked_about_leaves_the_microphones_session() {
+    let (mut app, base) = save_failure_fixture("kept-asked");
+    for at in 2..20 {
+        super::tests::append_save_test_second(&mut app, at);
+    }
+    let _ = app.bench.session.pause(19.0);
+    let k = super::unsaved::KeptSound {
+        dir: base.join("take"),
+        started: None,
+        duration_s: None,
+        bytes: 0,
+        streamed_to: None,
+        parts: false,
+        partial: false,
+        device_id: None,
+    };
+    app.last_run.kept.push(k.clone());
+    app.open_kept(&k, &k.dir);
+    assert!(matches!(app.confirm, Some(Confirm::Open { .. })));
+    assert!(app.bench.session.mic() && !app.mic_session_set_aside());
+    app.bench.session.discard_recording();
+    let _ = std::fs::remove_dir_all(&base);
+}
