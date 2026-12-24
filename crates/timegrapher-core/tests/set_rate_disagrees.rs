@@ -114,6 +114,29 @@ fn disagrees(
     disagrees_with(set, verdict, true, Some(guessed), lock_rate, measured_bph)
 }
 
+/// A guess that is the standard rate on either side of a typed one is not
+/// named, whether or not the beats hold every place: it is only the nearest
+/// the guess could be (#3602).
+#[test]
+fn a_guess_beside_a_typed_rate_is_not_named() {
+    for guess in [17_280, 18_000] {
+        for every_place in [true, false] {
+            assert_eq!(
+                disagrees_with(
+                    Some(17_570),
+                    (true, false),
+                    every_place,
+                    Some(guess),
+                    None,
+                    None
+                ),
+                None,
+                "guessed {guess}, every place {every_place}"
+            );
+        }
+    }
+}
+
 /// The rule alone: the neighbours of a set rate, a standard rate its own;
 /// a guess beside a typed rate agrees; the reach is 1000 s/d, inclusive;
 /// nothing on Auto or with no watch heard.
