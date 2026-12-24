@@ -149,6 +149,15 @@ pub fn offset_s(at: SystemTime, end_s: f64) -> f64 {
 /// come and the offset is back down by then.
 pub const HOLD_S: f64 = 5.0;
 
+/// After a rise of more than [`HOLD_S`], the late sound is still coming
+/// while the offset fell by more than [`CATCH_UP_S`] over the last this
+/// many seconds of held sound: long enough that input coming in lumps
+/// doesn't look settled between two of them (#3839).
+pub const CATCH_UP_SPAN_S: f64 = 1.0;
+
+/// See [`CATCH_UP_SPAN_S`], seconds: above a block's ordinary jitter.
+pub const CATCH_UP_S: f64 = 0.1;
+
 /// The breaks of a live input, found as a saved take's clock log finds
 /// them ([`from_clock_at`]). Each block's offset is its arrival less the
 /// audio up to its end. A break is a rise of at least [`MIN_GAP_S`] in that
@@ -160,7 +169,15 @@ pub const HOLD_S: f64 = 5.0;
 /// break: the backlog after it brings the offset back. Blocks after a
 /// rise are held back until then, so a break is known before the block
 /// after it is written, and [`crate::recorder::Recorder::sound_lost`]
-/// lists it with the same gap. When the first late block rose more than
+/// lists it with the same gap.
+///
+/// After a rise of more than [`HOLD_S`] (the whole computer froze, or
+/// slept) an input can have kept more sound than that, so the hold goes on
+/// while the late sound is still coming ([`CATCH_UP_SPAN_S`]). What the
+/// last blocks keep is then the time lost, a break from [`MIN_GAP_S`] up,
+/// however much sound came late before them (#3839).
+///
+/// When the first late block rose more than
 /// the gap, the blocks that cover the excess are a backlog of sound from
 /// before the gap that came late with it; they are let through and
 /// culled with a [`Live::Cut`] at their end, so no stretch holds the jump.
@@ -318,16 +335,18 @@ impl GapWatch {
         self.held.push(Held::Block(b, off, end_s));
         // Held until the blocks cover the rise (or HOLD_S), so a backlog
         // has come, and then HELD_ENTRIES more to judge it on.
-        let rate = self.rate;
-        let blocks: Vec<&Held> = self.held.iter().filter(|h| h.block().is_some()).collect();
-        let (first_off, _) = blocks[0].block().expect("a held block");
+        let mut blocks = self.held.iter().filter_map(Held::block);
+        let (first_off, _) = blocks.clone().next().expect("a held block");
         let rise = first_off - line.unwrap_or(off);
-        let start_s = blocks[0].start_s(rate);
-        let covered = blocks.iter().position(|h| {
-            h.block()
-                .is_some_and(|(_, e)| e - start_s >= rise.min(HOLD_S) - 1e-9)
-        });
-        if covered.is_some_and(|j| blocks.len() > j + HELD_ENTRIES) {
+        let start_s = self.held[0].start_s(self.rate);
+        let covered = blocks.any(|(_, e)| e - start_s >= rise.min(HOLD_S) - 1e-9)
+            && blocks.nth(HELD_ENTRIES - 1).is_some();
+        let catching_up = || {
+            let mut back = self.held.iter().rev().filter_map(Held::block);
+            back.find(|(_, e)| end_s - e >= CATCH_UP_SPAN_S - 1e-9)
+                .is_some_and(|(o, _)| o - off > CATCH_UP_S)
+        };
+        if covered && !(rise > HOLD_S && catching_up()) {
             self.settle(out);
         }
     }
@@ -342,8 +361,14 @@ impl GapWatch {
         let line = self.line.map_or(offs[0], |l| l.0);
         let step = offs[0] - line;
         let kept = held_step(line, &offs[offs.len().saturating_sub(HELD_ENTRIES)..]);
+        let long = step > HOLD_S;
+        let gap = if long {
+            (kept >= MIN_GAP_S).then(|| kept.min(step))
+        } else {
+            kept_gap(step, kept)
+        };
         let mut rest = held.into_iter().peekable();
-        if let Some(gap) = kept_gap(step, kept) {
+        if let Some(gap) = gap {
             out.push(Live::Break(gap));
             // The recorder logs the first block after a break.
             self.line = None;
@@ -367,6 +392,21 @@ impl GapWatch {
         } else {
             let first = rest.next().expect("a held block");
             self.pass(first, out);
+            if long {
+                // Nothing was lost: the late blocks go through together, up
+                // to one that rises again, which is judged from the lowest
+                // offset they reached, not from a late block's.
+                let mut low = offs[0];
+                while let Some(h) =
+                    rest.next_if(|h| h.block().is_none_or(|b| b.0 - low < MIN_GAP_S))
+                {
+                    low = h.block().map_or(low, |b| b.0.min(low));
+                    self.pass(h, out);
+                }
+                if let Some(l) = &mut self.line {
+                    l.0 = l.0.min(low);
+                }
+            }
         }
         for h in rest {
             match h {
@@ -382,6 +422,28 @@ impl GapWatch {
             Held::Told(l, _) => self.give(l, out),
         }
     }
+}
+
+/// Which of a clock log's `(audio_s, true_s)` entries, sorted by audio
+/// time, came late: [`MIN_GAP_S`] or more above the last one that didn't,
+/// with the entries after it falling back by as much ([`held_step`]). A
+/// frozen computer writes one when it wakes with the sound it kept, and it
+/// says nothing about the card's rate (#3839).
+pub fn late_entries(pairs: &[(f64, f64)]) -> Vec<bool> {
+    let off: Vec<f64> = pairs.iter().map(|q| q.1 - q.0).collect();
+    let mut last = f64::INFINITY;
+    (0..off.len())
+        .map(|i| {
+            let later = &off[i + 1..];
+            let late = off[i] - last >= MIN_GAP_S
+                && !later.is_empty()
+                && -held_step(off[i], later) >= MIN_GAP_S;
+            if !late {
+                last = off[i];
+            }
+            late
+        })
+        .collect()
 }
 
 /// Breaks seen in a clock log's `(audio_s, true_s)` entries, sorted by

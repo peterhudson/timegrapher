@@ -440,6 +440,35 @@ fn drift_knots(p: &[(f64, f64)]) -> Vec<(f64, f64)> {
     k
 }
 
+/// The log's last entry before each of `gaps`, seconds from the sound's
+/// start (`origin_s` less from the first entry). `entries` are all the
+/// log's, each with whether it came late ([`breaks::late_entries`]) and so
+/// was left out where `gaps` were found: a gap is moved back to the late
+/// ones just before it, as it goes at the first entry after its step, but
+/// never to before one of `at`, where a break is known to be.
+fn entries_before(
+    gaps: &mut [Break],
+    entries: &[(f64, bool)],
+    at: &[f64],
+    origin_s: f64,
+) -> Vec<f64> {
+    gaps.iter_mut()
+        .map(|g| {
+            let mut i = entries.partition_point(|e| e.0 < g.audio_s);
+            while i > 0 && entries[i - 1].1 {
+                let x = entries[i - 1].0;
+                if at.iter().any(|&a| x <= a + 1e-6 && a + 1e-6 < g.audio_s) {
+                    break;
+                }
+                g.audio_s = x;
+                i -= 1;
+            }
+            i.checked_sub(1)
+                .map_or(f64::NEG_INFINITY, |b| entries[b].0 + origin_s)
+        })
+        .collect()
+}
+
 /// The fitted `gaps` back on the run's own audio clock (`origin_s` added),
 /// none below zero, each moved to the entry before it when that entry is
 /// the recorder's pair at a pause (see [`ClockFit::fit_at`]).
@@ -669,7 +698,8 @@ impl ClockFit {
     /// of `known` (audio seconds, sorted; #2613): its gap is taken out of
     /// every entry after it before the fit, and it is a break of the fit's
     /// with that gap, so the step neither bends the rate nor frees a
-    /// stretch's offset.
+    /// stretch's offset. A late entry ([`breaks::late_entries`]) is left
+    /// out, but a break the log shows at one stays there.
     fn fit_at(pairs: &[(f64, f64)], at: &[f64], known: &[Break]) -> Result<ClockFit, ClockError> {
         let (mut p, origin) = from_origin(pairs)?;
         let ran_s = p[p.len() - 1].1;
@@ -683,6 +713,14 @@ impl ClockFit {
         for q in p.iter_mut() {
             q.1 -= stepped(q.0);
         }
+        let all = p.len();
+        let entries: Vec<(f64, bool)> = p
+            .iter()
+            .map(|q| q.0)
+            .zip(breaks::late_entries(&p))
+            .collect();
+        let mut late = entries.iter().map(|e| e.1);
+        p.retain(|_| !late.next().expect("one for each entry"));
         // A pause in listening steps the system time ahead of the audio.
         // Fitted across, it would read as a huge clock error, so each
         // stretch is brought down by its own offset first (the gaps), and
@@ -691,18 +729,9 @@ impl ClockFit {
         // after it have their own offset too, but it is no break, as the
         // sound and true time ran on (#3406).
         let at: Vec<f64> = at.iter().map(|a| a - origin.0).collect();
-        let gaps: Vec<Break> = breaks::from_clock_at(&p, &at);
-        let entry_before: Vec<f64> = gaps
-            .iter()
-            .map(|g| {
-                p.iter()
-                    .map(|q| q.0)
-                    .filter(|&x| x < g.audio_s)
-                    .fold(f64::NEG_INFINITY, f64::max)
-                    + origin.0
-            })
-            .collect();
+        let mut gaps: Vec<Break> = breaks::from_clock_at(&p, &at);
         let back = breaks::steps_back(&p, &gaps);
+        let entry_before = entries_before(&mut gaps, &entries, &at, origin.0);
         if ran_s - back.iter().map(|b| b.gap_s).sum::<f64>() <= 0.0 {
             return Err(ClockError::NotIncreasing);
         }
@@ -751,7 +780,7 @@ impl ClockFit {
         }
         let mut fit = ClockFit {
             points: p.len(),
-            rejected: total - p.len(),
+            rejected: all - p.len(),
             span_s: span,
             ppm: ppm_of_scale(b),
             rate_error_s_per_day: rate_error_s_per_day(ppm_of_scale(b)),
