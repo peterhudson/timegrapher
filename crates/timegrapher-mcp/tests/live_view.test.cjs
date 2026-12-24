@@ -115,4 +115,12 @@ test("a take with no amplitude shows a dash alone (#3951)", () => {
   const none = card(null);
   assert.ok(none.includes('<div class="value">–</div>') && !none.includes("–°"), none);
   assert.ok(card(270).includes('<div class="value">270°</div>'));
+  const mean = (amplitude_mean) => {
+    const h = host();
+    h.result({ structuredContent: { schema: "timegrapher.session/4", lift_deg: 52,
+      report: { states: [{ x: 1, d_rate: 2, amplitude_mean, positions: [] }] } } });
+    return h.root.innerHTML.split("Mean Amplitude")[1].split("Largest")[0];
+  };
+  assert.ok(mean(null).includes('<div class="value">–</div>'), mean(null));
+  assert.ok(mean(270).includes('<div class="value">270°</div>'), mean(270));
 });

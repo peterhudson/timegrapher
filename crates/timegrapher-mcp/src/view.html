@@ -278,7 +278,7 @@ function css(name) { return getComputedStyle(document.documentElement).getProper
 // `note` is HTML: callers build it from numbers or escape it.
 function tile(label, color, value, unit, note, suffix) {
   return `<div class="tile"><div class="label">${color ? `<span class="swatch" style="background:var(${color})"></span>` : ""}${esc(label)}</div>
-    <div class="value">${value}${suffix && value !== "–" ? esc(suffix) : ""}${unit && unit.length <= 4 ? `<span class="unit">${unit.startsWith("°") ? "" : " "}${esc(unit)}</span>` : ""}</div>${unit && unit.length > 4 ? `<div class="unit">${esc(unit)}</div>` : ""}${note ? `<div class="note">${note}</div>` : ""}</div>`;
+    <div class="value">${value}${suffix && value !== "–" ? esc(suffix) : ""}${unit && unit.length <= 4 ? `<span class="unit"> ${esc(unit)}</span>` : ""}</div>${unit && unit.length > 4 ? `<div class="unit">${esc(unit)}</div>` : ""}${note ? `<div class="note">${note}</div>` : ""}</div>`;
 }
 
 // ---- Charts (inline SVG), drawn as the app's plots ------------------------
@@ -784,7 +784,7 @@ function sessionView(doc, limits, reserve, pm) {
     html += `<div class="tiles">
       ${tile("Mean Rate", "--rate", signed(state.x, 1), "s/d", "")}
       ${tile(`Largest Difference${over}`, "--rate", num(state.d_rate, 1), "s/d", "between positions")}
-      ${tile("Mean Amplitude", "--amplitude", num(state.amplitude_mean, 0), "°", Number.isFinite(state.dvh_amplitude) ? `vertical minus horizontal ${signed(state.dvh_amplitude, 0)}°` : "")}
+      ${tile("Mean Amplitude", "--amplitude", num(state.amplitude_mean, 0), "", Number.isFinite(state.dvh_amplitude) ? `vertical minus horizontal ${signed(state.dvh_amplitude, 0)}°` : "", "°")}
       ${state.beat_error_max ? tile("Largest Beat Error", "--beat-error", num(state.beat_error_max.beat_error_ms, 2), typeof maxPm === "string" ? `± ${esc(maxPm)} ms` : "ms", `in ${esc(positionName(state.beat_error_max.position))}`) : ""}
     </div>`;
     if (rep.six_note) html += `<p>${esc(rep.six_note)}</p>`;
