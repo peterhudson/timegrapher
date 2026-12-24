@@ -184,7 +184,9 @@ mod tests {
     #[test]
     fn listening_on_starts_from_nothing_put_in() {
         let first = watch(28_800, 40.0, 40.0);
-        for (heard_at, then) in [(18_000, None), (28_800, Some(21_600))] {
+        // The last one's read is at the first rate too, found on Auto.
+        let rates = [(18_000, None), (28_800, Some(21_600)), (28_800, None)];
+        for (heard_at, then) in rates {
             let mut cfg = LiveConfig::default();
             cfg.analysis.bph = Some(heard_at);
             let mut live = LiveAnalyzer::new(FS, cfg.clone());

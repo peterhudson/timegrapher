@@ -1233,11 +1233,15 @@ impl LiveAnalyzer {
             self.cfg.analysis.bph_from = crate::set_rate::BphFrom::of(bph, None, None);
             // The rate the beats are already read at, or Auto where Auto
             // found that rate: the beats so far stand. Auto after a rate
-            // set by hand listens for the rate afresh.
-            if !self.stands_at(bph) {
+            // set by hand listens for the rate afresh. Beats put in at a
+            // stop give way to those heard at it ([`Self::put_read`]).
+            let stands = self.stands_at(bph);
+            if self.beats_put || !stands {
                 if let Some(heard) = self.back_to_held(bph) {
                     return heard;
                 }
+            }
+            if !stands {
                 self.hold(was);
                 self.start_again();
                 return false;
