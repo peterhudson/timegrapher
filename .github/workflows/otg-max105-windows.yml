@@ -23,10 +23,10 @@ jobs:
       - name: Fifteen times, three programs at once
         run: |
           fail=0
-          for i in $(seq 15); do
+          for i in $(seq 30); do
             pids=()
             for t in child_lifecycle child_outcome retry_paths; do
-              e=$(ls target/release/deps/$t-*.exe | head -1)
+              e=$(find target/release -name "$t-*.exe" | head -1)
               "$e" > "$t.$i.log" 2>&1 & pids+=($!)
             done
             for p in "${pids[@]}"; do wait $p || fail=$((fail+1)); done
@@ -35,16 +35,3 @@ jobs:
           echo "failed programs: $fail"
           tasklist | grep -ci "cmd.exe" || true
           test $fail = 0
-      - name: Without the kill (these must fail)
-        if: always()
-        run: |
-          sed -i 's/\.kill_on_drop(true)/.kill_on_drop(false)/; s/let _ = child\.start_kill();//' crates/timegrapher-mcp/src/cli.rs
-          git diff --stat
-          cargo test --release --locked -p timegrapher-mcp --test child_lifecycle 2>&1 | grep "^test \|panicked\|bounded"
-      - name: JSON alone read as success (these must fail)
-        if: always()
-        run: |
-          git checkout crates
-          sed -i 's/exit_code: status\.code(),/exit_code: Some(0),/' crates/timegrapher-mcp/src/cli.rs
-          git diff --stat
-          cargo test --release --locked -p timegrapher-mcp --test child_lifecycle --test child_outcome --no-fail-fast 2>&1 | grep "^test \|panicked\|bounded"
