@@ -1449,7 +1449,7 @@ fn open_ask_fields(ui: &mut egui::Ui, a: &mut OpenAsk, asks: OpenNeed, started_o
                     None => "Choose a Beat Rate".into(),
                 };
                 let w = ui.available_width();
-                fields::bph_given_field(ui, OPEN_BPH, a.bph, &shown, w).1
+                fields::rate_field(ui, OPEN_BPH, a.bph, &shown, w, fields::bph_given_choices).1
             },
         );
         // Refused, none is set, so the dialog can't go on at the one before.
