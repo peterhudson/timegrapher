@@ -93,13 +93,8 @@ impl Options {
         } else {
             inherited
         };
-        // With no calibre and no `escape_teeth`, no wheel is named.
-        let teeth = m.escape_teeth.or(train
-            .calibre
-            .as_ref()
-            .map(|c| c.escape_teeth.unwrap_or(take::ESCAPE_TEETH)));
         Ok(SessionCalibre {
-            train: train.with_escape_teeth(teeth),
+            train,
             manifest_name,
         })
     }
@@ -1056,6 +1051,16 @@ impl Session<'_> {
             timegrapher_core::set_rate::header_text,
         )
     }
+
+    /// The USB whine filter's words where the take was read through it, as
+    /// its settings in `input` say (core `UsbWhine::said`, #3474).
+    pub fn whine_said(&self) -> Option<&'static str> {
+        use timegrapher_core::whine::UsbWhine;
+        let kept = &self.input["settings"]["usb_whine"];
+        <UsbWhine as serde::Deserialize>::deserialize(kept)
+            .ok()?
+            .said()
+    }
 }
 
 pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
@@ -1696,6 +1701,9 @@ fn print_watch(s: &Session) {
         s.rate_text(),
         s.lift_text()
     );
+    if let Some(said) = s.whine_said() {
+        println!("Filter       {said}");
+    }
     if let Some(p) = &s.power_reserve {
         println!("{}", p.sentence(&p.position));
         if let Some(w) = p.hours_words() {
@@ -1776,10 +1784,23 @@ fn print_readings(s: &Session) {
 /// recording, then core's sentence.
 pub(crate) fn other_watch_lines(s: &Session) -> Vec<String> {
     use timegrapher_core::measure::Caveat;
+    caveat_lines(s, |c| matches!(c, Caveat::OtherRateHeard { .. }))
+}
+
+/// Each reading whose watch was heard at another rate than the one set:
+/// the position and recording, then core's sentence (#2906).
+pub(crate) fn set_rate_lines(s: &Session) -> Vec<String> {
+    use timegrapher_core::measure::Caveat;
+    caveat_lines(s, |c| matches!(c, Caveat::SetRateDisagrees { .. }))
+}
+
+/// The `kept` caveats of the readings a watch was heard in, a line each:
+/// the position and recording, then core's sentence.
+fn caveat_lines(s: &Session, kept: fn(&timegrapher_core::measure::Caveat) -> bool) -> Vec<String> {
     let mut lines = Vec::new();
     for r in s.readings.iter().filter(|r| r.measurement.watch_heard) {
         let caveats = r.measurement.caveats.iter();
-        for c in caveats.filter(|c| matches!(c, Caveat::OtherRateHeard { .. })) {
+        for c in caveats.filter(|c| kept(c)) {
             let (at, said) = (r.position.label_in(s.names), c.long(None));
             lines.push(format!("{at}, {}: {}", r.label, said.unwrap_or_default()));
         }
@@ -1794,6 +1815,9 @@ fn print_notes(s: &Session) {
     }
     for l in other_watch_lines(s) {
         println!("Left out     {l}");
+    }
+    for l in set_rate_lines(s) {
+        println!("Set rate     {l}");
     }
     println!(
         "Unlock is the share of 2 s windows that found the unlock on both sides, on which amplitude and BE rest; Clip is the share of beats with a clipped sample."
@@ -1881,6 +1905,9 @@ fn print_states(s: &Session) {
     println!();
     for st in &r.states {
         println!("{}", state_line(r, st, s.names));
+    }
+    if let Some(n) = r.six_note {
+        println!("{n}");
     }
     for i in &r.isochronism {
         println!(
@@ -2277,6 +2304,26 @@ mod tests {
         assert!(options(None, None, Some("Unknown explicit"))
             .calibre_with(&m, &user)
             .is_err());
+    }
+
+    /// A calibre whose row gives no escape wheel names none, unless the
+    /// session file gives the teeth (#3493).
+    #[test]
+    fn a_calibre_without_escape_teeth_names_no_escape_wheel() {
+        let o = options(None, None, None);
+        for (text, turns) in [
+            ("calibre = \"Omega 8500\"", None),
+            ("calibre = \"Omega 8500\"\nescape_teeth = 20", Some(5.0)),
+        ] {
+            let m: Manifest = toml::from_str(text).unwrap();
+            let selected = o.calibre_with(&m, &UserCalibres::default()).unwrap();
+            let escape = selected
+                .train
+                .wheels(28800)
+                .into_iter()
+                .find(|w| w.name == "escape wheel");
+            assert_eq!(escape.map(|w| w.period_s), turns, "{text}");
+        }
     }
 
     #[test]

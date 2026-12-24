@@ -382,8 +382,7 @@ pub fn live_breaks(
 /// Run the tests over a session. Slow for long sessions (a 2 h take takes
 /// some seconds), so it is run off the window's thread.
 /// The tests over `log`, naming cycles after `wheels` (a picked
-/// calibre's train) or, without them, the wheels most calibres at the beat
-/// rate share, with both usual escape wheels (15 and 20 teeth).
+/// calibre's train) or, without them, after none.
 #[cfg(test)]
 pub fn compute(log: &BeatLog, wheels: Option<Vec<Wheel>>) -> Steadiness {
     compute_with(

@@ -11,13 +11,15 @@
 use super::*;
 
 /// What [`super::results::Results::whole_take`] was read from: the beats
-/// heard, the stretches, the masks, what the readings rest on, and where
-/// it was read from: the stopped take read as its saved take opens
-/// (#2151), or the engine on show.
+/// heard, the stretches, the take's in every position (`read`, in time
+/// order), the masks, what the readings rest on, and where it was read
+/// from: the stopped take read as its saved take opens (#2151), or the
+/// engine on show.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct WholeKey {
     pub(super) beats: usize,
     pub(super) spans: Vec<(f64, f64)>,
+    pub(super) read: Vec<(f64, f64)>,
     pub(super) masked: Vec<(f64, f64)>,
     pub(super) rev: Revision,
     pub(super) stopped: bool,

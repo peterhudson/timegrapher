@@ -7,7 +7,8 @@
 
 use super::*;
 use crate::app::stand_turn::tests::{
-    open_fakes, open_fakes_failing_at, open_fakes_holding, open_fakes_unconfirmed, Log, OPENER,
+    open_fakes, open_fakes_cut_short, open_fakes_failing_at, open_fakes_holding,
+    open_fakes_unconfirmed, Log, OPENER,
 };
 use crate::app::tests::quiet_input;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1027,6 +1028,17 @@ fn wait_asks(b: &mut Bench) {
     });
 }
 
+/// The run heard on, a second at a time, until `done`: 2 min of wall clock
+/// at most, for a busy machine reads the sound slowly.
+fn hear_on(b: &mut Bench, what: &str, done: impl Fn(&TimegrapherApp) -> bool) {
+    let began = std::time::Instant::now();
+    while !done(&b.app) {
+        assert!(began.elapsed().as_secs() < 120, "{what}");
+        let heard = b.app.heard_s().round() as usize;
+        hear_run_on(b, heard, 1, 0, T0);
+    }
+}
+
 /// [`hear_run`] in a take that has heard `from_s` seconds already, its
 /// blocks' clock carrying on from there.
 fn hear_run_on(b: &mut Bench, from_s: usize, ticks_s: usize, silent_s: usize, now: f64) -> usize {
@@ -1351,6 +1363,12 @@ fn a_run_down_counts_no_beat_before_the_stand_arrives() {
     // Arrived: the wait is over and the Info says where the run is.
     let t = b.app.bench.test.reserve.as_ref().unwrap();
     assert_eq!(t.first_turn, None);
+    // Its power reserve is from the wind to that first beat all the same,
+    // the turn there included (#3853).
+    let first = t.heard.first_s.expect("a beat heard there");
+    assert!(first > 10.0, "after the turn: {first}");
+    let wind_s = b.run().began_unix(0).unwrap() - b.run().wound_unix() + first;
+    assert!((t.wind_s - wind_s).abs() < 1e-3, "{} {wind_s}", t.wind_s);
     let info = crate::reserve::info_lines_in(t, "", &[], b.app.position_names);
     assert!(
         info[0].starts_with("Running in Dial Up (DU). "),
@@ -2062,9 +2080,7 @@ fn a_cycle_whose_stand_asks_first_says_its_position_is_not_known() {
     all_left_out(&b.app);
     assert_eq!(strip(&mut b.app), [true, false]);
     let began = |a: &TimegrapherApp| a.reserve_visits().is_some_and(|v| !v.is_empty());
-    let heard = b.app.heard_s() as usize;
-    hear_run_on(&mut b, heard, 3, 0, T0);
-    assert!(began(&b.app), "the stand arrived");
+    hear_on(&mut b, "the stand never arrived", began);
     let settled = b.app.reserve_visits().unwrap()[0].measure_from_s;
     assert_eq!(b.app.settlings(settled), [(0.0, settled)]);
 }
@@ -2867,6 +2883,22 @@ fn hear_steps(
         ..Default::default()
     };
     let full = generate(&cfg, |_| 300.0, |_| 0.0).samples;
+    hear_steps_tested(b, &full, secs, now, done)
+}
+
+/// [`hear_steps`] hearing `tested` in a test.
+fn hear_steps_tested(
+    b: &mut Bench,
+    tested: &[f32],
+    secs: usize,
+    now: f64,
+    done: impl Fn(&TimegrapherApp) -> bool,
+) -> bool {
+    let cfg = SynthConfig {
+        duration_s: secs as f64,
+        bph: 21_600,
+        ..Default::default()
+    };
     let fallen = generate(&cfg, |_| 250.0, |_| 0.0).samples;
     let ctx = egui::Context::default();
     for k in 0..secs {
@@ -2888,7 +2920,7 @@ fn hear_steps(
             });
             continue;
         }
-        let audio = if testing { &full } else { &fallen };
+        let audio = if testing { tested } else { &fallen };
         if let (Some(tx), Some(chunk)) = (b.input.clone(), audio.chunks(48_000).nth(k)) {
             let at = b.clock + std::time::Duration::from_secs(k as u64);
             let sent = tx.send(Event::Audio(timegrapher_core::capture::Block {
@@ -3667,6 +3699,94 @@ fn a_plan_started_while_held_begins_at_all_clear() {
     b.until(cleared + H, "the hold ended", step_kept);
 }
 
+/// #3854: the E-STOP stops a plan's turn part way, then Stop Plan, and
+/// Start Plan with the stand still held: the card names no position, as
+/// All Clear says, until All Clear has the stand turn on.
+#[test]
+fn a_plan_started_over_a_stand_held_part_way_names_no_position() {
+    let plan = Plan {
+        steps: vec![Step::positions_test(Wind::FullWind)],
+        ..four_steps()
+    };
+    let mut b = bench("e-stop-part-way", &[plan]);
+    b.app.stands.lister = |ids| {
+        ids.iter()
+            .map(crate::app::card_turn::tests::found)
+            .collect()
+    };
+    b.app.list_stands();
+    let id = b.app.station().stand.clone().unwrap();
+    b.app.stand_motion(&id).set_lost(false);
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_cut_short(&b.log, CorePosition::CH, &release);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the stand turns", |a| {
+        a.guided_running() && a.test_turning().is_some()
+    });
+    while b.turns().is_empty() {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    // A first turn under way names where it goes, held by nothing.
+    b.app.stand_motion(&id).set_lost(true);
+    assert_eq!(b.app.known_position_name(), "Dial Up");
+    b.app.stand_motion(&id).set_lost(false);
+    e_stop_at(&mut b, T0);
+    assert_eq!(b.app.known_position_name(), "Not known");
+    b.app.stop_plan_at(T0);
+    release.store(true, Ordering::Relaxed);
+    b.until(T0, "stopped, its stand let go", |a| {
+        !a.plan_running() && a.bench.test.stand.is_none() && a.bench.keeping.saving.is_none()
+    });
+    b.input = None;
+    b.app.new_take(NewTake::TestPlan, false);
+    b.app.follow_not_known();
+    assert_eq!(b.app.known_position_name(), "Not known");
+    open_fakes(&b.log);
+    b.app.start_plan_at(T0);
+    b.app.follow_not_known();
+    assert!(b.run().holding(), "opened held");
+    assert_eq!(b.app.known_position_name(), "Not known");
+    all_clear_at(&mut b, T0);
+    b.until(T0, "arrived", |a| {
+        a.guided_running() && a.bench.test.stand.is_some() && a.test_turning().is_none()
+    });
+    b.app.follow_not_known();
+    assert_eq!(b.app.known_position_name(), "Dial Up");
+}
+
+/// The E-STOP on a stand nobody knows the position of, a kept take opened:
+/// the card still names the take's position, which is its history.
+#[test]
+fn a_stand_held_where_nobody_knows_leaves_an_opened_take_its_position() {
+    let steps = vec![
+        Step::positions_test(Wind::FullWind),
+        Step::positions_test(Wind::DayAfter),
+    ];
+    let name = "Opened held".into();
+    let mut b = bench("opened-held", &[Plan { name, steps }]);
+    b.app.stands.lister = |ids| {
+        ids.iter()
+            .map(crate::app::card_turn::tests::found)
+            .collect()
+    };
+    b.app.list_stands();
+    b.app.start_plan_at(T0);
+    b.until(T0, "listening", |a| a.guided_running() && a.running());
+    hear_run(&mut b, 4, 0, T0);
+    b.end_test(0, T0 + 60.0);
+    let take = b.run().steps[0].take.clone().expect("a take kept");
+    let kept = b.watch_dir.join(library::TAKES).join(take);
+    b.app.open_recording(&kept, false);
+    // Read whole as it opens, which takes long on a busy machine.
+    b.until_within(T0 + 60.0, "opened", 60, |a| a.opened_position());
+    let id = b.app.station().stand.clone().unwrap();
+    b.app.stand_motion(&id).set_lost(true);
+    e_stop_at(&mut b, T0 + 60.0);
+    b.app.follow_not_known();
+    assert_eq!((b.app.held_here(), b.app.stand_lost()), (true, true));
+    assert_eq!(b.app.known_position_name(), "Dial Up");
+}
+
 #[path = "reserve_lost_tests.rs"]
 mod reserve_lost_tests;
 #[path = "reserve_rounds_tests.rs"]
@@ -3982,6 +4102,70 @@ fn a_cycle_whose_until_is_met_at_the_time_limit_goes_on() {
     });
     assert!(b.run().steps[0].take.is_some(), "its take kept");
     assert!(b.app.plan_running_at(now));
+}
+
+/// A Positions Test or a Dynamic Poise that heard no regular beat in any
+/// position is never ticked as done: the plan stops, saying so, as a
+/// Cycle's does when the watch stops, its take kept (#3870). So it is with
+/// a watch that runs too quietly to be heard.
+#[test]
+fn a_test_that_heard_no_beat_stops_the_plan() {
+    let silent = vec![0.0; 300 * 48_000];
+    let faint = SynthConfig {
+        duration_s: 300.0,
+        bph: 21_600,
+        snr_db: -50.0,
+        ..Default::default()
+    };
+    let faint = generate(&faint, |_| 280.0, |_| 0.0).samples;
+    // Its noise is loud beside the beats: kept under clipping.
+    let faint: Vec<f32> = faint.iter().map(|x| x * 1e-3).collect();
+    for (tag, first, sound) in [
+        ("silent", Step::positions_test(Wind::FullWind), &silent),
+        ("silent-poise", Step::dynamic_poise(), &silent),
+        ("faint", Step::positions_test(Wind::FullWind), &faint),
+    ] {
+        let plan = Plan {
+            name: "Unheard".into(),
+            steps: vec![first.timed(2.0, 10.0), Step::positions_test(Wind::FullWind)],
+        };
+        let mut b = bench(tag, &[plan]);
+        b.app.start_plan_at(T0);
+        b.until(T0, "the test began", |a| a.guided_running());
+        let over = |a: &TimegrapherApp| {
+            let r = &a.bench.test.plan_run.as_ref().unwrap().run;
+            r.stopped.is_some() || r.steps[1].began.is_some()
+        };
+        let ended = hear_steps_tested(&mut b, sound, 300, T0, over);
+        assert!(ended, "{tag}: never over");
+        assert_eq!(b.run().steps[1].began, None, "{tag}: went on");
+        let said = stopped_after_first(&mut b, T0 + 300.0);
+        assert_eq!(said, plan::words::nothing_heard_stopped(), "{tag}");
+        // The test's own pane says it once.
+        let unheard = timegrapher_core::test_marks::NOTHING_HEARD;
+        let test = b.app.bench.test.guided.as_ref().unwrap();
+        let notes = test.saved_read_note();
+        let read = !test.readings_so_far().is_empty();
+        assert_eq!(notes.as_deref() == Some(unheard), !read, "{tag}: {notes:?}");
+        let rows = b.app.running_rows_at(T0 + 300.0).unwrap().rows;
+        assert_eq!(rows[0].mark, None, "{tag}: never a tick");
+        let state = rows[0].state.as_deref().unwrap();
+        assert!(state.starts_with("Stopped "), "{tag}: {state}");
+    }
+}
+
+/// A Positions Test of a watch heard too weakly for an amplitude, its rate
+/// read, is done: the plan goes on (#3870).
+#[test]
+fn a_test_with_a_rate_and_no_amplitude_goes_on() {
+    let mut b = bench("rate-only", &[four_steps()]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the test began", |a| a.guided_running());
+    b.app.stop_test();
+    let read = guided::tests::whole(guided::Test::new(), Some(3.0), None);
+    b.app.bench.test.guided = Some(read);
+    b.until(T0, "the next step began", |a| a.plan_step() == Some(1));
+    assert!(b.run().steps[0].take.is_some() && b.run().stopped.is_none());
 }
 
 /// The microphone unplugged part way through a Positions Test: the plan

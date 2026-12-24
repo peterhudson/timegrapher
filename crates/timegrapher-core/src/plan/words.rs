@@ -119,6 +119,12 @@ pub fn no_pair_stopped(i: usize) -> String {
     )
 }
 
+/// The plan stopping after a Positions Test or a Dynamic Poise that went
+/// through every position and heard no regular beat in any (#3870).
+pub fn nothing_heard_stopped() -> String {
+    format!("{PLAN_STOPPED}\n{}", crate::test_marks::NOTHING_HEARD)
+}
+
 /// The pane's title, and the status bar's first words.
 pub const TEST_PLAN: &str = "Test Plan";
 
@@ -313,7 +319,7 @@ fn positions_line(positions: &RunDownPositions, names: PositionNames) -> String 
 }
 
 /// A run that stays in the position held now.
-const CURRENT_ONLY: &str = "Current Position Only";
+pub const CURRENT_ONLY: &str = "Current Position Only";
 
 /// The Power Reserve picker's item above its boxes, naming `current`,
 /// the position held now: "Current Position Only (CL)".

@@ -351,6 +351,11 @@ pub enum Wait {
     /// between masks and breaks to fit: a fact, never
     /// [`Wait::NoBeatsHeard`] over beats (Norm 262, Hugh 215 on #3698).
     NoRun,
+    /// A take stopped in the Settle after a move, or one opened that ends
+    /// there, with nothing read in the position before it either: a fact,
+    /// as its row in the table says it, never [`Wait::NoBeatsHeard`] over
+    /// beats (#2977).
+    EndedInSettle,
     /// The beats at the moment shown were heard at `heard`, another beat
     /// rate than the `read_at` the take is read at: another watch's
     /// ([`Caveat::OtherRateHeard`], #3450), or those of a stopped or opened
@@ -448,6 +453,7 @@ impl Wait {
             Wait::NotListening => "Not Listening".into(),
             Wait::NoBeatsHeard => "No Beats Heard".into(),
             Wait::NoRun => NO_RUN_TITLE.into(),
+            Wait::EndedInSettle => crate::take::ended_in_settle_cell(),
             Wait::OtherRate { heard, .. } => format!("{heard} bph Heard"),
             Wait::Masked => "Masked".into(),
             Wait::NotUsed { mark } => mark.into(),
@@ -500,6 +506,9 @@ impl Wait {
                      figures."
                 )
             }
+            Wait::EndedInSettle => "The figures need the watch settled in its position: the \
+                                    take ended in the Settle, so nothing was read here."
+                .into(),
             Wait::OtherRate { heard, read_at } => format!(
                 "The figures are read at {read_at} bph, and the beats here were heard at \
                  {heard} bph. To read them, set the beat rate to {heard}."
@@ -2136,6 +2145,14 @@ mod tests {
             pair(
                 "No Beats Heard",
                 "The figures need a watch's beats: none were heard in this stretch."
+            )
+        );
+        assert_eq!(
+            says(Wait::EndedInSettle),
+            pair(
+                "Ended in Settle",
+                "The figures need the watch settled in its position: the take ended in the \
+                 Settle, so nothing was read here."
             )
         );
         assert_eq!(

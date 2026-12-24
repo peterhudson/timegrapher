@@ -302,7 +302,40 @@ fn an_average_row_comes_with_the_second_position() {
     };
     let row = |text: &str| text.lines().any(|l| l.starts_with("Average,"));
     assert!(!row(&of(1)), "{}", of(1));
+    let text = of(1);
+    let read = text.lines().find(|l| l.starts_with("Dial Up")).unwrap();
+    assert_eq!(read.split(',').nth(3), Some(""), "no From Average: {read}");
     assert!(row(&of(2)), "{}", of(2));
+}
+
+/// Rates withheld at every position (Auto, off every standard rate): the
+/// Average row still gives the amplitude and the beat error, and no rate
+/// (#3598). With an amplitude at one position alone, it gives none.
+#[test]
+fn the_average_row_gives_each_figure_two_positions_give() {
+    let mut figures = six();
+    for f in &mut figures {
+        f.1 = None;
+    }
+    let of = |figures: &[SourcedFigures]| {
+        let text = positions(&test_head(), figures, &[], None, &order_of(figures), ',');
+        let row = text.lines().find(|l| l.starts_with("Average,"));
+        row.map(str::to_string)
+    };
+    let row = of(&figures).expect("an Average row");
+    let cells: Vec<&str> = row.split(',').collect();
+    assert_eq!([cells[1], cells[3]], ["", ""], "no rate: {row}");
+    assert!(!cells[4].is_empty() && !cells[6].is_empty(), "{row}");
+    for f in &mut figures[1..] {
+        f.2 = None;
+    }
+    let row = of(&figures).expect("its beat error is still averaged");
+    let cells: Vec<&str> = row.split(',').collect();
+    assert_eq!(
+        cells[4], "",
+        "one position's amplitude is no average: {row}"
+    );
+    assert!(!cells[6].is_empty(), "{row}");
 }
 
 /// A reading at `p`, for a table of readings.
@@ -393,5 +426,5 @@ fn a_name_that_starts_as_a_formula_is_written_as_text() {
         calibre: "@SUM(1,2)".into(),
         ..Default::default()
     };
-    assert!(head(&h, ',').starts_with("Watch,'=1+1\nCalibre,\"'@SUM(1,2)\"\n"));
+    assert!(head(&h, &[], ',').starts_with("Watch,'=1+1\nCalibre,\"'@SUM(1,2)\"\n"));
 }

@@ -175,27 +175,81 @@ impl LiveAnalyzer {
     /// instead, so handling clicks after a return don't hide it (Vernon 177).
     /// Shorter than a piece the fit keeps, that run is no regular beat, too
     /// short ([`NoWatchReason::TooShort`]), at every Average Over: never the
-    /// run before the pause (Norm 136's ruling on #2330). None where no run
-    /// of beats is long enough for a piece.
+    /// run before the pause (Norm 136's ruling on #2330).
+    /// So for the last beats of the watch's own run after a gap no reading
+    /// fits across ([`crate::clean::count_unsure`]), fewer than a piece,
+    /// where they give no rate and a piece came before the gap (Norm 263
+    /// on #3859): a watch heard on its own there is too short; else, a
+    /// few ticks of another watch, the reading ends before the gap, or
+    /// before the one before it, a piece back at most: heard that long and
+    /// not read, it is the watch itself. Where none of them gives a rate or
+    /// is a watch on its own, it stays at the last beat, whose reasons say
+    /// why (another beat rate heard, say). None where no run of beats is
+    /// long enough for a piece.
     pub fn stopped_reading_at(&self, average_s: f64) -> Option<(f64, LiveReading)> {
-        let at = crate::beats::last_watch_beat_s(&self.beats)?;
-        let good: Vec<Beat> = (self.beats.iter())
-            .filter(|b| b.is_good() && b.time > at)
-            .copied()
-            .collect();
-        if let Some(b) = self.numbered_bph() {
-            let runs = good.chunk_by(|x, y| !crate::clean::paused(x, y));
-            for run in runs.rev() {
-                let [first, .., last] = run else { continue };
-                let (start, back) = (first.time, last.time);
-                let fit = crate::timing::fit(run, b);
-                let holes = self.stretch_at(start, back).holes;
-                if self.run_heard_alone(fit.as_ref(), b, (start, back), &holes) {
-                    return Some((back, too_short(self.reading_at(back, average_s))));
-                }
+        let mut at = crate::beats::last_watch_beat_s(&self.beats)?;
+        let after = (self.beats.iter()).filter(|b| b.is_good() && b.time > at);
+        let good: Vec<Beat> = after.copied().collect();
+        let runs = good.chunk_by(|x, y| !crate::clean::paused(x, y));
+        for run in runs.rev() {
+            if self.back_alone(run) {
+                let back = run[run.len() - 1].time;
+                return Some((back, too_short(self.reading_at(back, average_s))));
             }
         }
-        Some((at, self.reading_at(at, average_s)))
+        let end = (at, self.reading_at(at, average_s));
+        let mut read = end.1.clone();
+        while read.rate_s_per_day.is_none() {
+            let Some((tail, before)) = self.after_last_gap(at) else {
+                return Some(end);
+            };
+            if self.back_alone(&tail) {
+                return Some((at, too_short(read)));
+            }
+            if end.0 - before > crate::timing::MIN_PIECE_S {
+                return Some(end);
+            }
+            at = before;
+            read = self.reading_at(at, average_s);
+        }
+        Some((at, read))
+    }
+
+    /// The good beats up to `at` after the last gap no reading fits across
+    /// in the piece before it, and the watch's last beat before that gap:
+    /// none where there is no such gap, or no piece of beats before it.
+    fn after_last_gap(&self, at: f64) -> Option<(Vec<Beat>, f64)> {
+        let end = self.beats.partition_point(|b| b.time <= at);
+        let mut tail: Vec<Beat> = Vec::new();
+        for (k, b) in self.beats[..end].iter().enumerate().rev() {
+            if !b.is_good() {
+                continue;
+            }
+            if let (Some(first), Some(last)) = (tail.last(), tail.first()) {
+                if crate::timing::spans_piece(first, last) {
+                    return None;
+                }
+                if crate::clean::count_unsure(b, first) {
+                    tail.reverse();
+                    let before = crate::beats::last_watch_beat_s(&self.beats[..=k])?;
+                    return Some((tail, before));
+                }
+            }
+            tail.push(*b);
+        }
+        None
+    }
+
+    /// Whether the good beats `run` of a stopped take are a watch heard on
+    /// its own ([`Self::run_heard_alone`]).
+    fn back_alone(&self, run: &[Beat]) -> bool {
+        let ([first, .., last], Some(bph)) = (run, self.numbered_bph()) else {
+            return false;
+        };
+        let (start, back) = (first.time, last.time);
+        let fit = crate::timing::fit(run, bph);
+        let holes = self.stretch_at(start, back).holes;
+        self.run_heard_alone(fit.as_ref(), bph, (start, back), &holes)
     }
 
     /// A reading's drop beat error, `fit`'s, as the take's escapement gives
@@ -360,9 +414,9 @@ impl LiveAnalyzer {
     /// `rate`, a fit's over beats from `from` to `end_s`, on the clock the
     /// reading is shown on: corrected where a clock is kept.
     fn on_shown_clock(&self, rate: f64, from: f64, end_s: f64) -> f64 {
-        self.rate_clock.as_ref().map_or(rate, |c| {
-            crate::clockstore::correct_rate(rate, Self::clock_ppm(c, from, end_s))
-        })
+        self.rate_clock
+            .as_ref()
+            .map_or(rate, |c| c.correct_rate(rate, from, end_s))
     }
 
     /// The amplitude windows a reading ending at `end_s` over

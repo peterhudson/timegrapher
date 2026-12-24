@@ -81,6 +81,29 @@ fn a_copy_that_only_reads_the_library_never_touches_a_run() {
     assert_eq!(kept(&b, &run), run, "the run file is left as it was");
 }
 
+/// A copy running a plan that turns to another Watches folder lets go of
+/// the old one, and the plan goes on there: the copy that takes that
+/// folder over leaves the run as it was (Felix 88 on #3842).
+#[test]
+fn a_copy_that_takes_the_library_over_never_ends_a_run() {
+    let mut b = bench("cut-take-over", &[four_steps()]);
+    let run = left_running(&mut b, &four_steps(), &[1.0]);
+    let mut other = TimegrapherApp::with_devices(Vec::new(), None);
+    other.use_library(Some(b.base.join("Timegrapher Data")));
+    let reads = |a: &TimegrapherApp| matches!(&a.library, Ok(Some(l)) if l.held_elsewhere());
+    assert!(reads(&other));
+    b.app.use_library(Some(b.base.join("Elsewhere")));
+    let ctx = egui::Context::default();
+    for _ in 0..2 {
+        other.take_over_asked = None;
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            other.take_over_library(ctx)
+        });
+    }
+    assert!(!reads(&other), "taken over");
+    assert_eq!(kept(&b, &run), run, "the run file is left as it was");
+}
+
 /// A one-step plan, an hour's hold, cut 12 s into its take: the take
 /// records into its folder in the watch as it goes (every
 /// `recorder::STREAM_EVERY_S` of sound, its session file naming the run),

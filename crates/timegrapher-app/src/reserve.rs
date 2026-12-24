@@ -23,7 +23,7 @@ use timegrapher_core::library::length_text;
 use timegrapher_core::position_names::PositionNames;
 use timegrapher_core::power_reserve::{self, Ending, Heard, Results};
 use timegrapher_core::recorder::STORED_BITS;
-use timegrapher_core::session::{beat_error_source_label, BeatErrorSource};
+use timegrapher_core::session::beat_error_source_label;
 use timegrapher_core::steadiness::SeriesKind;
 
 /// Bytes of sound written an hour at `sample_rate`, one channel, as the
@@ -490,9 +490,15 @@ pub(crate) fn info_lines_in(
         let name = p
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into());
-        // Read only while the panel shows: whether the sound is gone yet.
-        let alone = (!t.keep_sound).then(|| timegrapher_core::analysis_take::is_analysis_only(p));
-        lines.push(format!("Kept in {place}. {}.", kept_words(&name, alone)));
+        // Read only while the panel shows: whether its save never finished,
+        // and whether the sound is gone yet.
+        if timegrapher_core::checkpoint::only(p) {
+            lines.push(cut_words(&name));
+        } else {
+            let alone =
+                (!t.keep_sound).then(|| timegrapher_core::analysis_take::is_analysis_only(p));
+            lines.push(format!("Kept in {place}. {}.", kept_words(&name, alone)));
+        }
     }
     let n = t.heard.pauses.len();
     if n > 0 {
@@ -585,6 +591,15 @@ fn before_line(ui: &mut egui::Ui, free: Option<(u64, u64)>, set_up: &str, ready:
         }
     }
     let _ = line;
+}
+
+/// What is kept, in the folder `name`, of a run recorded with Analysis Only
+/// that the app stopped in: no sound was ever saved, and nothing is being
+/// (#3617).
+fn cut_words(name: &str) -> String {
+    format!(
+        "Its beats and readings up to when the app stopped are kept in \"{name}\", without sound."
+    )
 }
 
 /// Where the run's take is kept, named `name`, for the run line's hover:
@@ -916,13 +931,6 @@ macro_rules! dim_key {
     () => {
         timegrapher_core::grey_beat_error_key!()
     };
-}
-
-/// Whether a beat error is dimmed: one not taken from the unlock (from
-/// the drop, or its source not recorded). The one rule for every table
-/// that shows beat errors, Power Reserve and Positions Test (#1076).
-pub fn beat_error_dimmed(source: Option<BeatErrorSource>) -> bool {
-    BeatErrorSource::greyed(source)
 }
 
 /// The dimming's key, over a table so it is in view with the rows, only

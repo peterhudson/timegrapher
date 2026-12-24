@@ -212,7 +212,7 @@ enum Command {
         #[arg(long, default_value_t = timegrapher_core::dsp::DEFAULT_HIGHPASS_HZ, value_parser = parse_positive)]
         highpass: f64,
         /// Escape wheel teeth, used to name periodic components (default:
-        /// the calibre's, or 15).
+        /// the calibre's; with neither, no escape wheel is named).
         #[arg(long, value_parser = parse_escape_teeth)]
         escape_teeth: Option<u32>,
         /// Write one row per beat to this CSV file.
@@ -359,7 +359,7 @@ enum Command {
         #[arg(long)]
         calibre: Option<String>,
         /// Escape wheel teeth, used to name periodic components (default:
-        /// the calibre's, or both 15 and 20 when no calibre is given).
+        /// the calibre's; with neither, no escape wheel is named).
         #[arg(long, value_parser = parse_escape_teeth)]
         escape_teeth: Option<u32>,
         /// Another wheel to name, as NAME=SECONDS per turn (repeatable),
@@ -409,7 +409,7 @@ enum Command {
         #[arg(long)]
         calibre: Option<String>,
         /// Escape wheel teeth, used to name periodic components (default:
-        /// the calibre's, or both 15 and 20 when no calibre is given).
+        /// the calibre's; with neither, no escape wheel is named).
         #[arg(long, value_parser = parse_escape_teeth)]
         escape_teeth: Option<u32>,
         /// Another wheel to name, as NAME=SECONDS per turn (repeatable).
@@ -1927,6 +1927,9 @@ fn run_analyze(
                     figures.join(", ")
                 }
             );
+        }
+        if let Some(said) = cfg.usb_whine.said() {
+            println!("Filter       {said}");
         }
         // A listed file leads with what `session` reads of it, as the MCP
         // lead does (#695, #826); the whole file read alone follows.

@@ -279,6 +279,8 @@ struct OpenAsk {
     /// What the recording's own files say.
     has: OpenHas,
     bph: Option<u32>,
+    /// Why the beat rate last typed was refused.
+    bph_refused: Option<String>,
     lift: f64,
     /// The lift angle was typed or picked, not left at the default.
     lift_set: bool,
@@ -791,6 +793,10 @@ const KEEP_HEARD_HINT: &str = "Keep this take in this watch: listening goes on, 
      take the watch's calibre, lift angle and beat rate, and Stop saves it into the watch";
 /// Why a Positions Test's take takes no Position Brush.
 const POSITIONS_TAKE_PAINT: &str = "A Positions Test sets its own positions; paint a Listen take.";
+/// Why a Power Reserve run whose results can't be read takes none: they
+/// say where the watch was, and nothing reads a painting without them.
+const UNREAD_PAINT: &str =
+    "This take's Power Reserve results can't be read, so its positions aren't known.";
 /// The hover on a test's setting it can't change while it runs.
 const FIXED_IN_TEST: &str = "Fixed while the test runs.";
 const NEW_SESSION_HINT: &str = "Clear everything and start again with the next watch or position. \
@@ -1722,6 +1728,8 @@ pub struct TimegrapherApp {
     /// when done. The library's, so every bench's writes wait for it
     /// (#2718).
     library_moving: Option<(PathBuf, LibraryMove)>,
+    /// When [`Self::take_over_library`] last asked.
+    take_over_asked: Option<Instant>,
     /// Where the bench on show sits among them all, in tab order.
     shown_at: usize,
 }
@@ -1929,6 +1937,7 @@ impl TimegrapherApp {
             scopes: Default::default(),
             wav_keep: None,
             library_moving: None,
+            take_over_asked: None,
             shown_at: 0,
             report: ReportDialog::default(),
             updates: Default::default(),
@@ -2046,7 +2055,7 @@ impl TimegrapherApp {
         if now.switch_s.is_some() && now.switch_s != seen.switch_s {
             // The points before the sound read again stand. A whole run being read is read again
             // in the background: read here, a long take's held the window for seconds (#3820).
-            let from_s = live.past_since().2;
+            let from_s = live.template_stands_to_s();
             let trend = &mut self.bench.results.trend;
             trend.retain(|p| p.t < from_s);
             trend.extend(live.trend_from(from_s, self.bench.take.average_s));
@@ -2152,11 +2161,11 @@ impl TimegrapherApp {
     fn centre(&mut self) {
         let end = self.strip_end_s();
         if let Some(l) = &self.bench.recording.live {
-            if let Some(bph) = l.bph() {
+            if let Some(bph) = l.bph_at(end) {
                 let beats = l.beats();
                 let breaks = self.bench.take.take_breaks.as_deref().unwrap_or_default();
                 let hi = beats.partition_point(|b| b.time <= end);
-                let clock = Self::rate_clock(&self.bench.take.take_clock);
+                let clock = self.take_rate_clock();
                 if let Some(a) =
                     Anchor::centre_on_true(&beats[..hi], 3600.0 / bph as f64, 8, breaks, clock)
                 {
@@ -3232,8 +3241,6 @@ impl eframe::App for TimegrapherApp {
                 .collect()
         });
         if let Some(p) = dropped.into_iter().next() {
-            self.bench.recording.input = Input::File;
-            self.bench.recording.file_path = p.display().to_string();
             self.open_recording(&p, true);
         }
 
@@ -3268,6 +3275,7 @@ impl eframe::App for TimegrapherApp {
         self.take_note_dialog(ctx);
         self.move_when_read();
         self.reread_library_on_focus(ctx);
+        self.take_over_library(ctx);
         self.report_ui(ctx);
         self.report_save_asked();
         self.e_stop_over_the_frame(esc);
@@ -3547,6 +3555,10 @@ mod listen_tests;
 #[cfg(test)]
 #[path = "app_readouts_tests.rs"]
 mod readouts_tests;
+
+#[cfg(test)]
+#[path = "app_after_stop_tests.rs"]
+mod after_stop_tests;
 
 #[cfg(test)]
 #[path = "app_heard_tests.rs"]

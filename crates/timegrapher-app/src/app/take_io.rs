@@ -1,6 +1,5 @@
 //! Listening and saving: the microphone, the session and its unsaved state, saving takes and analysis, opening and replaying recordings, the whole-take analysis, and the poll that feeds the live view.
 
-use super::kept_analysis::kept_label;
 use super::recording::opening::OpenFor;
 use super::to_open::{to_open, Kept, ToOpen};
 use super::*;
@@ -140,6 +139,7 @@ impl TimegrapherApp {
         self.bench.test.guided = None;
         self.bench.test.stand = None;
         self.bench.test.reserve = None;
+        self.bench.test.reserve_unread = false;
         // A run-down open is the run's, not the take's to come or opened
         // (#3272; Vernon 363 on #3295).
         self.bench.test.run_down = None;
@@ -1137,7 +1137,7 @@ impl TimegrapherApp {
                 "showing": self.bench.recording.source_label,
                 "watch": self.bench.take.watch.trim(),
                 "calibre": self.bench.take.calibre,
-                "position": self.position_code(),
+                "position": self.reported_position(),
                 "bph_set": self.bench.take.bph,
                 "lift_deg": self.bench.take.lift_deg,
                 "averaging_s": self.bench.take.average_s,
@@ -1241,8 +1241,9 @@ impl TimegrapherApp {
         // opened, even one in a settling gap; `timegrapher session`
         // counts only the part inside an entry's stretch. One still open
         // (the stand turning, held or not known where) is masked so far.
-        let masked: Vec<[f64; 2]> = self
-            .masked_drawn()
+        let before = self.before_first_turned();
+        let masked = timegrapher_core::session::with_holes(&self.masked_drawn(), before.as_slice());
+        let masked: Vec<[f64; 2]> = masked
             .into_iter()
             .filter_map(|(a, b)| {
                 Some([
@@ -1396,7 +1397,10 @@ impl TimegrapherApp {
         let r = match power_reserve::read_in(dir) {
             Ok(Some(r)) => r,
             Ok(None) => return,
-            Err(e) => return self.error(e),
+            Err(e) => {
+                self.bench.test.reserve_unread = true;
+                return self.error(e);
+            }
         };
         // A cycled run names several positions there: it began in its
         // first visit's (Felix 39 on #3066).
@@ -1733,12 +1737,9 @@ impl TimegrapherApp {
     }
 
     /// A recording couldn't be opened: say why, and put the path box back
-    /// to the one still shown, or the microphone's session back on show.
+    /// to the one still shown.
     fn open_failed(&mut self, e: String) {
         self.error(e);
-        if self.bench.session.mic() || self.opening_input() {
-            self.bench.recording.input = Input::Microphone;
-        }
         if !self.bench.keeping.opened_path.is_empty() {
             self.bench.recording.file_path = self.bench.keeping.opened_path.clone();
         }
@@ -1838,7 +1839,7 @@ impl TimegrapherApp {
             close_error = self.stop_to_let_go();
         }
         // Refused before anything on show is stopped or changed (#3422).
-        let take = match to_open(path) {
+        let take = match to_open(path, self.in_watches(path)) {
             Ok(t) => t,
             Err(e) => {
                 self.open_failed(match close_error {
@@ -1861,6 +1862,9 @@ impl TimegrapherApp {
     fn open_whole(&mut self, take: ToOpen, carried: Option<WatchSetup>) {
         let carried_masks = self.clear_for_open(carried.is_some());
         let path = take.path.as_path();
+        // On show from here on, not while the open is still asked about:
+        // Cancel leaves what is on show as it was (#3576).
+        self.bench.recording.input = Input::File;
         let (manifest, opening) = (take.manifest, take.opening);
         if self.bench.recording.file_path.trim() != path.display().to_string() {
             self.bench.recording.file_path = path.display().to_string();
@@ -2014,7 +2018,7 @@ impl TimegrapherApp {
         let (stretches, settles) =
             self.apply_take_manifest(path, &m, &entries, Some(header.duration_s), None);
         self.watch_fills_in(path, &m);
-        let label = kept_label(path, &capture_label(path));
+        let label = self.kept_label(path, &capture_label(path));
         // Its beats, its own clock log with its USB lines' figure as
         // measured when it was kept, and the breaks its session.json
         // lists, read by core as `timegrapher session` reads such a take.
@@ -2696,15 +2700,15 @@ impl TimegrapherApp {
     fn hold_anchor(&mut self) {
         if self.bench.recording.anchor.is_none() {
             if let Some(live) = &self.bench.recording.live {
-                if let Some(bph) = live.bph() {
-                    let beats = live.beats();
-                    if beats.len() >= 16 {
+                let beats = live.beats();
+                if beats.len() >= 16 {
+                    if let Some(bph) = live.bph_at(beats[15].time) {
                         self.bench.recording.anchor = Anchor::centre_on_true(
                             &beats[..16],
                             3600.0 / bph as f64,
                             16,
                             self.bench.take.take_breaks.as_deref().unwrap_or_default(),
-                            Self::rate_clock(&self.bench.take.take_clock),
+                            self.take_rate_clock(),
                         );
                     }
                 }

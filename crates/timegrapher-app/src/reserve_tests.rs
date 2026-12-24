@@ -190,6 +190,28 @@ fn the_run_lines_hover_says_how_the_take_is_kept() {
     );
 }
 
+/// A run recorded with Analysis Only that the app stopped in says what is
+/// kept of it: never that its sound is being deleted, as none was saved
+/// (#3617).
+#[test]
+fn a_run_cut_short_with_analysis_only_says_what_is_kept() {
+    use timegrapher_core::checkpoint;
+    let take = std::env::temp_dir().join(format!("tg-reserve-cut-{}", std::process::id()));
+    let mut t = finished_run(3);
+    (t.keep_sound, t.saved) = (false, Some(take.clone()));
+    let saving = |t: &Test| {
+        let hours = t.results.as_ref().unwrap().hours.clone();
+        let info = info_lines(t, "Pepsi", &hours).join(" ");
+        assert_ne!(info.contains("is deleted"), info.contains("without sound"));
+        info.contains("is deleted")
+    };
+    std::fs::create_dir_all(take.join(checkpoint::DIR)).unwrap();
+    assert!(saving(&t), "its sound is there until its analysis is");
+    std::fs::write(take.join(checkpoint::DIR).join(checkpoint::HEADER), "{}").unwrap();
+    assert!(!saving(&t));
+    let _ = std::fs::remove_dir_all(&take);
+}
+
 /// The last hours of a run-down, heard but too irregular for a
 /// regular beat, say so in the Rate column and every dash's hover,
 /// not dashes alone (#1967, the v1.1 shakedown).
@@ -528,7 +550,7 @@ fn the_run_line_moves_into_its_homes() {
     assert_eq!(run_title(&t), "Ran 31 s \u{b7} Stopped by hand");
     if let Some(r) = t.results.as_mut() {
         r.source = power_reserve::Source::LongTake;
-        r.hours[1].beat_error_source = Some(BeatErrorSource::Drop);
+        r.hours[1].beat_error_source = Some(timegrapher_core::session::BeatErrorSource::Drop);
     }
     t.heard.pauses.push(power_reserve::Pause {
         from_s: 10.0,
@@ -1603,7 +1625,7 @@ fn a_cycled_runs_info_names_its_positions_as_the_menu_does() {
     );
     assert_eq!(
         lines[1],
-        "The stand turns the watch through DU DD 3 Down 12 Down 9 Down 6 Down, 1 min in each after a 20 s \
+        "The stand turns the watch through DU, DD, 3 Down, 12 Down, 9 Down, 6 Down, 1 min in each after a 20 s \
          settle."
     );
     t.cycle.as_mut().unwrap().lost(30.0);
@@ -1622,7 +1644,7 @@ fn a_cycled_runs_info_names_its_positions_as_the_menu_does() {
     let lines = info_lines_in(&ended, "", &[], PositionNames::HourDown);
     assert_eq!(
         lines[0],
-        "Power reserve 31 s in DU 3 Down. No beat heard for 10 min. The run is from the first \
+        "Power reserve 31 s in DU, 3 Down. No beat heard for 10 min. The run is from the first \
          beat heard to the last, in true time."
     );
     assert_eq!(

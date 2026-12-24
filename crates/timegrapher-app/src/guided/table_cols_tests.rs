@@ -96,6 +96,7 @@ fn worst_table(kind: Kind) -> Table {
     t.mean_rate = Some(-12.3);
     t.mean_amplitude = Some(281.0);
     t.mean_beat_error = Some(0.30);
+    t.mean_over = [2, 2];
     if kind == Kind::Poise {
         t.durations = vec![60.0; 2];
     }
@@ -338,4 +339,50 @@ fn this_take_gives_the_lines_this_test_gives() {
         })
         .unwrap_or_else(|| panic!("the note in {texts:?}"));
     assert!(largest < note.1.top(), "{texts:?}");
+}
+
+/// With every rate withheld the Average row is still drawn, for the
+/// amplitudes, in a test's table and in This Take's (#3598); with one
+/// amplitude it is not.
+#[test]
+fn an_average_row_with_no_rate_is_drawn() {
+    let average = |texts: Vec<(String, egui::Rect)>| {
+        let y = texts.iter().find(|t| t.0 == "Average")?.1.center().y;
+        let on = |t: &&(String, egui::Rect)| (t.1.center().y - y).abs() < 1.0;
+        Some(texts.iter().filter(on).any(|t| t.0 == "281"))
+    };
+    for of in [1, 2] {
+        let drawn = (of == 2).then_some(true);
+        for kind in [Kind::Positions, Kind::Poise] {
+            let mut t = worst_table(kind);
+            for r in &mut t.rows {
+                (r.1, r.2) = (None, None);
+            }
+            (t.mean_rate, t.mean_beat_error, t.mean_over) = (None, None, [0, of]);
+            let texts = drawn_at(1400.0, |ui| table_grid(ui, ("t", kind), &t, None, None));
+            assert_eq!(average(texts), drawn, "{kind:?} over {of}");
+        }
+        let t = FreeTable {
+            rows: ["DU", "DD"]
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    let cell = FreeCell::Read(None, (i < of).then_some(281.0), None);
+                    (p.to_string(), 60.0, cell, FigureSes::NONE)
+                })
+                .collect(),
+            mean: [None, Some(281.0), None],
+            largest: [None; 3],
+            read: 2,
+            extra: Vec::new(),
+            six: TakeReadings(Vec::new()),
+            upright: TakeReadings(Vec::new()),
+            short: Vec::new(),
+            beat_error_max: None,
+            dvh: [None; 2],
+            beat_error_note: None,
+        };
+        let texts = drawn_at(1400.0, |ui| free_grid(ui, &t));
+        assert_eq!(average(texts), drawn, "This Take over {of}");
+    }
 }

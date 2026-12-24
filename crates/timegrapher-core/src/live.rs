@@ -514,6 +514,11 @@ pub struct LiveAnalyzer {
     /// When Auto's lock is next asked whether the sound is a watch at
     /// another rate, seconds ([`Self::heard_at_another_rate`]).
     other_rate_due: f64,
+    /// The rate the timing last heard a watch at in this listen, and the
+    /// other rate the passes since a lock went have guessed, with how many
+    /// in a row ([`Self::may_lock`]).
+    last_heard: Option<u32>,
+    guessed_since: Option<(u32, u32)>,
     template: Option<crate::templates::Template>,
     /// Building the template again from the first chunk (#1327).
     rebuild: rebuild::Rebuild,
@@ -688,6 +693,8 @@ impl LiveAnalyzer {
             log_read_on_auto: false,
             doubt: None,
             other_rate_due: 0.0,
+            last_heard: None,
+            guessed_since: None,
             whine: cfg.analysis.usb_whine.canceller(sample_rate as f64),
             whine_finder: None,
             raw_held: (!cfg.analysis.usb_whine.is_off()).then(Vec::new),
@@ -843,6 +850,12 @@ impl LiveAnalyzer {
         self.lock_bph_at(t).or_else(|| self.numbered_bph())
     }
 
+    /// The beat rate the Paper Strip and the Scope draw at before one is
+    /// known, so a 28,800 watch's first peaks line up while Auto still
+    /// looks for its rate. [`crate::power_reserve::UNHEARD_BPH`] is the
+    /// Power Reserve Test's own.
+    pub const UNKNOWN_BPH: u32 = 28_800;
+
     /// The beat rate the watch heard at `t` seconds is read at: that of the
     /// lock that holds then, though another watch was locked on to since
     /// (#3450), else [`Self::bph`].
@@ -883,7 +896,8 @@ impl LiveAnalyzer {
 
     /// Two numbers [`Self::past_gen`] gave, the older first, and the time
     /// before which the beats and windows of both are the same, s: only
-    /// the sound since a lock was read again (#3644).
+    /// the sound since a lock was read again (#3644), or Tick and Tock
+    /// swapped back after a jump (#3668).
     pub fn past_since(&self) -> (u64, u64, f64) {
         self.past_since
     }
@@ -1010,6 +1024,7 @@ impl LiveAnalyzer {
         self.lost_passes = 0;
         self.held_guess = HeldGuess::default();
         self.other_rate_due = 0.0;
+        self.last_heard = None;
         self.candidates.clear();
         self.intrinsic_breaks.clear();
         self.log_other_rates.clear();
@@ -1141,14 +1156,16 @@ impl LiveAnalyzer {
         }
     }
 
-    /// Every beat from `t` on, and every one to come, numbered one further.
+    /// Every beat from `t` on, and every one to come, numbered one further;
+    /// those before it stand (#3668).
     fn number_one_further_from(&mut self, t: f64) {
         let from = self.beats.iter().find(|b| b.time >= t).map(|b| b.index);
         for b in self.beats.iter_mut().filter(|b| b.time >= t) {
             b.index += 1;
         }
         self.beats_gen = fresh_gen();
-        self.past_gen = fresh_gen();
+        let was = std::mem::replace(&mut self.past_gen, fresh_gen());
+        self.past_since = (was, self.past_gen, t);
         self.places = Default::default();
         if let Some(from) = from {
             self.numbering.one_further_from(from);
@@ -1361,15 +1378,6 @@ impl LiveAnalyzer {
         self.in_shadow(|l| l.set_rate_clock(clock));
         self.in_view(|l| l.set_rate_clock(clock));
         self.in_held(|l| l.set_rate_clock(clock));
-    }
-
-    /// A clock's error over audio `from..to`, ppm fast: its mapping's
-    /// slope there.
-    fn clock_ppm(c: &crate::clock::ClockFit, from: f64, to: f64) -> f64 {
-        if to - from < 1e-6 {
-            return c.ppm;
-        }
-        crate::clock::ppm_of_scale((c.map(to) - c.map(from)) / (to - from))
     }
 
     /// Change the lift angle: windows read again at it as a kept take's ([`amplitude::relift`]).
@@ -1626,6 +1634,9 @@ impl LiveAnalyzer {
             }
             return;
         }
+        if self.last_heard != Some(bph) && self.timing_hears_at(bph, from) {
+            self.last_heard = Some(bph);
+        }
         // Auto locked on to a rate the beats don't bear out: let it go,
         // and the next pass guesses again (#1617).
         if self.lock_doubted(x, &env, &local) || self.heard_at_another_rate(buf, bph, from) {
@@ -1810,7 +1821,8 @@ impl LiveAnalyzer {
                 let escapement = self.cfg.analysis.amplitude.escapement;
                 let d = crate::templates::detect_for_first_seconds(env, fs, bph, escapement);
                 let (b, t) = (d.beats, d.template);
-                if locks_on(x, env, fs, &b, self.cfg.min_snr) {
+                let win_s = x.len() as f64 / fs;
+                if self.may_lock(bph, &b, win_s) && locks_on(x, env, fs, &b, self.cfg.min_snr) {
                     self.template = Some(t);
                     self.bph = Some(bph);
                     self.found_bph = bph_set.is_none();
@@ -1912,6 +1924,7 @@ impl LiveAnalyzer {
         self.bph = self.cfg.analysis.bph;
         self.found_bph = false;
         self.doubt = None;
+        self.guessed_since = None;
     }
 
     /// Whether Auto's lock has stopped fitting the sound (#1617). A pass
@@ -2876,6 +2889,8 @@ pub use unheard::{heard_seconds, heard_spans, in_spans, spans_outside, unheard_s
 mod glitch_tests;
 #[cfg(test)]
 mod jump_tests;
+#[cfg(test)]
+mod lost_rate_tests;
 #[cfg(test)]
 mod newest_tests;
 #[cfg(test)]

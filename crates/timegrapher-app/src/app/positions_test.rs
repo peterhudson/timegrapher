@@ -279,10 +279,11 @@ impl TimegrapherApp {
         self.bench.test.guided_unused = test.unused(now);
         self.bench.test.guided_measured = test.measured(now);
         let began = test.began_s();
-        // The sixth position measured and read: the test ends by itself,
-        // stops listening and keeps its take, as Stop does.
-        let done =
-            phase == guided::Phase::Turn && test.next_position().is_none() && !test.needs_reading();
+        // The last position measured and read, or no beat heard to read any
+        // by (#3870): the test ends by itself, stops listening and keeps
+        // its take, as Stop does.
+        let last = phase == guided::Phase::Turn && test.next_position().is_none();
+        let done = last && (!test.needs_reading() || self.guided_bph().is_none());
         self.note_test_span(began);
         // The test's settlings leave the readings as a move's do.
         self.mask_engine();

@@ -28,7 +28,9 @@ impl TimegrapherApp {
         if let Confirm::CloseToListen(watch) = what {
             return self.close_to_listen_dialog(ctx, watch);
         }
-        if what == Confirm::CloseBench && self.running() {
+        // With a change to save, that is asked first, the plan named with it.
+        let plan = self.plan_running() && !self.line_pick_asks();
+        if what == Confirm::CloseBench && (self.running() || plan) {
             return self.close_bench_dialog(ctx);
         }
         let mut choice = None;
@@ -157,7 +159,7 @@ impl TimegrapherApp {
                     length_text(self.unsaved_s())
                 ),
             ),
-            _ => (REMOVE_UNSAVED.0, text()),
+            _ => (REMOVE_UNSAVED.0, text() + self.remove_ends_plan()),
         }
     }
 
@@ -231,9 +233,13 @@ impl TimegrapherApp {
     fn close_bench_dialog(&mut self, ctx: &egui::Context) {
         let mut choice = None;
         let text = self.close_bench_text();
+        let title = match self.running() {
+            true => CLOSE_BENCH_TITLE,
+            false => REMOVE_PLAN_TITLE,
+        };
         theme::sheet(egui::Id::new("confirm")).show(ctx, |ui| {
             ui.set_width(360.0);
-            ui.label(RichText::new(CLOSE_BENCH_TITLE).font(theme::semibold(15.0)));
+            ui.label(RichText::new(title).font(theme::semibold(15.0)));
             ui.add_space(4.0);
             ui.label(text);
             ui.add_space(8.0);
@@ -275,7 +281,21 @@ impl TimegrapherApp {
         } else {
             String::new()
         };
-        format!("{name} is listening. Removing it stops it and closes its tab.{kept}")
+        let plan = self.remove_ends_plan();
+        match self.plan_running() && !self.running() {
+            true => format!("{name} is running a test plan.{plan}"),
+            false => {
+                format!("{name} is listening. Removing it stops it and closes its tab.{kept}{plan}")
+            }
+        }
+    }
+
+    /// What Remove Station's question adds while a plan runs there.
+    fn remove_ends_plan(&self) -> &'static str {
+        match self.plan_running() {
+            true => REMOVE_ENDS_PLAN,
+            false => "",
+        }
     }
 
     /// What the question before Listen closes a recording opened says.
@@ -692,7 +712,6 @@ impl TimegrapherApp {
         let need = self.open_need(&a);
         let asks = Self::open_asks(&a, need);
         let started = parse_local_minute(&a.started);
-        let ready = Self::open_ready(&a, need);
         let mut answer = None;
         let modal = theme::sheet(egui::Id::new("open question")).show(ctx, |ui| {
             ui.set_width(440.0);
@@ -747,6 +766,10 @@ impl TimegrapherApp {
                 theme::alert_label(ui, theme::Alert::Bad, e, false);
             }
             ui.add_space(6.0);
+            // A rate still being typed counts, so the button is there for
+            // the click that ends the typing.
+            let bph = fields::bph_typing(ui.ctx(), OPEN_BPH).unwrap_or(a.bph);
+            let ready = Self::open_ready(&OpenAsk { bph, ..a.clone() }, need);
             let go = match (a.keeping, a.add) {
                 (true, _) => "Keep",
                 (false, true) => "Add and Open",
@@ -1214,6 +1237,11 @@ const LATER_HINT: &str = "Leave it where it is: it is offered again at the next 
 /// The title of the question before Remove Station closes a listening
 /// station's tab (Hugh 198).
 pub(super) const CLOSE_BENCH_TITLE: &str = "Stop listening and remove this station?";
+/// Its title for a station whose test plan runs, listening to nothing now.
+const REMOVE_PLAN_TITLE: &str = "Stop the test plan and remove this station?";
+/// What the question says a running plan loses.
+const REMOVE_ENDS_PLAN: &str =
+    " Its test plan ends: no more steps start, and every take made so far is kept.";
 /// [`CLOSE_BENCH_TITLE`]'s destructive button.
 pub(super) const STOP_AND_REMOVE: &str = "Stop and Remove";
 /// The unsaved question's title and destructive button while Remove
@@ -1428,24 +1456,40 @@ fn open_ask_watch(ui: &mut egui::Ui, a: &mut OpenAsk, watches: &[(String, String
     }
 }
 
+/// The Beat Rate field's name in what Open asks.
+const OPEN_BPH: &str = "open bph";
+
 /// What Open asks: what neither the files nor the watch say (`asks`), for
 /// the take `a` makes; `started_ok` when its start time reads.
 fn open_ask_fields(ui: &mut egui::Ui, a: &mut OpenAsk, asks: OpenNeed, started_ok: bool) {
     let pal = theme::pal(ui);
     if asks.bph {
-        theme::row(ui, "Beat Rate", Some("Beats per hour"), |ui| {
-            egui::ComboBox::from_id_salt("open bph")
-                .width(ui.available_width())
-                .selected_text(match a.bph {
+        let set = theme::row(
+            ui,
+            "Beat Rate",
+            Some("Beats per hour: type it, or pick a common one from the menu."),
+            |ui| {
+                let shown = match a.bph {
                     Some(b) => format!("{b} bph"),
                     None => "Choose a Beat Rate".into(),
-                })
-                .show_ui(ui, |ui| {
-                    for b in STANDARD_BPH {
-                        ui.selectable_value(&mut a.bph, Some(b), format!("{b} bph"));
-                    }
-                });
-        });
+                };
+                let w = ui.available_width();
+                fields::rate_field(ui, OPEN_BPH, a.bph, &shown, w, fields::bph_given_choices).1
+            },
+        );
+        // Refused, none is set, so the dialog can't go on at the one before.
+        if let Some(set) = set {
+            a.bph_refused = set.as_ref().err().cloned();
+            a.bph = set.ok().flatten();
+        }
+        // Gone once a good rate is typed, not at the press that ends the
+        // typing: the button would move from under the mouse.
+        if let Some(Some(_)) = fields::bph_typing(ui.ctx(), OPEN_BPH) {
+            a.bph_refused = None;
+        }
+        if let Some(why) = &a.bph_refused {
+            theme::alert_label(ui, theme::Alert::Bad, why, false);
+        }
     }
     if asks.lift {
         let changed = theme::row(
