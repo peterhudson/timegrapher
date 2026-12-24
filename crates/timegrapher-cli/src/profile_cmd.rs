@@ -7,7 +7,12 @@ use std::path::Path;
 use timegrapher_core::analysis::{analyze, AnalysisConfig};
 use timegrapher_core::library::{base_digits, fixed_text, signed_text};
 use timegrapher_core::load;
+use timegrapher_core::palette::{BAND_FILL, LIGHT};
 use timegrapher_core::profile::{self, Side, TickProfile};
+
+/// The type a page or picture is set in: Inter where the reader has it,
+/// else their system's (brand guide, section 5).
+pub(crate) const FONT: &str = "Inter, system-ui, sans-serif";
 
 pub struct Options<'a> {
     pub cfg: AnalysisConfig,
@@ -131,18 +136,21 @@ fn print_side(p: &TickProfile) {
 }
 
 /// Two stacked plots (tick above tock) on a log level scale, with the median, the
-/// 10–90% band and the marks.
+/// 10–90% band and the marks, in the light palette: each side in its own
+/// colour, everything else grey (brand guide, sections 4 and 5).
 fn svg(profiles: &[Option<TickProfile>; 2], file: &Path, from: f64, to: f64, lift: f64) -> String {
     let (w, h, ml, mr, mt, gap) = (900.0, 260.0, 60.0, 20.0, 40.0, 50.0);
-    let total = mt + 2.0 * h + gap + 40.0;
+    let total = mt + 2.0 * h + gap + 56.0;
     let mut s = String::new();
     let _ = write!(
         s,
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{total}" font-family="sans-serif" font-size="12">
-<rect width="100%" height="100%" fill="#fff"/>
-<text x="{ml}" y="20" font-size="14">{} — {from:.1}–{to:.1} s, lift {lift}°: typical sound (line, mean of the middle half of beats), 10–90% of beats (band), engine marks</text>
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{total}" font-family="{FONT}" font-size="12" fill="{text}">
+<rect width="100%" height="100%" fill="{card}"/>
+<text x="{ml}" y="20" font-size="14">{} — {from:.1}–{to:.1} s, lift {lift}°</text>
 "##,
-        timegrapher_core::xml::escape(&file.file_name().map_or("".into(), |n| n.to_string_lossy()))
+        timegrapher_core::xml::escape(&file.file_name().map_or("".into(), |n| n.to_string_lossy())),
+        text = LIGHT.text.css(),
+        card = LIGHT.card.css(),
     );
     // A shared level scale so the two sides can be compared.
     let all = profiles.iter().flatten();
@@ -160,8 +168,9 @@ fn svg(profiles: &[Option<TickProfile>; 2], file: &Path, from: f64, to: f64, lif
         let label = if i == 0 { "Tick" } else { "Tock" };
         let _ = writeln!(
             s,
-            r##"<rect x="{ml}" y="{y0}" width="{}" height="{h}" fill="none" stroke="#999"/><text x="{ml}" y="{}">{label}</text>"##,
+            r##"<rect x="{ml}" y="{y0}" width="{}" height="{h}" fill="none" stroke="{}"/><text x="{ml}" y="{}">{label}</text>"##,
             w - ml - mr,
+            LIGHT.over_card(LIGHT.axis_opacity).css(),
             y0 - 6.0
         );
         let Some(p) = p else {
@@ -177,9 +186,14 @@ fn svg(profiles: &[Option<TickProfile>; 2], file: &Path, from: f64, to: f64, lif
     }
     let _ = writeln!(
         s,
-        r##"<text x="{}" y="{}" text-anchor="middle" fill="#666">ms from the beat (drop); level on a log scale</text></svg>"##,
+        r##"<text x="{}" y="{}" text-anchor="middle" fill="{}">ms from the beat (drop); level on a log scale</text>
+<text x="{}" y="{}" text-anchor="middle" fill="{}">line: mean of the middle half of beats; band: 10–90% of beats; dashed: the engine's unlock and drop; dotted: its sounds 1 to 3</text></svg>"##,
         w / 2.0,
-        total - 6.0
+        total - 22.0,
+        LIGHT.text_secondary.css(),
+        w / 2.0,
+        total - 6.0,
+        LIGHT.text_secondary.css()
     );
     s
 }
@@ -198,6 +212,13 @@ struct Frame {
 /// scale `lo..hi`, the time grid, the engine's marks and its amplitude.
 fn side(s: &mut String, p: &TickProfile, f: &Frame, y0: f64, (lo, hi): (f32, f32)) {
     let Frame { w, h, ml, mr } = *f;
+    let colour = match p.side {
+        Side::A => LIGHT.tick,
+        Side::B => LIGHT.tock,
+    }
+    .css();
+    let (secondary, mark) = (LIGHT.text_secondary.css(), LIGHT.callout.css());
+    let axis = LIGHT.over_card(LIGHT.axis_opacity).css();
     let n = p.median.len();
     let t1 = p.t0_ms + (n - 1) as f64 * p.step_ms;
     let xs = |t: f64| ml + (t - p.t0_ms) / (t1 - p.t0_ms) * (w - ml - mr);
@@ -215,14 +236,14 @@ fn side(s: &mut String, p: &TickProfile, f: &Frame, y0: f64, (lo, hi): (f32, f32
     }
     let _ = writeln!(
         s,
-        r##"<polygon points="{band}" fill="#cfe0f5" stroke="none"/>"##
+        r##"<polygon points="{band}" fill="{colour}" fill-opacity="{BAND_FILL}" stroke="none"/>"##
     );
     let line: String = (0..n)
         .map(|k| format!("{:.1},{:.1} ", xs(t(k)), ys(p.median[k])))
         .collect();
     let _ = writeln!(
         s,
-        r##"<polyline points="{line}" fill="none" stroke="#123" stroke-width="1.2"/>"##
+        r##"<polyline points="{line}" fill="none" stroke="{colour}" stroke-width="1.5"/>"##
     );
     // Time grid every 2 ms.
     let mut g = (p.t0_ms / 2.0).ceil() * 2.0;
@@ -230,7 +251,7 @@ fn side(s: &mut String, p: &TickProfile, f: &Frame, y0: f64, (lo, hi): (f32, f32
         let x = xs(g);
         let _ = writeln!(
             s,
-            r##"<line x1="{x:.1}" y1="{}" x2="{x:.1}" y2="{}" stroke="#eee"/><text x="{x:.1}" y="{}" text-anchor="middle" fill="#666">{}</text>"##,
+            r##"<line x1="{x:.1}" y1="{}" x2="{x:.1}" y2="{}" stroke="{axis}"/><text x="{x:.1}" y="{}" text-anchor="middle" fill="{secondary}">{}</text>"##,
             y0 + h,
             y0 + h + 4.0,
             y0 + h + 16.0,
@@ -238,20 +259,21 @@ fn side(s: &mut String, p: &TickProfile, f: &Frame, y0: f64, (lo, hi): (f32, f32
         );
         g += 2.0;
     }
+    // The beat's own marks dashed, its three sounds dotted a row below.
     let marks = [
-        (p.unlock_ms, "#d33", "unlock"),
-        (p.drop_ms, "#d33", "drop"),
-        (p.sound1_ms, "#2a2", "1"),
-        (p.sound2_ms, "#2a2", "2"),
-        (p.sound3_ms, "#2a2", "3"),
+        (p.unlock_ms, "unlock", "4 3", 0.0),
+        (p.drop_ms, "drop", "4 3", 0.0),
+        (p.sound1_ms, "1", "1 3", 13.0),
+        (p.sound2_ms, "2", "1 3", 13.0),
+        (p.sound3_ms, "3", "1 3", 13.0),
     ];
-    for (k, (m, c, name)) in marks.iter().enumerate() {
+    for (m, name, dash, down) in marks {
         if let Some(m) = m {
-            let x = xs(*m);
-            let ty = y0 + 14.0 + (k % 3) as f64 * 13.0;
+            let x = xs(m);
+            let ty = y0 + 14.0 + down;
             let _ = writeln!(
                 s,
-                r##"<line x1="{x:.1}" y1="{y0}" x2="{x:.1}" y2="{}" stroke="{c}" stroke-dasharray="4 3"/><text x="{:.1}" y="{ty:.1}" fill="{c}">{name}</text>"##,
+                r##"<line x1="{x:.1}" y1="{y0}" x2="{x:.1}" y2="{}" stroke="{mark}" stroke-dasharray="{dash}"/><text x="{:.1}" y="{ty:.1}" fill="{mark}">{name}</text>"##,
                 y0 + h,
                 x + 3.0
             );
@@ -336,5 +358,58 @@ mod tests {
         // The checker catches what the escaper prevents.
         assert!(well_formed("<svg><text>watch & test</text></svg>").is_err());
         assert!(well_formed("<svg><text>a <b</text></svg>").is_err());
+    }
+
+    /// Each side is drawn in its own palette colour, everything else in
+    /// greys (#3545).
+    #[test]
+    fn the_picture_draws_each_side_in_its_colour() {
+        let side = |side| {
+            Some(TickProfile {
+                side,
+                beats: 1,
+                t0_ms: 0.0,
+                step_ms: 1.0,
+                median: vec![1.0; 3],
+                p10: vec![0.5; 3],
+                p90: vec![2.0; 3],
+                floor: 0.1,
+                unlock_ms: Some(0.5),
+                drop_ms: Some(1.0),
+                peak_ms: None,
+                amplitude_deg: None,
+                sound1_ms: Some(0.5),
+                sound2_ms: None,
+                sound3_ms: Some(1.0),
+                drop_not_apart: false,
+            })
+        };
+        let doc = svg(
+            &[side(Side::A), side(Side::B)],
+            Path::new("a.wav"),
+            0.0,
+            1.0,
+            52.0,
+        );
+        well_formed(&doc).unwrap();
+        let greys = [
+            LIGHT.text,
+            LIGHT.text_secondary,
+            LIGHT.callout,
+            LIGHT.card,
+            LIGHT.over_card(LIGHT.axis_opacity),
+        ];
+        let known: Vec<String> = greys
+            .iter()
+            .chain([&LIGHT.tick, &LIGHT.tock])
+            .map(|c| c.css())
+            .collect();
+        for (i, _) in doc.match_indices("=\"#") {
+            let hex = &doc[i + 2..i + 9];
+            assert!(known.iter().any(|k| k == hex), "{hex}");
+        }
+        for c in [LIGHT.tick, LIGHT.tock] {
+            assert_eq!(doc.matches(&c.css()).count(), 2, "line and band");
+        }
     }
 }

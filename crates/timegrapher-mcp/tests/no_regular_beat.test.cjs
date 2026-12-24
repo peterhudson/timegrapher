@@ -114,3 +114,15 @@ test("the view types no no-beat heading of its own", () => {
   const typed = html.split("\n").filter((l) => !/^\s*\/\//.test(l) && /no regular beat/i.test(l));
   assert.deepEqual(typed, []);
 });
+
+// Under 10 s no beats are counted: a dash and core's words, never a 0,
+// which reads as no beats heard (#3011).
+test("a recording whose beats are not counted yet says so in the server's words", () => {
+  const real = vm.createContext({ MINUS, BASE_DIGITS: {}, abs: Math.abs, signed: String, fileName: () => "", timeLabel: String,
+    analyzeRate: () => ({ value: null, basis: "" }), recordingCards: () => "", tile: (title, cls, value, unit, note) => `[${title}|${value}|${note}]` });
+  vm.runInContext(["chosenBeatError", "esc", "fixedDigits", "num", "recordingView", "readingTiles"].map(definition).join("\n"), real);
+  const doc = { watch_heard: true, bph: 28800, beats_found: 0, duration_s: 8 };
+  const waiting = real.recordingView(doc, null, null, null, null, "beats not counted <yet>");
+  assert.ok(waiting.includes("[Beats|–|beats not counted &lt;yet&gt;]"), waiting);
+  assert.ok(real.recordingView({ ...doc, beats_found: 95 }).includes("[Beats|95|"));
+});

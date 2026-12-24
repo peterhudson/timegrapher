@@ -273,10 +273,11 @@ impl TimegrapherApp {
     /// The watch is where the card says with no turn of the stand's: known
     /// from now on, and settling (#3449).
     fn said_by_hand(&mut self) {
-        let now = self.heard_now();
+        let late = self.late_s();
+        let now = self.heard_now().map(|n| n + late);
         if let (Some(from), Some(at)) = (self.now_known(now), now) {
             self.bench.session.settle_after_turn(from, at);
-            self.bench.take.rev.breaks += 1;
+            self.settles_changed();
         }
     }
 
@@ -343,8 +344,8 @@ impl TimegrapherApp {
     }
 
     /// The stretches the strip hatches as masked: the take's, and the
-    /// card's stand's turn under way, from its start to what is heard
-    /// now (#3265), and an E-STOP's hold, joined where they meet: one
+    /// card's or a test's stand's turn under way, from its start to what is
+    /// heard now (#3265, #3749), and an E-STOP's hold, joined where they meet: one
     /// hatch, one "Masked" (#3296).
     pub(super) fn masked_drawn(&self) -> Vec<(f64, f64)> {
         self.masked_drawn_at(self.heard_now())
@@ -357,6 +358,8 @@ impl TimegrapherApp {
         if let (Some(from), Some(now)) = (turning, now) {
             v.extend((now > from).then_some((from, now)));
         }
+        let test = self.test_turning().zip(now);
+        v.extend(test.filter(|(from, now)| now > from));
         v.extend(self.e_stop_masked());
         v.extend(self.not_known_span(now));
         let spans: Vec<[f64; 2]> = v.iter().map(|&(a, b)| [a, b]).collect();
@@ -376,7 +379,13 @@ impl TimegrapherApp {
             match t.stand.answer() {
                 // Still turning: nothing heard counts yet.
                 None => {
+                    // There, the sound up to then still to come: turning
+                    // no more.
+                    let there = t.going_to().filter(|_| t.stand.catching_up());
                     self.held_settling(now);
+                    if let Some(p) = there {
+                        self.turning_said(p);
+                    }
                     return;
                 }
                 Some(Ok(())) => {
@@ -433,7 +442,7 @@ impl TimegrapherApp {
     fn never_moved(&mut self, picked: (f64, f64), at: Position) {
         let written = self.bench.session.take_back_moves(picked, at);
         self.bench.take.position = at;
-        self.bench.take.rev.breaks += 1;
+        self.settles_changed();
         if let Err(e) = written {
             self.session_write_failed(&e);
         }
@@ -455,7 +464,7 @@ impl TimegrapherApp {
                 Some(from) => session.settle_after_turn(from, at),
                 None => session.start_settle(at),
             }
-            self.bench.take.rev.breaks += 1;
+            self.settles_changed();
         }
     }
 
@@ -476,7 +485,7 @@ impl TimegrapherApp {
     pub(super) fn held_settling(&mut self, now: Option<f64>) {
         if let Some(at) = now.filter(|_| self.settles_now()) {
             if self.bench.session.settle_through(at) {
-                self.bench.take.rev.breaks += 1;
+                self.settles_changed();
             }
         }
     }

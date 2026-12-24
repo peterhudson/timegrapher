@@ -644,6 +644,21 @@ impl TimegrapherApp {
             })
     }
 
+    /// While a test's stand turns the watch, or has and listening catches
+    /// up, the cards name where it goes: no figure of the position before
+    /// stands under that name (Walter 299 on #3710). The turn is masked
+    /// from its ask (#3749). A run's turn is its own Settling (#3484).
+    fn turned_from(&self) -> Option<(String, String)> {
+        let live = self.bench.panes_view.strip_end.is_none();
+        self.test_turning().filter(|_| live).map(|_| {
+            wait_words(if self.cards_not_known() {
+                measure::Wait::PositionNotKnown
+            } else {
+                measure::Wait::Masked
+            })
+        })
+    }
+
     /// What the Beat Error card says in its figure's place for reading
     /// `r` ([`beat_error_card_wait`]), with the sound over as the cards
     /// show it ([`Self::sound_over`]): "Tick and Tock Unclear" once it is,
@@ -683,6 +698,9 @@ impl TimegrapherApp {
             Wait::Masked
         } else if self.running() {
             Wait::NoBeats
+        } else if self.stop_read_waits().is_some() {
+            // Its sound read again at another beat rate (#3692).
+            Wait::Analysing
         } else {
             self.rate_named().unwrap_or(Wait::NoBeatsHeard)
         };
@@ -792,9 +810,10 @@ impl TimegrapherApp {
     }
 
     /// Seconds of settling still to come at `at`: after a move, as the
-    /// session keeps them, or a guided test's opening settle in its first
-    /// position, which no move starts (Walter on #2036). On a test's take
-    /// opened, to the end of the strip's own Settling band (#3392).
+    /// session keeps them, a guided test's opening settle in its first
+    /// position, which no move starts (Walter on #2036), or a cycled run's.
+    /// On a test's take opened, to the end of the strip's own Settling band
+    /// (#3392).
     pub(super) fn settle_left_at(&self, at: f64) -> Option<f64> {
         if self.marks_opened() {
             return (self.settlings_marked().iter())
@@ -805,6 +824,7 @@ impl TimegrapherApp {
             .session
             .settling_left(at)
             .or_else(|| self.test_settle_left(at))
+            .or_else(|| self.cycle_settle_left(at))
     }
 
     /// Seconds of settling still to come now, as every countdown says
@@ -883,18 +903,20 @@ impl TimegrapherApp {
         };
         let unheard = (!heard)
             .then(|| (unheard_line.clone(), unheard_hover.clone()))
-            .filter(|_| !self.cards_not_known())
+            .filter(|_| !self.cards_not_known());
+        let unheard = (self.turned_from().or(unheard))
             .or_else(|| self.listening(r.as_ref()))
             .or_else(|| self.waiting(r.as_ref()));
         (r, heard, unheard)
     }
 
     /// The reading the cards show their figures from: none while the
-    /// take just stopped is read whole, as they wait for it (#2151). The
-    /// strip and the panes keep [`Self::card_reading`] meanwhile.
+    /// take just stopped is read whole, as they wait for it (#2151), or a
+    /// test's stand turns the watch ([`Self::turned_from`]). The strip and
+    /// the panes keep [`Self::card_reading`] meanwhile.
     pub(super) fn shown_on_cards(&self) -> Option<LiveReading> {
         self.card_reading()
-            .filter(|_| self.stop_read_waits().is_none())
+            .filter(|_| self.stop_read_waits().is_none() && self.turned_from().is_none())
     }
 
     /// What every reading card says in its figure's place at the moment
@@ -1153,12 +1175,39 @@ impl TimegrapherApp {
 
     /// The reading the cards show: the newest, or where the strip is
     /// moved off the newest beats, the one ending at its newest edge, as
-    /// the sound panes show that moment.
+    /// the sound panes show that moment. At the end of a stopped take whose
+    /// last position holds only another watch, the one in that watch's
+    /// part, which names its rate (#3723).
     pub(super) fn card_reading(&self) -> Option<LiveReading> {
+        if let Some(r) = self.reading_of_other_watch() {
+            return Some(r);
+        }
         match self.bench.panes_view.strip_end {
             Some(_) => self.reading_at_time(self.strip_end_s()),
             None => self.reading(),
         }
+    }
+
+    /// With the strip at a stopped or opened take's end, its reading where
+    /// the other watch was last heard, if the position the take ends in
+    /// holds that watch alone. The strip ends before that part, at the
+    /// take's own last beat. Under [`measure::SHORT_SPAN_S`] of the take's
+    /// own beats there don't count: they give no figures. While listening,
+    /// the log names no other watch, so there is none.
+    fn reading_of_other_watch(&self) -> Option<LiveReading> {
+        if self.strip_looking_back(self.strip_end_s()) {
+            return None;
+        }
+        let live = self.engine_read()?;
+        let o = live.log_other_rates().last()?;
+        let from = self.current_spans().last()?.0;
+        let from = self.bench.session.audio_of(from).unwrap_or(from);
+        let beats = live.beats();
+        let own = &beats[beats.partition_point(|b| b.time < from)..];
+        let own = own.iter().filter(|b| b.is_good()).count() as f64;
+        let r = (o.to_s > from).then(|| live.reading_at(o.to_s, self.bench.take.average_s))?;
+        let own_s = own * 3600.0 / f64::from(r.bph?);
+        (own_s < measure::SHORT_SPAN_S).then_some(r)
     }
 
     /// The figures the reading cards showed each whole second over the
@@ -2356,7 +2405,22 @@ impl TimegrapherApp {
             no_regular_beat,
         );
         let hover = reading.and_then(no_watch_why);
-        (line, no_watch_below(self.running()).to_string(), hover)
+        let named = reading.and_then(|r| {
+            r.caveats.iter().find_map(|c| match c {
+                Caveat::SetRateDisagrees { heard } => Some(*heard),
+                _ => None,
+            })
+        });
+        // Waiting won't read a watch at another rate than the one set
+        // (#3743).
+        let below = match named.filter(|_| self.running()) {
+            Some(heard) => format!(
+                "To read it, set the beat rate to {heard} on the Calibre card, or check \
+                 that the right watch is picked there."
+            ),
+            None => no_watch_below(self.running()).to_string(),
+        };
+        (line, below, hover)
     }
 
     /// Recording chosen while a stopped microphone session is in hand: the

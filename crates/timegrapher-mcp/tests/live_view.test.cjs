@@ -16,7 +16,7 @@ function host() {
   const messages = [];
   const listeners = new Map();
   const timers = [];
-  const root = { innerHTML: "", clientWidth: 640, querySelectorAll: () => [] };
+  const root = { innerHTML: "Waiting", clientWidth: 640, querySelectorAll: () => [] };
   const parent = { postMessage(m) { messages.push(structuredClone(m)); } };
   const window = { parent, matchMedia: () => ({ matches: false }),
     addEventListener(name, cb) { listeners.set(name, cb); } };
@@ -32,7 +32,9 @@ function host() {
     jsonrpc: "2.0", method: "ui/notifications/tool-input", params: { arguments: args } } });
   const polls = () => messages.filter((m) => m.method === "tools/call" && m.params.name === "recording_status");
   const fire = (ms) => timers.filter((t) => !t.done && t.ms === ms).forEach((t) => { t.done = true; t.fn(); });
-  return { messages, timers, input, polls, fire,
+  const result = (params) => listeners.get("message")({ source: parent, data: {
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params } });
+  return { messages, timers, input, result, polls, fire, root,
     pending: () => vm.runInContext("pending.size", context),
     live: () => vm.runInContext("live && { position: live.position }", context) };
 }
@@ -63,4 +65,24 @@ test("each call starts its live state afresh", () => {
   h.input({ file: "/tmp/test/DU.wav" });
   assert.equal(h.live(), null, "a call that records nothing keeps no live state");
   assert.ok(first > 0);
+});
+
+test("a call that records nothing clears the last call's live frame, and only that (#1916)", () => {
+  const h = host();
+  h.input({ folder: "/tmp/test", position: "DU" });
+  assert.match(h.root.innerHTML, /<h1>Live<\/h1>/);
+  h.input({ recording: "/tmp/test/DU.wav" });
+  assert.equal(h.root.innerHTML, "Waiting", "the page as it opened");
+  h.result({ isError: true, content: [{ text: "drawn" }] });
+  const drawn = h.root.innerHTML;
+  assert.match(drawn, /drawn/);
+  h.input({ recording: "/tmp/test/CU.wav" });
+  assert.equal(h.root.innerHTML, drawn, "a result stays until the next one");
+});
+
+test("the Beats tile takes its words from the result's own key (#3011)", () => {
+  const h = host();
+  h.result({ structuredContent: { schema: "timegrapher.analyze/3", watch_heard: true, beats_found: 0, duration_s: 8, lift_deg: 52 },
+    _meta: { "timegrapher/beats_not_counted": "not counted yet" } });
+  assert.match(h.root.innerHTML, /Beats<[\s\S]*–[\s\S]*not counted yet/);
 });

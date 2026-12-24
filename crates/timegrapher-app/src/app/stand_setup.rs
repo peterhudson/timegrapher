@@ -836,15 +836,19 @@ impl TimegrapherApp {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 close = header(ui, s, room.x);
                 ui.add_space(6.0);
-                match s.step {
+                // Room kept under every step for why an ask was refused, so
+                // the sheet holds still as it comes and goes (#3327).
+                let step = Vec2::new(room.x, ui.available_height() - fault_h(ui, room.x));
+                let step = egui::Rect::from_min_size(ui.cursor().min, step);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(step), |ui| match s.step {
                     Step::Outside => outside_step(ui, s, names),
                     Step::WhichMotor(n) => which_motor(ui, s, n),
                     Step::Match => match_step(ui, s, names, copied.as_deref()),
                     Step::TryIt(n) => try_step(ui, s, n, names),
-                }
+                });
                 if let Some(f) = &s.fault {
                     let words = RichText::new(f)
-                        .size(13.0)
+                        .size(FAULT_PT)
                         .color(theme::pal(ui).text_secondary);
                     ui.add(egui::Label::new(words).wrap());
                 }
@@ -880,6 +884,17 @@ impl TimegrapherApp {
             self.stand_set_up(&id, false);
         }
     }
+}
+
+/// Why an ask was refused, under the step: its size, points.
+const FAULT_PT: f32 = 13.0;
+
+/// The room Set Up keeps under a step for why an ask was refused: one
+/// line, two in a sheet narrower than [`NARROW`], and the gap over it.
+fn fault_h(ui: &egui::Ui, w: f32) -> f32 {
+    let font = egui::FontId::proportional(FAULT_PT);
+    let lines = if w < NARROW { 2.0 } else { 1.0 };
+    lines * ui.fonts_mut(|f| f.row_height(&font)) + ui.spacing().item_spacing.y
 }
 
 /// Below this width the step bar says "Step 2 of 3", and Match puts its

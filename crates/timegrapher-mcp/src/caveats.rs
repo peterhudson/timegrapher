@@ -102,6 +102,28 @@ pub fn no_beat(doc: &Value) -> Option<String> {
     None
 }
 
+/// The `_meta` key the view reads the Beats tile's words from where no
+/// beats are counted yet.
+pub const NOT_COUNTED_KEY: &str = "timegrapher/beats_not_counted";
+
+/// The seconds of sound in an `analyze` document whose verdict still waits
+/// ([`timegrapher_core::measure::awaiting_verdict`], the rule `analyze`
+/// itself asks). `None` once it doesn't, and for any other document.
+fn waiting_s(doc: &Value) -> Option<f64> {
+    doc["schema"]
+        .as_str()
+        .filter(|s| s.starts_with("timegrapher.analyze/"))?;
+    doc["duration_s"]
+        .as_f64()
+        .filter(|&s| timegrapher_core::measure::awaiting_verdict(s))
+}
+
+/// Core's words for a recording whose beats are not counted yet, as
+/// `analyze`'s text says them (#3011); `None` where they are counted.
+pub fn beats_not_counted(doc: &Value) -> Option<String> {
+    waiting_s(doc).map(|_| timegrapher_core::measure::beats_not_counted_text())
+}
+
 /// A session reading's name: its position as core names it
 /// ([`crate::summary::position_name`]), and its state of wind when the
 /// session has more than one.
@@ -127,6 +149,16 @@ pub fn limits(doc: &Value) -> Vec<Value> {
     // No regular beat is said with the measurement's own timing scatter.
     let say = |c: &Value, m: &Value, bph: Option<f64>| match c["code"].as_str() {
         Some("no_watch") => Some(no_regular_beat(m, bph)),
+        // While the verdict waits no beats of a watch are heard, so none
+        // span anything: core's line for a recording too short to judge
+        // instead, as `analyze`'s text has it (#3011).
+        Some("short_span") => match waiting_s(m) {
+            Some(s) => Some(format!(
+                "{}.",
+                timegrapher_core::measure::not_assessed_text(s)
+            )),
+            None => fact(c, lift),
+        },
         _ => fact(c, lift),
     };
     if schema.starts_with("timegrapher.analyze/") {
@@ -330,6 +362,29 @@ mod tests {
         }
         let r = json!({ "position": "PU", "wind_h": 24.0 });
         assert_eq!(reading_name(&r), "Crown Up (CU, 3H) after 24 h");
+    }
+
+    /// Under 10 s no beats are counted, so nothing says how long they span
+    /// (#3011); from 10 s on, a short run of beats still says its span.
+    #[test]
+    fn a_recording_too_short_to_judge_says_nothing_of_its_beats() {
+        let doc = |duration_s: f64| {
+            json!({ "schema": "timegrapher.analyze/3", "duration_s": duration_s,
+                "watch_heard": true, "beats_found": 0,
+                "caveats": [{ "code": "short_span", "span_s": 7.7 }, { "code": "lift_unknown" }] })
+        };
+        let said = notes(&doc(8.0));
+        assert_eq!(
+            said[0],
+            "Beat regularity not assessed: 8.0 s of sound, 10 s needed."
+        );
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert_eq!(
+            beats_not_counted(&doc(8.0)).as_deref(),
+            Some("beats not counted under 10 s of sound")
+        );
+        assert!(notes(&doc(10.0))[0].starts_with("The beats span 8 s"));
+        assert_eq!(beats_not_counted(&doc(10.0)), None);
     }
 
     #[test]
