@@ -1027,6 +1027,17 @@ fn wait_asks(b: &mut Bench) {
     });
 }
 
+/// The run heard on, a second at a time, until `done`: 2 min of wall clock
+/// at most, for a busy machine reads the sound slowly.
+fn hear_on(b: &mut Bench, what: &str, done: impl Fn(&TimegrapherApp) -> bool) {
+    let began = std::time::Instant::now();
+    while !done(&b.app) {
+        assert!(began.elapsed().as_secs() < 120, "{what}");
+        let heard = b.app.heard_s().round() as usize;
+        hear_run_on(b, heard, 1, 0, T0);
+    }
+}
+
 /// [`hear_run`] in a take that has heard `from_s` seconds already, its
 /// blocks' clock carrying on from there.
 fn hear_run_on(b: &mut Bench, from_s: usize, ticks_s: usize, silent_s: usize, now: f64) -> usize {
@@ -2062,9 +2073,7 @@ fn a_cycle_whose_stand_asks_first_says_its_position_is_not_known() {
     all_left_out(&b.app);
     assert_eq!(strip(&mut b.app), [true, false]);
     let began = |a: &TimegrapherApp| a.reserve_visits().is_some_and(|v| !v.is_empty());
-    let heard = b.app.heard_s() as usize;
-    hear_run_on(&mut b, heard, 3, 0, T0);
-    assert!(began(&b.app), "the stand arrived");
+    hear_on(&mut b, "the stand never arrived", began);
     let settled = b.app.reserve_visits().unwrap()[0].measure_from_s;
     assert_eq!(b.app.settlings(settled), [(0.0, settled)]);
 }

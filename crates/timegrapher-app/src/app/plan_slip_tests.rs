@@ -846,18 +846,6 @@ fn up_on(
     b
 }
 
-/// The first step heard on, a second at a time, until `done`.
-fn hear_on(b: &mut Bench, what: &str, done: impl Fn(&TimegrapherApp) -> bool) {
-    crate::app::e_stop::tests::wait(what, || {
-        let there = done(&b.app);
-        if !there {
-            let heard = b.app.heard_s().round() as usize;
-            hear_run_on(b, heard, 1, 0, T0);
-        }
-        there
-    });
-}
-
 /// The station's stand is listed, set up, so the app follows where it is.
 fn known(b: &mut Bench) {
     b.app.stands.lister = |ids| {
@@ -1080,6 +1068,126 @@ fn a_run_stopped_on_its_first_turn_names_no_position() {
     b.app.stop_plan_at(T0 + 600.0);
     stopped(&mut b);
     in_no_position(&b, "cut");
+}
+
+/// The run's two takes, in its watch and kept beside it, as a crash now
+/// leaves them, opened.
+fn crashed(b: &mut Bench, tag: &str) -> [(TimegrapherApp, String); 2] {
+    b.app.wait_for_so_far();
+    b.app.wait_for_save();
+    let rec = b.app.bench.session.recorder.as_mut().unwrap();
+    rec.flush().unwrap();
+    let kept = rec.dir().to_path_buf();
+    let take = b.app.bench.session.saved_to().unwrap().to_path_buf();
+    [(take, "in its watch"), (kept, "kept beside it")].map(|(from, which)| {
+        let to = b.base.join(format!("{tag} {which}"));
+        (opened_after_a_crash(&from, &to), format!("{tag} {which}"))
+    })
+}
+
+/// `app`, a run's take opened, is in no position, no figure read in it.
+fn nowhere(app: &TimegrapherApp, which: &str) {
+    assert!(app.names_no_position(), "{which}");
+    let rate = app.card_reading().and_then(|r| r.rate_s_per_day);
+    assert_eq!(rate, None, "{which}");
+    assert!(app.strip_tracks().0.is_empty(), "{which}");
+}
+
+/// The position the running take's own session file has the watch in.
+fn position_noted(b: &Bench) -> String {
+    let dir = b.app.bench.session.recorder.as_ref().unwrap().dir();
+    let text = std::fs::read_to_string(dir.join("session.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    json["position"].as_str().unwrap().to_string()
+}
+
+/// A run 30 s on whose stand still turns to its first position once
+/// `release` is set, or still asks its question with none.
+fn not_there(tag: &str, release: Option<&Arc<AtomicBool>>) -> Bench {
+    let next = cycle(HOURS).steps.remove(0);
+    match release {
+        Some(r) => up_on(tag, next, 30, Some(CorePosition::CH), |log| {
+            open_fakes_holding(log, CorePosition::CH, r)
+        }),
+        None => up_on(tag, next, 30, None, open_fakes_unconfirmed),
+    }
+}
+
+/// #3876, Felix 89: a crash before the run's stand first arrives, still
+/// turning or still asking, leaves takes in no position; one after it
+/// leaves the time before masked.
+#[test]
+fn a_crash_before_the_stand_first_arrives_leaves_no_position() {
+    let mut b = not_there("crash-asking", None);
+    assert_eq!(position_noted(&b), "", "asking");
+    for (app, which) in crashed(&mut b, "asking") {
+        nowhere(&app, &which);
+    }
+    let release = Arc::new(AtomicBool::new(false));
+    let mut b = not_there("crash-turning", Some(&release));
+    assert_eq!(position_noted(&b), "", "turning");
+    for (app, which) in crashed(&mut b, "turning") {
+        nowhere(&app, &which);
+    }
+    release.store(true, Ordering::Relaxed);
+    hear_on(&mut b, "never in Dial Up", |a| {
+        a.reserve_visits()
+            .is_some_and(|v| v.len() == 1 && a.heard_s() > v[0].measure_from_s + 12.0)
+    });
+    let began = b.app.bench.test.reserve.as_ref().unwrap().began_s;
+    let visits = b.app.reserve_visits().unwrap().to_vec();
+    assert_eq!(position_noted(&b), "DU", "arrived");
+    for (app, which) in crashed(&mut b, "arrived") {
+        assert!(!app.names_no_position(), "{which}");
+        assert_eq!(app.reserve_visits(), Some(&visits[..]), "{which}");
+        if which.ends_with("in its watch") {
+            let first = app.bench.take.masked.first().copied().unwrap();
+            assert!(
+                first.0 <= 0.0 && (first.1 - began).abs() < 1.5,
+                "{which}: {first:?} of {began}"
+            );
+        }
+    }
+}
+
+/// #3876, Felix 89: a run that ended as it should is read a position at a
+/// time by core, so by the CLI and MCP, wherever the card had the watch.
+#[test]
+fn a_run_that_ended_is_read_a_position_at_a_time() {
+    for card in [Position::DialUp, Position::CrownUp] {
+        let mut b = bench(&format!("ended-{}", card.code()), &[cycle(HOURS)]);
+        b.app.bench.take.position = card;
+        b.timings(5.0, 20.0);
+        b.app.start_plan_at(T0);
+        b.until(T0, "the run began", |a| a.reserve_running());
+        hear_on(&mut b, "never in its third position", |a| {
+            a.reserve_visits()
+                .is_some_and(|v| v.len() == 3 && a.heard_s() > v[2].measure_from_s + 12.0)
+        });
+        b.app.stop_plan_at(T0 + 600.0);
+        stopped(&mut b);
+        let take = b.app.bench.session.saved_to().unwrap().to_path_buf();
+        let (m, _) = read_manifest(&take).unwrap().unwrap();
+        let run = timegrapher_core::take::cycled_run(&take, &m);
+        let run = run.unwrap().expect("read as a cycled run");
+        assert_eq!(run.position, "DU DD CD", "{card:?}");
+    }
+}
+
+/// #3876, Felix 89: so does a quit that ends no run, as Cmd+Q on macOS or
+/// one on a station not on show.
+#[test]
+fn a_quit_before_the_stand_first_arrives_leaves_no_position() {
+    let release = Arc::new(AtomicBool::new(false));
+    for (tag, held) in [("quit-turning", Some(&release)), ("quit-asking", None)] {
+        let mut b = not_there(tag, held);
+        b.app.wait_for_save();
+        let take = b.app.bench.session.saved_to().unwrap().to_path_buf();
+        // The stand is let go as it is told to stop.
+        release.store(true, Ordering::Relaxed);
+        eframe::App::on_exit(&mut b.app, None);
+        nowhere(&opened_after_a_crash(&take, &b.base.join("quit")), tag);
+    }
 }
 
 /// #3869, Vernon 412: Continue pressed as the stand turns the watch back

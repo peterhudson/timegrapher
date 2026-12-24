@@ -223,9 +223,15 @@ impl TimegrapherApp {
         (self.bench.take.not_known).is_some_and(|n| n.open && n.from == 0.0 && !n.named)
     }
 
-    /// The take's position as its files name it: none while never placed.
+    /// Whether the take's files name no position: never placed, or a run's
+    /// whose stand hasn't reached its first one yet (#3876).
+    fn unnamed(&self) -> bool {
+        self.never_placed() || self.reserve_first_turning()
+    }
+
+    /// The take's position as its files name it: none while in none.
     pub(super) fn position_code(&self) -> String {
-        match self.never_placed() {
+        match self.unnamed() {
             true => String::new(),
             false => self.bench.take.position.code().into(),
         }
@@ -236,6 +242,7 @@ impl TimegrapherApp {
     /// stand is masked, and goes with that pick.
     pub(super) fn listed_code(&self, code: String) -> Option<String> {
         match code.is_empty() {
+            _ if self.reserve_first_turning() => None,
             false => Some(code),
             true if self.never_placed() => None,
             true => {
