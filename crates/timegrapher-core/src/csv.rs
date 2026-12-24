@@ -20,7 +20,8 @@ pub fn field(s: &str, sep: char) -> String {
 /// the characters OWASP lists for CSV injection and is not a number, so a
 /// watch named `=1+1` is and a rate of `-4.2` is not (#3808).
 fn runs_as_a_formula(s: &str) -> bool {
-    s.starts_with(['=', '+', '-', '@', '\t', '\r']) && !s.parse::<f64>().is_ok_and(f64::is_finite)
+    s.starts_with(['=', '+', '-', '@', '\t', '\r', '\n', '＝', '＋', '－', '＠'])
+        && !s.parse::<f64>().is_ok_and(f64::is_finite)
 }
 
 #[cfg(test)]
@@ -49,6 +50,10 @@ mod tests {
         assert_eq!(field("=A1,\"x\"", ','), "\"'=A1,\"\"x\"\"\"");
         assert_eq!(field("\t=1+1", ','), "'\t=1+1");
         assert_eq!(field("\r=1+1", ','), "\"'\r=1+1\"");
+        assert_eq!(field("\n=1+1", ','), "\"'\n=1+1\"");
+        for s in ["＝1+1", "＋A1", "－A1", "＠SUM(1)"] {
+            assert_eq!(field(s, ','), format!("'{s}"));
+        }
         for s in ["-4.2", "-0.05", "+3.1", "-281", "12.0"] {
             assert_eq!(field(s, ','), s);
         }
