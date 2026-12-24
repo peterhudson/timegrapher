@@ -670,3 +670,203 @@ fn the_rate_heards_words_are_drawn_whole() {
         .unwrap_or_else(|| panic!("{short}: {t:?}"));
     assert!(clip.contains_rect(words), "{words:?} in {clip:?}");
 }
+
+/// Open's question over an outside take that names no beat rate, Add to a
+/// Watch with only the rate left to give.
+fn asked_for_a_rate(base: &Path) -> TimegrapherApp {
+    let _ = std::fs::remove_dir_all(base);
+    let root = base.join("Timegrapher Data");
+    let mut lib = library::Library::create(&root).unwrap();
+    lib.add(&library::Watch::new("Alpha")).unwrap();
+    let alpha = lib.find("Alpha").unwrap().watch.id.clone();
+    drop(lib);
+    let take = base.join("outside");
+    std::fs::create_dir_all(&take).unwrap();
+    let cfg = SynthConfig {
+        bph: 17_570,
+        duration_s: 20.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    timegrapher_core::audio::write_wav(&take.join("take.wav"), &audio).unwrap();
+    std::fs::write(
+        take.join(MANIFEST),
+        "[[recording]]\nfile = 'take.wav'\nposition = 'DU'\n",
+    )
+    .unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.use_library(Some(root));
+    app.pick_watch(&alpha);
+    app.open_picked(take);
+    let a = app.bench.keeping.open_ask.as_mut().expect("asked");
+    a.started = "2026-10-22 14:30".into();
+    assert!(a.add);
+    app
+}
+
+/// A frame of the question with `events`: its texts, each with where it is.
+fn question(
+    app: &mut TimegrapherApp,
+    ctx: &egui::Context,
+    events: Vec<egui::Event>,
+) -> Vec<(String, egui::Rect)> {
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            Vec2::new(1000.0, 800.0),
+        )),
+        events,
+        ..Default::default()
+    };
+    let out = ctx.run(input, |ctx| app.open_ask_dialog(ctx));
+    out.shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some((t.galley.text().to_string(), t.visual_bounding_rect())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `typed` in the question's Beat Rate, still being typed.
+fn type_in_question(app: &mut TimegrapherApp, ctx: &egui::Context, typed: &str) {
+    question(app, ctx, vec![]);
+    ctx.memory_mut(|m| m.request_focus(crate::fields::bph_field_id("open bph")));
+    question(app, ctx, vec![]);
+    question(app, ctx, vec![]);
+    question(app, ctx, vec![egui::Event::Text(typed.to_string())]);
+}
+
+fn enter() -> Vec<egui::Event> {
+    let key = |pressed| egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    vec![key(true), key(false)]
+}
+
+/// A click on the words `words` of the question, as a mouse makes it: the
+/// press and the release each in a frame of its own.
+fn click_question(app: &mut TimegrapherApp, ctx: &egui::Context, words: &str) {
+    let texts = question(app, ctx, vec![]);
+    let at = texts.iter().find(|t| t.0 == words).expect(words).1.center();
+    question(app, ctx, vec![egui::Event::PointerMoved(at)]);
+    for pressed in [true, false] {
+        let press = egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        question(app, ctx, vec![press]);
+    }
+}
+
+/// A rate off the standard ones is typed where Open asks for it, and the
+/// take opens at it, by Return or by the button (#2951).
+#[test]
+fn a_rate_typed_in_opens_question_opens_the_take_at_it() {
+    for clicked in [false, true] {
+        let base =
+            std::env::temp_dir().join(format!("otg-open-typed-{clicked}-{}", std::process::id()));
+        let mut app = asked_for_a_rate(&base);
+        let ctx = themed();
+        question(&mut app, &ctx, vec![]);
+        let texts = question(&mut app, &ctx, vec![]);
+        assert!(texts.iter().any(|t| t.0 == "Choose a Beat Rate"));
+        type_in_question(&mut app, &ctx, "17570");
+        if clicked {
+            click_question(&mut app, &ctx, "Add and Open");
+        } else {
+            question(&mut app, &ctx, enter());
+        }
+        assert!(app.bench.keeping.open_ask.is_none(), "{:?}", app.message);
+        let t = Instant::now();
+        while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
+            app.poll();
+        }
+        assert_eq!(app.bench.take.bph, Some(17_570));
+        let take = app.take_on_show().expect("opened");
+        let (m, _) = read_manifest(&take).unwrap().unwrap();
+        assert_eq!(m.bph, Some(17_570));
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// After a rate refused, a good one typed takes one click on the button
+/// to open: its red line goes as the rate is typed, not at the press,
+/// which would move the button from under the mouse.
+#[test]
+fn after_a_rate_refused_a_good_one_opens_in_one_click() {
+    let base = std::env::temp_dir().join(format!("otg-open-again-{}", std::process::id()));
+    let mut app = asked_for_a_rate(&base);
+    let ctx = themed();
+    type_in_question(&mut app, &ctx, "11999");
+    question(&mut app, &ctx, enter());
+    let texts = question(&mut app, &ctx, vec![]);
+    assert!(texts.iter().any(|t| t.0 == REFUSED), "{texts:?}");
+    type_in_question(&mut app, &ctx, "17570");
+    click_question(&mut app, &ctx, "Add and Open");
+    assert!(app.bench.keeping.open_ask.is_none(), "opened");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A rate core refuses is refused there too, never clamped: the question
+/// stays open, saying why, and can't go on at the rate before it. Its ▾
+/// offers no Auto, as a rate has to be given.
+#[test]
+fn a_rate_refused_in_opens_question_leaves_it_open() {
+    let base = std::env::temp_dir().join(format!("otg-open-refused-{}", std::process::id()));
+    let mut app = asked_for_a_rate(&base);
+    let ctx = themed();
+    for before in [None, Some(18_000)] {
+        for clicked in [false, true] {
+            let a = app.bench.keeping.open_ask.as_mut().unwrap();
+            (a.bph, a.bph_refused) = (before, None);
+            type_in_question(&mut app, &ctx, "11999");
+            if clicked {
+                click_question(&mut app, &ctx, "Add and Open");
+            } else {
+                question(&mut app, &ctx, enter());
+            }
+            let texts = question(&mut app, &ctx, vec![]);
+            let a = app.bench.keeping.open_ask.as_ref().expect("still asked");
+            assert_eq!(a.bph, None);
+            assert!(texts.iter().any(|t| t.0 == REFUSED), "{texts:?}");
+            assert!(texts.iter().any(|t| t.0 == "Choose a Beat Rate"));
+        }
+    }
+    // A rate taken after it says no more of it.
+    type_in_question(&mut app, &ctx, "17570");
+    app.bench.keeping.open_ask.as_mut().unwrap().started.clear();
+    question(&mut app, &ctx, enter());
+    let texts = question(&mut app, &ctx, vec![]);
+    assert!(texts.iter().any(|t| t.0 == "17570 bph"), "{texts:?}");
+    assert!(!texts.iter().any(|t| t.0 == REFUSED), "{texts:?}");
+    // The ▾ at the field's right end.
+    let field = texts.iter().find(|t| t.0 == "17570 bph").unwrap().1;
+    let title = texts.iter().find(|t| t.0.starts_with("Open \"")).unwrap().1;
+    let right = title.left() + 440.0 - 12.0;
+    for (n, pressed) in [true, false].into_iter().enumerate() {
+        let pos = egui::pos2(right, field.center().y);
+        let press = egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let moved = (n == 0).then_some(egui::Event::PointerMoved(pos));
+        question(&mut app, &ctx, moved.into_iter().chain([press]).collect());
+    }
+    question(&mut app, &ctx, vec![]);
+    let texts = question(&mut app, &ctx, vec![]);
+    assert!(texts.iter().any(|t| t.0.contains("28800 bph")), "{texts:?}");
+    assert!(!texts.iter().any(|t| t.0.contains("Auto")), "{texts:?}");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}

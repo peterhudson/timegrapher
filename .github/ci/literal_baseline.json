@@ -27,6 +27,12 @@
      "constants": 0,
      "defaults": 0
     },
+    "crates/timegrapher-app/src/app/crash.rs": {
+     "bounds": 0,
+     "comparisons": 1,
+     "constants": 0,
+     "defaults": 0
+    },
     "crates/timegrapher-app/src/app/distributions.rs": {
      "bounds": 2,
      "comparisons": 3,
@@ -85,7 +91,7 @@
      "bounds": 1,
      "comparisons": 1,
      "constants": 0,
-     "defaults": 1
+     "defaults": 0
     },
     "crates/timegrapher-app/src/app/settings_cards.rs": {
      "bounds": 0,
@@ -350,7 +356,7 @@
     "bounds": 112,
     "comparisons": 87,
     "constants": 123,
-    "defaults": 2
+    "defaults": 1
    }
   },
   "timegrapher-cli": {

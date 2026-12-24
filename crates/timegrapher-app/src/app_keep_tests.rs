@@ -3372,6 +3372,30 @@ fn a_stop_read_that_fails_says_so() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A take stopped before any of its sound was written has nothing to
+/// read, and ends with nothing said (#3060).
+#[test]
+fn a_take_stopped_before_any_sound_ends_quietly() {
+    let base = std::env::temp_dir().join(format!("tg-app-stop-none-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "test".into());
+    app.bench.session.listen();
+    let info = app.info("test", 48000, 16);
+    app.bench.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
+    let _tx = super::tests::queued_capture(&mut app, &base);
+    app.stop();
+    assert!(app.bench.session.paused());
+    assert!(
+        app.message.as_ref().is_none_or(|m| !m.1),
+        "{:?}",
+        app.message
+    );
+    assert!(app.stop_read_waits().is_none());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// After a crash with several stations listening every unsaved take is
 /// offered (#3453): the status bar counts them, each notice says how many
 /// are left and which station recorded it, and Later goes on to the next.

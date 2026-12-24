@@ -66,7 +66,7 @@ A Cycle's **Until** is one of:
 
 | Until | Ends when |
 | --- | --- |
-| **for a time…** | the hours you type have passed ("30 min" and "1:30" are read too). |
+| **for a time…** | the hours you type have passed, 80 at most ("30 min" and "1:30" are read too). |
 | **until hours after winding…** | that many hours after Start Plan (at once, if that has passed). |
 | **until the verticals average…** | the latest whole visits in the vertical positions picked average at or under the degrees you type (190° to begin with, for a Dynamic Poise next). With one position, or only dial up and dial down, it reads **until it is under…**; one position goes by the average of its last 15 min. |
 | **until it has fallen…** | amplitude has fallen that many degrees (70° to start with) below its full-wind figure, read from visits in the same positions within 2 h of Start Plan. Where one of its positions can't be visited in time, its row says so and **Start Plan** is greyed. |
@@ -137,7 +137,7 @@ Every take made so far is kept, whatever ends a plan.
 | --- | --- |
 | The stand moved during a Cycle's visit | Leaves that visit out and goes on to the next position. The step's row says so: "Left out a Dial Down visit: the stand moved during it". |
 | It moved in two visits in a row, or can't be read | The stand turns no more. A Cycle **until it stops** goes on without it; any other ends the plan. |
-| The stand can't turn the watch, the input or the recording fails, a Cycle reaches 80 h before its Until is met, or a 24 Hours After step has no Full Wind test from this run to compare with | Stops, saying why. |
+| The stand can't turn the watch, the input or the recording fails, a Cycle reaches 80 h before its Until is met, a Positions Test or Dynamic Poise hears no regular beat in any position, or a 24 Hours After step has no Full Wind test from this run to compare with | Stops, saying why. |
 | You changed the last take while the plan waited (its lift angle, say) and didn't save it | Saves the change with that take, then starts the next step. If it can't be saved, the plan stops, and the change stays on the Bench for you to save. |
 | The computer lost power, or the app crashed | The plan can't be taken up again. The next launch ends it where it got to, and its row in the Watches view says how far that was: "Stopped · 2 of 5 steps done". |
 

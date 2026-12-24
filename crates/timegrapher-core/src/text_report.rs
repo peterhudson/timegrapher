@@ -17,6 +17,7 @@ use crate::poise;
 use crate::position_names::PositionNames;
 use crate::reading_text::WindHours;
 use crate::session::{self, Measurement, Position, Reading, SourcedFigures, StateIndices};
+use crate::stop::table::PositionsFigures;
 
 /// The column the sentences wrap at (Hugh, 2026-11-14): a text file reads
 /// in any editor and in an email at this width.
@@ -136,10 +137,12 @@ pub fn positions_listed(
 ) -> String {
     let mut out = heading_of("Positions Test", header, readings);
     let pf = crate::stop::table::positions_figures(figures, order, list);
-    let ix = pf.ix;
     let name = |p: Position| p.label_in(header.names);
-    let mut rows = table_rows(&ix, "From Average", &name);
-    rows.push(mean_row(crate::poise_picture::AVERAGE, &ix));
+    let mut rows = table_rows(&pf, "From Average", &name);
+    let averages = mean_row(crate::poise_picture::AVERAGE, &pf);
+    let summary = 1 + usize::from(averages.is_some());
+    rows.extend(averages);
+    let ix = pf.ix;
     rows.push(vec![
         pf.largest_label,
         plain(ix.d_rate, base_digits::RATE),
@@ -147,7 +150,7 @@ pub fn positions_listed(
         plain(ix.d_amplitude, base_digits::AMPLITUDE),
         plain(ix.d_beat_error, base_digits::BEAT_ERROR),
     ]);
-    out += &table(&rows, 2, 2);
+    out += &table(&rows, 2, summary);
     out.push('\n');
     let mut lines = Vec::new();
     if pf.six {
@@ -181,9 +184,13 @@ pub fn poise(header: &Header, readings: &[Reading]) -> String {
     let figures = figures(readings);
     let ix = session::sourced_indices_over(None, &figures, &Position::UPRIGHT);
     let name = |p: Position| p.poise_label_in(header.names);
-    let mut rows = table_rows(&ix, "From Average", &name);
-    rows.push(mean_row(crate::poise_picture::AVERAGE, &ix));
-    out += &table(&rows, 2, 1);
+    let pf = PositionsFigures::of(ix);
+    let mut rows = table_rows(&pf, "From Average", &name);
+    let averages = mean_row(crate::poise_picture::AVERAGE, &pf);
+    let summary = usize::from(averages.is_some());
+    rows.extend(averages);
+    let ix = pf.ix;
+    out += &table(&rows, 2, summary);
     out.push('\n');
     let fit = poise::shown_fit(readings.iter().map(|r| (r.position, &r.measurement)));
     // With five angles or more and no fit, the gap the test leaves round
@@ -267,7 +274,7 @@ fn facts<S: AsRef<str>>(lines: &[(&str, S)]) -> String {
 /// The header rows and a row for each position measured.
 /// `name` names each position.
 fn table_rows(
-    ix: &StateIndices,
+    pf: &PositionsFigures,
     from: &str,
     name: &dyn Fn(Position) -> String,
 ) -> Vec<Vec<String>> {
@@ -287,14 +294,15 @@ fn table_rows(
             "ms".into(),
         ],
     ];
+    let mean = pf.average_row().and_then(|a| a[0]);
     // Each figure with its ± where core gives one, as the app's table
     // writes the cell (#2085, #2893).
-    for v in &ix.positions {
+    for v in &pf.ix.positions {
         rows.push(vec![
             name(v.position),
             with_pm(v.rate_s_per_day, v.ses.rate, base_digits::RATE, true),
             signed(
-                v.rate_s_per_day.zip(ix.x).map(|(r, m)| r - m),
+                v.rate_s_per_day.zip(mean).map(|(r, m)| r - m),
                 base_digits::RATE,
             ),
             with_pm(
@@ -314,15 +322,17 @@ fn table_rows(
     rows
 }
 
-/// The Average row.
-fn mean_row(name: &str, ix: &StateIndices) -> Vec<String> {
-    vec![
+/// The Average row, where there is one
+/// ([`crate::stop::table::average_row`], #3598).
+fn mean_row(name: &str, pf: &PositionsFigures) -> Option<Vec<String>> {
+    let [rate, amplitude, beat_error] = pf.average_row()?;
+    Some(vec![
         name.into(),
-        signed(ix.x, base_digits::RATE),
+        signed(rate, base_digits::RATE),
         String::new(),
-        plain(ix.amplitude_mean, base_digits::AMPLITUDE),
-        plain(ix.beat_error_mean, base_digits::BEAT_ERROR),
-    ]
+        plain(amplitude, base_digits::AMPLITUDE),
+        plain(beat_error, base_digits::BEAT_ERROR),
+    ])
 }
 
 /// The rows as a table: the first column to the left, the figures to the
@@ -483,6 +493,10 @@ pub fn conditions(label: &str, bph_set: Option<u32>, m: &Measurement) -> Vec<Str
         (m.other_rates_s.iter().filter(part))
             .map(|(bph, s)| format!("{label}: {s:.0} s heard at {bph} bph left out")),
     );
+    // With no watch heard, the line above says the rate heard.
+    let disagrees = |c: &&Caveat| m.watch_heard && matches!(c, Caveat::SetRateDisagrees { .. });
+    let said = m.caveats.iter().filter(disagrees);
+    out.extend(said.filter_map(|c| Some(format!("{label}: {}", c.long(None)?))));
     out.extend(m.caveats.iter().filter_map(|c| caveat_condition(label, c)));
     out
 }

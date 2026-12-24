@@ -37,6 +37,29 @@ impl WallClock {
         }
     }
 
+    /// A take being heard, begun at Unix second `start_unix`. Its seconds
+    /// already run on through each stretch in `lost`
+    /// ([`crate::live::LiveAnalyzer::lost`]), while the recorder's `breaks`
+    /// are in its sound's own seconds. So each break is put at the take's
+    /// second and moves the clock on only by what the take's seconds left
+    /// out: a glitch's step, say, or the time an input took to open (#3812).
+    pub fn of_listening(start_unix: f64, breaks: &[Break], lost: &[(f64, f64)]) -> Self {
+        let mut lost = lost.iter().peekable();
+        let mut before = 0.0;
+        let left_out = breaks.iter().map(|b| {
+            let had = before;
+            // Both count whole samples of the same sound, but for rounding.
+            while let Some((from, to)) = lost.next_if(|l| l.0 - before < b.audio_s + 1e-6) {
+                before += to - from;
+            }
+            Break {
+                audio_s: b.audio_s + before,
+                gap_s: b.gap_s - (before - had),
+            }
+        });
+        Self::new(start_unix, &left_out.collect::<Vec<_>>())
+    }
+
     /// Unix seconds at the take's second `t`: its start, and `t` on true
     /// time ([`breaks::wall`]: every break before `t` added).
     pub fn unix_at(&self, t: f64) -> f64 {
@@ -241,6 +264,31 @@ mod tests {
 
     /// 2026-11-20 14:32:17.5 UTC, a Friday.
     const START: f64 = 1_795_185_137.5;
+
+    /// A take being heard counts a pause its seconds ran on through once;
+    /// what they left out (a glitch's step, the input opening) moves the
+    /// clock on from there; and a pause not listed yet adds nothing (#3812).
+    #[test]
+    fn a_take_being_heard_counts_each_gap_once() {
+        let b = |audio_s, gap_s| Break { audio_s, gap_s };
+        let breaks = [b(10.0, 60.25), b(20.0, 0.25), b(30.0, 5.0)];
+        // Two stops with no sound between them are one break.
+        let lost = [(10.0, 50.0), (50.0, 70.0), (90.0, 95.0), (105.0, 135.0)];
+        let w = WallClock::of_listening(START, &breaks, &lost);
+        for (t, read) in [
+            (9.0, 9.0),
+            (40.0, 40.0),
+            (71.0, 71.25),
+            (81.0, 81.5),
+            (96.0, 96.5),
+            (140.0, 140.5),
+        ] {
+            assert_eq!(w.unix_at(t) - START, read, "at the take's {t}");
+        }
+        // Not moved on yet, the whole break is still to count.
+        let w = WallClock::of_listening(START, &breaks[..1], &[]);
+        assert_eq!(w.unix_at(11.0) - START, 71.25);
+    }
 
     #[test]
     fn a_take_reads_its_start() {

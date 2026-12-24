@@ -1170,6 +1170,14 @@ impl Test {
         self.readings.is_some() && self.step >= n && self.spans.len() == n
     }
 
+    /// Whether it ended whole with no regular beat heard in any position:
+    /// none gave a rate, a beat rate off every standard one, or an
+    /// amplitude.
+    pub fn heard_nothing(&self) -> bool {
+        let heard = |r: &Reading| r.measured().is_some() || r.measurement.amplitude_deg.is_some();
+        self.ended_whole() && !self.readings.iter().flatten().any(heard)
+    }
+
     /// The step a finished Positions Test or Dynamic Poise test can
     /// measure again (#3012): its last, once it ended whole and its take
     /// can carry on listening.
@@ -1345,6 +1353,14 @@ impl Test {
     pub fn saved_read_note(&self) -> Option<String> {
         if let Some(n) = self.stopped_unmeasured() {
             return Some(n.to_string());
+        }
+        // With readings, each says why it has no figure.
+        if self.heard_nothing() && self.readings_so_far().is_empty() {
+            let why = match self.kind {
+                Kind::Positions | Kind::Poise => timegrapher_core::test_marks::NOTHING_HEARD,
+                Kind::Complication => "No regular beat was heard.",
+            };
+            return Some(why.to_string());
         }
         match &self.saved_read {
             SavedRead::Reading => {
@@ -2196,10 +2212,11 @@ fn table_grid(
             }
             tops.push(ui.cursor().top());
             // A mean of one position is that position: the Average comes
-            // with the second (#1959), as From Average and the plots' line.
-            let averaged = session::has_mean(t.rows.iter().map(|r| r.1));
-            if averaged {
-                let [rate, amp, be] = table_cols::mean_cells(t);
+            // with the second (#1959), as From Average and the plots' line,
+            // each figure where two positions give it (#3598).
+            let averages = t.average_row();
+            if let Some(row) = averages {
+                let [rate, amp, be] = table_cols::mean_cells(row);
                 ui.label(RichText::new(mean_word).strong().color(pal.text));
                 blank(ui);
                 right_in(ui, c.rate, rate, true, pal.text);
@@ -2208,7 +2225,7 @@ fn table_grid(
                 right_in(ui, c.be, be, true, pal.text).on_hover_text(&t.beat_error_mean_hover);
                 ui.end_row();
             }
-            if averaged && !poise {
+            if averages.is_some() && !poise {
                 largest_row(ui, t, &c);
             }
         });
@@ -3114,8 +3131,9 @@ pub struct Table {
     /// duration, shown in its slot as the Positions table shows it.
     pub short: Vec<(String, f64)>,
     pub beat_error_hovers: Vec<String>,
-    /// Each position's beat error dimmed: not from the unlock (from the
-    /// drop, or its source not recorded), as in the Power Reserve table.
+    /// Each position's beat error dimmed: one not from the unlock (from
+    /// the drop, or its source not recorded), as in the Power Reserve
+    /// table; never where it has none (#3773).
     pub beat_error_dimmed: Vec<bool>,
     /// The Beat Error lines where there are no hovers, as a take's hover
     /// gives them (core [`session::StateIndices::beat_error_lines`]).
@@ -3304,13 +3322,13 @@ fn table_of_over(
         Kind::Positions => stop::table::positions_figures(figures, &over, &over),
         _ => stop::table::PositionsFigures::of(session::sourced_indices_over(None, figures, &over)),
     };
+    // From Average only once there is an average (#1959).
+    let mean = pf.average_row().and_then(|a| a[0]);
     let ix = pf.ix;
     // The note only when a position is left out of the average, or there
     // is none to take (Hugh on #2154 and #2349).
     notes.extend(ix.beat_error_note(|p| kind.row_label(p)));
 
-    // From Average only once there is an average (#1959).
-    let averaged = session::has_mean(figures.iter().map(|f| f.1));
     Table {
         beat_error_hovers: figures
             .iter()
@@ -3318,7 +3336,7 @@ fn table_of_over(
             .collect(),
         beat_error_dimmed: figures
             .iter()
-            .map(|f| crate::reserve::beat_error_dimmed(f.4))
+            .map(|f| session::BeatErrorSource::greyed(f.3, f.4))
             .collect(),
         beat_error_lines: ix.beat_error_lines(|p| kind.row_label(p)),
         beat_error_mean_hover: session::beat_error_source_label(ix.beat_error_source).into(),
@@ -3329,7 +3347,7 @@ fn table_of_over(
                 (
                     kind.row_label(p),
                     rate,
-                    rate.zip(ix.x).filter(|_| averaged).map(|(x, x0)| x - x0),
+                    rate.zip(mean).map(|(x, x0)| x - x0),
                     amp,
                     be,
                 )
@@ -3352,6 +3370,17 @@ fn table_of_over(
         durations: Vec::new(),
         short: Vec::new(),
         free: None,
+    }
+}
+
+impl Table {
+    /// The Average row's rate, amplitude and beat error, where it has one
+    /// (core [`stop::table::average_row`], #3598).
+    pub fn average_row(&self) -> Option<[Option<f64>; 3]> {
+        stop::table::average_row(
+            [self.mean_rate, self.mean_amplitude, self.mean_beat_error],
+            self.mean_over,
+        )
     }
 }
 
@@ -3961,4 +3990,4 @@ mod mine_tests;
 
 #[cfg(test)]
 #[path = "guided_tests.rs"]
-mod tests;
+pub(crate) mod tests;
