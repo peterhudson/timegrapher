@@ -717,17 +717,22 @@ impl Test {
     /// A Complication Test kept with a take, at `p`, its Off, On and Off
     /// stretches `spans` (seconds of the take's sound) as its session file
     /// lists them (#1620): finished but not yet read ([`Self::finish`]).
+    /// When it began, in the take's seconds, and how long it settled are
+    /// the take's marks', none where it kept none (#3904).
     pub fn saved_complication(
         p: Position,
         spans: &[(f64, f64)],
-        began: Option<f64>,
+        (began, settle_s): (Option<f64>, Option<f64>),
     ) -> Option<Self> {
         if spans.len() != complication::ORDER.len() {
             return None;
         }
+        let (from, to) = *spans.first()?;
         let mut t = Test::complication(p);
         t.spans = spans.iter().map(|&(a, b)| (p, a, b)).collect();
-        t.began = began.or_else(|| spans.first().map(|s| s.0 - t.settle_s));
+        // The plots are drawn by the test's own times, not the app's.
+        (t.settle_s, t.measure_s) = (settle_s.unwrap_or(0.0), to - from);
+        t.began = Some(began.unwrap_or(from - t.settle_s));
         t.step = spans.len() - 1;
         Some(t)
     }

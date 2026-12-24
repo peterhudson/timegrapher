@@ -95,12 +95,13 @@ impl TimegrapherApp {
         let m: Option<Manifest> = std::fs::read_to_string(dir.join(MANIFEST))
             .ok()
             .and_then(|t| toml::from_str(&t).ok());
-        let began = self.opened_test_began_s();
+        let settled = self.settled_lengths().first().copied();
+        let times = (self.opened_test_began_s(), settled);
         self.bench.test.complication_saved = m
             .as_ref()
             .and_then(complication::saved_stretches)
             .and_then(|(p, spans)| Some((Position::of_core(p)?, spans)))
-            .and_then(|(p, spans)| guided::Test::saved_complication(p, &spans, began));
+            .and_then(|(p, spans)| guided::Test::saved_complication(p, &spans, times));
         if self.bench.test.complication_saved.is_some() {
             self.reveal_pane(Pane::Complication);
         }

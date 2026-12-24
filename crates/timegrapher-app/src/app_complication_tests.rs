@@ -822,7 +822,10 @@ fn copy_gives_the_takes_own_times(again: &mut TimegrapherApp, take: &std::path::
     let began = guided::utc_of(start + T0);
     let test = again.complication_shown().unwrap();
     assert_eq!(test.began_s().map(f64::round), Some(T0), "the plots' start");
-    assert_ne!(SETTLE, test.settle_s, "the app's own Settle differs");
+    // Its bars and the axis's end are drawn by these, not by the app's.
+    assert!((test.settle_s - SETTLE).abs() < 0.1, "{}", test.settle_s);
+    let each = test.measure_s;
+    assert!((each - (EACH - SETTLE)).abs() < 0.1, "{each}");
     let text = again.complication_export(&ctx, '\t').unwrap();
     for line in [
         format!("\nTest Began (UTC)\t{began}\n"),
