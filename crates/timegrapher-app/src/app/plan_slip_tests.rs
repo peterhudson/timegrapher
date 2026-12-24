@@ -716,3 +716,78 @@ fn arrives_in_a_stall(tag: &str, froze: bool) {
     assert!(v[1].from_s >= back, "from {}, back at {back}", v[1].from_s);
     assert_eq!(v[1].measure_from_s, v[1].from_s + 5.0);
 }
+
+/// #3851: a plan stopped for its stand, at No to the drawing question or
+/// at a turn that failed, says nothing in the next Start Plan, whose Cycle
+/// runs: its frames before the input has opened stop nothing.
+#[test]
+fn a_plan_started_after_a_stand_stop_runs() {
+    for (tag, no) in [("again-no", true), ("again-failed", false)] {
+        let mut b = bench(tag, &[cycle(HOURS)]);
+        match no {
+            true => open_fakes_unconfirmed(&b.log),
+            false => open_fakes_failing_at(&b.log, CorePosition::CH),
+        }
+        b.app.start_plan_at(T0);
+        b.until(T0, "the run began", |a| a.reserve_running());
+        if no {
+            hear_run(&mut b, 1, 0, T0);
+            b.app.asking_stand().expect("the stand asks").confirm(false);
+        }
+        hear(&mut b, 20);
+        stopped(&mut b);
+        let r = b.app.bench.test.plan_run.as_ref().unwrap();
+        assert!(r.stopped_why().is_some(), "{tag}: it says why");
+
+        open_fakes(&b.log);
+        b.log.lock().unwrap().clear();
+        b.app.new_take(NewTake::TestPlan, false);
+        b.app.start_plan_at(T0 + H);
+        assert!(b.app.opening_input(), "{tag}: {}", message(&b));
+        for _ in 0..3 {
+            b.app.poll();
+            b.app.plan_tick_at(T0 + H);
+        }
+        assert_eq!(b.run().stopped, None, "{tag}: {}", message(&b));
+        b.until(T0 + H, "the next run began", |a| a.reserve_running());
+        hear_run(&mut b, 3, 0, T0 + H);
+        assert!(b.app.plan_running_at(T0 + H), "{tag}: {}", message(&b));
+        assert_eq!(b.turns().first(), Some(&turn(Position::DialUp)), "{tag}");
+    }
+}
+
+/// #3851: Stop Plan while a step's input opens lets it go, so no test
+/// begins with no plan behind it, whichever kind the step is.
+#[test]
+fn a_plan_stopped_while_its_input_opens_leaves_nothing_listening() {
+    let steps = [
+        ("opening-cycle", cycle(HOURS).steps.remove(0)),
+        ("opening-test", Step::positions_test(plan::Wind::FullWind)),
+        ("opening-poise", Step::dynamic_poise()),
+    ];
+    for (tag, step) in steps {
+        let name = tag.to_string();
+        let mut b = bench(
+            tag,
+            &[Plan {
+                name,
+                steps: vec![step],
+            }],
+        );
+        b.app.start_plan_at(T0);
+        assert!(b.app.opening_input(), "{tag}");
+        b.app.stop_plan_at(T0 + 1.0);
+        assert!(!b.app.opening_input(), "{tag}: let go");
+        let (capture, _tx) = quiet_input(&b.base.join("late"));
+        b.app.opened_with(capture);
+        for _ in 0..3 {
+            b.app.poll();
+            b.app.plan_tick_at(T0 + 1.0);
+        }
+        assert!(!b.app.running(), "{tag}: nothing listens");
+        assert!(b.app.bench.test.reserve.is_none(), "{tag}");
+        assert!(b.app.bench.test.guided.is_none(), "{tag}");
+        assert!(b.run().stopped.is_some(), "{tag}");
+        assert!(b.turns().is_empty(), "{tag}");
+    }
+}
