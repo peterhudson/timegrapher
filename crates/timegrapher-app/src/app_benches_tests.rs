@@ -1015,11 +1015,11 @@ fn a_watch_lifted_off_leaves_the_charts_points_as_read() {
     hear(&mut app, &watch);
     assert!(seen(&mut app).is_some(), "no template took over");
     // A mark on the first point: a fresh read of the run would lose it.
-    app.with_bench(0, |a| a.bench.results.trend[0].t = -1.0);
+    app.with_bench(0, |a| a.bench.results.trend[0].t = 0.001);
     hear(&mut app, &empty);
     assert_eq!(seen(&mut app), None, "the beat was never lost");
     let marked =
-        |app: &mut TimegrapherApp| app.with_bench(0, |a| a.bench.results.trend[0].t) == Some(-1.0);
+        |app: &mut TimegrapherApp| app.with_bench(0, |a| a.bench.results.trend[0].t) == Some(0.001);
     assert!(marked(&mut app), "the whole run was read again");
     // Put back, the watch is found again and its readings carry on after the ones kept.
     hear(&mut app, &watch);
