@@ -2,7 +2,8 @@
 //! test's own in core's place.
 
 use super::*;
-use crate::app::card_turn::tests::{follow_until_let_go, idle, paired, pane_texts};
+use crate::app::card_turn::tests::{follow_until_let_go, found, idle, paired, pane_texts};
+use crate::app::position_card::StandDoing;
 use crate::app::recording::opening::HOLD_OPEN;
 use crate::app::stand_turn::tests::{
     open_fakes, open_fakes_cut_short, open_fakes_failing_at, open_fakes_holding, Log, UNREADY,
@@ -49,6 +50,10 @@ impl Heard {
     /// `seconds` of a watch ticking, and a frame after.
     pub(in crate::app) fn hears(&mut self, seconds: f64) {
         self.sent(seconds);
+        self.takes_in();
+    }
+
+    fn takes_in(&mut self) {
         while self.app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
         // The figures are read in the background, which sound sent faster
         // than it is heard outruns.
@@ -64,7 +69,17 @@ impl Heard {
             duration_s: seconds,
             ..Default::default()
         };
-        for samples in generate(&cfg, |_| 280.0, |_| 0.0).samples.chunks(960) {
+        self.sent_sound(&generate(&cfg, |_| 280.0, |_| 0.0).samples);
+    }
+
+    /// [`Self::hears`] with a sound of the test's own.
+    pub(in crate::app) fn hears_sound(&mut self, sound: &[f32]) {
+        self.sent_sound(sound);
+        self.takes_in();
+    }
+
+    fn sent_sound(&mut self, sound: &[f32]) {
+        for samples in sound.chunks(960) {
             let at = std::time::UNIX_EPOCH
                 + std::time::Duration::from_micros(3_000_000 + self.blocks * 20_000);
             self.blocks += 1;
@@ -775,4 +790,38 @@ fn set_up_that_moved_nothing_leaves_the_card_its_position() {
     app.follow_not_known();
     assert!(!app.position_not_known());
     UNREADY.with(|u| u.set(false));
+}
+
+/// A stand not set up, never turned or lost since: the hand puts the watch
+/// where the card says, in a test and out of one, so it is named; a test's
+/// stand lost where the test turned it isn't (#3708).
+#[test]
+fn a_watch_placed_by_hand_is_named_beside_a_lost_stand() {
+    for (turned, in_test, named) in [
+        (true, false, true),
+        (false, true, true),
+        (true, true, false),
+    ] {
+        let mut app = idle();
+        app.stands.lister = |ids| {
+            let not_set_up = |id| pairing::FoundStand {
+                set_up: false,
+                ..found(id)
+            };
+            ids.iter().map(not_set_up).collect()
+        };
+        let id = app.station().stand.clone().unwrap();
+        let motion = app.stand_motion(&id);
+        if turned {
+            motion.starts(Some(&app.shown_position().core().into()));
+        }
+        motion.ended(false);
+        if in_test {
+            app.bench.test.guided = Some(crate::guided::Test::new());
+        }
+        assert_eq!(app.position_editable(), !in_test);
+        assert_eq!(app.stand_doing(), Some(StandDoing::NotKnown));
+        assert!(!app.position_not_known());
+        assert_eq!(app.names_no_position(), !named, "{turned} {in_test}");
+    }
 }

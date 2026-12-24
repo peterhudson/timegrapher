@@ -1200,3 +1200,329 @@ fn a_take_keeps_no_visit_to_a_position_the_stand_never_reached() {
     app.bench.session.discard_recording();
     let _ = std::fs::remove_dir_all(&kept);
 }
+
+/// The stand has arrived and the sound up to then is still to come: the
+/// status bar no longer says it turns, nor, held there by the E-STOP and
+/// let go, that it is held (Walter 299 on #3710).
+#[test]
+fn the_status_bar_says_no_turn_once_the_stand_is_there() {
+    for held in [false, true] {
+        let log = Log::default();
+        let release = Arc::new(AtomicBool::new(false));
+        open_fakes_holding(&log, CorePosition::H9, &release);
+        let (mut app, _gone) = listening(&format!("there-{held}"));
+        let now = Some(heard(&app));
+        app.pick_position(Position::CrownDown);
+        let said = |a: &TimegrapherApp| a.message.as_ref().map(|m| m.0.clone());
+        let turning = "The stand is turning the watch to Crown Down";
+        let stand = |a: &mut TimegrapherApp| {
+            let s = a.bench.test.card_turn.as_mut().unwrap().stand_mut();
+            s.catching_up()
+        };
+        let behind = Instant::now();
+        app.bench_stands()[0].hears(Some(behind));
+        app.follow_card_turn_at(now);
+        assert_eq!(said(&app).as_deref(), Some(turning));
+        release.store(true, Ordering::Relaxed);
+        while !stand(&mut app) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        app.follow_card_turn_at(now);
+        assert!(app.bench.test.card_turn.is_some(), "waits for the sound");
+        assert_eq!(said(&app), None);
+        if held {
+            app.e_stop();
+            assert_eq!(said(&app).as_deref(), Some(e_stop::HELD_LINE));
+            app.follow_card_turn_at(now);
+            assert_eq!(said(&app).as_deref(), Some(e_stop::HELD_LINE));
+            app.all_clear();
+            assert_eq!(said(&app), None);
+            // The sound since is still from before the turn: it settles
+            // only once that is in.
+            app.follow_card_turn_at(now);
+            assert!(app.bench.test.card_turn.is_some(), "waits again");
+            app.bench_stands()[0].hears(Some(Instant::now()));
+            app.follow_card_turn_at(now);
+            assert!(app.bench.test.card_turn.is_none());
+        }
+    }
+}
+
+/// A stand arrives while listening runs behind, and the sound it waits for
+/// never comes, as listening stops, or as the stand is let go: it is there
+/// all the same, not turning for ever.
+#[test]
+fn the_sound_stops_coming_as_the_stand_arrives() {
+    for stops in [true, false] {
+        let log = Log::default();
+        let release = Arc::new(AtomicBool::new(false));
+        open_fakes_holding(&log, CorePosition::H9, &release);
+        let (mut app, _gone) = listening(&format!("sound-stops-{stops}"));
+        app.pick_position(Position::CrownDown);
+        let stand = app.card_test_stand().unwrap();
+        let behind = Instant::now();
+        stand.hears(Some(behind));
+        let id = app.station().stand.clone().unwrap();
+        let motion = app.stand_motion(&id);
+        release.store(true, Ordering::Relaxed);
+        let began = Instant::now();
+        while !motion.unheard() {
+            assert!(began.elapsed() < Duration::from_secs(5), "never arrived");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        app.follow_card_turn();
+        assert!(app.bench.test.card_turn.is_some() && motion.moving());
+        if stops {
+            app.stop_listening();
+            app.poll_for(Duration::ZERO);
+            app.follow_card_turn();
+            assert!(app.bench.test.card_turn.is_none());
+        } else {
+            let stand = app.card_test_stand().unwrap();
+            stand.let_go();
+            assert!(!motion.moving(), "let go");
+            stand.hears(Some(behind));
+        }
+        assert!(!motion.moving(), "stops {stops}");
+        assert_eq!(app.shown_position(), Position::CrownDown);
+    }
+}
+
+/// What is heard as the watch moves, and how much sound is still to come.
+const HEARD: f64 = 20.0;
+const LATE: f64 = 50.0;
+
+/// A test measuring as listening runs behind, its stand, where the station
+/// has one, open and still.
+fn test_under_way(a: &mut TimegrapherApp) {
+    a.bench.test.guided = Some(crate::guided::Test::new().timed(1.0, 2.0));
+    a.bench.test.guided.as_mut().unwrap().tick(HEARD - 1.0);
+    if let Some(id) = a.station().stand.clone() {
+        let motion = a.stand_motion(&id);
+        a.bench.test.stand = Some(a.open_test_stand(id, motion));
+        assert_eq!(a.late_by_hand_s(), 0.0);
+    }
+}
+
+fn paused_and_resumed(a: &mut TimegrapherApp) {
+    test_under_way(a);
+    a.apply_guided_action(crate::guided::Action::Pause, HEARD);
+    a.apply_guided_action(crate::guided::Action::Resume, HEARD);
+}
+
+fn restarted(a: &mut TimegrapherApp) {
+    test_under_way(a);
+    a.apply_guided_action(crate::guided::Action::Redo, HEARD);
+}
+
+/// Listening behind, the sound still to come is from before the watch
+/// moved: however it came to a new position, or was held, none of that
+/// sound is read there (#3710).
+#[test]
+fn no_late_sound_is_read_in_a_new_position() {
+    // By hand, or held and let go at rest: what's still to come is masked
+    // or settles at once.
+    type Way = fn(&mut TimegrapherApp);
+    let by_hand: [(&str, bool, Way); 11] = [
+        ("a pick, no stand", false, |a| {
+            a.pick_position(Position::CrownDown)
+        }),
+        ("a pick, its stand not connected", true, |a| {
+            a.stands.lister = |_| Vec::new();
+            a.pick_position(Position::CrownDown);
+        }),
+        ("its stand not known, said by hand", true, |a| {
+            let id = a.station().stand.clone().unwrap();
+            a.stand_motion(&id).set_lost(true);
+            a.list_stands();
+            a.not_known_from(5.0);
+            assert_eq!(a.not_known_open(), Some(5.0));
+            a.stands.lister = |_| Vec::new();
+            a.pick_position(a.bench.take.position);
+            assert_eq!(a.not_known_open(), None);
+        }),
+        ("Resume, the stand at rest", true, |a| {
+            a.e_stop();
+            a.held_span();
+            assert!(a.held_here());
+            a.all_clear();
+            assert!(!a.held_here());
+        }),
+        ("a test started", false, |a| {
+            a.pick_position(Position::CrownDown);
+            a.bench.recording.behind = Instant::now().checked_sub(Duration::from_secs(50));
+            a.begin_guided_test(crate::guided::Kind::Positions, None, false);
+        }),
+        ("a test started where the card is", false, |a| {
+            a.begin_guided_test(crate::guided::Kind::Positions, None, false);
+        }),
+        ("a test's next position", false, |a| {
+            a.bench.test.guided = Some(crate::guided::Test::new().timed(1.0, 2.0));
+            let t = a.bench.test.guided.as_mut().unwrap();
+            t.tick(10.0);
+            t.tick(HEARD);
+            a.apply_guided_action(crate::guided::Action::Next, HEARD);
+        }),
+        ("a test paused and resumed", false, paused_and_resumed),
+        ("a test restarted", false, restarted),
+        (
+            "a stand's test paused and resumed",
+            true,
+            paused_and_resumed,
+        ),
+        ("a stand's test restarted", true, restarted),
+    ];
+    for (k, (way, stand, act)) in by_hand.into_iter().enumerate() {
+        let log = Log::default();
+        open_fakes(&log);
+        let (mut app, _gone) = listening(&format!("late-{k}"));
+        if !stand {
+            app.station_mut().stand = None;
+        }
+        assert_eq!(heard(&app), HEARD);
+        app.bench.recording.behind = Instant::now().checked_sub(Duration::from_secs(50));
+        act(&mut app);
+        let mut spans = app.bench.take.masked.clone();
+        match app.bench.test.guided.as_mut() {
+            Some(t) => {
+                // The frame of the press.
+                t.tick(HEARD);
+                assert!(matches!(
+                    t.tick(HEARD + LATE),
+                    crate::guided::Phase::Settling(_)
+                ));
+                spans.extend([HEARD, HEARD + LATE].map(|s| (s, t.settling_left(s).unwrap() + s)));
+            }
+            None => spans.extend(app.bench.session.settles()),
+        }
+        assert!(
+            covers(spans.clone(), HEARD, HEARD + LATE + 1.0),
+            "{way}: {spans:?}"
+        );
+    }
+}
+
+/// The same turned by the stand: it waits for the sound of its arrival,
+/// however often it is stopped, or lent to Set Up, meanwhile.
+#[test]
+fn no_late_sound_is_read_where_the_stand_turned_the_watch() {
+    for (k, way) in ["a pick", "stopped there", "Set Up opened there"]
+        .iter()
+        .enumerate()
+    {
+        let log = Log::default();
+        let release = Arc::new(AtomicBool::new(true));
+        open_fakes_holding(&log, CorePosition::H9, &release);
+        let (mut app, _gone) = listening(&format!("late-stand-{k}"));
+        app.pick_position(Position::CrownDown);
+        let behind = Instant::now() - Duration::from_secs(50);
+        app.bench_stands()[0].hears(Some(behind));
+        app.bench.recording.behind = Some(behind);
+        let there = |a: &mut TimegrapherApp| {
+            let began = Instant::now();
+            while !a.bench_stands()[0].catching_up() {
+                assert!(began.elapsed() < Duration::from_secs(5), "never there");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        there(&mut app);
+        if k > 0 {
+            app.e_stop();
+            // Read where it stopped, for All Clear, the sound still behind.
+            let began = Instant::now();
+            while app.bench_held_at().is_none() {
+                assert!(began.elapsed() < Duration::from_secs(5), "never read");
+                app.follow_card_turn_at(Some(HEARD));
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            if k == 2 {
+                app.bench_stands()[0].lend();
+                let began = Instant::now();
+                while !app.bench_stands()[0].lent() {
+                    assert!(began.elapsed() < Duration::from_secs(5), "never lent");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                release.store(false, Ordering::Relaxed);
+            }
+            let held = Instant::now();
+            app.all_clear();
+            // Nor is sound from while it was held read, and the arrival
+            // from before is no answer to the turn back.
+            app.bench_stands()[0].hears(Some(held));
+            app.follow_card_turn_at(Some(HEARD));
+            assert!(app.bench.test.card_turn.is_some(), "{way}: let go");
+            release.store(true, Ordering::Relaxed);
+            there(&mut app);
+        }
+        for s in [21.0, 45.0, 69.0] {
+            app.follow_card_turn_at(Some(s));
+            assert!(app.bench.test.card_turn.is_some(), "{way}: waits at {s}");
+        }
+        app.bench_stands()[0].hears(Some(Instant::now()));
+        app.follow_card_turn_at(Some(HEARD + LATE));
+        assert!(app.bench.test.card_turn.is_none(), "{way}");
+        let mut spans = app.bench.take.masked.clone();
+        spans.extend(app.bench.session.settles());
+        assert!(
+            covers(spans.clone(), HEARD, HEARD + LATE + 1.0),
+            "{way}: {spans:?}"
+        );
+    }
+}
+
+/// Whether `spans` leave nothing between `from` and `to`.
+fn covers(mut spans: Vec<(f64, f64)>, from: f64, to: f64) -> bool {
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let reach = |at: f64, s: &(f64, f64)| if s.0 <= at { at.max(s.1) } else { at };
+    spans.iter().fold(from, reach) >= to
+}
+
+/// How late the listening is, from the blocks taken in: none once the
+/// queue is empty, unless the gap rule holds some of them; none for a
+/// recording replayed, heard long ago; none once stopped or opened anew.
+#[test]
+fn listening_is_late_only_while_sound_waits() {
+    use timegrapher_core::capture::{Block, Event};
+    let (mut app, _gone) = listening("late-s");
+    let ago = std::time::SystemTime::now() - Duration::from_secs(60);
+    let send = |a: &mut TimegrapherApp, at: &[u64]| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        a.bench.recording.capture.as_mut().unwrap().rx = rx;
+        for &k in at {
+            let block = Block {
+                samples: vec![0.0; 48_000],
+                at: ago + Duration::from_secs(k),
+            };
+            tx.send(Event::Audio(block)).unwrap();
+        }
+        tx
+    };
+    let all = Duration::from_secs(20);
+    let tx = send(&mut app, &[0, 1, 2, 3]);
+    assert_eq!(app.late_s(), 0.0);
+    app.poll_for(Duration::ZERO);
+    assert!(app.late_s() > 45.0, "{}", app.late_s());
+    app.poll_for(all);
+    assert_eq!(app.late_s(), 0.0);
+    drop(tx);
+    // Held, as 5 s are missing before it: late from when it came.
+    let tx = send(&mut app, &[9]);
+    app.poll_for(all);
+    assert!(app.bench.recording.behind.is_some(), "held");
+    drop(tx);
+    // Late already, a held block changes nothing.
+    app.bench.recording.behind = Instant::now().checked_sub(Duration::from_secs(50));
+    let tx = send(&mut app, &[10, 11]);
+    app.poll_for(Duration::ZERO);
+    assert!(app.late_s() > 45.0, "{}", app.late_s());
+    drop(tx);
+    app.bench.recording.input_opened();
+    assert_eq!(app.late_s(), 0.0);
+    app.bench.recording.capture.as_mut().unwrap().is_file = true;
+    let _tx = send(&mut app, &[0, 1, 2, 3]);
+    app.poll_for(Duration::ZERO);
+    assert_eq!(app.late_s(), 0.0, "a recording");
+    app.bench.recording.behind = Instant::now().checked_sub(Duration::from_secs(50));
+    app.stop_listening();
+    assert_eq!(app.late_s(), 0.0, "stopped");
+}
