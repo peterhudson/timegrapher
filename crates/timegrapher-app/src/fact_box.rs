@@ -272,13 +272,15 @@ impl FactBox {
 
     /// The rows drawn and where: those [`Self::shown`] keeps, in the top
     /// left corner, or the top right where the trace runs under the left
-    /// and not the right. Where the trace runs under both top corners the
-    /// box keeps fewer rows, Unlock to Drop last. Where even one row would
-    /// sit on it in both, all the rows go in the bottom corner the trace
-    /// leaves clear, the emptier of two ([`emptiest`]), or else top left
-    /// anyway, on the box's plate: a fact is never dropped (Hugh, #1626).
-    /// A layout other than the one last drawn must clear the trace by
-    /// [`FACT_HOLD`] more.
+    /// and not the right. Where the trace runs under both top corners, a
+    /// box with a shed order takes a bottom corner the trace leaves clear,
+    /// the emptier of two ([`emptiest`]), before it sheds a row, and never
+    /// sheds a row left out of that order (#2186); another keeps fewer
+    /// rows, Unlock to Drop last. Where even those would sit on it in
+    /// every corner tried, all the rows go in a clear bottom corner, or
+    /// else top left anyway, on the box's plate: a fact is never dropped
+    /// (Hugh, #1626). A layout other than the one last drawn must clear
+    /// the trace by [`FACT_HOLD`] more.
     pub(crate) fn layout(&self, t: &egui_plot::PlotTransform) -> (Vec<usize>, egui::Rect) {
         let (shown, r, _) = self.placed(t);
         (shown, r)
@@ -295,12 +297,70 @@ impl FactBox {
     /// shedding a row, a box that flows tries its rows in two columns,
     /// half as tall, in either corner.
     fn placed(&self, t: &egui_plot::PlotTransform) -> (Vec<usize>, egui::Rect, usize) {
-        let (shown, r, cols, _) = self.placed_in(t);
+        let (shown, r, cols, _) = self.placed_in(t, None);
         (shown, r, cols)
     }
 
-    /// As [`Self::placed`], with the corner taken.
-    fn placed_in(&self, t: &egui_plot::PlotTransform) -> (Vec<usize>, egui::Rect, usize, Corner) {
+    /// As [`Self::layout`], in the corner the pane's boxes share, if any
+    /// ([`share_corner`]).
+    pub(crate) fn layout_shared(
+        &self,
+        ctx: &egui::Context,
+        t: &egui_plot::PlotTransform,
+    ) -> (Vec<usize>, egui::Rect) {
+        let (shown, r, _, _) = self.placed_in(t, self.shared(ctx));
+        (shown, r)
+    }
+
+    /// Where the corner shared with the pane's other boxes is kept.
+    fn shared_id(&self) -> egui::Id {
+        self.held.with("shared")
+    }
+
+    fn shared(&self, ctx: &egui::Context) -> Option<Corner> {
+        ctx.data(|d| d.get_temp::<Option<Corner>>(self.shared_id()))
+            .flatten()
+    }
+
+    /// How much further from the trace `n` rows at `at` must be: none
+    /// for the layout last drawn.
+    fn hold(&self, n: usize, at: Corner) -> f32 {
+        if self.was.is_none_or(|w| w == (n, at)) {
+            0.0
+        } else {
+            FACT_HOLD
+        }
+    }
+
+    /// Every row the plot has room for in the corner `at`, and its
+    /// columns, where the trace leaves that clear.
+    fn whole_at(&self, t: &egui_plot::PlotTransform, at: Corner) -> Option<(egui::Rect, usize)> {
+        let all = self.shown(t).len();
+        self.column_tries(*t.frame(), all.max(1))
+            .into_iter()
+            .find_map(|cols| {
+                let (tl, tr, bl, br) = self.four(t, all.max(1), cols);
+                let more = self.hold(all, at);
+                let (r, covered) = match at {
+                    Corner::TopLeft => (tl, self.covers(t, tl, more)),
+                    Corner::TopRight => (tr, self.covers(t, tr, more)),
+                    Corner::BottomLeft => (bl, self.covers_from(t, bl, more)),
+                    Corner::BottomRight => (br, self.covers_from(t, br, more)),
+                };
+                (!covered).then_some((r, cols))
+            })
+    }
+
+    /// As [`Self::placed`], with the corner taken: `shared`, where every
+    /// row is clear of the trace there.
+    fn placed_in(
+        &self,
+        t: &egui_plot::PlotTransform,
+        shared: Option<Corner>,
+    ) -> (Vec<usize>, egui::Rect, usize, Corner) {
+        if let Some((at, (r, cols))) = shared.and_then(|at| Some((at, self.whole_at(t, at)?))) {
+            return (self.shown(t), r, cols, at);
+        }
         let frame = *t.frame();
         let shown = self.shown(t);
         let all = shown.len();
@@ -309,18 +369,35 @@ impl FactBox {
             let r = self.corners(t, all.max(1), first_cols).0;
             return (shown, r, first_cols, Corner::TopLeft);
         }
-        let hold = |n: usize, at: Corner| {
-            if self.was.is_none_or(|w| w == (n, at)) {
-                0.0
-            } else {
-                FACT_HOLD
-            }
+        let trace: Vec<egui::Pos2> = self
+            .tops
+            .iter()
+            .map(|p| egui::pos2(t.position_from_point_x(p[0]), t.position_from_point_y(p[1])))
+            .collect();
+        // The rows, however many, in a bottom corner the trace leaves clear.
+        let bottom = |n: usize| {
+            self.column_tries(frame, n).into_iter().find_map(|cols| {
+                let (_, _, left, right) = self.four(t, n, cols);
+                let clear: Vec<(egui::Rect, Corner)> =
+                    [(left, Corner::BottomLeft), (right, Corner::BottomRight)]
+                        .into_iter()
+                        .filter(|&(r, at)| !self.covers_from(t, r, self.hold(n, at)))
+                        .collect();
+                emptiest(&clear, |c| c.0, &trace).map(|&(r, at)| (r, cols, at))
+            })
         };
-        for n in (1..=all).rev() {
+        // A box with a shed order never sheds the rows left out of it.
+        let ordered = !self.shed.is_empty();
+        let least = if ordered {
+            (self.rows.len() - self.shed.len()).clamp(1, all)
+        } else {
+            1
+        };
+        for n in (least..=all).rev() {
             for cols in self.column_tries(frame, n) {
                 let (left, right) = self.corners(t, n, cols);
                 for (r, at) in [(left, Corner::TopLeft), (right, Corner::TopRight)] {
-                    if !self.covers(t, r, hold(n, at)) {
+                    if !self.covers(t, r, self.hold(n, at)) {
                         let kept = if self.keep.is_some() {
                             shown[shown.len() - n..].to_vec()
                         } else {
@@ -330,22 +407,15 @@ impl FactBox {
                     }
                 }
             }
-        }
-        let trace: Vec<egui::Pos2> = self
-            .tops
-            .iter()
-            .map(|p| egui::pos2(t.position_from_point_x(p[0]), t.position_from_point_y(p[1])))
-            .collect();
-        for cols in self.column_tries(frame, all) {
-            let (_, _, left, right) = self.four(t, all, cols);
-            let clear: Vec<(egui::Rect, Corner)> =
-                [(left, Corner::BottomLeft), (right, Corner::BottomRight)]
-                    .into_iter()
-                    .filter(|&(r, at)| !self.covers_from(t, r, hold(all, at)))
-                    .collect();
-            if let Some(&(r, at)) = emptiest(&clear, |c| c.0, &trace) {
-                return (shown, r, cols, at);
+            // It takes a bottom corner before it sheds one (#2186).
+            if ordered {
+                if let Some((r, cols, at)) = bottom(n) {
+                    return (self.kept(n), r, cols, at);
+                }
             }
+        }
+        if let Some((r, cols, at)) = bottom(all) {
+            return (shown, r, cols, at);
         }
         let r = self.corners(t, all, first_cols).0;
         (shown, r, first_cols, Corner::TopLeft)
@@ -415,7 +485,7 @@ impl egui_plot::PlotItem for FactBox {
         transform: &egui_plot::PlotTransform,
         shapes: &mut Vec<egui::Shape>,
     ) {
-        let (shown, r, cols, at) = self.placed_in(transform);
+        let (shown, r, cols, at) = self.placed_in(transform, self.shared(ui.ctx()));
         // Kept for the next frame's layout, as `held` reads it.
         ui.ctx()
             .data_mut(|d| d.insert_temp(self.held, (shown.len(), at)));
@@ -445,6 +515,33 @@ impl egui_plot::PlotItem for FactBox {
 
     fn base_mut(&mut self) -> &mut egui_plot::PlotItemBase {
         &mut self.base
+    }
+}
+
+/// Keeps a pane's facts boxes, each with its plot as drawn, in one corner:
+/// where they would each take a different one, the first that every trace
+/// leaves clear for all of its box's rows, from the next frame on. With no
+/// such corner, each keeps its own.
+pub(crate) fn share_corner(ctx: &egui::Context, boxes: &[(FactBox, egui_plot::PlotTransform)]) {
+    let mut own = boxes.iter().map(|(b, t)| b.placed_in(t, None).3);
+    let first = own.next();
+    let shared = if own.all(|at| Some(at) == first) {
+        None
+    } else {
+        [
+            Corner::TopLeft,
+            Corner::TopRight,
+            Corner::BottomRight,
+            Corner::BottomLeft,
+        ]
+        .into_iter()
+        .find(|&at| boxes.iter().all(|(b, t)| b.whole_at(t, at).is_some()))
+    };
+    for (b, _) in boxes {
+        if b.shared(ctx) != shared {
+            ctx.data_mut(|d| d.insert_temp(b.shared_id(), shared));
+            ctx.request_repaint();
+        }
     }
 }
 
