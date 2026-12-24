@@ -805,9 +805,10 @@ type ScopeSound = (Option<(Vec<f32>, f64, f64)>, Option<String>);
 
 /// One Beat at `end`, seconds, on the Scope and the Paper Strip: it
 /// follows the beat rate of the watch heard then, also once Auto has let
-/// that rate go (#3810), 28,800 bph until known.
+/// that rate go (#3810), core's [`LiveAnalyzer::UNKNOWN_BPH`] until known.
 pub(super) fn beat_s_at(live: &LiveAnalyzer, end: f64) -> f64 {
-    timegrapher_core::power_reserve::beat_s(live.bph_at(end))
+    let bph = live.bph_at(end).unwrap_or(LiveAnalyzer::UNKNOWN_BPH);
+    3600.0 / f64::from(bph.max(1))
 }
 
 /// Where a beat's trace is kept: the take, and the beat's index and time
