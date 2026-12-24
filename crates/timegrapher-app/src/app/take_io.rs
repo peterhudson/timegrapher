@@ -1550,7 +1550,8 @@ impl TimegrapherApp {
     }
 
     /// Open a recording as `open_recording` does; with `no_watch`, no
-    /// watch stays picked once it opens (Just Open It).
+    /// watch stays picked once it opens (Just Open It). Asked for by the
+    /// user (`ask`), a take another tab has shows that tab instead.
     pub(super) fn open_recording_as(&mut self, path: &Path, ask: bool, no_watch: bool) {
         let p = match &self.library {
             Ok(Some(l)) => library::named_in(&l.root, path),
@@ -1558,7 +1559,17 @@ impl TimegrapherApp {
         };
         let path = p.clone();
         let path = path.as_path();
-        if self.behind_save(move |a| a.open_recording_as(&p, ask, no_watch)) {
+        if ask && self.goes_to_its_tab(path) {
+            return;
+        }
+        // Once the save is written, this may be a tab not on show, and the
+        // take opened in another meanwhile: then no tab turns (#3943).
+        let after_save = move |a: &mut Self| match a.hidden.iter().any(|b| b.has_take(&p).is_some())
+        {
+            true => a.info_msg(format!("\"{}\" is already open.", capture_label(&p))),
+            false => a.open_recording_as(&p, ask, no_watch),
+        };
+        if self.behind_save(after_save) {
             return;
         }
         if self.analysis_save_busy() || self.saving_busy() {

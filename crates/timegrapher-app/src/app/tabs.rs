@@ -658,18 +658,56 @@ impl TimegrapherApp {
     pub(super) fn open_take_tab(&mut self, take: PathBuf) {
         let back = (self.shown_at, self.watches_view.view);
         self.watches_view.view = View::Bench;
-        let held = (0..self.bench_count()).find(|&i| {
-            let b = self.bench_at(i);
-            b.take_on_show().as_ref() == Some(&take) || b.take_held().as_ref() == Some(&take)
-        });
-        if let Some(i) = held {
-            return self.show_bench(i);
+        if let Some((i, held)) = self.tab_with(&take) {
+            return self.show_tab_with(i, &take, &held);
         }
         let i = self.add_take_bench(&take);
         self.show_bench(i);
         self.bench.back_to = Some(back);
         self.open_picked(take);
         self.take_tab_settled();
+    }
+
+    /// The tab that already has the take at `path`, showing it or saving
+    /// into it, the one on show first, and that take as the tab has it.
+    /// Two tabs with one take would each save its marks over the other's
+    /// ([`timegrapher_core::take_path::shares_marks`], #3943).
+    fn tab_with(&self, path: &Path) -> Option<(usize, PathBuf)> {
+        let on_show = std::iter::once(self.shown_at);
+        on_show
+            .chain((0..self.bench_count()).filter(|&i| i != self.shown_at))
+            .find_map(|i| Some((i, self.bench_at(i).has_take(path)?)))
+    }
+
+    /// Show tab `i`, which has `held`, asked for `path`. Where one is only
+    /// a recording in the other, the status line says so, in words that stay
+    /// so on any tab turned to since.
+    fn show_tab_with(&mut self, i: usize, path: &Path, held: &Path) {
+        self.show_bench(i);
+        let (asked, held_name) = (capture_label(path), capture_label(held));
+        match (path.is_dir(), held.is_dir()) {
+            (false, true) => self.info_msg(format!(
+                "\"{asked}\" is part of \"{held_name}\", which is already open."
+            )),
+            (true, false) => self.info_msg(format!(
+                "\"{held_name}\", a recording in \"{asked}\", is already open."
+            )),
+            _ => {}
+        }
+    }
+
+    /// Whether another tab already has the take at `path`: that tab shows,
+    /// and nothing is opened (#3943). A take the tab on show has is opened
+    /// there again.
+    pub(super) fn goes_to_its_tab(&mut self, path: &Path) -> bool {
+        match self.tab_with(path) {
+            Some((i, held)) if i != self.shown_at => {
+                self.watches_view.view = View::Bench;
+                self.show_tab_with(i, path, &held);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// A take's own tab holds its take, or a plan run opened over it, and

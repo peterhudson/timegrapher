@@ -67,7 +67,11 @@ in a tab of its own, named for the take. That tab belongs to no station
 and never listens: Listen, the tests' New Take and Quick Listen are
 greyed or say so there, and the microphone setup waits for a station's
 tab. Opening a take some tab already shows, or records into, goes to
-that tab. A take's tab shows **×** on hover; closing it keeps nothing
+that tab, however it is opened: from **+**, Watches or the File menu, or
+dropped on the window. So does opening a recording in that take, or the
+folder of a recording a tab shows; the status line then says which the
+tab has. A take can't be open twice, so no tab saves its masks and
+positions over another's. A take's tab shows **×** on hover; closing it keeps nothing
 for a station. Take tabs are not reopened at the next start.
 
 A station's tab has no **×**: it goes only with its station, by Remove

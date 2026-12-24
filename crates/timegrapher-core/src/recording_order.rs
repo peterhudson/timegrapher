@@ -76,7 +76,7 @@ pub fn recordings_in(path: &Path, listed: &[String]) -> Result<Vec<PathBuf>, Str
 /// (#503), whether or not its WAV is deleted yet; any other path as it
 /// is. A take's hour can be kept as FLAC while it is read (the recorder
 /// keeps the hour closed at a Stop so on a thread of its own, #2945).
-fn as_kept(p: &Path) -> PathBuf {
+pub(crate) fn as_kept(p: &Path) -> PathBuf {
     let f = crate::flac::flac_path(p);
     match crate::flac::is_wav(p) && f.is_file() {
         true => f,
