@@ -169,6 +169,37 @@ fn a_complication_test_finds_the_drop_with_it_on() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// On Auto off every standard rate, the Copy text's Beat Rate line gives
+/// the rate heard, not the standard rate it was read against (#3882). The
+/// first stretch's reading is given the caveat such a watch's has.
+#[test]
+fn a_complication_test_copies_the_beat_rate_heard_off_every_standard() {
+    use timegrapher_core::{measure::Caveat, timing::OffStandard};
+    let (mut app, base, tx) = measured("off-standard");
+    let about = app.guided_about();
+    let beat_rate = |app: &TimegrapherApp| {
+        let text = guided::export_text(app.complication_test().unwrap(), &about, '\t');
+        let line = text.lines().find(|l| l.starts_with("Beat Rate (bph)\t"));
+        line.unwrap_or_else(|| panic!("{text}")).to_string()
+    };
+    assert_eq!(beat_rate(&app), "Beat Rate (bph)\t28800");
+    let readings = app.bench.test.guided.as_mut().unwrap().readings.as_mut();
+    let first = &mut readings.unwrap()[0];
+    assert_eq!(first.bph_set, None, "on Auto");
+    first
+        .measurement
+        .caveats
+        .push(Caveat::OffStandardRate(OffStandard {
+            bph_measured: 17571.0,
+            bph_measured_se: None,
+            below: None,
+            above: None,
+        }));
+    assert_eq!(beat_rate(&app), "Beat Rate (bph)\tAuto, 17571 bph heard");
+    drop(tx);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A Complication Test heard pass by pass, as the window hears a watch,
 /// on a synthetic take whose rate wanders: its stretches `each` seconds
 /// after `settle`, Off then On, and Stop Test pressed `stop_s` seconds in.
