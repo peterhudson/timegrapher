@@ -306,6 +306,65 @@ impl LiveAnalyzer {
         }
     }
 
+    /// Whether the last [`measure::SHORT_SPAN_S`] before `to` is a watch at
+    /// another rate than Auto's lock, `bph`: knocks as a watch is put back
+    /// were in the lock's own guess, and every beat it finds can be good
+    /// (#3763). The timing hears no watch at `bph`, and hears one at the
+    /// rate the sound held (`buf`) guesses ([`held_guess`]), its beats
+    /// filled ([`LOCK_GOOD_SHARE`]) and near a standard rate; all of it since
+    /// the lock, so one goes at most once in that span, and clear of breaks,
+    /// masks and silence. Asked once in each [`measure::RATE_WINDOW_STEP_S`].
+    /// A rate set is never let go (Norm on #3763).
+    pub(super) fn heard_at_another_rate(&mut self, buf: &[f32], bph: u32, to: f64) -> bool {
+        let since = to - measure::SHORT_SPAN_S;
+        let locked_from = self.locks.0.last().map_or(0.0, |l| l.from_s);
+        let clear_from = locked_from.max(self.silence_to.unwrap_or(0.0));
+        let auto = self.found_bph && self.cfg.analysis.bph.is_none();
+        if !auto || clear_from > since || to < self.other_rate_due {
+            return false;
+        }
+        self.other_rate_due = to + measure::RATE_WINDOW_STEP_S;
+        if self.timing_hears_at(bph, to) {
+            return false;
+        }
+        let guess = self.guess_held(buf, to);
+        // The locked rate or a whole fraction of it is the same watch, one
+        // side of it gone quiet, say, not another: no beats to find.
+        if bph.is_multiple_of(guess) {
+            return false;
+        }
+        // The beats found at the rate guessed, not the lock's numbered
+        // again, from a little before, while the filters settle.
+        let first = (((since - 0.25) * self.fs).max(0.0) as u64).max(self.buf0);
+        let Some(x) = buf.get((first - self.buf0) as usize..) else {
+            return false;
+        };
+        let a = &self.cfg.analysis;
+        let env = envelope(x, self.fs, &a.envelope);
+        let escapement = a.amplitude.escapement;
+        let d = crate::templates::detect_for_first_seconds(&env, self.fs, guess, escapement);
+        let off = first as f64 / self.fs;
+        let peaks: Vec<Beat> = (d.beats.into_iter())
+            .map(|b| Beat {
+                time: b.time + off,
+                ..b
+            })
+            .filter(|b| b.time >= since && b.time < to)
+            .collect();
+        // A few knocks can fall in time at a rate: a watch fills its beats.
+        let good = peaks.iter().filter(|b| b.is_good()).count();
+        let slots = (measure::SHORT_SPAN_S * f64::from(guess) / 3600.0).floor();
+        // And they beat within reach of a standard rate, not the lock's (a
+        // 17,280 watch can be guessed as 18,000) or a fraction of it: with
+        // knocks beside it, two in three beats of a 28,800 watch fitted
+        // 19,800, some 2,600 s/d slow.
+        let near = crate::timing::lock_rate(&peaks, guess, &[])
+            .and_then(|r| crate::timing::OffStandard::nearest_in_reach(guess, r));
+        good as f64 >= LOCK_GOOD_SHARE * slots
+            && by_timing::timing_hears_peaks(&peaks, guess, to, &self.pass_cuts(to))
+            && near.is_some_and(|n| !bph.is_multiple_of(n))
+    }
+
     /// Whether the lock that holds at `t` (the latest found by then) is
     /// off every standard rate on Auto ([`crate::timing::OffStandard::of`],
     /// Norm on #2223 and #2316): judged once, on its first
@@ -423,6 +482,7 @@ impl LiveAnalyzer {
         (self.quiet_passes, self.lost_passes) = (1, 0);
         self.doubt = None;
         self.held_guess = HeldGuess::default();
+        self.other_rate_due = 0.0;
     }
 
     /// At a pause, with Auto: the watch is the rate heard as a watch the

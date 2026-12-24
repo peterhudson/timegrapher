@@ -429,7 +429,7 @@ A pane never prints lines of text beside or above its plot. Each kind of text ha
 | Full findings, statistics, method, what greys mean | The Info panel, opened by "i" (section 9) | Steadiness views |
 | How to use the pane: steps, what a control does | "?" | every pane |
 
-- **Facts box:** rows of a grey name and its value, with values right-aligned. The box is the plot's background at 80%, drawn under the data, so the trace always shows. It goes in the corner the data leaves emptiest, and in the same corner on every plot of a pane. On a short plot, it sheds rows into the hover, keeping the most important.
+- **Facts box:** rows of a grey name and its value, with values right-aligned. The box is the plot's background at 80%, drawn under the data, so the trace always shows. It goes in the corner the data leaves emptiest, and in the same corner on every plot of a pane; where no corner is clear on all of them, only the box that has to move does. On a short plot, it sheds rows into the hover, keeping the most important.
 - **No text touches an axis or a gridline.** A name or value on a plot sits on a box of the plot's colour, as the profile's mark names do, or in a gap between gridlines.
 - **A pane's own description** ("Rate at each amplitude as the watch runs down.") opens its Info panel. It is not printed on the pane.
 

@@ -116,7 +116,7 @@ readings: anything that compares two documents should leave `software` out.
 | `watches` | `watches list [--all] [--library DIR] --json` | the app's library of watches, read only: `library`, `bytes`, `watches[]` (`id`, `name`, `calibre`, `bph`, `lift_deg`, `archived`, `takes` (how many), `bytes`, `newest_started_utc`), `unsorted` (how many takes Quick Listen made are not yet filed under a watch), `unreadable[]`, `caveats[]` (none yet) (see [`watches`](#watches)) |
 | `watch` | `watches show NAME [--library DIR] --json` | one watch, or `Unsorted`: `library`, `id`, `name`, `unsorted`, `folder`, `calibre`, `bph`, `lift_deg`, `notes`, `archived`, `fields[]` (`label`, `kind`, `value`), `full_wind` (when it was last fully wound, UTC, as the app's Listen card Wind field or a test's Start gave it, and back to what it was before that Start once the test's take is thrown away; null where not given, and once a Power Reserve Test found the watch stopped), `photos` (how many), `bytes`, `takes[]` newest first (`path`, `name`, `started_utc`, `named_start` (only for a take with no `started_utc` whose folder's name gives its start: `2026-10-22T09:10`, in the recording computer's time, no zone; left out otherwise), `duration_s`, `positions[]`, `audio`, `incomplete`, `bytes`, `reading` (null for a take a stand turned through positions, whose `positions[]` are those it measured, in the order first visited: `session` gives each one's reading; and for a test stopped before any position was measured), `at_end`, `wind_h` (hours from full wind to its start; null where the wind was not given, never taken as full wind), `notes` (the person's own note on the take, the top-level `notes` of its `session.toml`, as typed; null where it has none)), `unreadable[]`, `caveats[]` (none yet) |
 | `watches-change` | `watches new\|edit\|add-take\|move-take\|note\|keep-analysis-only\|delete-take\|add-photos\|delete-photo … --json` | what a change did: `action`, `watch` (`id`, `name`, `folder`), `take`, `photos[]`, `left`, `settings_changed`, `caveats[]` (see [Changing the watches](#changing-the-watches)) |
-| `devices` | `devices --json` | `devices[]`: `id`, `name`, `manufacturer`, `is_default`, `default_config`, `supported[]` (`min_channels`, `max_channels`, `min_sample_rate`, `max_sample_rate`, `sample_format`), `kept_id` (the id to keep it by: on Linux a USB card's input by its USB port path, `alsa:usb:1-2,DEV=0`, which `--device` also takes to listen (a clock correction is set by `name`, not by a port path or a new `id`); else `id`), `sure` (false where `kept_id` is a Linux card's number, or the name of a USB card, and another input offered has its name, or two inputs share the id; among the inputs listed now) |
+| `devices` | `devices --json` | `devices[]`: `id`, `name`, `manufacturer`, `is_default`, `default_config`, `supported[]` (`min_channels`, `max_channels`, `min_sample_rate`, `max_sample_rate`, `sample_format`), `kept_id` (the id to keep it by: on Linux a USB card's `hw:` input by its USB port path, `alsa:usb:1-2,DEV=0`, which `--device` also takes to listen (a clock correction is set by `name`, not by a port path or a new `id`); else `id`), `sure` (false where `kept_id` is a Linux card's number, or the name of a USB card, and another input offered has its name, or two inputs share the id; among the inputs listed now) |
 | `usb_agc` | `devices --agc --json` (`--agc-off`, `--agc-on` to set it) | macOS: each USB microphone's automatic gain switch, read over USB. `microphones[]`: `name`, `vendor_id`, `product_id`, `control` (`interface`, `unit`, `channel`, `volume`), `before` (the switch as read), `after` (read back after `--agc-off` or `--agc-on`, else null), `volume_db` (capture volume: current, lowest, highest), `error` (only when a request failed). On Windows the switch is the system's own control for each input that has one (the Sound control panel's "AGC"), and each entry carries only `name`, `before`, `after` and `error`. The microphone turns the switch on again when it is plugged in. On Linux the command fails and names the mixer instead. |
 | `doctor` | `doctor --json` | Schema `timegrapher.doctor/2`. `source`, `check`, `mixer`, `fixes[]`, `applied`, `after` (below). Version 2 removed `verdict`, `check.signal_band`, `issues[].severity`, `issues[].advice` and the `noisy` issue. |
 | `record` | `record FOLDER --position P --json` | (`record/3`; version 3: where no regular beat is heard, or none yet while the verdict waits under 10 s, `check.beats_found` is 0; `check.bph` is the rate set, else the rate listening locked at while the verdict waits, else null (core `measure::rate_given`), and `check.beats_expected` is null wherever no beats are counted, whatever the rate set, #2738) `input.settings` (`bph`, `lift_deg`, `lift_known`, `lift_from`: where the lift angle came from, `given` for this take, `take` from the session file, `calibre` from the table, or `default`; `calibre`, `device`, `seconds`), `take` (the take's folder), `library_watch` (the library watch the session folder was made under, without a FOLDER; else null), `session_file` (the session file the take was added to), `position`, `wind_h` (null when not given), `seconds` (the seconds of sound recorded, which `input.settings.seconds`, the time asked for, can exceed), `stopped_early` (true when `--stop-file` ended the recording), `source`, `sample_rate`, `check` (`from_s`, `to_s`: the stretch read, after the settling time; `watch_heard`, `timing_scatter_ms` and `timing_scatter_fraction` (the median timing scatter over the whole take, in ms and as a share of the beat; 2% or more is no regular beat), `bph`, `beats_found`, `beats_expected`, `rate_s_per_day`, `bph_measured` and `bph_measured_se` (the beat rate heard from that rate, as for `analyze`; off every standard rate, the caveat `off_standard_rate`'s; left out with no rate), `amplitude_deg`, `beat_error_ms` (signed: from the unlock, else from the drop where the unlock is not found, as `session`'s reading gives it), `clipping`; `watch_heard` and `clipping` cover the whole take; the readings are those `session` gives for a take by itself (beside others, `session` leaves out one holding under 10 s after its Settle), null when no regular beat is found or the stretch after settling is too short; `caveats[]`: why there are none, each as `session`'s reading codes it: `no_watch` with its `reason`, and `set_rate_disagrees` with the rate `heard`, where the take beats at another rate than the one set; empty where a watch is heard, and where the reason is `no_beat_sound`, #3472); `record/1` also had `verdict` (`ok`, `no_watch_heard`, `clipping`) and left a take with no watch heard or clipping out of the session; see [`record`](#record) |
@@ -820,10 +820,10 @@ as long over a `move` as real ones do; a real stand ignores it.
 Nothing moves unless the action says so: `list`, `read`, `release` and
 `set-bus-id` move nothing. Every move starts from where the servo reads
 and ends with its torque off, so it makes no sound while a take records.
-A servo that a stand in the store has set up (direction, zero and limits)
-moves only inside its limits and never through the gap between them. One
-that isn't set up moves only by `jog` or `wiggle`, along its raw counts,
-by at most 15° a jog, and never across its encoder's seam (count 4095 to
+`move` turns only a stand that is set up, as `list` gives it (#3830); any
+other moves only by `jog` or `wiggle`. A servo with a direction, zero and
+limits in the store moves only inside its limits and never through the gap
+between them. One without them jogs along its raw counts, by at most 15° a jog, and never across its encoder's seam (count 4095 to
 0). Every move is checked before anything turns: a refused move (one a
 limit, the gap or the seam stops, or a servo read in the gap) exits 1
 and moves nothing, and the message says what to do from where the servo
@@ -933,18 +933,20 @@ stand kept with the servo.
   stand in the store is on a board with no serial number, or another such
   board is plugged in: that name may be the other board's, so check which stand it
   is before using it) and `stands` (each `rotation_bus_id`,
-  `tilt_bus_id`, `set_up`); and
+  `tilt_bus_id`, `set_up`: matched in Set Up, with each servo's limits kept and
+  its encoder's seam outside them, as the app counts it); and
   `store`, the store's path (null with no settings folder); `store_error`
   only when the store can't be read.
 - `read`: `controller` (the port opened) and `servos`, each `bus_id`,
   `raw` (0 to 4095), `torque_on`, `faults` (any of `voltage`, `encoder`,
   `temperature`, `current`, `overload`), `role` (`rotation`, `tilt`, or
-  null in no stand), `set_up`, `angle_deg` (null when not set up or in
-  the gap) and `outside` (`past_high_deg`, `short_of_low_deg`; null
-  unless set up and in the gap; high is the clockwise or
+  null in no stand), `set_up` (its stand is, as `list` gives it),
+  `angle_deg` (null with no zero and limits kept for it, or in the gap) and
+  `outside` (`past_high_deg`, `short_of_low_deg`; null
+  unless it has limits and is in the gap; high is the clockwise or
   clamp-toward-you limit, low the anticlockwise or clamp-away-from-you
-  one, as the text names them), `limits_deg` (low, high; null when not
-  set up), and the servo's own report as the `read` command above gives
+  one, as the text names them), `limits_deg` (low, high; null when
+  none are kept), and the servo's own report as the `read` command above gives
   it: `speed_deg_per_s`, `load_pct`, `voltage_v`, `temperature_c`,
   `current_ma`, `moving`, `firmware`, `servo_version`,
   `max_temperature_c`, `voltage_range_v`, `max_torque_pct` (#3342),

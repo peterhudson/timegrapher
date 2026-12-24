@@ -363,7 +363,7 @@ impl Drive for Exclusive {
     fn reading_starts(&mut self) -> Result<(), String> {
         Ok(())
     }
-    fn reading_ends(&mut self, _label: &str) -> Option<String> {
+    fn reading_ends(&mut self) -> Option<timegrapher_core::stand::note::Fault> {
         None
     }
     fn confirmed(&self) -> bool {
@@ -1585,7 +1585,7 @@ impl Drive for Turns {
             false => Ok(()),
         }
     }
-    fn reading_ends(&mut self, _label: &str) -> Option<String> {
+    fn reading_ends(&mut self) -> Option<timegrapher_core::stand::note::Fault> {
         None
     }
     fn confirmed(&self) -> bool {

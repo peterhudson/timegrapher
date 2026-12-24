@@ -634,6 +634,7 @@ impl TimegrapherApp {
             Err(e) => return self.error(e),
         };
         self.note_settings();
+        self.keep_stand_notes();
         let Some(r) = self.bench.session.recorder.as_mut() else {
             return;
         };
