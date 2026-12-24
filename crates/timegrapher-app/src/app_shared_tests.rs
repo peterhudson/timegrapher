@@ -240,3 +240,33 @@ pub(super) fn reopened(path: &Path) -> TimegrapherApp {
     assert!(app.bench.recording.live.is_some(), "{:?}", app.message);
     app
 }
+
+/// The text drawn by `draw` with the pointer still on the middle of the
+/// first text that reads `words`: what it says on hover is in it.
+pub(super) fn painted_over(words: &str, mut draw: impl FnMut(&egui::Context)) -> String {
+    let ctx = themed();
+    ctx.style_mut(|s| {
+        s.interaction.tooltip_delay = 0.0;
+        s.interaction.show_tooltips_only_when_still = false;
+    });
+    let mut at = None;
+    let mut text = String::new();
+    for _ in 0..6 {
+        let input = egui::RawInput {
+            events: at.map(egui::Event::PointerMoved).into_iter().collect(),
+            ..screen()
+        };
+        let out = ctx.run(input, |ctx| draw(ctx));
+        at = at.or_else(|| {
+            out.shapes.iter().find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == words => {
+                    Some(t.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+        });
+        text = painted_text(&out);
+    }
+    assert!(at.is_some(), "{words} not drawn: {text}");
+    text
+}
