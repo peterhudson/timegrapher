@@ -457,8 +457,19 @@ fn a_cycled_run_is_not_asked_for_the_rate_heard() {
 /// `base`: the app as it is after Stop, and where the take is.
 fn stopped_and_saved(
     base: &Path,
-    mut test: guided::Test,
+    test: guided::Test,
     secs: usize,
+    marked: impl Fn(&mut guided::Test),
+) -> (TimegrapherApp, PathBuf) {
+    let sound = SynthConfig::default();
+    stopped_in(base, (test, 5.0), (secs, sound), marked)
+}
+
+/// [`stopped_and_saved`] with its settle, seconds, and the watch's sound.
+fn stopped_in(
+    base: &Path,
+    (mut test, settle): (guided::Test, f64),
+    (secs, sound): (usize, SynthConfig),
     marked: impl Fn(&mut guided::Test),
 ) -> (TimegrapherApp, PathBuf) {
     let _ = std::fs::remove_dir_all(base);
@@ -466,11 +477,11 @@ fn stopped_and_saved(
     app.bench.take.bph = Some(28800);
     app.reset_session(48000, "test".into());
     app.change_position(test.position());
-    app.bench.session.set_settle_s(5.0);
+    app.bench.session.set_settle_s(settle);
     app.bench.session.listen();
     let cfg = SynthConfig {
         duration_s: secs as f64,
-        ..Default::default()
+        ..sound
     };
     let audio = generate(&cfg, |_| 280.0, |_| 0.0);
     let info = app.info("test", 48000, 16);
@@ -698,4 +709,85 @@ fn a_settle_saved_shorter_than_the_turn_is_put_right_by_a_new_one() {
     assert_eq!(session.settle_read(), 9.0, "as it was set");
     session.resettle(10.0);
     assert_eq!(session.settles(), [(25.0, 47.0)]);
+}
+
+/// A Dynamic Poise Test stopped after its first stop opens with the table
+/// it had after Stop: the stop's figures, each with its ±, and the stops not
+/// reached blank. The table, the whole take and the read Compare With goes
+/// by are `session`'s to the bit, though some of the stop's windows aren't
+/// read, so its ± rests on the settling before it too (#3775).
+#[test]
+fn a_poise_test_stopped_after_one_stop_opens_as_it_stopped() {
+    let base = std::env::temp_dir().join(format!("tg-one-poise-{}", std::process::id()));
+    let test = guided::Test::poise().timed(20.0, 60.0);
+    let sound = SynthConfig {
+        snr_db: 20.0,
+        ..Default::default()
+    };
+    let (mut app, saved) = stopped_in(&base, (test, 20.0), (95, sound), |_| {});
+    let t = Instant::now();
+    while app.bench.results.bg.test_read.is_some() && t.elapsed().as_secs() < 300 {
+        app.poll();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let stopped = draw(&mut app, Pane::DynamicPoise);
+    let (m, _) = read_manifest(&saved).unwrap().unwrap();
+    let settings = library::own_settings(&m).unwrap();
+    let session = test_read::read_saved(&saved, &m, &settings).unwrap();
+    assert_eq!(session.len(), 1);
+    let session = &session[0].2;
+    let ran = &app.poise_test().unwrap().readings_so_far()[0].measurement;
+    assert_eq!(ran.amplitude_deg, session.amplitude_deg, "after Stop");
+    assert_eq!(ran.confidence, session.confidence, "after Stop");
+    let pm = session.confidence.and_then(|c| c.amplitude.se);
+    assert!(pm.is_some(), "{:?}", session.confidence);
+
+    let ctx = egui::Context::default();
+    let compared = compare_take::table_of_take(&saved, &m, settings).unwrap();
+    let mut app = reopened(&saved);
+    let _ = std::fs::remove_dir_all(&base);
+    let table = app.free_table(&ctx).expect("a table");
+    let whole = app.whole_take().expect("the take").m;
+    let reads = [
+        &table.upright.0[0].measurement,
+        &compared.upright.0[0].measurement,
+        &whole,
+    ];
+    for (i, read) in reads.into_iter().enumerate() {
+        assert_eq!(read.amplitude_deg, session.amplitude_deg, "{i}");
+        assert_eq!(read.confidence, session.confidence, "{i}");
+    }
+    let opened = draw(&mut app, Pane::DynamicPoise);
+    let table = |drawn: &str| {
+        let (from, to) = (drawn.find("\nPosition\n"), drawn.find("\nNeeds 5 upright"));
+        let at = from.zip(to).unwrap_or_else(|| panic!("{drawn}"));
+        drawn[at.0..at.1].to_string()
+    };
+    assert!(table(&stopped).contains(" ± "), "{stopped}");
+    assert_eq!(table(&opened), table(&stopped));
+}
+
+/// Only a Dynamic Poise Test's own take leaves the free take's words out of
+/// the Dynamic Poise pane: a Positions Test's, opened, still says there
+/// which stops were not marked (#3775).
+#[test]
+fn a_positions_tests_take_says_not_marked_in_dynamic_poise() {
+    use timegrapher_core::test_marks::FILE;
+    let base = std::env::temp_dir().join(format!("tg-other-poise-{}", std::process::id()));
+    let test = guided::Test::poise().timed(5.0, 20.0);
+    let (_, saved) = stopped_and_saved(&base, test, 35, |_| {});
+    let not_marked = || {
+        let mut app = reopened(&saved);
+        app.free_table(&egui::Context::default()).expect("a table");
+        let drawn = draw(&mut app, Pane::DynamicPoise);
+        drawn.matches("Not marked").count()
+    };
+    let own = not_marked();
+    let marks = std::fs::read_to_string(saved.join(FILE)).unwrap();
+    let positions = marks.replace("dynamic_poise", "positions");
+    assert_ne!(marks, positions);
+    std::fs::write(saved.join(FILE), positions).unwrap();
+    let other = not_marked();
+    let _ = std::fs::remove_dir_all(&base);
+    assert_eq!((own, other), (0, 7));
 }

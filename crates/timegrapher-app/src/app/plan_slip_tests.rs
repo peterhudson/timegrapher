@@ -846,18 +846,6 @@ fn up_on(
     b
 }
 
-/// The first step heard on, a second at a time, until `done`.
-fn hear_on(b: &mut Bench, what: &str, done: impl Fn(&TimegrapherApp) -> bool) {
-    crate::app::e_stop::tests::wait(what, || {
-        let there = done(&b.app);
-        if !there {
-            let heard = b.app.heard_s().round() as usize;
-            hear_run_on(b, heard, 1, 0, T0);
-        }
-        there
-    });
-}
-
 /// The station's stand is listed, set up, so the app follows where it is.
 fn known(b: &mut Bench) {
     b.app.stands.lister = |ids| {
@@ -1082,6 +1070,133 @@ fn a_run_stopped_on_its_first_turn_names_no_position() {
     in_no_position(&b, "cut");
 }
 
+/// The run's takes as a crash now leaves them, opened: in its watch, and
+/// kept beside it while that has sound a save hasn't moved to the watch.
+fn crashed(b: &mut Bench, tag: &str) -> Vec<(TimegrapherApp, String)> {
+    let take = take_as_live(&mut b.app);
+    let rec = b.app.bench.session.recorder.as_mut().unwrap();
+    rec.flush().unwrap();
+    let kept = rec.dir().to_path_buf();
+    let sound = |dir: &PathBuf| {
+        let files = std::fs::read_dir(dir).unwrap().flatten();
+        let name = |e: std::fs::DirEntry| e.file_name().to_string_lossy().into_owned();
+        files.map(name).any(|n| n.starts_with("audio-"))
+    };
+    [(take, "in its watch"), (kept, "kept beside it")]
+        .into_iter()
+        .filter(|(from, which)| *which == "in its watch" || sound(from))
+        .map(|(from, which)| {
+            let to = b.base.join(format!("{tag} {which}"));
+            (opened_after_a_crash(&from, &to), format!("{tag} {which}"))
+        })
+        .collect()
+}
+
+/// `app`, a run's take opened, is in no position, no figure read in it.
+fn nowhere(app: &TimegrapherApp, which: &str) {
+    assert!(app.names_no_position(), "{which}");
+    let rate = app.card_reading().and_then(|r| r.rate_s_per_day);
+    assert_eq!(rate, None, "{which}");
+    assert!(app.strip_tracks().0.is_empty(), "{which}");
+}
+
+/// The position the running take's own session file has the watch in.
+fn position_noted(b: &Bench) -> String {
+    let dir = b.app.bench.session.recorder.as_ref().unwrap().dir();
+    let text = std::fs::read_to_string(dir.join("session.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    json["position"].as_str().unwrap().to_string()
+}
+
+/// A run 30 s on whose stand still turns to its first position once
+/// `release` is set, or still asks its question with none.
+fn not_there(tag: &str, release: Option<&Arc<AtomicBool>>) -> Bench {
+    let next = cycle(HOURS).steps.remove(0);
+    match release {
+        Some(r) => up_on(tag, next, 30, Some(CorePosition::CH), |log| {
+            open_fakes_holding(log, CorePosition::CH, r)
+        }),
+        None => up_on(tag, next, 30, None, open_fakes_unconfirmed),
+    }
+}
+
+/// #3876, Felix 89: a crash before the run's stand first arrives, still
+/// turning or still asking, leaves takes in no position; one after it
+/// leaves the time before masked.
+#[test]
+fn a_crash_before_the_stand_first_arrives_leaves_no_position() {
+    let mut b = not_there("crash-asking", None);
+    assert_eq!(position_noted(&b), "", "asking");
+    for (app, which) in crashed(&mut b, "asking") {
+        nowhere(&app, &which);
+    }
+    let release = Arc::new(AtomicBool::new(false));
+    let mut b = not_there("crash-turning", Some(&release));
+    assert_eq!(position_noted(&b), "", "turning");
+    for (app, which) in crashed(&mut b, "turning") {
+        nowhere(&app, &which);
+    }
+    release.store(true, Ordering::Relaxed);
+    hear_on(&mut b, "never in Dial Up", |a| {
+        a.reserve_visits()
+            .is_some_and(|v| v.len() == 1 && a.heard_s() > v[0].measure_from_s + 12.0)
+    });
+    let began = b.app.bench.test.reserve.as_ref().unwrap().began_s;
+    let visits = b.app.reserve_visits().unwrap().to_vec();
+    assert_eq!(position_noted(&b), "DU", "arrived");
+    for (app, which) in crashed(&mut b, "arrived") {
+        assert!(!app.names_no_position(), "{which}");
+        assert_eq!(app.reserve_visits(), Some(&visits[..]), "{which}");
+        if which.ends_with("in its watch") {
+            let first = app.bench.take.masked.first().copied().unwrap();
+            assert!(
+                first.0 <= 0.0 && (first.1 - began).abs() < 1.5,
+                "{which}: {first:?} of {began}"
+            );
+        }
+    }
+}
+
+/// #3876, Felix 89: a run that ended as it should is read a position at a
+/// time by core, so by the CLI and MCP, wherever the card had the watch.
+#[test]
+fn a_run_that_ended_is_read_a_position_at_a_time() {
+    for card in [Position::DialUp, Position::CrownUp] {
+        let mut b = bench(&format!("ended-{}", card.code()), &[cycle(HOURS)]);
+        b.app.bench.take.position = card;
+        b.timings(5.0, 20.0);
+        b.app.start_plan_at(T0);
+        b.until(T0, "the run began", |a| a.reserve_running());
+        hear_on(&mut b, "never in its third position", |a| {
+            a.reserve_visits()
+                .is_some_and(|v| v.len() == 3 && a.heard_s() > v[2].measure_from_s + 12.0)
+        });
+        b.app.stop_plan_at(T0 + 600.0);
+        stopped(&mut b);
+        let take = b.app.bench.session.saved_to().unwrap().to_path_buf();
+        let (m, _) = read_manifest(&take).unwrap().unwrap();
+        let run = timegrapher_core::take::cycled_run(&take, &m);
+        let run = run.unwrap().expect("read as a cycled run");
+        assert_eq!(run.position, "DU DD CD", "{card:?}");
+    }
+}
+
+/// #3876, Felix 89: so does a quit that ends no run, as Cmd+Q on macOS or
+/// one on a station not on show.
+#[test]
+fn a_quit_before_the_stand_first_arrives_leaves_no_position() {
+    let release = Arc::new(AtomicBool::new(false));
+    for (tag, held) in [("quit-turning", Some(&release)), ("quit-asking", None)] {
+        let mut b = not_there(tag, held);
+        b.app.wait_for_save();
+        let take = b.app.bench.session.saved_to().unwrap().to_path_buf();
+        // The stand is let go as it is told to stop.
+        release.store(true, Ordering::Relaxed);
+        eframe::App::on_exit(&mut b.app, None);
+        nowhere(&opened_after_a_crash(&take, &b.base.join("quit")), tag);
+    }
+}
+
 /// #3869, Vernon 412: Continue pressed as the stand turns the watch back
 /// after Set Up lets that turn finish first too.
 #[test]
@@ -1116,4 +1231,156 @@ fn a_step_continued_as_its_stand_turns_back_finishes_the_turn() {
     });
     hear_late(&mut b, 5);
     assert!(!b.app.reserve_running(), "then the step ends");
+}
+
+/// Another station added, Remove Station pressed on the one `b` shows.
+fn remove_pressed(b: &mut Bench) {
+    b.app.add_station();
+    b.app.station_tabs_settled();
+    let mut stations = 0..b.app.stations.len();
+    let i = stations.find(|&i| b.app.bench.listens_for(i)).unwrap();
+    b.app.remove_station_asked(i);
+}
+
+/// The words of the question on screen, its button `press` pressed.
+fn answered(b: &mut Bench, press: &str) -> String {
+    assert_eq!(b.app.confirm, Some(Confirm::CloseBench), "asked");
+    // While the sound so far is written the sheet says that, then asks.
+    crate::app::e_stop::tests::wait("the save never ended", || {
+        b.app.poll_saving();
+        b.app.bench.keeping.saving.is_none()
+    });
+    let ctx = crate::app::tests::themed();
+    let mut draw = |events: Vec<egui::Event>| {
+        let screen = egui::RawInput {
+            events,
+            ..crate::app::tests::screen()
+        };
+        ctx.run(screen, |ctx| b.app.confirm_dialog(ctx))
+    };
+    // A sheet sizes itself on its first frame and draws on the next.
+    let _ = draw(Vec::new());
+    let out = draw(Vec::new());
+    let at = (out.shapes.iter())
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == press => {
+                Some(t.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no {press}"));
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let _ = draw(vec![
+        egui::Event::PointerMoved(at),
+        button(true),
+        button(false),
+    ]);
+    crate::app::tests::painted_text(&out)
+}
+
+/// The run's file, as it is on the disk.
+fn run_file(b: &Bench) -> PathBuf {
+    b.app.bench.test.plan_run.as_ref().unwrap().path.clone()
+}
+
+/// A plan whose Full Wind test is done, waiting for the one 24 h after.
+fn waiting(tag: &str) -> Bench {
+    let plan = Plan {
+        name: "Waits".into(),
+        steps: vec![
+            Step::positions_test(Wind::FullWind),
+            Step::positions_test(Wind::DayAfter),
+        ],
+    };
+    let mut b = bench(tag, &[plan]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the test began", |a| a.guided_running());
+    hear_run(&mut b, 12, 0, T0);
+    b.end_test(0, T0 + 600.0);
+    assert!(!b.app.running() && b.app.plan_running());
+    b
+}
+
+/// #3862, Shane 13: Remove Station asks first while a plan waits between
+/// its steps, and says the plan ends. Cancel leaves it running; removed,
+/// its run is noted as stopped.
+#[test]
+fn remove_station_asks_before_it_ends_a_waiting_plan() {
+    let mut b = waiting("remove-waiting");
+    let run = run_file(&b);
+    remove_pressed(&mut b);
+    let said = answered(&mut b, "Cancel");
+    assert!(said.contains("Stop the test plan and remove"), "{said}");
+    assert!(said.contains("Its test plan ends"), "{said}");
+    assert!(b.app.plan_running() && b.app.confirm.is_none());
+    assert_eq!(b.app.stations.len(), 2, "kept");
+    b.app.remove_station_asked(0);
+    answered(&mut b, "Stop and Remove");
+    assert_eq!((b.app.stations.len(), b.app.bench_count()), (1, 1));
+    let run = store::load_run(&run).unwrap();
+    assert!(run.stopped.is_some(), "noted");
+    assert!(run.steps[0].take.is_some() && run.steps[1].began.is_none());
+}
+
+/// #3862, Felix 89 and Vernon 412: removed while a step listens, the
+/// question names the plan too, and its run is noted as stopped with the
+/// step's take.
+#[test]
+fn a_station_removed_while_its_plan_listens_notes_the_take() {
+    let mut b = bench("remove-listening", &[cycle(HOURS)]);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run began", |a| a.reserve_running());
+    hear_run(&mut b, 12, 0, T0);
+    let run = run_file(&b);
+    remove_pressed(&mut b);
+    let said = answered(&mut b, "Stop and Remove");
+    assert!(said.contains("Stop listening and remove"), "{said}");
+    assert!(said.contains("Its test plan ends"), "{said}");
+    assert_eq!(b.app.stations.len(), 1);
+    let run = store::load_run(&run).unwrap();
+    assert!(run.stopped.is_some(), "noted");
+    assert!(run.steps[0].take.is_some(), "its take");
+}
+
+/// #3862, Vernon 412: with a change to the last take not saved, the
+/// question offers Save and says the plan ends; saved, it asks before it ends
+/// the plan, which may have moved on by then.
+#[test]
+fn remove_station_still_offers_to_save_in_a_plan() {
+    let mut b = waiting("remove-unsaved");
+    b.app.set_masked(vec![(1.0, 2.0)]);
+    assert!(b.app.line_pick_asks(), "a change to save");
+    let run = run_file(&b);
+    remove_pressed(&mut b);
+    let said = answered(&mut b, "Save…");
+    assert!(said.contains("Its test plan ends"), "{said}");
+    b.until(T0 + 660.0, "saved", |a| a.bench.keeping.saving.is_none());
+    assert!(!b.app.line_pick_asks(), "saved");
+    let said = answered(&mut b, "Stop and Remove");
+    assert!(said.contains("is running a test plan"), "{said}");
+    assert_eq!(b.app.stations.len(), 1);
+    assert!(store::load_run(&run).unwrap().stopped.is_some());
+}
+
+/// #3862, Shane 13: a plan that has finished is not marked stopped as its
+/// station goes.
+#[test]
+fn a_finished_plan_stays_finished_as_its_station_goes() {
+    let mut b = bench("remove-finished", &[cycle(plan::Until::ForH { h: 1.0 })]);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run began", |a| a.reserve_running());
+    hear_run(&mut b, 12, 0, T0);
+    b.until_within(LATE, "the plan is done", 60, |a| !a.plan_running());
+    let run = run_file(&b);
+    remove_pressed(&mut b);
+    assert_eq!((b.app.confirm.clone(), b.app.stations.len()), (None, 1));
+    let run = store::load_run(&run).unwrap();
+    assert!(run.stopped.is_none() && run.steps[0].ended.is_some());
 }

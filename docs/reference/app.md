@@ -396,7 +396,9 @@ Watch, the **Calibre** pop-up is on its figure row
 foot; see Calibre, below), and under it **Lift**, the lift angle, one
 field typed in or picked from the common ones with its ▾ (52° by
 default), then the beat rate's pop-up (**Auto**, found from the beats and
-given beside it, "Auto 28800", or a standard rate, "21600 bph"). A calibre picked in Quick
+given beside it, "Auto 28800", or a standard rate, "21600 bph"; at the end
+of a stopped or opened take whose last beats are too few to read, the
+rate the whole take was read at, #2889). A calibre picked in Quick
 Listen sets the beat rate, and the lift angle where the table has one,
 which then show as text; Not Set puts back Auto and 52°. A calibre
 picked that beats at another rate than the one heard says so in a chip
@@ -640,9 +642,14 @@ under it its calibre, beat rate, lift angle and added fields, with
   stretch ending at the watch's last beat: the end of the latest run of
   good beats with no gap over 2 s, at least 10 s long (core's
   `beats::last_watch_beat_s`, #2081), so a quiet stand after the watch
-  is lifted, and any stray beat in its hiss, moves nothing. Where a watch
-  came back after that beat for a shorter run (its beats regular and
-  their sound a watch's, not the clicks of handling it), they read the
+  is lifted, and any stray beat in its hiss, moves nothing. Fewer than 4
+  good beats after a gap over 1 s, as a tick of another watch put on is,
+  don't count as that run's end; 4 or more, still under 10 s and with no
+  rate, don't either unless they are a watch heard on its own, reading
+  back 10 s at most (#3859).
+  Where a watch came back after that beat for a shorter run (its beats
+  regular and their sound a watch's, not the clicks of handling it), or
+  after a gap over 1 s with too few beats for a rate, they read the
   stretch ending at its last beat instead, and show **No regular beat
   found (the beats were regular, but no run of them lasted the 10 s a
   reading needs)** with no figures, never the run before the pause
@@ -789,7 +796,8 @@ to the front, so a take another program added meanwhile
 (`timegrapher watches add-take`, which works while the app is open, or a
 sync) is listed without a restart; only takes whose files changed are
 read again.
-Watches another copy of the app has open are read only: New Watch…, Edit…, Add Photos… and a photo's Delete… are
+Watches another copy of the app has open are read only until that copy
+closes or turns to another folder; this one then takes them over within a few seconds, with no click (#3491). Until then New Watch…, Edit…, Add Photos… and a photo's Delete… are
 off, Save refuses masks and positions painted on a take there, says why and keeps them unsaved, the Listen icon says Quick Listen can't keep its take, and Save…
 asks where. **New Session**, in the File menu, clears what is shown,
 and lets go of a recording opened, listening or not (listening carries
@@ -1212,7 +1220,8 @@ launch; and the step's take, which is kept). The run then opens as saved:
 its Takes list row says "Stopped · 2 of 5 steps done", and the row's
 hover gives the step it reached as "Stopped 03:00 · 41:00". A copy that only reads the library
 (another copy holds its lock) ends none; the next launch that holds the
-lock does.
+lock does. A copy that takes the library over ends none either: the
+other may only have turned to another folder, and still run the plan.
 
 **Open Run-Down** (#3272 step 3, #3437, Hugh 199, Hugh 213, Norm 246): under an
 ended run's rows, where two or more of its Cycle steps have a take
@@ -1472,7 +1481,9 @@ table, the averages, the largest differences and those lines, as a CSV file a
 spreadsheet opens; **Copy** puts the same on the clipboard with tabs
 between the columns. Both are written by core `csv_report::positions`,
 the one writer `timegrapher session` uses for `positions-report.csv`
-(#2851). Units are in brackets in every head (`Beat Rate (bph)`,
+(#2851). On Auto off every standard rate, its Beat Rate line gives the
+rate heard, "Auto, 17571 bph heard", as Save as Text… does (#3882). Units
+are in brackets in every head (`Beat Rate (bph)`,
 `Rate (s/d)`). Each Rate, Amplitude and Beat Error has a Standard Error
 column after it: the text the table writes after its "±", at the
 figure's place and rounded up (core `figure_text::pm_text`), empty where
@@ -1628,7 +1639,9 @@ positions' figure. With no test on the Bench the table of the take's own
 stops shows from the first upright stop marked, with a Duration column;
 each stop with no reading says, as This Take does, the Settle counting
 down while it settles, "Ended in Settle", its time and "Under 10 s", or
-"Not marked" (#2966). Beside it, or under it on a narrow pane, each rate is
+"Not marked" (#2966). A Dynamic Poise Test's take, opened, shows the table
+its test ended with: a stop the test never reached is blank, and each figure
+and ± is `timegrapher session`'s (#3775). Beside it, or under it on a narrow pane, each rate is
 drawn at its hour with its ± (one standard error) in magenta, on a line
 from 12H to 12H with a mark every 45°, or round a watch face, further out
 when faster, and the average as a dotted ring,
@@ -1978,7 +1991,9 @@ is kept in the picked watch's history, named by its local start time and
 `power-reserve.json` beside the standard files; with Analysis Only its
 sound is read as it comes and never written, and the take is kept as its
 analysis alone, written when the test ends and kept on the disk in parts
-every 10 minutes meanwhile ([sessions.md](sessions.md#parts-kept-while-a-take-is-recorded)). The Watches view lists it as "Power Reserve 46 h 12 min", adding
+every 10 minutes meanwhile ([sessions.md](sessions.md#parts-kept-while-a-take-is-recorded)).
+One the app stopped in is called unsaved until it is in Watches, and its
+Info panel says its beats and readings are kept without sound (#3617). The Watches view lists it as "Power Reserve 46 h 12 min", adding
 how it ended when the watch didn't stop it ("Stopped by hand while the
 watch still ran", "Ended by its test plan while the watch still ran", "Reached the 80 h limit while the watch still ran"),
 and, like a Positions Test's take, without its last window's figures,
@@ -2132,7 +2147,11 @@ its visits can't be placed the results are refused, in words:
 `session.json` can't be read, lists a break with no place or no length, or
 lists breaks under 0.5 s that come to more than the Settle. The Watches
 view lists such a take as Power Reserve, with dashes for its figures and no
-position, and its hover says why. With no
+position, and its hover says why. Opened, a take whose results are refused
+or can't be read says so in the status bar and names no position on the
+Current Position card or the strip; This Take, the Distributions, the
+steadiness tests and the whole take's figures are left out, and the reading
+cards give the moment's figures alone (#3757). With no
 `session.json`, which the app always writes, they are read as they stand.
 A run in one position with no `times` is read as it stands too: its first
 and last beat and its pauses may run on through lost sound, and none of its
@@ -2556,8 +2575,9 @@ is masked, when a new take, New Session or another recording starts.
 **Position Brush** (the highlighter, the brush's position code in teal,
 then ▾) marks a stretch of the strip as one position, on a live take or
 one opened. A Positions Test's take, run or opened, sets its own
-positions: the brush is greyed there, and while a Power Reserve Test
-runs, which keeps one position.
+positions: the brush is greyed there, while a Power Reserve Test
+runs, which keeps one position, and on a Power Reserve take whose results
+can't be read (#3757).
 
 - Pick a position from its menu, then drag along the strip. While
   dragging, a teal preview says the position and the times, such as
@@ -3150,7 +3170,8 @@ colour, for 1.5 s of sound, so tapping a microphone shows which station
 it is. **Remove
 Station**, at the bottom right while there are two stations or more,
 forgets its name and microphone choice, closes its tab (asking first, as
-above, where the tab is listening or holds sound not saved) and touches
+above, where the tab is listening, runs a test plan or holds sound not
+saved) and touches
 nothing saved. The **Add Station** tile adds a station named "Station N" by the first
 number no station is shown as, on the first microphone listed that no station
 has, none when every one is taken or none are listed yet. Under it,
@@ -3354,8 +3375,9 @@ is not a Watches folder and can be deleted),
 **Choose Another…** (a Watches folder elsewhere, or an empty folder
 for a new one; nothing is moved) and, once another is chosen, **Use the
 Default**. Only one copy of the app at a time can change your watches: a
-second copy opens them to read only and says so in Settings, and the
-folder can't be moved while another copy has it open. The Watches view adds watches to it and saves takes into them.
+second copy opens them to read only and says so in Settings, until the
+first closes or turns to another folder and it takes them over, and the folder can't be moved while
+another copy has it open. The Watches view adds watches to it and saves takes into them.
 
 - **Input.** The microphone, chosen in Settings under Stations or on
   the Set Up the Microphone sheet, or a WAV or FLAC file
@@ -3815,7 +3837,9 @@ Row" ("Too Few Beats" where that doesn't fit) in its place where the
 stretch holds the watch's beats but no run of 10 s between masks and
 breaks to fit, as with 3 s left after a mask, and no card then shows a
 figure, nor does the take's row in Watches (core
-`session::Measurement::no_run`, #3698); "28800 bph Heard"
+`session::Measurement::no_run`, #3698); "Ended in Settle" in its place at
+the end of a take that stopped in the Settle after a move, where the
+position before ended in its own (#2977); "28800 bph Heard"
 in place of either on a stopped take or an opened recording that hears no
 watch at the rate set and names another in the status bar: its first 60 s are listened to for it as `session` does,
 which takes some seconds, "Analysing" meanwhile, and not where it keeps no
@@ -3834,7 +3858,7 @@ a moment the test didn't use reads as the strip names it, "Not Used for
 Positions Test" ("Not Used" where that doesn't fit) or "Before Test",
 never a settle (#3392, #3684); with the strip not moved back, the cards
 read the last figures measured. A card that says "No
-Beats", "No Beats Heard", "Too Few Beats in a Row", "Masked" or "Position Not Known" draws no sparkline. The settle's
+Beats", "No Beats Heard", "Too Few Beats in a Row", "Ended in Settle", "Masked" or "Position Not Known" draws no sparkline. The settle's
 seconds are core's `measure::settle_seconds`, rounded up, so the
 cards and the Positions pane's "Letting the watch settle, N s" count
 alike; with no beat at all, the strip's place says the cards' wait in
@@ -3882,7 +3906,7 @@ in the Watches folder that is still a WAV (saved before hours were kept
 as FLAC, or stopped before one was converted), and renames it in that
 take's `session.json`. The status bar says **Keeping saved takes as
 FLAC: 2 of 5** while it works. A take being recorded is left alone, and
-so is the whole folder when another copy of the app has it open. An hour
+so is the whole folder while another copy of the app has it open. An hour
 that can't be converted stays a whole WAV, and the status line names it.
 
 Opening a recording or folder that has a `session.toml` beside it (or in

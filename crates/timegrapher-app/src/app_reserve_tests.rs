@@ -1,7 +1,7 @@
 //! The Power Reserve test, headless: where it runs, what it keeps and
 //! how its take is filed.
 
-use super::tests::{painted_text, queued_capture, screen};
+use super::tests::{painted_text, queued_capture, screen, synthetic};
 use super::*;
 use timegrapher_core::synth::{generate, SynthConfig};
 
@@ -2176,6 +2176,15 @@ fn a_failed_checkpoint_is_said_once_and_the_test_carries_on() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// Waits until the take `app` is opening is read through.
+fn read_through(app: &mut TimegrapherApp) {
+    let began = Instant::now();
+    while app.bench.recording.batch.is_some() && began.elapsed().as_secs() < 120 {
+        app.poll();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 /// A Power Reserve Test kept as its analysis alone whose save never
 /// finished (the app stopped as it recorded): its recording's folder,
 /// holding its session file and its parts, is offered back at the next
@@ -2213,13 +2222,12 @@ fn a_test_whose_save_never_finished_opens_to_its_last_part() {
     let open = |dir: &Path| {
         let mut again = TimegrapherApp::with_devices(Vec::new(), None);
         again.start_batch(dir);
-        let t = std::time::Instant::now();
-        while again.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
-            again.poll();
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
+        read_through(&mut again);
         assert!(again.bench.recording.live.is_some(), "{:?}", again.message);
         again.reserve_from_long_take();
+        // Its Info panel says what is kept, and where (#3617).
+        let run = again.bench.test.reserve.as_ref();
+        assert_eq!(run.and_then(|t| t.saved.as_deref()), Some(dir));
         again
     };
     let mut again = open(&crashed);
@@ -2275,8 +2283,21 @@ fn a_test_whose_save_never_finished_opens_to_its_last_part() {
     let back = open(&moved);
     assert!(note(&back).starts_with(&want), "{}", note(&back));
     assert_eq!(back.bench.test.reserve.and_then(|t| t.results), Some(r));
+    // Added to a watch, it is one of its takes, saved (#3617).
+    let watch = app.open_watch().unwrap().dir.clone();
+    let added = move_kept(&moved, &watch.join(library::TAKES)).unwrap();
     app.stop_listening();
     let _ = kept_take(&mut app);
+    app.bench.recording.input = Input::File;
+    app.open_recording(&added, true);
+    read_through(&mut app);
+    let said = note(&app);
+    let cut = format!("The app stopped while recording this take. It {recorded}.");
+    assert!(said.starts_with(&cut), "{said}");
+    let label = &app.bench.recording.source_label;
+    assert_eq!(label, "2026-11-15 10.00 (analysis only)");
+    let status = app.status_words();
+    assert!(status.starts_with("2026-11-15 10.00 "), "{status}");
     drop(tx);
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -2790,6 +2811,126 @@ fn an_opened_cycled_run_begins_in_its_first_visits_position() {
     // its last visit (Walter 203).
     assert_eq!(app.bench.take.position, Position::DialUp);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The app tells core what sound a long take heard here lost: six hours
+/// of it are no stop of the watch on the way (#3753).
+#[test]
+fn a_long_take_heard_here_lists_no_lost_sound_as_a_stop() {
+    let mut app = synthetic(30.0, 0.0);
+    let cfg = SynthConfig {
+        duration_s: 30.0,
+        ..Default::default()
+    };
+    let ticks = generate(&cfg, |_| 280.0, |_| 0.0);
+    let live = app.bench.recording.live.as_mut().unwrap();
+    live.skip(power_reserve::LONG_TAKE_S);
+    for block in ticks.samples.chunks(4800) {
+        live.push(block);
+    }
+    assert_eq!(live.lost().len(), 1);
+    app.reserve_from_long_take();
+    let run = app.bench.test.reserve.and_then(|t| t.results).unwrap();
+    assert!(run.run_s > power_reserve::LONG_TAKE_S, "{}", run.run_s);
+    assert!(run.pauses.is_empty(), "{:?}", run.pauses);
+}
+
+/// Opens in `app` a take of 30 s kept at `dir` as Dial Up's, with
+/// `results` as its Power Reserve file.
+fn open_with_results(app: &mut TimegrapherApp, dir: &Path, results: Option<&str>) {
+    let cfg = SynthConfig {
+        duration_s: 30.0,
+        ..Default::default()
+    };
+    let ticks = generate(&cfg, |_| 280.0, |_| 0.0);
+    std::fs::create_dir_all(dir).unwrap();
+    timegrapher_core::audio::write_wav(&dir.join("audio-001.wav"), &ticks).unwrap();
+    let entry = "[[recording]]\nfile = \".\"\nposition = \"DU\"\n";
+    std::fs::write(dir.join(MANIFEST), entry).unwrap();
+    if let Some(r) = results {
+        std::fs::write(dir.join(power_reserve::FILE), r).unwrap();
+    }
+    app.start_batch(dir);
+    read_through(app);
+    assert!(app.bench.recording.live.is_some(), "{:?}", app.message);
+}
+
+/// A run opened whose results can't be read was in positions nobody can
+/// say: its session file names only the first of a turned run's. The card
+/// and the strip name none, and This Take, the Distributions and the
+/// steadiness tests read nothing as one position's (#3757). The next take
+/// opened is read in its own.
+#[test]
+fn a_run_whose_results_cant_be_read_is_read_in_no_position() {
+    let base = std::env::temp_dir().join(format!("tg-app-unread-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    for (name, results, known) in [("cut", Some("{"), false), ("whole", None, true)] {
+        open_with_results(&mut app, &base.join(name), results);
+        assert_eq!(!app.names_no_position(), known, "{name}: the card");
+        assert_eq!(!app.strip_tracks().0.is_empty(), known, "{name}: the strip");
+        let timed = |t: guided::FreeTable| t.rows.iter().any(|r| r.1 > 0.0);
+        let table = app.free_table(&egui::Context::default());
+        assert_eq!(table.is_some_and(timed), known, "{name}: This Take");
+        let counted = app.counted_position();
+        assert_eq!(counted.is_some(), known, "{name}: what the panes count");
+        let read = &app.current_runs().read;
+        assert_eq!(!read.is_empty(), known, "{name}: {read:?}");
+        assert_eq!(app.whole_take().is_some(), known, "{name}: whole");
+        // The card's figure stands, of the moment and under no position.
+        let rate = app.card_reading().and_then(|r| r.rate_s_per_day);
+        assert!(
+            rate.is_some_and(|r| (r - 5.0).abs() < 1.0),
+            "{name}: {rate:?}"
+        );
+        // Nor as a long take's run in the position its session file names.
+        assert_eq!(app.long_take_reader().is_some(), known, "{name}: a run");
+        // Nor does the next run's line name it.
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let out = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.reserve_settings(ui));
+        });
+        let line = painted_text(&out);
+        assert_eq!(line.contains("Runs in Dial Up (DU)"), known, "{line}");
+        assert!(line.contains("set on the"), "{line}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Such a run takes no Position Brush, as nothing would read what it
+/// paints, a problem report names no position for it, and with a stand
+/// the Positions picker names none (Norm 268 and Walter 297 on #3886).
+/// The next take opened has all three.
+#[test]
+fn a_run_whose_results_cant_be_read_is_not_painted_or_reported_in_one() {
+    let base = std::env::temp_dir().join(format!("tg-app-unpainted-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let stand: timegrapher_core::stand::pairing::StandId =
+        serde_json::from_str(r#"{"controller":{"sim":1},"bus_ids":[1,2]}"#).unwrap();
+    app.station_mut().stand = Some(stand);
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    for (name, results, known) in [("cut", Some("{"), false), ("whole", None, true)] {
+        open_with_results(&mut app, &base.join(name), results);
+        app.bench.take.brush = Some(Position::DialDown);
+        let out = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                app.brush_control(ui, true);
+                app.reserve_settings(ui);
+            });
+        });
+        assert_eq!(app.bench.take.brush.is_some(), known, "{name}: the brush");
+        let words = painted_text(&out);
+        assert!(words.contains("Current Position Only"), "{name}: {words}");
+        let named = words.contains("Current Position Only (DU)");
+        assert_eq!(named, known, "{name}: {words}");
+        app.open_report();
+        let position = if known { "DU" } else { "" };
+        assert_eq!(app.report.told()["position"], position, "{name}: a report");
+    }
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// A Power Reserve Test kept before #3705 at the Positions Test's list

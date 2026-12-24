@@ -115,7 +115,7 @@ is room, so you can set up any station whichever tab is on show.
 | 8 | **Reduce USB Whine** | Takes out the steady whine some USB stands add (below). Kept for each microphone. | When the beat under it shows ripples before the unlock. |
 | 9 | The beat | This microphone's beat, live, with its unlock marked. | To check the watch is heard, and to see what Reduce USB Whine does. |
 | 10 | The clock | The correction kept for this microphone's clock, or how far its timing has got: here **Timing "Stand Mic 1"** ([Quartz Correction](#quartz-correction)). | So every rate read on it is corrected. |
-| 11 | **Remove Station** | Forgets the station's name and microphone choice, and closes its tab, asking first where it is listening or holds sound not saved. Nothing saved is touched. Only shown with two stations or more. | When a microphone is gone for good. |
+| 11 | **Remove Station** | Forgets the station's name and microphone choice, and closes its tab, asking first where it is listening, runs a test plan or holds sound not saved. Nothing saved is touched. Only shown with two stations or more. | When a microphone is gone for good. |
 | 12 | **Add Station** and **Find Stands** | Add Station adds a station on the first microphone no station has yet, or none if every one is taken. Find Stands looks for motorised stands ([chapter 3c](03c-motorised-stand.md)). | For each more microphone you time watches on. |
 
 **Done**, at the top right, or a click outside closes Settings.

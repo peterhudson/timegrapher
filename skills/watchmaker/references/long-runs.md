@@ -133,8 +133,8 @@ and goes.
 
 ### Which wheels are listed
 
-The calibre's wheels, with `--calibre` (a calibre whose table entry
-gives no escape wheel gets both common ones, 15 and 20 teeth). With no
+The calibre's wheels, with `--calibre` (where its table entry
+gives no escape wheel, none is named without `--escape-teeth`). With no
 calibre, no wheel is named but the escape wheel `--escape-teeth` gives
 (2 × teeth beats), if any: which wheel turns once a minute or once an
 hour is the calibre's to say, so the JSON lists 1 min and 1 h only as

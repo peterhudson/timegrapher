@@ -193,14 +193,20 @@ pub(super) fn table_of_take(
         None => take_reads::stretches_in(&session, now),
     };
     let spans = take_reads::clipped(spans, end);
-    let log = steady::log_of(&live).ok_or("its beat rate isn't known")?;
-    let clock = reading_clock(o.clock.as_ref(), true, None, log.duration_s);
-    let breaks = steady::reading_breaks(o.breaks, &log);
     // The masks as the window keeps them (`put_masked`) and the table
     // reads them.
     let masked = timegrapher_core::session::masked_spans(
         &o.masked.iter().map(|&(a, b)| [a, b]).collect::<Vec<_>>(),
     );
+    let log = take_reads::log_over(
+        &live,
+        &masked,
+        &[],
+        spans.iter().map(|s| (s.1, s.2)).collect(),
+    )
+    .ok_or("its beat rate isn't known")?;
+    let clock = reading_clock(o.clock.as_ref(), true, None, log.duration_s);
+    let breaks = steady::reading_breaks(o.breaks, &log);
     Ok(take_reads::read_table(
         &log,
         clock.as_ref(),
