@@ -949,9 +949,10 @@ impl TimegrapherApp {
             .test
             .reserve
             .as_ref()
-            .and_then(|t| t.results.as_ref())
+            .and_then(|t| t.results.clone())
             .filter(|r| r.source.is_test())
         {
+            let r = r.on_sound(|s| self.bench.session.sound_of(s));
             files.push((power_reserve::FILE, r.to_json().into_bytes()));
         }
         files.extend(self.test_marks_file());
@@ -2657,6 +2658,7 @@ impl TimegrapherApp {
             live.duration_s(),
             self.bench.take.position,
         );
+        self.bench.session.load_turns(&self.bench.take.masked);
         let joins = std::mem::take(&mut self.bench.take.pending_joins);
         self.bench.session.set_joins(joins);
         self.reserve_cycle_card();

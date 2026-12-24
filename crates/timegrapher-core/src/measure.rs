@@ -347,8 +347,10 @@ pub enum Wait {
     /// read: a fact, not a wait (Hugh on #2036).
     NoBeatsHeard,
     /// The beats at the moment shown were heard at `heard`, another beat
-    /// rate than the `read_at` the take is read at, another watch's
-    /// ([`Caveat::OtherRateHeard`], #3450).
+    /// rate than the `read_at` the take is read at: another watch's
+    /// ([`Caveat::OtherRateHeard`], #3450), or those of a stopped or opened
+    /// take set to a rate no watch is heard at
+    /// ([`Caveat::SetRateDisagrees`], #3566).
     OtherRate { heard: u32, read_at: u32 },
     /// The moment the cards show is masked: nothing in a masked stretch
     /// is read, as the Tick Tock Profile says it (#3300).
@@ -2154,6 +2156,22 @@ mod tests {
         );
         assert_eq!(wait_short_title(mark).as_deref(), Some("Not Used"));
         assert_eq!(wait_short_title("Before Test"), None);
+    }
+
+    /// Beats heard at another rate than the one read at say both, whichever
+    /// caveat they come from (#3450, #3566).
+    #[test]
+    fn beats_at_another_rate_say_the_rate_heard_and_the_rate_read_at() {
+        let w = super::Wait::OtherRate {
+            heard: 28_800,
+            read_at: 18_000,
+        };
+        assert_eq!(w.title(), "28800 bph Heard");
+        assert_eq!(
+            w.text(),
+            "The figures are read at 18000 bph, and the beats here were heard at 28800 bph. To \
+             read them, set the beat rate to 28800 in the opened take."
+        );
     }
 
     #[test]

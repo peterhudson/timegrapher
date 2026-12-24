@@ -480,7 +480,9 @@ more inside the run, and
 `read_s`, its seconds of whole 10 s readings, and `rate_se`,
 `amplitude_se` and `beat_error_se`, each figure's ±: the standard error in
 its own unit, as a stretch's `confidence` gives it, left out where the hour
-has none and in results saved before them). Without a FOLDER the test
+has none and in results saved before them), and `times`, `sound`: every
+time is in seconds of the take's own sound ([app.md](app.md) says how a file
+without it is read). Without a FOLDER the test
 is one take in the watch's `takes/`, as the app files one (core
 `library::power_reserve_take_dir`): the recording itself, in a folder named
 by the date and time and "Power Reserve", holding its own `session.toml`

@@ -142,9 +142,11 @@ Once a stand is found, each station's card has a **Stand** row.
   lost track of it), the watch settles, and the test goes on. If Set Up
   changed the stand's zero, direction or limits, the position it was
   measuring is measured again in full. If the stand can't turn back,
-  listening stops, and the status bar says why. If Set Up
-  moved nothing, listening goes on. Other stations aren't
-  touched.
+  listening stops, and the status bar says why. If you close Set Up
+  before the end and the stand isn't set up, a test stops, and
+  listening without a test goes on: nothing counts until you pick where
+  the watch is on the Current Position card. If Set Up moved nothing,
+  listening goes on. Other stations aren't touched.
 - **A station keeps its stand** by the controller's USB serial number,
   so it stays paired when the controller goes into another USB port. A
   controller that reports no serial number is kept by its port.
