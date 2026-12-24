@@ -697,7 +697,6 @@ fn offered(devices: &[InputDevice], noun: &str) -> Vec<InputChoice> {
     let direct = direct_devices(&alsa);
     for d in &direct {
         // The device named where its card has several of one name.
-        let card_of = |id: &str| hw_parts(id).map(|p| p.0);
         let twins = direct
             .iter()
             .filter(|o| o.name == d.name && card_of(&o.id) == card_of(&d.id))
@@ -711,7 +710,7 @@ fn offered(devices: &[InputDevice], noun: &str) -> Vec<InputChoice> {
                 o.name == d.name && hw_parts(&o.id).map(|p| p.1) == hw_parts(&d.id).map(|p| p.1)
             })
             .count();
-        let card = hw_parts(&d.id).map(|p| p.0).filter(|_| same > 1);
+        let card = card_of(&d.id).filter(|_| same > 1);
         out.push(InputChoice {
             id: d.id.clone(),
             label: match (card, dev) {
@@ -754,6 +753,14 @@ fn hw_parts(id: &str) -> Option<(String, String)> {
         }
     }
     Some((card?, dev?))
+}
+
+/// The card an ALSA id names, by its name or its number, whatever plugin
+/// opens it: `Device` in `hw:CARD=Device,DEV=0`, `plughw:CARD=Device,DEV=0`
+/// and `sysdefault:CARD=Device`.
+fn card_of(id: &str) -> Option<&str> {
+    let (_plugin, args) = id.strip_prefix("alsa:")?.split_once(':')?;
+    args.split(',').find_map(|kv| kv.strip_prefix("CARD="))
 }
 
 /// Each card's direct `hw:` inputs, one per device. ALSA can list the same
