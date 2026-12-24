@@ -93,6 +93,10 @@ fn an_opened_positions_test_shows_its_own_table() {
         assert!(drawn.contains(words), "{words}: {drawn}");
     }
     assert!(!drawn.contains("This Take"), "{drawn}");
+    // The charts beside it, in the same order (#3694).
+    let up = ["CD", "CL", "CU"];
+    let lanes: Vec<&str> = drawn.lines().filter(|l| up.contains(l)).take(3).collect();
+    assert_eq!(lanes, up, "{drawn}");
     // Dial Down's watch is named once: the whole take's read names it, and
     // the table doesn't look for it again (#3450).
     let t = app.free_table(&egui::Context::default()).expect("a table");
@@ -243,6 +247,136 @@ fn a_cycled_run_is_not_asked_for_the_rate_heard() {
     let said = format!("{t:?}");
     assert!(t.six.0.len() == 2, "{said}");
     assert!(!said.contains("14400"), "{said}");
+}
+
+/// `test` in the position it begins in, Settle 5 s and Each Position 60 s, stopped
+/// at `secs` after `marked` was done to it at 15 s, its take saved in
+/// `base`: the app as it is after Stop, and where the take is.
+fn stopped_and_saved(
+    base: &Path,
+    mut test: guided::Test,
+    secs: usize,
+    marked: impl Fn(&mut guided::Test),
+) -> (TimegrapherApp, PathBuf) {
+    let _ = std::fs::remove_dir_all(base);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.take.bph = Some(28800);
+    app.reset_session(48000, "test".into());
+    app.change_position(test.position());
+    app.bench.session.set_settle_s(5.0);
+    app.bench.session.listen();
+    let cfg = SynthConfig {
+        duration_s: secs as f64,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    let info = app.info("test", 48000, 16);
+    let mut r = Recorder::start(&base.join("kept"), info).unwrap();
+    let began = std::time::SystemTime::now();
+    test.tick(0.0);
+    for (i, samples) in audio.samples.chunks(48000).enumerate() {
+        let at = began + std::time::Duration::from_secs(i as u64 + 1);
+        r.write(&timegrapher_core::capture::Block {
+            samples: samples.to_vec(),
+            at,
+        })
+        .unwrap();
+        let live = app.bench.recording.live.as_mut().unwrap();
+        for b in samples.chunks(960) {
+            live.push(b);
+        }
+        if i + 1 == 15 {
+            marked(&mut test);
+        }
+        test.tick((i + 1) as f64);
+    }
+    r.flush().unwrap();
+    app.bench.session.recorder = Some(r);
+    app.bench.test.guided = Some(test);
+    app.stop_test();
+    app.save_into(&base.join("saved"));
+    app.wait_for_save();
+    let saved = app.bench.session.saved_to().expect("saved").to_path_buf();
+    (app, saved)
+}
+
+/// A Positions Test stopped before its first position was measured, paused
+/// first or not, or still settling, opens as it showed after Stop: six
+/// empty rows under the words that say why, and nothing to save. Its take
+/// still lists Dial Up; a position painted on it is read (#3756).
+#[test]
+fn a_test_stopped_with_nothing_measured_opens_as_it_stopped() {
+    type Then = fn(&mut guided::Test);
+    let cases: [(&str, usize, Then); 3] = [
+        ("paused", 45, |t| {
+            t.pause(12.0);
+            t.resume(15.0);
+        }),
+        ("measuring", 45, |_| {}),
+        ("settling", 4, |_| {}),
+    ];
+    let ctx = egui::Context::default();
+    for (case, secs, then) in cases {
+        let test = guided::Test::new().timed(5.0, 60.0);
+        let base = std::env::temp_dir().join(format!("tg-none-{case}-{}", std::process::id()));
+        let (mut app, saved) = stopped_and_saved(&base, test, secs, then);
+        let stopped = draw(&mut app, Pane::PositionsTest);
+        let mut app = reopened(&saved);
+        let opened = draw(&mut app, Pane::PositionsTest);
+        let line = "The test was stopped before any position was measured.";
+        for (when, drawn) in [("stopped", &stopped), ("opened", &opened)] {
+            assert_eq!(drawn.matches(line).count(), 1, "{case}, {when}: {drawn}");
+            assert!(drawn.contains("Crown Right"), "{case}, {when}: {drawn}");
+        }
+        // Under the toolbar, over the notes at the foot.
+        let table = |drawn: &str| {
+            let (from, to) = (drawn.find(line).unwrap(), drawn.find("(CR, 12H)").unwrap());
+            drawn[from..to].to_string()
+        };
+        assert_eq!(table(&opened), table(&stopped), "{case}");
+        assert!(app.positions_kept(&ctx).is_none(), "{case}");
+        assert!(app.positions_export(&ctx, ',').is_none(), "{case}");
+        let each = app.recorded_lengths(&ctx, guided::Kind::Positions);
+        assert_eq!(each, None, "{case}");
+        let (m, _) = read_manifest(&saved).unwrap().unwrap();
+        assert_eq!(m.recordings[0].position.as_deref(), Some("DU"), "{case}");
+        if case == "measuring" {
+            app.bench
+                .session
+                .paint(5.0, 45.0, Position::DialDown, Position::DialUp, 45.0);
+            let t = app.free_table(&ctx).expect("a table");
+            assert_eq!(t.read, 1, "painted: {t:?}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// A Dynamic Poise Test stopped the same way opens as it showed after Stop
+/// too, and the read its row in Watches and Compare With go by finds no
+/// stop (#3762).
+#[test]
+fn a_poise_test_stopped_with_nothing_measured_opens_as_it_stopped() {
+    let base = std::env::temp_dir().join(format!("tg-none-poise-{}", std::process::id()));
+    let test = guided::Test::poise().timed(5.0, 60.0);
+    let (mut app, saved) = stopped_and_saved(&base, test, 45, |t| {
+        t.pause(12.0);
+        t.resume(15.0);
+    });
+    let stopped = draw(&mut app, Pane::DynamicPoise);
+    let (m, _) = read_manifest(&saved).unwrap().unwrap();
+    assert_eq!(m.recordings[0].position.as_deref(), Some("CD"));
+    let settings = library::own_settings(&m).unwrap();
+    let row = compare_take::table_of_take(&saved, &m, settings).unwrap();
+    assert_eq!(row, guided::FreeTable::default());
+    let mut app = reopened(&saved);
+    let _ = std::fs::remove_dir_all(&base);
+    let opened = draw(&mut app, Pane::DynamicPoise);
+    let from = |drawn: &str| {
+        let line = drawn.find("The test was stopped before any position was measured.");
+        drawn[line.unwrap_or_else(|| panic!("{drawn}"))..].to_string()
+    };
+    assert_eq!(from(&opened), from(&stopped));
+    assert!(app.poise_kept(&egui::Context::default()).is_none());
 }
 
 /// An opened test's Settle is its own, as words with no field to change

@@ -683,6 +683,9 @@ impl TimegrapherApp {
             Wait::Masked
         } else if self.running() {
             Wait::NoBeats
+        } else if self.stop_read_waits().is_some() {
+            // Its sound read again at another beat rate (#3692).
+            Wait::Analysing
         } else {
             self.rate_named().unwrap_or(Wait::NoBeatsHeard)
         };
