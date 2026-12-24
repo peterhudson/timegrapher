@@ -43,9 +43,10 @@ pub(super) struct Running {
     pub(super) run: Run,
     /// The run file, in the watch's `plan-runs/`.
     path: PathBuf,
-    /// The watch's folder, and its name for the pane and status bar.
+    /// The watch's folder, and its name as the plan started
+    /// ([`TimegrapherApp::plan_watch_name`]).
     watch_dir: PathBuf,
-    pub(super) watch: String,
+    watch: String,
     doing: Option<Doing>,
     /// Stop Plan pressed at this Unix second, the run not yet noting it:
     /// the step's take is still being kept.
@@ -619,12 +620,21 @@ impl TimegrapherApp {
     /// The watch the run on bench `b` was started on, by id, in the library
     /// open now.
     pub(super) fn plan_watch(&self, b: &bench::Bench) -> Option<String> {
-        let r = b.test.plan_run.as_ref()?;
+        let own = self.plan_watch_entry(b.test.plan_run.as_ref()?)?;
+        Some(own.watch.id.clone())
+    }
+
+    fn plan_watch_entry(&self, r: &Running) -> Option<&library::WatchEntry> {
         let Ok(Some(l)) = &self.library else {
             return None;
         };
-        let own = l.watches.iter().find(|e| e.dir == r.watch_dir)?;
-        Some(own.watch.id.clone())
+        l.watches.iter().find(|e| e.dir == r.watch_dir)
+    }
+
+    /// What run `r`'s watch is called now: it may have been renamed since
+    /// the start (#3871). As it was then, out of another library.
+    pub(super) fn plan_watch_name<'a>(&'a self, r: &'a Running) -> &'a str {
+        self.plan_watch_entry(r).map_or(&r.watch, |e| &e.watch.name)
     }
 
     /// A new take for step `i`: the take before is kept already, so the
@@ -1160,7 +1170,7 @@ impl TimegrapherApp {
     pub(super) fn plan_status(&self) -> Option<String> {
         let i = self.plan_step()?;
         let r = self.bench.test.plan_run.as_ref()?;
-        let status = plan::words::status_bar(&r.run, &r.watch, i);
+        let status = plan::words::status_bar(&r.run, self.plan_watch_name(r), i);
         Some(match self.plan_waits() {
             Some((waits, _)) => format!("{status} · {waits}"),
             None => status,

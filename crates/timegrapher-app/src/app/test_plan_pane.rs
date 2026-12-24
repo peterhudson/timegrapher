@@ -151,6 +151,17 @@ impl TimegrapherApp {
             .or_else(|| kept.plans.first())
     }
 
+    /// The Plan menu's own text: the plan picked, but the one running where
+    /// it is kept no more (#3871).
+    pub(super) fn plan_menu_text(&self) -> Option<String> {
+        let t = &self.bench.test;
+        let kept = |n: &str| (self.plans.kept.as_ref()).is_ok_and(|s| s.get(n).is_some());
+        let gone = (t.plan_run.as_ref())
+            .filter(|_| self.plan_running() && !t.plan.as_deref().is_some_and(kept))
+            .map(|r| r.run.plan.name.clone());
+        gone.or_else(|| self.plan_picked().map(|p| p.name.clone()))
+    }
+
     /// The pane's toolbar: Plan (with Edit Plans…), New Test or Cancel Test, and
     /// its "?".
     pub(super) fn plan_tools(&mut self, ui: &mut egui::Ui, title: &str) {
@@ -161,7 +172,7 @@ impl TimegrapherApp {
     }
 
     fn plan_settings(&mut self, ui: &mut egui::Ui) {
-        let picked = self.plan_picked().map(|p| p.name.clone());
+        let picked = self.plan_menu_text();
         let names: Vec<String> = self.plans.list().iter().map(|p| p.name.clone()).collect();
         let mut pick = None;
         let mut edit_plans = false;
@@ -395,7 +406,7 @@ impl TimegrapherApp {
             })
             .collect();
         Some(RunningRows {
-            title: words::running_title(&r.run, &r.watch),
+            title: words::running_title(&r.run, self.plan_watch_name(r)),
             stopped_why: r.stopped_why().map(str::to_string),
             waits: self.plan_waits(),
             rows,

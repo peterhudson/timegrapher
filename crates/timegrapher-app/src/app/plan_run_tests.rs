@@ -3286,9 +3286,18 @@ fn an_ended_run_opens_its_takes_as_one_run_down() {
     // So does a new take.
     b.app.open_run_down();
     assert!(b.app.run_down_reading());
+    let why = b.app.no_run_table();
     b.app.new_session();
     assert!(b.app.bench.test.run_down.is_none());
+    says_it_has_no_table(why, &b.app);
     opens_the_same_from_watches(&mut b, &by_button);
+}
+
+/// Copy and Save as CSV say `why` they are greyed with a run-down on show,
+/// and with it gone that no run has ended (#3871).
+fn says_it_has_no_table(why: &str, a: &TimegrapherApp) {
+    assert!(why.starts_with("It works on one take at a time"), "{why}");
+    assert_eq!(a.no_run_table(), "No run ended yet");
 }
 
 /// The run-down on show: its caption, hours and curves.
@@ -5287,6 +5296,43 @@ fn the_pane_says_why_a_plan_stopped_with_the_disk_full() {
     let said = why(&b);
     let second = "The plan stopped\nCouldn't note the plan's step 2: ";
     assert!(said.starts_with(second), "{said}");
+}
+
+/// The pane's heading and the status bar call the watch by its name now,
+/// renamed while its plan runs (#3871).
+#[test]
+fn a_running_plan_names_its_watch_as_it_is_called_now() {
+    let mut b = waiting_a_day("renamed");
+    let Ok(Some(lib)) = &mut b.app.library else {
+        panic!("a library");
+    };
+    let mut w = lib.find("W").unwrap().watch.clone();
+    w.name = "Seiko 5".into();
+    lib.update(&w).unwrap();
+    let title = b.app.running_rows_at(T0 + H).unwrap().title;
+    assert!(title.contains("Seiko 5"), "{title}");
+    let status = b.app.plan_status().unwrap();
+    assert!(status.contains(" · Seiko 5 · "), "{status}");
+}
+
+/// The Plan menu names the plan running though it was deleted meanwhile;
+/// stopped, the one New Test would set up (#3871).
+#[test]
+fn the_plan_menu_names_the_plan_running_after_it_is_deleted() {
+    let other = Plan {
+        name: "Aardvark".into(),
+        ..four_steps()
+    };
+    let mut b = bench("deleted", &[four_steps(), other]);
+    b.app.start_plan_at(T0);
+    let menu = |b: &Bench| b.app.plan_menu_text().unwrap();
+    assert_eq!(menu(&b), "Bench Check");
+    b.app.plans.change("", |s| Ok(s.remove("Bench Check")));
+    assert_eq!(b.app.plans.list().len(), 1);
+    assert_eq!(menu(&b), "Bench Check");
+    b.app.stop_plan_at(T0 + 60.0);
+    b.until(T0 + 60.0, "stopped", |a| !a.plan_running());
+    assert_eq!(menu(&b), "Aardvark");
 }
 
 /// A test plan stopped before any sound came leaves no take in the watch

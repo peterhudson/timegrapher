@@ -196,6 +196,15 @@ impl TimegrapherApp {
         self.reserve_results_buttons(ui);
     }
 
+    /// Why there is no run to save as CSV or copy: a run-down on show is
+    /// read from several takes, each with its own table (#3871).
+    pub(super) fn no_run_table(&self) -> &'static str {
+        match self.bench.test.run_down {
+            Some(_) => "It works on one take at a time: open one of the run-down's takes",
+            None => "No run ended yet",
+        }
+    }
+
     /// The Power Reserve settings' Save as CSV… and Copy, for the run that
     /// ended last.
     fn reserve_results_buttons(&mut self, ui: &mut egui::Ui) {
@@ -205,7 +214,7 @@ impl TimegrapherApp {
             .reserve
             .as_ref()
             .and_then(|t| t.results.clone());
-        let nothing = done.is_none().then_some("No run ended yet");
+        let nothing = done.is_none().then(|| self.no_run_table());
         theme::bar_gap(ui);
         let watch = self.bench.take.watch.trim().to_string();
         if theme::tool_button(
