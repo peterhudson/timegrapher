@@ -265,9 +265,9 @@ fn record(c: &Case) {
 }
 
 /// Each surface on the noise, with no rate set (null, 0 beats) and with
-/// 28,800 set (28,800, 0 beats).
+/// 28,800 set (28,800, 0 beats). Main only (Norm 263 on #3215).
 #[test]
-fn no_watch_gives_the_rate_set_or_none_and_no_beats_on_every_surface() {
+fn no_watch_gives_the_rate_set_or_none_and_no_beats_on_every_surface_on_main() {
     let dir = Dir(std::env::temp_dir().join(format!("otg-no-watch-bph-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&dir.0);
     let config = dir.0.join("config");

@@ -6,9 +6,9 @@ use timegrapher_core::synth::{generate, SynthConfig};
 
 /// A live 10 s average read every second for 10 minutes of a steady
 /// watch keeps its figures at one place, and its ± never under one
-/// unit of it (#1470): the card can't flick to 148.94° ± 0.01°.
+/// unit of it (#1470): the card can't flick to 148.94° ± 0.01°. Main only (Norm 263 on #3215).
 #[test]
-fn a_live_figure_keeps_its_place_as_its_plus_minus_moves() {
+fn a_live_figure_keeps_its_place_as_its_plus_minus_moves_on_main() {
     use timegrapher_core::figure_text::{base_digits as base, figure_with_pm};
     let audio = generate(
         &SynthConfig {
