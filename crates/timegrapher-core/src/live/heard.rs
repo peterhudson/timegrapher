@@ -270,7 +270,6 @@ impl LiveAnalyzer {
                 w.mean()
             });
         let verdict = self.verdict_at(holes, bph, window_from, end_s, st.listened_s);
-        let no_watch = verdict.no_watch;
         let (watch_heard, finding_beat, fit_waiting) =
             self.heard_fitted(&verdict, fit.as_ref(), (end_s, average_s), &st, fit_span);
         let listening = self.listening_at(watch_heard && verdict.awaiting, end_s);
@@ -292,7 +291,7 @@ impl LiveAnalyzer {
             &st,
             (&rate_windows, &wins, take),
             bph,
-            no_watch,
+            verdict.no_watch,
             (end_s, average_s, rate),
         );
         let mut caveats = assessment.caveats;
@@ -354,6 +353,7 @@ impl LiveAnalyzer {
             caveats,
             listening,
             whole_take: false,
+            no_run: false,
         }
     }
 

@@ -554,6 +554,22 @@ fn with_two_stands_on_one_controller_id_picks_the_stand_to_move() {
     assert!(writes(&bus).iter().all(|&(id, _)| id == 3 || id == 4));
 }
 
+/// `stand move` with no `--id` turns the one stand that is set up beside
+/// one with its tilt's seam inside its limits (Vernon 416 on #3827).
+#[test]
+fn stand_move_turns_the_one_stand_set_up_of_two_on_a_controller() {
+    let mut other = StandSettings::new(key(), 4, 3);
+    other.rotation = servo(4, 2048, -150.0, 150.0);
+    other.tilt = servo(3, 1024, -95.0, 95.0);
+    let bus = sim(&[(TILT, 2048), (ROTATION, 2048), (3, 2048), (4, 2048)]);
+    let mut b = bench(&bus, vec![stand(), other], None);
+    b.move_set_up(Target::Position("3D"), None).unwrap();
+    assert_eq!(bus.bus().position(ROTATION), Some(count(90.0)));
+    assert!(writes(&bus)
+        .iter()
+        .all(|&(id, _)| id == TILT || id == ROTATION));
+}
+
 #[test]
 fn list_says_a_stand_without_its_zero_is_not_set_up() {
     let mut s = stand();

@@ -440,10 +440,11 @@ fn a_drifting_watchs_line_and_chip_give_one_number() {
 }
 
 /// The hover's advice, followed in the take `app`, reads it: its
-/// beat rate set to the one heard, `bph` (Norm 263 on #3725).
-fn reads_once_set_to(app: &mut TimegrapherApp, bph: u32) {
+/// beat rate set to the one heard (Norm 263 on #3725), or to Auto, which
+/// hears it (#3741). Returns the cards' figures.
+fn reads_once_set_to(app: &mut TimegrapherApp, bph: Option<u32>) -> [Option<f64>; 3] {
     app.put_masked(Vec::new());
-    app.change_bph(Some(bph));
+    app.change_bph(bph);
     app.poll_stop_read();
     let t = std::time::Instant::now();
     while app.bench.recording.batch.is_some() || app.stop_read_waits().is_some() {
@@ -456,6 +457,60 @@ fn reads_once_set_to(app: &mut TimegrapherApp, bph: u32) {
     let rate = r.rate_s_per_day.expect("a rate");
     assert!((rate - 5.0).abs() < 0.1, "{r:?}");
     assert_eq!(app.cards_unheard(), None);
+    assert_eq!((app.bench.take.bph, r.bph), (bph, Some(28_800)));
+    [r.rate_s_per_day, r.amplitude_deg, r.beat_error_ms]
+}
+
+/// Auto picked on one take of a watch is no pick for its next one opened:
+/// with a calibre and no beat rate in its session file, that is read at the
+/// calibre's (Vernon 407 on #3741). `take` keeps 18,000.
+fn auto_ends_with_its_take(base: &Path, take: &Path) {
+    let mut lib = library::Library::create(&base.join("Timegrapher Data")).unwrap();
+    let dir = lib.add(&library::Watch::new("Two Takes")).unwrap();
+    let id = lib.find("Two Takes").unwrap().watch.id.clone();
+    drop(lib);
+    let (first, next) = (dir.join("takes/first"), dir.join("takes/next"));
+    std::fs::create_dir_all(&next).unwrap();
+    for f in std::fs::read_dir(take).unwrap().flatten() {
+        if f.path().is_file() {
+            std::fs::copy(f.path(), next.join(f.file_name())).unwrap();
+        }
+    }
+    std::fs::rename(take, &first).unwrap();
+    let kept = "calibre = 'Test 18'\n\n[[recording]]\nfile = '.'\nposition = 'DU'\nsettle_s = 0\n";
+    std::fs::write(next.join("session.toml"), kept).unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.cal
+        .user
+        .custom
+        .push(timegrapher_core::calibre_store::CustomCalibre {
+            name: "Test 18".into(),
+            maker: None,
+            aliases: Vec::new(),
+            bph: Some(18_000),
+            lift_angle_deg: None,
+            escape_teeth: None,
+            escapement: None,
+            wheels: Vec::new(),
+            notes: None,
+        });
+    app.use_library(Some(base.join("Timegrapher Data")));
+    app.pick_watch(&id);
+    let opened = |app: &mut TimegrapherApp, take: &Path| {
+        app.open_recording(take, false);
+        let t = std::time::Instant::now();
+        while app.bench.recording.batch.is_some() {
+            app.poll();
+            assert!(t.elapsed().as_secs() < 120, "still opening");
+        }
+        assert!(app.whole_take().is_some(), "{:?}", app.message);
+        assert!(app.card_watch().is_some());
+        app.card_reading().and_then(|r| r.bph)
+    };
+    assert_eq!(opened(&mut app, &first), Some(18_000));
+    reads_once_set_to(&mut app, None);
+    assert_eq!(opened(&mut app, &next), Some(18_000));
+    assert_eq!(app.bench.take.calibre, "Test 18");
 }
 
 /// A 28,800 watch listened to at 18,000 set, then stopped, then opened:
@@ -478,6 +533,11 @@ fn a_take_set_to_another_rate_names_the_watchs_once_stopped_and_opened() {
     };
     let audio = generate(&cfg, |_| 280.0, |_| 0.0);
     let stopped = stopped_listened(&base, &audio, |a| a.put_bph(Some(18_000)));
+    // Saved, its session file keeps the rate set (#3741).
+    let kept = "bph = 18000\n\n[[recording]]\nfile = '.'\nposition = 'DU'\nsettle_s = 0\n";
+    let recorder = stopped.bench.session.recorder.as_ref();
+    let take = recorder.unwrap().dir().to_path_buf();
+    std::fs::write(take.join("session.toml"), kept).unwrap();
     let mut opened = TimegrapherApp::with_devices(Vec::new(), None);
     opened.put_bph(Some(18_000));
     opened.bench.recording.input = Input::File;
@@ -527,7 +587,15 @@ fn a_take_set_to_another_rate_names_the_watchs_once_stopped_and_opened() {
         let said = app.cards_unheard().map(|w| w.0);
         let fine = [Wait::Masked.title(), words.0.clone()];
         assert!(said.iter().all(|s| fine.contains(s)), "{what}: {said:?}");
-        reads_once_set_to(&mut app, 28_800);
+        if what == "opened" {
+            // On Auto, set to the rate heard, and on Auto again: one reading.
+            let auto = reads_once_set_to(&mut app, None);
+            assert_eq!(reads_once_set_to(&mut app, Some(28_800)), auto);
+            assert_eq!(reads_once_set_to(&mut app, None), auto);
+            auto_ends_with_its_take(&base, &take);
+        } else {
+            reads_once_set_to(&mut app, Some(28_800));
+        }
     }
     // At 19,800 the whole take reads as a watch at another rate than its
     // own, which the cards don't tell anyone to set.

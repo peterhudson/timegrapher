@@ -312,8 +312,7 @@ Stands, Find Pairs, each Stand menu and Remove Station (#3420) are
 greyed, saying why, and so is Start Test on a held station (#3458), as
 it is for a Complication Test, or a Power Reserve Test in one position,
 until the station's stand has finished turning to the position picked
-(#3629), and Start Plan before a first step in Current Position Only; a
-Stand menu is greyed too while a test, plan or turn has its stand. Each
+(#3629); a Stand menu is greyed too while a test, plan or turn has its stand. Each
 held stand is read back. Takes keep recording; what is heard from the stop until All
 Clear is masked, and a Positions Test or Dynamic Poise measuring, or a
 cycled Power Reserve Test's visit, is held: its step says **Held by
@@ -1048,7 +1047,9 @@ beat is found. With nothing heard at all, one card says so in the
 strip's place. With beats heard but no faint dots to draw, that card
 gives the no-regular-beat sentence, with its reason's hover as on the
 cards: while listening it
-says the readings and charts appear once a regular beat is found; once
+says the readings and charts appear once a regular beat is found, or,
+where the watch is heard at another beat rate than the one set, to set that
+rate on the Calibre card or check that the right watch is picked (#3743); once
 stopped or opened, that no regular beat was found anywhere in the
 take (#2119).
 
@@ -1132,8 +1133,7 @@ or note, then Settle and Each Position, on one line at every width) and
 **Full Wind** or **24 Hours After** (due 24 h after Start Plan; a plan with
 one and no Full Wind Positions Test before it is kept but can't start);
 **Dynamic Poise** (its eight stops); **Cycle** (#3272), its positions
-(the current one, one of the six, the six in turn, or the Positions Test's
-list) and its Until, from core's `plan::until`: for a time, until hours
+(any of the ten) and its Until, from core's `plan::until`: for a time, until hours
 after winding (either typed as hours or as a length, "30 min"), until it is under an amplitude ("until the verticals
 average" when it visits a vertical), until it has fallen some degrees from
 full wind (70° to begin with), until Steady, until it stops, or until
@@ -1144,17 +1144,27 @@ step keeps its own Settle and Each Position and runs with them (core's
 `plan::Step`). A Cycle in one position shows neither: it is read in 5 min
 stretches after a 20 s settle (`plan::HELD_STRETCH_S`, #3706), which
 `Run::new` writes into the run's copy of the step, and a run made earlier
-keeps the times in its file. A plan kept before #3272 loads its Hold a Position steps as
+keeps the times in its file. A Cycle and a Full Wind Positions
+Test each keep their own positions, picked on the plan's card with the one
+picker (below, beside New Test; #3705), and never read the Positions
+Test's or the Power Reserve pane's; a 24 Hours After step runs those of
+the Full Wind step before it, its card saying "The positions of step 1". A
+plan kept before #3705, whose Full Wind steps and "Positions Test's list"
+Cycles followed the pane, is given the positions the pane holds the first
+time it is opened, and written back (`PlanStore::open_at`). A plan kept
+before #3272 loads its Hold a Position steps as
 a Cycle of that position and its Run Down steps as a Cycle until it stops,
 and a step kept with no Settle or Each Position takes the app's. **Start Plan**
 on the Listen card starts the plan set up, the watch counting as fully
 wound then; it is greyed, its hover saying why, with no stand picked for
 the station, a 24 Hours After step with nothing to pair with, a Cycle
-through My List with no named position, a Cycle until fallen with no step
+kept at Current Position Only before #3705 (core's `plan::needs_positions`,
+hover "Step 2 needs its positions: choose them in Settings, Test Plans"),
+a Cycle until fallen with no step
 sure to visit its position within 2 h of the wind (core's
 `plan::needs_reference`, hover "Needs a visit in DU within 2 h of the
-wind: …", or, at the current position, that it has to start by then:
-`plan::words::NEEDS_EARLY_START`), a stand that isn't set up (core's
+wind: …"), a
+stand that isn't set up (core's
 `stand::turn::Turner::unready`, the check `Turner::open` makes; hover
 `plan::words::STAND_NOT_SET_UP`), or
 no watch picked. Each step runs as core's `plan::next` says: a test
@@ -1241,7 +1251,30 @@ Up, where the test begins (with a stand on the station it goes on saying
 where the stand is, which Start Test turns, #3446), and the status bar says "Positions Test ·
 … · Ready" (the Listen card says Ready beside Start Test; New Test in any test pane shows the readings if View has them hidden, so Start Test is in view). **Start Test** on the Listen card then starts it;
 **Cancel Test**, in New Test's place, leaves the Bench as it was, the
-Position card back where it was; so does Throw Away on the test's take (with a stand, the card stays where the stand has the watch, #3447). Beside New Test, a **Positions** menu (showing 6, 10 or My List with its count) picks the six or ten positions, ten adding the four 45° stops in the Dynamic Poise turn order, or **My List**; kept in the settings, greyed while a test runs and for a 24-hour half, which runs its full-wind test's list. Its **Edit My List…** opens a sheet that lists My List's stops in order, each with its name and under it "Position" or "Typed: tilt <t>°, rotation <r>°", with ↑, ↓ and Remove; **Add a Position** adds a named position not yet in the list, and **Add Angles…** (with a stand on the station) adds tilt and rotation angles under a name, refused with the stand's limit when its servos can't reach them. Save List keeps the list in the settings. A test of a list holding typed angles needs a stand on the station, which turns the watch to them; without one, My List is greyed in the menu with the hover "Typed angles need a stand: set one up on this station first". Each typed stop is a row of its own, never one of the named positions even on one's angles, and in no horizontal or vertical figure; its row and steps give its name, and where the watch goes, its angles ("at Wrist Out (tilt 30°, rotation 90°)"). The charts list each group's positions in the order of the table beside them: the test's own, or the card's for This Take. The charts draw each typed stop a lane of its own, under Typed after Horizontal and Vertical, in the order read. Add Angles takes a name of at most 24 characters. A kept My List holding typed angles opens on Six where the station has no stand, saying so in the status bar. The take's session file and results keep it by its name and angles, `Wrist Out (tilt 30°, rotation 90°)`, so the table, the 24-hour half, the reports and a reopened take all have its row. A take of a My List test opens on its own table as the test kept it, as a 24-hour half does. For a
+Position card back where it was; so does Throw Away on the test's take (with a stand, the card stays where the stand has the watch, #3447). Beside New Test, a **Positions** picker, its button the count, picks the
+test's positions (#3705): a button for each usual set (**Dial Up/Down**,
+**4 Verticals**, **6 Positions**, **10 Positions**), then a tick box for
+each of the ten, in the Position Names chosen, and under them "In this
+order: …". The order is fixed (core's `plan::picks::ORDER`: the
+horizontals, then the uprights 45° apart in the Dynamic Poise's turn
+order), a tick takes effect at once, a click outside closes it, and the
+last one ticked is greyed ("At least one position stays picked"). It is
+kept in the settings (`test_positions`), greyed while a test runs and for
+a 24-hour half, which runs its full-wind test's positions. Every figure of
+the test is over the positions picked: the largest difference says how
+many ("Largest Difference over 2 stops"), and one that needs positions not
+picked has no row or line: Horizontal needs both dial positions, Vertical
+the four of the six, and vertical less horizontal, Im and Ie all six (Im
+and Ie in both tests; Norm 262 on #3705). A take of a test of positions
+picked, not the six or the ten, opens on its own table as the test kept
+it, as a 24-hour half does. The charts list each group's positions in the
+order of the table beside them: the test's own, or the card's for This
+Take. Before #3705 a list of the user's own, My List, could hold tilt and rotation angles typed for a stand: such a take
+still opens and reports as it did, each typed stop a row and a lane of its
+own, never one of the named positions even on one's angles, in no
+horizontal or vertical figure, kept as `Wrist Out (tilt 30°, rotation
+90°)`; the 24-hour half of such a test can't be run ("This test has typed
+angles, which are no longer measured"). For a
 watch, **Wind** picks **Full Wind** (just after winding) or **24 Hours
 After**, set against a full-wind test picked each time in **Compare
 With**: it lists the watch's own full-wind tests from 12 to 36 hours ago,
@@ -1813,7 +1846,7 @@ core's note under the test's table (in Info for the Dynamic Poise). The
 note is kept with the take, as `stand_note` on that position's entry in
 its `session.toml` and on its row in `positions-test.json` (#3053):
 opened again, the take shows it under This Take, under a saved 24 hour
-half's or My List's table, and in the Dynamic Poise's Info; a test set
+half's table or that of a test of positions picked, and in the Dynamic Poise's Info; a test set
 against it (24 Hours After, Compare With a file or a take) shows it under
 the Full Wind table; and saving the take's positions again keeps it on
 every stretch painted over that reading's sound, and on no other. Stop Test, the test's end, quitting or a
@@ -1936,17 +1969,15 @@ which don't stand for the test.
 Every pane reads the take as any other.
 
 **Run-down in several positions** (#3062, pick 2A). With a stand on the
-station, the toolbar's "Runs in …" line becomes a **Positions** menu:
-"Current Position Only (DU)" (today's run, the default, naming the card's
-position), "Cycle DU DD CD CL CU CR", "Cycle the Positions Test's List"
-(the six or ten its Positions menu picks, or My List's named positions: a My List with none greys it, hover "My List has no named position for the stand to turn the watch to: a run-down turns only to named positions", and kept so it greys Start Test and Start Plan; a mixed list's hover names the stops it leaves out), the positions last chosen, then **Choose Positions…**. Without a
-stand the line stays as above. The menu is kept in the settings (none for
-Current Position Only; a choice a build can't read is Current Position
-Only). Choose Positions… is a sheet: its first line, "The positions the
-stand turns the watch through as it runs down, in this order, round and
-round.", one row per position with ↑, ↓ and Remove, **Add a Position**
-(the ten), and **Use Positions** (greyed with none: "Add a position
-first") and Cancel. Core turns the choice into positions in one place
+station, the toolbar's "Runs in …" line becomes the Positions Test's
+**Positions** picker (#3705), with "Current Position Only (DU)" (today's
+run, the default, naming the card's position) above its sets. Its button
+names the set picked, up to four positions, or how many ("7 Positions").
+Without a stand the line stays as above. The pick is kept in the settings
+(none for Current Position Only; one a build can't read is Current
+Position Only); one kept before #3705 as the Positions Test's list opens
+as the positions that list held.
+Core turns the choice into positions in one place
 (`plan::RunDownPositions::positions`). With a cycle picked, Start Test
 has the stand turn the watch to the first position before the run
 begins: no beat counts until it is there, and the take notes that first
@@ -2022,7 +2053,7 @@ stopped part way from that position, so the watch is in no named
 position now: Stop Test to end the run.", the Info panel says the run is
 in "no named position, where the stand stopped turning it", and the
 record names no position from there. Use Positions with the six in their
-order is the "Cycle DU DD CD CL CU CR" item. The turns are kept in the run's record, not as moves
+order is the "6 Positions" button. The turns are kept in the run's record, not as moves
 in the take's session. While the run goes on, that record is written so
 far beside the take's sound (at each turn, and once a minute as the hours are read),
 so a take left by a crash or a power cut opens with each visit under its
@@ -2284,7 +2315,9 @@ line passing behind it doesn't run through its letters. Hovering a line, a ring 
 gives its name and time. The edges and the sounds are two different
 measurements of the same averaged sound, not single beats, so they sit
 near but not exactly on each other. A profile worked out from the recording leaves out the
-beats inside a mask (#3373). A sound is missing when it can't be
+beats inside a mask (#3373). It waits in the cards' words while they show no
+figure, but still draws where they say "Too Few Beats in a Row": lining up
+the sounds of the beats needs no rate (#3690). A sound is missing when it can't be
 told apart from its neighbour (a soft unlock merged into the impulse,
 say). The Unlock Sound and Impulse Sound are found from the Unlock, so
 where a side has no Unlock, it has neither. A lever's side has none
@@ -2663,9 +2696,12 @@ most extreme 0.5% at each end so stray readings can't squeeze the rest
 together. Each plot's title names its reading, and the position counted
 when the take has positions; a facts box in the plot's top left gives
 the count, the median, the middle 80%, the values off the scale when
-there are any and the peaks when there is more than one. The beat error's
-source is a grey chip under its title, with its caveats in the chip's
-hover. The
+there are any and the peaks when there is more than one; where the values
+run under both top corners, it goes to a bottom corner they leave clear.
+When one plot's box leaves the top left, every plot's box goes with it to
+a corner they all leave clear; if there is none, that box moves alone.
+The beat error's source is a grey chip under its title, with its caveats
+in the chip's hover. The
 statistics are in `timegrapher_core::histogram`, so the CLI and reports can
 share them.
 
@@ -2730,8 +2766,8 @@ as a line; and a note giving the line's swing, highest less lowest, beside
 the boxes' median height), **Autocorrelation** (with the ±1.96/√n band
 dashed, the repeat marked and the Ljung–Box p-value), **Allan Deviation**
 (log-log, against the dashed line independent readings follow, named
-where it ends, with the averaging time of least scatter labelled; times on
-fewer differences than core's `ALLAN_JUDGED_DIFFERENCES` (8) hollow, their
+where it ends, with the averaging time of least scatter labelled, to the
+second; times on fewer differences than core's `ALLAN_JUDGED_DIFFERENCES` (8) hollow, their
 line faint, noted once "hollow: too few differences to judge" beside the
 first. Each of the three sits on a plate in the nearest place that neither
 line crosses, clear of the others, joined to its point by a short leader
@@ -3755,7 +3791,12 @@ fit at the card's size); "Waiting for Start" while a test is set up;
 listened to and no recording is open, as after New Session while
 stopped; and "No Beats Heard", a fact rather than a wait, for a stopped
 take or an opened recording with no beat in the stretch read (not "No
-Regular Beat", which is about beats that are there); "28800 bph Heard"
+Regular Beat", which is about beats that are there); "Too Few Beats in a
+Row" ("Too Few Beats" where that doesn't fit) in its place where the
+stretch holds the watch's beats but no run of 10 s between masks and
+breaks to fit, as with 3 s left after a mask, and no card then shows a
+figure, nor does the take's row in Watches (core
+`session::Measurement::no_run`, #3698); "28800 bph Heard"
 in place of either on a stopped take or an opened recording that hears no
 watch at the rate set and names another in the status bar: its first 60 s are listened to for it as `session` does,
 which takes some seconds, "Analysing" meanwhile, and not where it keeps no
@@ -3766,12 +3807,15 @@ back, as the Tick Tock Profile says it; while listening at the newest
 moment the settle's count shows instead (#3300); "Position Not
 Known" where it was heard before the station's stand had turned the watch
 to a position (#3449); and "21600 bph Heard"
-where it is in another watch's part of the take, at that beat rate (#3450). On a test's take opened,
+where it is in another watch's part of the take, at that beat rate (#3450),
+or at the end of a take whose last position holds only that watch, or
+under 10 s of the take's own, though the strip stops short of its part
+(#3723). On a test's take opened,
 a moment the test didn't use reads as the strip names it, "Not Used for
 Positions Test" ("Not Used" where that doesn't fit) or "Before Test",
 never a settle (#3392, #3684); with the strip not moved back, the cards
 read the last figures measured. A card that says "No
-Beats", "No Beats Heard", "Masked" or "Position Not Known" draws no sparkline. The settle's
+Beats", "No Beats Heard", "Too Few Beats in a Row", "Masked" or "Position Not Known" draws no sparkline. The settle's
 seconds are core's `measure::settle_seconds`, rounded up, so the
 cards and the Positions pane's "Letting the watch settle, N s" count
 alike; with no beat at all, the strip's place says the cards' wait in
@@ -3924,7 +3968,8 @@ A stopped, saved or opened take is read at one beat rate, on Auto that of
 the watch heard the longest as you listened, which its `session.json` keeps.
 A sound file on its own is read at the rate Auto finds in it. A part of 10 s or more where another watch is
 heard at another beat rate is left out of the readings, as a mask is, and
-named with its times. A card there says that beat rate where a figure would
+named with its times; a Positions Test's table says how much of a position
+that was, "Dial Down (DD): 40 s heard at 21600 bph left out" (#3723). A card there says that beat rate where a figure would
 be ("21600 bph Heard"). To read the other watch, set the beat rate to its
 own, in the take just stopped or opened: its sound is read again at that rate
 (#3692), and the first one's part is left out and named. A watch at twice or

@@ -2917,3 +2917,68 @@ fn a_short_allan_plot_still_shows_its_figure_and_its_lines_name() {
     );
     assert!(!all.iter().any(|t| t == ALLAN_HOLLOW_NOTE), "{all:?}");
 }
+
+/// A CUSUM's time axis over two hours starts at one "0:00": the plot's
+/// margin left of the first sound reaches past -5:00, where a grid line
+/// was labelled "0:00" as well (#3493).
+#[test]
+fn a_cusums_time_axis_says_0_00_once() {
+    let mut s = allan_session();
+    let mut plots = 0;
+    for cu in s.report.series.iter_mut().filter_map(|c| c.cusum.as_mut()) {
+        plots += 1;
+        let n = cu.t_s.len();
+        for (k, t) in cu.t_s.iter_mut().enumerate() {
+            *t = 7200.0 * k as f64 / (n - 1) as f64;
+        }
+    }
+    let drawn = drawn_plot(&s, View::Cusum, (2560.0, 1300.0));
+    let marks = |want: &str| drawn.texts.iter().filter(|(t, _)| t == want).count();
+    assert!(plots > 0, "no CUSUM to draw");
+    assert_eq!(
+        (marks("0:00"), marks("5:00")),
+        (plots, plots),
+        "{:?}",
+        drawn.texts
+    );
+}
+
+/// The least scatter's label gives its averaging time to the second, as
+/// `series` does: 320 s, where the axis marks 5 min (#3493).
+#[test]
+fn the_least_scatter_names_its_own_averaging_time() {
+    let drawn = drawn_plot(&allan_session_from(6), View::Allan, (1900.0, 900.0));
+    let least = |t: &str| t.starts_with("least scatter at 5 min 20 s: ");
+    assert!(
+        drawn.texts.iter().any(|(t, _)| least(t)),
+        "{:?}",
+        drawn.texts
+    );
+}
+
+/// With the upper of Readings Over Time's two levels near the top of the
+/// scale, under the key, the level's name keeps off the key (#3493).
+#[test]
+fn the_two_levels_name_keeps_off_the_key() {
+    let mut s = allan_session();
+    let g = &s.grids[0];
+    let (lo, hi) = steady_views::readings_range(g).expect("a range");
+    let key = steady_views::readings_key(g.step, g.y.iter().filter(|v| v.is_finite()).count());
+    // From the plot's top down, past where the name clears the key.
+    for down in 1..=8 {
+        let level = hi - 0.04 * f64::from(down) * (hi - lo);
+        let two = s.report.series[0].two_state.as_mut();
+        let t = two.expect("a two-state fit");
+        (t.low, t.high, t.two_levels) = (lo, level, true);
+        let drawn = drawn_plot(&s, View::Readings, (1400.0, 900.0));
+        let at = |want: &str| {
+            let found = drawn.texts.iter().find(|(t, _)| one_line(t) == want);
+            found.unwrap_or_else(|| panic!("{down}: no \"{want}\" in {:?}", drawn.texts))
+        };
+        let name = at(STATE_LEVELS).1.expand(crate::marks::NOTE_PAD);
+        assert!(
+            !name.intersects(at(&key).1),
+            "{down}: the name is on the key"
+        );
+    }
+}

@@ -597,16 +597,15 @@ pub const SCOPE: &[&str] = &[
 
 pub static POSITIONS_TEST: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
     worded(vec![
-        "Leads the watch through the stops picked in the menu beside New Test (Six, Ten or \
-         My List), and measures each in turn."
+        "Leads the watch through the positions ticked in the menu beside New Test, and \
+         measures each in turn."
             .into(),
         "## Steps".into(),
         "1. New Test sets the test up on a clear Bench. Start Test on the Listen card \
      starts it."
             .into(),
-        "2. Turn the watch to the position the banner names, in the order of that menu's \
-     pick (its hovers list them). Edit My List\u{2026} in the same menu sets My List's \
-     stops and their order."
+        "2. Turn the watch to the position the banner names. They come in one fixed order, \
+     which that menu's hover gives."
             .into(),
         format!(
             "3. It settles for the time under Settle ({} unless set otherwise).",
