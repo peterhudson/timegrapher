@@ -96,6 +96,7 @@ fn worst_table(kind: Kind) -> Table {
     t.mean_rate = Some(-12.3);
     t.mean_amplitude = Some(281.0);
     t.mean_beat_error = Some(0.30);
+    t.mean_over = [2, 2];
     if kind == Kind::Poise {
         t.durations = vec![60.0; 2];
     }

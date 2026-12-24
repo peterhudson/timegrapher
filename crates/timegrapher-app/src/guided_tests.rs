@@ -1933,6 +1933,20 @@ fn one_rated_row_of_two_has_no_average() {
     assert!(t.rows.iter().all(|r| r.2.is_some()), "{:?}", t.rows);
 }
 
+/// Two rows with no rate still have an average amplitude, so the row is
+/// there with no rate in it, and no From Average (#3598).
+#[test]
+fn two_rows_with_no_rate_average_their_amplitudes() {
+    use timegrapher_core::session::Position as P;
+    let at = |p, amp| (p, None, Some(amp), None, None, FigureSes::NONE);
+    let figures = [at(P::CH, 280.0), at(P::CB, 270.0)];
+    let t = table_of(&figures, Vec::new(), Kind::Positions);
+    assert_eq!(t.average_row(), Some([None, Some(275.0), None]));
+    assert!(t.rows.iter().all(|r| r.2.is_none()), "{:?}", t.rows);
+    let t = table_of(&figures[..1], Vec::new(), Kind::Positions);
+    assert_eq!(t.average_row(), None);
+}
+
 /// The step panel counts a settle down in the same whole seconds as the
 /// reading cards' "Settling, N s": one settle, one count (#2044).
 #[test]

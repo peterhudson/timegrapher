@@ -40,6 +40,12 @@ pub enum UsbWhine {
 }
 
 impl UsbWhine {
+    /// Said beside a take's clock where its sound was read through the
+    /// filter, by the switch's own name (#3474); none when off.
+    pub fn said(self) -> Option<&'static str> {
+        (!self.is_off()).then_some("Reduce USB Whine on")
+    }
+
     /// Whether the sound is filtered.
     pub fn is_off(&self) -> bool {
         *self == UsbWhine::Off

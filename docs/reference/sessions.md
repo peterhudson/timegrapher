@@ -233,7 +233,9 @@ on a watch whose beat error has two near-equal modes the filter can leave
 a reading in the mode its whined start gives. Every reading of the take uses it:
 beats, rate, amplitude, beat error, the profiles, the signal figure and
 the shape. Its clipping and its USB-line clock are read on the sound as
-it came. Absent, or `"off"`,
+it came. The text of `analyze`, `session`, `long` and `series`, and the
+`report.html` of `session` and `long`, name it on a Filter line, "Reduce
+USB Whine on" (#3474). Absent, or `"off"`,
 reads the sound as it came, as every take kept before it does. Older
 builds refuse a session file with the key, so a take never reads
 differently unseen.

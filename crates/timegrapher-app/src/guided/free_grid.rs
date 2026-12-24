@@ -309,15 +309,23 @@ fn cells_of(duration: f64, cell: &FreeCell, pm: FigureSes) -> [String; 4] {
 /// The Average and Largest Difference rows' cells, Duration to Beat Error,
 /// once two positions have readings.
 fn means_cells(t: &FreeTable) -> Vec<[String; 4]> {
-    if t.read < 2 {
+    // Each mean where two positions give it, as every Average row (#3598).
+    let over = [0, 1].map(|i| {
+        let gives = |r: &&(String, f64, FreeCell, FigureSes)| match r.2 {
+            FreeCell::Read(rate, amp, _) => [rate, amp][i].is_some(),
+            _ => false,
+        };
+        t.rows.iter().filter(gives).count()
+    });
+    let Some(mean) = timegrapher_core::stop::table::average_row(t.mean, over) else {
         return Vec::new();
-    }
+    };
     vec![
         [
             format!("{} of 6", t.read),
-            signed(t.mean[0], RATE),
-            plain(t.mean[1], AMPLITUDE),
-            plain(t.mean[2], BEAT_ERROR),
+            signed(mean[0], RATE),
+            plain(mean[1], AMPLITUDE),
+            plain(mean[2], BEAT_ERROR),
         ],
         [
             String::new(),

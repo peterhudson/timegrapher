@@ -2185,10 +2185,11 @@ fn table_grid(
             }
             tops.push(ui.cursor().top());
             // A mean of one position is that position: the Average comes
-            // with the second (#1959), as From Average and the plots' line.
-            let averaged = session::has_mean(t.rows.iter().map(|r| r.1));
-            if averaged {
-                let [rate, amp, be] = table_cols::mean_cells(t);
+            // with the second (#1959), as From Average and the plots' line,
+            // each figure where two positions give it (#3598).
+            let averages = t.average_row();
+            if let Some(row) = averages {
+                let [rate, amp, be] = table_cols::mean_cells(row);
                 ui.label(RichText::new(mean_word).strong().color(pal.text));
                 blank(ui);
                 right_in(ui, c.rate, rate, true, pal.text);
@@ -2197,7 +2198,7 @@ fn table_grid(
                 right_in(ui, c.be, be, true, pal.text).on_hover_text(&t.beat_error_mean_hover);
                 ui.end_row();
             }
-            if averaged && !poise {
+            if averages.is_some() && !poise {
                 largest_row(ui, t, &c);
             }
         });
@@ -3295,13 +3296,13 @@ fn table_of_over(
         Kind::Positions => stop::table::positions_figures(figures, &over, &over),
         _ => stop::table::PositionsFigures::of(session::sourced_indices_over(None, figures, &over)),
     };
+    // From Average only once there is an average (#1959).
+    let mean = pf.average_row().and_then(|a| a[0]);
     let ix = pf.ix;
     // The note only when a position is left out of the average, or there
     // is none to take (Hugh on #2154 and #2349).
     notes.extend(ix.beat_error_note(|p| kind.row_label(p)));
 
-    // From Average only once there is an average (#1959).
-    let averaged = session::has_mean(figures.iter().map(|f| f.1));
     Table {
         beat_error_hovers: figures
             .iter()
@@ -3320,7 +3321,7 @@ fn table_of_over(
                 (
                     kind.row_label(p),
                     rate,
-                    rate.zip(ix.x).filter(|_| averaged).map(|(x, x0)| x - x0),
+                    rate.zip(mean).map(|(x, x0)| x - x0),
                     amp,
                     be,
                 )
@@ -3343,6 +3344,17 @@ fn table_of_over(
         durations: Vec::new(),
         short: Vec::new(),
         free: None,
+    }
+}
+
+impl Table {
+    /// The Average row's rate, amplitude and beat error, where it has one
+    /// (core [`stop::table::average_row`], #3598).
+    pub fn average_row(&self) -> Option<[Option<f64>; 3]> {
+        stop::table::average_row(
+            [self.mean_rate, self.mean_amplitude, self.mean_beat_error],
+            self.mean_over,
+        )
     }
 }
 

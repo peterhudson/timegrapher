@@ -74,6 +74,31 @@ impl PositionsFigures {
             six: true,
         }
     }
+
+    /// The table's Average row ([`average_row`]).
+    pub fn average_row(&self) -> Option<[Option<f64>; 3]> {
+        let ix = &self.ix;
+        average_row([ix.x, ix.amplitude_mean, ix.beat_error_mean], self.over)
+    }
+}
+
+/// The Average row's rate, amplitude and beat error from their `means` and
+/// how many positions (`over`) the first two are of: each where at least
+/// [`crate::session::MEAN_LEAST_POSITIONS`] positions give that figure (a
+/// beat error's mean is already only given then), and the row where any of
+/// them is (#3598). The one rule for the row in the app's tables, the CSV
+/// and the text report; From Average is less its rate.
+pub fn average_row(
+    [rate, amplitude, beat_error]: [Option<f64>; 3],
+    over: [usize; 2],
+) -> Option<[Option<f64>; 3]> {
+    let [of_rate, of_amplitude] = over.map(|n| n >= crate::session::MEAN_LEAST_POSITIONS);
+    let row = [
+        rate.filter(|_| of_rate),
+        amplitude.filter(|_| of_amplitude),
+        beat_error,
+    ];
+    row.iter().any(Option::is_some).then_some(row)
 }
 
 /// [`PositionsFigures`] of `figures` over `order`, for a test of `list`.

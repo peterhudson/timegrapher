@@ -1435,7 +1435,9 @@ stands alone. The charts beside the table draw each position's ± as a bar
 through its dot, and their axis holds the bars (#2085). The position under way says
 it is settling, then "Measuring…" until it has 10 s, then shows its
 figures so far, in the accent colour, read again every second as This
-Take is. Then an Average row, a Largest Difference row (rate, D;
+Take is. Then an Average row, each of its figures where at least two
+positions give that figure (core `stop::table::average_row`, #3598; the
+CSV and the text report go by it too), a Largest Difference row (rate, D;
 amplitude; beat error), the largest beat error with its ± and the
 position it was read in ("Largest beat error: 0.57 ± 0.01 ms in Crown
 Right (CR, 12H).", core `StateIndices::beat_error_max_words`: the ± is
@@ -1444,7 +1446,8 @@ that position's figure's, the mean of its readings; none for a saved
 amplitude (DVH), all from core `session::indices`, the values
 `session` gives (a position read twice is averaged first), and a plain line for each condition found in a
 position's sound: no regular beat (with its timing scatter), clipping,
-under 10 s of beats, a beat error given as a size because its sign
+under 10 s of beats, a set beat rate the watch isn't heard at (#2906), a
+beat error given as a size because its sign
 differs either side of a cut, or Tick and Tock named by the beat count
 across a break rather than by their sound. After the sixth, **Finish**
 reads the six together and stops listening, as Stop does. The figures are `session`'s for the same

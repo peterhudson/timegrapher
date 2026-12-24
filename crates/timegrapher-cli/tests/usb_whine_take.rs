@@ -109,6 +109,46 @@ fn session_and_long_say_the_filter_a_take_is_read_through() {
     assert_ne!(read[0].1, read[1].1, "long reads through the filter");
 }
 
+/// Each command names the filter in its text, and the reports in their
+/// facts, where the take was read through it, and nowhere else (#3474).
+#[test]
+fn the_text_and_the_reports_name_the_filter() {
+    const SAID: &str = "Filter       Reduce USB Whine on\n";
+    const ROW: &str = "<tr><th>Filter</th><td>Reduce USB Whine on</td></tr>";
+    for (name, fields, n) in [("on-text", "usb_whine = \"v2\"", 1), ("off-text", "", 0)] {
+        let (dir, wav) = take(name, fields);
+        let (folder, page) = (dir.0.as_os_str(), "report.html");
+        let session_out = dir.0.join("session-out");
+        let long_out = dir.0.join("long-out");
+        let outs = [
+            tg(&["analyze".as_ref(), wav.as_os_str()]),
+            tg(&["series".as_ref(), wav.as_os_str()]),
+            tg(&[
+                "long".as_ref(),
+                wav.as_os_str(),
+                "--out".as_ref(),
+                long_out.as_os_str(),
+            ]),
+            tg(&[
+                "session".as_ref(),
+                folder,
+                "--settle=2".as_ref(),
+                "--out".as_ref(),
+                session_out.as_os_str(),
+            ]),
+        ];
+        for out in outs {
+            assert!(out.status.success(), "{out:?}");
+            let text = String::from_utf8(out.stdout).unwrap();
+            assert_eq!(text.matches(SAID).count(), n, "{name}: {text}");
+        }
+        for out in [session_out, long_out] {
+            let html = std::fs::read_to_string(out.join(page)).unwrap();
+            assert_eq!(html.matches(ROW).count(), n, "{name}: {}", out.display());
+        }
+    }
+}
+
 fn doc(args: &[&std::ffi::OsStr]) -> serde_json::Value {
     let out = tg(args);
     assert!(out.status.success(), "{out:?}");
