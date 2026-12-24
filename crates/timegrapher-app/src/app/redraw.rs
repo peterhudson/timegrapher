@@ -63,6 +63,7 @@ impl TimegrapherApp {
                 .then_some(Duration::from_millis(100))
                 .or_else(|| self.plan_running().then_some(Duration::from_secs(1)))
                 .or_else(|| self.reserve_retry_in().or(self.kept_retry_in()))
+                .or_else(|| self.stop_retry_in())
         }
     }
 

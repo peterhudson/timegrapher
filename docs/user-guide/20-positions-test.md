@@ -111,6 +111,8 @@ you press nothing between positions.
   its limits, or couldn't be read back, a note under the table says so
   for that position. The note is kept with the saved take, and shows
   under its table again when you open it.
+  That position's figures still count in the Average and the Largest
+  Difference, and in a Dynamic Poise result, as any other's do.
 - **Stop Test**, the test's end and quitting stop a move where the stand
   is, torque off.
 - **If the stand can't turn the watch**, such as a position outside its

@@ -459,10 +459,12 @@ impl TimegrapherApp {
         self.stop();
         // A save being written finishes first: quitting part way would
         // leave half a take, and the sound it copies is let go below.
+        // So does a take kept as its analysis alone.
         self.wait_for_save();
+        self.wait_for_kept();
         // Asks waiting on it are let go, but a Stop's save is made below.
         let asked = !std::mem::take(&mut self.bench.keeping.after_save).is_empty();
-        if (streamed || asked) && self.kept_take() {
+        if (streamed || asked) && self.kept_take() && !self.nothing_heard() {
             self.save_again();
             self.wait_for_save();
         } else if !answered {
@@ -470,6 +472,7 @@ impl TimegrapherApp {
         }
         // A plan stopped by this notes its take while it is still held.
         self.finish_stop();
+        self.write_stop_again();
         self.look_at_saved_copy();
         // An answer given while the take was there says nothing of the only
         // copy left (#3897).

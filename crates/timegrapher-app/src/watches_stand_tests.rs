@@ -98,7 +98,7 @@ fn a_flagged_dynamic_poise_takes_hover_gives_the_note() {
         let dir = e.take_dir(t);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(timegrapher_core::library::POISE_TEST_FILE), "{}").unwrap();
-        take_hover(t, &cx(&readings), &dir, None, None)
+        take_hover(t, &cx(&readings), &dir, None, None, Names::Crown)
     };
     let h = hover(&e.takes[0]);
     assert!(h.contains(&format!("\n\n{NOTE}")), "{h}");
@@ -177,6 +177,7 @@ fn a_flagged_takes_hover_gives_the_note_with_no_results_kept() {
             &base,
             None,
             None,
+            Names::Crown,
         )
     };
     let words = "the stand left its limits while this position was measured.";
@@ -315,7 +316,14 @@ fn stand_notes_are_a_paragraph_of_their_own_one_to_a_line() {
     let readings = TakeReadings::default();
     let notes = || vec![NOTE.into(), other.into()];
     let hover = |dir: &Path, notes: Vec<StandNote>| {
-        take_hover(&take("t", notes), &cx(&readings), dir, None, None)
+        take_hover(
+            &take("t", notes),
+            &cx(&readings),
+            dir,
+            None,
+            None,
+            Names::Crown,
+        )
     };
     let results = |name: &str, beat_error_ms: Option<f64>| {
         let row = |position: &str| crate::guided::KeptRow {
@@ -374,7 +382,16 @@ fn stand_notes_are_a_paragraph_of_their_own_one_to_a_line() {
 #[test]
 fn a_takes_hover_gives_its_whole_start() {
     let readings = TakeReadings::default();
-    let hover = |t: &Take| take_hover(t, &cx(&readings), Path::new("/nowhere/t"), None, None);
+    let hover = |t: &Take| {
+        take_hover(
+            t,
+            &cx(&readings),
+            Path::new("/nowhere/t"),
+            None,
+            None,
+            Names::Crown,
+        )
+    };
     let recorded = Take {
         started_utc: Some("2026-12-13T17:02:00Z".into()),
         ..take("recorded", vec![NOTE.into()])

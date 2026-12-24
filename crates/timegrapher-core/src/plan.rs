@@ -985,6 +985,12 @@ impl Run {
         Ok(())
     }
 
+    /// The step under way, from 0: begun and not ended. One the plan was
+    /// stopped in stays it.
+    pub fn under_way(&self) -> Option<usize> {
+        (self.steps.iter()).position(|s| s.began.is_some() && s.ended.is_none())
+    }
+
     /// Stop Plan at `at` (UTC): nothing more starts. The step running, if
     /// any, keeps the take it was making (`take`, its folder name), and
     /// reads as stopped, not done (Hugh 152 on #3068).
@@ -993,12 +999,8 @@ impl Run {
             return Err("the plan was stopped".into());
         }
         unix_of_utc(at).ok_or_else(|| format!("\"{at}\" is not a UTC time"))?;
-        if let Some(s) = self
-            .steps
-            .iter_mut()
-            .find(|s| s.began.is_some() && s.ended.is_none())
-        {
-            s.take = take.map(str::to_string);
+        if let Some(i) = self.under_way() {
+            self.steps[i].take = take.map(str::to_string);
         }
         self.stopped = Some(at.to_string());
         self.check()

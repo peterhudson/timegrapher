@@ -85,7 +85,7 @@ fn drawn(app: &mut TimegrapherApp, w: f32) -> Vec<(String, egui::Rect)> {
 }
 
 /// Every text `draw` draws in a window `w` wide, with where it was drawn.
-fn drawn_by(
+pub(in crate::app) fn drawn_by(
     app: &mut TimegrapherApp,
     w: f32,
     mut draw: impl FnMut(&mut TimegrapherApp, &mut egui::Ui),

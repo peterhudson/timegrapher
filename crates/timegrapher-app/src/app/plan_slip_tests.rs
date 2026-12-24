@@ -1384,3 +1384,33 @@ fn a_finished_plan_stays_finished_as_its_station_goes() {
     let run = store::load_run(&run).unwrap();
     assert!(run.stopped.is_none() && run.steps[0].ended.is_some());
 }
+
+/// A Cycle keeping its analysis alone, 12 windows heard: its bench going,
+/// by Remove Station or a quit, first waits for its take to be written, so
+/// the run is noted as stopped with that take (Felix 89 on #3875).
+#[test]
+fn an_analysis_only_step_is_written_before_its_bench_goes() {
+    for quit in [false, true] {
+        let mut b = bench(&format!("analysis-goes-{quit}"), &[cycle(HOURS)]);
+        b.timings(5.0, 20.0);
+        b.app.bench.test.reserve_keep_sound = false;
+        b.app.start_plan_at(T0);
+        b.until(T0, "the run began", |a| a.reserve_running());
+        hear_run(&mut b, 12, 0, T0);
+        assert!(b.app.kept_running(), "no sound written");
+        let run = run_file(&b);
+        if quit {
+            b.app.stop_plan_at(T0 + 60.0);
+            b.app.bench_exit(true);
+        } else {
+            remove_pressed(&mut b);
+            answered(&mut b, "Stop and Remove");
+            assert_eq!(b.app.stations.len(), 1);
+        }
+        let run = store::load_run(&run).unwrap();
+        assert!(run.stopped.is_some(), "noted, quit {quit}");
+        let take = run.steps[0].take.as_ref().expect("its take");
+        let dir = b.watch_dir.join(library::TAKES).join(take);
+        assert!(timegrapher_core::analysis_take::is_analysis_only(&dir));
+    }
+}

@@ -11,6 +11,9 @@ use timegrapher_core::take_context::{EntryWindow, FilePart};
 /// ([`TimegrapherApp::behind_save`]).
 pub(super) type AfterSave = Box<dyn FnOnce(&mut TimegrapherApp) + Send>;
 
+/// Of an input that is open and sends nothing.
+pub(super) const NO_SOUND: &str = "No sound is arriving from this input.";
+
 impl TimegrapherApp {
     pub(super) fn live_config(&self) -> LiveConfig {
         config_for(&self.open_inputs(&[], &[]))
@@ -336,6 +339,9 @@ impl TimegrapherApp {
             return self.end_reserve();
         }
         self.pause();
+        if self.nothing_heard() {
+            return;
+        }
         // A Positions Test with no watch picked: asked where it goes.
         if self.bench.test.positions_take
             && self.open_watch().is_none()
@@ -359,6 +365,13 @@ impl TimegrapherApp {
         if self.kept_take() {
             self.save_again();
         }
+    }
+
+    /// Whether the session stopped before any sound came: there is nothing
+    /// to keep as a take (#3861).
+    pub(super) fn nothing_heard(&self) -> bool {
+        let r = self.bench.session.recorder.as_ref();
+        self.bench.session.saved_to().is_none() && r.is_some_and(|r| r.duration_s() <= 0.0)
     }
 
     /// Whether the take on the microphone is kept, so Stop saves it with
@@ -2565,9 +2578,7 @@ impl TimegrapherApp {
         }
         // A microphone that opened but sends nothing.
         if failure.is_none() && self.mic_stalled() {
-            failure = Some(CaptureFailure::Input(
-                "No sound is arriving from this input.".to_string(),
-            ));
+            failure = Some(CaptureFailure::Input(NO_SOUND.to_string()));
             ended = true;
         }
         let r = &mut self.bench.recording;
@@ -2601,6 +2612,11 @@ impl TimegrapherApp {
             true => self.late_s(),
             false => 0.0,
         }
+    }
+
+    /// The input, open all along, gave no sound: it ends as failed.
+    pub(super) fn input_silent(&mut self) {
+        self.capture_outcome(true, Some(CaptureFailure::Input(NO_SOUND.to_string())));
     }
 
     /// Stop when the input ended and say why it failed, if it did.

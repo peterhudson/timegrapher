@@ -1141,7 +1141,12 @@ Listen card.", or, while Start Plan is greyed, why, after a warning mark, in
 the words of its hover ("Pick the watch in Watches first: a plan keeps each
 step's take with it."; #3530), or, while another test runs, "Another test is
 running on this station. Once it ends, New Test sets the plan up." (#3431). A step waiting on its Until says so under its row, with
-**Continue** for Until Continue (also on the status bar). Plans are made
+**Continue** for Until Continue (also on the status bar). While the plan
+waits to start a step, its station's stand is listed every 2 s
+(`stand::pairing::LIST_EVERY_S`, which opens no port), and one unplugged is
+said under the plan's title, after a warning mark, and on the status bar:
+"Station 1's stand isn't connected. Step 2 needs it." It goes once the
+stand is plugged in again (#3863). Plans are made
 and changed in **Settings › Test Plans** (`app/plan_cards.rs`): a card per
 plan, 700 points wide, up to three across and centred (one card takes
 the width below that), then a **New Plan** tile.
@@ -1869,7 +1874,9 @@ readings)". Hovering a point gives its figure. **Info** shows core's
 note on the method and the ±, in short paragraphs. The key under the
 plots drops whole parts, last first, where the pane is narrow; over the
 table, the plots keep a fixed height so the table shows under them.
-Copy writes the watch, the position, the table and the findings.
+Copy writes the watch, when the test began, its settling and measuring
+times, the position, the table and the findings; from an opened take the
+three times are the take's own, left out where it doesn't say (#3904).
 
 **A stand turns the watch.** With a stand picked for the station and set
 up (Set Up a stand, below), Start Test on a Positions Test or a Dynamic

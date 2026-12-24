@@ -95,6 +95,12 @@ fn a_turn_that_failed_after_sound_was_lost_is_left_out_where_it_was() {
     let whole = opened.whole_take().expect("the run read whole").m;
     assert_eq!(whole.beats, outside);
     assert_eq!(whole_at_stop.beats, outside);
+    // Nor is an amplitude read with a turn's or settling's beats at its edge.
+    let clear = |w: &&timegrapher_core::amplitude::AmplitudeWindow| {
+        (left_out.iter()).all(|&(a, z)| w.end_s <= a || w.start_s >= z)
+    };
+    let clear = live.amplitude_windows().iter().filter(clear).count();
+    assert_eq!(whole.amplitude_windows, clear);
 }
 
 /// An input that fails just after sound was lost, before the run is read
@@ -287,4 +293,27 @@ fn a_run_that_lost_sound_opens_with_each_visit_where_it_was_heard() {
     std::fs::write(&file, old.to_json()).unwrap();
     right(open(&mut b), "kept before");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), old.to_json());
+}
+
+/// Two positions of about 20 s after a Settle of 11 or 13 s, with no sound
+/// lost: the whole take reads every beat between the turns and settlings,
+/// and the first position is no noise before the watch (#3969).
+#[test]
+fn a_runs_whole_take_keeps_its_first_position() {
+    for settle_s in [11.0, 13.0] {
+        let mut b = bench(&format!("first-{settle_s}"), &[run_down_only()]);
+        b.timings(settle_s, 20.0);
+        b.app.start_plan_at(T0);
+        b.until(T0, "the run-down began", |a| a.reserve_running());
+        hear_run(&mut b, 90, 0, T0);
+        b.app.stop_plan_at(T0 + 600.0);
+        b.until_within(T0 + 600.0, "the run-down kept its take", 120, step_kept);
+        let (opened, _) = opened_again(&b);
+        let left_out = opened.cycle_settles(f64::MAX);
+        let inside = |t: f64| timegrapher_core::session::in_mask(&left_out, t);
+        let live = opened.bench.recording.live.as_ref().unwrap();
+        let outside = live.beats().iter().filter(|b| !inside(b.time)).count();
+        let whole = opened.whole_take().expect("the run read whole").m;
+        assert_eq!(whole.beats, outside, "{settle_s} s: {left_out:?}");
+    }
 }

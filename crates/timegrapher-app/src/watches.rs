@@ -681,9 +681,15 @@ pub use crate::take_readings::poise_rows::PoiseRow;
 pub use crate::take_readings::{TakeReading, TakeReadings};
 
 /// What a take measured and is, in a line: core's facts for it with its
-/// own reading ([`Take::facts_read`]), as `timegrapher watches` lists them.
-pub fn take_line(t: &Take, test: Option<TakeTest>, reading: Option<&Reading>) -> String {
-    t.facts_read(test, reading).join(" · ")
+/// own reading ([`Take::facts_read_in`]), as `timegrapher watches` lists
+/// them, its positions named in `names` (#3858).
+pub fn take_line(
+    t: &Take,
+    test: Option<TakeTest>,
+    reading: Option<&Reading>,
+    names: Names,
+) -> String {
+    t.facts_read_in(test, reading, names).join(" · ")
 }
 
 /// The words under a watch's name in its header: its calibre, beat rate
@@ -1660,7 +1666,7 @@ pub(crate) const AT_STOP_LINE: &str = "The cards at Stop read only the last Aver
 /// differ from the Bench's at Stop, which the line after says for a take
 /// listened to (#1979, #2073). Empty for a test's take, whose figures [`figures_hover`] says,
 /// or with nothing read.
-fn read_line(t: &Take, test: Option<TakeTest>, reading: Option<&Reading>) -> String {
+fn read_line(t: &Take, test: Option<TakeTest>, reading: Option<&Reading>, names: Names) -> String {
     let Some(r) = reading.filter(|_| test.is_none() && !t.is_power_reserve()) else {
         return String::new();
     };
@@ -1675,6 +1681,7 @@ fn read_line(t: &Take, test: Option<TakeTest>, reading: Option<&Reading>) -> Str
     let of = whole_named(
         r.position.as_deref().and_then(Position::parse),
         t.positions.len(),
+        names,
     );
     let mut of = of.chars();
     let of: String = of
@@ -1694,24 +1701,25 @@ fn read_line(t: &Take, test: Option<TakeTest>, reading: Option<&Reading>) -> Str
 
 /// What a take's whole reading is of, in words: "the whole take", or
 /// "all of Crown Up" for `position` where the take has more
-/// than one of its `positions`. The one naming for a take's row and its
-/// cards' hover (#1979, #2075).
-pub(crate) fn whole_named(position: Option<Position>, positions: usize) -> String {
+/// than one of its `positions`, named in `names`. The one naming for a
+/// take's row and its cards' hover (#1979, #2075).
+pub(crate) fn whole_named(position: Option<Position>, positions: usize, names: Names) -> String {
     match position {
-        Some(p) if positions > 1 => format!("all of {}", p.name()),
+        Some(p) if positions > 1 => format!("all of {}", p.words_in(names)),
         _ => "the whole take".to_string(),
     }
 }
 
 /// A take's row as its hover says it: the take, its figures, where its
 /// reading is, and what a click does. `count` is the positions test's
-/// count of positions, where it is one.
+/// count of positions, where it is one; positions are named in `names`.
 fn take_hover(
     t: &Take,
     cx: &TakesContext,
     dir: &Path,
     count: Option<usize>,
     reading: Option<&Reading>,
+    names: Names,
 ) -> String {
     if let Some(r) = cx.recording(dir) {
         return being_written_hover(r.station.as_deref());
@@ -1778,8 +1786,8 @@ fn take_hover(
     };
     format!(
         "{started}{}{}\n{}{start}{figures}\n\n{}",
-        take_line(t, test, None),
-        read_line(t, test, reading),
+        take_line(t, test, None, names),
+        read_line(t, test, reading, names),
         timegrapher_core::reading_text::wind_before_take_words(t.wind_h),
         if on_show {
             "This take is on show on the Bench. Right-click for more."
@@ -2870,7 +2878,7 @@ mod tests {
             stand_notes: Vec::new(),
         };
         assert_eq!(take_cells(&t, None, None, Names::Crown)[2], "1:53");
-        assert!(take_line(&t, None, None).starts_with("Power Reserve 1 min 53 s"));
+        assert!(take_line(&t, None, None, Names::Crown).starts_with("Power Reserve 1 min 53 s"));
     }
 
     /// A watch's take can go to the other watches, then a line, then
@@ -3141,7 +3149,7 @@ mod tests {
             )[1],
             "Positions Test"
         );
-        let line = take_line(&t, Some(TakeTest::Positions), None);
+        let line = take_line(&t, Some(TakeTest::Positions), None, Names::Crown);
         assert!(line.starts_with("Positions Test · Dial Up · "), "{line}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -3194,7 +3202,7 @@ mod tests {
         let cells = take_cells(&t, test, Some(&r), Names::Crown);
         assert_eq!(cells[1], "Dynamic Poise Test");
         assert_eq!(cells[3..6], ["—", "—", "—"]);
-        let line = take_line(&t, test.map(|x| x.0), Some(&r));
+        let line = take_line(&t, test.map(|x| x.0), Some(&r), Names::Crown);
         assert_eq!(
             line,
             "Dynamic Poise Test · 9H, 7H30, 6H, 4H30, 3H, 1H30, 12H, 10H30 · 6:40"
