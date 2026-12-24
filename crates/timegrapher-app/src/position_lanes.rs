@@ -335,7 +335,7 @@ pub type Listed<'a> = (&'a [SourcedFigures], &'a [Position]);
 /// has a figure: core's [`test_lines`] for this test's `figures` of its
 /// list at `wind_h`, the 45° stops in `more`, and the full-wind test's
 /// `full` of its own list, each state its table's (Norm 203 on #3150).
-/// Their lanes go in the tables' order ([`in_card_order`]).
+/// Their lanes go in the table's order after ([`in_rows_order`]).
 pub fn lines(
     figures: Listed,
     more: &[SourcedFigures],
@@ -347,26 +347,27 @@ pub fn lines(
         .into_iter()
         .zip(shown)
         .filter(|(l, on)| *on && l.axis.is_some())
-        .map(|(l, _)| in_card_order(l))
+        .map(|(l, _)| l)
         .collect()
 }
 
-/// A line's lanes in the order the pane's tables list their rows, the
-/// card's ([`crate::guided::card_order`]: DU DD CU CD CL CR), each group
-/// kept together, the 45° stops after the six in core's order (Hugh on
-/// #1864).
-fn in_card_order(mut line: PositionLine) -> PositionLine {
-    let card = crate::guided::card_order();
-    let at = |code: &str| card.iter().position(|p| p.common() == code);
-    // A stable sort, so stops not in the card keep core's order.
-    line.lanes.sort_by_key(|l| {
-        (
-            PositionGroup::ALL.iter().position(|g| *g == l.group),
-            at(l.position).is_none(),
-            at(l.position),
-        )
-    });
-    line
+/// `lines` with their lanes in the order of `rows`, those of the table
+/// beside them: a test's as it ran, or the card's (#3694). Each group is
+/// kept together, and a stop not in `rows` goes after them in core's
+/// order (Hugh on #1864).
+pub fn in_rows_order(mut lines: Vec<PositionLine>, rows: &[Position]) -> Vec<PositionLine> {
+    let at = |code: &str| rows.iter().position(|p| p.common() == code);
+    for line in &mut lines {
+        // A stable sort, so stops not in the rows keep core's order.
+        line.lanes.sort_by_key(|l| {
+            (
+                PositionGroup::ALL.iter().position(|g| *g == l.group),
+                at(l.position).is_none(),
+                at(l.position),
+            )
+        });
+    }
+    lines
 }
 
 /// Each lane's place down the plot, in lanes from the top: the
@@ -764,10 +765,10 @@ mod tests {
         timegrapher_core::session::sourced_indices_over(None, &figures, &Position::TEN)
     }
 
-    /// The charts list their lanes in the order the tables beside them
-    /// list their rows, the card's (DU DD CU CD CL CR), not core's Witschi
-    /// order (CD CL CU CR), the 45° stops after the six (Walter, Hugh on
-    /// #1864).
+    /// This Take's charts list their lanes in the order the table beside
+    /// them lists its rows, the card's (DU DD CU CD CL CR), not core's
+    /// Witschi order (CD CL CU CR), the 45° stops after the six (Walter,
+    /// Hugh on #1864).
     #[test]
     fn the_charts_list_the_positions_as_the_tables_do() {
         use timegrapher_core::session::Position as P;
@@ -781,12 +782,11 @@ mod tests {
             .map(|(i, &p)| figure(p, i as f64))
             .collect();
         let more: Vec<SourcedFigures> = P::HALF_HOURS.iter().map(|&p| figure(p, 1.0)).collect();
-        let table: Vec<&str> = crate::guided::card_order()
-            .iter()
-            .map(|p| p.common())
-            .collect();
+        let card = crate::guided::card_order();
+        let table: Vec<&str> = card.iter().map(|p| p.common()).collect();
         assert_eq!(table, ["DU", "DD", "CU", "CD", "CL", "CR"]);
-        for line in lines((&six, &P::ALL), &more, (None, None, [None; 2]), [true; 3]) {
+        let lines = lines((&six, &P::ALL), &more, (None, None, [None; 2]), [true; 3]);
+        for line in in_rows_order(lines, &card) {
             let lanes: Vec<&str> = line.lanes.iter().map(|l| l.position).collect();
             assert_eq!(lanes[..6], table[..], "{lanes:?}");
             let stops: Vec<&str> = P::HALF_HOURS.iter().map(|p| p.common()).collect();

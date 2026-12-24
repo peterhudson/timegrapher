@@ -1023,6 +1023,20 @@ impl LiveAnalyzer {
         }
     }
 
+    /// No reading fits across `t` seconds: a boundary the caller names
+    /// after the sound there was heard, as a stand's turn is. Every copy
+    /// takes it, the sound and the profiles go on, and the figures go on
+    /// being read as a file (#3484).
+    pub fn cut_at(&mut self, t: f64) {
+        if self.breaks.contains(&t) {
+            return;
+        }
+        self.in_held(|l| l.break_at(t));
+        self.in_shadow(|l| l.break_at(t));
+        self.in_view(|l| l.break_at(t));
+        self.break_at(t);
+    }
+
     /// Known jumps and stretch boundaries, seconds, oldest first.
     pub fn breaks(&self) -> &[f64] {
         &self.breaks

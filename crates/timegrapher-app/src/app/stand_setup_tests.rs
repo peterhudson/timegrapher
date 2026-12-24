@@ -1011,6 +1011,46 @@ fn nothing_lies_on_matchs_drawing() {
     }
 }
 
+/// Why a jog was refused appears under Match in room kept for it: nothing
+/// already drawn moves, and it lies in the sheet (#3327).
+#[test]
+fn a_refused_jog_moves_nothing_on_match() {
+    let why = "The rotation goes no further this way: past here the stand can't tell its \
+               angle. Press Anticlockwise to go back";
+    for size in [
+        Vec2::new(2560.0, 1440.0),
+        Vec2::new(1000.0, 700.0),
+        Vec2::new(800.0, 600.0),
+    ] {
+        let ctx = themed();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        let (s, _asked, _answer) = at_match();
+        app.stands.setup = Some(s);
+        let drawn = |app: &mut TimegrapherApp| {
+            let mut out = None;
+            for _ in 0..4 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    ..Default::default()
+                };
+                out = Some(ctx.run(input, |ctx| app.stand_setup_dialog(ctx)));
+            }
+            let sheet = ctx.memory(|m| m.area_rect(egui::Id::new("set up a stand")));
+            (texts(&out.unwrap()), sheet.expect("Set Up is shown"))
+        };
+        let (before, sheet) = drawn(&mut app);
+        app.stands.setup.as_mut().unwrap().refusal(why);
+        let (mut after, now) = drawn(&mut app);
+        assert_eq!(now, sheet, "{size:?}");
+        let said = after
+            .iter()
+            .position(|(t, _)| t.starts_with("The rotation"));
+        let (_, line) = after.remove(said.expect("it says why"));
+        assert!(sheet.contains_rect(line), "{size:?}: {line:?} in {sheet:?}");
+        assert_eq!(after, before, "{size:?}");
+    }
+}
+
 /// #3308: a tap moves the step picked, 1° until one is; the step picked
 /// is kept for the next Set Up while the app runs.
 #[test]
