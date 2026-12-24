@@ -683,8 +683,11 @@ impl TimegrapherApp {
             Wait::Masked
         } else if self.running() {
             Wait::NoBeats
+        } else if self.stop_read_waits().is_some() {
+            // Its sound read again at another beat rate (#3692).
+            Wait::Analysing
         } else {
-            Wait::NoBeatsHeard
+            self.rate_named().unwrap_or(Wait::NoBeatsHeard)
         };
         if let Some(r) = r {
             // Another watch's beats, heard at another rate (#3450).
@@ -721,6 +724,21 @@ impl TimegrapherApp {
             return Some(wait_words(w));
         };
         Some(self.settle_words(left_s))
+    }
+
+    /// A take stopped or opened whose whole reading hears no watch at the
+    /// beat rate set and names another ([`Self::whole_read`]): what the
+    /// cards and the strip say where they have no figures, not that no
+    /// beats were heard, or no regular ones (Norm 263 on
+    /// #3566). While its sound is still listened to for that rate, that.
+    fn rate_named(&self) -> Option<measure::Wait> {
+        let w = self.whole_read()?.ok()?.filter(|w| !w.m.watch_heard)?;
+        let read_at = self.bench.take.bph?;
+        let named = w.m.caveats.iter().find_map(|c| match *c {
+            Caveat::SetRateDisagrees { heard } => Some(measure::Wait::OtherRate { heard, read_at }),
+            _ => None,
+        });
+        named.or_else(|| self.other_rate_wanted().map(|_| measure::Wait::Analysing))
     }
 
     /// Whether the cards look back, on a stopped take or the strip moved
@@ -856,6 +874,8 @@ impl TimegrapherApp {
                 timegrapher_core::measure::FINDING_TITLE.to_string(),
                 timegrapher_core::measure::finding_text(self.bench.take.average_s),
             )
+        } else if let Some(w) = self.rate_named() {
+            wait_words(w)
         } else {
             // With no reading, `heard` is true, so this hover is never
             // shown.
@@ -1341,6 +1361,8 @@ impl TimegrapherApp {
         }
         if whole_amplitude.is_some() {
             behind += &c.whole_caveats[1];
+        } else if let Some(w) = whole.as_ref().filter(|_| out.is_none()) {
+            behind += &whole_out_text(w, lift_now);
         }
         let amplitude = r.and_then(amplitude_figure);
         // Faint sides, or sides out of range, say why it is empty, in the
@@ -1825,10 +1847,10 @@ impl TimegrapherApp {
     }
 
     /// The status bar's notices, right to left: a word each for what used
-    /// to push the window down from the top (an error, the app having
-    /// closed unexpectedly, sound kept from an earlier session, a newer
-    /// release) and the take's USB lines and clock log disagreeing, each
-    /// opening its whole message and buttons over the window. The bar keeps its height whatever it shows.
+    /// to push the window down from the top (an error, a crash, sound kept
+    /// from an earlier session, a newer release) and the take's USB lines and
+    /// clock log disagreeing, each opening its whole message and buttons over
+    /// the window. The bar keeps its height whatever it shows.
     pub(super) fn status_notices(&mut self, ui: &mut egui::Ui) {
         // Rightmost, while the E-STOP holds a stand (#3285).
         self.e_stop_chip(ui);
@@ -1871,9 +1893,9 @@ impl TimegrapherApp {
         if self.last_run.crash.is_some() {
             let resp = status_item(
                 ui,
-                "Closed Unexpectedly…",
+                "Crashed Last Time…",
                 Some(theme::Alert::Warning),
-                "The timegrapher closed unexpectedly last time: click to make a report",
+                "Part of the app crashed last time: click to make a report",
             );
             popover(&resp, &mut |ui| self.crash_notice(ui));
         }
@@ -2328,6 +2350,9 @@ impl TimegrapherApp {
     ) -> (String, String, Option<String>) {
         if let Some((title, text)) = reading.and_then(|r| self.waiting(Some(r))) {
             return (title, text, None);
+        }
+        if let Some(w) = self.rate_named() {
+            return (w.title(), w.text(), None);
         }
         let line = reading.map_or_else(
             || timegrapher_core::beats::no_regular_beat_text(None, None),
@@ -2846,6 +2871,20 @@ pub(super) fn amplitude_out_words(
         w.title(),
         c.long(Some(lift_deg)).unwrap_or_else(|| w.text()),
     ))
+}
+
+/// The Amplitude hover's paragraph for a whole take with no amplitude
+/// because its sides read out of range at the lift angle `lift_deg`, in
+/// core's sentence, where the stretch shown doesn't say so itself (#2875).
+/// Empty for any other whole take.
+pub(super) fn whole_out_text(w: &WholeTake, lift_deg: f64) -> String {
+    amplitude_out_words(&w.m.caveats, w.m.amplitude_deg.is_none(), lift_deg).map_or_else(
+        String::new,
+        |(_, why)| {
+            let why = why.replacen("No amplitude", "no amplitude", 1);
+            format!("\n\nWhole take over {}, {why}", length_text(w.span))
+        },
+    )
 }
 
 /// The card a caveat leaves without a figure, said there though it bears

@@ -16,7 +16,7 @@ use timegrapher_core::session::{
     self, Finding, Manifest, Position, Reading, RecordingEntry, SessionReport,
 };
 use timegrapher_core::stream::StreamConfig;
-use timegrapher_core::{analysis_take, audio, csv, power_reserve, take, twostate};
+use timegrapher_core::{analysis_take, audio, csv, power_reserve, take, test_marks, twostate};
 
 pub use timegrapher_core::take::MANIFEST;
 
@@ -469,6 +469,8 @@ pub(crate) struct Ctx<'a> {
     /// beside references read from the same recordings on that clock
     /// ([`session::Reference::same_clock_as`]), as `regress` does.
     pub card_clock: bool,
+    /// The USB lines read for this take's entries.
+    pub usb: take::UsbOnce,
 }
 
 impl<'a> Ctx<'a> {
@@ -489,6 +491,7 @@ impl<'a> Ctx<'a> {
             tty: !quiet && std::io::stderr().is_terminal(),
             quiet,
             card_clock: false,
+            usb: Default::default(),
         }
     }
 }
@@ -612,6 +615,7 @@ fn read_take_of(
         tty: false,
         quiet: true,
         card_clock: false,
+        usb: Default::default(),
     };
     for e in &m.recordings {
         position_of(e)?;
@@ -842,9 +846,14 @@ fn read_one_inner(
         card_clock: c.card_clock,
         settle_s: c.o.settle,
     };
-    let read = take::measure_entry(c.base, c.m, e, &settings, take::usb, |first| {
-        take::correction_for(c.m, first, None, None)
-    })?;
+    let read = take::measure_entry(
+        c.base,
+        c.m,
+        e,
+        &settings,
+        |f| c.usb.read(f),
+        |first| take::correction_for(c.m, first, None, None),
+    )?;
     if capture && read.kept.is_some() {
         return Err(format!(
             "{}: kept as its analysis alone, with no sound to record provenance for",
@@ -1082,11 +1091,14 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
     // Which positions a test was of is the take's own, never of the folder
     // the command was run from.
     let folder = take_folder(paths);
-    let tested = folder.map(|f| take::test_positions(&f, &m)).transpose()?;
-    let report = match tested.flatten() {
+    let tested = (folder.as_ref())
+        .map(|f| take::test_positions(f, &m))
+        .transpose()?;
+    let mut report = match tested.flatten() {
         Some(list) => session::evaluate_test(&readings, &list),
         None => session::evaluate(&readings),
     };
+    report.test_note = folder.and_then(|f| test_note(&f, &m));
     let bph = readings.first().and_then(Reading::rate);
     let files: Vec<PathBuf> = m.recordings.iter().map(|e| base.join(&e.file)).collect();
     let read_with = stream_config(&ctx)?.0;
@@ -1261,7 +1273,7 @@ fn whole_take_run(c: &Ctx) -> Result<Option<power_reserve::Results>, String> {
         c.m,
         settings,
         Masks::Cut,
-        take::usb,
+        |f: &[PathBuf]| c.usb.read(f),
         |first| take::correction_for(c.m, first, None, None),
         |_, _| {},
     )?;
@@ -1379,6 +1391,19 @@ fn take_folder(paths: &[PathBuf]) -> Option<PathBuf> {
     folders.all(|f| f.as_ref() == Some(&first)).then_some(first)
 }
 
+/// What to say before the figures of the take in `folder` where its test
+/// measured nothing ([`test_marks::TEST_NOTE`]). Marks that can't be read are said,
+/// and the take is read all the same.
+fn test_note(folder: &Path, m: &Manifest) -> Option<&'static str> {
+    match test_marks::none_measured_in(folder, m) {
+        Ok(none) => none.then_some(test_marks::TEST_NOTE),
+        Err(e) => {
+            eprintln!("note: the test's marks weren't read: {e}");
+            None
+        }
+    }
+}
+
 /// The Power Reserve Test's results in the session folder `base`, if it
 /// holds them, hours kept before they were read over whole rounds read
 /// again from the take (core [`power_reserve::read_whole`]); an unreadable
@@ -1492,6 +1517,16 @@ fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) 
             text: csv_report::poise(&head, &readings, &Position::UPRIGHT, ','),
         });
     }
+    if let Some(n) = s.report.test_note {
+        for r in &mut text {
+            // Under its title.
+            let note = format!("\n\n{}\n", text_report::wrap(n, ""));
+            r.text = r.text.replacen("\n\n", &note, 1);
+        }
+        for r in &mut csv {
+            r.text.insert_str(0, &csv_report::line(&[n.into()], ','));
+        }
+    }
     (text, csv)
 }
 
@@ -1593,6 +1628,9 @@ fn finding_lines(f: &Finding) {
 
 fn print_summary(s: &Session) {
     print_watch(s);
+    if let Some(n) = s.report.test_note {
+        println!("{n}");
+    }
     println!();
     print_readings(s);
     print_notes(s);
@@ -2006,6 +2044,7 @@ mod tests {
                 tty: false,
                 quiet: true,
                 card_clock: false,
+                usb: Default::default(),
             };
             lift_known(&c, cal)
         };
@@ -2049,6 +2088,7 @@ mod tests {
                 tty: false,
                 quiet: true,
                 card_clock: false,
+                usb: Default::default(),
             };
             let (cfg, cal) = stream_config(&c).unwrap();
             assert_eq!(lift_known(&c, cal), expected, "{text}, {flag:?}");
@@ -2169,6 +2209,7 @@ mod tests {
             tty: false,
             quiet: true,
             card_clock: false,
+            usb: Default::default(),
         };
         stream_config(&ctx).unwrap().0.analysis
     }
@@ -2534,6 +2575,7 @@ mod tests {
                 tty: false,
                 quiet: true,
                 card_clock,
+                usb: Default::default(),
             };
             read_one(&m.recordings[0], &c).unwrap().measurement
         };
@@ -2745,6 +2787,7 @@ mod tests {
             first_s: Some(2.0),
             last_s: Some(2.0 + 151_200.0),
             pauses: Vec::new(),
+            lost: Vec::new(),
         };
         let r = Results::of(
             &heard,

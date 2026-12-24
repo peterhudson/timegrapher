@@ -775,10 +775,13 @@ impl TimegrapherApp {
             return Some(timegrapher_core::measure::too_short_need_text());
         }
         // The cards' wait, as they say it: with no regular beat yet, or
-        // once the beats stop mid take (#2125).
+        // once the beats stop mid take (#2125). With beats that keep no
+        // rate in a take that is over, nothing more will come (#2777).
+        let over = guessing && !self.running();
         let wait = reading
             .and_then(|r| self.waiting(Some(&r)))
-            .map(|(title, _)| title);
+            .map(|(title, _)| title)
+            .or_else(|| over.then(|| "No regular beat was found anywhere in this take".into()));
         let dots = dots_in_view(candidates, end - self.bench.panes_view.strip.span_s, end);
         strip_note(guessing, (wait.as_deref(), dots), looking_back, end)
     }

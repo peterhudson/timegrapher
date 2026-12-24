@@ -7,7 +7,7 @@ use super::*;
 
 /// The watch's streams, one for each amplitude and rate it runs at, taken
 /// up from one to the next at the same point of its beat.
-struct Watch {
+pub(super) struct Watch {
     /// Its own seconds so far.
     ran_s: f64,
     /// Dial Up (CH), Crown Left (6H), then a turn or a Settle: 200° and +60 s/d.
@@ -15,7 +15,7 @@ struct Watch {
 }
 
 impl Watch {
-    fn new(secs: usize) -> Watch {
+    pub(super) fn new(secs: usize) -> Watch {
         let stream = |deg: f64, rate: f64| {
             let cfg = SynthConfig {
                 duration_s: secs as f64 + 5.0,
@@ -33,7 +33,7 @@ impl Watch {
     }
 
     /// Its next second, in stream `k`.
-    fn second(&mut self, k: usize) -> Vec<f32> {
+    pub(super) fn second(&mut self, k: usize) -> Vec<f32> {
         let (fast, ticks) = &self.streams[k];
         let from = (self.ran_s / fast * 48_000.0).round() as usize;
         self.ran_s += fast;
@@ -44,7 +44,7 @@ impl Watch {
 /// Which stream the watch is heard on now: its position's while its visit
 /// is measured, the turn's otherwise. A second the Settle ends in is heard
 /// in the position whole.
-fn heard_in(app: &TimegrapherApp) -> usize {
+pub(super) fn heard_in(app: &TimegrapherApp) -> usize {
     let now = app.heard_s();
     let visits = app.reserve_visits().unwrap_or_default();
     match visits.last() {

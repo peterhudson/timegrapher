@@ -722,6 +722,12 @@ fn poise_row(take: &Take, dir: &Path, state: Option<PoiseRow>) -> ([String; 7], 
     if let Some(s) = state {
         readings.poise_mut().set(dir, s);
     }
+    row_of(take, dir, &readings)
+}
+
+/// A take's row as `readings` has it: its cells, whether its figures are
+/// dim, and its hover.
+fn row_of(take: &Take, dir: &Path, readings: &TakeReadings) -> ([String; 7], bool, String) {
     let cx = TakesContext {
         others: &[],
         writable: true,
@@ -731,7 +737,7 @@ fn poise_row(take: &Take, dir: &Path, state: Option<PoiseRow>) -> ([String; 7], 
         on_show: None,
         held: None,
         writing: &[],
-        readings: &readings,
+        readings,
         plans_open: &crate::watches::NO_PLANS_OPEN,
         plans_running: &[],
         now_unix: 0.0,
@@ -739,6 +745,86 @@ fn poise_row(take: &Take, dir: &Path, state: Option<PoiseRow>) -> ([String; 7], 
     };
     let (cells, dim) = row_cells(take, dir, &cx, Names::Crown);
     (cells, dim, take_hover(take, &cx, dir, None, None))
+}
+
+/// A take read with no figure to give shows the dim dash, never the
+/// blank of one still being read, and its hover says why; one with any
+/// figure shows it as ever (#3744).
+#[test]
+fn a_take_read_with_no_figure_shows_a_dash_and_why() {
+    use timegrapher_core::measure::{Caveat, NoWatchReason};
+    let (dir, take) = poise_take("no-figure");
+    std::fs::remove_file(dir.join(timegrapher_core::library::POISE_TEST_FILE)).unwrap();
+    let row = |r: TakeReading| row_of(&take, &dir, &TakeReadings::known([(dir.clone(), r)]));
+    let silent = |caveats: Vec<Caveat>| {
+        TakeReading::Read(Ok(Reading {
+            caveats,
+            ..Default::default()
+        }))
+    };
+    let scatter = Caveat::NoWatch {
+        reason: NoWatchReason::Scatter,
+    };
+    for (r, why) in [
+        (
+            silent(vec![scatter, Caveat::SetRateDisagrees { heard: 21_600 }]),
+            "none. Heard at 21600 bph, not at the beat rate set.",
+        ),
+        (silent(vec![scatter]), "none. No regular beat found."),
+        (
+            TakeReading::Read(Err("no position known".into())),
+            "the take couldn't be read: no position known",
+        ),
+    ] {
+        let (cells, dim, hover) = row(r);
+        assert_eq!(&cells[3..6], ["—", "—", "—"], "{why}");
+        assert!(dim);
+        let why = format!("\n\nRate, Amplitude and Beat Error: {why}\n");
+        assert!(hover.contains(&why), "{hover}");
+    }
+    let (cells, dim, _) = row(TakeReading::Reading);
+    assert_eq!(
+        (&cells[3..6], dim),
+        (&["", "", ""].map(String::from)[..], false)
+    );
+    let (cells, dim, _) = row(TakeReading::Read(Ok(Reading {
+        amplitude_deg: Some(270.0),
+        watch_heard: true,
+        ..Default::default()
+    })));
+    assert_eq!(
+        (&cells[3..6], dim),
+        (&["", "270", ""].map(String::from)[..], false)
+    );
+    let only = |r: Reading| row(TakeReading::Read(Ok(r))).0[3..6].to_vec();
+    let error = only(Reading {
+        beat_error_ms: Some(0.3),
+        watch_heard: true,
+        ..Default::default()
+    });
+    assert_eq!(error, ["", "", "0.30"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A guided test's row and hover stay its own, whatever its take reads as
+/// a whole (#3744).
+#[test]
+fn a_tests_row_takes_no_dash_from_its_whole_reading() {
+    let (dir, take) = poise_take("own-figures");
+    let row = |r: Option<TakeReading>| {
+        let mut readings = TakeReadings::known(r.map(|r| (dir.clone(), r)));
+        let figures = [Some(4.0), Some(280.0), None];
+        readings
+            .poise_mut()
+            .set(&dir, poise_read(8, figures).unwrap());
+        row_of(&take, &dir, &readings)
+    };
+    let (cells, dim, _) = row(None);
+    let silent = TakeReading::Read(Ok(Reading::default()));
+    let (cells_too, dim_too, hover) = row(Some(silent));
+    assert_eq!((cells_too, dim_too), (cells, dim));
+    assert!(!hover.contains("Beat Error: none."), "{hover}");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A Dynamic Poise row read, its figures over `n` positions each.
@@ -1350,4 +1436,67 @@ fn a_turned_takes_hover_says_its_figures_are_by_position_too() {
         ),
         "{h}"
     );
+}
+
+/// A take whose Power Reserve results can't be read: Power Reserve, its
+/// length and dashes in its row, though a reading of its whole sound is
+/// kept, and its hover says why (Walter 299 on #3752).
+#[test]
+fn a_run_that_cant_be_read_has_dashes_and_its_hover_says_why() {
+    let dir = std::env::temp_dir().join(format!("tg-hover-refused-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(timegrapher_core::power_reserve::FILE), "{").unwrap();
+    let take = Take {
+        name: "2026-12-23 10.00 Power Reserve".into(),
+        bytes: 0,
+        audio: true,
+        incomplete: false,
+        started_utc: None,
+        named_start: None,
+        duration_s: Some(140.0),
+        positions: Vec::new(),
+        by_position: true,
+        at_end: None,
+        power_reserve: None,
+        wind_h: None,
+        notes: None,
+        plan_run: None,
+        stand_notes: Vec::new(),
+    };
+    let read = Reading {
+        position: Some("DU".into()),
+        rate_s_per_day: Some(41.8),
+        calibrated: false,
+        amplitude_deg: Some(221.0),
+        beat_error_ms: Some(0.4),
+        beat_error_source: None,
+        caveats: Vec::new(),
+        watch_heard: true,
+    };
+    let cells = take_cells(&take, None, Some(&read), Names::Crown);
+    assert_eq!(cells[1..6], ["Power Reserve", "2:20", "—", "—", "—"]);
+    assert!(!TakeReadings::read_for(&take, &dir), "never read as one");
+    let readings = TakeReadings::default();
+    let cx = TakesContext {
+        others: &[],
+        writable: true,
+        keeping: None,
+        unsorted: false,
+        picked: None,
+        on_show: None,
+        held: None,
+        writing: &[],
+        readings: &readings,
+        plans_open: &crate::watches::NO_PLANS_OPEN,
+        plans_running: &[],
+        now_unix: 0.0,
+        list_n: 6,
+    };
+    let hover = take_hover(&take, &cx, &dir, None, Some(&read));
+    assert!(
+        hover.contains("This take's Power Reserve results can't be read: "),
+        "{hover}"
+    );
+    assert!(!hover.contains("41.8"), "{hover}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

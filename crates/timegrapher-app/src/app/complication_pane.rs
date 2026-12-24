@@ -307,6 +307,7 @@ fn complication_body(
             about: about_text(settle_s, measure_s, ready),
             table: None,
             kept: None,
+            none_measured: false,
             result: &plots,
             info: &info_panel,
         },

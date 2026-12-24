@@ -1071,7 +1071,12 @@ fn a_stopped_takes_rate_hover_names_its_clock_as_its_file_does() {
         measured_utc: "2026-10-20T10:00:00Z".into(),
         source: "measure".into(),
     };
-    let rate_hover = |app: &mut TimegrapherApp| whole_hovers(app).remove(0);
+    // The window reads the whole take in the background, and a slow
+    // machine can draw every frame before it comes: read it first.
+    let rate_hover = |app: &mut TimegrapherApp| {
+        app.whole_take().expect("a whole take");
+        whole_hovers(app).remove(0)
+    };
     // The hover stopped, saved and opened, the same words each time.
     let hover = |base: &Path, audio: &Audio, clock: Option<DeviceClock>| {
         std::fs::create_dir_all(base).unwrap();
@@ -1110,6 +1115,220 @@ fn a_stopped_takes_rate_hover_names_its_clock_as_its_file_does() {
     let corrected = hover(&root.join("kept"), &audio, Some(kept));
     assert!(corrected.starts_with("The rate corrected"), "{corrected}");
     assert!(corrected.contains("for its breaks"), "{corrected}");
+}
+
+/// An app listening for a watch at 28,800 for 26 s, a pause of 5 s, which
+/// the sound kept doesn't hold, then one at 21,600 for 22 s, then stopped.
+fn two_watches_stopped(base: &Path) -> TimegrapherApp {
+    let _ = std::fs::remove_dir_all(base);
+    std::fs::create_dir_all(base).unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "rates".into());
+    app.bench.session.listen();
+    let info = app.info("rates", 48000, 16);
+    app.bench.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
+    hear_watch(&mut app, base, (28_800, 40.0), (0, 26));
+    app.bench.session.pause_here(26.0).unwrap().unwrap();
+    app.bench.session.resume("rates").unwrap();
+    app.bench.recording.live.as_mut().unwrap().skip(5.0);
+    app.bench.session.resumed_at(31.0);
+    hear_watch(&mut app, base, (21_600, 4.0), (26, 22));
+    app.stop();
+    app
+}
+
+/// `app` hears a watch at `bph`, `rate` s/d, for `seconds` after `from` s
+/// of sound.
+fn hear_watch(
+    app: &mut TimegrapherApp,
+    base: &Path,
+    (bph, rate): (u32, f64),
+    (from, seconds): (u64, u32),
+) {
+    use timegrapher_core::capture::{Block, Event};
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let cfg = SynthConfig {
+        bph,
+        rate_s_per_day: rate,
+        duration_s: f64::from(seconds),
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    let tx = super::tests::queued_capture(app, base);
+    for (k, samples) in audio.samples.chunks(960).enumerate() {
+        let ms = 3000 + 1000 * from + 20 * k as u64;
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms);
+        let samples = samples.to_vec();
+        tx.send(Event::Audio(Block { samples, at })).unwrap();
+    }
+    while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+}
+
+/// Once the stopped `app` has read its sound: the beat rate, the rate on
+/// the cards within 1 s/d of `rate`, and the strip's first and last beat.
+/// The cards say Analysing until then where the strip has no beats, and
+/// the charts are of the beats read.
+fn stopped_at(app: &mut TimegrapherApp, bph: u32, rate: f64) -> (f64, f64) {
+    use timegrapher_core::measure::Wait;
+    app.poll_stop_read();
+    let t = std::time::Instant::now();
+    while app.stop_read_waits().is_some() {
+        let live = app.bench.recording.live.as_ref().unwrap();
+        if live.beats().is_empty() {
+            let said = app.cards_unheard().map(|w| w.0);
+            assert_eq!(said, Some(Wait::Analysing.title()));
+            app.refresh_trend();
+        }
+        assert!(t.elapsed().as_secs() < 120, "still being read");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        app.poll_stop_read();
+    }
+    app.poll_stop_read();
+    app.poll();
+    app.refresh_trend();
+    let live = app.bench.recording.live.as_ref().unwrap();
+    assert_eq!(live.bph(), Some(bph));
+    let r = app.stopped_reading(live, 15.0);
+    assert!((r.rate_s_per_day.unwrap() - rate).abs() < 1.0, "{r:?}");
+    let strip = live.beats();
+    let span = (strip.first().unwrap().time, strip.last().unwrap().time);
+    let mut charts = app.bench.results.trend.iter();
+    assert!(charts.any(|p| p.t < span.1 && p.rate_s_per_day.is_some()));
+    assert!(app.bench.recording.anchor.is_some());
+    span
+}
+
+/// Neither the charts nor the strip's line are left from other beats.
+fn starts_afresh(app: &TimegrapherApp) -> bool {
+    app.bench.results.trend.is_empty() && app.bench.recording.anchor.is_none()
+}
+
+/// Another beat rate set once stopped, on a take two watches were heard
+/// in, reads its sound again at that rate: the cards and the strip show
+/// the watch that beats at it, on the session's clock, and Auto brings
+/// the first watch back (#3692).
+#[test]
+fn a_beat_rate_set_after_the_stop_reads_the_sound_again() {
+    let base = std::env::temp_dir().join(format!("otg-stop-rate-{}", std::process::id()));
+    let mut app = two_watches_stopped(&base);
+    let first = stopped_at(&mut app, 28_800, 40.0);
+
+    app.change_bph(Some(28_800));
+    app.poll_stop_read();
+    assert!(app.stop_read_waits().is_none(), "its beats stand");
+
+    app.change_bph(Some(21_600));
+    app.poll_stop_read();
+    assert!(app
+        .bench
+        .recording
+        .live
+        .as_ref()
+        .unwrap()
+        .beats()
+        .is_empty());
+    assert!(app.stop_read_waits().is_some());
+    let span = stopped_at(&mut app, 21_600, 4.0);
+    let on_clock = (51.0..53.0).contains(&span.1);
+    assert!(on_clock, "the strip shows the second watch: {span:?}");
+    assert!((app.unsaved_s() - 48.0).abs() < 0.1, "nothing lost");
+
+    app.change_bph(None);
+    assert!(starts_afresh(&app), "the second's");
+    assert_eq!(stopped_at(&mut app, 28_800, 40.0), first);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A stopped take moved to a watch with another beat rate is read again
+/// at it, on the cards and the strip (Vernon on #3764).
+#[test]
+fn a_stopped_take_moved_to_a_watch_at_another_rate_is_read_at_it() {
+    let base = std::env::temp_dir().join(format!("otg-stop-moved-{}", std::process::id()));
+    let mut app = two_watches_stopped(&base);
+    stopped_at(&mut app, 28_800, 40.0);
+    app.save_into(&base.join("saved"));
+    app.wait_for_save();
+    let to = app.bench.session.saved_to().expect("saved").to_path_buf();
+    let mut second = library::Watch::new("Second");
+    second.bph = Some(21_600);
+    app.read_moved_again(&to, &second, false);
+    assert!(app.stop_read_waits().is_some());
+    let span = stopped_at(&mut app, 21_600, 4.0);
+    assert!((51.0..53.0).contains(&span.1), "{span:?}");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Listening on after a beat rate set once stopped starts afresh, and the
+/// whole is read again at the next Stop (#3692, Norm on #3764).
+#[test]
+fn listening_on_after_a_beat_rate_set_starts_afresh() {
+    let base = std::env::temp_dir().join(format!("otg-stop-on-{}", std::process::id()));
+    let mut app = two_watches_stopped(&base);
+    stopped_at(&mut app, 28_800, 40.0);
+    app.change_bph(Some(21_600));
+    stopped_at(&mut app, 21_600, 4.0);
+    assert!(app.bench.session.paused(), "Start goes on with it");
+    let (capture, _tx) = super::tests::quiet_input(&base);
+    app.resume_opening().send(Ok(capture)).unwrap();
+    app.take_opened();
+    assert!(app.running(), "{:?}", app.message);
+    assert!(starts_afresh(&app), "the stop's");
+    hear_watch(&mut app, &base, (21_600, 4.0), (48, 22));
+    let live = app.bench.recording.live.as_ref().unwrap();
+    assert!(live.beats()[0].time >= 53.0, "none kept from the stop");
+    let r = live.reading(15.0);
+    assert!((r.rate_s_per_day.unwrap() - 4.0).abs() < 1.0, "{r:?}");
+    app.stop();
+    stopped_at(&mut app, 21_600, 4.0);
+    assert!((app.unsaved_s() - 70.0).abs() < 0.1, "both parts kept");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A listen that heard no watch keeps its faint peaks on the strip once
+/// its sound is read whole after the Stop, and once a beat rate tried is
+/// set back (Vernon on #3764).
+#[test]
+fn a_stop_with_no_watch_heard_keeps_its_faint_peaks() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let base = std::env::temp_dir().join(format!("otg-stop-quiet-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mut cfg = SynthConfig {
+        duration_s: 30.0,
+        snr_db: 20.0,
+        ..Default::default()
+    };
+    cfg.sounds.iter_mut().for_each(|s| s.gain = 0.0);
+    let noise = generate(&cfg, |_| 270.0, |_| 0.0);
+    let set = Some(28_800);
+    for (name, bph, tried) in [("auto", None, set), ("set", set, None)] {
+        let dir = base.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = stopped_listened(&dir, &noise, |a| a.put_bph(bph));
+        assert!(!app.stopped_take().unwrap().live.beats().is_empty());
+        let peaks = |a: &TimegrapherApp| {
+            let live = a.bench.recording.live.as_ref().unwrap();
+            assert!(live.beats().is_empty());
+            live.candidates().len()
+        };
+        let before = peaks(&app);
+        assert!(before > 50, "{name}: {before}");
+        app.poll_stop_read();
+        assert_eq!(peaks(&app), before, "{name}");
+        for rate in [tried, bph] {
+            app.change_bph(rate);
+            app.poll_stop_read();
+            while app.stop_read_waits().is_some() {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                app.poll_stop_read();
+            }
+            app.poll_stop_read();
+        }
+        assert_eq!(peaks(&app), before, "{name}, set back");
+    }
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// A take saved part way while listening, listened on, then stopped:
@@ -2113,6 +2332,53 @@ fn a_stopped_take_reads_its_profile_as_its_file_does_at_every_moment() {
         assert_eq!(stopped, profile_shown_at(&mut file, end), "at {end}");
     }
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A whole take with no amplitude because its sides read out of range says
+/// why in the Amplitude hover, in core's words, where the stretch shown
+/// doesn't say so itself (#2875).
+#[test]
+fn a_whole_take_out_of_range_says_why_in_the_amplitude_hover() {
+    use timegrapher_core::measure::OutOfRange;
+    let mut app = synthetic(60.0, 12.0);
+    let mut w = app.whole_take().expect("whole take");
+    assert_eq!(readouts::whole_out_text(&w, 52.0), "", "it has a figure");
+    let out = Caveat::AmplitudeOutOfRange(OutOfRange {
+        sides: 19,
+        windows: 14,
+        two_sided: 0,
+        windows_in_span: 30,
+    });
+    w.m.amplitude_deg = None;
+    assert_eq!(readouts::whole_out_text(&w, 52.0), "", "for another reason");
+    w.m.caveats.push(out);
+    app.bench
+        .results
+        .whole_take
+        .borrow_mut()
+        .as_mut()
+        .unwrap()
+        .1 = Some(w);
+    let figure = readouts::amplitude_figure(&app.shown_on_cards().unwrap()).unwrap();
+    let hover = super::tests::painted_over(&figure, |ctx| app.panels(ctx));
+    let whole = "Tick 279°, Tock 279°: each side's own amplitude. Worked out with a lift angle of \
+                 52°, on the Calibre card.\n\n± 1° is one standard error (0.08, rounded up). It \
+                 comes from at least 30 readings of 2 s each: those in this average, or if it has \
+                 fewer, the 30 nearest in this take.\n\nWhole take over 1:00, no amplitude: at a \
+                 lift angle of 52°, 19 sides in 14 windows read outside 74° to 380°, and no \
+                 window read both sides inside it. Every amplitude is worked out from the lift \
+                 angle.";
+    assert!(hover.ends_with(&format!("\n{whole}")), "{hover}");
+    // The stretch shown out of range too: its own sentence, and no other.
+    app.set_lift(90.0);
+    let r = app.shown_on_cards().unwrap();
+    let out = |c: &Caveat| matches!(c, Caveat::AmplitudeOutOfRange(_));
+    assert!(r.caveats.iter().any(out), "{r:?}");
+    let w = app.whole_take().expect("whole take");
+    assert!(w.m.caveats.iter().any(out), "{:?}", w.m.caveats);
+    let hover = super::tests::painted_over("Out of", |ctx| app.panels(ctx));
+    assert!(hover.contains("No amplitude: at a lift angle"), "{hover}");
+    assert!(!hover.contains("no amplitude: at"), "{hover}");
 }
 
 /// Opening another recording lets the first one's masks and the Mask tool

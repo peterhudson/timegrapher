@@ -17,6 +17,7 @@ use crate::app::TimegrapherApp;
 use crate::applog;
 use crate::awake::Awake;
 use eframe::egui;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -58,13 +59,20 @@ impl Shell {
             let (app, stop) = (app.clone(), stop.clone());
             std::thread::Builder::new()
                 .name("listening".into())
-                .spawn(move || run(&app, &stop))
+                .spawn(move || {
+                    // A crash in a bench's turn is caught there
+                    // ([`TimegrapherApp::pump_bench`]); one outside it ends
+                    // the thread, and the window takes the sound (#3755).
+                    if catch_unwind(AssertUnwindSafe(|| run(&app, &stop))).is_err() {
+                        lock(&app).pump_ended();
+                    }
+                })
         };
         let thread = match spawned {
             Ok(t) => Some(t),
             Err(e) => {
                 applog::warn(&format!("the listening thread didn't start: {e}"));
-                lock(&app).pump_fault = Some(e.to_string());
+                lock(&app).pump_fault = Some(format!("didn't start: {e}"));
                 None
             }
         };

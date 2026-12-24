@@ -997,7 +997,7 @@ pub fn positions_means(dir: &std::path::Path) -> Option<(usize, [Option<f64>; 3]
 /// was measured, not blanks (#2007, #2010). One rule for its cells and
 /// their dimming (Vernon on #2021).
 fn dashed(t: &Take, test: Option<(TakeTest, [Option<f64>; 3])>) -> bool {
-    t.power_reserve.is_some()
+    t.is_power_reserve()
         || matches!(
             test,
             Some((TakeTest::Poise | TakeTest::Positions, [None, None, None]))
@@ -1089,7 +1089,7 @@ pub fn take_cells(
         .iter()
         .map(|p| Position::parse(p).map_or_else(|| p.clone(), |x| x.short_in(names)))
         .collect();
-    let position = if t.power_reserve.is_some() {
+    let position = if t.is_power_reserve() {
         "Power Reserve".to_string()
     } else if let Some((k, _)) = test {
         // The test's kind; its positions are in the row's hover.
@@ -1660,7 +1660,7 @@ pub(crate) const AT_STOP_LINE: &str = "The cards at Stop read only the last Aver
 /// listened to (#1979, #2073). Empty for a test's take, whose figures [`figures_hover`] says,
 /// or with nothing read.
 fn read_line(t: &Take, test: Option<TakeTest>, reading: Option<&Reading>) -> String {
-    let Some(r) = reading.filter(|_| test.is_none() && t.power_reserve.is_none()) else {
+    let Some(r) = reading.filter(|_| test.is_none() && !t.is_power_reserve()) else {
         return String::new();
     };
     let figures: Vec<String> =
@@ -1715,14 +1715,17 @@ fn take_hover(
     if let Some(r) = cx.recording(dir) {
         return being_written_hover(r.station.as_deref());
     }
-    let reserve = t.power_reserve.is_some();
+    let reserve = t.is_power_reserve();
     let on_show = cx.on_bench(dir);
     // `count` comes only with a Positions Test's results, read already.
     let test = count
         .map(|_| TakeTest::Positions)
         .or_else(|| timegrapher_core::library::take_test(dir));
     let row = cx.readings.poise().of(dir);
+    let unread = (reserve && t.power_reserve.is_none()).then_some(dir);
+    let why = unread.and_then(|d| timegrapher_core::power_reserve::read_in(d).err());
     let mut figures = match row {
+        _ if why.is_some() => format!("\n\n{}", why.unwrap_or_default()),
         _ if t.by_position => in_the_take("hour by hour, and by position,"),
         Some(PoiseRow::Positions(s)) => s.2.clone(),
         // A Positions Test's results being read again (#3691).
@@ -1745,6 +1748,10 @@ fn take_hover(
             .push_str(&format!(
                 "\n\nRate, Amplitude and Beat Error: the take couldn't be read: {why}"
             )),
+        (Some(TakeReading::Read(Ok(r))), _) if test.is_none() && !r.watch_heard => {
+            let why = r.no_watch_said().unwrap_or_default();
+            figures.push_str(&format!("\n\nRate, Amplitude and Beat Error: none. {why}."));
+        }
         (Some(TakeReading::Read(Ok(_))), _) => figures.push_str(&format!("\n\n{}", engine_line())),
         _ => {}
     }
@@ -1801,12 +1808,31 @@ fn row_cells(t: &Take, dir: &Path, cx: &TakesContext, names: Names) -> ([String;
     let test = poise_figures(row, poise);
     let mut cells = take_cells(t, test, cx.readings.reading(dir), names);
     if !cx.being_written(dir) {
-        return (cells, dashed(t, test));
+        let none = test.is_none() && cx.readings.of(dir).is_some_and(reads_no_figure);
+        if none {
+            let [_, _, _, rate, amplitude, beat_error, _] = &mut cells;
+            for c in [rate, amplitude, beat_error] {
+                *c = "—".into();
+            }
+        }
+        return (cells, none || dashed(t, test));
     }
     for c in &mut cells[1..] {
         *c = "—".to_string();
     }
     (cells, true)
+}
+
+/// Whether a take's reading is worked out and gives no figure: its row
+/// then shows a dash, as blank says it is still being read (#3744).
+fn reads_no_figure(r: &TakeReading) -> bool {
+    match r {
+        TakeReading::Reading => false,
+        TakeReading::Read(Err(_)) => true,
+        TakeReading::Read(Ok(r)) => {
+            (r.rate_s_per_day.or(r.amplitude_deg).or(r.beat_error_ms)).is_none()
+        }
+    }
 }
 
 /// A row's test with its figures: a Dynamic Poise Test's are the pane's

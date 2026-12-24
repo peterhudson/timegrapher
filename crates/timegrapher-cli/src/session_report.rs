@@ -713,6 +713,9 @@ pub fn html(sn: &Session) -> String {
         (None, None) => "Test session".to_string(),
     };
     let mut body = facts_table(sn);
+    if let Some(n) = sn.report.test_note {
+        let _ = write!(body, "<p>{}</p>", esc(n));
+    }
     body.push_str(&findings_list(sn));
     body.push_str(&readings_section(sn));
     body.push_str("<h2>Characteristic values</h2>");
