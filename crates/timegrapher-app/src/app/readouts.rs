@@ -702,9 +702,11 @@ impl TimegrapherApp {
             // Its sound read again at another beat rate (#3692).
             Wait::Analysing
         } else {
-            let no_run = r.is_some_and(|r| r.no_run);
-            let fact = if no_run {
+            let at_end = self.bench.panes_view.strip_end.is_none();
+            let fact = if r.is_some_and(|r| r.no_run) {
                 Wait::NoRun
+            } else if at_end && self.stopped_in_settle().is_some() {
+                Wait::EndedInSettle
             } else {
                 Wait::NoBeatsHeard
             };
@@ -1546,7 +1548,7 @@ impl TimegrapherApp {
         duration_s: f64,
     ) -> Option<timegrapher_core::clock::ClockFit> {
         reading_clock(
-            self.bench.take.take_clock.as_ref(),
+            self.clock_shown().as_ref(),
             self.bench.take.take_breaks.is_some(),
             self.bench.recording.clock.as_ref().map(|c| c.ppm),
             duration_s,
@@ -1566,12 +1568,6 @@ impl TimegrapherApp {
     /// by (core's `ClockFit::corrects`).
     pub(super) fn take_rate_ppm(&self) -> Option<f64> {
         Self::rate_clock(self.figures_clock().0).map(|f| f.ppm)
-    }
-
-    /// The take's own clock the readings are corrected on, where it
-    /// corrects: its mapping, which may drift over the take.
-    pub(super) fn take_rate_clock(&self) -> Option<&timegrapher_core::clock::ClockFit> {
-        Self::rate_clock(&self.bench.take.take_clock)
     }
 
     /// A clock where it corrects (core's `ClockFit::corrects`), the one

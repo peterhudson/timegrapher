@@ -317,9 +317,11 @@ impl TimegrapherApp {
         Some(Err(key))
     }
 
-    /// What the whole take is read from (see [`Self::whole_read`]).
+    /// What the whole take is read from (see [`Self::whole_read`]): none
+    /// for a run whose results can't be read, several positions in one
+    /// (Norm 268).
     fn whole_key(&self) -> Option<WholeKey> {
-        if self.running() {
+        if self.running() || self.bench.test.reserve_unread {
             return None;
         }
         let stopped = self.stopped_take();
@@ -750,7 +752,8 @@ impl TimegrapherApp {
         stretches: Vec<(core_session::Position, f64, f64)>,
         later: bool,
     ) -> Option<guided::FreeTable> {
-        let live = self.bench.recording.live.as_ref()?;
+        // Just stopped: the take's own beats and clock, as its file opens.
+        let live = self.engine_shown()?;
         let running = self.running();
         let end = self.read_end(live);
         let (stretches, masked) = self.as_read(stretches)?;
@@ -796,7 +799,7 @@ impl TimegrapherApp {
             return None;
         }
         let (take_clock, opened, ppm) = (
-            self.bench.take.take_clock.clone(),
+            self.clock_shown().clone(),
             self.bench.take.take_breaks.clone(),
             self.bench.recording.clock.as_ref().map(|c| c.ppm),
         );

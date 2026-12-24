@@ -1380,15 +1380,6 @@ impl LiveAnalyzer {
         self.in_held(|l| l.set_rate_clock(clock));
     }
 
-    /// A clock's error over audio `from..to`, ppm fast: its mapping's
-    /// slope there.
-    fn clock_ppm(c: &crate::clock::ClockFit, from: f64, to: f64) -> f64 {
-        if to - from < 1e-6 {
-            return c.ppm;
-        }
-        crate::clock::ppm_of_scale((c.map(to) - c.map(from)) / (to - from))
-    }
-
     /// Change the lift angle: windows read again at it as a kept take's ([`amplitude::relift`]).
     pub fn set_lift(&mut self, lift_deg: f64) {
         self.newest = Default::default();
