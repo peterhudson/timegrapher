@@ -557,21 +557,35 @@ fn weaker(bph: u32, seconds: f64, snr_db: f64, seed: u64) -> Vec<f32> {
 /// 412 on #3780).
 #[test]
 fn a_watch_put_on_straight_after_the_one_found_keeps_its_name() {
-    for (a, b, b_s, c) in [
-        (28_800, 18_000, 200.0, 17_280),
-        (28_800, 17_280, 200.0, 18_000),
-        (28_800, 18_000, 54.0, 17_280),
-        (28_800, 18_000, 100.0, 17_280),
-        (21_600, 14_400, 200.0, 28_800),
+    for (a, b, b_s, c, c_s) in [
+        (28_800, 18_000, 200.0, 17_280, 60.0),
+        (28_800, 17_280, 200.0, 18_000, 60.0),
+        (28_800, 18_000, 54.0, 17_280, 60.0),
+        (28_800, 18_000, 75.0, 17_280, 40.0),
+        (28_800, 18_000, 100.0, 17_280, 60.0),
+        (21_600, 14_400, 200.0, 28_800, 60.0),
     ] {
         let mut x = watch(a, 330.0, A, 1);
         x.extend(watch(b, b_s, B, 2));
-        x.extend(watch(c, 60.0, B, 3));
-        let (found, _) = heard_and_given(&x, b_s + 60.0);
+        x.extend(watch(c, c_s, B, 3));
+        let (found, _) = heard_and_given(&x, b_s + c_s);
         let on = 330.0 + b_s;
-        finds(&found, &[(b, 330.0, on), (c, on, on + 60.0)]);
+        finds(&found, &[(b, 330.0, on), (c, on, on + c_s)]);
         assert!(found[0].to_s <= found[1].from_s, "{found:?}");
     }
+}
+
+/// The end of a watch already found is not read again from that watch's
+/// start, where a short one after it shares its last minute (Vernon 412 on
+/// #3780).
+#[test]
+fn a_watch_found_is_not_read_again_from_its_last_minute() {
+    let mut x = watch(28_800, 330.0, A, 1);
+    x.extend(watch(18_000, 500.0, B, 2));
+    x.extend(watch(17_280, 30.0, B, 3));
+    let (found, given) = heard_and_given(&x, 530.0);
+    finds(&found, &[(18_000, 330.0, 830.0)]);
+    assert!(given < 3.0, "given {given} times");
 }
 
 /// A watch put on between two turns of another is named, and so is each turn

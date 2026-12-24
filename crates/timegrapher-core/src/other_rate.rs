@@ -152,6 +152,12 @@ pub(crate) fn find(
             let Some((bph, since)) = lock.flatten().filter(|l| apart(l.0)) else {
                 continue;
             };
+            let since_s = since as f64 / fs;
+            // The end of a watch already found, locked on to again.
+            let again = |o: &OtherRate| o.bph == bph && (o.from_s..o.to_s).contains(&since_s);
+            if out.iter().any(again) {
+                continue;
+            }
             let to = heard_to(&all, p, bph);
             if tried.contains(&(to, bph)) || out.iter().any(|o| p.within(o, fs)) {
                 continue;
