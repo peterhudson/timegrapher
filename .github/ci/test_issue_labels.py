@@ -103,6 +103,7 @@ class Regression(unittest.TestCase):
     def test_only_a_line_of_its_own_counts(self):
         self.assertFalse(self.says("Closes #34\nDesign gap. Not introduced by #12."))
         self.assertFalse(self.says("Closes #34\nIntroduced by #N"))
+        self.assertFalse(self.says("Closes #34\nSee the note Introduced by #12 above."))
         self.assertFalse(self.says("Closes #34\n\nThe stall was\nintroduced by #12? No."))
 
     def test_with_several_closed_the_line_names_its_own(self):
