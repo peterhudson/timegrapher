@@ -536,12 +536,13 @@ How far a figure shown while listening may be from the same take opened later (N
 | Beat error (its size) | 0.05 ms | 0.03 ms |
 | One beat's time | 1 beat in 100 may be more than 1 ms off | the same |
 
-- **95 in 100 readings of a take are inside the table.** A figure that only one of the two reads gives counts as outside.
-- **On a take that is hard to read, the gap may be larger.** Open the take again with its first 0.37 s cut off, and again with 5 s cut off. The gap may be up to 1.5 times the larger of the two moves. The ± is not the tolerance: it says how much the watch varies, and both reads hear the same watch.
+- **95 in 100 readings of a take are inside the table,** of those that both reads give.
+- **At most 5 readings in 100 have a figure that only one of the two reads gives.** These are counted apart from the gaps.
+- **On a take that is hard to read, the gap may be larger.** Open the take again with its first 0.37 s cut off, and again with 5 s cut off. The gap may be up to 1.25 times the larger of the two moves, and so may the count of figures that only one read gives. The ± is not the tolerance: it says how much the watch varies, and both reads hear the same watch.
 - **Facts have no tolerance:** whether a watch is heard, where a break is, which sound is left out. Live may say it is still finding the beat.
 - **After Stop there is no tolerance.** The app reads the take's own file, so every figure is the reopened take's.
 - **Until live has built the file's template** (about 62 s in), compare it with the take as saved at that moment.
 
-The 1 min margins are the ones `tests/equivalence.rs` and `regress` use for "the same reading". Under 1 min one beat, or one 2 s window, weighs more. The 1.5 comes from the reopened take alone: opened again with two other cuts, it keeps to this rule in 97 of 100 comparisons, and in 92 with no factor. The single-beat row is a judgement from five recordings.
+The 1 min margins are the ones `tests/equivalence.rs` and `regress` use for "the same reading". Under 1 min one beat, or one 2 s window, weighs more. The 1.25 comes from the reopened take alone. It is the first quarter step at which the take, opened again with eight other cuts, keeps to its own rule in at least 95 of 100 comparisons (96 at 1.25, 91 with no factor). The single-beat row is a judgement from five recordings.
 
-`live_readings_of_the_corpus_are_within_tolerance_of_the_reopened_take` holds the corpus to the figures, the watch and the breaks. A take that a known bug puts outside is named there with its issue; the table is not widened for it. The single beats, the first 62 s and the sound left out have no corpus test.
+`live_readings_of_the_corpus_are_within_tolerance_of_the_reopened_take` holds the corpus to the figures, the watch and the breaks. A take that a known bug puts outside is named there with its issue; the table is not widened for it. It compares 32 of the 36 scored takes and names the other 4: two end before live builds the template, and two have no watch. The co-axials are read with their own escapement. The single beats, the first 62 s and the sound left out have no corpus test.

@@ -14,6 +14,7 @@
 use std::path::{Path, PathBuf};
 use timegrapher_core::analysis::{analyze, AnalysisConfig, Clipping, Summary};
 use timegrapher_core::audio::{load, write_wav, Audio};
+use timegrapher_core::escapement::Escapement;
 use timegrapher_core::live::{LiveAnalyzer, LiveConfig, LiveReading, READ_LAG_CAP_S};
 use timegrapher_core::longrun;
 use timegrapher_core::longterm::LongConfig;
@@ -454,13 +455,33 @@ const LIVE_TOLERANCE: [(f64, [f64; 3]); 2] = [
 /// How much of a take's first file is heard, seconds.
 const HEARD_S: f64 = 200.0;
 
-/// What known bugs put outside [`LIVE_TOLERANCE`]: the take, what is
-/// outside and the issue. A line whose bug is fixed fails the test until
-/// it is removed.
-const OUTSIDE: [(&str, &str, &str); 3] = [
+/// The most readings in 100 that only one of the two reads may give a
+/// figure for.
+const ONE_ONLY: f64 = 5.0;
+
+/// How much further than the reopened take's own move live may be, on a
+/// take that is hard to read.
+const OWN_MOVE: f64 = 1.25;
+
+/// What known bugs put outside [`LIVE_TOLERANCE`], and the takes that
+/// can't be compared: the take, what, and the issue or the reason. A line
+/// that no longer holds fails the test until it is removed.
+const OUTSIDE: [(&str, &str, &str); 7] = [
     ("fakemic_silentstart_stand_ym42_DU", "breaks", "#3353"),
+    (
+        "nh35_DU_34s",
+        "not compared",
+        "ends before live builds the template",
+    ),
+    (
+        "shopvoices_28800_DU_14s",
+        "not compared",
+        "ends before live builds the template",
+    ),
+    ("silence_empty_stand", "not compared", "no watch"),
     ("ym42_DD_30min", "60 s rate", "#3353"),
     ("ym42_DD_30min", "breaks", "#3353"),
+    ("ym42_DU_65h_excerpt_emptystand", "not compared", "no watch"),
 ];
 
 /// The live readings of every scored corpus take, once live has built the
@@ -516,10 +537,10 @@ fn scored_takes() -> Vec<String> {
     takes.map(|t| t["id"].as_str().unwrap().into()).collect()
 }
 
-/// The gap that 95 in 100 readings are within, for each figure of
-/// [`LIVE_TOLERANCE`]. A figure only one of the two reads gives is outside
-/// any gap.
-fn gaps<'a>(pairs: impl Iterator<Item = (&'a LiveReading, LiveReading)>) -> [f64; 3] {
+/// For each figure of [`LIVE_TOLERANCE`], the gap that 95 in 100 of the
+/// readings both reads give are within, and how many readings in 100 only
+/// one of them gives.
+fn gaps<'a>(pairs: impl Iterator<Item = (&'a LiveReading, LiveReading)>) -> [(f64, f64); 3] {
     let figures = |r: &LiveReading| {
         [
             r.rate_s_per_day,
@@ -527,21 +548,22 @@ fn gaps<'a>(pairs: impl Iterator<Item = (&'a LiveReading, LiveReading)>) -> [f64
             size(r.beat_error_unlock_ms),
         ]
     };
-    let mut gaps = [const { Vec::new() }; 3];
+    let mut found = [const { (Vec::new(), 0) }; 3];
     for (a, b) in pairs {
-        for ((gaps, a), b) in gaps.iter_mut().zip(figures(a)).zip(figures(&b)) {
+        for (((gaps, one), a), b) in found.iter_mut().zip(figures(a)).zip(figures(&b)) {
             match (a, b) {
                 (Some(a), Some(b)) => gaps.push((a - b).abs()),
                 (None, None) => {}
-                _ => gaps.push(f64::INFINITY),
+                _ => *one += 1,
             }
         }
     }
-    gaps.map(|mut g| {
+    found.map(|(mut g, one)| {
         g.sort_by(f64::total_cmp);
-        g.get((g.len() * 95).div_ceil(100).saturating_sub(1))
-            .copied()
-            .unwrap_or(0.0)
+        let most = (g.len() * 95).div_ceil(100).saturating_sub(1);
+        let given = (g.len() + one).max(1);
+        let one_only = 100.0 * one as f64 / given as f64;
+        (g.get(most).copied().unwrap_or(0.0), one_only)
     })
 }
 
@@ -552,12 +574,17 @@ fn outside_tolerance(path: &Path) -> Vec<String> {
     let mut x = Vec::new();
     let keep = |b: &[f32]| x.extend_from_slice(b);
     timegrapher_core::audio::stream_head(path, samples(HEARD_S), 1 << 16, keep).unwrap();
+    let (mut file_cfg, mut live_cfg) = (StreamConfig::default(), LiveConfig::default());
+    if path.to_string_lossy().contains("_coaxial_") {
+        file_cfg.analysis.amplitude.escapement = Escapement::CoAxial;
+        live_cfg.analysis.amplitude.escapement = Escapement::CoAxial;
+    }
     let open = |cut_s: f64| {
-        let log = analyze_samples(&x[samples(cut_s)..], rate, &StreamConfig::default());
-        LiveAnalyzer::from_log(log, LiveConfig::default())
+        let log = analyze_samples(&x[samples(cut_s)..], rate, &file_cfg);
+        LiveAnalyzer::from_log(log, live_cfg.clone())
     };
     let opened = open(0.0);
-    let mut live = LiveAnalyzer::new(rate, LiveConfig::default());
+    let mut live = LiveAnalyzer::new(rate, live_cfg.clone());
     // Built from the file's first chunk, or given up on.
     let mut built = false;
     let mut heard = Vec::new();
@@ -568,12 +595,15 @@ fn outside_tolerance(path: &Path) -> Vec<String> {
             heard.push(LIVE_TOLERANCE.map(|(average_s, _)| live.reading(average_s)));
         }
     }
+    if heard.is_empty() {
+        return vec!["not compared".into()];
+    }
     let mut out = Vec::new();
     // Breaks and whether a watch is heard have no tolerance. A break is the
     // same one within a second.
     let unmatched = |a: &[f64], b: &[f64]| a.iter().any(|a| b.iter().all(|b| (a - b).abs() > 1.0));
     let (l, o) = (live.breaks(), opened.breaks());
-    if built && (unmatched(l, o) || unmatched(o, l)) {
+    if unmatched(l, o) || unmatched(o, l) {
         out.push("breaks".into());
     }
     for (i, (average_s, limits)) in LIVE_TOLERANCE.into_iter().enumerate() {
@@ -592,19 +622,24 @@ fn outside_tolerance(path: &Path) -> Vec<String> {
             out.push(format!("{average_s} s watch heard"));
         }
         let live_gaps = gaps(shown.iter().copied().zip(saved.iter().cloned()));
-        if live_gaps.iter().zip(&limits).all(|(g, limit)| g <= limit) {
+        let within = |&((gap, one), limit): &(&(f64, f64), &f64)| gap <= limit && *one <= ONE_ONLY;
+        if live_gaps.iter().zip(&limits).all(|g| within(&g)) {
             continue;
         }
         // A take that is hard to read: the reopened take's own move when a
-        // little is cut off its start, and half as much again.
+        // little is cut off its start.
         let own = [0.37, 5.0].map(|cut_s| {
             let cut = open(cut_s);
             let again = |r: &&LiveReading| cut.reading_at(r.time_s - cut_s, average_s);
             gaps(saved.iter().zip(shown.iter().map(again)))
         });
         for (f, figure) in ["rate", "amplitude", "beat error"].into_iter().enumerate() {
-            if live_gaps[f] > limits[f].max(1.5 * own[0][f].max(own[1][f])) {
+            let (gap, one) = live_gaps[f];
+            if gap > limits[f].max(OWN_MOVE * own[0][f].0.max(own[1][f].0)) {
                 out.push(format!("{average_s} s {figure}"));
+            }
+            if one > ONE_ONLY.max(OWN_MOVE * own[0][f].1.max(own[1][f].1)) {
+                out.push(format!("{average_s} s {figure} given"));
             }
         }
     }
