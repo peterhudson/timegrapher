@@ -243,6 +243,8 @@ run's `cycle` says the stand turned the watch through positions, `session`
 gives one reading for each position over all its visits: `wind_h` is null
 and `run` says the run it is over (`text`, `visits`, `middle_h`), so don't
 call it a reading at full wind, and pass on `report.run_note` where there is one.
+Where `report.test_note` is there, the take's test was stopped before it measured
+any position: say so before its figures, which are the sound's, not a test's.
 
 JSON body (`record/3`): `take`, `library_watch` (null when FOLDER was
 given), `session_file`, `position`, `wind_h`,

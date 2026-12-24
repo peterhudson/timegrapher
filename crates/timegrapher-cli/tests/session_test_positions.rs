@@ -223,3 +223,94 @@ fn a_results_file_that_cant_be_read_is_an_error() {
     let error = String::from_utf8_lossy(&out.stderr);
     assert!(error.contains("positions-test.json"), "{error}");
 }
+
+const NOTE: &str = "The test was stopped before any position was measured. \
+                    These figures are of the take's sound, not of a test.";
+
+/// The take's marks file, as the app keeps it: its `test`, and what it
+/// measured.
+fn marks(root: &Dir, test: &str, measured: Value) {
+    let marks = json!({
+        "format": "timegrapher.test-marks/1", "test": test, "measured": measured,
+        "marks": [{ "start_s": 0.0, "end_s": 20.0, "mark": "settling" }],
+    });
+    std::fs::write(root.0.join("take/test-marks.json"), marks.to_string()).unwrap();
+}
+
+/// The take of a test stopped before any position was measured is read as
+/// before, and every output says first that its figures are not a test's
+/// (#3756, #3762). Any other take says nothing of it.
+#[test]
+fn a_test_that_measured_nothing_is_said_before_the_figures() {
+    let read = [("DU", 3.0)];
+    let root = take("nothing", &read);
+    let plain = report(&root);
+    assert!(plain.get("test_note").is_none(), "{plain:#}");
+    results(&root, &[], Value::Null);
+    assert_eq!(report(&root), plain, "with no marks file");
+    marks(&root, "positions", json!([[20.0, 30.0]]));
+    assert_eq!(report(&root), plain, "one position measured");
+    marks(&root, "complication", json!([]));
+    assert_eq!(report(&root), plain, "a Complication Test");
+
+    for test in ["positions", "dynamic_poise"] {
+        marks(&root, test, json!([]));
+        let mut rep = report(&root);
+        assert_eq!(rep["test_note"], NOTE, "{test}");
+        rep.as_object_mut().unwrap().remove("test_note");
+        assert_eq!(rep, plain, "{test}: the figures don't move");
+        let text = said(&root, &[]);
+        assert!(text.find(NOTE) < text.find("Position  "), "{text}");
+        assert_eq!(text.matches(NOTE).count(), 1, "{text}");
+        let out =
+            |f: &str| std::fs::read_to_string(root.0.join("take/session_report").join(f)).unwrap();
+        let html = out("report.html").replace("&#39;", "'");
+        assert_eq!(html.matches(NOTE).count(), 1, "{html}");
+        assert!(html.find(NOTE) < html.find("<h2>Readings"), "{html}");
+        let text = out("positions-report.txt");
+        let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            flat.starts_with(&format!("Positions Test {NOTE} ")),
+            "{text}"
+        );
+        let csv = out("positions-report.csv");
+        assert!(csv.lines().next().unwrap().contains(NOTE), "{csv}");
+    }
+
+    // With a position painted on it and saved since, it is read as any take.
+    let session = root.0.join("take/session.toml");
+    let toml = std::fs::read_to_string(&session).unwrap();
+    let painted = format!("{toml}[[recorded]]\nposition = \"CD\"\nstart_s = 0.0\n");
+    std::fs::write(&session, painted).unwrap();
+    assert!(report(&root).get("test_note").is_none(), "painted since");
+    std::fs::write(&session, toml).unwrap();
+    assert_eq!(report(&root)["test_note"], NOTE);
+
+    // Files listed from inside another test's folder have their own marks,
+    // and none here.
+    let other = take("nothing-other", &read);
+    let file = other.0.join("DU.wav");
+    std::fs::copy(other.0.join("take/0.wav"), &file).unwrap();
+    let from_inside = Command::new(env!("CARGO_BIN_EXE_timegrapher"))
+        .env("XDG_DATA_HOME", root.0.join("data"))
+        .env("TIMEGRAPHER_CONFIG_DIR", root.0.join("config"))
+        .current_dir(root.0.join("take"))
+        .args(["session", file.to_str().unwrap(), "--json", "--out"])
+        .arg(root.0.join("out"))
+        .output()
+        .unwrap();
+    let doc: Value = serde_json::from_slice(&from_inside.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {from_inside:?}"));
+    assert!(doc["report"].get("test_note").is_none(), "{doc:#}");
+
+    // Marks that can't be read are said, and the take is read.
+    std::fs::write(root.0.join("take/test-marks.json"), "{").unwrap();
+    let out = run(&root.0, &["--json"]);
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["report"], plain);
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        err.contains("the test's marks weren't read: test-marks.json: "),
+        "{err}"
+    );
+}

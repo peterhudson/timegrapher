@@ -195,8 +195,18 @@ fn last_take(e: &WatchEntry) -> Option<&str> {
         .max()
 }
 
+/// Whether the take in `dir` is of a test stopped before any position was
+/// measured, which has no figures (#3756); one whose files don't say is
+/// read as any take.
+fn none_measured(dir: &Path) -> bool {
+    crate::session_cmd::load_manifest(&[dir.to_path_buf()])
+        .and_then(|(m, _)| timegrapher_core::test_marks::none_measured_in(dir, &m))
+        .unwrap_or(false)
+}
+
 /// Each take's own reading ([`library::reading`]), in the order of the
-/// takes: none for an incomplete take, one a stand turned through
+/// takes: none for an incomplete take, a test's that measured nothing
+/// ([`none_measured`]), one a stand turned through
 /// positions, which has a reading for each ([`Take::by_position`], #3593),
 /// or one that can't be read, which is said on stderr. A take not read before is read now, which takes about a
 /// minute for a 9 h take, and said first.
@@ -208,6 +218,9 @@ fn readings(e: &WatchEntry) -> Vec<Option<Reading>> {
                 return None;
             }
             let dir = e.take_dir(t);
+            if none_measured(&dir) {
+                return None;
+            }
             if library::kept_reading(&dir).is_none() {
                 eprintln!("reading {} (once)", t.name);
             }
