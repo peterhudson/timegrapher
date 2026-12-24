@@ -1069,8 +1069,10 @@ fn what_opens_dialog_picks_is_opened_or_asked_about() {
     app.use_library(Some(root.clone()));
     app.open_from_menu(true);
     let app = answer(app, Pick::Folder, vec![take.clone()]);
-    assert_eq!(app.bench.recording.file_path, take.display().to_string());
-    assert!(app.bench.keeping.open_ask.is_some());
+    let asked = app.bench.keeping.open_ask.as_ref();
+    assert_eq!(asked.map(|a| a.path.as_path()), Some(take.as_path()));
+    assert!(app.bench.recording.file_path.is_empty(), "only asked about");
+    assert_eq!(app.bench.recording.input, Input::Microphone);
     assert!(
         app.bench.recording.batch.is_none(),
         "nothing read until answered"

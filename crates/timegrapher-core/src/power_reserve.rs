@@ -700,8 +700,7 @@ impl Hour {
     /// Whether its beat error is from elsewhere than the unlock: the drop,
     /// or a source not recorded (#1076).
     pub fn beat_error_off_unlock(&self) -> bool {
-        self.beat_error_ms.is_some()
-            && crate::session::BeatErrorSource::greyed(self.beat_error_source)
+        crate::session::BeatErrorSource::greyed(self.beat_error_ms, self.beat_error_source)
     }
 }
 

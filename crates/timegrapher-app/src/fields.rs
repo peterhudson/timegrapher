@@ -380,6 +380,21 @@ pub fn bph_field(
     shown: &str,
     width: f32,
 ) -> (egui::Response, Option<Result<Option<u32>, String>>) {
+    rate_field(ui, id_salt, bph, shown, width, |ui, b| {
+        bph_choices(ui, b, false)
+    })
+}
+
+/// [`bph_field`], its ▾ filled by `choices`: [`bph_given_choices`] where
+/// a beat rate has to be given.
+pub fn rate_field(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    bph: Option<u32>,
+    shown: &str,
+    width: f32,
+    choices: impl FnOnce(&mut egui::Ui, &mut Option<u32>),
+) -> (egui::Response, Option<Result<Option<u32>, String>>) {
     let (rect, arrow, mut child) = combo_frame(ui, id_salt, "", width);
     let start = bph.map(|b| b.to_string()).unwrap_or_default();
     let w = child.available_width();
@@ -387,7 +402,7 @@ pub fn bph_field(
     let mut picked = bph;
     egui::Popup::menu(&arrow)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
-        .show(|ui| bph_choices(ui, &mut picked, false));
+        .show(|ui| choices(ui, &mut picked));
     let set = match typed {
         Some(t) => Some(
             timegrapher_core::input_domain::bph_text(t.trim())
@@ -399,10 +414,26 @@ pub fn bph_field(
     (combo_hover(ui, id_salt, rect, arrow), set)
 }
 
+/// The standard beat rates, with no Auto, the one in use ticked.
+pub fn bph_given_choices(ui: &mut egui::Ui, bph: &mut Option<u32>) {
+    for v in timegrapher_core::beats::STANDARD_BPH {
+        if crate::theme::menu_item(ui, *bph == Some(v), format!("{v} bph")).clicked() {
+            *bph = Some(v);
+        }
+    }
+}
+
 /// The text box of the [`bph_field`] named `id_salt`: one on screen at a
 /// time, so its id is its name's, wherever it is drawn.
 pub fn bph_field_id(id_salt: &str) -> egui::Id {
     egui::Id::new(("bph field", id_salt))
+}
+
+/// The rate in the text being typed in the [`bph_field`] named `id_salt`,
+/// None where it reads as none; None while nothing is typed there.
+pub fn bph_typing(ctx: &egui::Context, id_salt: &str) -> Option<Option<u32>> {
+    let text = ctx.data(|d| d.get_temp::<String>(bph_field_id(id_salt).with("text")))?;
+    Some(timegrapher_core::input_domain::bph_text(text.trim()).ok())
 }
 
 /// The beat rate's choices: Auto, then the standard rates, the one in use
