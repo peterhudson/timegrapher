@@ -37,7 +37,9 @@ const DOUBLE_SHARE: f64 = 0.4;
 /// The rate the autocorrelation `ac` of `n` samples at `fs` tells, its
 /// evidence averaged over the oscillations in [`REACH_S`]; none where
 /// - the evidence is not clear of noise ([`CLEAR_SHARE`]), or that for
-///   twice the rate leaves it in doubt ([`DOUBLE_SHARE`]); or
+///   twice the rate leaves it in doubt ([`DOUBLE_SHARE`]);
+/// - an oscillation at no standard rate has over twice the evidence, as
+///   for a watch off every one of them; or
 /// - the rates supported are not all subharmonics of one, as for two
 ///   watches at once.
 pub(super) fn guess(ac: &[f64], n: usize, fs: f64) -> Option<u32> {
@@ -60,9 +62,18 @@ pub(super) fn guess(ac: &[f64], n: usize, fs: f64) -> Option<u32> {
     if top <= clear {
         return None;
     }
+    let fastest = 7200.0 / f64::from(STANDARD_BPH[STANDARD_BPH.len() - 1]);
+    if top < GUESS_SCORE_SHARE * sound.oscillation(fastest, slowest).1 {
+        return None;
+    }
     let supported = |s: &&(u32, f64)| s.1 >= GUESS_SCORE_SHARE * top;
     // Whether every rate supported is one of `bph`'s subharmonics.
-    let holds = |bph: u32| scores.iter().filter(supported).all(|s| bph % s.0 == 0);
+    let holds = |bph: u32| {
+        scores
+            .iter()
+            .filter(supported)
+            .all(|s| bph.is_multiple_of(s.0))
+    };
     let score = |bph: u32| scores.iter().find(|s| s.0 == bph).map_or(0.0, |s| s.1);
     let mut guess = scores.iter().filter(supported).map(|s| s.0).max()?;
     if !holds(guess) {
@@ -129,5 +140,120 @@ impl Averaged<'_> {
             .map(|split| half(split).min(half(-split)))
             .fold(f64::NEG_INFINITY, f64::max);
         (2.0 * pair - half(0.0)).min(whole)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::guess_bph;
+    use crate::dsp::{envelope, EnvelopeConfig};
+    use crate::synth::{generate, SynthConfig};
+
+    /// The guess of 10.5 s of the synth watch of `c`.
+    fn guess_of(c: SynthConfig) -> u32 {
+        guess_of_wandering(c, |_| 0.0)
+    }
+
+    /// The same, its rate `rate_at` s/d at each second.
+    fn guess_of_wandering(c: SynthConfig, rate_at: impl Fn(f64) -> f64) -> u32 {
+        let c = SynthConfig {
+            duration_s: 10.5,
+            ..c
+        };
+        let x = generate(&c, |_| 280.0, rate_at).samples;
+        let fs = f64::from(c.sample_rate);
+        guess_bph(&envelope(&x, fs, &EnvelopeConfig::default()), fs)
+    }
+
+    /// A quiet watch, 10 to 11 dB, guesses its own rate: each rate's
+    /// evidence is averaged over 4 s of oscillations ([`guess`]).
+    /// On one oscillation noise can outscore the watch, as it did for
+    /// 18,000 bph at 10 dB, seed 2 (#2902, #2907, #2914).
+    #[test]
+    fn a_quiet_watch_guesses_its_own_rate() {
+        for bph in [18_000, 21_600, 28_800, 36_000] {
+            for (snr_db, seed) in [(10.0, 1), (10.0, 2), (10.0, 3), (11.0, 4), (11.0, 5)] {
+                let c = SynthConfig {
+                    bph,
+                    snr_db,
+                    seed,
+                    ..Default::default()
+                };
+                assert_eq!(guess_of(c), bph, "{bph} bph, {snr_db} dB, seed {seed}");
+            }
+        }
+    }
+
+    /// A watch at the end of Auto's reach guesses the standard rate it is
+    /// in reach of: the oscillation is looked for that far off the rate.
+    /// A 17,280 watch gaining 990 s/d guessed 18,000 (#2867).
+    #[test]
+    fn a_watch_far_off_its_rate_guesses_its_own() {
+        for bph in [17_280, 18_000, 19_800, 28_800] {
+            for rate_s_per_day in [-990.0, 990.0] {
+                let c = SynthConfig {
+                    bph,
+                    rate_s_per_day,
+                    snr_db: 12.0,
+                    ..Default::default()
+                };
+                assert_eq!(guess_of(c), bph, "{bph} bph, {rate_s_per_day} s/d");
+            }
+        }
+    }
+
+    /// A watch whose one side is much quieter guesses its own rate, not
+    /// half of it, though what falls half way between the louder side's
+    /// beats scores under half as much as they do (#2897).
+    #[test]
+    fn a_watch_with_one_much_quieter_side_is_not_halved() {
+        for bph in [28_800, 36_000] {
+            for seed in 1..=6 {
+                let mut c = SynthConfig {
+                    bph,
+                    snr_db: 20.0,
+                    seed,
+                    ..Default::default()
+                };
+                c.odd_gains = Some(c.sounds.map(|s| s.gain * 0.45));
+                assert_eq!(guess_of(c), bph, "{bph} bph, seed {seed}");
+            }
+        }
+    }
+
+    /// A watch whose period wanders by 3% keeps no evidence over 4 s of
+    /// oscillations, and what is left there is noise: that names no rate,
+    /// so the one oscillation that tells it is still asked. Taken as told,
+    /// the noise named 12,000.
+    #[test]
+    fn a_watch_that_wanders_is_not_named_from_noise() {
+        let c = SynthConfig {
+            bph: 28_800,
+            snr_db: 14.0,
+            seed: 7,
+            ..Default::default()
+        };
+        let wander = |t: f64| 3000.0 * (0.9 * t + 7.0).sin();
+        assert_eq!(guess_of_wandering(c, wander), 28_800);
+    }
+
+    /// Where the rates supported are not all subharmonics of the fastest,
+    /// the best scored is the guess. A 12,000 watch whose Tock is half as
+    /// loud as its Tick also scores about half at 18,000, every third beat
+    /// of which falls on a Tick.
+    #[test]
+    fn the_best_scored_of_unrelated_rates_is_the_guess() {
+        for bph in [12_000, 14_400] {
+            for seed in 1..=6 {
+                let mut c = SynthConfig {
+                    bph,
+                    snr_db: 20.0,
+                    seed,
+                    ..Default::default()
+                };
+                c.odd_gains = Some(c.sounds.map(|s| s.gain * 0.5));
+                assert_eq!(guess_of(c), bph, "{bph} bph, seed {seed}");
+            }
+        }
     }
 }

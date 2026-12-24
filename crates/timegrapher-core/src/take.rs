@@ -1680,7 +1680,7 @@ fn other_rate_heard(
 ) -> Option<u32> {
     let a = &stream.analysis;
     let locked = crate::stream::rate_locked_in(files, (from_s, to_s), masked, a).ok()?;
-    let other = locked.filter(|&n| bph % n != 0 && differs(n))?;
+    let other = locked.filter(|&n| !bph.is_multiple_of(n) && differs(n))?;
     let sample_rate = crate::audio::info(files.first()?).ok()?.sample_rate;
     let at = |t: f64| (t * f64::from(sample_rate)).round() as usize;
     let paths: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
