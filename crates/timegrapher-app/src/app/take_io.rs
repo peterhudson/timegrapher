@@ -2696,9 +2696,9 @@ impl TimegrapherApp {
     fn hold_anchor(&mut self) {
         if self.bench.recording.anchor.is_none() {
             if let Some(live) = &self.bench.recording.live {
-                if let Some(bph) = live.bph() {
-                    let beats = live.beats();
-                    if beats.len() >= 16 {
+                let beats = live.beats();
+                if beats.len() >= 16 {
+                    if let Some(bph) = live.bph_at(beats[15].time) {
                         self.bench.recording.anchor = Anchor::centre_on_true(
                             &beats[..16],
                             3600.0 / bph as f64,
