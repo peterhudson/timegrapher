@@ -99,8 +99,10 @@ move.
   passes on `main` by design; say which tests are of that kind.
 - **Every test for a fix must also fail if you remove the line that does the work**, not only
   an error message after it. Try it and report it.
-- **Never remove, skip, loosen or edit an existing test** to get green. A test may
-  go only with the feature it covers, and the PR body names both.
+- **Say which failure each new test prevents**, and use the cheapest test that catches it.
+- **Never remove, skip, loosen or edit an existing test to get green.** Any other change to
+  an existing test, or its removal, needs the project owner's OK or a reviewer's written
+  recommendation on the PR. The reviewer can't be the PR's own author.
 - Never push an empty commit, or close and reopen a PR, to re-run CI.
 
 ## Code shape
@@ -123,7 +125,7 @@ cargo test --release --locked --workspace
 
 Building the desktop app on Linux needs `libasound2-dev`. CI runs eight required
 checks (tests on Linux and macOS, Windows tests in two halves, the MCP renderer
-and three corpus regression checks) and takes about 12 minutes. If one fails, fix the cause.
+and three corpus regression checks). If one fails, fix the cause.
 A draft PR runs only one quick Linux job (`quick (ubuntu-24.04)`); the eight run once it is ready for review.
 
 Do not change `Cargo.toml`, `Cargo.lock`, `.github/`, any `main.rs` or `lib.rs`, or
@@ -140,9 +142,10 @@ names in backticks:
 - **How:** the change, function by function, and where each rule or limit lives.
 - **What moves:** every output, figure or message that changes, and what stays the
   same. Write "Nothing a user sees changes" if that is true.
-- **Tests:** each new test by name, what it proves, and how you confirmed it fails on
-  `main` and without the fix (or that it pins existing behaviour). State that no
-  existing test was changed.
+- **Tests:** each new test by name, the failure it prevents, and how you confirmed it fails
+  on `main` and without the fix (or that it pins existing behaviour). List each existing
+  test changed (old to new) or removed (and why), with a link to the approval, or state
+  that none was.
 - **Shared files:** any file outside the task's list, and why. "None" if none.
 - **Checks:** the commands you ran, at which commit, and their results.
 - `Closes #N` on its own line, or `Part of #N` when the issue needs more than one PR.
