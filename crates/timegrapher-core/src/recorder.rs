@@ -1245,10 +1245,22 @@ impl Recorder {
         self.reap(true);
         self.log_last_block()?;
         self.write_session(Some(utc(SystemTime::now())), result.as_ref())?;
-        if self.lock.take().is_some() {
+        if self.unlock() {
             let _ = fs::remove_file(lock_path(&self.dir));
         }
         Ok(self.dir.clone())
+    }
+
+    /// Let go of the lock, if it is held: unlocked before it is closed, as
+    /// Windows can keep a closed file's lock a moment longer, and the
+    /// folder would read as in use ([`in_use`]) meanwhile. Whether it was
+    /// held.
+    fn unlock(&mut self) -> bool {
+        let Some(f) = self.lock.take() else {
+            return false;
+        };
+        let _ = f.unlock();
+        true
     }
 
     /// [`Recorder::finish`], keeping the hour still being written as FLAC
@@ -1282,6 +1294,7 @@ impl Drop for Recorder {
         if self.reap(true) {
             let _ = self.write_session(None, None);
         }
+        self.unlock();
     }
 }
 
