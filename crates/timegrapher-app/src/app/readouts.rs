@@ -1358,6 +1358,8 @@ impl TimegrapherApp {
         }
         if whole_amplitude.is_some() {
             behind += &c.whole_caveats[1];
+        } else if let Some(w) = whole.as_ref().filter(|_| out.is_none()) {
+            behind += &whole_out_text(w, lift_now);
         }
         let amplitude = r.and_then(amplitude_figure);
         // Faint sides, or sides out of range, say why it is empty, in the
@@ -1842,10 +1844,10 @@ impl TimegrapherApp {
     }
 
     /// The status bar's notices, right to left: a word each for what used
-    /// to push the window down from the top (an error, the app having
-    /// closed unexpectedly, sound kept from an earlier session, a newer
-    /// release) and the take's USB lines and clock log disagreeing, each
-    /// opening its whole message and buttons over the window. The bar keeps its height whatever it shows.
+    /// to push the window down from the top (an error, a crash, sound kept
+    /// from an earlier session, a newer release) and the take's USB lines and
+    /// clock log disagreeing, each opening its whole message and buttons over
+    /// the window. The bar keeps its height whatever it shows.
     pub(super) fn status_notices(&mut self, ui: &mut egui::Ui) {
         // Rightmost, while the E-STOP holds a stand (#3285).
         self.e_stop_chip(ui);
@@ -1888,9 +1890,9 @@ impl TimegrapherApp {
         if self.last_run.crash.is_some() {
             let resp = status_item(
                 ui,
-                "Closed Unexpectedly…",
+                "Crashed Last Time…",
                 Some(theme::Alert::Warning),
-                "The timegrapher closed unexpectedly last time: click to make a report",
+                "Part of the app crashed last time: click to make a report",
             );
             popover(&resp, &mut |ui| self.crash_notice(ui));
         }
@@ -2866,6 +2868,20 @@ pub(super) fn amplitude_out_words(
         w.title(),
         c.long(Some(lift_deg)).unwrap_or_else(|| w.text()),
     ))
+}
+
+/// The Amplitude hover's paragraph for a whole take with no amplitude
+/// because its sides read out of range at the lift angle `lift_deg`, in
+/// core's sentence, where the stretch shown doesn't say so itself (#2875).
+/// Empty for any other whole take.
+pub(super) fn whole_out_text(w: &WholeTake, lift_deg: f64) -> String {
+    amplitude_out_words(&w.m.caveats, w.m.amplitude_deg.is_none(), lift_deg).map_or_else(
+        String::new,
+        |(_, why)| {
+            let why = why.replacen("No amplitude", "no amplitude", 1);
+            format!("\n\nWhole take over {}, {why}", length_text(w.span))
+        },
+    )
 }
 
 /// The card a caveat leaves without a figure, said there though it bears
