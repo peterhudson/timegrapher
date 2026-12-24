@@ -101,8 +101,9 @@ has, in this order:
   The lines are timed by whichever USB controller sends the frames, so
   behind one with its own controller they time the card against its
   crystal. So a reading more than 100 ppm off, past most sound cards'
-  crystals, is checked against the computer's clock, which takes about
-  4 minutes of listening, or the same length of a take's clock log.
+  crystals, is checked against the computer's clock, which takes
+  4 minutes of listening or more, longer where the computer is busy. On
+  an opened take its clock log is used, from 3 minutes on.
   Within 5 ppm of each other, the lines correct the rate, and the hover
   says that the computer's clock agrees. Further apart, a chip says the
   lines are not used, and the Rate hover says: "The USB lines read

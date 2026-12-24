@@ -141,7 +141,7 @@ fn live_lines_are_judged_as_the_saved_take_judges_them() {
     assert_eq!(
         note(checking),
         "The USB lines read the card 116 ppm off, more than is usual. The app is checking \
-         that against the computer's clock, which takes about 4 minutes."
+         that against the computer's clock, which takes 4 minutes or more."
     );
     assert_eq!(
         note(live(116.0, 116.0, 240)),

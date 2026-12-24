@@ -53,7 +53,7 @@ Most say so on screen; the rows that don't say "Not said".
   docks and Thunderbolt devices; not a plain hub, which passes the
   computer's frames on) time the card against that device's crystal. A
   reading past 100 ppm is used only where the card's timing against the
-  computer's clock agrees with it, after about 4 minutes of listening.
+  computer's clock agrees with it, after 4 minutes of listening or more.
   Until then, and where they don't agree, it corrects nothing, and the
   hover says so.
 - **The lift angle.** With no calibre set, 52° is used and the Lift

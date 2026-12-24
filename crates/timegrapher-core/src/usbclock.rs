@@ -55,8 +55,8 @@ pub const TIMED_MIN_S: f64 = 180.0;
 
 /// Seconds of listening before a live card is first timed, each minute
 /// after: the minute after [`TIMED_MIN_S`], since the timing's entries end a
-/// second short of the sound heard. [`LiveClock::read_note`] says "about 4
-/// minutes".
+/// second short of the sound heard. [`LiveClock::read_note`] says "4 minutes
+/// or more": an unsure timing takes longer.
 pub const TIMED_FROM_S: f64 = TIMED_MIN_S + 60.0;
 
 /// Why a USB-line reading is not applied: it is past [`MAX_CARD_PPM`].
@@ -190,7 +190,7 @@ impl UsbClock {
     /// has been timed long and surely enough to judge them (Hugh on #3920).
     fn checking_text(&self) -> String {
         format!(
-            "The USB lines read the card {} ppm off, more than is usual. The app is checking that against the computer's clock, which takes about 4 minutes.",
+            "The USB lines read the card {} ppm off, more than is usual. The app is checking that against the computer's clock, which takes 4 minutes or more.",
             self.whole_ppm()
         )
     }
