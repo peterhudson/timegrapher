@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::recording_order::as_kept;
 use crate::session::{Manifest, RecordingEntry};
 use crate::take::MANIFEST;
 
@@ -70,6 +71,8 @@ pub fn recordings_in(path: &Path) -> Result<Vec<PathBuf>, String> {
 /// any name, or a folder and a recording in it (#3943). Two recordings in
 /// one folder are not: each saves its own entries.
 pub fn shares_marks(a: &Path, b: &Path) -> bool {
+    // A WAV since kept as FLAC is its FLAC.
+    let (a, b) = (&as_kept(a), &as_kept(b));
     let holds = |dir: &Path, file: &Path| {
         dir.is_dir() && recordings_in(dir).is_ok_and(|f| f.iter().any(|f| same(f, file)))
     };
@@ -120,6 +123,10 @@ mod tests {
         assert!(!shares(&one.join("a.wav"), &one.join("b.wav")));
         assert!(!shares(&one, &two));
         assert!(!shares(&one, &two.join("a.wav")));
+        // Opened as a WAV, kept as FLAC since.
+        std::fs::rename(two.join("a.wav"), two.join("a.flac")).unwrap();
+        assert!(shares(&two, &two.join("a.wav")));
+        assert!(shares(&two.join("a.flac"), &two.join("a.wav")));
         // One gone from the disk is still the one it was.
         assert!(shares(&base.join("gone"), &base.join("gone")));
         let _ = std::fs::remove_dir_all(&base);

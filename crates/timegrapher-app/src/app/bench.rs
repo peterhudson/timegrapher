@@ -91,8 +91,10 @@ impl Bench {
     }
 
     /// The take this bench shows or saves into, where it is the take at
-    /// `path` ([`timegrapher_core::take_path::shares_marks`]).
+    /// `path` ([`timegrapher_core::take_path::shares_marks`]), or the one
+    /// take in the folder there, as opening it finds it ([`take_folder`]).
     pub(super) fn has_take(&self, path: &Path) -> Option<PathBuf> {
+        let path = &take_folder(path).unwrap_or_else(|_| path.to_path_buf());
         let mut takes = self.take_on_show().into_iter().chain(self.take_held());
         takes.find(|t| timegrapher_core::take_path::shares_marks(t, path))
     }

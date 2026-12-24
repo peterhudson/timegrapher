@@ -673,24 +673,24 @@ impl TimegrapherApp {
     /// Two tabs with one take would each save its marks over the other's
     /// ([`timegrapher_core::take_path::shares_marks`], #3943).
     fn tab_with(&self, path: &Path) -> Option<(usize, PathBuf)> {
-        let path = take_folder(path).unwrap_or_else(|_| path.to_path_buf());
         let on_show = std::iter::once(self.shown_at);
         on_show
             .chain((0..self.bench_count()).filter(|&i| i != self.shown_at))
-            .find_map(|i| Some((i, self.bench_at(i).has_take(&path)?)))
+            .find_map(|i| Some((i, self.bench_at(i).has_take(path)?)))
     }
 
     /// Show tab `i`, which has `held`, asked for `path`. Where one is only
-    /// a recording in the other, the status line says so.
+    /// a recording in the other, the status line says so, in words that stay
+    /// so on any tab turned to since.
     fn show_tab_with(&mut self, i: usize, path: &Path, held: &Path) {
         self.show_bench(i);
         let (asked, held_name) = (capture_label(path), capture_label(held));
         match (path.is_dir(), held.is_dir()) {
             (false, true) => self.info_msg(format!(
-                "\"{asked}\" is part of \"{held_name}\", which is open in this tab."
+                "\"{asked}\" is part of \"{held_name}\", which is already open."
             )),
             (true, false) => self.info_msg(format!(
-                "\"{held_name}\", a recording in \"{asked}\", is open in this tab."
+                "\"{held_name}\", a recording in \"{asked}\", is already open."
             )),
             _ => {}
         }

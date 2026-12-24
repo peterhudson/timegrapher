@@ -742,12 +742,12 @@ fn a_recording_in_a_take_goes_to_the_tab_of_the_take() {
         (
             &take,
             &file,
-            "\"du.wav\" is part of \"Folder\", which is open in this tab.",
+            "\"du.wav\" is part of \"Folder\", which is already open.",
         ),
         (
             &file,
             &take,
-            "\"du.wav\", a recording in \"Folder\", is open in this tab.",
+            "\"du.wav\", a recording in \"Folder\", is already open.",
         ),
     ] {
         let mut app = two();
@@ -773,19 +773,79 @@ fn a_recording_in_a_take_goes_to_the_tab_of_the_take() {
 }
 
 /// An open that waited on a save, its tab no longer on show, opens nothing
-/// when another tab has the take by then, and turns no tab.
+/// when another tab has the take by then, and turns no tab: so too when it
+/// was asked for by the folder above the take, which put each tab in
+/// another's place (Vernon 412).
 #[test]
 fn an_open_after_a_save_leaves_a_take_another_tab_has() {
+    for above in [false, true] {
+        let mut app = two();
+        app.station_tabs_settled();
+        let take = a_take(&format!("waits-{above}"), "Waits");
+        let asked = match above {
+            true => take.parent().unwrap().to_path_buf(),
+            false => take.clone(),
+        };
+        app.bench.keeping.after_save.push(Box::new(|_| {}));
+        app.open_recording(&asked, true);
+        let mut waiting = std::mem::take(&mut app.bench.keeping.after_save);
+        let then = waiting.pop().unwrap();
+        app.open_take_tab(take.clone());
+        read_whole(&mut app);
+        assert_eq!((app.bench_count(), app.shown_at), (3, 2));
+        let stations = [0, 1].map(|i| app.bench_at(i).station);
+        app.with_bench(0, then);
+        assert_eq!((app.bench_count(), app.shown_at), (3, 2), "{above}");
+        assert_eq!(app.take_on_show(), Some(take));
+        assert_eq!([0, 1].map(|i| app.bench_at(i).station), stations);
+        assert!([0, 1]
+            .iter()
+            .all(|&i| app.bench_at(i).take_on_show().is_none()));
+    }
+}
+
+/// The folder a take is alone in opens the take, so it goes to its tab.
+#[test]
+fn the_folder_above_a_take_goes_to_its_tab() {
     let mut app = two();
-    let take = a_take("waits", "Waits");
-    app.bench.keeping.after_save.push(Box::new(|_| {}));
-    app.open_recording(&take, true);
-    let mut waiting = std::mem::take(&mut app.bench.keeping.after_save);
-    let asked = waiting.pop().unwrap();
+    let take = a_take("above", "Above");
     app.open_take_tab(take.clone());
     read_whole(&mut app);
-    app.with_bench(0, asked);
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    app.open_picked(take.parent().unwrap().to_path_buf());
     assert_eq!((app.bench_count(), app.shown_at), (2, 1));
-    assert_eq!(app.take_on_show(), Some(take));
     assert_eq!(app.bench_at(0).take_on_show(), None);
+}
+
+/// Open in Watches on a take another tab has leaves the tab it was pressed
+/// on with the watch it had picked, not the one whose page was looked at:
+/// its next take is that watch's.
+#[test]
+fn open_in_watches_leaves_the_watch_picked_on_the_tab_left() {
+    let (mut app, take) = take_in_watches("picked");
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    app.watches_view.pick(watches_view::Picked::NOTHING);
+    app.watches_view.look_at(watches_view::Picked::UNSORTED);
+    app.take_action(Some(watches::TakeAction::Open(take)));
+    assert_eq!(app.shown_at, 1);
+    let left = &app.bench_at(0).picked;
+    assert!(!left.unsorted && left.watch.is_none(), "it picked the page");
+}
+
+/// A recording outside the watches, open in a tab by Just Open It, goes to
+/// that tab with no question about adding it to a watch.
+#[test]
+fn a_recording_a_tab_has_is_not_asked_about_again() {
+    let (mut app, _) = take_in_watches("asked");
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    let outside = a_take("asked-outside", "Outside");
+    app.open_recording_as(&outside, true, true);
+    read_whole(&mut app);
+    app.station_tabs_settled();
+    app.tab_pressed(tabs::TabPress::Bench(1));
+    assert!(app.open_ask_for(&outside).is_some(), "it would be asked");
+    app.open_picked(outside.clone());
+    assert_eq!(app.shown_at, 0);
+    assert_eq!(app.take_on_show(), Some(outside));
+    assert!((0..app.bench_count()).all(|i| app.bench_at(i).keeping.open_ask.is_none()));
 }
