@@ -1164,6 +1164,14 @@ impl Test {
         self.readings.is_some() && self.step >= n && self.spans.len() == n
     }
 
+    /// Whether it ended whole with no regular beat heard in any position:
+    /// none gave a rate, a beat rate off every standard one, or an
+    /// amplitude.
+    pub fn heard_nothing(&self) -> bool {
+        let heard = |r: &Reading| r.measured().is_some() || r.measurement.amplitude_deg.is_some();
+        self.ended_whole() && !self.readings.iter().flatten().any(heard)
+    }
+
     /// The step a finished Positions Test or Dynamic Poise test can
     /// measure again (#3012): its last, once it ended whole and its take
     /// can carry on listening.
@@ -1339,6 +1347,10 @@ impl Test {
     pub fn saved_read_note(&self) -> Option<String> {
         if let Some(n) = self.stopped_unmeasured() {
             return Some(n.to_string());
+        }
+        // With readings, each says why it has no figure.
+        if self.heard_nothing() && self.readings_so_far().is_empty() {
+            return Some(timegrapher_core::test_marks::NOTHING_HEARD.to_string());
         }
         match &self.saved_read {
             SavedRead::Reading => {

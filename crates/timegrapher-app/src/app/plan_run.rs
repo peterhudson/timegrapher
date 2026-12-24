@@ -428,7 +428,13 @@ impl TimegrapherApp {
             return self.stop_plan_because(now, stand_stopped(&reserve_cycle::couldnt_turn(&why)));
         }
         let ended = begun && !self.guided_running() && !self.running() && !self.plan_saving();
-        if ended {
+        // No regular beat in any position: the watch stopped or isn't
+        // heard, and a later step would hear no more (#3870).
+        let nothing = (self.bench.test.guided.as_ref()).is_some_and(guided::Test::heard_nothing);
+        if ended && nothing {
+            self.plan_doing(Doing::Test { i });
+            self.stop_plan_because(now, plan::words::nothing_heard_stopped());
+        } else if ended {
             self.end_plan_step(i, now);
         } else if let Some(r) = self.bench.test.plan_run.as_mut() {
             r.doing = Some(Doing::Test { i });
@@ -530,8 +536,9 @@ impl TimegrapherApp {
 
     /// A plan's Cycle counts its power reserve from the wind Start Plan
     /// set (#3272): the true seconds from that wind to the test's first
-    /// beat, on the run's own times (its step's start, then the take's
-    /// clock to the beat). 0 outside a plan, where the test began at full
+    /// beat, on the run's own times (its step's start, then its take's
+    /// clock from there to the beat, the first turn and any E-STOP in it
+    /// included, #3853). 0 outside a plan, where the test began at full
     /// wind.
     pub(super) fn plan_wind_s(&self) -> f64 {
         let (Some(r), Some(t)) = (
@@ -547,7 +554,7 @@ impl TimegrapherApp {
             return 0.0;
         };
         let to_true = self.to_true();
-        let wind_s = began - r.run.wound_unix() + to_true(first) - to_true(t.began_s);
+        let wind_s = began - r.run.wound_unix() + to_true(first) - to_true(0.0);
         if wind_s.is_finite() {
             wind_s.max(0.0)
         } else {

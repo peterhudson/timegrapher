@@ -128,7 +128,8 @@ change them on its card.
   the watch stops** goes on without them, and any other stops the plan.
 - **The plan stops on its own**, saying why, when the stand can't turn
   the watch, the input stops or the recording fails, a Cycle reaches 80 h
-  before its Until is met, or a 24 Hours After step has no Full Wind
+  before its Until is met, a Positions Test or Dynamic Poise hears no
+  regular beat in any position, or a 24 Hours After step has no Full Wind
   Positions Test from this run to compare with. The takes made so far
   are kept and no more steps start.
 - **The Position card and New Test are greyed** until the plan ends or
