@@ -131,6 +131,10 @@ pub(super) fn table_of_take(
     settings: timegrapher_core::take::EntrySettings,
 ) -> Result<guided::FreeTable, String> {
     use timegrapher_core::take;
+    // Marks that can't be read are said when the take is opened.
+    if timegrapher_core::test_marks::none_measured_in(base, m) == Ok(true) {
+        return Ok(guided::FreeTable::default());
+    }
     let analysis = settings.stream.analysis.clone();
     let (o, log) = timegrapher_core::take_context::TakeContext::open(
         base,

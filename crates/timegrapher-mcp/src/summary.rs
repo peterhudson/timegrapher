@@ -143,6 +143,7 @@ pub fn lead(doc: &Value) -> Option<String> {
         if let Some(l) = power_reserve(&doc["power_reserve"]) {
             lines.push(l);
         }
+        lines.extend(doc["report"]["test_note"].as_str().map(String::from));
         lines.push("Readings by position:".to_string());
         lines.extend(position_lines(&doc["readings"]));
         lines.extend(left_out_lines(&doc["left_out"]));
@@ -1113,6 +1114,22 @@ mod tests {
         let mut plain = doc.clone();
         plain.as_object_mut().unwrap().remove("power_reserve");
         assert!(lead(&plain).unwrap().starts_with("Readings by position:"));
+    }
+
+    /// What core says of a test that measured nothing comes before its
+    /// take's readings (#3756).
+    #[test]
+    fn a_test_that_measured_nothing_is_said_before_the_readings() {
+        let note = timegrapher_core::test_marks::TEST_NOTE;
+        let doc = json!({
+            "schema": "timegrapher.session/5", "readings": [],
+            "report": { "states": [], "test_note": note },
+        });
+        let s = lead(&doc).unwrap();
+        assert!(
+            s.starts_with(&format!("{note}\nReadings by position:")),
+            "{s}"
+        );
     }
 
     #[test]

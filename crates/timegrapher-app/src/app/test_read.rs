@@ -22,6 +22,10 @@ pub(super) type Saved = Result<Vec<(f64, u32, Measurement)>, String>;
 pub(super) const SAVED_READ_DONE: &str =
     "Analysed the saved take again: the test's figures are updated.";
 
+/// The test a take opened was made by, and its marks as the strip shows
+/// them.
+pub(super) type OpenedMarks = (test_marks::Test, Vec<(f64, f64, &'static str)>);
+
 /// A finished test's read again from its saved take, under way off the
 /// window's thread.
 pub(super) struct TestRead {
@@ -311,7 +315,8 @@ impl TimegrapherApp {
             Ok(Some(m)) => {
                 self.bench.test.guided_unused = unused_of(&m);
                 self.bench.test.guided_measured = m.measured;
-                self.bench.results.bg.opened_marks = Some(self.bench.test.guided_unused.clone());
+                self.bench.results.bg.opened_marks =
+                    Some((m.test, self.bench.test.guided_unused.clone()));
             }
             Ok(None) => {}
             Err(e) => self.info_msg(format!("The test's marks weren't read: {e}")),
@@ -324,7 +329,21 @@ impl TimegrapherApp {
     pub(super) fn marks_opened(&self) -> bool {
         self.bench.test.guided.is_none()
             && !self.bench.test.guided_unused.is_empty()
-            && self.bench.results.bg.opened_marks.as_ref() == Some(&self.bench.test.guided_unused)
+            && (self.bench.results.bg.opened_marks.as_ref())
+                .is_some_and(|(_, marks)| *marks == self.bench.test.guided_unused)
+    }
+
+    /// The Positions Test or Dynamic Poise Test whose take is on show, where
+    /// it was stopped before any position was measured
+    /// ([`TestMarks::none_measured`]), so its table is empty, as it was
+    /// after Stop. Positions painted now, not saved yet, are read.
+    pub(super) fn opened_unmeasured(&self) -> Option<guided::Kind> {
+        let (test, _) = self.bench.results.bg.opened_marks.as_ref()?;
+        let none = self.marks_opened()
+            && TestMarks::new(*test, Vec::new(), self.bench.test.guided_measured.clone())
+                .none_measured()
+            && self.bench.session.recorded().is_none();
+        none.then_some(kind_of(*test))
     }
 
     /// Every settling the engine culls ([`Self::settlings`]). On a

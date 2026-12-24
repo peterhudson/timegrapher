@@ -1859,6 +1859,11 @@ pub struct SessionReport {
     /// and for any other take.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_note: Option<&'static str>,
+    /// For the take of a test stopped before any position was measured,
+    /// that its figures are not a test's
+    /// ([`crate::test_marks::TEST_NOTE`]); left out for any other.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub test_note: Option<&'static str>,
     /// The positions the test was of, read or not, where they are not the
     /// six: each state's values are over these ([`evaluate_test`]). Left
     /// out for the six and for recordings not of a test.
@@ -2149,6 +2154,7 @@ pub fn evaluate_states(states: Vec<StateIndices>, findings: Vec<Finding>) -> Ses
         ie,
         findings,
         run_note: None,
+        test_note: None,
         test_positions: None,
     }
 }
