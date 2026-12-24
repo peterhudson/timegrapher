@@ -360,9 +360,9 @@ impl LiveAnalyzer {
     /// `rate`, a fit's over beats from `from` to `end_s`, on the clock the
     /// reading is shown on: corrected where a clock is kept.
     fn on_shown_clock(&self, rate: f64, from: f64, end_s: f64) -> f64 {
-        self.rate_clock.as_ref().map_or(rate, |c| {
-            crate::clockstore::correct_rate(rate, Self::clock_ppm(c, from, end_s))
-        })
+        self.rate_clock
+            .as_ref()
+            .map_or(rate, |c| c.correct_rate(rate, from, end_s))
     }
 
     /// The amplitude windows a reading ending at `end_s` over

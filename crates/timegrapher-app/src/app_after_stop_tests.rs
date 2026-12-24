@@ -409,7 +409,8 @@ fn after_stop_a_paused_takes_panes_follow_each_change() {
         (steady(app), dist_amplitudes(app))
     };
     let mut was = frame(&mut app);
-    let changes: [(&str, fn(&mut TimegrapherApp)); 3] = [
+    type Change = fn(&mut TimegrapherApp);
+    let changes: [(&str, Change); 3] = [
         ("a mask", |a| a.set_masked(vec![(300.0, 306.0)])),
         ("a lift angle", |a| a.set_lift(46.0)),
         ("a position", |a| {

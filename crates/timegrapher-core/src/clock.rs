@@ -1112,8 +1112,16 @@ impl ClockFit {
     /// A rate read from `from_s` to `to_s` of audio time, on the card's
     /// clock, corrected onto true time, s/d.
     pub fn correct_rate(&self, card_rate_s_per_day: f64, from_s: f64, to_s: f64) -> f64 {
-        let scale = (self.map(to_s) - self.map(from_s)) / (to_s - from_s);
-        crate::clockstore::correct_rate(card_rate_s_per_day, ppm_of_scale(scale))
+        crate::clockstore::correct_rate(card_rate_s_per_day, self.ppm_over(from_s, to_s))
+    }
+
+    /// The clock's error over audio `from_s..to_s`, ppm fast: its mapping's
+    /// slope there.
+    pub fn ppm_over(&self, from_s: f64, to_s: f64) -> f64 {
+        if to_s - from_s < 1e-6 {
+            return self.ppm;
+        }
+        ppm_of_scale((self.map(to_s) - self.map(from_s)) / (to_s - from_s))
     }
 
     /// A hash of everything [`ClockFit::map`] rests on: two fits with the
