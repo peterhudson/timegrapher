@@ -5,7 +5,8 @@
 //! sample of beat sound ([`crate::sound_sample`]) thins as the take grows,
 //! so a verdict asked of it turned later, with nothing new heard of the
 //! stretch, and past about 13 minutes it held too few beats of any 10 s
-//! reading to answer. An answer here never changes once given. Live and
+//! reading to answer. An answer here never changes once given, unless its
+//! sound is read again ([`SoundAnswers::back_to`]). Live and
 //! the file's reader both give them, here (Norm 262's ruling on #3528).
 
 use crate::amplitude::AmplitudeConfig;
@@ -73,6 +74,8 @@ pub struct SoundAnswers {
     answers: Vec<Answer>,
     /// Each clean beat's envelope window, its time and side.
     windows: VecDeque<(f64, bool, Vec<f32>)>,
+    /// Where the windows held start: those before it are gone, seconds.
+    gone_to: f64,
 }
 
 /// How an answer is worked out, the same for live and a file.
@@ -101,7 +104,7 @@ impl SoundAnswers {
     pub fn from_answers(answers: Vec<Answer>) -> Self {
         Self {
             answers,
-            windows: VecDeque::new(),
+            ..Self::default()
         }
     }
 
@@ -128,6 +131,7 @@ impl SoundAnswers {
             while self.windows.front().is_some_and(|w| w.0 < from) {
                 self.windows.pop_front();
             }
+            self.gone_to = self.gone_to.max(from);
             let run = &beats[crate::session::stretch_beats(beats, from, t)];
             self.answers.push(self.answer(from, t, run, how));
         }
@@ -157,6 +161,11 @@ impl SoundAnswers {
                 return Answer::NotKnown;
             }
         }
+        // Read again from here, with some of the sound before it gone: a
+        // part of the look back could answer other than the whole did.
+        if from < self.gone_to {
+            return Answer::NotKnown;
+        }
         let windows: Vec<(f64, bool, &[f32])> = (self.windows.iter())
             .filter(|w| w.0 <= t)
             .map(|w| (w.0, w.1, w.2.as_slice()))
@@ -171,11 +180,13 @@ impl SoundAnswers {
     }
 
     /// The sound from `from_s` on is read again: its answers are given
-    /// anew.
+    /// anew. Until a look back holds only windows still here, the timing
+    /// alone can say yes, and no other answer is known.
     pub fn back_to(&mut self, from_s: f64) {
         let kept = (0..self.answers.len()).take_while(|&k| at(k) < from_s);
         self.answers.truncate(kept.count());
         self.windows.retain(|w| w.0 < from_s);
+        self.gone_to = self.gone_to.min(from_s);
     }
 
     /// The beats from `a` to `b` are let go, and the answers that heard

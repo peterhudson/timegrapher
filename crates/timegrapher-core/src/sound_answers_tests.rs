@@ -196,6 +196,108 @@ fn a_reading_after_a_break_takes_no_answer_from_before_it() {
     }
 }
 
+/// `log` with every answer whose look back holds sound from `a` to `b`
+/// turned to a watch's.
+fn turned_to_watch(log: &BeatLog, (a, b): (f64, f64)) -> BeatLog {
+    let mut log = log.clone();
+    for (k, x) in log.sound_answers.iter_mut().enumerate() {
+        if back(at(k)) < b && at(k) >= a {
+            *x = Answer::Watch;
+        }
+    }
+    log
+}
+
+/// No reading while listening takes an answer that heard a masked stretch.
+#[test]
+fn a_live_reading_takes_no_answer_from_a_mask() {
+    const MASK: (f64, f64) = (60.0, 62.0);
+    let log = evened(&crate::edge_takes::silence(100.0, 1), 0.016);
+    let verdicts = |log: &BeatLog, masked: &[(f64, f64)]| -> Vec<bool> {
+        let mut live = live_of(log.clone());
+        live.set_masked(masked);
+        (146..=200)
+            .map(|k| live.reading_at(k as f64 / 2.0, 10.0).watch_heard)
+            .collect()
+    };
+    let turned = turned_to_watch(&log, MASK);
+    assert_eq!(verdicts(&turned, &[MASK]), verdicts(&log, &[MASK]));
+    assert_ne!(verdicts(&turned, &[]), verdicts(&log, &[]));
+}
+
+/// A saved take's reading after a break takes no answer from before it.
+#[test]
+fn a_saved_reading_after_a_break_takes_no_answer_from_before_it() {
+    let log = evened(&crate::edge_takes::silence(100.0, 1), 0.016);
+    let verdicts = |log: &BeatLog, breaks: &[crate::breaks::Break]| -> Vec<bool> {
+        (142..=200)
+            .map(|k| k as f64 / 2.0)
+            .map(|t| crate::session::measure_masked(log, None, breaks, &[], t - 10.0, t))
+            .map(|m| m.watch_heard)
+            .collect()
+    };
+    let cut = [crate::breaks::Break {
+        audio_s: 60.0,
+        gap_s: 0.0,
+    }];
+    let turned = turned_to_watch(&log, (0.0, 60.0));
+    assert_eq!(verdicts(&turned, &cut), verdicts(&log, &cut));
+    assert_ne!(verdicts(&turned, &[]), verdicts(&log, &[]));
+}
+
+/// Sound read again from 40 s gives the answers a first read of it gives,
+/// or none is known, where the sound before it is gone: here a watch's
+/// sound to 40 s and noise after it, first read as a watch's throughout.
+#[test]
+fn sound_read_again_is_answered_as_a_first_read_or_not_known() {
+    const AGAIN_S: f64 = 40.0;
+    let log = evened(&crate::edge_takes::silence(100.0, 1), 0.016);
+    let tick = analyze_samples(&watch(log.bph, 30.0, 10.0, 0.0, 1), FS, &Default::default());
+    let tick = &tick.snippets[20].1;
+    let side: std::collections::HashMap<u64, bool> = (log.beats.iter())
+        .map(|b| (b.time.to_bits(), b.index.rem_euclid(2) == 0))
+        .collect();
+    let how = Asked {
+        fs: FS as f64,
+        bph: log.bph,
+        part_s: crate::session::window_part_s(&log.amplitude_windows),
+        cfg: &AmplitudeConfig::default(),
+    };
+    let read = |a: &mut SoundAnswers, from_s: f64, watch_to_s: f64| {
+        for (t, w) in log.snippets.iter().filter(|s| s.0 >= from_s) {
+            a.settle(t - 1e-9, &log.beats, how);
+            let w = if *t < watch_to_s { tick } else { w };
+            a.push(*t, side[&t.to_bits()], w);
+        }
+        a.settle(log.duration_s, &log.beats, how);
+    };
+    let (mut first, mut again) = (SoundAnswers::default(), SoundAnswers::default());
+    read(&mut first, 0.0, AGAIN_S);
+    read(&mut again, 0.0, f64::INFINITY);
+    again.back_to(AGAIN_S);
+    read(&mut again, AGAIN_S, AGAIN_S);
+    let (first, again) = (first.into_answers(), again.into_answers());
+    assert_eq!(first.len(), again.len());
+    let whole = (0..).find(|&k| back(at(k)) >= AGAIN_S).unwrap();
+    assert_eq!(letters(&again[whole..]), letters(&first[whole..]));
+    assert!(again[whole..].contains(&Answer::NoWatch));
+    let part = (AGAIN_S / ANSWER_EVERY_S) as usize..whole;
+    for k in part.clone() {
+        let a = again[k];
+        assert!(a == Answer::NotKnown || a == first[k], "{} s", at(k));
+    }
+    assert!(first[part].contains(&Answer::Watch));
+}
+
+/// A lead of noise left out takes the answers that heard it with it.
+#[test]
+fn a_lead_left_out_takes_its_answers_with_it() {
+    let mut log = analyze_samples(&watch(28_800, 14.0, 60.0, 5.0, 1), FS, &Default::default());
+    log.keep_from(20.0);
+    let known = |t: f64| log.sound_answers[(t / ANSWER_EVERY_S) as usize] == Answer::Watch;
+    assert!(!known(15.0) && !known(30.0) && known(45.0));
+}
+
 /// The rule for which answers a look back takes (Norm 262 on #3528).
 #[test]
 fn which_answers_a_look_back_takes() {

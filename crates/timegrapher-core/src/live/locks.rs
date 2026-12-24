@@ -671,6 +671,22 @@ mod tests {
         assert!(l.beats.iter().all(|b| b.time < 80.0));
     }
 
+    /// What was answered of the sound another rate's locks read goes with
+    /// its beats, and the watch's answers stand (#3528).
+    #[test]
+    fn the_answers_of_another_rates_locks_are_let_go() {
+        use crate::sound_answers::{Answer, SoundAnswers, ANSWER_EVERY_S};
+        let mut l = locked(&[
+            (0.0, 20.0, 14_400),
+            (30.0, 70.0, 28_800),
+            (80.0, 90.0, 14_400),
+        ]);
+        l.sound_answers = SoundAnswers::from_answers(vec![Answer::Watch; 181]);
+        l.back_to_watchs_lock();
+        let at = |t: f64| l.sound_answers()[(t / ANSWER_EVERY_S) as usize];
+        assert_eq!((at(79.5), at(85.0)), (Answer::Watch, Answer::NotKnown));
+    }
+
     /// The locks after the watch's last let go: the Tick and Tock check,
     /// profiles and snippets stand as they did when the first of them was
     /// found, the watch's end, not as the lure left them.

@@ -767,6 +767,7 @@ mod tests {
         let k = |t: f64| (t / crate::sound_answers::ANSWER_EVERY_S) as usize;
         let a = l.sound_answers();
         assert!(a[..k(BACK_S)].iter().all(|x| *x == Answer::NoWatch));
+        assert!(a[k(BACK_S)..].iter().all(|x| *x != Answer::NoWatch));
         assert!(a[k(BACK_S + 20.0)..].iter().all(|x| *x == Answer::Watch));
     }
 
