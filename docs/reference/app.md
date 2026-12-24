@@ -1966,7 +1966,9 @@ is kept in the picked watch's history, named by its local start time and
 `power-reserve.json` beside the standard files; with Analysis Only its
 sound is read as it comes and never written, and the take is kept as its
 analysis alone, written when the test ends and kept on the disk in parts
-every 10 minutes meanwhile ([sessions.md](sessions.md#parts-kept-while-a-take-is-recorded)). The Watches view lists it as "Power Reserve 46 h 12 min", adding
+every 10 minutes meanwhile ([sessions.md](sessions.md#parts-kept-while-a-take-is-recorded)).
+One the app stopped in is called unsaved until it is in Watches, and its
+Info panel says its beats and readings are kept without sound (#3617). The Watches view lists it as "Power Reserve 46 h 12 min", adding
 how it ended when the watch didn't stop it ("Stopped by hand while the
 watch still ran", "Ended by its test plan while the watch still ran", "Reached the 80 h limit while the watch still ran"),
 and, like a Positions Test's take, without its last window's figures,
@@ -2119,7 +2121,11 @@ its visits can't be placed the results are refused, in words:
 `session.json` can't be read, lists a break with no place or no length, or
 lists breaks under 0.5 s that come to more than the Settle. The Watches
 view lists such a take as Power Reserve, with dashes for its figures and no
-position, and its hover says why. With no
+position, and its hover says why. Opened, a take whose results are refused
+or can't be read says so in the status bar and names no position on the
+Current Position card or the strip; This Take, the Distributions, the
+steadiness tests and the whole take's figures are left out, and the reading
+cards give the moment's figures alone (#3757). With no
 `session.json`, which the app always writes, they are read as they stand.
 A run in one position with no `times` is read as it stands too: its first
 and last beat and its pauses may run on through lost sound, and none of its
@@ -2543,8 +2549,9 @@ is masked, when a new take, New Session or another recording starts.
 **Position Brush** (the highlighter, the brush's position code in teal,
 then ▾) marks a stretch of the strip as one position, on a live take or
 one opened. A Positions Test's take, run or opened, sets its own
-positions: the brush is greyed there, and while a Power Reserve Test
-runs, which keeps one position.
+positions: the brush is greyed there, while a Power Reserve Test
+runs, which keeps one position, and on a Power Reserve take whose results
+can't be read (#3757).
 
 - Pick a position from its menu, then drag along the strip. While
   dragging, a teal preview says the position and the times, such as

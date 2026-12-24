@@ -313,7 +313,7 @@ fn positions_line(positions: &RunDownPositions, names: PositionNames) -> String 
 }
 
 /// A run that stays in the position held now.
-const CURRENT_ONLY: &str = "Current Position Only";
+pub const CURRENT_ONLY: &str = "Current Position Only";
 
 /// The Power Reserve picker's item above its boxes, naming `current`,
 /// the position held now: "Current Position Only (CL)".
