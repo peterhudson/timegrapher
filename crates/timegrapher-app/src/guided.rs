@@ -3624,7 +3624,7 @@ pub fn export_text(test: &Test, about: &About, sep: char) -> String {
     let readings = test.readings_so_far();
     match test.kind {
         Kind::Complication => {
-            let mut out = csv_report::head(&head, sep);
+            let mut out = csv_report::head(&head, readings, sep);
             out += &csv_report::line(
                 &["Position".into(), test.position().name().to_string()],
                 sep,

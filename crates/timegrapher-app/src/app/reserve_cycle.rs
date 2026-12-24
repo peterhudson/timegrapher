@@ -183,8 +183,20 @@ impl TimegrapherApp {
 
     /// Whether the stand is still turning the watch to a run's first
     /// position: in no visit yet, so in no position (#3731).
-    fn reserve_first_turning(&self) -> bool {
+    pub(super) fn reserve_first_turning(&self) -> bool {
         (self.bench.test.reserve_stand.as_ref()).is_some_and(|r| r.first.is_some())
+    }
+
+    /// What a running cycled run heard before its stand first arrived, in
+    /// no position: masked in the take's files as it goes, so one a crash
+    /// cuts off reads no figure in it (#3876).
+    pub(super) fn before_first_turned(&self) -> Option<(f64, f64)> {
+        self.bench.test.reserve_stand.as_ref()?;
+        let to = match self.reserve_first_turning() {
+            true => self.heard_now()?,
+            false => (self.bench.test.reserve.as_ref()).map(|t| t.began_s)?,
+        };
+        Some((0.0, to))
     }
 
     /// Whether a run's stand waits, before its first turn, for the person
@@ -388,6 +400,12 @@ impl TimegrapherApp {
             kept: None,
             writing: None,
         });
+        // Its recording says so at once, for a take a crash cuts off.
+        let r = self.bench.session.recorder.as_mut();
+        if let Some(Err(e)) = r.map(|r| r.not_known_from(0.0)) {
+            self.session_write_failed(&e);
+        }
+        self.note_settings();
         self.mask_engine();
     }
 
@@ -464,8 +482,17 @@ impl TimegrapherApp {
         let at = positions.first().copied().and_then(Position::of_core);
         if let Some(p) = at {
             t.position = p;
+            // The recording names where the card had the watch again: the
+            // run's own files and the mask say the rest from here (Felix 89
+            // on #3876).
+            let had = self.bench.take.position.code();
             // The take notes where its run begins, as a move by hand.
             self.set_position(p);
+            let r = self.bench.session.recorder.as_mut();
+            if let Some(Err(e)) = r.map(|r| r.never_moved(0.0, had)) {
+                self.session_write_failed(&e);
+            }
+            self.note_settings();
         }
         self.bench.test.reserve_read_s = f64::NEG_INFINITY;
         self.mask_engine();

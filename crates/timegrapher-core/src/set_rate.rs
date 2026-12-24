@@ -153,6 +153,14 @@ pub fn off_standard_text(r: &crate::session::Reading) -> Option<String> {
     (r.bph_set.is_none() && off).then(|| header_text(r))
 }
 
+/// [`off_standard_text`] of a test's `readings`, for the Beat Rate line of
+/// its text report and its CSV file (#3882): of the first with a watch in
+/// it, since a first stop can be empty.
+pub fn test_off_standard_text(readings: &[crate::session::Reading]) -> Option<String> {
+    let first = readings.iter().find(|r| r.measurement.watch_heard)?;
+    off_standard_text(first)
+}
+
 /// What a session file whose calibre's rate is set aside says
 /// ([`set_aside_why`]): its takes are read on Auto, unless a rate is set.
 pub fn session_set_aside_text(calibre: Option<&Calibre>, bph: Option<u32>) -> Option<String> {

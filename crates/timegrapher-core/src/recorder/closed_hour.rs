@@ -2,9 +2,15 @@
 //! FLAC, without a look before the open that the FLAC thread can race;
 //! and opening a saved copy's hour to grow it in place, never through a
 //! link (#1640).
+//!
+//! An hour that closes while its take records into its copy is encoded
+//! once (#3575): the copy's WAV gets the hour's last sound and stays,
+//! whole, until the recorder's own thread has the FLAC, which the next
+//! save then copies in its place.
 
+use super::{PendingFile, Recorder, SNAPSHOT_HEAD};
 use std::fs::{File, OpenOptions};
-use std::io;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 /// The closed hour `path`, held open, with its length: the WAV, or its
@@ -56,6 +62,44 @@ pub(super) fn open_in_place(to: &Path) -> io::Result<File> {
     #[cfg(not(unix))]
     let _ = seen;
     Ok(out)
+}
+
+impl Recorder {
+    /// For a streamed save into `dest`: the closed hour `name`, its file
+    /// `f`, stays a WAV there while a thread here is still keeping it as
+    /// FLAC, and only the sound the copy lacks is added (#3575). Only
+    /// while the next hour is being written, so another save follows, and
+    /// only where the copy has the hour as the last save left it; else `f`
+    /// is left to be encoded into the copy.
+    pub(super) fn leave_until_packed(
+        &self,
+        f: &mut PendingFile,
+        name: &str,
+        dest: &Path,
+    ) -> io::Result<()> {
+        let packing = self.converting.iter().any(|(wav, _)| wav == name);
+        let Some(mut held) = f.held.as_ref().filter(|_| f.as_flac) else {
+            return Ok(());
+        };
+        if !packing || self.writer.is_none() {
+            return Ok(());
+        }
+        let to = dest.join(name);
+        let grown = self.grown.as_ref().filter(|(at, _)| *at == to);
+        let grow_from = grown.map(|(_, len)| *len).filter(|len| *len <= f.len);
+        if grow_from.is_none() && !self.saved_whole(&to, f.len) {
+            return Ok(());
+        }
+        let mut head = Vec::new();
+        held.seek(SeekFrom::Start(0))?;
+        held.take(SNAPSHOT_HEAD).read_to_end(&mut head)?;
+        f.grow_from = grow_from.filter(|len| *len >= head.len() as u64);
+        f.head = head;
+        f.as_flac = false;
+        // Checked, and let go here, once the copy holds its FLAC.
+        f.release = None;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
