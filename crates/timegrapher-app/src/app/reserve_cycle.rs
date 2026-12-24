@@ -192,6 +192,14 @@ impl TimegrapherApp {
             .is_some_and(|r| r.first.is_some() && r.stand.as_ref().is_some_and(|s| s.asking()))
     }
 
+    /// Whether the run's stand has a turn to finish: asked for and not yet
+    /// arrived, or back from Set Up.
+    pub(super) fn reserve_turning(&self) -> bool {
+        self.bench.test.reserve_stand.as_ref().is_some_and(|r| {
+            (r.stand.as_ref()).is_some_and(|s| r.turning_from.is_some() || s.returning())
+        })
+    }
+
     /// The stretches a cycled run's positions are read over, each visit's
     /// after its Settle ([`cycle::measured_in`]), for the Positions Test
     /// pane's This Take: the visit a turn is leaving ends where the turn
@@ -700,9 +708,15 @@ impl TimegrapherApp {
                 self.reserve_leaves_out(LeftOut::NotRead, false);
             }
         }
+        // Nothing heard before the stand first arrived is of the run's
+        // position: masked in the take, as a test's first turn is (#3869).
+        let cycled = (self.bench.test.reserve.as_ref()).filter(|t| t.cycle.is_some());
+        let Some(began) = cycled.map(|t| t.began_s) else {
+            // It never arrived: the whole take is, in no position.
+            return self.never_arrived(now);
+        };
+        self.mask_turn(Some(0.0), Some(began));
         let Some(c) = (self.bench.test.reserve.as_mut()).and_then(|t| t.cycle.as_mut()) else {
-            // Stopped on the first turn: nothing settles any more.
-            self.mask_engine();
             return;
         };
         if let Some(from) = rs.turning_from {

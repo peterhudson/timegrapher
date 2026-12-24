@@ -26,7 +26,10 @@ Ie. The JSON gives both whole in `text_reports`. Beside each, the same
 table as the app's **Save as CSV…** writes it (core `csv_report`,
 #2851): `positions-report.csv` and `poise-report.csv`, UTF-8 opening
 with a byte-order mark, given in the JSON (without the mark) in
-`csv_reports`. Into a folder an
+`csv_reports`. In every CSV file, a name
+or other text that starts as a spreadsheet formula does (`=`, `+`, `-`,
+`@`) has a `'` before it, so it opens as text; numbers are written as they
+are. Into a folder an
 earlier run wrote (`--out`), a text or CSV report this run does not
 write is taken out, so the folder holds only the reports `summary.json`
 lists;

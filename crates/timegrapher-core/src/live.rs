@@ -15,6 +15,7 @@ use crate::analysis::{AnalysisConfig, Clipping};
 use crate::beats::{self, Beat};
 use crate::breaks::Break;
 use crate::clean::Cuts;
+use crate::confidence;
 use crate::dsp::{envelope, envelope_reusing, median_f32};
 use crate::measure::{self, Caveat, NoWatchReason};
 use crate::profile::{self, Side, TickProfile};
@@ -41,8 +42,12 @@ pub fn profile_span_s(seconds: f64) -> f64 {
 
 /// How far back the rate's ± looks for its 10 s windows, seconds: the
 /// latest unbroken run of beats, up to this long. The averaging time
-/// holds too few windows to judge the rate on its own.
-pub const RATE_RUN_S: f64 = 300.0;
+/// holds too few windows to judge the rate on its own. As long as the
+/// ±'s [`confidence::MIN_NOISE_VALUES`] rates need wherever the run falls
+/// on the windows' grid: 300 s held one too few unless it ended on it
+/// (#3809).
+pub const RATE_RUN_S: f64 =
+    confidence::rate_span_of(confidence::rate_windows_for(confidence::MIN_NOISE_VALUES));
 
 /// The least time back from a reading's end, within the sound heard since
 /// the latest break, whose 10 s windows judge whether a watch is heard
