@@ -469,6 +469,8 @@ pub(crate) struct Ctx<'a> {
     /// beside references read from the same recordings on that clock
     /// ([`session::Reference::same_clock_as`]), as `regress` does.
     pub card_clock: bool,
+    /// The USB lines read for this take's entries.
+    pub usb: take::UsbOnce,
 }
 
 impl<'a> Ctx<'a> {
@@ -489,6 +491,7 @@ impl<'a> Ctx<'a> {
             tty: !quiet && std::io::stderr().is_terminal(),
             quiet,
             card_clock: false,
+            usb: Default::default(),
         }
     }
 }
@@ -612,6 +615,7 @@ fn read_take_of(
         tty: false,
         quiet: true,
         card_clock: false,
+        usb: Default::default(),
     };
     for e in &m.recordings {
         position_of(e)?;
@@ -842,9 +846,14 @@ fn read_one_inner(
         card_clock: c.card_clock,
         settle_s: c.o.settle,
     };
-    let read = take::measure_entry(c.base, c.m, e, &settings, take::usb, |first| {
-        take::correction_for(c.m, first, None, None)
-    })?;
+    let read = take::measure_entry(
+        c.base,
+        c.m,
+        e,
+        &settings,
+        |f| c.usb.read(f),
+        |first| take::correction_for(c.m, first, None, None),
+    )?;
     if capture && read.kept.is_some() {
         return Err(format!(
             "{}: kept as its analysis alone, with no sound to record provenance for",
@@ -1261,7 +1270,7 @@ fn whole_take_run(c: &Ctx) -> Result<Option<power_reserve::Results>, String> {
         c.m,
         settings,
         Masks::Cut,
-        take::usb,
+        |f: &[PathBuf]| c.usb.read(f),
         |first| take::correction_for(c.m, first, None, None),
         |_, _| {},
     )?;
@@ -2006,6 +2015,7 @@ mod tests {
                 tty: false,
                 quiet: true,
                 card_clock: false,
+                usb: Default::default(),
             };
             lift_known(&c, cal)
         };
@@ -2049,6 +2059,7 @@ mod tests {
                 tty: false,
                 quiet: true,
                 card_clock: false,
+                usb: Default::default(),
             };
             let (cfg, cal) = stream_config(&c).unwrap();
             assert_eq!(lift_known(&c, cal), expected, "{text}, {flag:?}");
@@ -2169,6 +2180,7 @@ mod tests {
             tty: false,
             quiet: true,
             card_clock: false,
+            usb: Default::default(),
         };
         stream_config(&ctx).unwrap().0.analysis
     }
@@ -2534,6 +2546,7 @@ mod tests {
                 tty: false,
                 quiet: true,
                 card_clock,
+                usb: Default::default(),
             };
             read_one(&m.recordings[0], &c).unwrap().measurement
         };
