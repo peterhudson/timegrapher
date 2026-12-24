@@ -797,6 +797,25 @@ fn a_rate_typed_in_opens_question_opens_the_take_at_it() {
     }
 }
 
+/// After a rate refused, a good one typed takes one click on the button
+/// to open: its red line goes as the rate is typed, not at the press,
+/// which would move the button from under the mouse.
+#[test]
+fn after_a_rate_refused_a_good_one_opens_in_one_click() {
+    let base = std::env::temp_dir().join(format!("otg-open-again-{}", std::process::id()));
+    let mut app = asked_for_a_rate(&base);
+    let ctx = themed();
+    type_in_question(&mut app, &ctx, "11999");
+    question(&mut app, &ctx, enter());
+    let texts = question(&mut app, &ctx, vec![]);
+    assert!(texts.iter().any(|t| t.0 == REFUSED), "{texts:?}");
+    type_in_question(&mut app, &ctx, "17570");
+    click_question(&mut app, &ctx, "Add and Open");
+    assert!(app.bench.keeping.open_ask.is_none(), "opened");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A rate core refuses is refused there too, never clamped: the question
 /// stays open, saying why, and can't go on at the rate before it. Its ▾
 /// offers no Auto, as a rate has to be given.

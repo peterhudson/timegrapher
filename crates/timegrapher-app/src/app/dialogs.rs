@@ -1457,6 +1457,11 @@ fn open_ask_fields(ui: &mut egui::Ui, a: &mut OpenAsk, asks: OpenNeed, started_o
             a.bph_refused = set.as_ref().err().cloned();
             a.bph = set.ok().flatten();
         }
+        // Gone once a good rate is typed, not at the press that ends the
+        // typing: the button would move from under the mouse.
+        if let Some(Some(_)) = fields::bph_typing(ui.ctx(), OPEN_BPH) {
+            a.bph_refused = None;
+        }
         if let Some(why) = &a.bph_refused {
             theme::alert_label(ui, theme::Alert::Bad, why, false);
         }
