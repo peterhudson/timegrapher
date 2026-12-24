@@ -261,7 +261,7 @@ fn a_take_moved_while_read_for_the_list_moves_once_read() {
     app.message = None;
     app.move_when_read();
     assert!(take.exists() && app.message.is_none());
-    assert!(app.watches_view.move_waiting.is_some(), "still waits");
+    assert!(!app.watches_view.moves_waiting.is_empty(), "still waits");
     let t = Instant::now();
     while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 60 {
         app.poll();
@@ -281,7 +281,7 @@ fn a_take_moved_while_read_for_the_list_moves_once_read() {
     // The window's next frame moves it.
     one_window_frame(&mut app);
     assert!(!take.exists() && at.exists(), "moved once analysed");
-    assert_eq!(app.watches_view.move_waiting, None);
+    assert!(app.watches_view.moves_waiting.is_empty());
     let _ = tx.send([None, None]);
     let _ = scope_tx.send(super::result_keys::ScopeRead {
         take: app.bench.take.rev.opens,
@@ -307,7 +307,7 @@ fn a_take_moved_while_read_for_the_list_moves_once_read() {
     app.bench.keeping.opened_path = at.join("take_part01-001.wav").display().to_string();
     app.watches_view.take_readings.set_now(None);
     app.move_when_read();
-    assert_eq!(app.watches_view.move_waiting, None);
+    assert!(app.watches_view.moves_waiting.is_empty());
     assert_eq!(
         app.message.clone(),
         Some((
@@ -3573,7 +3573,7 @@ fn what_an_earlier_run_left_is_offered_on_every_tab() {
                 _ => None,
             })
             .collect();
-        ["2 Unsaved Takes Found…", "Closed Unexpectedly…"]
+        ["2 Unsaved Takes Found…", "Crashed Last Time…"]
             .map(|words| texts.iter().any(|t| t == words))
     };
     for station in [0, 1, 0] {

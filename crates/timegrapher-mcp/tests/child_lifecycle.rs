@@ -1,27 +1,20 @@
 //! Deterministic direct-child lifecycle probes; no CLI, audio or devices.
-#![cfg(unix)]
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
+#[allow(clippy::duplicate_mod)] // #3784 puts these files in one program.
+#[path = "shared/double.rs"]
+mod double;
+
 const PROCESSING: &str = "TIMEGRAPHER_MCP_PROCESSING_TIMEOUT_SECONDS";
 const GRACE: &str = "TIMEGRAPHER_MCP_ACQUISITION_GRACE_SECONDS";
 const PROFILE: &str = "TIMEGRAPHER_MCP_PROFILE_TIMEOUT_SECONDS";
 
-struct Fixture(PathBuf);
-impl Fixture {
-    fn new(mode: &str) -> Self {
-        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let root =
-            std::env::temp_dir().join(format!("tg-mcp-lifecycle-{}-{id}", std::process::id()));
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join("mode"), mode).unwrap();
-        std::fs::write(root.join("cli"), r#"#!/bin/sh
+const SH: &str = r#"#!/bin/sh
 folder=$(dirname "$0")
 mode=$(cat "$folder/mode")
 phase=$1
@@ -43,11 +36,56 @@ printf '%s\n' "$$" > "$folder/$phase.pid.part"
 mv "$folder/$phase.pid.part" "$folder/$phase.pid"
 # exec keeps the blocked process the direct child whose PID was recorded.
 exec sleep 30
-"#).unwrap();
-        std::fs::set_permissions(root.join("cli"), std::fs::Permissions::from_mode(0o700)).unwrap();
+"#;
+
+/// The same on Windows. A batch file can't tell its process id, so the
+/// blocked process holds `<phase>.pid` open for writing instead: while it
+/// runs, no one else can write to that file. It blocks without starting
+/// another program, and ends by itself once the fixture is deleted.
+const BATCH: &str = r#"@echo off
+setlocal
+set "phase=%~1"
+for /f "usebackq" %%m in ("%~dp0mode") do set "mode=%%m"
+if "%phase%"=="analyze" if not "%mode%"=="principal" goto analyzed
+if "%phase%"=="profile" if "%mode%"=="nonzero" goto failed
+if "%phase%"=="record" if exist "%~dp0record.pid" goto retried
+call :blocked >"%~dp0%phase%.pid"
+exit 1
+:blocked
+if not exist "%~dp0mode" exit 1
+goto blocked
+:analyzed
+echo {"schema":"timegrapher.analyze/2","duration_s":1,"bph":28800,"watch_heard":true,"primary_preserved":true}
+exit 0
+:failed
+echo {"schema":"timegrapher.profile/1","failed_profile":true}
+>&2 echo profile diagnostic
+exit 1
+:retried
+echo {"schema":"timegrapher.test/1","retried":true}
+exit 0
+"#;
+
+/// A blocked child: its process id, or on Windows the file it holds.
+#[cfg(unix)]
+type Running = u32;
+#[cfg(windows)]
+type Running = &'static std::path::Path;
+
+struct Fixture(PathBuf);
+impl Fixture {
+    fn new(mode: &str) -> Self {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("tg-mcp-lifecycle-{}-{id}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("mode"), mode).unwrap();
+        double::write(&root, "cli", SH, BATCH);
         Self(root)
     }
-    fn pid(&self, phase: &str) -> u32 {
+    #[cfg(unix)]
+    fn pid(&self, phase: &str) -> Running {
         let path = self.0.join(format!("{phase}.pid"));
         wait_until(|| path.exists(), "fake child start");
         std::fs::read_to_string(path)
@@ -56,10 +94,26 @@ exec sleep 30
             .parse()
             .unwrap()
     }
+    #[cfg(windows)]
+    fn pid(&self, phase: &str) -> Running {
+        let path = self.0.join(format!("{phase}.pid"));
+        // Seen held, not only there: `alive` must be able to say yes.
+        wait_until(|| alive(&path), "fake child start");
+        Box::leak(path.into_boxed_path())
+    }
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
         // Test assertion failures must not leave a direct fake child running.
+        #[cfg(windows)]
+        {
+            let _ = std::fs::remove_file(self.0.join("mode"));
+            let end = Instant::now() + Duration::from_secs(4);
+            while std::fs::remove_dir_all(&self.0).is_err() && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        #[cfg(unix)]
         if let Ok(files) = std::fs::read_dir(&self.0) {
             for file in files
                 .flatten()
@@ -73,10 +127,20 @@ impl Drop for Fixture {
                 }
             }
         }
+        #[cfg(unix)]
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
-fn alive(pid: u32) -> bool {
+#[cfg(windows)]
+fn alive(held: &std::path::Path) -> bool {
+    // ERROR_SHARING_VIOLATION: another process has the file open.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(held)
+        .is_err_and(|e| e.raw_os_error() == Some(32))
+}
+#[cfg(unix)]
+fn alive(pid: Running) -> bool {
     Command::new("/bin/kill")
         .args(["-0", &pid.to_string()])
         .stderr(Stdio::null())
@@ -100,7 +164,7 @@ impl Client {
     fn new(fixture: &Fixture, env: &[(&str, &str)]) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_timegrapher-mcp"));
         command
-            .env("TIMEGRAPHER_CLI", fixture.0.join("cli"))
+            .env("TIMEGRAPHER_CLI", double::path(&fixture.0, "cli"))
             .env("TIMEGRAPHER_CONFIG_DIR", fixture.0.join("config"))
             .env_remove("TIMEGRAPHER_MCP_TEST_INPUT");
         for name in [PROCESSING, GRACE, PROFILE] {
@@ -291,7 +355,7 @@ fn invalid_startup_configuration_fails_before_starting_any_cli() {
         let fixture = Fixture::new("principal");
         let out = Command::new(env!("CARGO_BIN_EXE_timegrapher-mcp"))
             .env(name, "NaN")
-            .env("TIMEGRAPHER_CLI", fixture.0.join("cli"))
+            .env("TIMEGRAPHER_CLI", double::path(&fixture.0, "cli"))
             .stdin(Stdio::null())
             .output()
             .unwrap();

@@ -212,6 +212,7 @@ impl Test {
         if let Some(from) = turning_from {
             c.lost(from);
         }
+        c.lost_at(self.now_s);
         let mut r = self.results_as(Ending::RecordingFailed, Some(&c), to_true)?;
         r.keep_hours(self.so_far.clone());
         r.wind_s = self.wind_s;

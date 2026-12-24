@@ -558,10 +558,18 @@ pub struct Test {
     /// (#3030, S9b): the test waits, in [`Phase::Moving`]. The app's to
     /// set and clear.
     pub stand_moving: bool,
+    /// When the stand's turn under way was asked for, seconds of the
+    /// session's sound: nothing heard from then to its arrival is read
+    /// (#3749). The app's to set and clear.
+    pub turning_from: Option<f64>,
     /// While [`Self::stand_moving`], the stand waits for the person to
     /// say it matches its drawing, and nothing moves yet (plan #3198
     /// step 3). The app's to set and clear.
     pub stand_checking: bool,
+    /// While [`Self::stand_moving`], the stand is there and the test waits
+    /// only for the sound up to its arrival (#3709). The app's to set and
+    /// clear.
+    pub stand_arrived: bool,
     /// Why the station's stand stopped turning the watch for this test,
     /// in words, under a plan: the plan stops the test, saying why
     /// (Hugh 179 on #3146).
@@ -641,7 +649,9 @@ impl Test {
             names: Default::default(),
             take_carries_on: false,
             stand_moving: false,
+            turning_from: None,
             stand_checking: false,
+            stand_arrived: false,
             stand_fault: None,
             stand_notes: Vec::new(),
             measured: false,
@@ -964,6 +974,11 @@ impl Test {
             self.spans.push((self.position(), from, to));
         }
         Phase::Turn
+    }
+
+    /// The first position settles from `t`, the second Start is heard at.
+    pub fn begins_at(&mut self, t: f64) {
+        self.start = Some(t);
     }
 
     /// Stop settling or measuring this position at `now`, until Resume.
@@ -1364,9 +1379,7 @@ impl Test {
     fn stopped_unmeasured(&self) -> Option<&'static str> {
         let finished_empty = self.readings.as_ref().is_some_and(Vec::is_empty);
         (finished_empty && self.spans.is_empty()).then_some(match self.kind {
-            Kind::Positions | Kind::Poise => {
-                "The test was stopped before any position was measured."
-            }
+            Kind::Positions | Kind::Poise => timegrapher_core::test_marks::NONE_MEASURED,
             Kind::Complication => "The test was stopped before anything was measured.",
         })
     }
@@ -1647,6 +1660,11 @@ fn moving_words(test: &Test, step: usize) -> (String, String, f32) {
     let detail = match test.stand_checking {
         true => format!(
             "The stand turns the watch to {} once you say it matches its drawing.",
+            test.step_name(to)
+        ),
+        false if test.stand_arrived => format!(
+            "The stand has turned the watch to {}. It settles once listening catches up, then is \
+             measured.",
             test.step_name(to)
         ),
         false => format!(
@@ -2651,10 +2669,14 @@ pub fn pane(
         list: list.0,
         first: list.1,
     };
-    let lines = body.lines(shown);
+    let rows = (body.opened()).unwrap_or_else(|| upper_order(test, saved));
+    let lines = crate::position_lanes::in_rows_order(body.lines(shown), &rows);
     let mut action = None;
     theme::with_info(ui, info, egui::Id::new("positions info"), panel, |ui| {
         saved_read_line(ui, test, phase);
+        if test.is_none() && free.is_some_and(|f| f.0.none_measured()) {
+            none_measured_line(ui);
+        }
         action = crate::position_lanes::beside(ui, area, &lines, |ui| body.show(ui));
     });
     action
@@ -2868,6 +2890,7 @@ pub(crate) fn row_status(t: &Test, phase: Option<Phase>) -> Option<&'static str>
         Some(Phase::Turn | Phase::Moving) if t.needs_reading() => Some("Reading…"),
         // Nothing moves while the person checks the stand (Hugh 196).
         Some(Phase::Moving) if t.stand_checking => Some("Waiting…"),
+        Some(Phase::Moving) if t.stand_arrived => Some("Catching up…"),
         Some(Phase::Moving) => Some("Turning…"),
         _ => None,
     }
@@ -2903,9 +2926,18 @@ pub(crate) fn test_table(
 pub(crate) fn saved_read_line(ui: &mut egui::Ui, t: Option<&Test>, phase: Option<Phase>) {
     let finished = phase.is_none_or(|p| p == Phase::Finished);
     if let Some(n) = t.filter(|_| finished).and_then(Test::saved_read_note) {
-        ui.label(RichText::new(n).color(theme::pal(ui).text));
-        ui.add_space(6.0);
+        line_over_table(ui, &n);
     }
+}
+
+/// The same line over an opened test's empty table.
+pub(crate) fn none_measured_line(ui: &mut egui::Ui) {
+    line_over_table(ui, timegrapher_core::test_marks::NONE_MEASURED);
+}
+
+fn line_over_table(ui: &mut egui::Ui, words: &str) {
+    ui.label(RichText::new(words).color(theme::pal(ui).text));
+    ui.add_space(6.0);
 }
 
 /// This take's positions, as marked on the card, with what the table
@@ -3214,8 +3246,8 @@ fn order_kept(stops: &[Stop], figures: &[SourcedFigures]) -> Vec<Position> {
     list.into_iter().filter_map(Position::of_core).collect()
 }
 
-/// The positions of the table shown above the Full Wind section, top to
-/// bottom: a running test's in its order, an opened 24 hour half's as
+/// The positions of the table the charts sit beside, above the Full Wind
+/// section, top to bottom: a running test's in its order, an opened 24 hour half's as
 /// saved, else This Take's ([`card_order`]). An opened Positions Test's is
 /// [`Body::opened`].
 fn upper_order(test: Option<&Test>, saved: Option<&FullWind>) -> Vec<session::Position> {
@@ -3345,7 +3377,7 @@ pub enum FreeCell {
 /// duration and readings, then the mean and the largest difference of
 /// rate, amplitude and beat error over the positions read. The figures
 /// are core `session::positions_table`'s.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct FreeTable {
     /// Each position's label, duration, cell and ±s (#2085).
     pub rows: Vec<(String, f64, FreeCell, FigureSes)>,
@@ -3376,6 +3408,15 @@ pub struct FreeTable {
     pub beat_error_max: Option<String>,
     pub dvh: [Option<f64>; 2],
     pub beat_error_note: Option<String>,
+}
+
+impl FreeTable {
+    /// Whether it is an opened Positions Test's stopped before any
+    /// position was measured: the default, with no row, where every take
+    /// read has the six (#3756).
+    fn none_measured(&self) -> bool {
+        self.rows.is_empty()
+    }
 }
 
 /// A take's positions read again, as readings: each position marked long

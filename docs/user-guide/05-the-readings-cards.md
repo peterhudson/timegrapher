@@ -285,7 +285,7 @@ example "(timing scatter 8.6 ms, 5.2% of a beat)".
   the input, and the level.
 - **28800 bph Heard** instead means the watch was heard at another beat
   rate than the one set, on a stopped take or an opened recording. The
-  hover names both; set the beat rate to the one heard in the opened take.
+  hover names both; set the beat rate to the one heard.
 - No reading is graded. The app never says whether a figure is good.
 
 When you put a watch on the stand after the app has been listening to

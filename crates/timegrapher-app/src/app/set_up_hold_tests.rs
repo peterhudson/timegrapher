@@ -1437,13 +1437,17 @@ fn send(
     frames: &mut u64,
     samples: &[f32],
 ) {
+    // An hour on, so however slow the machine no sound is late (#3710).
+    static START: std::sync::OnceLock<std::time::SystemTime> = std::sync::OnceLock::new();
+    let hour = std::time::Duration::from_secs(3600);
+    let start = *START.get_or_init(|| std::time::SystemTime::now() + hour);
     let ctx = egui::Context::default();
     for s in samples.chunks(48_000) {
         *frames += s.len() as u64;
         let at = std::time::Duration::from_nanos(*frames * 62_500 / 3);
         tx.send(Event::Audio(timegrapher_core::capture::Block {
             samples: s.to_vec(),
-            at: std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000) + at,
+            at: start + at,
         }))
         .unwrap();
         let want = *frames as f64 / 48_000.0;

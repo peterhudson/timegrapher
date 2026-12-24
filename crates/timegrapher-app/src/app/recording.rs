@@ -77,15 +77,31 @@ pub(super) struct Recording {
     pub(super) all_inputs: bool,
     /// When the microphone was opened and when it last sent audio.
     pub(super) opened_at: Instant,
+    /// Up to when the sound sent is taken in, while listening runs behind
+    /// ([`TimegrapherApp::late_s`]); none once all of it is.
+    pub(super) behind: Option<Instant>,
     pub(super) audio_at: Option<Instant>,
     /// Core's gap rule over a live input's blocks: a break where the
     /// computer slept or the input stalled.
     pub(super) gaps: Option<GapWatch>,
+    /// What it let through, still to be saved and read.
+    pub(super) due: std::collections::VecDeque<Live>,
     /// When the sound was last taken in, to tell when nothing ran at all
     /// (the computer asleep, a dialog open) from an input gone quiet.
     pub(super) polled_at: Instant,
     /// What the soak log counts of this input since its last note.
     pub(super) counts: crate::soak::InputCounts,
+    /// The crashes caught here in a row, and when the last was
+    /// ([`super::crash`]).
+    pub(super) crashes: Option<(u32, Instant)>,
+}
+
+impl Recording {
+    /// An input just opened: nothing of it heard yet.
+    pub(super) fn input_opened(&mut self) {
+        self.opened_at = Instant::now();
+        (self.behind, self.audio_at, self.gaps) = (None, None, None);
+    }
 }
 
 impl Default for Recording {
@@ -121,10 +137,13 @@ impl Default for Recording {
             numbering_seen: Default::default(),
             all_inputs: false,
             opened_at: Instant::now(),
+            behind: None,
             audio_at: None,
             gaps: None,
+            due: Default::default(),
             polled_at: Instant::now(),
             counts: Default::default(),
+            crashes: None,
         }
     }
 }
