@@ -649,6 +649,7 @@ impl TimegrapherApp {
     /// stands under that name (Walter 299 on #3710).
     fn turned_from(&self) -> Option<(String, String)> {
         let live = self.bench.panes_view.strip_end.is_none() && self.running();
+        let live = live && !self.cards_not_known();
         self.test_turns_to().filter(|_| live).map(|_| {
             (
                 measure::LISTENING_TITLE.to_string(),
@@ -877,19 +878,20 @@ impl TimegrapherApp {
         };
         let unheard = (!heard)
             .then(|| (unheard_line.clone(), unheard_hover.clone()))
-            .filter(|_| !self.cards_not_known())
+            .filter(|_| !self.cards_not_known());
+        let unheard = (self.turned_from().or(unheard))
             .or_else(|| self.listening(r.as_ref()))
-            .or_else(|| self.waiting(r.as_ref()))
-            .or_else(|| self.turned_from());
+            .or_else(|| self.waiting(r.as_ref()));
         (r, heard, unheard)
     }
 
     /// The reading the cards show their figures from: none while the
-    /// take just stopped is read whole, as they wait for it (#2151). The
-    /// strip and the panes keep [`Self::card_reading`] meanwhile.
+    /// take just stopped is read whole, as they wait for it (#2151), or a
+    /// test's stand turns the watch ([`Self::turned_from`]). The strip and
+    /// the panes keep [`Self::card_reading`] meanwhile.
     pub(super) fn shown_on_cards(&self) -> Option<LiveReading> {
         self.card_reading()
-            .filter(|_| self.stop_read_waits().is_none())
+            .filter(|_| self.stop_read_waits().is_none() && self.turned_from().is_none())
     }
 
     /// What every reading card says in its figure's place at the moment

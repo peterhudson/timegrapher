@@ -1563,6 +1563,8 @@ fn a_test_thrown_away_at_once_leaves_the_card_where_a_pick_turned_the_stand() {
 /// Held by the E-STOP it still waits; let go, for no sound.
 #[test]
 fn a_test_settles_from_the_sound_of_the_arrival() {
+    // Before the stand starts to turn.
+    let long_ago = Instant::now();
     let log = Log::default();
     let test = guided::Test::new().timed(0.5, 2.0);
     let (app, _gone) = bench_with(test, fake(&log), "behind");
@@ -1573,8 +1575,25 @@ fn a_test_settles_from_the_sound_of_the_arrival() {
     let heard_to = |app: &mut TimegrapherApp, to: Option<Instant>| {
         app.bench.test.stand.as_mut().unwrap().hears(to);
     };
-    let long_ago = Instant::now();
     heard_to(&mut app, Some(long_ago));
+    // The cards, pinned open, and the strip that stands for them.
+    let cards = |app: &mut TimegrapherApp| {
+        [true, false].map(|pinned| {
+            app.bench.panes_view.readings_pinned = pinned;
+            let ctx = crate::app::tests::themed();
+            let out = ctx.run(crate::app::tests::screen(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.readings(ui));
+            });
+            crate::app::tests::painted_text(&out)
+        })
+    };
+    let figures = |app: &TimegrapherApp| {
+        let r = app.card_reading().expect("a reading");
+        [
+            readouts::amplitude_figure(&r).expect("an amplitude"),
+            readouts::beat_error_figure(&r).expect("a beat error"),
+        ]
+    };
     let landed = |a: &TimegrapherApp| {
         !a.bench
             .test
@@ -1607,6 +1626,20 @@ fn a_test_settles_from_the_sound_of_the_arrival() {
         // No figure of the one before under its name.
         let word = app.cards_unheard().map(|w| w.0);
         assert_eq!(word.as_deref(), Some("Listening"));
+        let old = figures(&app);
+        let painted = cards(&mut app);
+        assert!(painted[0].contains("Listening"), "{painted:?}");
+        let [to, from] = [there, Position::CrownLeft].map(|p| p.name_in(app.position_names));
+        // The Stand pane, and what All Clear would resume.
+        assert_eq!(app.known_position_name(), to);
+        let resumes = app.resumes_words(None, None);
+        assert!(resumes.contains(&format!("settles at {to}")), "{resumes}");
+        for p in painted {
+            assert!(p.contains(to) && !p.contains(from), "{to}: {p}");
+            for f in &old {
+                assert!(!p.contains(f), "{f} in {p}");
+            }
+        }
         app.bench.take.position = there;
     }
     heard_to(&mut app, Some(Instant::now()));
@@ -1620,6 +1653,12 @@ fn a_test_settles_from_the_sound_of_the_arrival() {
     stand.hold();
     stand.hears(Some(long_ago));
     assert!(stand.motion.moving() && !stand.motion.turning(), "held");
+    // Its thread ends while it waits: it is there, not lost.
+    stand.asks = None;
+    while !stand.ended() {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(stand.motion.unheard() && !stand.motion.lost());
     stand.let_go();
     assert!(!stand.motion.moving(), "let go");
 }

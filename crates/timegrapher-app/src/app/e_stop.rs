@@ -858,7 +858,7 @@ impl TimegrapherApp {
 
     /// What resumes on this bench at All Clear: the turn it finishes `to`,
     /// or, Set Up having had its stand, the one `back` (#3625).
-    fn resumes_words(&self, to: Option<&str>, back: Option<&str>) -> String {
+    pub(super) fn resumes_words(&self, to: Option<&str>, back: Option<&str>) -> String {
         let names = self.position_names;
         let finishes = |name: &str| match (to, back) {
             (Some(to), _) => format!("{name}: finishes the turn to {to}, then settles"),

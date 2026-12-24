@@ -1401,7 +1401,8 @@ fn no_late_sound_is_read_where_the_stand_turned_the_watch() {
         .enumerate()
     {
         let log = Log::default();
-        open_fakes(&log);
+        let release = Arc::new(AtomicBool::new(true));
+        open_fakes_holding(&log, CorePosition::H9, &release);
         let (mut app, _gone) = listening(&format!("late-stand-{k}"));
         app.pick_position(Position::CrownDown);
         let behind = Instant::now() - Duration::from_secs(50);
@@ -1431,8 +1432,13 @@ fn no_late_sound_is_read_where_the_stand_turned_the_watch() {
                     assert!(began.elapsed() < Duration::from_secs(5), "never lent");
                     std::thread::sleep(Duration::from_millis(1));
                 }
+                release.store(false, Ordering::Relaxed);
             }
             app.all_clear();
+            // The arrival from before is no answer to the turn back.
+            app.follow_card_turn_at(Some(HEARD));
+            assert!(app.bench.test.card_turn.is_some(), "{way}: turns back");
+            release.store(true, Ordering::Relaxed);
             there(&mut app);
         }
         for s in [21.0, 45.0, 69.0] {
