@@ -1200,7 +1200,7 @@ fn a_take_being_saved_is_moved_or_deleted_only_once_saved() {
         Some(format!("\"{name}\" moves to Reverso once it is saved."))
     );
     app.move_when_read();
-    assert!(app.watches_view.move_waiting.is_some(), "still waits");
+    assert!(!app.watches_view.moves_waiting.is_empty(), "still waits");
     assert!(app.repaint_every().is_some(), "draws on, to move it");
     assert_eq!(takes_of(&root, "Reverso"), [] as [PathBuf; 0]);
     let delete = |take: &Path| watches::Ask::Delete {
@@ -1231,7 +1231,7 @@ fn a_take_being_saved_is_moved_or_deleted_only_once_saved() {
     app.watches_view.take_readings.set_now(None);
     // Its own figures are read next, and the move waits for those too.
     let began = Instant::now();
-    while app.watches_view.move_waiting.is_some() && began.elapsed().as_secs() < 300 {
+    while !app.watches_view.moves_waiting.is_empty() && began.elapsed().as_secs() < 300 {
         app.poll();
         app.tend_hidden_benches();
         app.move_when_read();
@@ -1274,6 +1274,62 @@ fn a_take_with_a_save_waiting_is_still_being_saved() {
     assert_eq!(ends(&mut app), None);
 }
 
+/// Two takes asked to move while each is busy, one with its save and one
+/// with its read for the list, both move once they are free, and the one
+/// only the person can free says it stays, last (#3678).
+#[test]
+fn every_take_asked_to_move_while_busy_moves_once_free() {
+    let b = base("two-moves");
+    let (root, reverso) = daytona_and_reverso(&b);
+    let mut app = two_benches();
+    app.use_library(Some(root.clone()));
+    let [a, c, d] = ["08.00", "09.00", "10.00"].map(|t| {
+        let take = (root.join("Daytona").join(library::TAKES)).join(format!("2026-12-23 {t}"));
+        std::fs::create_dir_all(&take).unwrap();
+        let entry = "watch = \"Daytona\"\n\n[[recording]]\nfile = \".\"\nposition = \"DU\"\n";
+        std::fs::write(take.join(MANIFEST), entry).unwrap();
+        take
+    });
+    let saving = |app: &mut TimegrapherApp, take: &Path| {
+        app.with_bench(1, |x| {
+            let m = x.bench.session.metadata_snapshot(x.save_metadata());
+            x.bench.session.mark_saved(1.0, take.into(), m);
+            x.bench.keeping.after_save.push(Box::new(|_| {}));
+        });
+    };
+    saving(&mut app, &a);
+    app.move_take(&a, "");
+    app.move_take(&a, &reverso);
+    app.watches_view.take_readings.set_now(Some(c.clone()));
+    app.move_take(&c, &reverso);
+    let waiting = app.watches_view.moves_waiting.clone();
+    assert_eq!(waiting, [&a, &c].map(|t| (t.clone(), reverso.clone())));
+    app.with_bench(1, |x| x.bench.keeping.after_save.clear());
+    app.move_when_read();
+    assert_eq!(takes_of(&root, "Reverso").len(), 1, "{:?}", app.message);
+    assert_eq!(app.watches_view.moves_waiting, waiting[1..], "still read");
+
+    saving(&mut app, &d);
+    app.move_take(&d, &reverso);
+    app.watches_view.moves_waiting.reverse();
+    app.with_bench(1, |x| x.bench.keeping.after_save.clear());
+    app.watches_view.take_readings.set_now(None);
+    app.bench.keeping.opened_path = d.join("take_part01-001.wav").display().to_string();
+    let (capture, _tx) = super::tests::quiet_input(&b);
+    app.bench.recording.capture = Some(capture);
+    app.move_when_read();
+    assert_eq!(app.watches_view.moves_waiting, []);
+    assert_eq!(takes_of(&root, "Reverso").len(), 2);
+    let said = app.message.clone().unwrap();
+    assert!(
+        said.0
+            .starts_with("\"2026-12-23 10.00\" didn't move to Reverso."),
+        "{said:?}"
+    );
+    assert_eq!(takes_of(&root, "Daytona"), [d]);
+    let _ = std::fs::remove_dir_all(&b);
+}
+
 /// A save that fails stays said: the move waiting for it is off, and the
 /// take stays where it is (#3663).
 #[test]
@@ -1285,11 +1341,11 @@ fn a_failed_save_calls_off_the_move_waiting_for_it() {
         (take.join("other"), false),
         (take.with_extension("2"), true),
     ] {
-        app.watches_view.move_waiting = Some((take.clone(), String::new()));
+        app.watches_view.moves_waiting = vec![(take.clone(), String::new())];
         app.with_bench(1, |a| {
             a.save_failed(Streamed::No, &dest, "No space left".into())
         });
-        assert_eq!(app.watches_view.move_waiting.is_some(), waits);
+        assert_eq!(!app.watches_view.moves_waiting.is_empty(), waits);
         assert_eq!(app.message.as_ref().map(|m| m.0.as_str()), Some(failed));
     }
 }

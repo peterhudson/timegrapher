@@ -611,7 +611,9 @@ under it its calibre, beat rate, lift angle and added fields, with
   entry in it read together, as the Bench reads the whole take there
   (core's `library::reading`, #2121); worked out from the take's sound the first
   time the list shows it (about a minute for a 9 hour take, the row
-  blank until then, its hover saying it is being read), then kept. The
+  blank until then, its hover saying it is being read), then kept. A take
+  read with no figure to give shows a dim "—" in each of the three, its hover
+  saying why ("Heard at 21600 bph, not at the beat rate set", #3744). The
   take opened shows the same reading on its cards at its end, to the last
   bit, where the Average Over holds the whole stretch it reads and a
   watch is heard there (core's `LiveReading::at_whole_end`, #2073).
@@ -714,7 +716,8 @@ and Delete… are greyed out on the take the Bench is
 recording into. On one another station is recording, the status bar
 names the station to press Stop on, and on one being played says to
 press Stop first, with no question asked (#2870). On one still being
-saved, Move To waits, saying "… moves to … once it is saved.", and Delete…
+saved, Move To waits, saying "… moves to … once it is saved.", as does each
+other take asked for meanwhile (#3678), and Delete…
 changes nothing and says to wait (#3663).
 **Note…** opens **Take Note**:
 one box of several lines, filled with the take's note, Return making a
@@ -1497,6 +1500,11 @@ A test stopped before any position was measured has nothing to read
 again: whatever comes of the read, that line says "The test was stopped
 before any position was measured." ("The test was stopped before
 anything was measured." for a Complication Test; #2147).
+Opened again, a Positions Test's or Dynamic Poise Test's take shows the
+same line over the same empty table, though its session file lists the
+position the watch lay in, until a position is painted on it (#3756,
+#3762); `timegrapher session` reads its sound and says the same first
+([sessions.md](sessions.md#a-test-that-measured-nothing)).
 
 The take also keeps the test's marks in `test-marks.json` (format
 `timegrapher.test-marks/1`; #1957): `format`, `test` (`positions`,
@@ -2775,6 +2783,9 @@ microphone (used again when it is plugged in) and the window's size and
 place. Nothing about the watch is kept: the lift angle, beat rate and
 position start fresh, since the next watch on the pickup may differ.
 **Reset Panes** puts the panes back as they started.
+Going back to v1.2 keeps the settings v1.2 knows, on its starting panes,
+and coming up again brings back the rest, with what was changed in v1.2
+(#3800).
 
 **Log and crash records.** The app writes a log, `logs/timegrapher.log`, in
 the timegrapher settings folder (`~/.config/timegrapher` on Linux,
@@ -3881,7 +3892,8 @@ A sound file on its own is read at the rate Auto finds in it. A part of 10 s or 
 heard at another beat rate is left out of the readings, as a mask is, and
 named with its times. A card there says that beat rate where a figure would
 be ("21600 bph Heard"). To read the other watch, set the beat rate to its
-own in the opened take: then the first one's part is left out and named. A watch at twice or
+own, in the take just stopped or opened: its sound is read again at that rate
+(#3692), and the first one's part is left out and named. A watch at twice or
 half the take's beat rate can't be told apart. A take kept as its analysis
 only while it was recorded names none.
 
