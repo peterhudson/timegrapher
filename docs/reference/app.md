@@ -186,7 +186,11 @@ position (#3265). Where listening runs behind the microphone, a turn
 ends for the app, here and in every test, only once the sound up to the
 stand's arrival is taken in, so none from before it is filed under the
 new position (#3709), and the card and the Stand pane say **Arrived,
-catching up** meanwhile, a test's row **Catching up…**. A turn the stand can't make says why on the status bar and
+catching up** meanwhile, a test's row **Catching up…**, and its cards
+**Listening** with no figure. A watch moved by hand while listening runs
+behind has the sound still to come masked, and settles after it. A turn
+the stand can't make says "The stand couldn't
+turn the watch" on the status bar, with why in the whole message, and
 stops listening, and the take keeps no visit to the position picked
 (#3515). While a test or a plan uses the stand, or with no stand,
 the watch is turned by hand; with a stand paired but not set up or not
@@ -625,6 +629,8 @@ under it its calibre, beat rate, lift angle and added fields, with
   take opened shows the same reading on its cards at its end, to the last
   bit, where the Average Over holds the whole stretch it reads and a
   watch is heard there (core's `LiveReading::at_whole_end`, #2073).
+  The Charts and the Paper Strip's lines of a take just stopped read it
+  as the cards do, once it is read whole (#3693).
   Otherwise a stopped take's cards, opened or just stopped, read the
   stretch ending at the watch's last beat: the end of the latest run of
   good beats with no gap over 2 s, at least 10 s long (core's
@@ -641,6 +647,9 @@ under it its calibre, beat rate, lift angle and added fields, with
   window never stands for the test: a Positions Test's row shows its Mean row, the
   figures its table shows ("Mean of the six positions" in the row's hover, or
   "the mean of 5 of the 6 positions measured" where one gave no reading),
+  worked out again from the take, blank meanwhile, where the take is read
+  at another lift angle or beat rate now than the test's results were, as
+  after a move to another watch (`positions-test.json` stays as it was),
   and a Power Reserve Test's shows its run time as its Length and a dim
   "—" for the figures, which are hour by hour in the take ("open it", the
   hover says; "and by position" too for one a stand turned through positions). A Dynamic Poise Test's row shows its pane's Average row:
@@ -718,7 +727,9 @@ leaves the window empty, as at the start). Keep Analysis Only…, Move To
 and Delete… are greyed out on the take the Bench is
 recording into. On one another station is recording, the status bar
 names the station to press Stop on, and on one being played says to
-press Stop first, with no question asked (#2870).
+press Stop first, with no question asked (#2870). On one still being
+saved, Move To waits, saying "… moves to … once it is saved.", and Delete…
+changes nothing and says to wait (#3663).
 **Note…** opens **Take Note**:
 one box of several lines, filled with the take's note, Return making a
 new line, then **Cancel** and **Save**; Save writes it as the top-level
@@ -736,8 +747,9 @@ to, and the Bench's card and the status line name that watch. A take
 moved or filed under a watch takes, in its `session.toml`, that watch's
 name and the calibre, lift angle and beat rate the watch has set (the
 calibre's own where the table gives them, as a new take of the watch
-starts with), and the take on show is read again with them; what the
-watch leaves unset stays as recorded, and a take kept as its analysis
+starts with), and the take on show, on any station, is read again with
+them. Sound, marks and positions not saved yet stay, and the station takes
+the watch's settings itself, so they are saved with them (#3669); what the watch leaves unset stays as recorded, and a take kept as its analysis
 alone keeps what it was measured with. Keep
 Analysis Only… asks
 first, saying the take's size and its sound's and what is lost: the take
@@ -772,7 +784,7 @@ to the front, so a take another program added meanwhile
 sync) is listed without a restart; only takes whose files changed are
 read again.
 Watches another copy of the app has open are read only: New Watch…, Edit…, Add Photos… and a photo's Delete… are
-off, the Listen icon says Quick Listen can't keep its take, and Save…
+off, Save refuses masks and positions painted on a take there, says why and keeps them unsaved, the Listen icon says Quick Listen can't keep its take, and Save…
 asks where. **New Session**, in the File menu, clears what is shown,
 and lets go of a recording opened, listening or not (listening carries
 on into the new session, unless closing the kept sound fails). Picking or
@@ -863,7 +875,9 @@ there is no **…**. Every
 pane but the Watches and Power Reserve panes has **Export…** (an arrow rising
 out of an open box, as Share is drawn on a Mac) in its toolbar, which saves the pane as a picture: a PNG of it as it is on the
 screen, or, with a name ending `.svg`, an SVG drawing whose lines and
-text stay sharp at any size. A name with no ending is saved as a PNG.
+text stay sharp at any size. A name with
+neither ending gets `.png`; a file already there under that whole name is left as
+it is, the status bar saying so.
 In the picture the pane's name (with its own averaging time, if it has
 one) and the charts' key take the place of its controls. The save starts
 in the folder last chosen for a picture, else in the folder of the
@@ -1030,10 +1044,9 @@ take (#2119).
 **Long takes.** Listening carries on while the window is hidden behind
 other windows, minimised, or with the screen locked or switched off: the
 sound is saved and read as it comes in, on a thread of its own, so the
-window shows everything heard as soon as it is back. The exceptions are a
-file dialog (Open, Save, choosing a folder) and Save, Save Again or Save
-As copying the take: meanwhile the sound waits in memory, and is saved and
-read once they finish. With **Keep Awake** on (in Settings, under
+window shows everything heard as soon as it is back. The exception is
+Save, Save Again or Save As copying the take: meanwhile the sound waits
+in memory, and is saved and read once that is done. With **Keep Awake** on (in Settings, under
 General; it is on unless switched off), the app asks the computer not to go to sleep on its own while it listens or runs a test plan;
 the screen can still lock and switch off as usual. Off, its caption reads "Off: the computer can sleep while listening, except in a Power Reserve Test." If the system refuses while the app asks (Keep Awake on, or a Power Reserve Test running), the caption says so in its place. When the sound's own timestamps jump by
 more than 5 seconds (as when the computer sleeps: a laptop's lid closed,
@@ -1089,10 +1102,12 @@ at 2560 and 1000 points wide and under the settings line below 1000:
 after winding" ("After step 2, 24 h or more after winding" where the steps
 before it last longer, #3429), "Never starts: the plan ends when the watch stops", "Not
 run", with ✓ for a step done and ▶ for the one under way; before the start
-it says "Wind the watch fully, put it in the clamp, then Start Plan on the
+it says "New Test sets the plan up on a clear Bench.", then, once it is set
+up, "Wind the watch fully, put it in the clamp, then Start Plan on the
 Listen card.", or, while Start Plan is greyed, why, after a warning mark, in
 the words of its hover ("Pick the watch in Watches first: a plan keeps each
-step's take with it."; #3530). A step waiting on its Until says so under its row, with
+step's take with it."; #3530), or, while another test runs, "Another test is
+running on this station. Once it ends, New Test sets the plan up." (#3431). A step waiting on its Until says so under its row, with
 **Continue** for Until Continue (also on the status bar). Plans are made
 and changed in **Settings › Test Plans** (`app/plan_cards.rs`): a card per
 plan, 700 points wide, up to three across and centred (one card takes
@@ -1115,7 +1130,10 @@ Continue (with a note shown while it waits). After
 Until It Stops no step starts. A Cycle, of one position too, runs as the
 Power Reserve Test does, its stand's servos read back in each position. Each
 step keeps its own Settle and Each Position and runs with them (core's
-`plan::Step`). A plan kept before #3272 loads its Hold a Position steps as
+`plan::Step`). A Cycle in one position shows neither: it is read in 5 min
+stretches after a 20 s settle (`plan::HELD_STRETCH_S`, #3706), which
+`Run::new` writes into the run's copy of the step, and a run made earlier
+keeps the times in its file. A plan kept before #3272 loads its Hold a Position steps as
 a Cycle of that position and its Run Down steps as a Cycle until it stops,
 and a step kept with no Settle or Each Position takes the app's. **Start Plan**
 on the Listen card starts the plan set up, the watch counting as fully
@@ -1124,8 +1142,8 @@ the station, a 24 Hours After step with nothing to pair with, a Cycle
 through My List with no named position, a Cycle until fallen with no step
 sure to visit its position within 2 h of the wind (core's
 `plan::needs_reference`, hover "Needs a visit in DU within 2 h of the
-wind: …"), a
-stand that isn't set up (core's
+wind: …", or, at the current position, that it has to start by then:
+`plan::words::NEEDS_EARLY_START`), a stand that isn't set up (core's
 `stand::turn::Turner::unready`, the check `Turner::open` makes; hover
 `plan::words::STAND_NOT_SET_UP`), or
 no watch picked. Each step runs as core's `plan::next` says: a test
@@ -1202,7 +1220,8 @@ each position), leads through the six (or ten) positions in the app's order: Dia
 Dial Down, Crown Down, Crown Left, Crown Up, Crown Right. Its toolbar
 has **New Test**, which sets a test up on a clear Bench and starts
 nothing (sound not saved is asked about first, and a Quick Listen still
-listening stops once asked): the pane shows, the Position card reads Dial
+listening stops once asked; while a watch's take listens, New Test is
+greyed in every test's pane, its hover saying why, #3730): the pane shows, the Position card reads Dial
 Up, where the test begins (with a stand on the station it goes on saying
 where the stand is, which Start Test turns, #3446), and the status bar says "Positions Test ·
 … · Ready" (the Listen card says Ready beside Start Test; New Test in any test pane shows the readings if View has them hidden, so Start Test is in view). **Start Test** on the Listen card then starts it;
@@ -1394,7 +1413,8 @@ text has no mark. **Save as Text…** saves the plain-text report core
 `text_report::positions` writes, the one `timegrapher session` writes as
 `positions-report.txt`: the watch, the Date (the take's start, from its
 name, or the test's own start before the take is saved), calibre, beat
-rate, lift angle (left out only when it is the default and the calibre's
+rate (on Auto off every standard rate, the rate heard: "Auto, 17571 bph
+heard", core `set_rate::off_standard_text`), lift angle (left out only when it is the default and the calibre's
 name already gives it, as "Rolex 3235 (53°)"), settling and
 measuring times and the software, then the table lined up in columns, the
 vertical less horizontal figures and the notes, wrapped at 72 columns. It
@@ -1403,7 +1423,11 @@ figures are for the watchmaker to judge. With no test on the Bench, the
 three write the take's **This Take** table the same way (#1660): a take
 opened from Watches has no test of its own, so they leave out when a
 test began and its settling and measuring times, and list the rows in
-the table's own order, the card's. On an opened 24 hour half they write
+the table's own order, the card's. An opened Positions Test's take is
+headed **This Test** and has the test's own table, read again from its
+sound: the rows in the test's order, From Average, a beat error read
+from the drop greyed, and why a position has no figures (#2348, #2835,
+#2844); the three write it in that order. On an opened 24 hour half they write
 its saved results as the pane shows them (#1706): the watch, beat rate,
 lift angle, start and times the results keep, the table, and the
 full-wind test against it. They are greyed with
@@ -1434,7 +1458,10 @@ Full-Wind Test", and the session file marks its stretches with
 test's results as `positions-test.json` too, with `wind_h` and `against`
 (below), so the take opens on This Test, N h After Full Wind and the
 Full Wind Against N Hours table again, built from the saved figures
-alone, and Watches lists it as a Positions Test (#1347). Compare With
+alone, and Watches lists it as a Positions Test (#1347). Moved to a watch
+with another lift angle or beat rate, its own figures are worked out again
+from the take first, the pane saying "Reading the take…" (#3696); the
+full-wind test's stay as they were. Compare With
 never offers such a file, and Load Full Wind… refuses one.
 
 `positions-test.json` (format `timegrapher.positions-test/1`; later
@@ -1818,7 +1845,9 @@ far. The run ends at the last beat heard before 10 minutes with none
 in a run of at least eight such beats each within one and a half beats of
 the last, so a lone click is not the watch); beats that come back sooner
 join the run, and each silence of 30 s or more inside it is counted as a
-stop on the way. A run still going at 80 h ends there. While it runs the
+stop on the way. Silence is counted over sound listened to: seconds the
+app lost (the computer asleep, an input stall) are none of it (core
+`power_reserve::Heard::lost`, #3729). A run still going at 80 h ends there. While it runs the
 pane shows one line, the run time from the first beat heard and how the
 beats stand, with the count of stops on the way, and under it the hours so
 far as at the end: about once a minute the hour in progress is measured
@@ -1870,7 +1899,7 @@ sound is read as it comes and never written, and the take is kept as its
 analysis alone, written when the test ends and kept on the disk in parts
 every 10 minutes meanwhile ([sessions.md](sessions.md#parts-kept-while-a-take-is-recorded)). The Watches view lists it as "Power Reserve 46 h 12 min", adding
 how it ended when the watch didn't stop it ("Stopped by hand while the
-watch still ran", "Reached the 80 h limit while the watch still ran"),
+watch still ran", "Ended by its test plan while the watch still ran", "Reached the 80 h limit while the watch still ran"),
 and, like a Positions Test's take, without its last window's figures,
 which don't stand for the test.
 Every pane reads the take as any other.
@@ -1899,7 +1928,9 @@ the next (Norm 193); what comes next is core's (`power_reserve::cycle::Cycle::ne
 Norm 175 Q4): a due turn starts only while the watch is heard (its last
 beat, up to the second the beats are final to, no more than one and a half
 beats old), after 30 s of silence the position is held, and the run ends
-by the rule above. The stand's torque is off from the end of each move.
+by the rule above. Sound the app lost is not measured: a visit runs later
+by what it lost after its Settle, and in a Cycle of one position an Each
+Position stretch that lost any isn't whole (Norm 262 on #3729). The stand's torque is off from the end of each move.
 While it runs the Current Position card shows where the stand last held
 the watch, its hover "The stand turns the watch for this Power Reserve
 Test: Stop Test to change the positions.". Until the first turn ends the
@@ -1913,7 +1944,8 @@ out `left_out`, `moved` or `not_read` (#3415, absent in one that counts);
 once ended, the
 Info panel says "The stand turned the watch, 1 min in each position after
 a 20 s settle. The watch stopped in Crown Left (CL, 6H)." (the last sentence
-where the record names a stop position), and `position` lists every
+where the record names a stop position), or, held in one position, "The
+stand held the watch in one position.", and `position` lists every
 position visited.
 Its hours are read over whole rounds (#3430, Norm 263; core
 `power_reserve::rounds`), so the positions that happen to fall in an hour
@@ -1995,18 +2027,37 @@ Watches view, and the pane is not brought forward. `timegrapher session`
 gives the same run in `power_reserve`, with `source` `long_take`.
 
 `power-reserve.json` (`schema` `power-reserve/1`) holds `started_utc`,
-`position`, `sound_kept`, `ending` (`stopped`, `by_hand`, `limit`,
+`position`, `sound_kept`, `ending` (`stopped`, `by_hand`, `plan_ended`
+(its test plan ended the step, or stopped on its own), `limit`,
 `stop_not_confirmed` (a stop the live check found that the saved reading
 doesn't show, core `power_reserve::confirmed`), or `recording_failed` or
 `input_failed`, each of the last three "at least" as long as heard),
 `first_beat_s` and `last_beat_s` (audio seconds of the take), `run_s`
 (true seconds from the first to the last), `pauses[]` (`from_s`, `to_s`:
-the silences of 30 s or more inside the run) and `hours[]`: `hour` (0,
+the silences of 30 s or more inside the run), `times` (below) and
+`hours[]`: `hour` (0,
 1, 2, ...), `span_s` (true seconds, 3,600 but for the last),
 `rate_s_per_day`, `amplitude_deg`, `beat_error_ms` (signed, from the
 unlock) and `read_s` (seconds of whole 10 s readings), each value null
 when not read. A cycled run's also holds `hours_read`, `whole_rounds`: each
 hour is the mean of its positions over whole rounds (above).
+Every time in it, a cycle's visits' too, is in seconds of the take's own
+sound, which leaves out sound the app lost, and `times`, `sound`, says so
+(#3735). Files kept before that have no `times`. A cycled run in one ran on
+through lost sound: opening the take, `session` and the Watches view move
+its times by the breaks `session.json` lists, drop a pause that was lost
+sound, and write nothing into the take (core `power_reserve::Times`). Where
+its visits can't be placed the results are refused, in words:
+`session.json` can't be read, lists a break with no place or no length, or
+lists breaks under 0.5 s that come to more than the Settle. The Watches
+view lists such a take as Power Reserve, with dashes for its figures and no
+position, and its hover says why. With no
+`session.json`, which the app always writes, they are read as they stand.
+A run in one position with no `times` is read as it stands too: its first
+and last beat and its pauses may run on through lost sound, and none of its
+figures rests on them. In any file without `times`, a stop where sound was
+lost at or after the last beat, with under 10 minutes heard after it, reads
+as `stop_not_confirmed`.
 
 **Isochronism.** A tab beside the Steadiness panes, from the same run of tests: the
 rate by amplitude in 2° steps (the median rate as a dot, with bars over the
@@ -2205,7 +2256,10 @@ near but not exactly on each other. A profile worked out from the recording leav
 beats inside a mask (#3373). A sound is missing when it can't be
 told apart from its neighbour (a soft unlock merged into the impulse,
 say). The Unlock Sound and Impulse Sound are found from the Unlock, so
-where a side has no Unlock, it has neither. Each plot carries its side's facts in its top-left corner, over
+where a side has no Unlock, it has neither. A lever's side has none
+where its Unlock to Drop is more than 15% off both the other side's and what
+the readings just before it gave that side: it was read on another sound
+(#3395). A watch whose two sides always differ keeps both. Each plot carries its side's facts in its top-left corner, over
 the quiet lead-in before the unlock: Beats, Unlock, Drop and Unlock to
 Drop, a row each, the values with their units. The amplitude isn't
 there: the Amplitude card reads the same moment, with its ±. The box is the
@@ -2477,8 +2531,15 @@ the strip runs down):
   it. Hovering the band always says "Settling" and how long. Changing
   **Settle** on the Positions Test pane redraws every band and the
   table, except those in a guided test already run: a test's stretches
-  stay as it read them, and the new Settle is for the next test. A change painted with the Position Brush starts at the fade. The plot behind the beats takes the same at a sixth of
-  the strength.
+  stay as it read them, and the new Settle is for the next test. On an
+  opened take of a guided test, Settle is no field but the test's own
+  time ("10 s", "8 to 10 s" where they differ, "—" where the take didn't
+  keep it), so nothing there changes what the test measured (#2263); on
+  any other opened take the field starts at the settling that take was
+  read with, counted, as a new one is, from where the stand's masked turn
+  ended (#3750). A change painted with the Position Brush starts at the
+  fade. The plot behind the beats takes the same at a sixth of the
+  strength.
 - Masked stretches are grey hatching over it, named "Masked", or
   "Position not known" over what was heard before the stand's position
   was known, for as long as the take is on the Bench it was heard on.
@@ -2629,7 +2690,8 @@ marked, and the strongest component labelled; **dB
 Scale** in its toolbar draws the scores in decibels below the tallest,
 0 dB at the top down to −30 dB, so a small peak beside a tall one still
 shows), **Cycle**
-(the readings folded at the cycle the tests found: every cycle as dots,
+(the readings folded at the cycle the tests found or, with none found, at
+the turn of the longest wheel that fits: every cycle as dots,
 coloured by when it came on the time colour map, purple for the first to
 yellow for the last, so slow wander shows as a run of colour; a box round the middle half
 of each phase's readings, for a phase with at least four; the median shape
@@ -2952,7 +3014,9 @@ kept set-up (Norm 258). That holds for a Quick Listen
 and a test in one position too, whose stand isn't open: it is
 opened to turn back to the card's position before anything counts, and
 if it can't get there, listening stops, with the test, and the
-status bar says why (#3625). A Set Up closed
+status bar says why (#3625). Where Set Up moved the stand and left it not
+set up, only a test stops: a Quick Listen goes on masked, its position
+"Not known" until a pick (#3657). A Set Up closed
 having sent no servo a move and kept nothing turns nothing back: what
 listens goes on, and the status bar says so where the stand isn't set up
 or isn't connected. The caption
@@ -3066,8 +3130,7 @@ timing a watch it offers **Stop and Find**.
 with its station, and a microphone no station has gets a new one. **Pair
 and Set Up** then runs Set Up for each new pair in turn. **Not Now**
 closes the screen until the next launch or the next stand plugged in. The
-E-STOP ends Find Pairs: "The E-STOP stopped Find Pairs. Nothing was
-paired."
+E-STOP ends Find Pairs: "The E-STOP stopped Find Pairs."
 
 **Set Up a stand.** Set Up… on a station's Stand row (#3030; every
 direction, pose and angle in the words of
@@ -3589,15 +3652,15 @@ shutdown) with more than 5 s of unsaved sound other than a Quick Listen
 take's, or is stopped by a crash,
 the sound stays there, and the next start says so in the status bar,
 **Unsaved Take Found…** (with more than one, their number, "3 Unsaved
-Takes Found…"), which opens the message with when it started (in this computer's time), its length and
+Takes Found…"), on every station's tab (#3685), which opens the message with when it started (in this computer's time), its length and
 size, and **Open** (analysed here with the calibre, escapement, lift angle, beat rate and position it was heard with, from its `session.json`, as the watch it was heard with, or as No Watch when none in Watches has that name, or more than one; sound kept by a version before #2396 has no calibre there, so opens with Calibre Not Set; offered again next time, #2376),
 **Move To…** (the recording's folder moved into one you pick, to open
 with Open Folder…), **Delete…** (asking first) and **Later**, which leaves it for the next
 start. With more than one, the message says how many are left and goes on
 to the next once one is answered, Later included; with several stations
 it says which one recorded it, "This one was recorded on Station 2."
-(#3453), and **Open** and **Open Take** open it on that station's tab,
-where the message goes too; on the tab showing when no station has its
+(#3453), and **Open** and **Open Take** open it on that station's tab;
+on the tab showing when no station has its
 microphone now, or that station is listening or has a test set up (#3532). When the
 sound was from a take recording into its own folder as it went, that take
 already holds all of it but its last few seconds, so what is kept is a
@@ -3657,23 +3720,29 @@ fit at the card's size); "Waiting for Start" while a test is set up;
 listened to and no recording is open, as after New Session while
 stopped; and "No Beats Heard", a fact rather than a wait, for a stopped
 take or an opened recording with no beat in the stretch read (not "No
-Regular Beat", which is about beats that are there); and "Masked" where
+Regular Beat", which is about beats that are there); "28800 bph Heard"
+in place of either on a stopped take or an opened recording that hears no
+watch at the rate set and names another in the status bar: its first 60 s are listened to for it as `session` does,
+which takes some seconds, "Analysing" meanwhile, and not where it keeps no
+sound (#3566); and "Masked" where
 the moment shown is in a masked stretch, the E-STOP's hold or a turn
 included, on a stopped take, an opened recording or with the strip moved
 back, as the Tick Tock Profile says it; while listening at the newest
-moment the settle's count shows instead (#3300); and "Position Not
+moment the settle's count shows instead (#3300); "Position Not
 Known" where it was heard before the station's stand had turned the watch
-to a position (#3449). On a test's take opened,
-a moment before its last position ends that the test didn't use reads as
-the strip names it, "Not Used for
+to a position (#3449); and "21600 bph Heard"
+where it is in another watch's part of the take, at that beat rate (#3450). On a test's take opened,
+a moment the test didn't use reads as the strip names it, "Not Used for
 Positions Test" ("Not Used" where that doesn't fit) or "Before Test",
-never a settle (#3392). A card that says "No
+never a settle (#3392, #3684); with the strip not moved back, the cards
+read the last figures measured. A card that says "No
 Beats", "No Beats Heard", "Masked" or "Position Not Known" draws no sparkline. The settle's
 seconds are core's `measure::settle_seconds`, rounded up, so the
 cards and the Positions pane's "Letting the watch settle, N s" count
 alike; with no beat at all, the strip's place says the cards' wait in
 the same words, not "No regular beat found" (#2044).
-Stopped during a settle, the Rate card says "Before the Move".
+Stopped during a settle, a cycled run's turn included (#3681), the cards
+read up to the move and the Rate card says "Before the Move".
 With no regular beat, the reading cards say "No Regular Beat" there, with
 the full sentence in the hover and why its own reason means no watch
 (core's `NoWatchReason::why_text`): the timing scatter for a scatter, the
@@ -3703,7 +3772,7 @@ when. It holds:
 | --- | --- |
 | `audio-001.flac`, ... | The audio as captured, mono, 16-bit whatever the microphone gives, in files of at most an hour; listening again after Pause starts a new file, and a break where listening ran on (the computer sleeping, a glitch) goes on in the same one. The hour being recorded is a WAV, kept as FLAC once it closes (checked sample for sample, then the WAV deleted) |
 | `clock.csv` | System time against frames captured, every 10 s, and on both sides of each break; frames run on across a break, with no line made up for the gap |
-| `session.json` | Watch, calibre (left out when none), `escapement` (only when the take's own session file set one, as `session.toml`'s), position, lift angle, beat rate, device, `device_id` (the input's endpoint id, telling it from another input of the same name; left out for a file), `device_twin` (true when another input offered then had the same name, so a clock kept by that name alone isn't used for it, opened as live; left out otherwise), start and end, position changes (one to no position from where nobody knew it, #3658, so a take cut off there opens masked from there), the readings at the end, `bph_from_watch` (true once the take, with its sound, was moved into a watch that sets its beat rate, so that rate stands though the take was recorded on Auto), and (only once the take has a break, such as the computer sleeping while it listened) `breaks`: one entry per break with `frame` (frames in the take before it), `audio_s`, `segment` (the file the sound after it starts in), `utc` (host time of its first frame), `gap_s` (host time missing, from the clock log either side; at a glitch, from when the sound arrived in the second either side) and `device` (the input after it) |
+| `session.json` | Watch, calibre (left out when none), `escapement` (only when the take's own session file set one, as `session.toml`'s), position, lift angle, beat rate, device, `device_id` (the input's endpoint id, telling it from another input of the same name; left out for a file), `device_twin` (true when another input offered then had the same name, so a clock kept by that name alone isn't used for it, opened as live; left out otherwise), start and end, position changes (one to no position from where nobody knew it, #3658, so a take cut off there opens masked from there), the readings at the end, `bph_heard_longest` (only on Auto where watches at two beat rates or more were heard: the rate of the one heard the longest at Stop, which the take is read at, still on Auto, #3450), `bph_from_watch` (true once the take, with its sound, was moved into a watch that sets its beat rate, so that rate stands though the take was recorded on Auto), and (only once the take has a break, such as the computer sleeping while it listened) `breaks`: one entry per break with `frame` (frames in the take before it), `audio_s`, `segment` (the file the sound after it starts in), `utc` (host time of its first frame), `gap_s` (host time missing, from the clock log either side; at a glitch, from when the sound arrived in the second either side) and `device` (the input after it) |
 | `session.toml` | The session file `timegrapher session` reads: watch, calibre (with the wheels of a custom one), lift angle, beat rate, and one `[[recording]]` per stretch in one position with its `start_s` and `end_s` (for a take saved during a Positions Test, the test's own measured stretches, after each settling and for its measuring time, so `timegrapher session` reads the seconds its table did, with `wind_h` in the 24 hour half) |
 | `poise-test.json` | Only for a Dynamic Poise Test's take: marks it as one, so the Watches list names the test (format `timegrapher.poise-test/1`, and the test's name; no figures, which are the take's own stops). Optional, for a test run with a watch picked (#2672): `wind` (`full_wind` or `let_down`) and `compare_with` (the take folder of the test it was set against: its name where it is beside this take, else its whole path). A mark without them reads as before, and builds before this one ignore them |
 | `poise-trial.json` | Only for a Dynamic Poise Test's take after which a trial correction was recorded (#2672): format `timegrapher.poise-trial/1`, `place_deg` (where, as a heavy spot is named: degrees clockwise from 12H seen from the dial, the hour at the top when it hangs lowest), `act` (`removed`, `turned_in`, `turned_out`, `washer_added`, `washer_removed`, `moved_in`, `moved_out`, `slot_turned_out`, `slot_turned_in`; never a timing screw's place) and `balance` (the watch's `[balance]` as it was then). Recording again replaces it. Optional: a take without it opens as before, builds without it ignore it, and one that can't be read is passed over |
@@ -3815,6 +3884,16 @@ heard at once (Steadiness, Distributions, Isochronism and the readings by
 position) then reads only the watch at the beat rate held now. Two watches
 at the same beat rate can't be told apart this way: press **New Session**
 between them.
+
+A stopped, saved or opened take is read at one beat rate, on Auto that of
+the watch heard the longest as you listened, which its `session.json` keeps.
+A sound file on its own is read at the rate Auto finds in it. A part of 10 s or more where another watch is
+heard at another beat rate is left out of the readings, as a mask is, and
+named with its times. A card there says that beat rate where a figure would
+be ("21600 bph Heard"). To read the other watch, set the beat rate to its
+own in the opened take: then the first one's part is left out and named. A watch at twice or
+half the take's beat rate can't be told apart. A take kept as its analysis
+only while it was recorded names none.
 
 ## Recording stopped: recovery files retained
 

@@ -444,6 +444,7 @@ fn one_silence_is_one_break() {
         let log = BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
+            other_rates: Vec::new(),
             sample_rate: a.sample_rate(),
             duration_s: a.duration_s(),
             bph: a.bph().unwrap(),
@@ -510,6 +511,7 @@ pub(super) fn viewer_phase_log(before_rate: f64, after_rate: f64) -> BeatLog {
     BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48000,
         duration_s: 120.0,
         bph: 28800,
@@ -1186,6 +1188,7 @@ fn a_short_tidy_run_after_noise_is_no_watch_live_or_saved() {
     let log = BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48000,
         duration_s: 120.0,
         bph: 28800,
@@ -1570,6 +1573,7 @@ fn clipped_beats_are_counted_as_they_settle() {
     let log = BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48000,
         duration_s: a.duration_s(),
         bph: a.bph().unwrap(),
@@ -1615,6 +1619,24 @@ fn readings_cover_only_the_run_since_a_pause() {
     assert!(a.beats().iter().any(|b| b.time < 20.0));
     assert!(a.beats().iter().any(|b| b.time > 50.0));
     assert!(a.duration_s() > 69.0);
+}
+
+/// Each skip of the clock is kept as sound lost, through a beat rate set
+/// and set back, which brings the reading held back; one of no time is no
+/// stretch (#3729).
+#[test]
+fn the_clocks_skips_are_kept_as_sound_lost() {
+    let mut a = LiveAnalyzer::new(48000, LiveConfig::default());
+    let sound = generate(&SynthConfig::default(), |_| 270.0, |_| 0.0).samples;
+    feed(&mut a, &sound[..48_000 * 10]);
+    a.skip(0.0);
+    assert!(a.lost().is_empty());
+    a.skip(120.0);
+    feed(&mut a, &sound[..48_000 * 10]);
+    assert!(a.set_bph(Some(18_000)) || a.beats().is_empty());
+    a.skip(1.0);
+    a.set_bph(None);
+    assert_eq!(a.lost(), [(10.0, 130.0), (140.0, 141.0)]);
 }
 
 #[test]
@@ -1786,6 +1808,7 @@ fn live_and_saved_read_one_stretch_alike() {
     let log = BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48000,
         duration_s: a.duration_s(),
         bph: a.bph().unwrap(),
@@ -1834,6 +1857,7 @@ fn a_reading_finds_its_windows_by_halving() {
     let mut log = BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48000,
         duration_s: heard.duration_s(),
         bph: heard.bph().unwrap(),

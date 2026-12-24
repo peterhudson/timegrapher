@@ -41,8 +41,11 @@ impl TimegrapherApp {
             || self.bench.keeping.take_keep.is_some()
             || self.bench.keeping.take_add.is_some()
             || self.bench.keeping.analysis_save.is_some()
+            // On whichever station: a frame makes the move, or says why not.
+            || self.watches_view.move_waiting.is_some()
             || self.bench.results.bg.test_read.is_some()
-            || self.run_down_reading()
+            || self.run_down_reading_anywhere()
+            || self.results_reading()
             || self.kept_writing()
             || self.opening_input()
             || self.reading_level()

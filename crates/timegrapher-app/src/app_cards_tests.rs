@@ -410,6 +410,65 @@ fn an_old_layout_starts_afresh_on_the_quick_listen_layout() {
     );
 }
 
+/// The position menu opened at 6, then the card switched to 10: the menu
+/// opens with all ten in sight, the 45° stops too (#3661).
+#[test]
+fn the_position_menu_shows_all_ten_after_six() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let frame = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(2560.0, 1440.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut found = Vec::new();
+        for c in ctx.run(input, |ctx| app.panels(ctx)).shapes {
+            if let egui::Shape::Text(t) = &c.shape {
+                let r = t.visual_bounding_rect();
+                if c.clip_rect.contains(r.center()) {
+                    found.push((t.galley.text().to_string(), r.center()));
+                }
+            }
+        }
+        found
+    };
+    let menu = |app: &mut TimegrapherApp| {
+        frame(app, Vec::new());
+        let found = frame(app, Vec::new());
+        // The picker's own name, under the card's.
+        let at = (found.iter().filter(|(t, _)| t == "Dial Up"))
+            .map(|f| f.1)
+            .max_by(|a, b| a.y.total_cmp(&b.y))
+            .unwrap();
+        let click = |app: &mut TimegrapherApp| {
+            for pressed in [true, false] {
+                let click = egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                };
+                frame(app, vec![egui::Event::PointerMoved(at), click]);
+            }
+            frame(app, Vec::new());
+            frame(app, Vec::new())
+        };
+        let open = click(app);
+        click(app);
+        let labels = Position::offered(true)
+            .iter()
+            .map(|p| p.label_in(app.position_names));
+        labels.filter(|l| open.iter().any(|(t, _)| t == l)).count()
+    };
+    assert_eq!(menu(&mut app), 6);
+    app.bench.test.ten_positions = true;
+    assert_eq!(menu(&mut app), 10);
+}
+
 /// The Current Position card (card B, #3286): where the window has room
 /// for every card's full form (1610), the name beside the picture and
 /// one picker, ‹ name ▾ › on one row under it, no button for each
@@ -855,6 +914,7 @@ fn gaining_log(gain: f64) -> BeatLog {
     BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48000,
         duration_s: 120.0,
         bph: 28800,
@@ -2273,6 +2333,7 @@ fn an_opened_recording_with_no_regular_beat_is_not_read_so_far() {
     let log = timegrapher_core::stream::BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48_000,
         duration_s: 61.0,
         bph: 28_800,

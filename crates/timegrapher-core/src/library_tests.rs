@@ -877,6 +877,7 @@ fn a_take_kept_as_analysis_only_reads_as_such() {
     let log = crate::stream::BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48_000,
         duration_s: 3600.0,
         bph: 28_800,
@@ -1255,8 +1256,6 @@ fn quick_listen_takes_wait_in_unsorted_until_filed() {
     let cache = fs::read_to_string(root.join(CACHE_FILE)).unwrap();
     assert!(cache.contains("Unsorted/takes/2026-10-22 09.15 Dial Up"));
 
-    let t = lib.rename_take(&t, "Handed Over").unwrap();
-    assert!(lib.is_unsorted(&t));
     let filed = lib.move_take(&t, &pepsi).unwrap();
     assert_eq!(lib.watch_of(&filed).unwrap().watch.name, "Pepsi");
     assert_eq!(lib.find("Pepsi").unwrap().takes.len(), 1);
@@ -1287,11 +1286,11 @@ fn quick_listen_takes_wait_in_unsorted_until_filed() {
     let _ = fs::remove_dir_all(&root);
 }
 
-/// A take can be renamed, moved to another watch and deleted; a take
+/// A take can be moved to another watch and deleted; a take
 /// from outside is added by a copy or a move; a kept take replaces
 /// the take it was kept from. None of it in a library open elsewhere.
 #[test]
-fn takes_are_renamed_moved_deleted_added_and_replaced() {
+fn takes_are_moved_deleted_added_and_replaced() {
     let root = scratch("take-ops");
     let mut lib = Library::create(&root).unwrap();
     let a = lib.add(&Watch::new("Pepsi")).unwrap();
@@ -1307,25 +1306,9 @@ fn takes_are_renamed_moved_deleted_added_and_replaced() {
     lib.scan();
     assert_eq!(lib.watch_of(&t).unwrap().dir, a);
 
-    // Rename: cleaned, never over another take.
-    let t = lib.rename_take(&t, "Before Service: DU").unwrap();
-    assert_eq!(file_name(&t), "Before Service- DU");
-    take(
-        &a.join(TAKES).join("Other"),
-        &[("take_part01-001.flac", "DU")],
-        1,
-        "2026-10-21T17:00:00Z",
-    );
-    lib.scan();
-    assert!(lib
-        .rename_take(&t, "Other")
-        .unwrap_err()
-        .contains("already"));
-    assert!(lib.rename_take(&t, "  ").is_err());
-
     // Move into Daytona, then delete there.
     let moved = lib.move_take(&t, &b_id).unwrap();
-    assert_eq!(moved, b.join(TAKES).join("Before Service- DU"));
+    assert_eq!(moved, b.join(TAKES).join("2026-10-20 10.00 Dial Up"));
     assert!(!t.exists());
     assert_eq!(lib.find("Daytona").unwrap().takes.len(), 1);
     lib.delete_take(&moved).unwrap();
@@ -1366,14 +1349,13 @@ fn takes_are_renamed_moved_deleted_added_and_replaced() {
     )
     .unwrap();
     fs::write(kept.join("session.toml"), "audio = false\n").unwrap();
-    assert!(lib.replace_take(&second, &kept).unwrap().is_none());
+    assert!(lib.put_kept(&second, &kept).unwrap().is_none());
     assert!(crate::analysis_take::is_analysis_only(&second));
     assert!(!kept.exists());
     assert_eq!(fs::read_dir(b.join(TAKES)).unwrap().count(), 2);
 
     // A second copy of the app changes none of it.
     let mut other = Library::open(&root).unwrap();
-    assert!(other.rename_take(&copy, "x").is_err());
     assert!(other.delete_take(&copy).is_err() && copy.exists());
     drop(lib);
     let _ = fs::remove_dir_all(&root);
@@ -1638,7 +1620,7 @@ fn only_a_kept_take_beside_it_replaces_a_take() {
     let not_kept = t.with_file_name(".not-kept");
     fs::create_dir_all(&not_kept).unwrap();
     for kept in [&elsewhere, &not_kept] {
-        let e = lib.replace_take(&t, kept).unwrap_err();
+        let e = lib.put_kept(&t, kept).unwrap_err();
         assert!(e.contains("is not a kept take beside it"), "{e}");
         assert!(t.join("take_part01-001.flac").is_file() && kept.exists());
     }
@@ -1653,7 +1635,7 @@ fn only_a_kept_take_beside_it_replaces_a_take() {
     );
     let beside = elsewhere.join(".kept");
     kept_at(&beside);
-    let e = lib.replace_take(&outside, &beside).unwrap_err();
+    let e = lib.put_kept(&outside, &beside).unwrap_err();
     assert!(e.contains("is not a take of these watches"), "{e}");
     assert!(outside.join("take_part01-001.flac").is_file() && beside.exists());
     assert!(!is_positions_test(&t));
@@ -1671,6 +1653,33 @@ fn only_a_kept_take_beside_it_replaces_a_take() {
     assert_eq!(take_test(&t), Some(TakeTest::Positions));
     let _ = fs::remove_dir_all(&root);
     let _ = fs::remove_dir_all(&elsewhere);
+}
+
+/// Which positions a take's Positions Test was of, from its results file:
+/// its `stops`, or the six or ten by the positions read; a stop only a
+/// later build knows reads as none, and a file that can't be read is
+/// refused, not taken for the six (#3727).
+#[test]
+fn a_takes_test_says_which_positions_it_was_of() {
+    use crate::session::Position::{H1h30, CB};
+    let dir = std::env::temp_dir().join(format!("otg-lib-test-list-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    assert_eq!(positions_test_list(&dir), Ok(None));
+    let list = |text: &str| {
+        fs::write(dir.join(POSITIONS_TEST_FILE), text).unwrap();
+        positions_test_list(&dir)
+    };
+    let picked = r#"{"positions": [{"position": "DD"}], "stops": ["CB", "1H30"]}"#;
+    assert_eq!(list(picked), Ok(Some(vec![CB, H1h30])));
+    let six = r#"{"positions": [{"position": "DD"}, {"position": "CR"}]}"#;
+    assert_eq!(list(six), Ok(Some(Position::ALL.to_vec())));
+    let later = r#"{"positions": [{"position": "DD"}], "stops": [{"spiral": 1}]}"#;
+    assert_eq!(list(later), Ok(Some(Position::ALL.to_vec())));
+    assert_eq!(list("{}"), Ok(None));
+    let refused = list("{").unwrap_err();
+    assert!(refused.contains(POSITIONS_TEST_FILE), "{refused}");
+    let _ = fs::remove_dir_all(&dir);
 }
 
 /// Two programs adding a take of one name to one watch at once (the app,
@@ -2580,7 +2589,6 @@ fn a_take_being_recorded_is_not_renamed_moved_deleted_or_replaced() {
     };
     let before = files(&t);
     let refused = |e: String| assert!(e.contains("is being recorded now"), "{e}");
-    refused(lib.rename_take(&t, "Other").unwrap_err());
     refused(lib.move_take(&t, &b_id).unwrap_err());
     refused(lib.delete_take(&t).unwrap_err());
     let kept = crate::analysis_take::kept_beside(&t);
@@ -2592,7 +2600,7 @@ fn a_take_being_recorded_is_not_renamed_moved_deleted_or_replaced() {
     )
     .unwrap();
     fs::write(kept.join("session.toml"), "audio = false\n").unwrap();
-    refused(lib.replace_take(&t, &kept).unwrap_err());
+    refused(lib.put_kept(&t, &kept).unwrap_err());
     assert!(!crate::analysis_take::is_analysis_only(&t));
     assert_eq!(files(&t), before);
     assert!(lib.find("Daytona").unwrap().takes.is_empty());
@@ -2607,8 +2615,8 @@ fn a_take_being_recorded_is_not_renamed_moved_deleted_or_replaced() {
 }
 
 /// A recording that never finished (a crash) leaves its empty lock file
-/// beside its take: renaming, moving, deleting or replacing the take takes
-/// the file with it, and one already left with no take next to it doesn't
+/// beside its take: moving, deleting or replacing the take takes the file
+/// with it, and one already left with no take next to it doesn't
 /// keep a watch from being taken back. A held lock and a `.lock` file with
 /// something in it both do (#2580).
 #[test]
@@ -2648,11 +2656,6 @@ fn a_crashed_recordings_lock_file_goes_with_its_take() {
     };
 
     let t = crashed(&mut lib);
-    let t = lib.rename_take(&t, "Renamed").unwrap();
-    assert_eq!(locks(&a), 0, "renamed");
-    lib.delete_take(&t).unwrap();
-
-    let t = crashed(&mut lib);
     let t = lib.move_take(&t, &b_id).unwrap();
     assert_eq!((locks(&a), locks(&b)), (0, 0), "moved");
     lib.delete_take(&t).unwrap();
@@ -2663,7 +2666,7 @@ fn a_crashed_recordings_lock_file_goes_with_its_take() {
     fs::create_dir_all(&analysis).unwrap();
     fs::write(analysis.join(crate::analysis_take::HEADER), "{}").unwrap();
     fs::write(kept.join("session.toml"), "audio = false\n").unwrap();
-    assert_eq!(lib.replace_take(&t, &kept).unwrap(), None);
+    assert_eq!(lib.put_kept(&t, &kept).unwrap(), None);
     assert_eq!(locks(&a), 0, "replaced");
     lib.delete_take(&t).unwrap();
 
@@ -2679,7 +2682,7 @@ fn a_crashed_recordings_lock_file_goes_with_its_take() {
     let note = a.join("One.lock");
     fs::write(&note, "a note of someone's").unwrap();
     lib.scan();
-    let two = lib.rename_take(&one, "Two").unwrap();
+    let two = lib.move_take(&one, &b_id).unwrap();
     assert_eq!(fs::read_to_string(&note).unwrap(), "a note of someone's");
     fs::remove_file(&note).unwrap();
     lib.delete_take(&two).unwrap();
@@ -2851,4 +2854,44 @@ fn a_take_keeps_the_stand_notes_its_entries_give() {
     fs::write(dir.join("session.toml"), clean).unwrap();
     assert!(read_take(&dir, 0).unwrap().stand_notes.is_empty());
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// A take whose Power Reserve results can't be read is listed as Power
+/// Reserve with no position and no figures, never as a take of the first
+/// position its session file names (Walter 299 on #3752): a turned run
+/// whose visits can't be placed, and a damaged file.
+#[test]
+fn a_run_that_cant_be_read_is_listed_with_no_position_or_figures() {
+    use crate::power_reserve::{cycle::Cycle, write, Ending, Heard, Results, FILE};
+    let dir = scratch("refused").join("2026-12-23 10.00 Power Reserve");
+    take(&dir, &[("a.flac", "DU")], 1, "2026-12-23T18:00:00Z");
+    let mut c = Cycle::start(&[Position::CH, Position::CB], 6.0, 20.0, 0.0).unwrap();
+    c.turned(26.0, 27.0);
+    let heard = Heard {
+        first_s: Some(0.0),
+        last_s: Some(90.0),
+        ..Heard::default()
+    };
+    let mut r = Results::of(&heard, Ending::ByHand, "", "DU", true, |s| s).unwrap();
+    c.keep(&mut r);
+    write(&dir, &r).unwrap();
+    let mut about: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join(take::RECORD)).unwrap()).unwrap();
+    let mut lists = |gap: serde_json::Value| {
+        about["breaks"] = serde_json::json!([{ "frame": 10, "audio_s": 1.0, "gap_s": gap }]);
+        fs::write(dir.join(take::RECORD), about.to_string()).unwrap();
+        read_take(&dir, 0).unwrap()
+    };
+    let t = lists(serde_json::json!(40.0));
+    assert!(t.power_reserve.is_some() && t.is_power_reserve(), "{t:?}");
+    let refused = lists(serde_json::Value::Null);
+    fs::write(dir.join(FILE), "{").unwrap();
+    for t in [refused, lists(serde_json::json!(40.0))] {
+        assert!(t.power_reserve.is_none() && t.is_power_reserve(), "{t:?}");
+        assert!(t.positions.is_empty() && t.at_end.is_some(), "{t:?}");
+        let facts = t.facts(None);
+        assert_eq!(facts[..2], ["Power Reserve", "Its results can't be read"]);
+        assert!(!facts.join(" ").contains("s/d"), "{facts:?}");
+    }
+    let _ = fs::remove_dir_all(dir.parent().unwrap());
 }

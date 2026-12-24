@@ -16,8 +16,23 @@ impl LiveAnalyzer {
     /// rate ([`Self::other_watch_to`]). The watch verdict looks back to
     /// the latest of them.
     pub(super) fn heard_cuts(&self, t: f64) -> Cuts<'static> {
+        self.cuts_and(None, t)
+    }
+
+    /// The cuts a pass judges the timing between at `t` seconds:
+    /// [`Self::heard_cuts`], and where sound was last lost
+    /// ([`Self::skip`]). A beat lost there with no time counted steps the
+    /// beats, and judged across the step the watch was heard and lost by
+    /// turns, each time a jump (#3500). The readings and the verdict go on
+    /// across it as before.
+    pub(super) fn pass_cuts(&self, t: f64) -> Cuts<'static> {
+        self.cuts_and(self.skipped_at, t)
+    }
+
+    fn cuts_and(&self, skipped_at: Option<f64>, t: f64) -> Cuts<'static> {
         let breaks: Vec<Break> = self
             .given_breaks()
+            .chain(skipped_at)
             .map(|audio_s| Break {
                 audio_s,
                 gap_s: 0.0,
@@ -89,6 +104,15 @@ impl LiveAnalyzer {
         });
         if self.lock_off_standard(end_s) {
             r.read_off_standard();
+        }
+        // Inside an opened take's other watch no beat is read at the
+        // take's rate: that watch's rate is named, never "no regular beat"
+        // (Norm on #3450).
+        let other = |o: &&crate::other_rate::OtherRate| o.from_s <= end_s && end_s <= o.to_s;
+        if let Some(o) = self.log_other_rates.iter().find(other) {
+            (r.watch_heard, r.listening) = (false, None);
+            (r.caveats).retain(|c| !matches!(c, Caveat::NoWatch { .. }));
+            measure::add(&mut r.caveats, (*o).into());
         }
         r
     }
@@ -285,7 +309,7 @@ impl LiveAnalyzer {
         // the beat rate is set anew, waits for beats (Walter on #2319).
         let shown = read && sides_known && !no_beat(bph, fit.map_or(0, |f| f.beats_used));
         self.say_beat_error(&mut caveats, beat_error_source, &figures, shown);
-        self.window_caveats(&mut caveats, masked_s);
+        self.window_caveats(&mut caveats, masked_s, end_s);
         let whole = holes.whole(&self.beats, window_from, end_s, GAP_S);
         LiveReading {
             bph_set: self.cfg.analysis.bph,
@@ -422,11 +446,11 @@ impl LiveAnalyzer {
 
     /// A reading's caveats of its window: the seconds masked in it, and
     /// the rebuild's, where it kept its lock template.
-    fn window_caveats(&self, caveats: &mut Vec<Caveat>, masked_s: f64) {
+    fn window_caveats(&self, caveats: &mut Vec<Caveat>, masked_s: f64, end_s: f64) {
         if masked_s > 0.0 {
             measure::add(caveats, Caveat::Masked { seconds: masked_s });
         }
-        self.add_rebuild_caveat(caveats);
+        self.add_rebuild_caveat(end_s, caveats);
     }
 
     /// [`Self::heard_or_found`], where `fit_span`, with a long reading on a

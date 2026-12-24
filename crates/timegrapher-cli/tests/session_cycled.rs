@@ -165,6 +165,10 @@ fn check_the_rest(doc: &Value) {
     assert_eq!(report["isochronism"], json!([]));
     assert_eq!(report["states"][0]["run"], RUN);
     assert_eq!(report["run_note"], NOTE);
+    // Over the positions the run was set to go round, Crown Up unread (#3727).
+    assert_eq!(report["test_positions"], json!(["CH", "CB", "3H"]));
+    let x = report["states"][0]["x"].as_f64().unwrap();
+    assert!((x - 1.0).abs() < 3.0, "{x}");
 }
 
 /// The readings' table stays in line under its heading, with a Wind column

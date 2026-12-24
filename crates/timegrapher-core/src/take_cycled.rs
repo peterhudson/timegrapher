@@ -159,6 +159,29 @@ fn before_run(m: &Manifest) -> impl Iterator<Item = CycledLeft> + '_ {
     })
 }
 
+/// The positions the take `m` in `base` was a test of, read or not: a
+/// Positions Test's ([`library::positions_test_list`]), or those a cycled
+/// run was set to go round, several of them. `None` for any other take,
+/// and for recordings listed by hand (#3727).
+///
+/// [`library::positions_test_list`]: crate::library::positions_test_list
+pub fn test_positions(base: &Path, m: &Manifest) -> Result<Option<Vec<Position>>, String> {
+    if let Some(list) = crate::library::positions_test_list(base)? {
+        return Ok(Some(list));
+    }
+    let run = cycled_run(base, m)?;
+    let cycle = run.and_then(|r| r.cycle).filter(|c| c.several().is_some());
+    Ok(cycle.map(|c| {
+        let mut list: Vec<Position> = Vec::new();
+        for p in c.positions.iter().filter_map(|p| Position::parse(p)) {
+            if !list.contains(&p) {
+                list.push(p);
+            }
+        }
+        list
+    }))
+}
+
 /// The visits of a cycled `run`, `None` for a run in one position.
 fn visits_of(run: &Results) -> Option<&[Visit]> {
     let visits = &run.cycle.as_ref()?.visits[..];
@@ -306,7 +329,10 @@ fn left(position: Position, measured_s: f64, own: &[&Visit], end_s: f64) -> Opti
         why: if let Some(why) = last.left_out {
             NoReading::Slipped(why)
         } else if measured_s > 0.0 {
-            NoReading::Short { measured_s }
+            NoReading::Short {
+                measured_s,
+                length_s: last.to_s.unwrap_or(end_s).min(end_s) - last.from_s,
+            }
         } else {
             NoReading::Nothing
         },

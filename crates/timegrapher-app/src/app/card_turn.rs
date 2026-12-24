@@ -96,7 +96,9 @@ impl TimegrapherApp {
     /// sent no servo a move (`moved`) the watch is where it was, so what
     /// listens goes on (Hugh 211 on #3625), the status bar saying so of a
     /// stand not set up or not connected; but one whose set-up `changed` has
-    /// that position elsewhere now, and turns there.
+    /// that position elsewhere now, and turns there. Moved and left not set
+    /// up, it can't turn back: a plain Listen goes on with its position not
+    /// known (Hugh 211 on #3657), and a test stops.
     pub(super) fn card_after_set_up(&mut self, moved: bool, changed: bool) {
         let Some(id) = self.station().stand.clone() else {
             return;
@@ -108,6 +110,9 @@ impl TimegrapherApp {
             if !changed {
                 return self.stand_motion(&id).set_lost(false);
             }
+        } else if self.position_editable() && self.card_owes_turn_back() && stand_turn::unready(&id)
+        {
+            return self.info_msg(words::CARD_NOT_SET_UP.into());
         }
         self.card_turns_back();
     }
@@ -164,11 +169,11 @@ impl TimegrapherApp {
         if self.reserve_running() && self.plan_running() {
             // The plan stops on it, saying why.
             self.bench.test.reserve_fault = Some(said);
-            return self.stop_listening();
+            return self.plan_ends_reserve();
         }
         let said = match self.reserve_running() {
             true => format!("The Power Reserve Test stopped\n{said}"),
-            false => said,
+            false => reserve_cycle::turn_failed(&why),
         };
         if self.running() {
             self.stop_listening();
@@ -418,11 +423,12 @@ impl TimegrapherApp {
                     // no position until it turns (Hugh 211 on #3449).
                     self.card_takes(at);
                     self.follow_not_known();
-                    if self.position_not_known() {
-                        return self.error(reserve_cycle::couldnt_turn(&why));
+                    let mut said = reserve_cycle::turn_failed(&why);
+                    if !self.position_not_known() {
+                        said += " ";
+                        said += &words::card_back(at.name_in(self.position_names));
                     }
-                    let back = words::card_back(at.name_in(self.position_names));
-                    return self.error(format!("{} {back}", reserve_cycle::couldnt_turn(&why)));
+                    return self.error(said);
                 }
             }
         }

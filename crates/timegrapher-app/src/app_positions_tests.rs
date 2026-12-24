@@ -2400,7 +2400,8 @@ fn other_rate_rows(app: &TimegrapherApp, when: &str) {
     );
     assert!(
         m.caveats
-            .contains(&Caveat::OtherRateHeard { heard: 21_600 }),
+            .iter()
+            .any(|c| matches!(c, Caveat::OtherRateHeard { heard: 21_600, .. })),
         "{when}: {:?}",
         m.caveats
     );
@@ -2848,9 +2849,18 @@ fn a_settle_past_an_opened_takes_last_position_is_named_on_the_strip() {
     let mut app = super::whole_tests::opened_take(&dir);
     assert!(app.marks_opened(), "{:?}", app.message);
     app.bench.panes_view.strip.span_s = 20.0;
-    app.bench.panes_view.strip_end = Some(46.0);
-    let cards = app.cards_unheard().map(|c| c.0);
-    assert_eq!(cards.as_deref(), Some("Settling, 2 s"));
+    // What Stop Test cut short says so too (#3684); not moved back, the
+    // cards read the last figures measured.
+    let mut says = |at: Option<f64>| {
+        app.bench.panes_view.strip_end = at;
+        app.cards_unheard().map(|c| c.0)
+    };
+    assert_eq!(says(None), None);
+    for at in [26.0, 50.0, 60.0] {
+        assert_eq!(says(Some(at)).as_deref(), Some(guided::NOT_USED), "{at}");
+    }
+    assert_eq!(says(Some(24.0)), None, "measured");
+    assert_eq!(says(Some(46.0)).as_deref(), Some("Settling, 2 s"));
     let said = hovers_over(&mut app, |app, ui| app.strip_pane(ui), &["Settling"]);
     let want = "Settling, 20 s: not read";
     assert!(said.iter().any(|h| h == want), "{said:?}");

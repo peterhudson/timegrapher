@@ -24,8 +24,9 @@ const STOP_S: f64 = 50.0;
 
 /// Seconds of each stop for a test that checks only an error or that no
 /// trial is found, never a figure from the readings: shorter stops keep
-/// the fixture cheap (Vernon 320 on #3212, #3215).
-const SHORT_S: f64 = 10.0;
+/// the fixture cheap (Vernon 320 on #3212, #3215). The 10 s a stop is
+/// read from, after its 5 s Settle (Norm 263 on #3006).
+const SHORT_S: f64 = 15.0;
 
 /// A Dynamic Poise take in `dir`: the eight stops end to end in one
 /// recording at 280°, the rate wave `size` s/d, fastest at 9H, each rate

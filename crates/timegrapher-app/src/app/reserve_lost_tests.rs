@@ -1,0 +1,236 @@
+//! A cycled run whose app loses sound (#3729, Norm 262): the visit runs
+//! later by what was lost, and the loss is no stop of the watch. Its take
+//! opens with every visit where it was heard, by a file kept before #3735
+//! too.
+
+use super::reserve_rounds_tests::{heard_in, Watch};
+use super::*;
+use timegrapher_core::power_reserve::Visit;
+
+/// A visit of 5 s of Settle and 20 s measured that loses 40 s of sound
+/// part way turns once it has measured its 20 s, and the next one, losing
+/// more than the ten minutes that end a run, does the same: no stop is
+/// listed and the run goes on.
+#[test]
+fn a_visit_that_loses_sound_is_still_measured_whole() {
+    let chosen = ["DU", "DD"].map(String::from).to_vec();
+    let cycle = Step::cycle(
+        RunDownPositions::Chosen(chosen),
+        plan::Until::ForH { h: 5.0 },
+    );
+    let plan = Plan {
+        name: "Lost".into(),
+        steps: vec![cycle.timed(5.0, 20.0)],
+    };
+    let mut b = bench("lost-sound", &[plan]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run began", |a| a.reserve_running());
+    hear_run(&mut b, 15, 0, T0);
+    for (heard_s, lost_s) in [(15, 40), (43, 700)] {
+        let tx = b.input.as_ref().unwrap();
+        tx.send(Event::Lost(48_000 * lost_s)).unwrap();
+        hear_run_on(&mut b, heard_s, 28, 0, T0 + 100.0);
+    }
+    let live = b.app.bench.recording.live.as_ref().unwrap();
+    assert_eq!(live.lost(), [(15.0, 55.0), (83.0, 783.0)]);
+    let visits = b.app.reserve_visits().unwrap();
+    let codes: Vec<_> = visits.iter().map(|v| v.position.as_str()).collect();
+    assert_eq!(codes, ["DU", "DD", "DU"]);
+    // Read every two seconds, so a turn starts within two of its due.
+    for (v, lost_s) in visits.iter().zip([40.0, 700.0]) {
+        let heard_s = v.to_s.unwrap() - v.measure_from_s - lost_s;
+        assert!((20.0..=23.0).contains(&heard_s), "{heard_s} s in {v:?}");
+    }
+    let t = b.app.bench.test.reserve.as_ref().unwrap();
+    assert!(t.running() && t.heard.pauses.is_empty(), "{:?}", t.heard);
+}
+
+/// An input that fails just after sound was lost, before the run is read
+/// again: the loss is no pause and no stop of the watch. The run waits for
+/// where to keep it, and a crash then opens it with its visits where they
+/// were heard, though more sound was lost in the first.
+#[test]
+fn a_run_whose_input_fails_after_a_loss_opens_as_it_ended() {
+    let mut b = bench("lost-failed", &[]);
+    b.timings(5.0, 20.0);
+    b.app.new_take(NewTake::PowerReserve, false);
+    b.app.watches_view.watch_open = None;
+    b.app.bench.test.reserve_positions = RunDownPositions::CycleSix;
+    b.app.start_reserve_asked(true);
+    b.until(T0, "the run began", |a| a.reserve_running());
+    hear_run(&mut b, 15, 0, T0);
+    let tx = b.input.as_ref().unwrap();
+    tx.send(Event::Lost(48_000 * 70)).unwrap();
+    hear_run_on(&mut b, 15, 28, 0, T0 + 100.0);
+    let heard = b.app.reserve_visits().unwrap().to_vec();
+    assert_eq!(heard.len(), 2, "{heard:?}");
+    b.app.bench.recording.live.as_mut().unwrap().skip(700.0);
+    assert!(b.app.reserve_input_failed(false));
+    let results = |a: &TimegrapherApp| {
+        let t = a.bench.test.reserve.as_ref().expect("the run");
+        t.results.clone().expect("its results")
+    };
+    let ended = results(&b.app);
+    assert_eq!(ended.ending, core_reserve::Ending::InputFailed);
+    assert!(ended.pauses.is_empty(), "{:?}", ended.pauses);
+
+    let kept = b.app.bench.session.recorder.as_ref().unwrap().dir();
+    let written = std::fs::read_to_string(kept.join(core_reserve::FILE)).unwrap();
+    let app = opened_after_a_crash(kept, &b.base.join("crashed"));
+    let opened = results(&app);
+    assert_eq!(opened.to_json(), written, "on the sound's clock already");
+    assert_eq!(opened.ending, ended.ending);
+    let from = |v: &[Visit]| v[1].measure_from_s;
+    let moved = from(&heard) - from(&opened.cycle.unwrap().visits);
+    assert!((moved - 70.0).abs() < 0.01, "moved by {moved} s");
+}
+
+/// At the current position each 20 s is read as one stretch, and the one
+/// that lost sound isn't whole, which the plan's rules pass over.
+#[test]
+fn a_plans_stretch_at_the_current_position_that_lost_sound_is_not_whole() {
+    let cycle = Step::cycle(RunDownPositions::Current, plan::Until::ForH { h: 5.0 });
+    let plan = Plan {
+        name: "Lost".into(),
+        steps: vec![cycle.timed(5.0, 20.0)],
+    };
+    let mut b = bench("lost-current", &[plan]);
+    b.app.start_plan_at(T0);
+    b.run_held_for(5.0, 20.0);
+    b.until(T0, "the run began", |a| a.reserve_running());
+    hear_run(&mut b, 30, 0, T0);
+    let tx = b.input.as_ref().unwrap();
+    tx.send(Event::Lost(48_000 * 8)).unwrap();
+    hear_run_on(&mut b, 30, 45, 0, T0 + 100.0);
+    let reads = b.app.plan_reads(T0 + 100.0);
+    let whole: Vec<bool> = reads.iter().map(|r| r.whole).collect();
+    assert_eq!(whole, [true, false, true], "{reads:?}");
+}
+
+/// Each position's seconds measured and its amplitude, as This Take has
+/// them: Dial Up, then Crown Left.
+fn read(app: &TimegrapherApp) -> [(f64, f64); 2] {
+    let table = app.free_table(&egui::Context::default()).unwrap();
+    [CorePosition::CH, CorePosition::H6].map(|p| {
+        let label = guided::position_label(p);
+        let row = table.rows.iter().find(|r| r.0 == label).unwrap();
+        let guided::FreeCell::Read(_, Some(amplitude), _) = row.2 else {
+            panic!("{label}: {:?}", row.2);
+        };
+        (row.1, amplitude)
+    })
+}
+
+/// The watch, 290 degrees in Dial Up, 250 in Crown Left and 200 between, is
+/// heard in its place in each while sound is lost in a visit, in a Settle
+/// and in a turn: running, in its take opened, in one kept before #3735,
+/// and in the one a crash leaves.
+#[test]
+fn a_run_that_lost_sound_opens_with_each_visit_where_it_was_heard() {
+    let cycle = Step::cycle(
+        RunDownPositions::Chosen(vec!["CH".into(), "6H".into()]),
+        plan::Until::ForH { h: 5.0 },
+    );
+    let plan = Plan {
+        name: "Lost".into(),
+        steps: vec![cycle.timed(5.0, 20.0)],
+    };
+    let mut b = bench("lost-opened", &[plan]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run began", |a| a.reserve_running());
+    let mut watch = Watch::new(200);
+    let tx = b.input.clone().unwrap();
+    let mut lost: Vec<&str> = Vec::new();
+    let mut k = 0;
+    let visits = |b: &Bench| b.app.reserve_visits().unwrap_or_default().to_vec();
+    while visits(&b).len() < 6 {
+        assert!(k < 190, "{lost:?} {:?}", visits(&b));
+        let v = visits(&b);
+        let now = b.app.heard_s();
+        let turning = b.turns().len() > v.len();
+        let next = v.last().and_then(|at| match (v.len(), lost.len()) {
+            (1, 0) if now > at.measure_from_s + 8.0 => Some("measuring"),
+            (3, 1) if now > at.from_s + 1.0 => Some("settling"),
+            (3, 2) if turning => Some("turning"),
+            _ => None,
+        });
+        if let Some(when) = next {
+            lost.push(when);
+            tx.send(Event::Lost(48_000 * 70)).unwrap();
+        }
+        let samples = watch.second(heard_in(&b.app));
+        let at = b.clock + std::time::Duration::from_secs(k);
+        let block = timegrapher_core::capture::Block { samples, at };
+        tx.send(Event::Audio(block)).unwrap();
+        for _ in 0..500 {
+            b.app.poll_for(std::time::Duration::from_millis(50));
+            if b.app.heard_s() >= now + 0.9 {
+                break;
+            }
+        }
+        b.app.bench.recording.audio_at = Some(Instant::now());
+        b.app.reserve_follow();
+        b.app.plan_tick_at(T0 + k as f64);
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        k += 1;
+    }
+    assert_eq!(lost, ["measuring", "settling", "turning"]);
+    let right = |rows: [(f64, f64); 2], when: &str| {
+        // Three visits in Dial Up and two in Crown Left.
+        for ((heard_s, amplitude), (n, was)) in rows.into_iter().zip([(3.0, 290.0), (2.0, 250.0)]) {
+            assert!((amplitude - was).abs() < 2.0, "{when}: {rows:?}");
+            let each = heard_s / n;
+            assert!((19.0..=23.0).contains(&each), "{when}: {rows:?}");
+        }
+    };
+    right(read(&b.app), "running");
+    let heard = visits(&b);
+    let ran_on = b.app.bench.test.reserve.as_ref().unwrap().heard.clone();
+
+    // What a crash now would leave.
+    b.app.wait_for_so_far();
+    b.app.keep_cycle_so_far();
+    b.app.wait_for_so_far();
+    let rec = b.app.bench.session.recorder.as_mut().unwrap();
+    rec.flush().unwrap();
+    let kept = rec.dir().to_path_buf();
+    right(
+        read(&opened_after_a_crash(&kept, &b.base.join("crashed"))),
+        "crashed",
+    );
+
+    b.app.stop_plan_at(T0 + 900.0);
+    b.until_within(T0 + 900.0, "the cycle kept its take", 120, |a| {
+        let r = &a.bench.test.plan_run.as_ref().unwrap().run;
+        r.steps[0].take.is_some()
+    });
+    let results = run_down_results(&b, 0);
+    let spans = |v: &[Visit]| -> Vec<f64> {
+        let closed = v.iter().filter_map(|v| Some(v.to_s? - v.measure_from_s));
+        closed.collect()
+    };
+    let kept = spans(&results.cycle.as_ref().unwrap().visits);
+    assert!(kept.iter().all(|s| (19.0..=23.0).contains(s)), "{kept:?}");
+    assert!(spans(&heard)[0] > 90.0, "heard on a clock that ran on");
+    assert_eq!(results.hours[0].span_s, results.run_s);
+
+    let take = b.run().steps[0].take.clone().unwrap();
+    let dir = b.watch_dir.join(library::TAKES).join(take);
+    let open = |b: &mut Bench| {
+        b.app.open_recording(&dir, false);
+        let opened = |a: &TimegrapherApp| a.bench.recording.batch.is_none();
+        b.until_within(T0 + 900.0, "the take opened", 120, opened);
+        read(&b.app)
+    };
+    right(open(&mut b), "opened");
+
+    // As the app kept it before: on the clock it was heard on, unmarked.
+    let mut old = results.clone();
+    old.times = None;
+    (old.first_beat_s, old.last_beat_s) = (ran_on.first_s.unwrap(), ran_on.last_s.unwrap());
+    old.cycle.as_mut().unwrap().visits = heard;
+    let file = dir.join(core_reserve::FILE);
+    std::fs::write(&file, old.to_json()).unwrap();
+    right(open(&mut b), "kept before");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), old.to_json());
+}

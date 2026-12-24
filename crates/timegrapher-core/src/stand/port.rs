@@ -148,10 +148,10 @@ pub(crate) fn list() -> Result<Vec<ControllerInfo>, PortError> {
 }
 
 /// The USB ports among `ports`, each known by its serial number or, when
-/// it reports none, its path. One board listed twice under one serial
-/// number (macOS lists `/dev/cu.*` and `/dev/tty.*` for each) is one
-/// controller, opened by its `cu.` name: the `tty.` one waits for a
-/// modem line a USB board never raises.
+/// it reports none, its path. One board listed twice (macOS lists
+/// `/dev/cu.*` and `/dev/tty.*` for each, #3631) is one controller,
+/// opened by its `cu.` name: the `tty.` one waits for a modem line a USB
+/// board never raises.
 fn usb_controllers(ports: Vec<serialport::SerialPortInfo>) -> Vec<ControllerInfo> {
     let mut out: Vec<ControllerInfo> = Vec::new();
     for c in usb_ports(ports) {
@@ -178,7 +178,7 @@ fn usb_ports(ports: Vec<serialport::SerialPortInfo>) -> Vec<ControllerInfo> {
                     .filter(|s| !s.is_empty());
                 let key = match serial {
                     Some(s) => ControllerKey::Serial(s),
-                    None => ControllerKey::Port(p.port_name.clone()),
+                    None => ControllerKey::Port(p.port_name.replacen("/dev/tty.", "/dev/cu.", 1)),
                 };
                 Some(ControllerInfo {
                     port: p.port_name,

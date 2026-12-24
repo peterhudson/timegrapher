@@ -779,6 +779,19 @@ pub fn wall(breaks: &[Break], t: f64) -> f64 {
         .sum::<f64>()
 }
 
+/// The audio second of a take at `t` true seconds, [`wall`] the other way:
+/// a second inside a gap is the break's.
+pub fn sound_at(breaks: &[Break], t: f64) -> f64 {
+    let mut before = 0.0;
+    for b in breaks {
+        if t - before <= b.audio_s {
+            break;
+        }
+        before = (before + b.gap_s.max(0.0)).min(t - b.audio_s);
+    }
+    t - before
+}
+
 /// Whether a stretch from `start` to `end` (audio seconds) spans a break.
 pub fn straddles(breaks: &[Break], start: f64, end: f64) -> bool {
     breaks.iter().any(|b| start < b.audio_s && b.audio_s < end)
@@ -1127,6 +1140,32 @@ mod tests {
         assert_eq!(held_step(0.5, &[4.0, 1.0, 3.0, 2.0, 9.0]), 2.5);
         assert_eq!(held_step(0.5, &[3.0, 1.0, 2.0]), 1.5);
         assert_eq!(held_step(1.0, &[7.0]), 6.0);
+    }
+
+    /// A second on true time is the sound's own by the gaps before it, one
+    /// inside a gap the break's, through breaks at one place, none of a
+    /// negative gap.
+    #[test]
+    fn a_true_second_is_placed_in_the_sound() {
+        let at = |audio_s, gap_s| Break { audio_s, gap_s };
+        let breaks = [at(10.0, 40.0), at(30.0, 5.0), at(30.0, 7.0), at(35.0, -2.0)];
+        for (t, sound) in [
+            (9.0, 9.0),
+            (10.0, 10.0),
+            (35.0, 10.0),
+            (50.0, 10.0),
+            (51.0, 11.0),
+            (70.0, 30.0),
+            (77.0, 30.0),
+            (82.0, 30.0),
+            (84.0, 32.0),
+            (99.0, 47.0),
+        ] {
+            assert_eq!(sound_at(&breaks, t), sound, "{t}");
+        }
+        for t in [0.0, 9.5, 10.5, 29.0, 33.0, 60.0] {
+            assert_eq!(sound_at(&breaks, wall(&breaks, t)), t);
+        }
     }
 
     /// A listed break is placed by its frame count when the sample rate is

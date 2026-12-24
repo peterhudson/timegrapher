@@ -135,6 +135,7 @@ struct Report {
     session_file: String,
     position: &'static str,
     wind_h: Option<f64>,
+    /// Seconds of sound recorded.
     seconds: f64,
     /// The recording was ended early by `--stop-file`.
     stopped_early: bool,
@@ -357,9 +358,17 @@ fn record(o: &Options) -> Result<(Options, Report, serde_json::Value), String> {
             ));
         }
     }
+    // Without a FOLDER, place() makes the session folder; one given is
+    // made with its first take, once the input has opened (#2840).
+    let made = o.folder.is_none() && !o.power_reserve;
     let placed = place(&mut o)?;
     let aside = placed.bph_set_aside.as_deref();
-    let (rep, settings) = record_in(&o, placed.watch, placed.reserve_take.as_deref(), aside)?;
+    let recorded = record_in(&o, placed.watch, placed.reserve_take.as_deref(), aside);
+    if recorded.is_err() && made {
+        // Only an empty folder goes: one holding a take is kept.
+        let _ = fs::remove_dir(o.dir());
+    }
+    let (rep, settings) = recorded?;
     Ok((o, rep, settings))
 }
 
@@ -412,12 +421,13 @@ fn record_in(
     watch_aside: Option<&str>,
 ) -> Result<(Report, serde_json::Value), String> {
     let pos = recorded_position(&o.position)?;
-    fs::create_dir_all(o.dir()).map_err(|e| format!("{}: {e}", o.dir().display()))?;
     let set = settings(o)?;
     say_watch_set_aside(&set, watch_aside);
 
     let started = recorder::utc(SystemTime::now());
     let (mut station, source, sample_rate, ending, stopped_early) = capture(o, pos, &set)?;
+    // The sound recorded, not the time asked for (#3475).
+    let seconds = station.recorded_s();
     // The take ends here: its last hour is kept as FLAC too.
     let dir = station.stop()?;
     // Filed into a library, a Power Reserve Test's recording is its take.
@@ -471,7 +481,7 @@ fn record_in(
         session_file: session_file.display().to_string(),
         position: pos.common(),
         wind_h: o.wind_h,
-        seconds: o.seconds,
+        seconds,
         stopped_early,
         source,
         sample_rate,
@@ -2457,6 +2467,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(r.ending, power_reserve::Ending::Stopped);
+        assert_eq!(r.times, Some(power_reserve::Times::Sound));
         assert_eq!(r.position, "CL");
         assert!((r.run_s - 120.0).abs() < 1.0, "{}", r.run_s);
         assert_eq!(r.hours.len(), 1);

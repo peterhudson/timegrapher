@@ -16,7 +16,8 @@ session file: `report.html` (self-contained), `summary.json` (every number
 in the report) and `readings.csv` (one row per recording), and the
 plain-text reports the app's **Save as Text…** saves (core
 `text_report`): `positions-report.txt` when a horizontal position was
-read or no 45° stop was, and `poise-report.txt` when a 45° stop was
+read, no 45° stop was, or the take is a test of
+[other positions](#a-test-of-other-positions), and `poise-report.txt` when a 45° stop was
 (core `Position::is_poise_only`; the eight upright stops' table, then
 the Dynamic Poise fit in words).
 Each reports the least wound state of wind's readings; with two states
@@ -343,8 +344,12 @@ in its Settle. Such an entry keeps only where it ended, so its left-out
 line reads `audio-001.flac, Dial Up (DU), to 13 s, left out: ended in
 Settle`; a left-out entry with both ends gives them, `0–13 s`.
 `timegrapher session` and `regress` leave it out with a note (`session`
-also lists it, and any entry whose given `settle_s` leaves it nothing, under
-"Left out" in its summary and report and in `left_out` in its JSON), the Watches list reads
+also lists it, any entry whose given `settle_s` leaves it nothing, and, in a
+take of two or more, any that holds under 10 s after its Settle, less masked
+time (#3006), under
+"Left out" in its summary and report and in `left_out` in its JSON).
+`regress` counts an entry left out for its given `settle_s` or for under
+10 s as a failed reading. The Watches list reads
 the last entry that has something to read, and a session file with
 nothing else to read is refused.
 
@@ -498,8 +503,11 @@ without its sound: it can't be measured again, and the waveform (the
 Scope pane and Replay) can't come back."), `sample_rate`,
 `bytes_per_frame` (of the sound, for reading `clock.csv`), `duration_s`,
 `bph`, `lift_deg`, `clipped_samples`, `jumps` (audio seconds where the
-beats jumped), `sided` (the jumps whose sides the sound told apart; the
-others are named by the beat count alone), `settings` (the analysis settings that shaped the beats:
+beats jumped), `sided` (the jumps and listed breaks whose sides the sound
+told apart; the other jumps' are named by the beat count alone),
+`other_rates` (each part where another watch was heard at another beat
+rate, left out of the beats: `bph`, `from_s`, `to_s`, audio seconds; left
+out with none, #3450), `settings` (the analysis settings that shaped the beats:
 `bph` as given, `lift_deg`, `lift_known`, `onset_fraction`,
 `escape_teeth`, `rate_window_s`, `amplitude_window_s`, the `envelope`'s
 `highpass_hz`, `notch_hz`, `smooth_s` and `burst_gate`, the stream's
@@ -620,8 +628,9 @@ After `settle_s` (default 20 s: the "20 s stabilisation time" of Witschi's
 of the recording or for `measure_s`. A `settle_s` given (on the entry, the
 session file or `--settle`) is kept as it is: an entry it leaves nothing
 of is left out with a note naming it, and the rest are read. The 20 s
-default takes at most half a stretch, so a short one still has something
-to read.
+default takes at most half a stretch, so a short recording of its own
+still has something to read. In a take of two or more, a stretch holding
+under 10 s after its Settle is left out.
 Each reading is:
 
 - rate from one fit over every beat (Tick and Tock fitted together),
@@ -745,7 +754,10 @@ the reader; the watchmaker skill discusses it.
 ## Characteristic values
 
 Per state of wind (readings with the same `wind_h` to a tenth of an
-hour, and those with none as one state of their own), following Witschi:
+hour, and those with none as one state of their own), over the six
+positions alone (DU, DD, CU, CD, CL, CR; readings at a 45° stop or typed
+angles are not in them) but in [a test of other
+positions](#a-test-of-other-positions), following Witschi:
 
 | Value | Meaning |
 | --- | --- |
@@ -753,6 +765,30 @@ hour, and those with none as one state of their own), following Witschi:
 | D, DV, DH | largest rate difference between positions; over vertical and horizontal positions only |
 | DVH | vertical mean minus horizontal mean (rate and amplitude) |
 | Di | 6H minus CH |
+
+### A test of other positions
+
+Recordings you list yourself are averaged over the six positions. The
+take of a Positions Test of other positions (its `positions-test.json`
+says which), or of a Cycle through several, is over the positions the
+test was of, as the app's table is (core
+`stop::table::positions_figures`), and `report.test_positions` lists
+them:
+
+- X, D, the mean amplitude and the largest beat error need two of its
+  positions read. D names how many it is over: "D over 2 stops".
+- XH and DH are given only when Dial Up and Dial Down are both among
+  them, and XV and DV only when all four of 3, 6, 9 and 12 Down are; the
+  45° positions are never in XV. Di needs its own two positions.
+- DVH, Im, Im\* and Ie need all six, and are over those alone. Each of
+  the test's positions read in two states has its own isochronism row.
+
+A value over positions the test wasn't of is left out of the text and of
+`report.html`, and is null in the JSON. One it was of, and which couldn't
+be read, is a dash. A position in the take that isn't one of the test's
+has its own reading and is in none of the values.
+
+### Between states of wind
 
 Across states of wind: isochronism per position (the change in rate,
 amplitude and beat error from the fullest to the least wound reading

@@ -145,8 +145,19 @@ pub fn lead(doc: &Value) -> Option<String> {
         }
         lines.push("Readings by position:".to_string());
         lines.extend(position_lines(&doc["readings"]));
-        for s in doc["report"]["states"].as_array().into_iter().flatten() {
-            lines.push(characteristic_values(s));
+        lines.extend(left_out_lines(&doc["left_out"]));
+        let states = doc["report"]["states"].as_array();
+        for s in states.into_iter().flatten() {
+            lines.push(characteristic_values(s, &doc["report"]));
+        }
+        // A test of other positions has its values over its own (#3727).
+        let of_the_six = !doc["report"]["test_positions"].is_array();
+        if of_the_six && states.is_some_and(|s| !s.is_empty()) {
+            // Core's own words for what they leave out (#3153).
+            let read = doc["readings"].as_array().into_iter().flatten();
+            let read = read.filter_map(|r| r["position"].as_str());
+            let read = read.filter_map(timegrapher_core::session::Position::parse);
+            lines.extend(timegrapher_core::session::six_only_note(read).map(String::from));
         }
         lines.extend(poise_lines(&doc["poise"]));
         // The two-amplitude comparison, whole, in core's words (#2672).
@@ -230,14 +241,17 @@ fn take_lines(take: &Value) -> Vec<String> {
     let mut lines =
         vec!["The take's session file lists this file; `session` reads it:".to_string()];
     lines.extend(position_lines(&take["readings"]));
-    for l in take["left_out"].as_array().into_iter().flatten() {
-        lines.push(format!(
-            "- {}: left out, {}",
-            position_name(l["position"].as_str().unwrap_or("")),
-            l["why"].as_str().unwrap_or("")
-        ));
-    }
+    lines.extend(left_out_lines(&take["left_out"]));
     lines
+}
+
+/// A line for each position left out (`left_out[]`), with its reason.
+fn left_out_lines(list: &Value) -> Vec<String> {
+    let line = |l: &Value| {
+        let name = position_name(l["position"].as_str().unwrap_or(""));
+        format!("- {name}: left out, {}", l["why"].as_str().unwrap_or(""))
+    };
+    list.as_array().into_iter().flatten().map(line).collect()
 }
 
 /// The figures the lead gives for each reading of an `analyze`
@@ -496,7 +510,7 @@ fn series(doc: &Value) -> Option<String> {
 
 /// Witschi's characteristic values for one state of wind, each named by
 /// what it compares, with its field in the JSON.
-fn characteristic_values(s: &Value) -> String {
+fn characteristic_values(s: &Value, report: &Value) -> String {
     let at = match s["wind_h"].as_f64() {
         Some(h) if h > 0.0 => format!(" after {h} h"),
         Some(_) => String::new(),
@@ -507,6 +521,14 @@ fn characteristic_values(s: &Value) -> String {
                 timegrapher_core::reading_text::state_words(None, run)
             )
         }
+    };
+    // A test not of the six names what its largest difference is over.
+    let read = s["positions"].as_array().into_iter().flatten();
+    let read = read.filter(|p| p["rate_s_per_day"].is_number()).count();
+    let difference = if report["test_positions"].is_array() {
+        format!("largest rate difference over {read} stops")
+    } else {
+        "largest rate difference between any two positions".into()
     };
     let mut parts = Vec::new();
     let mut say = |key: &str, what: &str, unit: &str, digits: usize, sign: bool| {
@@ -520,13 +542,7 @@ fn characteristic_values(s: &Value) -> String {
         }
     };
     say("x", "mean rate over the positions", " s/d", 1, true);
-    say(
-        "d_rate",
-        "largest rate difference between any two positions",
-        " s/d",
-        1,
-        false,
-    );
+    say("d_rate", &difference, " s/d", 1, false);
     say(
         "dvh_rate",
         "vertical minus horizontal rate (mean of the crown positions minus mean of dial up and dial down)",
@@ -714,6 +730,29 @@ mod tests {
         );
     }
 
+    /// A session leads with each stop left out and why, after those read
+    /// (Max 102 on #3606).
+    #[test]
+    fn a_session_leads_with_the_stops_left_out() {
+        let why = "5 s measured after settling, 10 s needed";
+        let doc = json!({
+            "schema": "timegrapher.session/1",
+            "readings": [{ "position": "DU", "measurement": {
+                "rate_s_per_day": 5.2, "amplitude_deg": 281.0,
+                "beat_error_unlock_ms": null, "beat_error_ms": -0.3 } }],
+            "left_out": [{ "position": "6H", "why": why }],
+        });
+        let s = lead(&doc).unwrap();
+        assert!(
+            s.starts_with(&format!(
+                "Readings by position:\n\
+                 - Dial Up (DU): rate +5.2 s/d, amplitude 281°, beat error 0.30 ms\n\
+                 - Crown Left (CL, 6H): left out, {why}"
+            )),
+            "{s}"
+        );
+    }
+
     /// The limits of a file its take lists are the take readings' own, not
     /// the whole file's: a take read on a measured clock has no clock caveat.
     #[test]
@@ -799,6 +838,27 @@ mod tests {
         }
         assert!(s.contains("largest amplitude difference between any two positions (not vertical against horizontal): 28.4° (d_amplitude)"), "{s}");
         assert!(s.contains("vertical minus horizontal amplitude (mean of the crown positions minus mean of dial up and dial down): -15.6° (dvh_amplitude)"), "{s}");
+    }
+
+    /// A test not of the six names how many stops its largest rate
+    /// difference is over (#3727).
+    #[test]
+    fn a_chosen_sets_difference_names_its_stops() {
+        let row = |p: &str, rate: f64| json!({ "position": p, "rate_s_per_day": rate });
+        let state = json!({ "wind_h": 0.0, "x": 1.0, "d_rate": 4.0,
+            "positions": [row("CB", 3.0), row("10H30", -1.0)] });
+        let doc = |report: Value| json!({ "schema": "timegrapher.session/1", "readings": [], "report": report });
+        let of_two = json!({ "test_positions": ["CB", "10H30"], "states": [state.clone()] });
+        let s = lead(&doc(of_two)).unwrap();
+        assert!(
+            s.contains("- largest rate difference over 2 stops: 4.0 s/d (d_rate)"),
+            "{s}"
+        );
+        let s = lead(&doc(json!({ "states": [state] }))).unwrap();
+        assert!(
+            s.contains("- largest rate difference between any two positions: 4.0"),
+            "{s}"
+        );
     }
 
     #[test]
@@ -890,6 +950,45 @@ mod tests {
         );
         assert!(s.contains("Characteristic values, wind not given:"), "{s}");
         assert!(!s.contains("full wind"), "{s}");
+    }
+
+    /// The characteristic values are over the six positions: a session
+    /// that also read a 45° stop or typed angles says they are not in
+    /// them, once, after the values. One of the six says nothing (#3153),
+    /// nor does a test of other positions, whose values are over its own.
+    #[test]
+    fn figures_that_leave_out_a_position_read_say_so() {
+        use timegrapher_core::session::{Position, SIX_ONLY_NOTE};
+        let typed = "Wrist Out (tilt 30°, rotation 90°)";
+        assert!(Position::parse(typed).unwrap().is_typed());
+        let read = |positions: &[&str]| {
+            let readings: Vec<Value> = positions
+                .iter()
+                .map(|p| {
+                    json!({ "position": p, "wind_h": null,
+                        "measurement": { "watch_heard": true, "rate_s_per_day": 4.0 } })
+                })
+                .collect();
+            json!({
+                "schema": "timegrapher.session/4",
+                "readings": readings,
+                "report": { "states": [{ "wind_h": null, "x": 4.0 }, { "wind_h": 24.0, "x": 5.0 }] },
+            })
+        };
+        let six = ["CH", "CB", "9H", "6H", "3H", "12H"];
+        for other in ["1H30", typed] {
+            let positions = [&six[..], &[other]].concat();
+            let mut doc = read(&positions);
+            let s = lead(&doc).unwrap();
+            assert_eq!(s.matches(SIX_ONLY_NOTE).count(), 1, "{other}: {s}");
+            let after = s.find("Characteristic values after 24 h").unwrap();
+            assert!(s.find(SIX_ONLY_NOTE).unwrap() > after, "{other}: {s}");
+            doc["report"]["test_positions"] = json!(positions);
+            let s = lead(&doc).unwrap();
+            assert!(!s.contains(SIX_ONLY_NOTE), "{other}: {s}");
+        }
+        let s = lead(&read(&six)).unwrap();
+        assert!(!s.contains(SIX_ONLY_NOTE), "{s}");
     }
 
     /// Positions read over a run the stand turned through them are said to

@@ -38,7 +38,7 @@ menu.
 | | **Save Results for 24 Hours…** | After a test at full wind: saves its results for the test 24 hours later. Saving the session keeps them too. | To compare later. |
 | | **Info** (the "i", at the right) | Opens a panel with how a take's table is read: what Duration leaves out, and when a position shows figures. | To check why a position's time or figures look short. |
 
-Settle and Each Position are kept between runs, and shared with the other guided tests: Dynamic Poise (chapter 20b) and the Complication Test (chapter 20c, where Each Position is called Each Stretch).
+Settle and Each Position are kept between runs, and shared with the other guided tests: Dynamic Poise (chapter 20b) and the Complication Test (chapter 20c, where Each Position is called Each Stretch). On a test's take opened again both are the test's own times, as plain words you can't change.
 
 ## Running a Test
 
@@ -167,7 +167,8 @@ way, filling in as you press the Current Position card. So a free take,
 in which you mark each position as you turn the watch, becomes a partial
 or full positions test. **Duration** is the time marked in each position,
 less the Settle at the start of each stretch and any masked time. Each figure carries its ± as the test's table writes it. A
-position needs 10 s before it shows figures ("Under 10 s"), and one never
+position needs 10 s in one go before it shows figures ("Under 10 s"): two
+shorter visits are not added up. One never
 marked reads "Not marked". While the watch settles after you move it,
 its position's row counts the Settle down, "Settling, 25 s", as the
 cards do, then shows its time climbing. A position you marked but never read,
@@ -184,7 +185,9 @@ position the Beat Error figures leave out.
 a take opened from the Watches view can be kept or sent as a test's
 results are. As the take had no guided test, they leave out when a test
 began and its settling and measuring times, and list the rows in the
-table's own order. They are greyed ("Nothing measured yet") only while
+table's own order. A Positions Test's take opened again shows the test's
+own table instead, headed **This Test**, with its rows in the test's order
+and From Average. The three are greyed ("Nothing measured yet") only while
 the table has no readings.
 
 Under the tables, one line says what to do next, such as "New Test leads

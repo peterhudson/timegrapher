@@ -4,6 +4,7 @@
 //! others.
 
 use super::*;
+use crate::other_rate::OtherRate;
 use crate::plan::run_down;
 use crate::power_reserve::cycle::Cycle;
 use crate::power_reserve::{hours, hours_of_run, Ending, Heard, LeftOut, Results};
@@ -145,6 +146,7 @@ impl Run {
             first_s: Some(0.0),
             last_s: Some(self.end_s),
             pauses: self.pauses.clone(),
+            lost: Vec::new(),
         };
         let mut r = Results::of(&heard, Ending::ByHand, "", "DU", false, |s| s).unwrap();
         self.cycle.keep(&mut r);
@@ -502,11 +504,18 @@ fn an_hour_is_never_read_for_longer_than_it_lasts() {
 #[test]
 fn a_round_reads_as_it_does_in_the_whole_run() {
     // Rounds of 2 min measured, under the 5 min a rate's noise takes.
-    let run = made(Make {
+    let mut run = made(Make {
         list: &["DU", "CL"],
         end_s: H,
         ..default_run()
     });
+    // Another watch heard for a while in the first visit (#3450).
+    let other = OtherRate {
+        bph: 21_600,
+        from_s: 30.0,
+        to_s: 45.0,
+    };
+    crate::other_rate::leave_out(&mut run.log, vec![other]);
     let sound = run.sound();
     let masked = left_out(run.cycle.visits(), run.end_s);
     let stops = measured(run.cycle.visits(), run.end_s);
@@ -517,6 +526,7 @@ fn a_round_reads_as_it_does_in_the_whole_run() {
             let span = (s.from_s, s.to_s);
             let m = session::measure_reading(&run.log, None, &[], &masked, span, &stops);
             assert_eq!((r.rate, r.amplitude), (m.rate_s_per_day, m.amplitude_deg));
+            assert_eq!(r.caveats, m.caveats);
             let (near, whole) = (r.ses, FigureSes::of(&m));
             assert!(whole.rate.is_some() && whole.amplitude.is_some());
             assert_eq!(near.rate, whole.rate, "{} at {span:?}", s.position);

@@ -89,6 +89,7 @@ fn made_at(bph: u32, visits: &[Visit], end_s: f64) -> BeatLog {
     BeatLog {
         lock_template_kept: false,
         rate_guessed: false,
+        other_rates: Vec::new(),
         sample_rate: 48_000,
         duration_s: end_s,
         bph,
@@ -120,6 +121,7 @@ fn run(visits: Vec<Visit>, log: &BeatLog) -> Results {
         pauses: Vec::new(),
         hours: Vec::new(),
         hours_read: None,
+        times: None,
         source: Source::Test,
         cycle: Some(cycle::Cycled {
             positions: Vec::new(),
@@ -534,6 +536,38 @@ fn only_one_whole_entry_of_a_cycle_is_read_apart() {
     assert!(split(&top(Some(12.0), None, entry(None))));
     fs::write(dir.join(power_reserve::FILE), "bad").unwrap();
     assert!(cycled_run(&dir, &one).is_err(), "unreadable is said");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A Cycle's take was a test of the positions it was set to go round, each
+/// once, read or not; a run in one position was of no test (#3727).
+#[test]
+fn a_cycles_take_says_which_positions_it_was_of() {
+    let dir = std::env::temp_dir().join(format!("tg-cycled-of-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let m = Manifest {
+        recordings: vec![entry(None)],
+        ..Default::default()
+    };
+    let of = |set: &[Position], v: Vec<Visit>| {
+        let mut kept = run(v.clone(), &made(&v, 200.0));
+        let codes = set.iter().map(|p| p.common().to_string()).collect();
+        kept.cycle.as_mut().unwrap().positions = codes;
+        fs::write(dir.join(power_reserve::FILE), kept.to_json()).unwrap();
+        test_positions(&dir, &m).unwrap()
+    };
+    use Position::{H1h30, CB, CH};
+    let two = [CB, H1h30];
+    assert_eq!(of(&two, visits(&two, 200.0)), Some(two.to_vec()));
+    // Stopped before it reached the last of them.
+    assert_eq!(
+        of(&[CB, H1h30, CH], visits(&two, 160.0)),
+        Some(vec![CB, H1h30, CH])
+    );
+    let again = [CB, H1h30, CB, CH];
+    assert_eq!(of(&again, visits(&again, 200.0)), Some(vec![CB, H1h30, CH]));
+    assert_eq!(of(&[CB], visits(&[CB], 200.0)), None);
     fs::remove_dir_all(&dir).unwrap();
 }
 

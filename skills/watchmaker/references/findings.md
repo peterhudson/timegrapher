@@ -142,7 +142,7 @@ and say the ones that apply in plain words.
 | --- | --- | --- | --- |
 | `no_watch` | No regular beat found; the readings are withheld. `reason` says how: `scatter`, `no_beat_sound`, `too_short`, the beats came in regular runs, but none that began after a pause, a cut or the recording's start lasted the 10 s a reading needs, or `skips_places`, the beats were regular but fall on only some places of the beat rate's grid, as a watch beating at another rate does. | As [above](#was-a-regular-beat-found). | "I couldn't hear the watch." For `too_short`: "I heard a regular beat, but not for 10 seconds in one go." For `skips_places`: "The watch doesn't seem to beat at the rate I read it at." |
 | `set_rate_disagrees` | The beat rate given (`--bph` or the calibre's) is not the one the recording runs at; `heard` is the one it does. | Quote no reading. Check the calibre; [read again at the right rate](#a-wrong-beat-rate). | "The watch isn't beating at the rate I was told; let me check which movement it is." |
-| `other_rate_heard` | A stretch of a take (most often a guided test's position) was heard at `heard`, another beat rate than the take is read at: another watch on the stand, or listening locked on to another rate there. It gives no readings. | Quote no reading for it. Measure that position again with the test's watch on the stand. | "That position was heard at another beat rate, so it has no reading; let's measure it again." |
+| `other_rate_heard` | From `from_s` to `to_s` the sound was heard at `heard`, another beat rate than the take is read at: another watch on the stand, or listening locked on to another rate there. That part is left out of the readings. | With readings beside it: quote them, they are the take's own watch's. To read the other watch, run again with `--bph` set to `heard`. With none (most often a guided test's position): measure that position again with the test's watch on the stand. | "Another watch was heard from 2:10 to 3:20, so I left that part out." With no readings: "That position was heard at another beat rate, so it has no reading; let's measure it again." |
 | `short_span` | Under 10 s of beats (`span_s`). | Quote no reading. Record longer. | "That was too short to judge; let's record it longer." |
 | `clipped` | A share of beats clipped (`fraction`). | Over 1%: hold neither amplitude nor beat error to a tolerance; lower the level and record again. | "The microphone was too loud, so the amplitude may be off; the rate is fine." |
 | `beats_missing` | Under 95% of the expected beats found (`fraction`). | The beat rate, then the level and the clamp. | "I missed some beats; let's get a cleaner recording." |
@@ -222,6 +222,11 @@ the characteristic values docs/reference/sessions.md defines:
   For "vertical against horizontal", quote `dvh_amplitude`, never
   `d_amplitude`.
 - **Di**: 6H minus CH.
+- **`test_positions`**: where the report has it, the test was of these
+  positions, not the six, and every value is over them. Say which they
+  are and how many D is over, and don't set X or D beside a figure over
+  the six. A null XH, XV, DVH or Di then means the test wasn't of those
+  positions, or they couldn't be read.
 - **Largest beat error** (`beat_error_max`): the largest unsigned beat
   error over the positions, `beat_error_ms`, and the `position` it was
   read in; null with fewer than two positions read from one source.

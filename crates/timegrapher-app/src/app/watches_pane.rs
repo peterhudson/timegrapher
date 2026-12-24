@@ -1,6 +1,7 @@
 //! The Watches pane: the watch list, a watch's page and takes, keeping takes into a watch, and the watch form.
 
 use super::*;
+use crate::take_readings::poise_rows::{PoiseKey, PoiseMeans, PoiseRow, Reader};
 use crate::watches::Recording;
 
 /// Why a take can't be moved now while the Watches list reads it: its
@@ -8,12 +9,16 @@ use crate::watches::Recording;
 const READ_FOR_LIST: &str =
     "This take is being read for the Watches list. Wait for its figures, then try again.";
 
+/// Why a take can't be deleted or kept now while it is being saved: the
+/// save would put it back (#3663).
+const SAVING_INTO: &str = "This take is still being saved. Wait for that, then try again.";
+
 /// Why a take can't be moved, deleted or kept now
 /// ([`TimegrapherApp::take_refusal`]).
 pub(super) struct Busy {
     /// The refusal, as the status bar gives it.
     pub(super) why: String,
-    /// It ends by itself (a read or an analysis), so a move asked for
+    /// It ends by itself (a save, a read or an analysis), so a move asked for
     /// meanwhile waits for it ([`TimegrapherApp::move_when_read`]);
     /// otherwise only the person ends it.
     pub(super) ends: bool,
@@ -573,42 +578,56 @@ impl TimegrapherApp {
             return;
         };
         match crate::take_note::note_dialog(ctx, f) {
-            Some(true) => {
-                if let Some(f) = self.watches_view.take_note.take() {
-                    self.save_take_note(&f.take, &f.text);
-                }
-            }
+            Some(true) => self.save_note_form(),
             Some(false) => self.watches_view.take_note = None,
             None => {}
         }
     }
 
+    /// Save in the Take Note window, which stays, its text with it, where
+    /// the note can't be written now (#3663).
+    fn save_note_form(&mut self) {
+        let Some(f) = self.watches_view.take_note.take() else {
+            return;
+        };
+        if !self.save_take_note(&f.take, &f.text) {
+            self.watches_view.take_note = Some(f);
+        }
+    }
+
     /// The note `text` written on the take `take` through core, and its
-    /// row read again; or why not, in the status bar. Not refused on the
-    /// take the Bench holds: its next save keeps the note.
-    pub(super) fn save_take_note(&mut self, take: &Path, text: &str) {
+    /// row read again; or false, and why in the status bar. Not refused on
+    /// the take the Bench holds: its next save keeps the note.
+    pub(super) fn save_take_note(&mut self, take: &Path, text: &str) -> bool {
         if let Some(why) = self.take_busy(take, true) {
-            return self.error(why);
+            self.error(why);
+            return false;
         }
         if self.moving_refuses(take) {
-            return;
+            return false;
         }
         if let Err(e) = timegrapher_core::take_note::set_take_notes(take, text) {
-            return self.error(crate::take_note::failed(&e));
+            self.error(crate::take_note::failed(&e));
+            return false;
         }
         self.scan_library();
+        true
     }
 
     /// Move a take into another watch (by its id), or back to Unsorted
     /// Takes (an empty id, its entry's): one in Unsorted is filed under
-    /// the watch. One being read or analysed moves once that ends
+    /// the watch. One being saved, read or analysed moves once that ends
     /// ([`Self::move_when_read`], #3311).
     pub(super) fn move_take(&mut self, take: &Path, id: &str) {
         if let Some(busy) = self.take_refusal(take, false) {
             if busy.ends {
                 self.watches_view.move_waiting = Some((take.to_path_buf(), id.to_string()));
+                let ends = match busy.why == SAVING_INTO {
+                    true => "it is saved",
+                    false => "its figures are read",
+                };
                 return self.info_msg(format!(
-                    "\"{}\" moves to {} once its figures are read.",
+                    "\"{}\" moves to {} once {ends}.",
                     file_name(take),
                     self.watch_name(id)
                 ));
@@ -632,36 +651,26 @@ impl TimegrapherApp {
                 if id.is_empty() {
                     return self.unfiled(&to);
                 }
-                let watch = self
-                    .library
-                    .as_ref()
-                    .ok()
-                    .and_then(|l| l.as_ref())
-                    .and_then(|l| l.watch_of(&to))
-                    .map(|w| w.watch.clone());
-                let name = watch.as_ref().map(|w| w.name.clone()).unwrap_or_default();
-                let read_again =
-                    match watch.map(|w| library::file_take_under(&to, &w, &self.cal.user)) {
-                        Some(Err(e)) => {
-                            return self.error(format!(
-                                "\"{}\" is in {name} now, but its session file still says what \
-                             it was recorded with: {e}",
-                                file_name(&to)
-                            ))
+                let watch = match &self.library {
+                    Ok(Some(l)) => l.watch_of(&to).map(|w| w.watch.clone()),
+                    _ => None,
+                };
+                let mut name = String::new();
+                if let Some(w) = watch {
+                    let under = library::file_take_under(&to, &w, &self.cal.user);
+                    if under != Ok(false) {
+                        for i in 0..self.bench_count() {
+                            self.with_bench(i, |a| a.read_moved_again(&to, &w, under.is_ok()));
                         }
-                        Some(Ok(changed)) => changed,
-                        None => false,
-                    };
-                // The take on show is read again with its new watch's
-                // settings: opened, or the session's own, stopped (#1978).
-                let shown = self.take_on_show().as_deref() == Some(to.as_path())
-                    || (!self.running() && self.bench.session.saved_to() == Some(to.as_path()));
-                if read_again && shown {
-                    // Opened as Open opens it, so the status line names it
-                    // (Walter on #1999).
-                    self.bench.recording.input = Input::File;
-                    self.bench.recording.file_path = to.display().to_string();
-                    self.open_recording(&to, false);
+                    }
+                    name = w.name;
+                    if let Err(e) = under {
+                        return self.error(format!(
+                            "\"{}\" is in {name} now, but its session file still says what \
+                             it was recorded with: {e}",
+                            file_name(&to)
+                        ));
+                    }
                 }
                 if filed {
                     self.info_msg(format!("Filed \"{}\" under {name}.", file_name(&to)));
@@ -671,6 +680,49 @@ impl TimegrapherApp {
             }
             Err(err) => self.error(format!("The take couldn't be moved: {err}")),
         }
+    }
+
+    /// The bench's take, moved to `to` in the watch `w`, read again with
+    /// that watch's settings where the bench shows it: opened, or the
+    /// session's own, stopped (#1978). On every bench, as each names the
+    /// new watch (#3663). One holding what the take lacks, its new settings
+    /// too where they couldn't be `filed` in it, keeps that and takes the
+    /// settings itself, so every later save writes them (#3669).
+    fn read_moved_again(&mut self, to: &Path, w: &library::Watch, filed: bool) {
+        let opened = self.take_on_show().as_deref() == Some(to);
+        let session = !self.running() && self.bench.session.saved_to() == Some(to);
+        if opened && filed && self.marks_unsaved() {
+            self.put_watch_settings(w);
+            self.read_on_show_again(to);
+        } else if session && (!filed || self.unsaved_s() > 0.0 || self.metadata_unsaved()) {
+            self.put_watch_settings(w);
+            self.start_stop_read();
+        } else if filed && (opened || session) {
+            // Opened as Open opens it, so the status line names it (Walter
+            // on #1999).
+            self.bench.recording.input = Input::File;
+            self.bench.recording.file_path = to.display().to_string();
+            self.open_recording(to, false);
+        }
+    }
+
+    /// What the watch `w` sets, put on the bench as
+    /// [`library::file_take_under`] puts it in a take moved there: what the
+    /// watch leaves unset stays.
+    fn put_watch_settings(&mut self, w: &library::Watch) {
+        if let Some(c) = w.calibre.clone().filter(|c| !c.is_empty()) {
+            self.put_calibre(c);
+        }
+        if let Some(l) = w.take_lift(&self.cal.user) {
+            self.set_lift(l);
+            self.bench.take.lift_context = (l, true);
+        }
+        let bph = w.take_bph(&self.cal.user);
+        if bph.is_some() && !self.set_live_bph(bph) {
+            self.bench.recording.anchor = None;
+            self.clear_trends();
+        }
+        self.note_settings();
     }
 
     /// The take now at `to`, moved back to Unsorted Takes (#3506): it
@@ -838,9 +890,18 @@ impl TimegrapherApp {
         self.any_bench(|a| a.bench_take_busy(take, keep, shown))
     }
 
+    /// Whether the bench is saving into `take`: a save being written, or
+    /// one its Stop has waiting behind that.
+    fn saving_into(&self, take: &Path) -> bool {
+        let k = &self.bench.keeping;
+        let saved = self.bench.session.saved_to();
+        k.saving.as_ref().is_some_and(|s| s.dest.starts_with(take))
+            || !k.after_save.is_empty() && saved.is_some_and(|p| p.starts_with(take))
+    }
+
     /// Why `take` can't be moved or deleted now (or, with `keep`, kept
-    /// as its analysis) for the bench, if it can't: it is being recorded
-    /// or read, or its analysis is being kept. A stopped session saved
+    /// as its analysis) for the bench, if it can't: it is being recorded,
+    /// saved or read, or its analysis is being kept. A stopped session saved
     /// into it is let go of first, by [`Self::answer_take_ask`]. Recorded
     /// on a station other than the one `shown`, it names the station whose
     /// Stop ends it (Hugh 211 on #3441).
@@ -858,6 +919,9 @@ impl TimegrapherApp {
                     self.station_title(self.bench.station)
                 ),
             });
+        }
+        if self.saving_into(take) {
+            return ends(SAVING_INTO.into());
         }
         if self.playing_in(take) {
             return person("This take is being played. Press Stop first.".into());
@@ -886,6 +950,13 @@ impl TimegrapherApp {
         }
         if self.watches_view.take_readings.being_read(take) {
             return ends(READ_FOR_LIST.into());
+        }
+        if self.results_reading_under(take) {
+            return ends(
+                "This take is being read for the Positions Test. Wait for it to finish, then \
+                 try again."
+                    .into(),
+            );
         }
         if self.poise_reading_under(take) {
             return ends(
@@ -959,7 +1030,7 @@ impl TimegrapherApp {
     /// A folder moved, from `from` to `to`: a take, or the whole Watches
     /// folder (#1646). Every path inside it follows: the take saved into
     /// it and its next Save Again, every save noted, the recording opened
-    /// and the path typed, and the sound Report a Problem reads (#2764).
+    /// and the path typed, Power Reserve results waiting to be written, and the sound Report a Problem reads (#2764).
     pub(super) fn paths_moved(&mut self, from: &Path, to: &Path) {
         self.report.paths_moved(from, to);
         for i in 0..self.bench_count() {
@@ -993,6 +1064,18 @@ impl TimegrapherApp {
             // kept as no sound (Walter 262 on #3312).
             let r = &mut self.bench.results;
             (r.sound_job, r.sound_at, r.scope_job, r.scope_audio) = (None, None, None, None);
+        }
+        // Power Reserve results waiting to be written go into their take
+        // where it is now, tried at once: opened again there, the take
+        // reads them (#3508).
+        let moved = |p: &PathBuf| Some(to.join(p.strip_prefix(from).ok()?));
+        if let Some(t) = self.bench.test.reserve.as_mut() {
+            if let Some(p) = t.saved.as_ref().and_then(moved) {
+                t.saved = Some(p);
+            }
+            if let Some(p) = t.unwritten.as_ref().and_then(|(p, _)| moved(p)) {
+                self.write_reserve_into(p);
+            }
         }
         // A plan running notes its steps where its watch is now (Felix 46
         // on #3095).
@@ -1038,8 +1121,24 @@ impl TimegrapherApp {
 
     pub(super) fn answer_take_ask(&mut self, ask: watches::Ask) {
         self.bench.keeping.keep_back = None;
+        let busy = match &ask {
+            watches::Ask::Delete { take, .. } => self.take_busy(take, false),
+            watches::Ask::DeletePhoto { .. } => None,
+            watches::Ask::Keep { take, .. } => self.take_busy(take, true),
+            watches::Ask::Add {
+                from,
+                keep_original,
+                ..
+            } => (!keep_original)
+                .then(|| self.take_busy(from, false))
+                .flatten(),
+        };
+        if let Some(why) = busy {
+            return self.info_msg(why);
+        }
         // The session just saved into the take, stopped, lets go of it:
-        // nothing more is saved there, and what is on show goes.
+        // nothing more is saved there, and what is on show goes. Not before
+        // a refusal, which changes nothing (#3663).
         let changed = match &ask {
             watches::Ask::Delete { take, .. } | watches::Ask::Keep { take, .. } => Some(take),
             _ => None,
@@ -1057,21 +1156,6 @@ impl TimegrapherApp {
                     a.new_session();
                 }
             });
-        }
-        let busy = match &ask {
-            watches::Ask::Delete { take, .. } => self.take_busy(take, false),
-            watches::Ask::DeletePhoto { .. } => None,
-            watches::Ask::Keep { take, .. } => self.take_busy(take, true),
-            watches::Ask::Add {
-                from,
-                keep_original,
-                ..
-            } => (!keep_original)
-                .then(|| self.take_busy(from, false))
-                .flatten(),
-        };
-        if let Some(why) = busy {
-            return self.info_msg(why);
         }
         let Ok(Some(lib)) = &mut self.library else {
             return self.error("There is no Watches folder.".into());
@@ -1697,15 +1781,19 @@ impl TimegrapherApp {
             }
             if watches::TakeReadings::read_for(t, &dir) {
                 self.watches_view.take_readings.want(&dir, &at, ctx);
-            } else if library::take_test(&dir) == Some(library::TakeTest::Poise) {
+            } else if let Some(test) = library::take_test(&dir) {
                 // The take's stamp only when the library's revision has
                 // changed since it was last asked: a scan that changed
-                // nothing it reads doesn't read it again.
-                let key = || crate::take_readings::poise_rows::PoiseKey {
-                    at: at.settings_only(),
-                    stamp: library::take_stamp(&dir),
+                // nothing it reads doesn't read it again. A Positions
+                // Test's results stand while its take is read as they were.
+                let read = || test == library::TakeTest::Poise || results_again::outdated(&dir);
+                let key = || {
+                    read().then(|| PoiseKey {
+                        at: at.settings_only(),
+                        stamp: library::take_stamp(&dir),
+                    })
                 };
-                let asked = crate::take_readings::poise_rows::PoiseKey {
+                let asked = PoiseKey {
                     at: at.clone(),
                     stamp: String::new(),
                 };
@@ -1722,7 +1810,8 @@ impl TimegrapherApp {
     /// Dynamic Poise pane shows when the take is opened
     /// ([`compare_take::table_of_take`], as Compare With reads a take), read
     /// with the take's own settings, as its own reading is (core
-    /// `library::own_settings`), never the Bench's.
+    /// `library::own_settings`), never the Bench's. A Positions Test's
+    /// take waiting has its results read again ([`results_again`]).
     pub(super) fn start_poise_row(&mut self, ctx: &egui::Context) {
         let Some((dir, key)) = self.watches_view.take_readings.poise_next() else {
             return;
@@ -1741,8 +1830,19 @@ impl TimegrapherApp {
             Err(e) => return rows.refused(&dir, &key, format!("{}: {e}", file.display())),
         };
         let base = dir.clone();
-        let read: crate::take_readings::poise_rows::Reader =
-            Box::new(move || compare_take::table_of_take(&base, &m, settings).map(|t| t.upright.0));
+        let test = library::take_test(&dir);
+        let read: Reader = Box::new(move || match test {
+            Some(library::TakeTest::Positions) => {
+                match results_again::read_again(&base, &m, &settings) {
+                    Ok(full) => PoiseRow::Positions(watches::test_summary(&full)),
+                    Err(why) => PoiseRow::Read(Err(why)),
+                }
+            }
+            _ => PoiseRow::Read(
+                compare_take::table_of_take(&base, &m, settings)
+                    .map(|t| PoiseMeans::of(&t.upright.0)),
+            ),
+        });
         self.watches_view
             .take_readings
             .poise_mut()

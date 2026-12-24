@@ -123,6 +123,8 @@ pub(super) struct Background {
     pub(super) isochronism: Option<(Revision, steady::IsochronismAlone)>,
     /// A finished guided test being read again from its saved take (#1958).
     pub(super) test_read: Option<super::test_read::TestRead>,
+    /// An opened test's results being read again (#3696).
+    pub(super) results_again: Option<super::results_again::ResultsAgain>,
     /// The test marks a take opened with, as they went on show: the marks
     /// on show are the take's while they are these (#1957).
     pub(super) opened_marks: Option<Vec<(f64, f64, &'static str)>>,
@@ -148,6 +150,9 @@ pub(super) struct WholeTake {
 /// own.
 type WholeRead = Box<dyn FnOnce() -> Option<WholeTake> + Send>;
 
+/// Listening for the beat rate a take was heard at, ready to run likewise.
+type OtherRateListen = Box<dyn FnOnce() -> Option<u32> + Send>;
+
 impl TimegrapherApp {
     /// The take in the position the watch is in now, once it is stopped:
     /// its settled stretches, at whatever length session reads, read as
@@ -159,14 +164,14 @@ impl TimegrapherApp {
     /// read it; the window reads it with [`Self::whole_take_shown`].
     #[cfg(test)]
     pub(super) fn whole_take(&self) -> Option<WholeTake> {
-        match self.whole_read()? {
-            Ok(w) => w,
-            Err(key) => {
-                let w = self.whole_reader(key.spans.clone())();
-                *self.bench.results.whole_take.borrow_mut() = Some((key, w.clone()));
-                w
-            }
+        if let Err(key) = self.whole_read()? {
+            let w = self.whole_reader(key.spans.clone())();
+            *self.bench.results.whole_take.borrow_mut() = Some((key, w));
         }
+        if let Some((key, listen)) = self.other_rate_wanted() {
+            *self.bench.results.other_rate.borrow_mut() = Some((key, listen()));
+        }
+        self.whole_read()?.ok()?
     }
 
     /// [`Self::whole_take`] for the window: when it is not kept, read in
@@ -179,7 +184,10 @@ impl TimegrapherApp {
             return None;
         }
         let key = match self.whole_read()? {
-            Ok(w) => return w,
+            Ok(w) => {
+                self.listen_for_other_rate(ctx);
+                return w;
+            }
             Err(key) => key,
         };
         let mut job = self.bench.results.whole_job.borrow_mut();
@@ -290,7 +298,14 @@ impl TimegrapherApp {
         let key = self.whole_key()?;
         if let Some((k, w)) = self.bench.results.whole_take.borrow().as_ref() {
             if *k == key {
-                return Some(Ok(w.clone()));
+                let mut w = w.clone();
+                if let Some(w) = w.as_mut() {
+                    if let Some(heard) = self.other_rate_heard(&key, w) {
+                        let c = Caveat::SetRateDisagrees { heard };
+                        timegrapher_core::measure::add(&mut w.m.caveats, c);
+                    }
+                }
+                return Some(Ok(w));
             }
         }
         Some(Err(key))
@@ -302,9 +317,7 @@ impl TimegrapherApp {
             return None;
         }
         let stopped = self.stopped_take();
-        let live = stopped
-            .map(|s| &s.live)
-            .or(self.bench.recording.live.as_ref())?;
+        let live = self.engine_read()?;
         let end = self
             .opened_end_s()
             .unwrap_or_else(|| self.last_heard_s().min(live.duration_s()));
@@ -328,6 +341,70 @@ impl TimegrapherApp {
             stopped: stopped.is_some(),
         };
         Some(key)
+    }
+
+    /// What the beat rate heard is listened for in, for the whole reading
+    /// `w` of `key`: where it hears no watch at a rate set and names no
+    /// other watch's. None where no sound is kept.
+    fn other_rate_key(&self, key: &WholeKey, w: &WholeTake) -> Option<OtherRateKey> {
+        if w.m.watch_heard || timegrapher_core::take::names_other_rate(&w.m) {
+            return None;
+        }
+        let (files, live) = match (self.stopped_take(), &self.bench.session.recorder) {
+            (Some(s), Some(r)) => (r.segment_paths(), Some(&s.live)),
+            _ => (self.opened_files(), self.bench.recording.live.as_ref()),
+        };
+        let a = &live?.config().analysis;
+        Some(OtherRateKey {
+            files: Some(files).filter(|f| !f.is_empty())?,
+            spans: key.spans.clone(),
+            masked: key.masked.clone(),
+            bph: a.bph?,
+            usb_whine: a.usb_whine,
+        })
+    }
+
+    /// The beat rate the take was heard at instead of the one set, once
+    /// listened for ([`Self::other_rate_wanted`]).
+    fn other_rate_heard(&self, key: &WholeKey, w: &WholeTake) -> Option<u32> {
+        let want = self.other_rate_key(key, w)?;
+        let kept = self.bench.results.other_rate.borrow();
+        kept.as_ref().filter(|(k, _)| *k == want)?.1
+    }
+
+    /// The beat rate heard still to be listened for in the take on show,
+    /// where its whole reading hears no watch at the one set: by the rule
+    /// the command line reads the take with (core's
+    /// `take::heard_at_other_rate`, #3566), a few seconds' work.
+    pub(super) fn other_rate_wanted(&self) -> Option<(OtherRateKey, OtherRateListen)> {
+        let whole = self.bench.results.whole_take.borrow();
+        let (key, w) = whole
+            .as_ref()
+            .filter(|(k, _)| Some(k) == self.whole_key().as_ref())?;
+        let want = self.other_rate_key(key, w.as_ref()?)?;
+        if (self.bench.results.other_rate.borrow().as_ref()).is_some_and(|(k, _)| *k == want) {
+            return None;
+        }
+        let k = want.clone();
+        Some((want, Box::new(move || listen_for_rate(k))))
+    }
+
+    /// Listen for it in the background, for the window, and take in what
+    /// was heard.
+    fn listen_for_other_rate(&self, ctx: &egui::Context) {
+        let mut job = self.bench.results.other_rate_job.borrow_mut();
+        let Some((key, listen)) = self.other_rate_wanted() else {
+            *job = None;
+            return;
+        };
+        match job.as_ref().filter(|j| j.key == key).map(Job::done) {
+            Some(Err(true)) => {}
+            Some(done) => {
+                *job = None;
+                *self.bench.results.other_rate.borrow_mut() = Some((key, done.ok().flatten()));
+            }
+            None => *job = Some(Job::start(key, ctx, listen)),
+        }
     }
 
     /// The saved read of the whole take's stretches from `from` to `to` s,
@@ -491,6 +568,7 @@ impl TimegrapherApp {
             ended: self.rows_ended_in_settle(),
             settle_s: self.bench.session.settle_len(),
             stand_notes: self.bench.take.stand_notes.clone(),
+            opened_test: self.opened_test(),
         }
     }
 
@@ -603,7 +681,8 @@ impl TimegrapherApp {
     /// spans, what the E-STOP holds now among them, as the engine masks it
     /// ([`Self::mask_engine`]); none with no take.
     fn as_read(&self, stretches: Vec<(core_session::Position, f64, f64)>) -> Option<TakeSpans> {
-        let end = self.read_end(self.bench.recording.live.as_ref()?);
+        let live = self.bench.recording.live.as_ref()?;
+        let end = self.read_end(live);
         let masked = core_session::masked_spans(
             &self
                 .bench
@@ -615,8 +694,10 @@ impl TimegrapherApp {
                 .map(|(a, b)| [a, b])
                 .collect::<Vec<_>>(),
         );
-        // And those heard at another beat rate, another watch's (#3450).
+        // And those heard at another beat rate, another watch's (#3450),
+        // and with no sound, so its seconds are those heard (#3735).
         let masked = core_session::with_holes(&masked, &self.other_rate());
+        let masked = core_session::with_holes(&masked, live.lost());
         Some((clipped(stretches, end), masked))
     }
 
@@ -681,10 +762,22 @@ impl TimegrapherApp {
             self.bench.recording.clock.as_ref().map(|c| c.ppm),
         );
         let bph_set = live.config().analysis.bph;
+        // Not for a cycled run, one entry, as `session` reads it (#3440).
+        let ask = !running && self.reserve_visits().is_none();
+        let folder = self.take_on_show().filter(|_| ask);
+        let stream = timegrapher_core::stream::StreamConfig {
+            analysis: live.config().analysis.clone(),
+            ..Default::default()
+        };
         let read = move |log: BeatLog| {
             let clock = reading_clock(take_clock.as_ref(), opened.is_some(), ppm, log.duration_s);
             let breaks = steady::reading_breaks(opened.unwrap_or_default(), &log);
-            read_table(&log, clock.as_ref(), &breaks, &masked, &stretches, bph_set)
+            let mut t = read_table(&log, clock.as_ref(), &breaks, &masked, &stretches, bph_set);
+            if let Some(files) = folder.and_then(|f| timegrapher_core::take::sound_files(&[f]).ok())
+            {
+                name_rates_heard(&mut t, (&files, &stream), &masked, &stretches);
+            }
+            t
         };
         let log = steady::log_of(live);
         let shown = self
@@ -719,15 +812,23 @@ impl TimegrapherApp {
     /// the new one comes. While listening too: read here, a long take's
     /// 4,000 readings held the window and the listening (1.6 s at 4 h,
     /// #1825). The readings heard after the sound it was read on are on
-    /// the new footing already and are kept after it.
+    /// the new footing already and are kept after it. In a take's first
+    /// minute each read as a file reads the whole of it afresh, so the run
+    /// is read again on each: points of one read beside another's drew the
+    /// lines jagged (Walter on #3718).
     pub(super) fn refresh_trend_shown(&mut self, ctx: &egui::Context) {
         let key = self.trend_now();
-        if self.bench.recording.live.is_none() {
+        let Some(live) = &self.bench.recording.live else {
             self.bench.results.bg.trend = None;
             self.refresh_trend();
             return;
-        }
-        if self.bench.results.trend_key == key {
+        };
+        let read_to = live.read_as_file_to();
+        let reading = |j: &Job<_, _>| j.key == key;
+        if self.bench.results.trend_key == key
+            && self.bench.results.trend_read_to == read_to
+            && !self.bench.results.bg.trend.as_ref().is_some_and(reading)
+        {
             self.bench.results.bg.trend = None;
             return;
         }
@@ -742,7 +843,10 @@ impl TimegrapherApp {
             self.bench.results.bg.trend = None;
         }
         let Some(job) = &self.bench.results.bg.trend else {
-            let (live, average_s) = (self.bench.recording.live.clone(), self.bench.take.average_s);
+            // The read alone, not the sound kept for the next one.
+            let live = (self.engine_read()).map(|l| l.figures().unwrap_or(l).clone());
+            let average_s = self.bench.take.average_s;
+            self.bench.results.trend_read_to = read_to;
             self.bench.results.bg.trend = Some(Job::start(key, ctx, move || {
                 live.map_or_else(
                     || (Vec::new(), 0.0),
@@ -755,14 +859,10 @@ impl TimegrapherApp {
             Ok((mut points, read_to)) => {
                 self.bench.results.bg.trend = None;
                 let first = self.bench.results.trend.is_empty();
-                points.extend(
-                    self.bench
-                        .results
-                        .trend
-                        .iter()
-                        .filter(|p| p.t > read_to)
-                        .copied(),
-                );
+                if self.running() {
+                    let heard_since = self.bench.results.trend.iter().filter(|p| p.t > read_to);
+                    points.extend(heard_since.copied());
+                }
                 self.put_trend(points);
                 if first {
                     self.refit_opened();
@@ -993,6 +1093,32 @@ pub(super) fn clipped(
         .collect()
 }
 
+/// Name in an opened take's table `t` the rate a position with no regular
+/// beat was heard at instead, from the sound of each visit that is read,
+/// as `session` names it (core `take::name_rate_heard`, #2844).
+fn name_rates_heard(
+    t: &mut guided::FreeTable,
+    sound: (&[PathBuf], &timegrapher_core::stream::StreamConfig),
+    masked: &[(f64, f64)],
+    stretches: &[(core_session::Position, f64, f64)],
+) {
+    if stretches.len() < 2 {
+        return;
+    }
+    for r in t.six.0.iter_mut().chain(&mut t.upright.0) {
+        let mut own: Vec<(f64, f64)> = (stretches.iter())
+            .filter(|s| s.0 == r.position)
+            .map(|s| (s.1, s.2))
+            .filter(|&(a, b)| {
+                let held = core_session::settled_s(masked, a, b);
+                core_session::holds_reading(held, core_session::POSITION_MIN_S)
+            })
+            .collect();
+        own.sort_by(|a, b| a.0.total_cmp(&b.0));
+        timegrapher_core::take::name_rate_heard(&mut r.measurement, r.bph, sound, &own, masked);
+    }
+}
+
 /// The Positions Test table of `log` over `stretches`, on `clock`, cut
 /// at `breaks`, with `masked` left out: core's table of the six and of
 /// the upright stops, at the beat rate set (`bph_set`), with no rate in
@@ -1030,6 +1156,19 @@ pub(super) fn read_table(
         guided::take_readings(&guided::card_rows(&t), log.bph, bph_set),
         (guided::take_readings(&upright, log.bph, bph_set), &upright),
     )
+}
+
+/// The beat rate heard in what `k` names, by core's rule
+/// (`take::heard_at_other_rate`).
+pub(super) fn listen_for_rate(k: OtherRateKey) -> Option<u32> {
+    let mut stream = timegrapher_core::stream::StreamConfig::default();
+    stream.analysis.bph = Some(k.bph);
+    stream.analysis.usb_whine = k.usb_whine;
+    let span = (k.spans.first()?.0, k.spans.last()?.1);
+    // The time between its stretches is left out as a mask is.
+    let mut out = k.masked;
+    out.extend(k.spans.windows(2).map(|s| (s[0].1, s[1].0)));
+    timegrapher_core::take::heard_at_other_rate(&k.files, span, &out, &stream)
 }
 
 /// A stopped take's reading `r`, still finding the beat under 10 s heard:

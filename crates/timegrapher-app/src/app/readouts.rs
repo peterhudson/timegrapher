@@ -697,10 +697,12 @@ impl TimegrapherApp {
         } else if self.running() {
             Wait::NoBeats
         } else {
-            Wait::NoBeatsHeard
+            self.rate_named().unwrap_or(Wait::NoBeatsHeard)
         };
         if let Some(r) = r {
-            return no_beat(r).then(|| wait_words(quiet));
+            // Another watch's beats, heard at another rate (#3450).
+            let other = r.other_rate().filter(|_| !self.cards_masked());
+            return no_beat(r).then(|| wait_words(other.unwrap_or(quiet)));
         }
         // A masked moment on a stopped take or the strip moved back says
         // so, not a settle counted inside it; live, still held, the
@@ -732,6 +734,21 @@ impl TimegrapherApp {
             return Some(wait_words(w));
         };
         Some(self.settle_words(left_s))
+    }
+
+    /// A take stopped or opened whose whole reading hears no watch at the
+    /// beat rate set and names another ([`Self::whole_read`]): what the
+    /// cards and the strip say where they have no figures, not that no
+    /// beats were heard, or no regular ones (Norm 263 on
+    /// #3566). While its sound is still listened to for that rate, that.
+    fn rate_named(&self) -> Option<measure::Wait> {
+        let w = self.whole_read()?.ok()?.filter(|w| !w.m.watch_heard)?;
+        let read_at = self.bench.take.bph?;
+        let named = w.m.caveats.iter().find_map(|c| match *c {
+            Caveat::SetRateDisagrees { heard } => Some(measure::Wait::OtherRate { heard, read_at }),
+            _ => None,
+        });
+        named.or_else(|| self.other_rate_wanted().map(|_| measure::Wait::Analysing))
     }
 
     /// Whether the cards look back, on a stopped take or the strip moved
@@ -867,6 +884,8 @@ impl TimegrapherApp {
                 timegrapher_core::measure::FINDING_TITLE.to_string(),
                 timegrapher_core::measure::finding_text(self.bench.take.average_s),
             )
+        } else if let Some(w) = self.rate_named() {
+            wait_words(w)
         } else {
             // With no reading, `heard` is true, so this hover is never
             // shown.
@@ -1167,10 +1186,7 @@ impl TimegrapherApp {
     pub(super) fn spark_trend(&self, r: &LiveReading) -> Vec<TrendPoint> {
         // Just stopped: the take as its saved take opens (#2151).
         let stopped = self.stopped_take();
-        let Some(live) = stopped
-            .map(|s| &s.live)
-            .or(self.bench.recording.live.as_ref())
-        else {
+        let Some(live) = self.engine_read() else {
             return Vec::new();
         };
         let key = SparkKey {
@@ -1868,7 +1884,7 @@ impl TimegrapherApp {
             );
             popover(&resp, &mut |ui| self.update_notice(ui));
         }
-        if let Some(k) = self.bench.keeping.kept.first() {
+        if let Some(k) = self.last_run.kept.first() {
             // Named by what the first one offered is (Hugh on #1806).
             let tip = match k.parts {
                 true => {
@@ -1877,14 +1893,14 @@ impl TimegrapherApp {
                 }
                 false => "Sound from an earlier session was never saved: click to open, move or delete it",
             };
-            let words = match self.bench.keeping.kept.len() {
+            let words = match self.last_run.kept.len() {
                 1 => "Unsaved Take Found…".to_string(),
                 n => format!("{n} Unsaved Takes Found…"),
             };
             let resp = status_item(ui, &words, Some(theme::Alert::Warning), tip);
             popover(&resp, &mut |ui| self.kept_notice(ui));
         }
-        if self.bench.keeping.crash.is_some() {
+        if self.last_run.crash.is_some() {
             let resp = status_item(
                 ui,
                 "Closed Unexpectedly…",
@@ -2344,6 +2360,9 @@ impl TimegrapherApp {
     ) -> (String, String, Option<String>) {
         if let Some((title, text)) = reading.and_then(|r| self.waiting(Some(r))) {
             return (title, text, None);
+        }
+        if let Some(w) = self.rate_named() {
+            return (w.title(), w.text(), None);
         }
         let line = reading.map_or_else(
             || timegrapher_core::beats::no_regular_beat_text(None, None),

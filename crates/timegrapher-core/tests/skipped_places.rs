@@ -259,7 +259,8 @@ fn a_position_at_another_rate_names_the_rate_heard() {
         );
         assert!(
             cu.caveats
-                .contains(&Caveat::OtherRateHeard { heard: 21_600 }),
+                .iter()
+                .any(|c| matches!(c, Caveat::OtherRateHeard { heard: 21_600, .. })),
             "{snr_db} dB: {:?}",
             cu.caveats
         );
@@ -699,15 +700,14 @@ fn the_rate_named_is_heard_in_the_stretch_read() {
     assert_eq!(rate_named(&m), Some(21_600), "{:?}", m.caveats);
     let m = read_entry(&w, Some(28_800), 0.0, 2);
     assert_eq!(rate_named(&m), None, "{:?}", m.caveats);
-    let other = Caveat::OtherRateHeard { heard: 21_600 };
-    assert!(m.caveats.contains(&other), "{:?}", m.caveats);
+    assert_eq!(position_rate(&m), Some(21_600), "{:?}", m.caveats);
 }
 
 /// The rate `m`'s caveat `other_rate_heard` names, one of a test's
 /// positions'.
 fn position_rate(m: &session::Measurement) -> Option<u32> {
     m.caveats.iter().find_map(|c| match c {
-        Caveat::OtherRateHeard { heard } => Some(*heard),
+        Caveat::OtherRateHeard { heard, .. } => Some(*heard),
         _ => None,
     })
 }
@@ -749,6 +749,23 @@ fn a_position_is_judged_over_its_whole_stretch() {
     let m = read_entry(&take_of(two), Some(28_800), 0.0, 2);
     assert!(!m.watch_heard);
     assert_eq!(position_rate(&m), Some(21_600), "{:?}", m.caveats);
+}
+
+/// Sound masked by hand in a position is not listened to: 40 s of an
+/// 18,000 watch masked, then 25 s of a 21,600 one, set to 28,800, is told
+/// 21,600 (Vernon 412 on #3516).
+#[test]
+fn a_positions_masked_sound_names_no_rate() {
+    let mut two = watch(18_000, 26.0, 1, 40.0, 0.0).samples;
+    two.extend(watch(21_600, 26.0, 2, 25.0, 0.0).samples);
+    let two = take_of(two);
+    let named = |masked: &[[f64; 2]]| {
+        let m = read_masked(&two, Some(28_800), 0.0, 2, masked);
+        assert!(!m.watch_heard);
+        position_rate(&m)
+    };
+    assert_eq!(named(&[[0.0, 40.0]]), Some(21_600));
+    assert_eq!(named(&[]), Some(18_000), "nothing masked");
 }
 
 /// With no watch to read, no rate is named, though listening locks on to

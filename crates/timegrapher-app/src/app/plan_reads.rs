@@ -67,7 +67,7 @@ impl TimegrapherApp {
         // A stand's visit is read as far as the stand was last read in
         // place (#3415); with no stand's visits, to now.
         let end = (t.cycle.as_ref()).map_or(t.now_s, |c| c.read_to(t.now_s));
-        let spans = until::spans(c.visits(), k, each_s, &t.heard.pauses, end);
+        let spans = t.heard.spans(c.visits(), k, each_s, end);
         let Some(live) = self.bench.recording.live.as_ref() else {
             return;
         };
@@ -83,6 +83,7 @@ impl TimegrapherApp {
         };
         let from = until::ReadFrom {
             past_gen: live.past_gen(),
+            past_since: live.past_since(),
             bph,
             lift_deg: watch.lift_deg,
             escapement: watch.escapement,

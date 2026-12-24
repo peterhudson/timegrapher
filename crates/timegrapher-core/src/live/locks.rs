@@ -27,6 +27,9 @@ struct Lock {
     /// from, as they stood when the lock was found: put back when the
     /// lock is let go with every lock after it.
     before: Box<Sided>,
+    /// Whether the template built again from its first chunk was refused
+    /// ([`Locks::keep_template`]).
+    kept_template: bool,
 }
 
 /// How the Tick and Tock, and the silence, stood at a moment ([`Lock::before`]).
@@ -53,6 +56,14 @@ impl Locks {
     /// taken after all.
     pub(super) fn truncate(&mut self, n: usize) {
         self.0.truncate(n);
+    }
+
+    /// The latest lock keeps the template it was found with, the one built
+    /// again being worse (#1500): its readings say so.
+    pub(super) fn keep_template(&mut self) {
+        if let Some(l) = self.0.last_mut() {
+            l.kept_template = true;
+        }
     }
 }
 
@@ -81,6 +92,7 @@ impl LiveAnalyzer {
                 template: template.clone(),
                 guessed,
                 before: self.sided_now(),
+                kept_template: false,
             });
         }
     }
@@ -159,6 +171,7 @@ impl LiveAnalyzer {
     /// The stretches heard at another beat rate than the latest lock's,
     /// start and end in seconds: another watch's, which whatever reads all
     /// that is heard at one rate leaves out as a mask is (Norm on #3450).
+    /// An opened take's log names its own ([`Self::log_other_rates`]).
     pub fn other_rate_spans(&self) -> Vec<(f64, f64)> {
         let mut stretches = self.rate_stretches();
         let Some((.., held)) = stretches.pop() else {
@@ -357,6 +370,61 @@ impl LiveAnalyzer {
         }
     }
 
+    /// Whether the lock that holds at `t` kept the template it was found
+    /// with ([`Locks::keep_template`]).
+    pub(super) fn kept_template_at(&self, t: f64) -> bool {
+        let locks = &self.locks.0;
+        let at = locks.partition_point(|l| l.from_s <= t).max(1);
+        locks.get(at - 1).is_some_and(|l| l.kept_template)
+    }
+
+    /// As before the latest lock, still locked on, to read its sound again:
+    /// from `since` seconds, or from where the lock's beats count where
+    /// others stand before it. Where it starts reading, seconds.
+    pub(super) fn back_to_before_lock(&mut self, since: f64) -> f64 {
+        let locks = std::mem::take(&mut self.locks);
+        let rate = (self.bph, self.found_bph, self.logged_bph);
+        let from = |l: &Lock| self.beats.partition_point(|b| b.time < l.from_s);
+        let earlier = locks.0.last().map_or(0, from);
+        let from_s = match locks.0.last() {
+            Some(lock) if earlier > 0 => {
+                // Its beats count from inside the sound gathered.
+                debug_assert!(since <= lock.from_s, "{since} {}", lock.from_s);
+                self.beats.truncate(earlier);
+                self.places = Default::default();
+                self.let_go_from(lock.from_s, &lock.before);
+                lock.from_s
+            }
+            _ => {
+                self.restart();
+                since
+            }
+        };
+        self.locks = locks;
+        (self.bph, self.found_bph, self.logged_bph) = rate;
+        self.settled_to = from_s;
+        from_s
+    }
+
+    /// What was read from `from_s` seconds on let go, besides the beats and
+    /// what is listed by its break: the Tick and Tock as they stood
+    /// `before`, and the sound after it listened to after a quiet.
+    fn let_go_from(&mut self, from_s: f64, before: &Sided) {
+        self.clipped.retain(|&t| t < from_s);
+        self.amp.retain(|w| w.end_s <= from_s);
+        self.sample.retain(|x| x.0 < from_s);
+        self.by_timing.retain(|s| s.0 < from_s);
+        self.taken_late.retain(|s| s.0 < from_s);
+        self.candidates.retain(|c| c.time < from_s);
+        let b = before.clone();
+        (self.sides, self.profiles, self.snippets) = (b.sides, b.profiles, b.snippets);
+        self.silence_to = b.silence_to;
+        self.next_amp_s = None;
+        (self.quiet_passes, self.lost_passes) = (1, 0);
+        self.doubt = None;
+        self.held_guess = HeldGuess::default();
+    }
+
     /// At a pause, with Auto: the watch is the rate heard as a watch the
     /// longest ([`beats::watch_heard_s`], summed over every lock at that
     /// rate, since a watch put back after a quiet is locked on to again
@@ -371,9 +439,13 @@ impl LiveAnalyzer {
         if self.cfg.analysis.bph.is_some() {
             return;
         }
-        let Some(bph) = self.watchs_rate() else {
+        let Some((bph, others)) = self.watchs_rate() else {
             return;
         };
+        // Kept once two were heard: the other's lock is let go below.
+        if others || self.heard_longest.is_some() {
+            self.heard_longest = Some(bph);
+        }
         // Whether the lock held now, the latest, is at the watch's rate.
         let held = self.bph == Some(bph) && self.locks.0.last().is_some_and(|l| l.bph == bph);
         // From the rate's first lock on: what came before it stands.
@@ -406,6 +478,9 @@ impl LiveAnalyzer {
             return;
         };
         self.forget_rebuild();
+        // The template put back stands: what follows is not this lock's
+        // first chunk.
+        self.rebuild.done = true;
         self.template = Some(template);
         self.bph = Some(bph);
         self.found_bph = true;
@@ -453,8 +528,8 @@ impl LiveAnalyzer {
 
     /// The rate heard as a watch the longest over all its locks, the
     /// first heard on a tie; none when no lock heard a run as long as a
-    /// piece.
-    fn watchs_rate(&self) -> Option<u32> {
+    /// piece. And whether another rate was heard as one too.
+    fn watchs_rate(&self) -> Option<(u32, bool)> {
         let mut heard: Vec<(u32, f64)> = Vec::new();
         for (l, (from, to)) in self.locks.0.iter().zip(self.spans_where(|_| true)) {
             let lo = self.beats.partition_point(|b| b.time < from);
@@ -466,17 +541,27 @@ impl LiveAnalyzer {
             }
         }
         let mut best: Option<(u32, f64)> = None;
-        for (bph, s) in heard {
+        for &(bph, s) in &heard {
             if s > 0.0 && best.is_none_or(|(_, b)| s > b) {
                 best = Some((bph, s));
             }
         }
-        best.map(|(bph, _)| bph)
+        let others = heard.iter().filter(|h| h.1 > 0.0).count() > 1;
+        best.map(|(bph, _)| (bph, others))
+    }
+
+    /// On Auto, once a stop has settled it ([`LiveAnalyzer::settle`]), the
+    /// rate heard as a watch the longest where watches at two rates or
+    /// more were heard: what the take's file keeps to be read at (Norm on
+    /// #3450). None where one was heard, whose take reads as it always has.
+    pub fn rate_heard_longest(&self) -> Option<u32> {
+        self.heard_longest
     }
 
     /// Auto's locks forgotten, with the beats.
     pub(super) fn forget_locks(&mut self) {
         self.locks = Locks::default();
+        self.heard_longest = None;
     }
 }
 
@@ -506,6 +591,7 @@ mod tests {
                 template: vec![bph as f32].into(),
                 guessed: None,
                 before: l.sided_now(),
+                kept_template: false,
             });
             (l.bph, l.template) = (Some(bph), Some(vec![bph as f32].into()));
         }
@@ -857,6 +943,11 @@ mod tests {
         // Started again, nothing is counted.
         let mut l = long();
         l.start_again();
+        assert_eq!(l.places, Default::default());
+        // Read again from its lock on, the beats since let go.
+        let mut l = long();
+        l.locks.0.last_mut().unwrap().from_s = 150.0;
+        l.back_to_before_lock(0.0);
         assert_eq!(l.places, Default::default());
         // One further from a jump on, as `settle_sides` numbers them.
         let mut l = long();

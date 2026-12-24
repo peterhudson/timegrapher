@@ -72,7 +72,7 @@
       "https://github.com/peterhudson/timegrapher/issues/1822 (2026-11-15: its sister movements now have their own rows)"
     ],
     "confidence": "derived from tooth counts",
-    "notes": "Date. Its sister movements on the same train have their own rows (#1822). 28,800 bph 2824 base train only. The centre wheel slot denotes the off-centre second/intermediate wheel (77/17), not the one-hour cannon pinion. The third pinion (13) drives the cannon wheel (78): 600 x 78/13 = 3600 s. Barrel running period is 4666200/221 s; this is not power reserve. See the evidence document for applicability and exclusions. Family aliases use contributor-reported applicability.",
+    "notes": "With a date. Its sister movements on the same train have their own rows (#1822). 28,800 bph 2824 base train only. The centre wheel slot denotes the off-centre second/intermediate wheel (77/17), not the one-hour cannon pinion. The third pinion (13) drives the cannon wheel (78): 600 x 78/13 = 3600 s. Barrel running period is 4666200/221 s; this is not power reserve. See the evidence document for applicability and exclusions. Family aliases use contributor-reported applicability.",
     "jewels": {
       "value": 25,
       "source": "https://portal.eta.ch/en/mecaline/2824-2-2824-2-5.html (ETA's specifications, ETA 2824-2) (\"25 jewels\")"
@@ -362,7 +362,7 @@
       "https://www.sellita.ch/scripts/calibres/images/DocTec_SW200-1_7.pdf (Sellita technical documentation, SW 200-1, cover page) (28’800 A/h (4 Hz); Angle lift of balance 50°)"
     ],
     "confidence": "inferred family transfer",
-    "notes": "Date. Its sister movements on the same train have their own rows (#1822). 28,800 bph 2824 base train only. The centre wheel slot denotes the off-centre second/intermediate wheel (77/17), not the one-hour cannon pinion. The third pinion (13) drives the cannon wheel (78): 600 x 78/13 = 3600 s. Barrel running period is 4666200/221 s; this is not power reserve. See the evidence document for applicability and exclusions. Train counts are transferred from the photographed base, not separately measured on this variant.",
+    "notes": "With a date. Its sister movements on the same train have their own rows (#1822). 28,800 bph 2824 base train only. The centre wheel slot denotes the off-centre second/intermediate wheel (77/17), not the one-hour cannon pinion. The third pinion (13) drives the cannon wheel (78): 600 x 78/13 = 3600 s. Barrel running period is 4666200/221 s; this is not power reserve. See the evidence document for applicability and exclusions. Train counts are transferred from the photographed base, not separately measured on this variant.",
     "lift_angle_deg": 50.0,
     "assets": [
       {
@@ -646,7 +646,7 @@
       "https://github.com/peterhudson/timegrapher/issues/1822 (2026-11-15: its sister movements now have their own rows)"
     ],
     "confidence": "derived from the beat rate",
-    "notes": "Date. Its sister movements on the same train have their own rows (#1822). Whether the seconds are driven directly by the fourth wheel was not confirmed, and the escape wheel's tooth count was not found, so neither the fourth wheel nor the escape wheel is named. Lift angle: 51° in the AWCI table, 53° on Ranfft. The Sellita SW300-1 is a copy; its lift angle is not documented separately.",
+    "notes": "With a date. Its sister movements on the same train have their own rows (#1822). Whether the seconds are driven directly by the fourth wheel was not confirmed, and the escape wheel's tooth count was not found, so neither the fourth wheel nor the escape wheel is named. Lift angle: 51° in the AWCI table, 53° on Ranfft. The Sellita SW300-1 is a copy; its lift angle is not documented separately.",
     "jewels": {
       "value": 21,
       "source": "https://portal.eta.ch/en/mecaline/2892a2-2892a2-5.html (ETA's specifications, ETA 2892A2) (\"21 jewels\")"
@@ -1081,7 +1081,7 @@
       "https://github.com/peterhudson/timegrapher/issues/1822 (2026-11-15: its sister movements now have their own rows)"
     ],
     "confidence": "derived from tooth counts",
-    "notes": "Date. Its sister movements on the same train have their own rows (#1822). Train counts from this project's VR31xx photo set of 2026-10-19: barrel 100, second 81/12, third 96/12, fourth 120/18, escape 20/10. The project reports applicability to all genuine Rolex, Dandong and VR31xx, including 3130, 3135, 3186 and 3187; this is contributor-reported coverage, not separate photographs of every variant. The centre-wheel slot represents the second wheel: 2160 s (36 minutes), distinct from the 3600 s cannon pinion. Third wheel 320 s; barrel 18000 s (5 h), independent of power reserve. SH31xx and all 32xx trains are excluded. Matching counts do not establish lift-angle equivalence or parts interchangeability. Existing 52° lift setting retained; the Rolex technical manual publishes 52° for 3135.",
+    "notes": "With a date. Its sister movements on the same train have their own rows (#1822). Train counts from this project's VR31xx photo set of 2026-10-19: barrel 100, second 81/12, third 96/12, fourth 120/18, escape 20/10. The project reports applicability to all genuine Rolex, Dandong and VR31xx, including 3130, 3135, 3186 and 3187; this is contributor-reported coverage, not separate photographs of every variant. The centre-wheel slot represents the second wheel: 2160 s (36 minutes), distinct from the 3600 s cannon pinion. Third wheel 320 s; barrel 18000 s (5 h), independent of power reserve. SH31xx and all 32xx trains are excluded. Matching counts do not establish lift-angle equivalence or parts interchangeability. Existing 52° lift setting retained; the Rolex technical manual publishes 52° for 3135.",
     "summary": [
       {
         "text": "The date changes instantaneously, and the self-winding works in both directions.",
@@ -2446,7 +2446,7 @@
       "https://github.com/peterhudson/timegrapher/issues/1820 (2026-11-15: 3230, 3255 and 3285 split into their own rows; this row keeps the family names)"
     ],
     "confidence": "derived from tooth counts",
-    "notes": "Date. The 3230, 3255 and 3285 have their own rows with the same going train (#1820). Chronergy escapement, about 70 h. Lift angle: 55° (perhaps 58°) is what this project and clone timegrapher guides use; watchmakers report Rolex's documents were revised to 53° for the 32xx, reportedly with no part change. The photographed 98-tooth barrel and 14-leaf second pinion give 25,200 s (7 h), superseding the provisional 98:16 reading (22,050 s). The 60 s amplitude dip on the project's reference 3235 is the fourth wheel. WatchGuy's list gives 53° for the 3235 and 3255; that figure is kept as its own entry, \"Rolex 3235 (53°)\". Train counts and periods apply to all genuine Rolex, Dandong and Jinghe 32xx (3230, 3235, 3255, 3285), as confirmed by this project's 2026-10-19 photographs. They do not apply to VR32xx or SH32xx. The centre wheel here is the photographed second wheel that drives the cannon pinion.",
+    "notes": "With a date. The 3230, 3255 and 3285 have their own rows with the same going train (#1820). Chronergy escapement, about 70 h. Lift angle: 55° (perhaps 58°) is what this project and clone timegrapher guides use; watchmakers report Rolex's documents were revised to 53° for the 32xx, reportedly with no part change. The photographed 98-tooth barrel and 14-leaf second pinion give 25,200 s (7 h), superseding the provisional 98:16 reading (22,050 s). The 60 s amplitude dip on the project's reference 3235 is the fourth wheel. WatchGuy's list gives 53° for the 3235 and 3255; that figure is kept as its own entry, \"Rolex 3235 (53°)\". Train counts and periods apply to all genuine Rolex, Dandong and Jinghe 32xx (3230, 3235, 3255, 3285), as confirmed by this project's 2026-10-19 photographs. They do not apply to VR32xx or SH32xx. The centre wheel here is the photographed second wheel that drives the cannon pinion.",
     "summary": [
       {
         "text": "Rolex fits it to the Datejust 36 and Datejust 41.",
@@ -2771,7 +2771,7 @@
       "https://github.com/peterhudson/timegrapher/issues/1820 (2026-11-15: 3230, 3255 and 3285 split into their own rows; this row keeps the family names)"
     ],
     "confidence": "derived from tooth counts",
-    "notes": "Date. The 3230, 3255 and 3285 have their own rows with the same going train (#1820). About 70 h power reserve. The 59° lift setting is an empirical catalogue choice from four blind optical/acoustic takes of one DD3285 specimen (2026-11-03); effective matching settings span about 58–59°, not a definitive physical lift-angle measurement. Applied to the DD32xx family by maintainer decision; individual variants were not separately measured. The earlier bench recording dd3235_DU_30min used a genuine balance complete, pallet fork and escape wheel and showed a 5.00 s rate cycle. The photographed escape wheel now provides a direct 20-tooth count. The ambiguous alias \"3235 (clone)\" has been removed: select an explicit DD, JH, VR or SH designation. Train counts and periods apply to all genuine Rolex, Dandong and Jinghe 32xx (3230, 3235, 3255, 3285), as confirmed by this project's 2026-10-19 photographs. They do not apply to VR32xx or SH32xx. The centre wheel here is the photographed second wheel that drives the cannon pinion."
+    "notes": "With a date. The 3230, 3255 and 3285 have their own rows with the same going train (#1820). About 70 h power reserve. The 59° lift setting is an empirical catalogue choice from four blind optical/acoustic takes of one DD3285 specimen (2026-11-03); effective matching settings span about 58–59°, not a definitive physical lift-angle measurement. Applied to the DD32xx family by maintainer decision; individual variants were not separately measured. The earlier bench recording dd3235_DU_30min used a genuine balance complete, pallet fork and escape wheel and showed a 5.00 s rate cycle. The photographed escape wheel now provides a direct 20-tooth count. The ambiguous alias \"3235 (clone)\" has been removed: select an explicit DD, JH, VR or SH designation. Train counts and periods apply to all genuine Rolex, Dandong and Jinghe 32xx (3230, 3235, 3255, 3285), as confirmed by this project's 2026-10-19 photographs. They do not apply to VR32xx or SH32xx. The centre wheel here is the photographed second wheel that drives the cannon pinion."
   },
   {
     "calibre": "Dandong 3255",
@@ -3053,7 +3053,7 @@
       "https://github.com/peterhudson/timegrapher/issues/1820 (2026-11-15: 3230, 3255 and 3285 split into their own rows; this row keeps the family names)"
     ],
     "confidence": "derived from tooth counts",
-    "notes": "Date. The 3230, 3255 and 3285 have their own rows with the same going train (#1820). A 32xx clone with a free-sprung balance and flat hairspring. The 59° lift setting is applied to the JH32xx family by maintainer decision from the DD3285 optical/acoustic study (2026-11-03). No JH specimen was measured; this is a family-level empirical default, not a measured JH physical lift angle. It has a shock setting for the escape wheel. Power reserve not documented. Train counts and periods apply to all genuine Rolex, Dandong and Jinghe 32xx (3230, 3235, 3255, 3285), as confirmed by this project's 2026-10-19 photographs. They do not apply to VR32xx or SH32xx. The centre wheel here is the photographed second wheel that drives the cannon pinion.",
+    "notes": "With a date. The 3230, 3255 and 3285 have their own rows with the same going train (#1820). A 32xx clone with a free-sprung balance and flat hairspring. The 59° lift setting is applied to the JH32xx family by maintainer decision from the DD3285 optical/acoustic study (2026-11-03). No JH specimen was measured; this is a family-level empirical default, not a measured JH physical lift angle. It has a shock setting for the escape wheel. Power reserve not documented. Train counts and periods apply to all genuine Rolex, Dandong and Jinghe 32xx (3230, 3235, 3255, 3285), as confirmed by this project's 2026-10-19 photographs. They do not apply to VR32xx or SH32xx. The centre wheel here is the photographed second wheel that drives the cannon pinion.",
     "related": [
       {
         "calibre": "Rolex 3235",
