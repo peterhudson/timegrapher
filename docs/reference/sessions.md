@@ -28,8 +28,8 @@ table as the app's **Save as CSV…** writes it (core `csv_report`,
 with a byte-order mark, given in the JSON (without the mark) in
 `csv_reports`. In every CSV file, a name
 or other text that starts as a spreadsheet formula does (`=`, `+`, `-`,
-`@`) has a `'` before it, so it opens as text; numbers are written as they
-are. Into a folder an
+`@`), at its start or after a semicolon, has a `'` before it, so it opens
+as text; numbers are written as they are. Into a folder an
 earlier run wrote (`--out`), a text or CSV report this run does not
 write is taken out, so the folder holds only the reports `summary.json`
 lists;
@@ -180,8 +180,8 @@ A recording on a corpus holdout take may also carry
 watchmaker confirmed; `session` reads past it, and `regress --holdout`
 checks it (see [regress.md](../developer/regress.md#holdout-takes)).
 
-`escape_teeth` (default 15 when the calibre gives none) sets the escape
-wheel's turn period, and
+`escape_teeth` sets the escape wheel's turn period; where neither it nor the
+calibre gives the teeth, no escape wheel is named.
 `wheels = { "escape wheel (20 teeth)" = 5.0, "third wheel" = 450.0 }`
 names more wheels in the cycle search (seconds per turn). With no
 calibre, only the wheels these two give are named.

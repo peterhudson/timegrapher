@@ -25,8 +25,9 @@ pub(super) enum Kept {
     Analysis(Box<analysis_take::Header>, Option<String>),
 }
 
-/// The take to open for `path`, or why it can't be opened.
-pub(super) fn to_open(path: &Path) -> Result<ToOpen, String> {
+/// The take to open for `path`, in the Watches folder or not (`in_watches`),
+/// or why it can't be opened.
+pub(super) fn to_open(path: &Path, in_watches: bool) -> Result<ToOpen, String> {
     if let Some(why) = no_analysis_to_read(path) {
         return Err(why);
     }
@@ -37,7 +38,7 @@ pub(super) fn to_open(path: &Path) -> Result<ToOpen, String> {
     }
     let manifest = read_manifest(&path)?;
     let kept = if checkpoint::is_kept(&path) {
-        analysis_alone(&path, manifest.as_ref())?
+        analysis_alone(&path, manifest.as_ref(), in_watches)?
     } else {
         let (files, info) = recordings_info(&path)?;
         Kept::Sound(files, info)
@@ -77,6 +78,7 @@ fn all_there(path: &Path, (base, m): &(PathBuf, Manifest), kept: &Kept) -> Resul
 fn analysis_alone(
     path: &Path,
     manifest: Option<&(Manifest, Vec<RecordingEntry>)>,
+    in_watches: bool,
 ) -> Result<Kept, String> {
     let name = capture_label(path);
     if recordings_in(path).is_ok() {
@@ -93,6 +95,7 @@ fn analysis_alone(
             analysis_take::DIR
         ));
     }
-    let (header, note) = kept_header(path).map_err(|why| format!("Can't open {name}: {why}"))?;
+    let (header, note) =
+        kept_header(path, in_watches).map_err(|why| format!("Can't open {name}: {why}"))?;
     Ok(Kept::Analysis(Box::new(header), note))
 }

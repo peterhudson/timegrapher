@@ -75,6 +75,13 @@ fn a_turn_that_failed_after_sound_was_lost_is_left_out_where_it_was() {
     let settling = opened.strip_settles();
     let shaded = |s: &(f64, f64, &str)| s.0 <= a && (s.1 - z).abs() < 1e-6;
     assert!(settling.iter().any(shaded), "{settling:?}");
+    // Its whole reading leaves its turns and settlings out too (#3832).
+    let live = opened.bench.recording.live.as_ref().unwrap();
+    let left_out = opened.cycle_settles(f64::MAX);
+    let inside = |t: f64| timegrapher_core::session::in_mask(&left_out, t);
+    let outside = live.beats().iter().filter(|b| !inside(b.time)).count();
+    let whole = opened.whole_take().expect("the run read whole").m;
+    assert_eq!(whole.beats, outside);
 }
 
 /// An input that fails just after sound was lost, before the run is read

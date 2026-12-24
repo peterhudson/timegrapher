@@ -768,7 +768,8 @@ const ADD_STATION_HINT: &str =
     "Add a station for another watch, on the first microphone no station has yet";
 const ADD_STATION_WORDS: &str = "For another watch, on the first microphone no station has.";
 const REMOVE_HINT: &str = "Forget this station and close its tab, asking first while it \
-                                      listens or holds sound not saved. Nothing saved is touched.";
+                           listens, runs a test plan or holds sound not saved. Nothing saved is \
+                           touched.";
 pub(super) const SHOW_EVERY_INPUT: &str = "Show Every Input";
 pub(super) const SHOW_EVERY_HINT: &str =
     "List every device the system offers in the microphone menu, with its id";
