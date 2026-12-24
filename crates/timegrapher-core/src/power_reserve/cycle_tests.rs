@@ -720,6 +720,43 @@ fn a_visit_left_out_is_in_no_table_of_positions() {
     assert!(ended_in_settle(c.visits(), Some(200.0)).is_empty());
 }
 
+/// What a cycled run's cards don't read (#3484): the first turn, each
+/// turn with the Settle after it, and a visit left sooner to its end. A
+/// turn that failed is kept from its start to one Settle after the stand
+/// stopped, and a run kept before that was reads back without one.
+#[test]
+fn a_cycled_runs_settlings_are_its_turns_with_their_settles() {
+    let mut c = six(2.0);
+    c.turned(82.0, 85.0);
+    c.turned(95.0, 98.0);
+    let want = [(0.0, 22.0), (82.0, 95.0), (95.0, 118.0)];
+    assert_eq!(settlings(c.visits()), want);
+    assert_eq!(c.lost_s(), None);
+    c.lost(178.0);
+    c.lost_at(181.0);
+    let mut r = results(300.0, Ending::ByHand, &[]);
+    c.keep(&mut r);
+    let k = r.cycle.unwrap();
+    assert_eq!(k.lost_s, Some((178.0, 201.0)));
+    assert_eq!(settlings(&k.visits), want);
+    let mut old = serde_json::to_value(&k).unwrap();
+    old.as_object_mut().unwrap().remove("lost_s");
+    assert_eq!(serde_json::from_value::<Cycled>(old).unwrap().lost_s, None);
+}
+
+/// A turn that missed settles on into the next one: the watch is in no
+/// visit from its start until that one arrives (#3484).
+#[test]
+fn a_missed_turn_and_the_next_are_one_settling() {
+    let mut c = six(0.0);
+    assert_eq!(c.away(), None);
+    c.missed(80.0);
+    assert_eq!(c.away(), Some(80.0));
+    c.turned(84.0, 87.0);
+    assert_eq!(c.away(), None);
+    assert_eq!(settlings(c.visits()), [(0.0, 20.0), (80.0, 107.0)]);
+}
+
 /// The beats of `stretches` read on a clock with `lost` in it.
 fn heard_with_lost(stretches: &[(f64, f64)], lost: &[(f64, f64)]) -> Heard {
     let mut hearing = crate::power_reserve::Hearing::default();

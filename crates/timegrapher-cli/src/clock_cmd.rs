@@ -141,7 +141,22 @@ pub fn describe(d: &DeviceClock, name: &str) -> String {
 }
 
 fn store(d: DeviceClock, json: bool) -> Result<(), String> {
-    let (d, _, p) = ClockStore::update(|s| s.set_named(d))?;
+    let ((d, new), _, p) = ClockStore::update(|s| {
+        let new = d.id.is_none() && s.named(&d.device).is_err();
+        Ok((s.set_named(d)?, new))
+    })?;
+    if let Some(why) = d.unlikely_text() {
+        eprintln!("note: {why}");
+    }
+    // Not checked against the inputs plugged in now: the microphone may be
+    // unplugged, and asking the sound system can block (#2683).
+    if new {
+        eprintln!(
+            "note: no clock correction was stored for '{}' before; only an input of that name \
+             uses it (`timegrapher devices` lists them)",
+            d.device
+        );
+    }
     if json {
         output::print("clock", json!({}), &json!({ "stored": d, "store": p }))
     } else {

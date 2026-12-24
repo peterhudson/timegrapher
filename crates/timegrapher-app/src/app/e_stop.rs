@@ -429,6 +429,9 @@ impl TimegrapherApp {
         self.close_not_known();
         let from = self.bench.test.e_stop_from.take();
         let now = self.bench.recording.live.as_ref().map(|l| l.duration_s());
+        // A test's turn under way ends with it, masked too (#3749).
+        let turn = (self.bench.test.guided.as_mut()).and_then(|t| t.turning_from.take());
+        self.mask_turn(turn, now);
         self.mask_turn(from, now);
         // The hold's own settle goes with it: masked, it settles nothing,
         // and the time read before it stays the position's (#3305). Not
@@ -698,11 +701,17 @@ impl TimegrapherApp {
     /// its whole time again: the held stretch, masked, starts back where
     /// it began (Norm 258 on #3348).
     pub(super) fn resume_bench(&mut self, turning: bool) {
-        // The card's turn goes on, and the status bar says so again.
-        let going = (self.bench.test.card_turn.as_ref()).and_then(|t| t.going_to());
+        // The card's turn goes on, and the status bar says so again; one
+        // that had arrived has nothing left to say.
+        let going = (self.bench.test.card_turn.as_mut())
+            .and_then(|t| t.going_to().filter(|_| !t.stand_mut().catching_up()));
         let held = (self.message.as_ref()).is_some_and(|(m, _)| m == HELD_LINE);
-        if let (Some(p), true) = (going, held) {
-            self.info_msg(plan::words::card_turning(p.name_in(self.position_names)));
+        match going {
+            Some(p) if held => {
+                self.info_msg(plan::words::card_turning(p.name_in(self.position_names)));
+            }
+            None if held => self.message = None,
+            _ => {}
         }
         let now = self.bench.recording.live.as_ref().map(|l| l.duration_s());
         let mut from = self.bench.test.e_stop_from.take();
@@ -711,6 +720,9 @@ impl TimegrapherApp {
                 from = Some(self.hold_whole(n).map_or(f, |w| w.min(f)));
             }
         }
+        // Sound from while it was held is still to come: masked with it.
+        let late = self.late_s();
+        let now = now.map(|n| n + late);
         let mut settle = now.map_or(0.0, |n| self.owed_settle(n));
         self.mask_turn(from, now.map(|n| n + settle));
         if let (Some(from), Some(now)) = (from, now) {
@@ -844,7 +856,7 @@ impl TimegrapherApp {
 
     /// Where the held stand of this bench's station is, read back by the
     /// thread of a stand it holds open: the first that has answered.
-    fn bench_held_at(&mut self) -> Option<HeldAt> {
+    pub(super) fn bench_held_at(&mut self) -> Option<HeldAt> {
         self.bench_stands()
             .into_iter()
             .find_map(|s| s.held_at.as_deref().cloned())
@@ -852,14 +864,14 @@ impl TimegrapherApp {
 
     /// What resumes on this bench at All Clear: the turn it finishes `to`,
     /// or, Set Up having had its stand, the one `back` (#3625).
-    fn resumes_words(&self, to: Option<&str>, back: Option<&str>) -> String {
+    pub(super) fn resumes_words(&self, to: Option<&str>, back: Option<&str>) -> String {
         let names = self.position_names;
         let finishes = |name: &str| match (to, back) {
             (Some(to), _) => format!("{name}: finishes the turn to {to}, then settles"),
             (None, Some(back)) => format!("{name}: turns back to {back}, then settles"),
             (None, None) => format!(
                 "{name}: settles at {}, then measures the time it had left",
-                self.shown_position().name_in(names)
+                self.watch_at().name_in(names)
             ),
         };
         if let Some(r) = self.bench.test.plan_run.as_ref() {

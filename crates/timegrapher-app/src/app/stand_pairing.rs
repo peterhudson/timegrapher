@@ -653,7 +653,9 @@ impl TimegrapherApp {
                 [only] => format!("Find which microphone hears {}?", only.name),
                 _ => "Find which microphone hears each stand?".into(),
             };
-            ui.horizontal(|ui| {
+            // A long station name wraps, the button after its last word
+            // (#3315).
+            ui.horizontal_wrapped(|ui| {
                 headline(ui, &ask);
                 if ui
                     .add_enabled(!no_mic && held.is_none(), theme::primary(ui, "Find Pairs"))
@@ -809,7 +811,7 @@ impl TimegrapherApp {
                     let pose = tile_pose(moving, ui.input(|i| i.time));
                     let d = t.drawing.get_or_insert_with(|| StandDrawing::new(ui.ctx()));
                     d.show(ui, pose, Vec2::new(inner, draw_h));
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(&t.name).font(theme::semibold(15.0)));
                         if t.check.is_some() {
                             ui.label(RichText::new("Check").size(13.0).color(pal.accent));
@@ -889,9 +891,10 @@ impl TimegrapherApp {
                         (name, tape, self.mic_name(mic))
                     }
                 };
-                ui.horizontal(|ui| {
+                ui.horizontal_top(|ui| {
                     super::stations::mark(ui, (theme::Icon::ServoStand, tape));
-                    ui.label(RichText::new(name).font(theme::semibold(14.0)));
+                    let name = RichText::new(name).font(theme::semibold(14.0));
+                    ui.add(egui::Label::new(name).wrap());
                 });
                 quiet(ui, &words);
                 left_out(ui);

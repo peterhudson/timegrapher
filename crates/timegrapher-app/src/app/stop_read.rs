@@ -427,8 +427,10 @@ fn ready_engine_inputs(window: OpenInputs, m: &Manifest, length_s: f64) -> OpenI
     let (stretches, settles) = manifest_positions(m, entries, Some(length_s), None);
     OpenInputs {
         masked: manifest_masks(entries, None),
-        changes: stretches.iter().map(|s| s.0).collect(),
-        settles,
+        changes: (stretches.iter().map(|s| s.0))
+            .chain(window.changes)
+            .collect(),
+        settles: [settles, window.settles].concat(),
         ..window
     }
 }

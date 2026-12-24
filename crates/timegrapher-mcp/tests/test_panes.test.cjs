@@ -21,9 +21,10 @@ function constant(name) {
 }
 const context = vm.createContext({ NO_BEAT_TITLE: "", POSITIONS: null, GROUP_NAMES: { horizontal: "Horizontal", vertical: "Vertical" },
   MINUS: "−", tile: () => "", signed: String, num: String, abs: Math.abs, limitsCard: () => "",
-  CHAR_W: 6.6, CALL_OUT_W: 1.2, DASH: { dashed: "4 3" }, ICONS: null, paneWs: {}, chartWidth: () => 860 });
+  CHAR_W: 6.6, CALL_OUT_W: 1.2, DASH: { dashed: "4 3" }, ICONS: null, paneWs: {}, chartWidth: () => 860,
+  WHEEL_WORDS: { name_clear: 11, strong_hold: 100 } });
 vm.runInContext(["PANE_MIN_CHART", "PANE_CHAR_W", "paneShown", "PANE_KINDS", "LANE_H", "MARKS"].map(constant).join("\n"), context);
-vm.runInContext(["esc", "fixedDigits", "axisLabel", "gridDown", "markOrder", "markPlace", "markPlaceRow", "markWidth", "markText", "laneAbove",
+vm.runInContext(["esc", "fixedDigits", "axisLabel", "gridDown", "markOrder", "markPlace", "markStackNames", "markWidth", "markText", "laneAbove",
   "sessionView", "testPane", "icon", "columnHead", "paneChartWidth", "plHead", "paneToggles", "positionsPane", "positionLineChart", "valueTick", "tickLabelsShown"].map(definition).join("\n"), context);
 
 const lane = (position, group, value, text, full) => ({ position, group, name: `${position} name`, value, text, figure: text.split(" ")[0].replace("°", ""),
@@ -137,4 +138,17 @@ test("a lane's ± is drawn as a bar at core's ends, and its cell carries the ± 
   const table = context.positionsPane(sl, [], "s0", false);
   assert.ok(table.includes("<td>0.02 ± 0.16</td>"), table);
   assert.ok(table.includes("<td>0.30</td>"), "no ±, the bare figure");
+});
+
+// Three averages within a name's width of each other near the axis's end,
+// as on a narrow chart (#2999).
+test("the averages' names keep their lines' order, so no two leaders cross", () => {
+  const averages = [["Average", 3.8], ["Horizontal", 3.9], ["Vertical", 3.7]].map(([name, value]) => ({ name, value, hover: name }));
+  for (const width of [320, 500, 860]) {
+    context.chartWidth = () => width;
+    const chart = context.positionLineChart({ ...doc.report.position_lines[0].rate, averages }, "order");
+    const at = averages.map(({ name }) => +chart.match(new RegExp(`<text x="([\\d.]+)"[^>]*>${name}<`))[1]);
+    assert.ok(at[2] < at[0] && at[0] < at[1], `${width}: ${at}`);
+  }
+  context.chartWidth = () => 860;
 });

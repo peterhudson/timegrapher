@@ -644,6 +644,21 @@ impl TimegrapherApp {
             })
     }
 
+    /// While a test's stand turns the watch, or has and listening catches
+    /// up, the cards name where it goes: no figure of the position before
+    /// stands under that name (Walter 299 on #3710). The turn is masked
+    /// from its ask (#3749). A run's turn is its own Settling (#3484).
+    fn turned_from(&self) -> Option<(String, String)> {
+        let live = self.bench.panes_view.strip_end.is_none();
+        self.test_turning().filter(|_| live).map(|_| {
+            wait_words(if self.cards_not_known() {
+                measure::Wait::PositionNotKnown
+            } else {
+                measure::Wait::Masked
+            })
+        })
+    }
+
     /// What the Beat Error card says in its figure's place for reading
     /// `r` ([`beat_error_card_wait`]), with the sound over as the cards
     /// show it ([`Self::sound_over`]): "Tick and Tock Unclear" once it is,
@@ -795,9 +810,10 @@ impl TimegrapherApp {
     }
 
     /// Seconds of settling still to come at `at`: after a move, as the
-    /// session keeps them, or a guided test's opening settle in its first
-    /// position, which no move starts (Walter on #2036). On a test's take
-    /// opened, to the end of the strip's own Settling band (#3392).
+    /// session keeps them, a guided test's opening settle in its first
+    /// position, which no move starts (Walter on #2036), or a cycled run's.
+    /// On a test's take opened, to the end of the strip's own Settling band
+    /// (#3392).
     pub(super) fn settle_left_at(&self, at: f64) -> Option<f64> {
         if self.marks_opened() {
             return (self.settlings_marked().iter())
@@ -808,6 +824,7 @@ impl TimegrapherApp {
             .session
             .settling_left(at)
             .or_else(|| self.test_settle_left(at))
+            .or_else(|| self.cycle_settle_left(at))
     }
 
     /// Seconds of settling still to come now, as every countdown says
@@ -886,18 +903,20 @@ impl TimegrapherApp {
         };
         let unheard = (!heard)
             .then(|| (unheard_line.clone(), unheard_hover.clone()))
-            .filter(|_| !self.cards_not_known())
+            .filter(|_| !self.cards_not_known());
+        let unheard = (self.turned_from().or(unheard))
             .or_else(|| self.listening(r.as_ref()))
             .or_else(|| self.waiting(r.as_ref()));
         (r, heard, unheard)
     }
 
     /// The reading the cards show their figures from: none while the
-    /// take just stopped is read whole, as they wait for it (#2151). The
-    /// strip and the panes keep [`Self::card_reading`] meanwhile.
+    /// take just stopped is read whole, as they wait for it (#2151), or a
+    /// test's stand turns the watch ([`Self::turned_from`]). The strip and
+    /// the panes keep [`Self::card_reading`] meanwhile.
     pub(super) fn shown_on_cards(&self) -> Option<LiveReading> {
         self.card_reading()
-            .filter(|_| self.stop_read_waits().is_none())
+            .filter(|_| self.stop_read_waits().is_none() && self.turned_from().is_none())
     }
 
     /// What every reading card says in its figure's place at the moment
