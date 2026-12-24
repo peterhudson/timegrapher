@@ -385,25 +385,9 @@ pub fn bph_field(
     })
 }
 
-/// [`bph_field`] where a beat rate has to be given: its ▾ offers no Auto.
-pub fn bph_given_field(
-    ui: &mut egui::Ui,
-    id_salt: &str,
-    bph: Option<u32>,
-    shown: &str,
-    width: f32,
-) -> (egui::Response, Option<Result<Option<u32>, String>>) {
-    rate_field(ui, id_salt, bph, shown, width, |ui, b| {
-        for v in timegrapher_core::beats::STANDARD_BPH {
-            if crate::theme::menu_item(ui, *b == Some(v), format!("{v} bph")).clicked() {
-                *b = Some(v);
-            }
-        }
-    })
-}
-
-/// [`bph_field`], its ▾ filled by `choices`.
-fn rate_field(
+/// [`bph_field`], its ▾ filled by `choices`: [`bph_given_choices`] where
+/// a beat rate has to be given.
+pub fn rate_field(
     ui: &mut egui::Ui,
     id_salt: &str,
     bph: Option<u32>,
@@ -428,6 +412,15 @@ fn rate_field(
         None => (picked != bph).then_some(Ok(picked)),
     };
     (combo_hover(ui, id_salt, rect, arrow), set)
+}
+
+/// The standard beat rates, with no Auto, the one in use ticked.
+pub fn bph_given_choices(ui: &mut egui::Ui, bph: &mut Option<u32>) {
+    for v in timegrapher_core::beats::STANDARD_BPH {
+        if crate::theme::menu_item(ui, *bph == Some(v), format!("{v} bph")).clicked() {
+            *bph = Some(v);
+        }
+    }
 }
 
 /// The text box of the [`bph_field`] named `id_salt`: one on screen at a
