@@ -1590,3 +1590,55 @@ fn a_crash_puts_back_the_bench_on_show() {
     }));
     assert!(crash.is_err() && app.bench.station == was);
 }
+
+/// Three crashes in a row stop a station's take, and no fewer; the count
+/// goes with a new take, so one crash in that leaves it recording (Vernon
+/// 407 on #3769).
+#[test]
+fn the_third_crash_in_a_row_stops_a_take_and_the_next_starts_afresh() {
+    let b = base("crash-third");
+    let mut app = two_benches();
+    let heard = |app: &mut TimegrapherApp, tx: &Sender<Event>, crashes| {
+        crash::CRASHES.set(crashes);
+        send_watch(tx, 28800, 1.0);
+        for _ in 0..60 {
+            app.pump_bench(1).unwrap();
+        }
+        assert_eq!(crash::CRASHES.replace(0), 0, "each crash came");
+        app.with_bench(1, |a| a.running()).unwrap()
+    };
+    let tx = listening(&mut app, 1, &b.join("first"));
+    let two = heard(&mut app, &tx, 2);
+    let third = heard(&mut app, &tx, 1);
+    let tx = listening(&mut app, 1, &b.join("next"));
+    let next = heard(&mut app, &tx, 1);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+    assert_eq!((two, third, next), (true, false, true));
+}
+
+/// A crash as a frame of the window takes the sound in: the take on show
+/// goes on with a break, and the app says so (Vernon 407 on #3769).
+#[test]
+fn a_crash_in_the_windows_own_frame_leaves_the_take_recording() {
+    let b = base("crash-frame");
+    let mut app = two_benches();
+    let tx = listening(&mut app, 0, &b);
+    crash::CRASHES.set(1);
+    send_watch(&tx, 28800, 1.0);
+    for _ in 0..60 {
+        app.poll();
+    }
+    crash::CRASHES.set(0);
+    let breaks = app.bench.session.recorder.as_ref().unwrap().breaks().len();
+    let (runs, said, saved) = (app.running(), app.message.clone(), recorded(&mut app));
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+    assert!(runs && breaks == 1, "{breaks}");
+    assert!((saved[0] - 1.0).abs() < 1e-6, "{saved:?}");
+    let (said, error) = said.unwrap();
+    assert!(
+        error && said.contains("still records after a crash"),
+        "{said}"
+    );
+}

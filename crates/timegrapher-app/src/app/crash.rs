@@ -9,7 +9,7 @@ use timegrapher_core::breaks::Live;
 impl TimegrapherApp {
     /// Run `work` for the bench as it is now, through a crash in it: None
     /// when it crashed. The sound is kept before it is read, and what core's
-    /// gap rule let through waits for the next turn, so none is lost; what
+    /// gap rule let through waits for the next block, so none is lost; what
     /// was being read is let go, as at a break. Called inside
     /// [`Self::with_bench`], which puts the bench back after it.
     pub(super) fn through_crash<R>(&mut self, work: impl FnOnce(&mut Self) -> R) -> Option<R> {

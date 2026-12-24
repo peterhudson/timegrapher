@@ -1,7 +1,7 @@
 # 27. Problems and Reports
 
 **What it covers:** what the app records about itself as it runs, what
-it does after it closes unexpectedly, how to make a problem report, and
+it does after a crash, how to make a problem report, and
 what to do if the window won't open.
 
 **Why you'd use it:** a reading that looks wrong is far easier to put

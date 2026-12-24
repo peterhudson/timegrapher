@@ -1925,7 +1925,6 @@ impl TimegrapherApp {
             // one fail while it is read.
             self.bench.take.opened_positions = None;
         }
-        self.bench.recording.crashes = None;
         self.bench.take.pending_recorded = None;
         self.bench.take.pending_joins.clear();
         self.bench.take.pending_ends = Default::default();
@@ -2400,7 +2399,8 @@ impl TimegrapherApp {
     }
 
     /// Take in what core's gap rule let through, each off the list as it is
-    /// taken: a crash in one leaves the rest for the next turn (#3755).
+    /// taken: a crash in one leaves the rest for the next block's turn, or for
+    /// the stop (#3755).
     fn take_due(&mut self) -> Result<(), CaptureFailure> {
         while let Some(l) = self.bench.recording.due.pop_front() {
             self.take_live(l)?;
@@ -2418,10 +2418,6 @@ impl TimegrapherApp {
     ) -> (usize, bool, Option<CaptureFailure>) {
         let mut taken = 0;
         let mut ended = false;
-        // What a crash in the last turn left.
-        if let Err(e) = self.take_due() {
-            return (taken, ended, Some(e));
-        }
         let mut failure = None;
         while self.bench.recording.live.is_some() {
             let Some(cap) = self.bench.recording.capture.as_ref() else {
