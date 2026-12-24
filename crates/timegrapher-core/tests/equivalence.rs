@@ -2146,7 +2146,8 @@ fn a_mask_by_hand_keeps_the_lead_of_noise_out() {
         sample_rate: stand.sample_rate,
     };
     let path = on_disk(&audio, "t2187masks");
-    let log = stream(&path, 47.0);
+    const PIECE_S: f64 = 47.0;
+    let log = stream(&path, PIECE_S);
     std::fs::remove_file(&path).ok();
     let d = log.duration_s;
     let read = |masked: &[(f64, f64)]| {
@@ -2156,6 +2157,10 @@ fn a_mask_by_hand_keeps_the_lead_of_noise_out() {
     };
     let (lead, rate) = read(&[]);
     let lead = lead.expect("a lead of noise");
+    assert!(
+        lead >= 70.0,
+        "the lead ends before the watch arrives: {lead} s"
+    );
     // In the noise, over the watch going on the stand, just after it, and
     // well into it (Norm 4's and Vernon 4's cases on #2187).
     for mask in [
@@ -2170,10 +2175,13 @@ fn a_mask_by_hand_keeps_the_lead_of_noise_out() {
         if mask.1 < lead {
             assert_eq!(l, lead, "mask {mask:?}");
         } else {
-            // Inside the watch: the lead ends where it did, or at the
-            // mask's end where the mask took the watch's first windows.
+            // Inside the watch: the lead ends where it did, or, where the
+            // mask took the watch's first windows, at the mask's end or at
+            // the first piece read at a rate guessed from the watch alone,
+            // the third (Norm 262 on #3538).
+            let latest = mask.1.max(2.0 * PIECE_S);
             assert!(
-                (lead..=mask.1 + 1.0).contains(&l),
+                (lead..=latest + 1.0).contains(&l),
                 "mask {mask:?}: lead {l} s"
             );
         }

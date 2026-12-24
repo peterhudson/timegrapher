@@ -6,8 +6,9 @@
 use std::path::PathBuf;
 use timegrapher_core::analysis::AnalysisConfig;
 use timegrapher_core::audio::{write_wav, Audio};
-use timegrapher_core::stream::rate_locked_in;
+use timegrapher_core::stream::{rate_locked_in, StreamConfig};
 use timegrapher_core::synth::{generate, SynthConfig};
+use timegrapher_core::take::heard_at_other_rate;
 
 /// The synth watch at `bph` and `snr_db`, its noise drawn from `seed`,
 /// `duration_s` long.
@@ -214,4 +215,29 @@ fn a_quiet_stretch_is_named_at_its_rate_or_none() {
             );
         }
     }
+}
+
+/// A watch at the rate set, one side of it lost in noise, sounds like one
+/// at half that rate, so half is never named beside it, nor any whole
+/// fraction (Norm 262 on #3538). Set to a rate it can't be half of, the
+/// same sound is named.
+#[test]
+fn a_whole_fraction_of_the_rate_set_is_not_named() {
+    let mut c = SynthConfig {
+        duration_s: 40.0,
+        bph: 28_800,
+        snr_db: 10.0,
+        seed: 4,
+        ..Default::default()
+    };
+    c.odd_gains = Some(c.sounds.map(|s| s.gain * 0.5));
+    let p = written(&generate(&c, |_| 280.0, |_| 0.0), "fraction");
+    let named = |bph| {
+        let mut stream = StreamConfig::default();
+        stream.analysis.bph = Some(bph);
+        heard_at_other_rate(std::slice::from_ref(&p), (0.0, 40.0), &[], &stream)
+    };
+    let got = [28_800, 25_200].map(named);
+    std::fs::remove_file(&p).ok();
+    assert_eq!(got, [None, Some(14_400)]);
 }

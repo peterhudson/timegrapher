@@ -1668,17 +1668,19 @@ const OTHER_RATE_S: f64 = 60.0;
 /// no watch is heard at the rate it was read at and `differs` says this is
 /// another. Listening locks on to some rate in heavy noise too, so the
 /// rate is one heard only where the same sound, read at it, hears a watch
-/// (Norm 262 on #3516 and #3518).
+/// (Norm 262 on #3516 and #3518). A whole fraction of the rate it was read
+/// at (`bph`) is never named: a watch at `bph` with one side lost in noise
+/// sounds the same (Norm 262 on #3538).
 fn other_rate_heard(
     files: &[PathBuf],
     (from_s, to_s): (f64, f64),
     masked: &[(f64, f64)],
-    stream: &StreamConfig,
+    (bph, stream): (u32, &StreamConfig),
     differs: impl FnOnce(u32) -> bool,
 ) -> Option<u32> {
     let a = &stream.analysis;
     let locked = crate::stream::rate_locked_in(files, (from_s, to_s), masked, a).ok()?;
-    let other = locked.filter(|&n| differs(n))?;
+    let other = locked.filter(|&n| bph % n != 0 && differs(n))?;
     let sample_rate = crate::audio::info(files.first()?).ok()?.sample_rate;
     let at = |t: f64| (t * f64::from(sample_rate)).round() as usize;
     let paths: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
@@ -1708,12 +1710,14 @@ pub fn heard_at_other_rate(
     masked: &[(f64, f64)],
     stream: &StreamConfig,
 ) -> Option<u32> {
-    let set = Some(stream.analysis.bph?);
+    let bph = stream.analysis.bph?;
     let differs = |n| {
-        crate::set_rate::disagrees_with(set, (true, false), false, Some(n), None, None).is_some()
+        let heard = Some(n);
+        crate::set_rate::disagrees_with(Some(bph), (true, false), false, heard, None, None)
+            .is_some()
     };
     let span = (from_s, to_s.min(from_s + OTHER_RATE_S));
-    other_rate_heard(files, span, masked, stream, differs)
+    other_rate_heard(files, span, masked, (bph, stream), differs)
 }
 
 /// Whether the read of the whole take named in `m` a watch heard at another
@@ -1738,7 +1742,8 @@ pub fn name_rate_heard(
     spans: &[(f64, f64)],
     masked: &[(f64, f64)],
 ) {
-    let other = |&span: &(f64, f64)| other_rate_heard(files, span, masked, stream, |n| n != bph);
+    let other =
+        |&span: &(f64, f64)| other_rate_heard(files, span, masked, (bph, stream), |n| n != bph);
     let locked = || spans.iter().find_map(other);
     let heard = measurement.watch_heard;
     let sound = !names_other_rate(measurement);
