@@ -977,6 +977,11 @@ fn a_test_on_the_bench_keeps_its_answer_as_its_take_is_marked() {
     assert_eq!(ended.trial, Some(trial), "once it has ended");
     let texts = [running, ended].map(|b| b.correction.expect("an answer").text);
     assert_eq!(texts[0], texts[1]);
+    // Looked for again after a read that failed, its files as they were:
+    // read again, not left unread.
+    let st = &mut app.bench.test.poise_trial;
+    (st.read, st.rev) = (Some(Err("not read".into())), st.rev + 1);
+    assert!(answered(&mut app, &ctx, &readings).trial.is_some());
     drop(app);
     let _ = (
         std::fs::remove_dir_all(&base),
