@@ -201,7 +201,8 @@ pub(super) fn table_of_take(
     );
     let log = take_reads::log_over(
         &live,
-        (&masked, &[]),
+        &masked,
+        &[],
         spans.iter().map(|s| (s.1, s.2)).collect(),
     )
     .ok_or("its beat rate isn't known")?;

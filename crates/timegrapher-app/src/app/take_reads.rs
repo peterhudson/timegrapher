@@ -451,7 +451,7 @@ impl TimegrapherApp {
         // A cycled run is one stretch, its turns and settlings inside it.
         let turns = self.cycle_settles(f64::MAX);
         let heard =
-            |live: &LiveAnalyzer, masked: &[(f64, f64)]| log_over(live, (masked, &turns), cut);
+            |live: &LiveAnalyzer, masked: &[(f64, f64)]| log_over(live, masked, &turns, cut);
         let ppm = self.bench.recording.clock.as_ref().map(|c| c.ppm);
         let lift_known = self.lift_known();
         let bph_set = (self.stopped_take().map(|s| &s.live))
@@ -803,7 +803,7 @@ impl TimegrapherApp {
             ..Default::default()
         };
         let spans = stretches.iter().map(|s| (s.1, s.2)).collect();
-        let log = log_over(live, (&masked, &[]), spans);
+        let log = log_over(live, &masked, &[], spans);
         let read = move |log: BeatLog| {
             let clock = reading_clock(take_clock.as_ref(), opened.is_some(), ppm, log.duration_s);
             let breaks = steady::reading_breaks(opened.unwrap_or_default(), &log);
@@ -1164,7 +1164,8 @@ fn name_rates_heard(
 /// (#682).
 pub(super) fn log_over(
     live: &LiveAnalyzer,
-    (masked, turns): (&[(f64, f64)], &[(f64, f64)]),
+    masked: &[(f64, f64)],
+    turns: &[(f64, f64)],
     mut spans: Vec<(f64, f64)>,
 ) -> Option<BeatLog> {
     let mut log = steady::log_masked(live, &core_session::with_holes(masked, turns))?;
