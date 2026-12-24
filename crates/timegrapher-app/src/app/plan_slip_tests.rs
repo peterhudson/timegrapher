@@ -1225,3 +1225,149 @@ fn a_step_continued_as_its_stand_turns_back_finishes_the_turn() {
     hear_late(&mut b, 5);
     assert!(!b.app.reserve_running(), "then the step ends");
 }
+
+/// Another station added, Remove Station pressed on the one `b` shows.
+fn remove_pressed(b: &mut Bench) {
+    b.app.add_station();
+    b.app.station_tabs_settled();
+    let mut stations = 0..b.app.stations.len();
+    let i = stations.find(|&i| b.app.bench.listens_for(i)).unwrap();
+    b.app.remove_station_asked(i);
+}
+
+/// The words of the question on screen, its button `press` pressed.
+fn answered(b: &mut Bench, press: &str) -> String {
+    assert_eq!(b.app.confirm, Some(Confirm::CloseBench), "asked");
+    let ctx = crate::app::tests::themed();
+    let mut draw = |events: Vec<egui::Event>| {
+        let screen = egui::RawInput {
+            events,
+            ..crate::app::tests::screen()
+        };
+        ctx.run(screen, |ctx| b.app.confirm_dialog(ctx))
+    };
+    // A sheet sizes itself on its first frame and draws on the next.
+    let _ = draw(Vec::new());
+    let out = draw(Vec::new());
+    let at = (out.shapes.iter())
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == press => {
+                Some(t.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no {press}"));
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let _ = draw(vec![
+        egui::Event::PointerMoved(at),
+        button(true),
+        button(false),
+    ]);
+    crate::app::tests::painted_text(&out)
+}
+
+/// The run's file, as it is on the disk.
+fn run_file(b: &Bench) -> PathBuf {
+    b.app.bench.test.plan_run.as_ref().unwrap().path.clone()
+}
+
+/// A plan whose Full Wind test is done, waiting for the one 24 h after.
+fn waiting(tag: &str) -> Bench {
+    let plan = Plan {
+        name: "Waits".into(),
+        steps: vec![
+            Step::positions_test(Wind::FullWind),
+            Step::positions_test(Wind::DayAfter),
+        ],
+    };
+    let mut b = bench(tag, &[plan]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the test began", |a| a.guided_running());
+    hear_run(&mut b, 12, 0, T0);
+    b.end_test(0, T0 + 600.0);
+    assert!(!b.app.running() && b.app.plan_running());
+    b
+}
+
+/// #3862, Shane 13: Remove Station asks first while a plan waits between
+/// its steps, and says the plan ends. Cancel leaves it running; removed,
+/// its run is noted as stopped.
+#[test]
+fn remove_station_asks_before_it_ends_a_waiting_plan() {
+    let mut b = waiting("remove-waiting");
+    let run = run_file(&b);
+    remove_pressed(&mut b);
+    let said = answered(&mut b, "Cancel");
+    assert!(said.contains("Stop the test plan and remove"), "{said}");
+    assert!(said.contains("Its test plan ends"), "{said}");
+    assert!(b.app.plan_running() && b.app.confirm.is_none());
+    assert_eq!(b.app.stations.len(), 2, "kept");
+    b.app.remove_station_asked(0);
+    answered(&mut b, "Stop and Remove");
+    assert_eq!((b.app.stations.len(), b.app.bench_count()), (1, 1));
+    let run = store::load_run(&run).unwrap();
+    assert!(run.stopped.is_some(), "noted");
+    assert!(run.steps[0].take.is_some() && run.steps[1].began.is_none());
+}
+
+/// #3862, Felix 89 and Vernon 412: removed while a step listens, the
+/// question names the plan too, and its run is noted as stopped with the
+/// step's take.
+#[test]
+fn a_station_removed_while_its_plan_listens_notes_the_take() {
+    let mut b = bench("remove-listening", &[cycle(HOURS)]);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run began", |a| a.reserve_running());
+    hear_run(&mut b, 12, 0, T0);
+    let run = run_file(&b);
+    remove_pressed(&mut b);
+    let said = answered(&mut b, "Stop and Remove");
+    assert!(said.contains("Stop listening and remove"), "{said}");
+    assert!(said.contains("Its test plan ends"), "{said}");
+    assert_eq!(b.app.stations.len(), 1);
+    let run = store::load_run(&run).unwrap();
+    assert!(run.stopped.is_some(), "noted");
+    assert!(run.steps[0].take.is_some(), "its take");
+}
+
+/// #3862, Vernon 412: with a change to the last take not saved, the
+/// question offers Save and says the plan ends; saved, it asks no more.
+#[test]
+fn remove_station_still_offers_to_save_in_a_plan() {
+    let mut b = waiting("remove-unsaved");
+    b.app.set_masked(vec![(1.0, 2.0)]);
+    assert!(b.app.line_pick_asks(), "a change to save");
+    let run = run_file(&b);
+    remove_pressed(&mut b);
+    let said = answered(&mut b, "Save…");
+    assert!(said.contains("Its test plan ends"), "{said}");
+    b.until(T0 + 660.0, "saved", |a| a.bench.keeping.saving.is_none());
+    if b.app.confirm.is_some() {
+        answered(&mut b, "Stop and Remove");
+    }
+    assert_eq!(b.app.stations.len(), 1);
+    assert!(store::load_run(&run).unwrap().stopped.is_some());
+}
+
+/// #3862, Shane 13: a plan that has finished is not marked stopped as its
+/// station goes.
+#[test]
+fn a_finished_plan_stays_finished_as_its_station_goes() {
+    let mut b = bench("remove-finished", &[cycle(plan::Until::ForH { h: 1.0 })]);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run began", |a| a.reserve_running());
+    hear_run(&mut b, 12, 0, T0);
+    b.until_within(LATE, "the plan is done", 60, |a| !a.plan_running());
+    let run = run_file(&b);
+    remove_pressed(&mut b);
+    assert_eq!((b.app.confirm.clone(), b.app.stations.len()), (None, 1));
+    let run = store::load_run(&run).unwrap();
+    assert!(run.stopped.is_none() && run.steps[0].ended.is_some());
+}
