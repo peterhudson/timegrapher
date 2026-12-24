@@ -128,7 +128,7 @@ fn table_rates(app: &TimegrapherApp) -> Vec<f64> {
 /// How many beats Steadiness reads, and in how many windows.
 fn steady(app: &TimegrapherApp) -> (usize, usize) {
     let runs = app.heard_runs();
-    let (log, ..) = app.steady_read(&runs, None).expect("beats");
+    let log = app.steady_read(&runs, None).expect("beats").log;
     (log.beats.len(), app.position_windows().len())
 }
 
