@@ -728,7 +728,6 @@ mod tests {
                 ..Default::default()
             },
             reserve_positions: Some(RunDownPositions::Current),
-            positions_list: crate::guided::List::Ten,
             stand_details_open: true,
             library: Some("/watches".into()),
             ..Default::default()
