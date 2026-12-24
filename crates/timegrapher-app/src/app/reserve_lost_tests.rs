@@ -175,6 +175,9 @@ fn a_run_that_lost_sound_opens_with_each_visit_where_it_was_heard() {
         steps: vec![cycle.timed(5.0, 20.0)],
     };
     let mut b = bench("lost-opened", &[plan]);
+    // The second turn to Crown Left arrives once its sound is lost.
+    let arrives = Arc::new(AtomicBool::new(true));
+    open_fakes_holding(&b.log, CorePosition::H6, &arrives);
     b.app.start_plan_at(T0);
     b.until(T0, "the run began", |a| a.reserve_running());
     let mut watch = Watch::new(200);
@@ -196,6 +199,7 @@ fn a_run_that_lost_sound_opens_with_each_visit_where_it_was_heard() {
         if let Some(when) = next {
             lost.push(when);
             tx.send(Event::Lost(48_000 * 70)).unwrap();
+            arrives.store(when != "settling", Ordering::Relaxed);
         }
         let samples = watch.second(heard_in(&b.app));
         let at = b.clock + std::time::Duration::from_secs(k);
@@ -233,10 +237,8 @@ fn a_run_that_lost_sound_opens_with_each_visit_where_it_was_heard() {
     let rec = b.app.bench.session.recorder.as_mut().unwrap();
     rec.flush().unwrap();
     let kept = rec.dir().to_path_buf();
-    right(
-        read(&opened_after_a_crash(&kept, &b.base.join("crashed"))),
-        "crashed",
-    );
+    let crashed = opened_after_a_crash(&kept, &b.base.join("crashed"));
+    right(read(&crashed), "crashed");
 
     b.app.stop_plan_at(T0 + 900.0);
     b.until_within(T0 + 900.0, "the cycle kept its take", 120, |a| {

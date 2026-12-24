@@ -181,6 +181,21 @@ impl TimegrapherApp {
         if !self.bench.test.not_known || !free {
             return;
         }
+        self.starts_not_known(from);
+    }
+
+    /// A take whose run ended at `now` with its stand never at its first
+    /// position: masked whole, and kept in no position.
+    pub(super) fn never_arrived(&mut self, now: f64) {
+        self.starts_not_known(0.0);
+        if let Some(n) = self.bench.take.not_known.as_mut() {
+            n.to = now;
+        }
+        self.set_masked(self.bench.take.masked.clone());
+    }
+
+    /// The stretch not known opens at `from`.
+    fn starts_not_known(&mut self, from: f64) {
         self.bench.take.not_known = Some(NotKnown {
             from,
             to: from,

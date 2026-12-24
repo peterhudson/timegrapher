@@ -1321,6 +1321,113 @@ fn a_stopped_take_moved_to_a_watch_at_another_rate_is_read_at_it() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// [`two_watches_stopped`], saved under `base`, its sound in the saved
+/// take alone since (#2040), and where that is.
+fn kept_in_its_take(base: &Path) -> (TimegrapherApp, PathBuf) {
+    let mut app = two_watches_stopped(base);
+    let recorder = app.bench.session.recorder.as_mut().unwrap();
+    recorder.keep_saved_hours_in_copy();
+    stopped_at(&mut app, 28_800, 40.0);
+    app.save_into(&base.join("saved"));
+    app.wait_for_save();
+    let take = app.bench.session.saved_to().expect("saved").to_path_buf();
+    let t = std::time::Instant::now();
+    while !read_from(&app, &take) {
+        assert!(t.elapsed().as_secs() < 120, "let go in time");
+        app.tidy_recording();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    (app, take)
+}
+
+/// Whether the recording's sound is read from the folder `dir` alone.
+fn read_from(app: &TimegrapherApp, dir: &Path) -> bool {
+    let files = app.bench.session.recorder.as_ref().unwrap().segment_paths();
+    files.iter().all(|p| p.starts_with(dir))
+}
+
+/// A stopped take kept, whose sound is in its saved take alone since
+/// (#2040), is read again from there: at a beat rate set by hand, and once
+/// moved to a watch at another rate with a change unsaved (#3799).
+#[test]
+fn a_stopped_take_kept_is_read_again_from_its_saved_take() {
+    let base = std::env::temp_dir().join(format!("otg-stop-kept-{}", std::process::id()));
+    let (mut app, from) = kept_in_its_take(&base);
+    assert_eq!(app.take_busy(&from, false), None);
+    app.change_bph(Some(21_600));
+    app.poll_stop_read();
+    let busy = app.take_refusal(&from, false);
+    assert!(busy.is_some_and(|b| b.ends), "a move waits for the read");
+    let folder = app.move_wait(&base);
+    assert_eq!(folder, Some(library_folder::STOP_READING_INSIDE));
+    stopped_at(&mut app, 21_600, 4.0);
+    app.change_bph(None);
+    stopped_at(&mut app, 28_800, 40.0);
+
+    assert_eq!(app.take_busy(&from, false), None);
+    assert_eq!(app.move_wait(&base), None);
+    let to = base.join("moved");
+    std::fs::rename(&from, &to).unwrap();
+    app.take_moved(&from, &to);
+    assert!(read_from(&app, &to));
+    let mut second = library::Watch::new("Second");
+    second.bph = Some(21_600);
+    app.read_moved_again(&to, &second, false);
+    stopped_at(&mut app, 21_600, 4.0);
+    app.change_bph(None);
+    stopped_at(&mut app, 28_800, 40.0);
+
+    // A rate set while the Watches folder moves, the take already gone
+    // from its old place, is read once the move ends, where the take is
+    // then.
+    let (_moving, rx) = std::sync::mpsc::channel();
+    app.library_moving = Some((to.clone(), rx));
+    let last = base.join("last");
+    std::fs::rename(&to, &last).unwrap();
+    app.change_bph(Some(21_600));
+    for _ in 0..50 {
+        app.poll_stop_read();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let still = std::sync::atomic::Ordering::Relaxed;
+    let read = app.stop_read_waits().map(|s| s.progress.load(still));
+    assert_eq!(read, Some(0), "it waits, with nothing read");
+    app.library_moving = None;
+    app.paths_moved(&to, &last);
+    stopped_at(&mut app, 21_600, 4.0);
+    assert!(!app.message.as_ref().is_some_and(|m| m.1), "a fault said");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Another take put in the saved take's place is not read as this one: a
+/// beat rate set then says the take couldn't be read (#2650, Vernon on
+/// #3840).
+#[test]
+fn another_take_in_its_place_is_not_read_as_the_one_stopped() {
+    let base = std::env::temp_dir().join(format!("otg-stop-swap-{}", std::process::id()));
+    let (mut app, take) = kept_in_its_take(&base);
+    let record = take.join(timegrapher_core::take::RECORD);
+    let mut other: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+    other["started_utc"] = "2001-01-01T00:00:00Z".into();
+    std::fs::write(&record, other.to_string()).unwrap();
+    app.message = None;
+    app.change_bph(Some(21_600));
+    app.poll_stop_read();
+    let t = std::time::Instant::now();
+    while app.stop_read_waits().is_some() {
+        assert!(t.elapsed().as_secs() < 120, "still being read");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        app.poll_stop_read();
+    }
+    assert!(app.stopped_take().is_none(), "the other take read");
+    let said = app.message.as_ref().map(|m| m.0.as_str()).unwrap_or("");
+    assert!(said.starts_with("The take stopped couldn't be"), "{said}");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Listening on after a beat rate set once stopped starts afresh, and the
 /// whole is read again at the next Stop (#3692, Norm on #3764).
 #[test]
