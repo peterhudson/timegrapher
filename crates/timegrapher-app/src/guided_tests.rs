@@ -1410,6 +1410,50 @@ fn an_opened_24_hour_half_shows_no_empty_table_line() {
     assert!(!texts.iter().any(|t| t == start), "{texts:?}");
 }
 
+/// A test like `t` ended whole, every stop read with a rate or none and
+/// an amplitude or none.
+pub(crate) fn whole(t: Test, rate: Option<f64>, amplitude: Option<f64>) -> Test {
+    let mut t = unread(t);
+    let mut m = six_readings().remove(0).measurement;
+    m.rate_s_per_day = rate;
+    m.amplitude_deg = amplitude;
+    let n = t.order().len();
+    assert!(t.finish_saved(vec![(2.0, 28_800, m); n]));
+    t
+}
+
+/// A test like `t` ended whole, with no beat to read its stops by.
+fn unread(t: Test) -> Test {
+    let mut t = t.timed(1.0, 2.0);
+    for i in 0..t.order().len() {
+        t.tick(4.0 * i as f64);
+        assert_eq!(t.tick(4.0 * i as f64 + 3.5), Phase::Turn);
+        t.advance(4.0 * i as f64 + 4.0);
+    }
+    t.end_unread();
+    t
+}
+
+/// A test ended whole heard nothing only with neither a rate nor an
+/// amplitude in any position (#3870). With no reading at all it says so
+/// over its table, in its own kind's words; readings each say why they
+/// have no figure.
+#[test]
+fn a_test_heard_nothing_only_with_no_rate_and_no_amplitude() {
+    assert!(whole(Test::new(), None, None).heard_nothing());
+    assert!(!whole(Test::new(), Some(3.0), None).heard_nothing());
+    assert!(!whole(Test::new(), None, Some(280.0)).heard_nothing());
+    assert_eq!(whole(Test::new(), None, None).saved_read_note(), None);
+    let on = Test::complication(Position::DialUp);
+    for (t, line) in [
+        (Test::new(), "No regular beat was heard in any position."),
+        (Test::poise(), "No regular beat was heard in any position."),
+        (on, "No regular beat was heard."),
+    ] {
+        assert_eq!(unread(t).saved_read_note().as_deref(), Some(line));
+    }
+}
+
 /// Six positions, 10 s each, read from one synthetic watch.
 pub(super) fn six_readings() -> Vec<Reading> {
     let cfg = SynthConfig {

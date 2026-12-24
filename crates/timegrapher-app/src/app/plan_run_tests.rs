@@ -3732,6 +3732,20 @@ fn a_test_that_heard_no_beat_stops_the_plan() {
     }
 }
 
+/// A Positions Test of a watch heard too weakly for an amplitude, its rate
+/// read, is done: the plan goes on (#3870).
+#[test]
+fn a_test_with_a_rate_and_no_amplitude_goes_on() {
+    let mut b = bench("rate-only", &[four_steps()]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the test began", |a| a.guided_running());
+    b.app.stop_test();
+    let read = guided::tests::whole(guided::Test::new(), Some(3.0), None);
+    b.app.bench.test.guided = Some(read);
+    b.until(T0, "the next step began", |a| a.plan_step() == Some(1));
+    assert!(b.run().steps[0].take.is_some() && b.run().stopped.is_none());
+}
+
 /// The microphone unplugged part way through a Positions Test: the plan
 /// stops as for a Cycle, naming the input, not the stand (#3421).
 #[test]

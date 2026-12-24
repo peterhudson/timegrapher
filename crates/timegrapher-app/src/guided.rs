@@ -1350,7 +1350,11 @@ impl Test {
         }
         // With readings, each says why it has no figure.
         if self.heard_nothing() && self.readings_so_far().is_empty() {
-            return Some(timegrapher_core::test_marks::NOTHING_HEARD.to_string());
+            let why = match self.kind {
+                Kind::Positions | Kind::Poise => timegrapher_core::test_marks::NOTHING_HEARD,
+                Kind::Complication => "No regular beat was heard.",
+            };
+            return Some(why.to_string());
         }
         match &self.saved_read {
             SavedRead::Reading => {
@@ -3939,4 +3943,4 @@ mod mine_tests;
 
 #[cfg(test)]
 #[path = "guided_tests.rs"]
-mod tests;
+pub(crate) mod tests;
