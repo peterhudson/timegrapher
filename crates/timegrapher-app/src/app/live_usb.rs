@@ -141,8 +141,8 @@ impl TimegrapherApp {
     /// The clock the take just stopped, `length_s` of sound, opens on once
     /// saved, and where it came from: its clock log's, which corrects a card
     /// with no kept correction or lines `usb`, so the figures heard need no
-    /// second read of a long take's sound (#3895, #3888). None where it says
-    /// no more than live's own.
+    /// second read of a long take's sound (#3895, #3888). None where no clock
+    /// log can be read, or none corrects a take that paused: live's then.
     fn heard_clock(&self, usb: LiveClock, length_s: f64) -> Option<(ClockFit, Option<String>)> {
         let r = self.bench.session.recorder.as_ref()?;
         let lines = match usb {
@@ -160,11 +160,14 @@ impl TimegrapherApp {
         let read = read.map_err(|e| applog::warn(&format!("The clock at Stop: {e}")));
         let fit = read.as_ref().ok()?.fit.clone()?;
         // After a pause or lost sound the session's times hold the gap, and
-        // the clock's own map would add it again: its rate alone.
+        // the clock's own map would add it again: its rate alone, where it
+        // corrects, as `put_in_session` puts it.
         let end_s = self.bench.session.elapsed_of(length_s)?;
-        let fit = match end_s == length_s || !fit.corrects() {
-            true => fit,
-            false => reading_clock(None, false, Some(fit.ppm), end_s)?,
+        let fit = if end_s == length_s {
+            fit
+        } else {
+            let ppm = Some(fit).filter(ClockFit::corrects)?.ppm;
+            reading_clock(None, false, Some(ppm), end_s)?
         };
         Some((fit, read.ok()?.source))
     }
@@ -209,7 +212,7 @@ pub(super) fn reading_clock(
 #[cfg(test)]
 impl LiveUsb {
     /// A measurement's answer, as the background read gives it.
-    fn measured(&mut self, c: LiveClock) {
+    pub(super) fn measured(&mut self, c: LiveClock) {
         self.live.set(c);
     }
 }

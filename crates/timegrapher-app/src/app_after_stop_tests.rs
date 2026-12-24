@@ -447,10 +447,20 @@ fn kept_session(base: &Path, set: impl FnOnce(&mut Recorder)) -> TimegrapherApp 
 /// Seconds `from` to `to` of a watch at +5 s/d heard on a card 100 ppm
 /// fast: 13.65 s/d on true time.
 fn hear(app: &mut TimegrapherApp, tx: &Sender<Event>, from: usize, to: usize) {
+    hear_late(app, tx, (from, to), |_| 0.0);
+}
+
+/// [`hear`], block `k` of 20 ms arriving `late_s(k)` late.
+fn hear_late(
+    app: &mut TimegrapherApp,
+    tx: &Sender<Event>,
+    (from, to): (usize, usize),
+    late_s: impl Fn(usize) -> f64,
+) {
     static AUDIO: std::sync::OnceLock<Audio> = std::sync::OnceLock::new();
     let audio = AUDIO.get_or_init(|| watch(28_800, 120.0));
     for k in from * 50..to * 50 {
-        let us = 3e6 + (k + 1) as f64 * 0.02 * (1.0 - 1e-4) * 1e6;
+        let us = 3e6 + ((k + 1) as f64 * 0.02 * (1.0 - 1e-4) + late_s(k)) * 1e6;
         let at = std::time::UNIX_EPOCH + std::time::Duration::from_micros(us as u64);
         let samples = audio.samples[k * 960..(k + 1) * 960].to_vec();
         tx.send(Event::Audio(Block { samples, at })).unwrap();
@@ -543,4 +553,74 @@ fn a_take_kept_with_no_sound_is_on_the_cards_clock_at_stop() {
     app.bench_frame(true);
     let _ = std::fs::remove_dir_all(&base);
     assert!(rate_and_clock(&app).1.is_none(), "live's again");
+}
+
+/// A take paused 30 s, not read whole at its Stop: the session's times hold
+/// the pause already, so its clock adds none, whether its clock log corrects
+/// or is too loose to. Such a log leaves the rate to the USB lines measured
+/// while listening, or the correction kept for its input (#3895).
+#[test]
+fn a_paused_take_not_read_whole_counts_its_pause_once() {
+    use timegrapher_core::usbclock::{LiveClock, UsbClock};
+    // The clock on show, and where it puts the 110 s session's end.
+    let shown = |app: &mut TimegrapherApp| {
+        app.bench_frame(true);
+        let clock = live_usb::reading_clock(app.bench.take.take_clock.as_ref(), false, None, 110.0);
+        let end_s = clock.as_ref().map_or(110.0, |c| c.map(110.0) - c.map(0.0));
+        assert!((end_s - 110.0).abs() < 0.1, "{end_s}");
+        clock.map(|c| c.ppm)
+    };
+    let from_log = |app: &TimegrapherApp| {
+        let source = app.bench.take.take_clock_source.as_deref();
+        source.is_some_and(|s| s.contains("clock log clock.csv"))
+    };
+    for loose in [false, true] {
+        let base = base("paused-log");
+        let mut app = kept_session(&base, |r| r.without_sound().unwrap());
+        let tx = super::tests::queued_capture(&mut app, &base);
+        let late = |k: usize| match loose {
+            true => f64::from((k as u32 / 50).wrapping_mul(2_654_435_761) >> 16) / 65_536.0 * 0.2,
+            false => 0.0,
+        };
+        hear_late(&mut app, &tx, (0, 40), late);
+        let now = app.bench.recording.live.as_ref().unwrap().duration_s();
+        app.bench.session.pause(now).unwrap().unwrap();
+        app.bench.session.resume("test").unwrap();
+        let live = app.bench.recording.live.as_mut().unwrap();
+        live.skip(30.0);
+        let now = live.duration_s();
+        app.bench.session.resumed_at(now);
+        hear_late(&mut app, &tx, (40, 80), |k| 30.0 + late(k));
+        app.stop();
+        let ppm = shown(&mut app);
+        if !loose {
+            assert!((ppm.expect("its log's") - 100.0).abs() < 5.0, "{ppm:?}");
+        } else {
+            assert_eq!(ppm, None, "too loose");
+            app.put_input_clock(Some(clockstore::DeviceClock {
+                device: "after stop".into(),
+                id: None,
+                ppm: 40.0,
+                ppm_sd: None,
+                span_s: 600.0,
+                measured_utc: "2026-12-24T10:00:00Z".into(),
+                source: "measure".into(),
+            }));
+            assert_eq!(shown(&mut app), Some(40.0), "the kept correction");
+            assert!(from_log(&app), "with the log for its breaks");
+            let clock = UsbClock {
+                ppm: 60.0,
+                lines: 8,
+                spread_ppm: 0.2,
+            };
+            let u = app.bench.recording.live_usb.as_mut().unwrap();
+            u.measured(LiveClock::Measured {
+                clock,
+                over_s: 60.0,
+            });
+            assert_eq!(shown(&mut app), Some(60.0), "the lines");
+            assert!(from_log(&app), "with the log for its breaks");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
