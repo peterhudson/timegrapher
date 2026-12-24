@@ -96,6 +96,7 @@ fn a_plans_stretch_at_the_current_position_that_lost_sound_is_not_whole() {
     };
     let mut b = bench("lost-current", &[plan]);
     b.app.start_plan_at(T0);
+    b.run_held_for(5.0, 20.0);
     b.until(T0, "the run began", |a| a.reserve_running());
     hear_run(&mut b, 30, 0, T0);
     let tx = b.input.as_ref().unwrap();
