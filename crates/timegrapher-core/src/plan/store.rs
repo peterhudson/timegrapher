@@ -92,7 +92,11 @@ impl PlanStore {
 
     /// [`Plan::fill_positions`] on every plan; whether any step took them.
     fn fill_positions(&mut self, list: &[Position]) -> bool {
-        (self.plans.iter_mut()).fold(false, |any, plan| plan.fill_positions(list) || any)
+        let mut any = false;
+        for plan in &mut self.plans {
+            any |= plan.fill_positions(list);
+        }
+        any
     }
 
     /// [`PlanStore::update_at`] of plans opened with `list`
