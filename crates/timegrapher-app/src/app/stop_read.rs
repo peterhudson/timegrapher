@@ -118,7 +118,8 @@ impl TimegrapherApp {
         // says its fault; but while a move has them on their way, it waits
         // for its end. A kept take listened to again since, as a guided
         // test's last position measured again is (#3012), is whole in
-        // neither: the cards read the live engine then.
+        // neither: the cards read the live engine then, on the
+        // clock its clock log gives (`live_usb::heard_clock`, #3895).
         let duration_s = r.duration_s();
         let here = r.segment_paths().iter().all(|p| p.starts_with(r.dir()));
         let reachable = r.hours_reachable();

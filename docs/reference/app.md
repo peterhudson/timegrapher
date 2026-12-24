@@ -2236,7 +2236,8 @@ log (every take the app keeps has `clock.csv`) is read on that log
 instead, fitted as `timegrapher session` fits it: the Positions Test
 tables, the readings worked out over the whole take, the Rate figure and
 the Charts are all corrected for that take's own sound card, so one take
-has one rate and it is what the command line reads. The Rate's hover
+has one rate and it is what the command line reads. A take just stopped
+is read on its log the same way (#2151, #3895). The Rate's hover
 says first that the figure is on the take's clock log, and by how many ppm. A log
 of under 10 entries, or one measuring the clock to a standard error over
 20 ppm, corrects nothing: the take is read on the correction its session
