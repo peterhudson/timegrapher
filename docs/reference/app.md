@@ -1133,8 +1133,8 @@ or note, then Settle and Each Position, on one line at every width) and
 **Full Wind** or **24 Hours After** (due 24 h after Start Plan; a plan with
 one and no Full Wind Positions Test before it is kept but can't start);
 **Dynamic Poise** (its eight stops); **Cycle** (#3272), its positions
-(the current one, one of the six, the six in turn, or the Positions Test's
-list) and its Until, from core's `plan::until`: for a time, until hours
+and its Until, from core's `plan::until`: for a time (80 h at most, as long
+as a Power Reserve Test runs, #3632), until hours
 after winding (either typed as hours or as a length, "30 min"), until it is under an amplitude ("until the verticals
 average" when it visits a vertical), until it has fallen some degrees from
 full wind (70° to begin with), until Steady, until it stops, or until
@@ -1993,15 +1993,15 @@ beat, up to the second the beats are final to, no more than one and a half
 beats old), after 30 s of silence the position is held, and the run ends
 by the rule above. Sound the app lost is not measured: a visit runs later
 by what it lost after its Settle, and in a Cycle of one position an Each
-Position stretch that lost any isn't whole (Norm 262 on #3729). The stand's torque is off from the end of each move.
+Position stretch that lost any, or that the E-STOP held part of (#3408), isn't whole (Norm 262 on #3729). The stand's torque is off from the end of each move.
 While it runs the Current Position card shows where the stand last held
 the watch, its hover "The stand turns the watch for this Power Reserve
 Test: Stop Test to change the positions.". Until the first turn ends the
 Info panel says "Waiting for the stand to turn the watch to Dial Up (DU):
 the run begins there."; then it says where the run is and "The stand
-turns the watch through DU DD CD CL CU CR, 1 min in each after a 20 s
-settle.", each position in the user's Position Names (Hour Down: "DU DD
-3 Down 12 Down 9 Down 6 Down"). Its record, `cycle` in `power-reserve.json`, keeps every
+turns the watch through DU, DD, CD, CL, CU, CR, 1 min in each after a 20 s
+settle.", each position in the user's Position Names (Hour Down: "DU, DD,
+3 Down, 12 Down, 9 Down, 6 Down"). Its record, `cycle` in `power-reserve.json`, keeps every
 visit and the position of each pause and of the stop, and in a visit left
 out `left_out`, `moved` or `not_read` (#3415, absent in one that counts);
 once ended, the
@@ -2016,7 +2016,8 @@ never move its figures: a round is consecutive whole visits
 (`plan::until::spans`) until every different position has one, it belongs to
 the hour that holds its middle, and the hour's rate, amplitude and beat error
 are each the mean of the positions' means, with that mean's ±. A visit cut
-by a pause, a lost turn or the end drops the round under way. An hour
+by a pause, a lost turn or the end, or measured for less than its Each
+Position (#3408), drops the round under way. An hour
 with no whole round shows dashes and a Read of 0%, and its line breaks
 there; Read is otherwise how much of the hour the visits read cover. The
 title line ends "· Mean of 6 positions" and the Info panel (with Save as CSV… and Copy) says "Each hour

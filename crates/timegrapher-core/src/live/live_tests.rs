@@ -2105,7 +2105,9 @@ fn beats_before_the_final_second_never_move() {
 
 /// What a plan's visits are kept on changes with each change of beats
 /// already heard, besides the first chunk read again: the two sides
-/// swapped back after a hole, and a restart (Vernon 405 on #3600).
+/// swapped back after a hole, and a restart (Vernon 405 on #3600). The
+/// swap says from when, so only the visits after it are measured again
+/// (#3668).
 #[test]
 fn past_gen_changes_with_a_side_swap_and_a_restart() {
     let mut swaps = 0;
@@ -2125,7 +2127,17 @@ fn past_gen_changes_with_a_side_swap_and_a_restart() {
                 .any(|(b, now)| b.time == now.time && b.index != now.index);
             if renumbered {
                 swaps += 1;
-                assert_ne!(a.past_gen(), was, "{case}");
+                let (old, new, from_s) = a.past_since();
+                assert_eq!((old, new), (was, a.past_gen()), "{case}");
+                assert_ne!(new, was, "{case}");
+                assert!(
+                    (HOLE_AT_S..HOLE_AT_S + silence_s + LiveConfig::default().window_s + 1.0)
+                        .contains(&from_s),
+                    "{case}: from {from_s} s"
+                );
+                for (b, now) in before.iter().zip(a.beats()) {
+                    assert_eq!(b.index != now.index, b.time >= from_s, "{case}: {b:?}");
+                }
             }
         }
         assert!(!a.beats().is_empty(), "{case}");

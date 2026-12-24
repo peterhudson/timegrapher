@@ -2042,7 +2042,7 @@ impl TimegrapherApp {
         if now.switch_s.is_some() && now.switch_s != seen.switch_s {
             // The points before the sound read again stand. A whole run being read is read again
             // in the background: read here, a long take's held the window for seconds (#3820).
-            let from_s = live.past_since().2;
+            let from_s = live.template_stands_to_s();
             let trend = &mut self.bench.results.trend;
             trend.retain(|p| p.t < from_s);
             trend.extend(live.trend_from(from_s, self.bench.take.average_s));

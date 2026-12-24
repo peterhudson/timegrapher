@@ -1603,7 +1603,7 @@ fn a_cycled_runs_info_names_its_positions_as_the_menu_does() {
     );
     assert_eq!(
         lines[1],
-        "The stand turns the watch through DU DD 3 Down 12 Down 9 Down 6 Down, 1 min in each after a 20 s \
+        "The stand turns the watch through DU, DD, 3 Down, 12 Down, 9 Down, 6 Down, 1 min in each after a 20 s \
          settle."
     );
     t.cycle.as_mut().unwrap().lost(30.0);
@@ -1622,7 +1622,7 @@ fn a_cycled_runs_info_names_its_positions_as_the_menu_does() {
     let lines = info_lines_in(&ended, "", &[], PositionNames::HourDown);
     assert_eq!(
         lines[0],
-        "Power reserve 31 s in DU 3 Down. No beat heard for 10 min. The run is from the first \
+        "Power reserve 31 s in DU, 3 Down. No beat heard for 10 min. The run is from the first \
          beat heard to the last, in true time."
     );
     assert_eq!(
