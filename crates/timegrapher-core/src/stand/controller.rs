@@ -671,7 +671,8 @@ impl Controller {
     /// ([`ControlError::Missed`]). While the window can't hear Esc
     /// ([`Window::unanswered`]) the servo holds where it is, its torque on,
     /// and then goes on: that time counts for neither a stall nor
-    /// [`MOVE_TIMEOUT`], but a hold as long as that ends the move.
+    /// [`MOVE_TIMEOUT`], but a hold as long as that ends the move. Past
+    /// either it looks once more ([`Controller::rests_there`]).
     fn arrive(&mut self, id: u8, goal: u16) -> Result<u16> {
         let mut started = Instant::now();
         self.heaviest_pct = 0.0;
@@ -706,7 +707,8 @@ impl Controller {
                     (held, last, got_on) = (None, None, None);
                 }
                 (_, since) if since.unwrap_or(started).elapsed() > self.limit => {
-                    return Err(ControlError::NotArrived { id });
+                    let there = self.rests_there(id, goal)?;
+                    return there.ok_or(ControlError::NotArrived { id });
                 }
                 (true, Some(since)) => self.window.note_held(since.elapsed()),
                 (false, None) => {
@@ -738,6 +740,22 @@ impl Controller {
             self.read_resting(id);
             std::thread::sleep(ARRIVAL_POLL.saturating_sub(checked.elapsed()));
         }
+    }
+
+    /// The last look before a move to `goal` is given up as too long: the
+    /// app may have been frozen while the servo on `id` went on and got
+    /// there (#3898). The count it rests on, read twice from now, where it
+    /// has stopped, as [`Controller::arrive`] tells it, within
+    /// [`ARRIVE_DEG`] of the goal; else none. It only reads.
+    fn rests_there(&mut self, id: u8, goal: u16) -> Result<Option<u16>> {
+        let first = self.again(|b| b.present(id))?.value;
+        std::thread::sleep(ARRIVAL_POLL);
+        let read = self.again(|b| b.present(id))?.value;
+        let at = one_turn(id, read.position)?;
+        // In plain counts, as a move never crosses the seam.
+        let left = geometry::deg_of(f64::from(at.abs_diff(goal)));
+        let rests = !read.moving && first.position == read.position;
+        Ok((rests && left <= ARRIVE_DEG).then_some(at))
     }
 
     /// Show the feed, where there is one, the servo resting while the one
