@@ -90,6 +90,13 @@ impl Bench {
         self.session.saved_to().map(Path::to_path_buf)
     }
 
+    /// The take this bench shows or saves into, where it is the take at
+    /// `path` ([`timegrapher_core::take_path::shares_marks`]).
+    pub(super) fn has_take(&self, path: &Path) -> Option<PathBuf> {
+        let mut takes = self.take_on_show().into_iter().chain(self.take_held());
+        takes.find(|t| timegrapher_core::take_path::shares_marks(t, path))
+    }
+
     /// A bench listening to the first of `devices`, or reading `file`.
     pub(super) fn new(devices: Vec<InputDevice>, file: Option<&PathBuf>) -> Self {
         let device = capture::choices(&devices).first().map(|c| c.id.clone());
