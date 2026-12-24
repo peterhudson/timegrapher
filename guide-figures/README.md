@@ -42,6 +42,8 @@ Each figure is a TOML file:
   Each `[[watch.take]]` is a whole corpus take (`corpus`), its sound
   linked from `.cache/audio`, in a take folder named `folder`
   ("2026-10-08 11.31 Dial Up", its start read as UTC), at `position`.
+  A take with `path` in place of `corpus` is one that is not in the
+  corpus, copied in as it was saved; `source` says where to get it.
   The sound is hard-linked, so a step that rewrote a sound file in place
   would change the cached corpus file too; replace a file, never edit it.
 - `[[clock]]`: kept clocks, written to the app's `clocks.json` as

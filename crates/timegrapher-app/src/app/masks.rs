@@ -341,6 +341,7 @@ impl TimegrapherApp {
     /// out afresh.
     pub(super) fn positions_moved(&mut self, now: Position) {
         self.bench.take.position = now;
+        let cycled = self.cycle_settles(f64::MAX);
         if let Some(live) = self.bench.recording.live.as_mut() {
             let heard = live.duration_s();
             let stretches = self.bench.session.stretches();
@@ -349,12 +350,20 @@ impl TimegrapherApp {
                 .skip(1)
                 .map(|s| s.0)
                 .chain(self.bench.session.settles().iter().map(|s| s.1))
+                .chain(cycled.iter().flat_map(|&(a, b)| [a, b]))
                 .filter(|&t| t <= heard)
                 .collect();
             breaks.sort_by(f64::total_cmp);
             breaks.dedup();
             live.set_breaks(breaks);
         }
+        self.settles_changed();
+    }
+
+    /// A settling began, moved or went: the engine leaves it out from now
+    /// on, not only once something else masks it again (#3740), and what
+    /// was read is read again.
+    pub(super) fn settles_changed(&mut self) {
         self.mask_engine();
         self.bench.take.rev.breaks += 1;
     }
@@ -370,11 +379,24 @@ impl TimegrapherApp {
         let mut by_hand = self.bench.take.masked.clone();
         by_hand.extend(self.bench.test.e_stop_from.map(|from| (from, f64::MAX)));
         by_hand.extend(self.not_known_open().map(|from| (from, f64::MAX)));
-        engine_masks(
-            &by_hand,
-            &self.bench.session,
-            &self.bench.test.guided_unused,
-        )
+        by_hand.extend(self.test_turning().map(|from| (from, f64::MAX)));
+        timegrapher_core::session::with_holes(&by_hand, &self.settlings(f64::MAX))
+    }
+
+    /// Every settling, merged: each move's in the session, a Positions
+    /// Test's own in its unused time and a cycled run's, the turn under
+    /// way running to `open_to`. What the engine culls and the strip
+    /// shades as settling, one list (Hugh, Norm, #1233); the time before
+    /// the test began, or that it didn't use, is read as any listening is.
+    pub(super) fn settlings(&self, open_to: f64) -> Vec<(f64, f64)> {
+        let test = (self.bench.test.guided_unused.iter())
+            .filter(|s| s.2 == crate::guided::SETTLING)
+            .map(|&(a, b, _)| (a, b));
+        let all: Vec<(f64, f64)> = (self.bench.session.settles().into_iter())
+            .chain(test)
+            .chain(self.cycle_settles(open_to))
+            .collect();
+        timegrapher_core::session::with_holes(&[], &all)
     }
 
     /// Give the engine its masks ([`Self::engine_masked`]).
@@ -399,30 +421,4 @@ impl TimegrapherApp {
             self.set_masked(v);
         }
     }
-}
-
-/// The masks by hand, `masked`, with the settlings ([`settlings`]) left
-/// out as a mask is ([`TimegrapherApp::engine_masked`]).
-pub(super) fn engine_masks(
-    masked: &[(f64, f64)],
-    session: &crate::session::Session,
-    unused: &[(f64, f64, &'static str)],
-) -> Vec<(f64, f64)> {
-    timegrapher_core::session::with_holes(masked, &settlings(session, unused))
-}
-
-/// Every settling, merged: each move's in `session` and a Positions
-/// Test's own in its `unused` time. What the engine culls and the strip
-/// shades as settling, one list (Hugh, Norm, #1233); the time before the
-/// test began, or that it didn't use, is read as any listening is.
-pub(super) fn settlings(
-    session: &crate::session::Session,
-    unused: &[(f64, f64, &'static str)],
-) -> Vec<(f64, f64)> {
-    let test = unused
-        .iter()
-        .filter(|s| s.2 == crate::guided::SETTLING)
-        .map(|&(a, b, _)| (a, b));
-    let all: Vec<(f64, f64)> = session.settles().into_iter().chain(test).collect();
-    timegrapher_core::session::with_holes(&[], &all)
 }

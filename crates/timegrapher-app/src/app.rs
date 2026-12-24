@@ -84,7 +84,6 @@ mod heard_line;
 pub(crate) mod mac_menu;
 mod masks;
 mod menus;
-mod my_list;
 mod new_take;
 mod no_beat_stop;
 mod not_known;
@@ -99,6 +98,7 @@ mod plan_run;
 mod poise_pane;
 pub(crate) mod position;
 mod position_card;
+mod position_picker;
 mod positions_test;
 mod power_reserve_pane;
 mod readings_strip;
@@ -1654,8 +1654,6 @@ pub struct TimegrapherApp {
     esc_let_go: std::collections::HashSet<egui::Key>,
     /// The test plans kept, app-wide, and the Edit Plan sheet (#3062).
     plans: test_plan_pane::Plans,
-    /// My List: the Positions Test's own stops, and its sheet (#3062).
-    my_list: my_list::MyList,
     /// Set Up the Microphone is open (the first launch).
     setup_sheet: bool,
     /// Set Up the Microphone has tried listening once.
@@ -1746,8 +1744,13 @@ impl TimegrapherApp {
         app.read_library();
         // The take asked for at launch, once its watch is known.
         app.pick_owner(false);
-        app.plans =
-            test_plan_pane::Plans::at(timegrapher_core::plan::store::path(), app.plan_timings());
+        // A step kept before #3705 takes the positions the Positions Test
+        // holds now, once.
+        app.plans = test_plan_pane::Plans::at(
+            timegrapher_core::plan::store::path(),
+            app.plan_timings(),
+            app.bench.test.test_positions.picked(),
+        );
         app.stop_cut_short_plans();
         app.keep_saved_wavs();
         app.bench.recording.check_pending = app.check_at_start;
@@ -1778,8 +1781,10 @@ impl TimegrapherApp {
             positions_settle_s: self.plan_timings().0,
             ten_positions: self.bench.test.ten_positions,
             reserve_positions: reserve_cycle::kept(&self.bench.test.reserve_positions),
-            positions_list: self.bench.test.positions_list,
-            my_list: self.my_list.kept(),
+            test_positions: (self.bench.test.test_positions != RunDownPositions::CycleSix)
+                .then(|| self.bench.test.test_positions.clone()),
+            positions_list: serde_json::Value::Null,
+            my_list: serde_json::Value::Null,
             positions_measure_s: self.plan_timings().1,
             // Drop legacy entries only after their user-catalogue save succeeds.
             custom_calibres: self.cal.pending_legacy().to_vec(),
@@ -1812,6 +1817,8 @@ impl TimegrapherApp {
     /// listens for the first station, so its panes go back as that
     /// station's bench had them ([`pane_view::PaneView::restore`]).
     pub fn apply_settings(&mut self, s: Settings) {
+        self.bench.test.test_positions = s.positions_picked();
+        self.bench.test.reserve_positions = s.reserve_picked(&self.bench.test.test_positions);
         let Settings {
             device,
             stations,
@@ -1822,9 +1829,10 @@ impl TimegrapherApp {
             positions_settle_s,
             positions_measure_s,
             ten_positions,
-            reserve_positions,
-            positions_list,
-            my_list,
+            reserve_positions: _,
+            test_positions: _,
+            positions_list: _,
+            my_list: _,
             custom_calibres,
             recent_calibres,
             short_added,
@@ -1855,9 +1863,6 @@ impl TimegrapherApp {
         self.stands.details_open = stand_details_open;
         self.stands.details_on_drawing = stand_details_on_drawing;
         self.stands.read_every = stand_read_every;
-        self.bench.test.reserve_positions = reserve_positions.unwrap_or(RunDownPositions::Current);
-        self.bench.test.positions_list = positions_list;
-        self.my_list = my_list::MyList::of_kept(my_list);
         (self.library_dir, self.watches_view.watch_list_shows) = (library, watch_list_shows);
         (self.watches_view.folded, self.position_names) = (folded.into_iter().collect(), names);
         (self.check_at_start, self.keep_awake) = (check_updates, keep_awake);
@@ -1870,7 +1875,6 @@ impl TimegrapherApp {
         }
         self.restore_calibres(custom_calibres, recent_calibres, short_added, short_removed);
         self.restore_stations(stations, (device, mic_set_up, setup_declined), hearing);
-        self.my_list_runs_here();
         self.theme = theme;
         self.set_positions_times(positions_settle_s, positions_measure_s);
         self.bench.panes_view.restore(view);
@@ -1943,7 +1947,6 @@ impl TimegrapherApp {
             esc_pressed: false,
             esc_let_go: Default::default(),
             plans: Default::default(),
-            my_list: Default::default(),
             setup_sheet: false,
             setup_tried: false,
             awake_fault: None,
@@ -2037,24 +2040,22 @@ impl TimegrapherApp {
         };
         live.follow_numbering(&mut rec.anchor, &mut rec.numbering_seen);
         let now = recording::RebuildSeen::of(live);
+        let seen = std::mem::replace(&mut rec.rebuild_seen, now);
         // A template only dropped (the beat lost) leaves the points as they were read.
-        if now.switch_s.is_some() && now.switch_s != rec.rebuild_seen.switch_s {
-            // The points before the sound read again stand, but where the whole run was being read.
-            let from_s = match self.bench.results.bg.trend.take() {
-                Some(_) => 0.0,
-                None => live.past_since().2,
-            };
+        if now.switch_s.is_some() && now.switch_s != seen.switch_s {
+            // The points before the sound read again stand. A whole run being read is read again
+            // in the background: read here, a long take's held the window for seconds (#3820).
+            let from_s = live.past_since().2;
             let trend = &mut self.bench.results.trend;
             trend.retain(|p| p.t < from_s);
             trend.extend(live.trend_from(from_s, self.bench.take.average_s));
+            if self.bench.results.bg.trend.is_some() {
+                self.read_run_again();
+            }
         }
-        if let Some(why) = now
-            .given_up
-            .filter(|_| now.given_up != rec.rebuild_seen.given_up)
-        {
+        if let Some(why) = now.given_up.filter(|_| now.given_up != seen.given_up) {
             applog::info(&format!("Live kept its first beat template: {why}"));
         }
-        rec.rebuild_seen = now;
     }
 
     fn latest_s(&self) -> f64 {
@@ -3260,8 +3261,6 @@ impl eframe::App for TimegrapherApp {
         self.all_clear_dialog(ctx);
         self.stop_plan_dialog(ctx);
         self.delete_plan_dialog(ctx);
-        self.choose_positions_dialog(ctx);
-        self.my_list_dialog(ctx);
         self.open_ask_dialog(ctx);
         self.setup_sheet_dialog(ctx);
         self.take_ask_dialog(ctx);

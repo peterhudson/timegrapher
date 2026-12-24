@@ -852,6 +852,9 @@ pub fn explain_error(e: &str) -> String {
         return sentence(e);
     }
     match error_class(e) {
+        Some(ErrorClass::NotConnected) => {
+            format!("{NOT_CONNECTED_CAUSE} Plug it in, or choose another. ({e})")
+        }
         Some(ErrorClass::Missing) => format!(
             "{MISSING_CAUSE} If the desktop sound server is running it is probably holding \
              it: choose the system default instead, or close what is using it. Otherwise \
@@ -874,12 +877,14 @@ pub fn error_cause(text: &str) -> Option<String> {
     Some(match error_class(text)? {
         ErrorClass::Fast => format!("{}.", sentence(FAST_TEXT.split(',').next()?)),
         ErrorClass::Start => format!("{}.", sentence(START_TEXT.split(". ").next()?)),
+        ErrorClass::NotConnected => NOT_CONNECTED_CAUSE.into(),
         ErrorClass::Missing => MISSING_CAUSE.into(),
         ErrorClass::Behind => BEHIND_CAUSE.into(),
         ErrorClass::Refused => REFUSED_CAUSE.into(),
     })
 }
 
+const NOT_CONNECTED_CAUSE: &str = "This microphone isn't connected.";
 const MISSING_CAUSE: &str = "This input is busy or missing.";
 const BEHIND_CAUSE: &str = "The computer fell behind reading this input.";
 const REFUSED_CAUSE: &str = "The sound card refused this input.";
@@ -888,6 +893,8 @@ const REFUSED_CAUSE: &str = "The sound card refused this input.";
 enum ErrorClass {
     Fast,
     Start,
+    /// No input listed is the one asked for ([`find`]).
+    NotConnected,
     Missing,
     Behind,
     Refused,
@@ -901,6 +908,10 @@ fn error_class(text: &str) -> Option<ErrorClass> {
         Some(ErrorClass::Fast)
     } else if l.contains(&first(START_TEXT, ". ")) {
         Some(ErrorClass::Start)
+    } else if l.contains(NO_MATCHING_INPUT) {
+        // Before the rest: the id it quotes may hold their words, as
+        // "alsa" (#3456).
+        Some(ErrorClass::NotConnected)
     } else if l.contains("no longer available")
         || l.contains("unplugged")
         || l.contains("busy")
@@ -2267,6 +2278,22 @@ mod tests {
             "A buffer underrun or overrun occurred.",
         ] {
             assert!(!no_input(other), "{other}");
+        }
+    }
+
+    /// A microphone kept that isn't on this computer is said to be so,
+    /// whatever its id holds: ALSA's read as the sound card's refusal, and
+    /// a name with "busy" in it as a busy input (#3456).
+    #[test]
+    fn a_microphone_not_there_is_not_a_refusal() {
+        for id in ["alsa:hw:CARD=Gone,DEV=0", "coreaudio:gone", "Busy Bench"] {
+            let e = no_input_error(Some(id));
+            let why = error_cause(&e);
+            assert_eq!(why.as_deref(), Some("This microphone isn't connected."));
+            let whole = explain_error(&e);
+            assert!(whole.starts_with("This microphone isn't connected."));
+            assert!(whole.contains(id), "it names it: {whole}");
+            assert!(!whole.contains("sound settings"), "{whole}");
         }
     }
 

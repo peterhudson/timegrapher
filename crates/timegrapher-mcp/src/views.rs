@@ -625,6 +625,11 @@ fn strip(csv: &str, duration_s: f64) -> Value {
     json!({
         "duration_s": duration_s,
         "average_s": average_s,
+        // What core reads over longer than a short average, in its words.
+        "span_notes": {
+            "amplitude": average_s.and_then(timegrapher_core::measure::amplitude_span_note),
+            "unlock": average_s.and_then(timegrapher_core::measure::unlock_span_note),
+        },
         "clock_ppm": clock_ppm,
         "y_range": ranges,
         "rate": thin(rates),
@@ -1637,6 +1642,19 @@ mod tests {
         let s = strip(csv, 30.0);
         assert_eq!(s["average_s"], json!(10.0));
         assert_eq!(s["clock_ppm"], json!(20.0));
+        assert_eq!(
+            s["span_notes"],
+            json!({ "amplitude": null, "unlock": null })
+        );
+        // At 2 s the amplitude and the unlock are read over 10 s (#2024).
+        let short = strip("t_s,average_s,amplitude_deg\n2,2,269\n", 30.0);
+        assert_eq!(
+            short["span_notes"],
+            json!({
+                "amplitude": timegrapher_core::measure::amplitude_span_note(2.0).unwrap(),
+                "unlock": timegrapher_core::measure::unlock_span_note(2.0).unwrap(),
+            })
+        );
         // Where a reading has no figure (here a cut from 4 to 5 s) the
         // line lifts: one null for the run, none before the first figure.
         assert_eq!(

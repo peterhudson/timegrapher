@@ -59,9 +59,17 @@ one under another in a narrow one. Every change is kept at once.
 
 | Step | Its setting | What it does |
 | --- | --- | --- |
-| **Positions Test** | **Full Wind** or **24 Hours After** | A Positions Test ([chapter 20](20-positions-test.md)). A 24 Hours After step waits until 24 hours after Start Plan, or starts later when the steps before it last longer, and needs a Full Wind step before it in the plan to compare with. |
+| **Positions Test** | **Full Wind** and its positions, or **24 Hours After** | A Positions Test ([chapter 20](20-positions-test.md)) in the positions picked. A 24 Hours After step goes through the same positions as the Full Wind step before it. It waits until 24 hours after Start Plan, or starts later when the steps before it last longer, and needs a Full Wind step before it in the plan to compare with. |
 | **Dynamic Poise** | **8 Stops** | A Dynamic Poise Test ([chapter 20b](20b-dynamic-poise-test.md)). It is skipped, its row saying so, if the verticals already average under 150° when it falls due. |
-| **Cycle** | Its positions (**Current Position Only**, one of the six, the six in turn, or the Positions Test's list) and its **Until** | The stand turns the watch through the positions, one Settle and Each Position in each, round and round, until its Until is met. |
+| **Cycle** | Its positions and its **Until** | The stand turns the watch through the positions, one Settle and Each Position in each, round and round, until its Until is met. |
+
+The positions button opens the ten positions with a box beside each.
+Tick the ones you want, or press **Dial Up/Down**, **4 Verticals**,
+**6 Positions** or **10 Positions**. The line under them gives the order
+the stand goes through them, which is always the same. The step keeps its
+own positions, whatever the Positions Test or Power Reserve pane shows. To
+watch a watch dial down and at 4:30 down for 36 hours, for example, add a
+Cycle, tick those two, and set Until to **for a time…**, 36 h.
 
 A Cycle's **Until** is one of:
 
@@ -84,7 +92,10 @@ row saying when: "Stopped at 41.2 h, before the verticals averaged
 A plan kept by an earlier version opens as it was: a Hold a Position
 step becomes a Cycle of that position, and a Run Down a Cycle until it
 stops. Its steps run with the app's Settle and Each Position until you
-change them on its card.
+change them on its card. Steps that followed the Positions Test's
+positions are given those it has the first time the plan opens, and a
+Cycle kept at Current Position Only asks for its positions before the plan
+can start.
 
 ## Running a Plan
 
@@ -114,8 +125,7 @@ change them on its card.
   saying why, with no plan kept, no stand picked
   for the station, a 24 Hours After step with no Full Wind step before
   it, a Cycle until it has fallen with no visit to its position within
-  2 h of the wind before it, a Cycle through My List with no
-  named position, a stand that isn't set up yet
+  2 h of the wind before it, a step with no positions picked, a stand that isn't set up yet
   ([chapter 3c](03c-motorised-stand.md)), or no watch picked.
 - **Stop Plan…** on the Listen card ends the plan after asking, with
   **Keep Measuring** the default (**Keep Waiting** while a step waits).
