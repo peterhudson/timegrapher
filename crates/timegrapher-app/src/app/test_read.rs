@@ -158,7 +158,7 @@ impl TimegrapherApp {
             })
         });
         match read {
-            Ok(()) => self.info_msg(SAVED_READ_DONE.into()),
+            Ok(()) => self.done_msg(SAVED_READ_DONE.into()),
             Err(why) => t.saved_read = guided::SavedRead::Failed(why),
         }
         let dir = self.results_dir(dir);

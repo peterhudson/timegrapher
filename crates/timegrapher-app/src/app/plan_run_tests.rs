@@ -423,7 +423,7 @@ pub(in crate::app) fn full_wind(began: f64) -> guided::FullWind {
         beat_error_ms: Some(0.1),
         beat_error_source: None,
         ses: timegrapher_core::session::FigureSes::NONE,
-        stand_note: None,
+        stand_notes: Vec::new(),
     };
     guided::FullWind {
         format: guided::RESULTS_FORMAT.into(),
@@ -1016,6 +1016,15 @@ fn five_steps() -> Plan {
 /// silence began.
 fn hear_run(b: &mut Bench, ticks_s: usize, silent_s: usize, now: f64) -> usize {
     hear_run_on(b, 0, ticks_s, silent_s, now)
+}
+
+/// Waits until the run's stand asks whether it matches its drawing: its
+/// thread asks in its own time.
+fn wait_asks(b: &mut Bench) {
+    crate::app::e_stop::tests::wait("the stand never asked", || {
+        b.app.reserve_stand_follow(b.app.heard_s());
+        b.app.reserve_first_asks()
+    });
 }
 
 /// [`hear_run`] in a take that has heard `from_s` seconds already, its
@@ -2015,7 +2024,7 @@ fn a_cycle_whose_stand_asks_first_says_its_position_is_not_known() {
     b.app.start_plan_at(T0);
     b.until(T0, "the run-down's input opened", |a| a.reserve_running());
     hear_run(&mut b, 15, 0, T0);
-    assert!(b.app.reserve_first_asks(), "the stand asks");
+    wait_asks(&mut b);
     let said = |a: &TimegrapherApp| a.waiting(a.card_reading().as_ref()).map(|w| w.0);
     let all_left_out = |a: &TimegrapherApp| {
         let now = a.latest_s();
