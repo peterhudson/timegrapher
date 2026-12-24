@@ -795,6 +795,34 @@ fn set_up_that_moved_nothing_leaves_the_card_its_position() {
     UNREADY.with(|u| u.set(false));
 }
 
+/// The time in a position not known is in no row of This Take while it goes
+/// on, as once it is masked at its end: Dial Up keeps the 40 s it had
+/// settled for (Vernon 416 on #3832).
+#[test]
+fn time_not_known_is_left_out_of_the_table_as_it_goes() {
+    let log = Log::default();
+    open_fakes(&log);
+    let mut b = Heard::from(idle(), "table");
+    b.app.pick_position(Position::DialUp);
+    b.arrives();
+    b.hears(60.0);
+    let ctx = egui::Context::default();
+    let dial_up = |app: &TimegrapherApp| {
+        *app.bench.results.free_table.borrow_mut() = None;
+        *app.bench.results.free_job.borrow_mut() = None;
+        let t = app.free_table(&ctx).expect("a table");
+        t.six.0[0].measurement.measured_s()
+    };
+    let (from, before) = (b.now(), dial_up(&b.app));
+    let id = b.app.station().stand.clone().unwrap();
+    b.app.stands.motions.remove(&id);
+    b.app.follow_not_known();
+    b.hears(40.0);
+    assert_eq!(b.app.not_known_open(), Some(from));
+    let now = dial_up(&b.app);
+    assert!((now - before).abs() < 1.1, "{now} s, {before} s before");
+}
+
 /// A stand not set up, never turned or lost since: the hand puts the watch
 /// where the card says, in a test and out of one, so it is named; a test's
 /// stand lost where the test turned it isn't (#3708).

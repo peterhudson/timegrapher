@@ -4,7 +4,7 @@ use super::tests::{append_second, save_fixture};
 use super::*;
 
 /// The sound files left in `dir`, by name.
-fn sound_in(dir: &Path) -> Vec<String> {
+pub(super) fn sound_in(dir: &Path) -> Vec<String> {
     let mut v: Vec<String> = fs::read_dir(dir)
         .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
@@ -15,7 +15,7 @@ fn sound_in(dir: &Path) -> Vec<String> {
 }
 
 /// A recording kept as the app keeps its sessions.
-fn fixture(name: &str) -> (Recorder, PathBuf) {
+pub(super) fn fixture(name: &str) -> (Recorder, PathBuf) {
     let (mut r, base) = save_fixture(name);
     r.keep_saved_hours_in_copy();
     (r, base)
@@ -25,7 +25,7 @@ fn fixture(name: &str) -> (Recorder, PathBuf) {
 /// waits for the hours still being kept as FLAC on their own threads
 /// ([`Recorder`]'s `Drop`), which write into the folder: removed first,
 /// the removal races them and can fail with "Directory not empty" (#2454).
-fn clean_up(r: Recorder, base: &Path) {
+pub(super) fn clean_up(r: Recorder, base: &Path) {
     drop(r);
     fs::remove_dir_all(base).unwrap();
 }
@@ -46,7 +46,7 @@ fn a_recording_keeps_its_hours_unless_asked() {
 }
 
 /// Tidy until no hour waits to go, as the app's frames do while paused.
-fn tidy_all(r: &mut Recorder) {
+pub(super) fn tidy_all(r: &mut Recorder) {
     let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while r.releasing() && std::time::Instant::now() < until {
         r.tidy().unwrap();
@@ -56,7 +56,7 @@ fn tidy_all(r: &mut Recorder) {
 }
 
 /// A streamed save into `parent`, noted.
-fn stream(r: &mut Recorder, parent: &Path) -> PathBuf {
+pub(super) fn stream(r: &mut Recorder, parent: &Path) -> PathBuf {
     let copy = r
         .begin_stream_save(parent, "", None, &[])
         .unwrap()
@@ -721,7 +721,7 @@ fn waiting_to_go(name: &str) -> (Recorder, PathBuf, PathBuf) {
 /// save made meanwhile finds it still being kept as FLAC whatever the
 /// load (#2716): otherwise, on a busy machine, the FLAC can be done before
 /// the save looks, and the save lets the hour go at once.
-fn hold_flac(r: &mut Recorder) -> std::sync::mpsc::Sender<()> {
+pub(super) fn hold_flac(r: &mut Recorder) -> std::sync::mpsc::Sender<()> {
     let (tx, rx) = std::sync::mpsc::channel();
     r.hold_flac = Some(rx);
     tx
