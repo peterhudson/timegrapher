@@ -483,6 +483,14 @@ fn a_stand_moved_in_a_hold_keeps_what_was_read_before_it() {
     let spans = until::spans(c.visits(), 1, 60.0, &[], 500.0);
     let got: Vec<(f64, f64, bool)> = spans.iter().map(|s| (s.from_s, s.to_s, s.whole)).collect();
     assert_eq!(got, [(20.0, 80.0, true), (80.0, 130.0, false)]);
+    // A visit that ended before a hold's settle did reads nothing of the hold.
+    let mut c = Cycle::start(&[p("CL")], 20.0, 60.0, 0.0).unwrap();
+    c.hold(90.0);
+    c.unhold(120.0);
+    c.lost(100.0);
+    let spans = until::spans(c.visits(), 1, 60.0, &[], 500.0);
+    let got: Vec<(f64, f64, bool)> = spans.iter().map(|s| (s.from_s, s.to_s, s.whole)).collect();
+    assert_eq!(got, [(20.0, 80.0, true)]);
 }
 
 /// Through several positions a visit is whole when its Each Position was
