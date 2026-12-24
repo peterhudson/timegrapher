@@ -445,26 +445,38 @@ thread_local! {
     pub(super) static EVERY_S: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
 }
 
-/// What the take at `path`, named `name`, kept as its analysis alone is
-/// called while open: a test kept in parts by its start, not its folder's
-/// name (Walter on #1806).
-pub(super) fn kept_label(path: &Path, name: &str) -> String {
-    if !checkpoint::only(path) {
-        return format!("{name} (analysis only)");
-    }
-    let about = std::fs::read(path.join(timegrapher_core::take::RECORD))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok());
-    match super::unsaved::started_of(about.as_ref()) {
-        Some(s) => format!("Unsaved Power Reserve Test, started {s}"),
-        None => "Unsaved Power Reserve Test".to_string(),
-    }
-}
-
 impl TimegrapherApp {
+    /// Whether the take at `path` is in the Watches folder.
+    pub(super) fn in_watches(&self, path: &Path) -> bool {
+        (self.watches_root()).is_some_and(|root| library::not_already_in(path, &root).is_err())
+    }
+
+    /// Whether the take at `path` is a test kept in parts, its save never
+    /// finished, not in Watches yet: there it is a take like any other
+    /// (#3617).
+    fn unsaved_parts(&self, path: &Path) -> bool {
+        checkpoint::only(path) && !self.in_watches(path)
+    }
+
+    /// What the take at `path`, named `name`, kept as its analysis alone is
+    /// called while open: an unsaved test kept in parts by its start, not
+    /// its folder's name (Walter on #1806).
+    pub(super) fn kept_label(&self, path: &Path, name: &str) -> String {
+        if !self.unsaved_parts(path) {
+            return format!("{name} (analysis only)");
+        }
+        let about = std::fs::read(path.join(timegrapher_core::take::RECORD))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok());
+        match super::unsaved::started_of(about.as_ref()) {
+            Some(s) => format!("Unsaved Power Reserve Test, started {s}"),
+            None => "Unsaved Power Reserve Test".to_string(),
+        }
+    }
+
     /// The name the status line gives the take: the folder it is saved in
-    /// or was opened from, but a test kept in parts by its start
-    /// ([`kept_label`], Walter on #1807); none for a take neither saved
+    /// or was opened from, but an unsaved test kept in parts by its start
+    /// ([`Self::kept_label`], Walter on #1807); none for a take neither saved
     /// nor opened.
     pub(super) fn take_name(&self) -> Option<String> {
         let file_name = |p: &Path| {
@@ -480,8 +492,8 @@ impl TimegrapherApp {
         let path = Path::new(&self.bench.keeping.opened_path);
         // Only a take kept as its analysis alone is looked in.
         Some(
-            match self.bench.keeping.no_sound.is_some() && checkpoint::only(path) {
-                true => kept_label(path, ""),
+            match self.bench.keeping.no_sound.is_some() && self.unsaved_parts(path) {
+                true => self.kept_label(path, ""),
                 false => file_name(path),
             },
         )
@@ -491,14 +503,21 @@ impl TimegrapherApp {
 /// The header of the take at `path` kept as its analysis alone, and for
 /// one kept as its parts alone, its save never finished, what Open says
 /// of it (2c of #1514, Hugh's and Norm's words): read to its last part,
-/// any left out said. Why not, when it can't be read.
-pub(super) fn kept_header(path: &Path) -> Result<(analysis_take::Header, Option<String>), String> {
+/// any left out said, and that it wasn't saved, unless it is `in_watches`
+/// (#3617). Why not, when it can't be read.
+pub(super) fn kept_header(
+    path: &Path,
+    in_watches: bool,
+) -> Result<(analysis_take::Header, Option<String>), String> {
     if checkpoint::only(path) {
         let r = checkpoint::read(path).map_err(|e| e.to_string())?;
         let header = r.stored.header;
+        let stopped = match in_watches {
+            true => "The app stopped while recording this take.",
+            false => "This take wasn't saved: the app stopped while recording.",
+        };
         let mut note = format!(
-            "This take wasn't saved: the app stopped while recording. It {}. The watch may \
-             have run on after that.",
+            "{stopped} It {}. The watch may have run on after that.",
             super::unsaved::recorded_text(header.duration_s)
         );
         if let Some(l) = r.left_out {

@@ -1,6 +1,5 @@
 //! Listening and saving: the microphone, the session and its unsaved state, saving takes and analysis, opening and replaying recordings, the whole-take analysis, and the poll that feeds the live view.
 
-use super::kept_analysis::kept_label;
 use super::recording::opening::OpenFor;
 use super::to_open::{to_open, Kept, ToOpen};
 use super::*;
@@ -140,6 +139,7 @@ impl TimegrapherApp {
         self.bench.test.guided = None;
         self.bench.test.stand = None;
         self.bench.test.reserve = None;
+        self.bench.test.reserve_unread = false;
         // A run-down open is the run's, not the take's to come or opened
         // (#3272; Vernon 363 on #3295).
         self.bench.test.run_down = None;
@@ -1396,7 +1396,10 @@ impl TimegrapherApp {
         let r = match power_reserve::read_in(dir) {
             Ok(Some(r)) => r,
             Ok(None) => return,
-            Err(e) => return self.error(e),
+            Err(e) => {
+                self.bench.test.reserve_unread = true;
+                return self.error(e);
+            }
         };
         // A cycled run names several positions there: it began in its
         // first visit's (Felix 39 on #3066).
@@ -1838,7 +1841,7 @@ impl TimegrapherApp {
             close_error = self.stop_to_let_go();
         }
         // Refused before anything on show is stopped or changed (#3422).
-        let take = match to_open(path) {
+        let take = match to_open(path, self.in_watches(path)) {
             Ok(t) => t,
             Err(e) => {
                 self.open_failed(match close_error {
@@ -2014,7 +2017,7 @@ impl TimegrapherApp {
         let (stretches, settles) =
             self.apply_take_manifest(path, &m, &entries, Some(header.duration_s), None);
         self.watch_fills_in(path, &m);
-        let label = kept_label(path, &capture_label(path));
+        let label = self.kept_label(path, &capture_label(path));
         // Its beats, its own clock log with its USB lines' figure as
         // measured when it was kept, and the breaks its session.json
         // lists, read by core as `timegrapher session` reads such a take.

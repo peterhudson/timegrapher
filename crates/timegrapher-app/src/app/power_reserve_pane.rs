@@ -112,13 +112,13 @@ impl TimegrapherApp {
         let pal = theme::pal(ui);
         let (p, n) = (self.bench.take.position, self.position_names);
         let named = p.named(n);
+        let card = self.bench.test.position_card_title;
         let words = if running {
             format!("Runs in {named}")
+        } else if self.names_no_position() {
+            format!("Runs in the position set on the {card} card")
         } else {
-            format!(
-                "Runs in {named}, set on the {} card",
-                self.bench.test.position_card_title
-            )
+            format!("Runs in {named}, set on the {card} card")
         };
         ui.add(egui::Label::new(
             RichText::new(words).color(pal.text_secondary),
@@ -545,7 +545,7 @@ impl TimegrapherApp {
     pub(super) fn long_take_reader(
         &self,
     ) -> Option<impl FnOnce() -> Option<reserve::Test> + Send + 'static> {
-        if self.reserve_is_test() {
+        if self.reserve_is_test() || self.bench.test.reserve_unread {
             return None;
         }
         let live = self.bench.recording.live.clone()?;
@@ -587,35 +587,26 @@ impl TimegrapherApp {
             .map(|_| PathBuf::from(&self.bench.keeping.opened_path));
         // Heard here and still listening, the run read a minute ago, where
         // nothing it rests on has changed since.
-        let heard_on = (self.running() && take.is_none()).then(|| {
-            let same = self.bench.results.bg.reserve_of == Some(self.bench.take.rev);
-            (self.bench.test.reserve.as_ref())
-                .filter(|_| same)
-                .and_then(|t| t.results.clone())
-        });
+        let same = self.running() && self.bench.results.bg.reserve_of == Some(self.bench.take.rev);
+        let before = (self.bench.test.reserve.as_ref())
+            .filter(|_| same)
+            .and_then(|t| t.results.clone());
         Some(move || {
             let log = steady::log_masked(&live, &by_hand)?;
             let fit = reading_clock(take_clock.as_ref(), opened, ppm, log.duration_s);
             let breaks = steady::reading_breaks(take_breaks.unwrap_or_default(), &log);
             let (fit, breaks) = (fit.as_ref(), &breaks[..]);
-            let r = match heard_on {
-                Some(before) => power_reserve::from_long_take_so_far(
+            let r = match take.as_deref() {
+                None => power_reserve::from_long_take_so_far(
                     &log,
                     fit,
                     breaks,
                     &masked,
+                    live.lost(),
                     &codes,
                     before.as_ref(),
                 ),
-                None => power_reserve::of_take(
-                    take.as_deref(),
-                    &log,
-                    fit,
-                    breaks,
-                    &masked,
-                    &codes,
-                    sound,
-                ),
+                take => power_reserve::of_take(take, &log, fit, breaks, &masked, &codes, sound),
             }?;
             let position = Position::from_name(&r.position).unwrap_or(position);
             let mut t = reserve::Test::new(position, r.sound_kept, String::new(), 0.0);

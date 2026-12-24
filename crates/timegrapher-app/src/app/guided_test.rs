@@ -22,6 +22,10 @@ pub(super) struct GuidedTest {
     /// Why the stand stopped turning the run's watch, in a sentence, until
     /// the next run.
     pub(super) reserve_fault: Option<String>,
+    /// The take opened is a Power Reserve run's whose results can't be
+    /// read: where it was in which position isn't known, as its session
+    /// file names only the first (#3757).
+    pub(super) reserve_unread: bool,
     /// When the running test last read the beats, audio seconds.
     pub(super) reserve_read_s: f64,
     /// When the running Power Reserve Test's hours were last measured,
@@ -147,6 +151,7 @@ impl Default for GuidedTest {
             reserve_plan_positions: None,
             reserve_stand: None,
             reserve_fault: None,
+            reserve_unread: false,
             reserve_read_s: 0.0,
             reserve_hours_s: f64::NEG_INFINITY,
             complication_saved: None,

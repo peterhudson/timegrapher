@@ -317,9 +317,11 @@ impl TimegrapherApp {
         Some(Err(key))
     }
 
-    /// What the whole take is read from (see [`Self::whole_read`]).
+    /// What the whole take is read from (see [`Self::whole_read`]): none
+    /// for a run whose results can't be read, several positions in one
+    /// (Norm 268).
     fn whole_key(&self) -> Option<WholeKey> {
-        if self.running() {
+        if self.running() || self.bench.test.reserve_unread {
             return None;
         }
         let stopped = self.stopped_take();
