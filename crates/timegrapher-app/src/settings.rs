@@ -600,8 +600,9 @@ pub fn store(storage: &mut dyn eframe::Storage, s: &Settings) {
 
 impl Settings {
     /// Give each station back the colour and layout it has in `whole`,
-    /// by its name: v1.2 keeps neither, nor a list at all for one
-    /// station named "Station 1" without a stand.
+    /// by its name, and a stand v1.2 can't read ([`by_usb_port`]): v1.2
+    /// keeps none of them, nor a list at all for one station named
+    /// "Station 1" without a stand it can read.
     fn stations_whole(&mut self, whole: Vec<Station>) {
         if self.stations.is_empty() && !whole.is_empty() {
             self.stations.push(Station {
@@ -615,9 +616,18 @@ impl Settings {
             if let Some(w) = whole.iter().find(|w| w.name == s.name) {
                 s.colour = s.colour.or(w.colour);
                 s.panes = s.panes.take().or_else(|| w.panes.clone());
+                let unread = || w.stand.clone().filter(by_usb_port);
+                s.stand = s.stand.take().or_else(unread);
             }
         }
     }
+}
+
+/// Whether `stand` is kept by its board's USB port path (#3220), which
+/// v1.2 reads as no stand.
+fn by_usb_port(stand: &StandId) -> bool {
+    let kept = serde_json::to_value(stand).unwrap_or_default();
+    kept.pointer("/controller/usb_port").is_some()
 }
 
 #[cfg(test)]
@@ -762,9 +772,14 @@ mod tests {
         for s in stations.iter_mut() {
             s.as_object_mut().unwrap().remove("colour");
             s.as_object_mut().unwrap().remove("panes");
+            // It reads a stand kept by its USB port path as none.
+            if s.pointer("/stand/controller/usb_port").is_some() {
+                s.as_object_mut().unwrap().remove("stand");
+            }
         }
         // One station by its number, without a stand, is in `device`.
-        if stations.len() == 1 && stations[0]["name"] == "Station 1" {
+        let plain = |s: &serde_json::Value| s["name"] == "Station 1" && s.get("stand").is_none();
+        if stations.len() == 1 && plain(&stations[0]) {
             stations.clear();
         }
         kept.0.insert(KEY.into(), v.to_string());
@@ -775,8 +790,12 @@ mod tests {
     /// changed and everything v1.2 doesn't know as it was.
     #[test]
     fn every_setting_outlives_a_run_of_v1_2() {
+        let usb_port = serde_json::json!({"controller": {"usb_port": "1-2.3"}, "bus_ids": [1, 2]});
+        let stand = StandId::from_kept(usb_port);
+        assert!(stand.is_some());
         let second = Station {
             name: "Bench Left".into(),
+            stand: stand.clone(),
             colour: Some(Tape::Violet),
             panes: Some(PaneSettings {
                 follow: true,
@@ -790,7 +809,11 @@ mod tests {
             colour: Some(Tape::Orange),
             ..Station::named(1)
         };
-        for stations in [vec![first.clone()], vec![first, second]] {
+        let on_stand = Station {
+            stand,
+            ..first.clone()
+        };
+        for stations in [vec![first.clone()], vec![on_stand], vec![first, second]] {
             let mut s = newer(stations);
             s.device = s.stations[0].mic.clone();
             s.mic_set_up = true;
