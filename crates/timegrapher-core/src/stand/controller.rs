@@ -672,7 +672,7 @@ impl Controller {
     /// ([`Window::unanswered`]) the servo holds where it is, its torque on,
     /// and then goes on: that time counts for neither a stall nor
     /// [`MOVE_TIMEOUT`], but a hold as long as that ends the move. Past
-    /// [`MOVE_TIMEOUT`] it looks once more ([`Controller::rests_there`]).
+    /// either it looks once more ([`Controller::rests_there`]).
     fn arrive(&mut self, id: u8, goal: u16) -> Result<u16> {
         let mut started = Instant::now();
         self.heaviest_pct = 0.0;
@@ -707,10 +707,7 @@ impl Controller {
                     (held, last, got_on) = (None, None, None);
                 }
                 (_, since) if since.unwrap_or(started).elapsed() > self.limit => {
-                    let there = match since {
-                        None => self.rests_there(id, goal)?,
-                        Some(_) => None,
-                    };
+                    let there = self.rests_there(id, goal)?;
                     return there.ok_or(ControlError::NotArrived { id });
                 }
                 (true, Some(since)) => self.window.note_held(since.elapsed()),
