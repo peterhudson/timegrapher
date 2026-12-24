@@ -474,7 +474,8 @@ while the watch still ran, `plan_ended` for an app test its test plan
 ended, `limit`, `stop_not_confirmed` for a stop the
 live check found that the saved reading doesn't show (its last beat less
 than 10 minutes before the end, core `power_reserve::confirmed`), or
-`recording_failed` or `input_failed`, each of the last three "at least" as
+`recording_failed`, `input_failed` or `turn_back_failed` (an app test whose
+stand couldn't turn the watch back after Set Up), each of the last four "at least" as
 long as heard), the first and last beats heard,
 `run_s` in true seconds, `wind_s` (a plan Cycle's true seconds from the
 plan's full wind to its first beat heard, left out at 0; the power reserve

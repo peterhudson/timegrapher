@@ -21,7 +21,7 @@ pub struct FreeMarks {
     pub settling: Option<(session::Position, f64)>,
     pub ended: Vec<(f64, f64, session::Position)>,
     pub settle_s: f64,
-    pub stand_notes: Vec<String>,
+    pub stand_notes: Vec<StandNote>,
     pub opened_test: bool,
 }
 
@@ -238,7 +238,7 @@ pub(super) fn ended_row(
 /// reading (#2348, #2835, #2844).
 pub(crate) fn opened_test_table(t: &FreeTable, marks: &FreeMarks) -> Table {
     let mut shown = table_in(&opened_readings(t), Kind::Positions, opened_order(t, marks));
-    shown.notes.extend(marks.stand_notes.iter().cloned());
+    (shown.notes).extend(Kind::Positions.stand_words(&marks.stand_notes));
     let cells = t.rows.iter().map(|r| (&r.0, r.1, &r.2));
     let extra = t.extra.iter().map(|e| (&e.0, e.2, &e.3));
     shown.short = (cells.chain(extra))

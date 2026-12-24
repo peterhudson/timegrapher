@@ -76,6 +76,10 @@ pub enum Ending {
     /// its Until was met, or the plan stopped on its own (#3318). Stop
     /// Plan is [`Ending::ByHand`].
     PlanEnded,
+    /// The stand couldn't turn the watch back after Set Up, so the test
+    /// stopped while the watch still ran: the run is at least as long as
+    /// heard, never a stop of the watch (#3738).
+    TurnBackFailed,
     /// The test reached [`LIMIT_S`].
     Limit,
     /// A take that wasn't a Power Reserve Test ended while the watch
@@ -111,6 +115,11 @@ impl Ending {
             Ending::Stopped => format!("No beat heard for {} min", STOP_AFTER_S / 60.0),
             Ending::ByHand => "Stopped by hand while the watch still ran".to_string(),
             Ending::PlanEnded => "Ended by its test plan while the watch still ran".to_string(),
+            Ending::TurnBackFailed => {
+                "The stand couldn't turn the watch back, so the test ended while the watch \
+                 still ran"
+                    .to_string()
+            }
             Ending::Limit => format!(
                 "Reached the {} limit while the watch still ran",
                 limit_text()
@@ -141,6 +150,7 @@ impl Ending {
             Ending::Stopped => "No beat heard".to_string(),
             Ending::ByHand => "Stopped by hand".to_string(),
             Ending::PlanEnded => "Ended by its test plan".to_string(),
+            Ending::TurnBackFailed => "Stand couldn't turn back".to_string(),
             Ending::Limit => format!("Reached the {} limit", limit_text()),
             Ending::TakeEnded => "Take ended".to_string(),
             Ending::Listening => "Still listening".to_string(),
@@ -1252,7 +1262,10 @@ pub fn run_words(run_s: f64, ending: Ending, source: Source) -> String {
     if (source == Source::LongTake && matches!(ending, Ending::TakeEnded | Ending::Listening))
         || matches!(
             ending,
-            Ending::RecordingFailed | Ending::InputFailed | Ending::StopNotConfirmed
+            Ending::RecordingFailed
+                | Ending::InputFailed
+                | Ending::TurnBackFailed
+                | Ending::StopNotConfirmed
         )
     {
         format!("at least {run}")
@@ -1796,6 +1809,23 @@ mod tests {
         );
         let v: serde_json::Value = serde_json::to_value(Ending::PlanEnded).unwrap();
         assert_eq!(v, "plan_ended");
+    }
+
+    /// #3738: a run the app stopped as the stand couldn't turn the watch
+    /// back says so, not that a hand stopped it.
+    #[test]
+    fn a_run_its_stand_stopped_reads_at_least() {
+        assert_eq!(
+            sentence(7260.0, Ending::TurnBackFailed, Source::Test, "DU", None),
+            "Power reserve at least 2 h 01 min in DU. The stand couldn't turn the watch back, \
+             so the test ended while the watch still ran."
+        );
+        assert_eq!(
+            title(7260.0, Ending::TurnBackFailed, Source::Test, 0),
+            "Ran at least 2 h 01 min \u{b7} Stand couldn't turn back"
+        );
+        let v: serde_json::Value = serde_json::to_value(Ending::TurnBackFailed).unwrap();
+        assert_eq!(v, "turn_back_failed");
     }
 
     /// #2502: a live stop the saved reading contradicts is its own ending,
