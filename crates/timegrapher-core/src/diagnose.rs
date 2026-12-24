@@ -6,9 +6,10 @@
 //! measures and names the conditions detected; the mixer changes for
 //! `--apply` are the caller's business (see the CLI's `doctor` command).
 
+use crate::analysis::AnalysisConfig;
 use crate::audio::Audio;
 use crate::beats;
-use crate::dsp::{envelope, median, EnvelopeConfig};
+use crate::dsp::{envelope, median};
 use crate::session::BeatErrorSource;
 use serde::Serialize;
 
@@ -57,9 +58,9 @@ pub fn signal_text(signal_x: f64) -> String {
 
 #[derive(Debug, Clone)]
 pub struct DiagnoseConfig {
-    pub envelope: EnvelopeConfig,
-    /// Beat rate; `None` guesses it.
-    pub bph: Option<u32>,
+    /// What `analyze` reads the same sound with: a take's beat rate and
+    /// escapement among them (#3931).
+    pub analysis: AnalysisConfig,
     /// A sample at or above this magnitude counts as clipped.
     pub clip_level: f32,
 }
@@ -67,8 +68,7 @@ pub struct DiagnoseConfig {
 impl Default for DiagnoseConfig {
     fn default() -> Self {
         DiagnoseConfig {
-            envelope: EnvelopeConfig::default(),
-            bph: None,
+            analysis: AnalysisConfig::default(),
             clip_level: 0.99,
         }
     }
@@ -152,7 +152,8 @@ pub struct SignalCheck {
     /// ([`crate::analysis::Summary::rate_corrected_s_per_day`]), s/d.
     pub rate_corrected_s_per_day: Option<f64>,
     /// The beat error `analyze` leads with, unsigned, ms: from the unlock,
-    /// else from the drop (`beat_error_source`; #2095).
+    /// else from the drop (`beat_error_source`; #2095). A co-axial's is
+    /// the unlock's or none (#3931).
     pub beat_error_ms: Option<f64>,
     /// Where `beat_error_ms` is measured from: `unlock` or `drop`.
     pub beat_error_source: Option<BeatErrorSource>,
@@ -230,10 +231,11 @@ pub fn check(audio: &Audio, cfg: &DiagnoseConfig) -> SignalCheck {
         (x.iter().map(|&v| (v as f64 - dc).powi(2)).sum::<f64>() / x.len().max(1) as f64).sqrt();
     let clipped = count_clipped(x, cfg.clip_level);
 
-    // The check's own beats below are for the levels and the signal
-    // figure; the readings are `analyze`'s.
-    let read = quick_look(audio, cfg);
-    let env = envelope(x, fs, &cfg.envelope);
+    // The readings are `analyze`'s: the check fits nothing of its own
+    // (#2091, #2095). Its own beats below are for the levels and the
+    // signal figure.
+    let read = crate::analysis::analyze(audio, &cfg.analysis).summary;
+    let env = envelope(x, fs, &cfg.analysis.envelope);
     let bph = read.bph;
     let beat_s = 3600.0 / bph as f64;
     let expected = (duration_s / beat_s).floor() as usize;
@@ -336,22 +338,6 @@ pub fn check(audio: &Audio, cfg: &DiagnoseConfig) -> SignalCheck {
         suggested_gain_change_db: suggested,
         issues,
     }
-}
-
-/// The quick look: `analyze`'s reading of the same sound, at the beat rate
-/// given if one is: whether a watch is heard, its rate and its beat error
-/// (#2091, #2095; Norm: the doctor fits nothing of its own).
-fn quick_look(audio: &Audio, cfg: &DiagnoseConfig) -> crate::analysis::Summary {
-    crate::analysis::analyze(
-        audio,
-        &crate::analysis::AnalysisConfig {
-            bph: cfg.bph,
-            bph_from: crate::set_rate::BphFrom::of(cfg.bph, None, None),
-            envelope: cfg.envelope.clone(),
-            ..Default::default()
-        },
-    )
-    .summary
 }
 
 /// Why `analyze` gives no figures though it hears a watch: `duration_s`
@@ -783,7 +769,10 @@ mod tests {
         );
         assert_eq!(check(&a, &DiagnoseConfig::default()).bph, 28_800);
         let given = DiagnoseConfig {
-            bph: Some(21_600),
+            analysis: AnalysisConfig {
+                bph: Some(21_600),
+                ..Default::default()
+            },
             ..Default::default()
         };
         assert_eq!(check(&a, &given).bph, 21_600);

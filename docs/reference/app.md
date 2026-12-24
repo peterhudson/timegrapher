@@ -3990,18 +3990,12 @@ is `Open Timegrapher.exe` on Windows, `Open Timegrapher.AppImage` on Linux and
 
 ```sh
 timegrapher-app --devices          # sound input devices and their formats, as JSON
-timegrapher-app --headless rec.flac --every 10 --average 10
 ```
 
-`--headless` runs a recording through the live engine as fast as it can and
-prints a JSON line of readings every `--every` seconds of audio (also
-`--bph`, `--lift`). The same calls are in the core library
-(`timegrapher_core::capture` for devices, capture and levels,
-`timegrapher_core::live` for the live readings,
-`timegrapher_core::recorder` for saving), so the command-line tool can
-offer them too. On Windows the app opens without a console window, so
-these two print only when their output is redirected to a file or piped
-to another program (`timegrapher-app --devices > devices.json`).
+On Windows the app opens without a console window, so this prints only
+when its output is redirected to a file or piped to another program
+(`timegrapher-app --devices > devices.json`). To read a recording, use the
+command line, `timegrapher analyze` ([agent-interface.md](agent-interface.md)).
 
 ## How the live readings are made
 

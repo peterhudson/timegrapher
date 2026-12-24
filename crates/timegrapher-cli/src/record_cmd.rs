@@ -116,6 +116,8 @@ struct Check {
     measured: Option<timegrapher_core::timing::MeasuredRate>,
     amplitude_deg: Option<f64>,
     beat_error_ms: Option<f64>,
+    /// Where `beat_error_ms` was read, the unlock or the drop; null with none.
+    beat_error_source: Option<session::BeatErrorSource>,
     clipping: Clipping,
     /// Why no regular beat is heard: `no_watch` with its reason, and the
     /// beat rate heard where the one set disagrees with it (#3472). Empty
@@ -1267,6 +1269,7 @@ fn check(dir: &Path, set: &Settings) -> Result<Check, String> {
             measured: m.and_then(|m| m.measured(bph)),
             amplitude_deg: m.and_then(|m| m.amplitude_deg),
             beat_error_ms: m.and_then(|m| m.beat_error_signed()),
+            beat_error_source: m.and_then(|m| m.beat_error_source),
             clipping,
         }
     };
@@ -2266,6 +2269,7 @@ mod tests {
         assert_eq!(m.beat_error_unlock_ms, None, "the unlock is never found");
         assert!(m.beat_error_ms.is_some());
         assert_eq!(c.beat_error_ms, m.beat_error_ms);
+        assert_eq!(c.beat_error_source, Some(session::BeatErrorSource::Drop));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -2307,6 +2311,7 @@ mod tests {
             measured: None,
             amplitude_deg: None,
             beat_error_ms: None,
+            beat_error_source: None,
             clipping: Clipping {
                 samples: 0,
                 beats: 0,
