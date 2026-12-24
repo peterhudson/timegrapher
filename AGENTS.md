@@ -100,9 +100,9 @@ move.
 - **Every test for a fix must also fail if you remove the line that does the work**, not only
   an error message after it. Try it and report it.
 - **Say which failure each new test prevents**, and use the cheapest test that catches it.
-- **Never remove, skip, loosen or edit an existing test to get green.** Any other change to
-  an existing test, or its removal, needs the project owner's OK or a reviewer's written
-  recommendation on the PR. The reviewer can't be the PR's own author.
+- **Never skip, disable or mock a test to turn a check green.** Changing, loosening or
+  removing an existing test needs the project owner's OK or a reviewer's written
+  recommendation on the PR, never from the PR's own author.
 - Never push an empty commit, or close and reopen a PR, to re-run CI.
 
 ## Code shape
