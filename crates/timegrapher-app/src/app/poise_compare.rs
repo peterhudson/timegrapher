@@ -593,12 +593,7 @@ pub(super) fn compare_table(ui: &mut egui::Ui, [low, high]: [&[Reading]; 2]) {
                     .color(pal.text),
             );
             for t in &tables {
-                let has = timegrapher_core::session::has_mean(t.rows.iter().map(|r| r.1));
-                let (rate, amp) = if has {
-                    (t.mean_rate, t.mean_amplitude)
-                } else {
-                    (None, None)
-                };
+                let [rate, amp, _] = t.average_row().unwrap_or_default();
                 guided::right_in(ui, w, guided::signed(rate, RATE), true, pal.text);
                 guided::right_in(ui, w, guided::plain(amp, AMPLITUDE), true, pal.text);
             }

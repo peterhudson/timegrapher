@@ -125,8 +125,6 @@ impl TimegrapherApp {
         if let Some(s) = own.filter(|&s| self.station_busy(s).is_none()) {
             self.show_station(s);
         }
-        self.bench.recording.input = Input::File;
-        self.bench.recording.file_path = path.display().to_string();
         self.open_recording(path, true);
     }
 

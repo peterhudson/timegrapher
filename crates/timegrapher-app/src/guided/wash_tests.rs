@@ -195,13 +195,26 @@ fn a_settling_stop_listed_from_its_mark_is_washed() {
         stand_notes: Vec::new(),
         opened_test: false,
     };
+    // Two positions read, and no figure both give: no Average row above the
+    // stop (#3598).
+    let mut apart = t.clone();
+    for (i, r) in apart.rows.iter_mut().enumerate() {
+        r.2 = match i {
+            0 => FreeCell::Read(Some(-12.3), None, None),
+            1 => FreeCell::Read(None, Some(281.0), None),
+            _ => FreeCell::NotMarked,
+        };
+    }
+    (apart.mean[2], apart.read) = (None, 2);
     let names = crate::app::position::Names::default();
-    let (texts, washes) = washed(Some(stop), |ui| free_grid_marked(ui, &t, &marks));
-    on_row_only(
-        &texts,
-        &washes,
-        &Kind::Positions.shown_row(&position_label(stop), names),
-    );
+    for t in [t, apart] {
+        let (texts, washes) = washed(Some(stop), |ui| free_grid_marked(ui, &t, &marks));
+        on_row_only(
+            &texts,
+            &washes,
+            &Kind::Positions.shown_row(&position_label(stop), names),
+        );
+    }
 }
 
 /// What is worked on: nothing unless sound comes in; a test's step only

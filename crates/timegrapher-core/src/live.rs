@@ -889,7 +889,8 @@ impl LiveAnalyzer {
 
     /// Two numbers [`Self::past_gen`] gave, the older first, and the time
     /// before which the beats and windows of both are the same, s: only
-    /// the sound since a lock was read again (#3644).
+    /// the sound since a lock was read again (#3644), or Tick and Tock
+    /// swapped back after a jump (#3668).
     pub fn past_since(&self) -> (u64, u64, f64) {
         self.past_since
     }
@@ -1147,14 +1148,16 @@ impl LiveAnalyzer {
         }
     }
 
-    /// Every beat from `t` on, and every one to come, numbered one further.
+    /// Every beat from `t` on, and every one to come, numbered one further;
+    /// those before it stand (#3668).
     fn number_one_further_from(&mut self, t: f64) {
         let from = self.beats.iter().find(|b| b.time >= t).map(|b| b.index);
         for b in self.beats.iter_mut().filter(|b| b.time >= t) {
             b.index += 1;
         }
         self.beats_gen = fresh_gen();
-        self.past_gen = fresh_gen();
+        let was = std::mem::replace(&mut self.past_gen, fresh_gen());
+        self.past_since = (was, self.past_gen, t);
         self.places = Default::default();
         if let Some(from) = from {
             self.numbering.one_further_from(from);
