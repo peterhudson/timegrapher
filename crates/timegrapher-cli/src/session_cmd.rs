@@ -93,13 +93,8 @@ impl Options {
         } else {
             inherited
         };
-        // With no calibre and no `escape_teeth`, no wheel is named.
-        let teeth = m.escape_teeth.or(train
-            .calibre
-            .as_ref()
-            .map(|c| c.escape_teeth.unwrap_or(take::ESCAPE_TEETH)));
         Ok(SessionCalibre {
-            train: train.with_escape_teeth(teeth),
+            train,
             manifest_name,
         })
     }
@@ -2277,6 +2272,26 @@ mod tests {
         assert!(options(None, None, Some("Unknown explicit"))
             .calibre_with(&m, &user)
             .is_err());
+    }
+
+    /// A calibre whose row gives no escape wheel names none, unless the
+    /// session file gives the teeth (#3493).
+    #[test]
+    fn a_calibre_without_escape_teeth_names_no_escape_wheel() {
+        let o = options(None, None, None);
+        for (text, turns) in [
+            ("calibre = \"Omega 8500\"", None),
+            ("calibre = \"Omega 8500\"\nescape_teeth = 20", Some(5.0)),
+        ] {
+            let m: Manifest = toml::from_str(text).unwrap();
+            let selected = o.calibre_with(&m, &UserCalibres::default()).unwrap();
+            let escape = selected
+                .train
+                .wheels(28800)
+                .into_iter()
+                .find(|w| w.name == "escape wheel");
+            assert_eq!(escape.map(|w| w.period_s), turns, "{text}");
+        }
     }
 
     #[test]

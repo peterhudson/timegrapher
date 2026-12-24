@@ -13,15 +13,15 @@ use timegrapher_core::full_wind;
 use timegrapher_core::library::{base_digits, fixed_text};
 use timegrapher_core::longrun::{self, LongReport};
 use timegrapher_core::longterm::{self, false_alarm_text, Component, LongConfig};
-use timegrapher_core::periodicity::{common_escape_wheels, standard_wheels, Wheel};
+use timegrapher_core::periodicity::{standard_wheels, Wheel};
 use timegrapher_core::session;
 use timegrapher_core::set_rate;
 use timegrapher_core::stream::{BeatLog, StreamConfig};
 use timegrapher_core::take_context::{Masks, TakeContext};
 use timegrapher_core::{audio, joined, take, take_length, take_path};
 
-/// Which wheels to name: a calibre's train, the escape wheel at a given
-/// number of teeth, or both common escape wheels when neither is given.
+/// Which wheels to name: a calibre's train, and the escape wheel at a
+/// given number of teeth.
 pub(crate) struct Train<'a> {
     pub calibre: Option<&'a str>,
     pub escape_teeth: Option<u32>,
@@ -46,18 +46,14 @@ impl Train<'_> {
     }
 
     /// The wheels for a recording at `bph`. A calibre whose table gives no
-    /// escape wheel gets one from its teeth, or `--escape-teeth`, or both
-    /// common ones. With no calibre, only `--escape-teeth`'s escape wheel
+    /// escape wheel gets one from `--escape-teeth` or its teeth, else none
+    /// is named (Norm on #3493). With no calibre, only `--escape-teeth`'s escape wheel
     /// is named, or none.
     pub(crate) fn wheels(&self, bph: u32) -> Result<Vec<Wheel>, String> {
         Ok(self.wheels_for(self.calibre()?, bph))
     }
 
     fn wheels_for(&self, calibre: Option<&Calibre>, bph: u32) -> Vec<Wheel> {
-        let escape = |teeth: Option<u32>| match teeth {
-            Some(t) => standard_wheels(bph, t),
-            None => common_escape_wheels(bph),
-        };
         let Some(c) = calibre else {
             return uncalibred(bph, self.escape_teeth);
         };
@@ -71,8 +67,9 @@ impl Train<'_> {
         if !w.iter().any(|w| w.name == "escape wheel") {
             let teeth = self.escape_teeth.or(c.escape_teeth);
             w.extend(
-                escape(teeth)
+                teeth
                     .into_iter()
+                    .flat_map(|t| standard_wheels(bph, t))
                     .filter(|w| w.name == "escape wheel"),
             );
         }
@@ -223,10 +220,6 @@ impl ResolvedTrain {
     /// Preserve the direct long/series train behavior: fill a missing escape
     /// wheel only. Their --calibre still does not set analysis BPH.
     pub(crate) fn wheels(&self, bph: u32) -> Vec<Wheel> {
-        let escape = |teeth| match teeth {
-            Some(t) => standard_wheels(bph, t),
-            None => common_escape_wheels(bph),
-        };
         let Some(c) = &self.calibre else {
             return uncalibred(bph, self.escape_teeth);
         };
@@ -238,9 +231,11 @@ impl ResolvedTrain {
         }
         let mut wheels = c.wheels.clone();
         if !wheels.iter().any(|w| w.name == "escape wheel") {
+            let teeth = self.escape_teeth.or(c.escape_teeth);
             wheels.extend(
-                escape(self.escape_teeth.or(c.escape_teeth))
+                teeth
                     .into_iter()
+                    .flat_map(|t| standard_wheels(bph, t))
                     .filter(|w| w.name == "escape wheel"),
             );
         }
@@ -1828,9 +1823,20 @@ mod catalogue_tests {
         .resolve_with(&partial)
         .unwrap();
         assert!(train.calibre.as_ref().unwrap().bph.is_none());
+        assert!(train.wheels(28800).is_empty(), "no escape wheel is guessed");
+        // The row's own teeth name it, even with no wheel or beat rate given.
+        partial.custom.push(
+            serde_json::from_value(json!({"name":"Teeth","escape_teeth":20,"wheels":[]})).unwrap(),
+        );
+        let train = Train {
+            calibre: Some("Teeth"),
+            escape_teeth: None,
+        }
+        .resolve_with(&partial)
+        .unwrap();
         assert_eq!(
             pairs(train.wheels(28800)),
-            pairs(common_escape_wheels(28800))
+            [("escape wheel".to_string(), 5.0)]
         );
     }
 }
