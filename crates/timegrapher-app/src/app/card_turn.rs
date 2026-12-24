@@ -96,7 +96,9 @@ impl TimegrapherApp {
     /// sent no servo a move (`moved`) the watch is where it was, so what
     /// listens goes on (Hugh 211 on #3625), the status bar saying so of a
     /// stand not set up or not connected; but one whose set-up `changed` has
-    /// that position elsewhere now, and turns there.
+    /// that position elsewhere now, and turns there. Moved and left not set
+    /// up, it can't turn back: a plain Listen goes on with its position not
+    /// known (Hugh 211 on #3657), and a test stops.
     pub(super) fn card_after_set_up(&mut self, moved: bool, changed: bool) {
         let Some(id) = self.station().stand.clone() else {
             return;
@@ -108,6 +110,9 @@ impl TimegrapherApp {
             if !changed {
                 return self.stand_motion(&id).set_lost(false);
             }
+        } else if self.position_editable() && self.card_owes_turn_back() && stand_turn::unready(&id)
+        {
+            return self.info_msg(words::CARD_NOT_SET_UP.into());
         }
         self.card_turns_back();
     }

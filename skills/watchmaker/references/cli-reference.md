@@ -224,13 +224,15 @@ that already holds `power-reserve.json` is refused, exit 1, and a test
 that finishes after another one into the same FOLDER is kept on its own,
 exit 1; `ending`: `stopped`, `by_hand`, `limit`, or
 `stop_not_confirmed` when the live check found a stop that the saved
-sound doesn't show (a beat heard less than 10 minutes before the end); the app's tests can also end `plan_ended` (their test plan ended the
+sound doesn't show (a beat heard less than 10 minutes before the end, or,
+in a file kept before `times`, sound lost where the stop was); the app's tests can also end `plan_ended` (their test plan ended the
 step, or stopped on its own), or `recording_failed` or `input_failed`
 (an unplugged or silent sound input); `stop_not_confirmed`,
 `recording_failed` and `input_failed` are each a run at least that long;
 `run_s` in true seconds; `wind_s`, a plan Cycle's true seconds from the
 plan's full wind to its first beat heard, left out at 0 (the power reserve
-is `wind_s + run_s`); the silences of 30 s or more; `hours[]`, each
+is `wind_s + run_s`); the silences of 30 s or more; `times`, `sound`: every
+time is in seconds of the take's own sound; `hours[]`, each
 measured as `session` measures a stretch). Without a FOLDER the test
 is one take in the watch's `takes/`, as the app files one: the
 recording itself, in a folder named by the date and time and "Power

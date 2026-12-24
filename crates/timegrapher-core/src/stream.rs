@@ -1494,9 +1494,7 @@ pub(crate) fn feed_spans(
                 pos += n;
                 continue;
             }
-            audio::stream(path, 1 << 16, |b| {
-                give(b, &mut pos);
-            })?;
+            audio::stream_while(path, 1 << 16, |b| give(b, &mut pos))?;
         }
         return Ok(());
     };
@@ -1909,6 +1907,28 @@ fn held_tail(fs: f64, win: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A stretch is read to its own end and no further: a WAV cut short
+    /// after it gives it, and one cut inside it is an error (#3777).
+    #[test]
+    fn a_stretch_is_given_from_a_wav_cut_short_after_it() {
+        let path = std::env::temp_dir().join(format!("tg-cut-after-{}.wav", std::process::id()));
+        let samples: Vec<f32> = (0..400_000).map(|i| (i % 100) as f32 / 200.0).collect();
+        let sound = audio::Audio {
+            samples,
+            sample_rate: 48_000,
+        };
+        audio::write_wav(&path, &sound).unwrap();
+        let whole = audio::load(&path).unwrap().samples;
+        // The header still gives 400,000 samples; 300,000 are left.
+        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len(44 + 2 * 300_000).unwrap();
+        drop(file);
+        let read = |span| heard_span(&[&path], span, crate::whine::UsbWhine::Off);
+        assert!(read((100_000, 200_000)).unwrap() == whole[100_000..200_000]);
+        assert!(read((250_000, 350_000)).is_err());
+        std::fs::remove_file(&path).ok();
+    }
 
     /// A clipped take read through the USB whine filter (#3015) counts
     /// the same clipped samples and clipped beats as read without it:
