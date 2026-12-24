@@ -42,7 +42,8 @@ class DraftRule(unittest.TestCase):
         self.assertIn(f"if: &full-suite {FULL}", WORKFLOW)
         found = jobs()
         self.assertIn("quick", found)
-        summaries = {"test-linux-result": "test-linux", "test-macos-result": "test-macos"}
+        summaries = ("test-windows-result", "test-linux-result")
+        parts = {"test-windows": "test-windows-build", "test-linux": "test-linux-build"}
         for name, text in found.items():
             if name in ("mode", "quick"):
                 continue
@@ -55,9 +56,16 @@ class DraftRule(unittest.TestCase):
                                        " || needs.mode.outputs.macos_tested_at != '') }}")
                 continue
             if name in summaries:
-                # Its halves ran off a draft, so it runs only when they did:
-                # run there, it would fail on their "skipped".
-                self.assertEqual(rule, f"${{{{ !cancelled() && needs.{summaries[name]}.result != 'skipped' }}}}")
+                # It reads the build's result and the parts', which are
+                # "skipped" on a draft: run there, it would fail on them.
+                self.assertEqual(rule, "${{ !cancelled() && needs.mode.outputs.full == 'true' }}")
+                self.assertRegex(text, r"(?m)^    needs: \[mode, ")
+                continue
+            if name in parts:
+                # Skipped with its build job, which follows the full-suite
+                # rule, and where that says a light run needs no tests.
+                self.assertEqual(rule, f"${{{{ needs.{parts[name]}.outputs.full != 'false' }}}}")
+                self.assertRegex(text, rf"(?m)^    needs: \[mode, {parts[name]}\]$")
                 continue
             if name == "test-macos":
                 # The full-suite rule, and not when an earlier pass stands
@@ -260,35 +268,66 @@ class TestTimes(unittest.TestCase):
         config = (ROOT / ".config/nextest.toml").read_text(encoding="utf-8")
         self.assertIn('\n[profile.default.junit]\npath = "junit.xml"\n', config)
 
-    def test_every_test_job_uploads_it(self):
-        steps = WORKFLOW.split("    steps: &test-steps\n", 1)[1].split("\n\n", 1)[0]
-        self.assertIn("      - name: Test times\n", steps)
-        upload = steps.split("      - name: Test times\n", 1)[1].split("\n      - ", 1)[0]
-        self.assertIn("path: target/nextest/*/junit.xml\n", upload)
-        self.assertIn("retention-days: 7\n", upload)
-        self.assertIn("!cancelled()", upload)
-        for name in ("test", "test-linux", "test-macos"):
-            text = jobs()[name]
-            self.assertTrue("steps: &test-steps" in text or "steps: *test-steps" in text, name)
-        # A re-run job replaces its own report instead of failing.
-        self.assertIn("overwrite: true\n", upload)
+    def test_every_job_that_runs_tests_uploads_it(self):
+        found = jobs()
+        for name, anchor in (("test-windows-build", "test-steps"), ("test-windows", "part-steps")):
+            steps = found[name].split(f"    steps: &{anchor}\n", 1)[1]
+            self.assertIn("      - name: Test times\n", steps)
+            upload = steps.split("      - name: Test times\n", 1)[1].split("\n      - ", 1)[0]
+            self.assertIn("path: target/nextest/*/junit.xml\n", upload)
+            self.assertIn("retention-days: 7\n", upload)
+            self.assertIn("!cancelled()", upload)
+            # A re-run job replaces its own report instead of failing.
+            self.assertIn("overwrite: true", upload)
+        self.assertIn("steps: *part-steps", found["test-linux"])
+        self.assertIn("steps: *test-steps", found["test-macos"])
 
     def test_each_test_job_names_its_report_apart(self):
-        # Two jobs uploading one name would fail the second upload. The
-        # name is OS plus half; every test job has two halves.
-        expr = "test-times-${{ matrix.os }}-${{ matrix.part == '2/2' && '2' || '1' }}"
-        self.assertIn(f"name: {expr}\n", WORKFLOW)
+        # Two jobs uploading one name would fail the second upload.
         found = jobs()
-        # The Windows legs are its matrix's `include` (the '' leg is excluded).
-        include = found["test"].split("        include:\n", 1)[1]
-        windows = re.findall(r"(?m)^            part: (\S+)$", include)
-        self.assertEqual(windows, ["1/2", "2/2"])
-        legs = [("windows-latest", part) for part in windows]
-        for name, os_name in (("test-linux", "ubuntu-24.04"), ("test-macos", "macos-latest")):
-            self.assertIn(f"        os: [{os_name}]\n        part: [1/2, 2/2]\n", found[name])
-            legs += [(os_name, "1/2"), (os_name, "2/2")]
-        names = [f"test-times-{o}-{'2' if part == '2/2' else '1'}" for o, part in legs]
-        self.assertEqual(len(set(names)), 6, names)
+        self.assertIn("name: test-times-${{ matrix.os }}-${{ matrix.part == '2/2' && '2' || '1' }}\n",
+                      found["test-windows-build"])
+        self.assertIn("        os: [macos-latest]\n        part: [1/2, 2/2]\n", found["test-macos"])
+        self.assertIn("name: test-times-${{ matrix.os }}-${{ strategy.job-index }}\n", found["test-windows"])
+        for name, os_name in (("test-windows", "windows-latest"), ("test-linux", "ubuntu-24.04")):
+            self.assertIn(f"        os: [{os_name}]\n        part: [1/3, 2/3, 3/3]\n", found[name])
+
+
+class BuiltOnce(unittest.TestCase):
+    """Windows's and Linux's tests are built in one job and run in others
+    (#3774); the required checks pass only when all of them did."""
+
+    def step(self, job):
+        """The script of a summary job's one step."""
+        return jobs()[job].split("        run: |\n", 1)[1].split("\n\n", 1)[0].replace("\n" + " " * 10, "\n")
+
+    @unittest.skipIf(os.name == "nt" or not shutil.which("bash"), "needs bash")
+    def test_a_summary_passes_only_when_the_build_and_every_part_did(self):
+        ends = ("success", "failure", "cancelled", "skipped")
+        for job in ("test-windows-result", "test-linux-result"):
+            script = self.step(job)
+            for build in ends:
+                for full in ("", "true", "false"):
+                    for parts in ends:
+                        want = build == "success" and parts == ("skipped" if full == "false" else "success")
+                        got = subprocess.run(["bash", "-e", "-c", script], capture_output=True,
+                                             env=dict(os.environ, BUILD=build, FULL=full, RESULT=parts))
+                        self.assertEqual(got.returncode == 0, want, (job, build, full, parts))
+
+    def test_a_summary_reads_its_own_system(self):
+        for name in ("windows", "linux"):
+            text = jobs()[f"test-{name}-result"]
+            self.assertIn(f"    needs: [mode, test-{name}-build, test-{name}]\n", text)
+            self.assertIn(f"          BUILD: ${{{{ needs.test-{name}-build.result }}}}\n", text)
+            self.assertIn(f"          FULL: ${{{{ needs.test-{name}-build.outputs.full }}}}\n", text)
+            self.assertIn(f"          RESULT: ${{{{ needs.test-{name}.result }}}}\n", text)
+
+    def test_the_parts_run_what_the_build_packed(self):
+        found = jobs()
+        self.assertIn("        run: cargo nextest archive --locked --release", found["test-windows-build"])
+        self.assertIn("          name: tests-${{ matrix.os }}\n          path: tests.tar.zst\n", found["test-windows-build"])
+        self.assertIn("          name: tests-${{ matrix.os }}\n", found["test-windows"])
+        self.assertIn("cargo nextest run --archive-file tests.tar.zst", found["test-windows"])
 
 
 def mode_script():
