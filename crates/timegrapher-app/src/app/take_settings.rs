@@ -4,6 +4,7 @@
 //! revision its readings rest on.
 
 use super::*;
+use timegrapher_core::stand::note::StandNote;
 
 /// The settings the take on show is read with.
 pub(super) struct TakeSettings {
@@ -112,7 +113,7 @@ pub(super) struct TakeSettings {
     /// The notes a motorised stand kept with the take opened, on readings
     /// it flagged (#3053), as its session file's entries keep them, in
     /// their order: under its table again. None for any other take.
-    pub(super) stand_notes: Vec<String>,
+    pub(super) stand_notes: Vec<StandNote>,
 }
 
 impl Default for TakeSettings {

@@ -2862,11 +2862,12 @@ fn a_take_read_beside_another_takes_the_lift_on_show_only_for_the_same_watch() {
     }
 }
 
-/// The scan reads the stand's notes from a take's session file entries,
-/// in order (#3053, Hugh 186): the Takes list tags the take from them.
-/// The same take with the key taken out has none.
+/// The scan reads the stand's notes from a take's `session.json` (#3801),
+/// and those an older take keeps on its session file's entries (#3053):
+/// the Takes list tags the take from them. The same take with the key
+/// taken out has none.
 #[test]
-fn a_take_keeps_the_stand_notes_its_entries_give() {
+fn a_take_keeps_the_stand_notes_its_files_give() {
     let dir = std::env::temp_dir().join(format!("otg-lib-stand-notes-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
@@ -2878,10 +2879,17 @@ fn a_take_keeps_the_stand_notes_its_entries_give() {
          stand_note = \"{note}\"\n"
     );
     fs::write(dir.join("session.toml"), &flagged).unwrap();
-    assert_eq!(read_take(&dir, 0).unwrap().stand_notes, [note]);
+    let words = |t: &Take| note::words(&t.stand_notes, |p| p.common().into());
+    assert_eq!(words(&read_take(&dir, 0).unwrap()), [note]);
     let clean = flagged.replace(&format!("stand_note = \"{note}\"\n"), "");
     fs::write(dir.join("session.toml"), clean).unwrap();
     assert!(read_take(&dir, 0).unwrap().stand_notes.is_empty());
+    let about = r#"{"stand_notes": [{"position": "DD", "fault": "left_limits"}]}"#;
+    fs::write(dir.join("session.json"), about).unwrap();
+    assert_eq!(
+        words(&read_take(&dir, 0).unwrap()),
+        ["DD: the stand left its limits while this position was measured."]
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 

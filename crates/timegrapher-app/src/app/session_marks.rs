@@ -113,13 +113,12 @@ impl Marks<'_> {
         }
     }
 
-    /// A stretch's position, times, stand's notes and masks put on `t`, a
+    /// A stretch's position, times and masks put on `t`, a
     /// copy of the entry it came from; only the masks where it is that
     /// entry as it was.
-    fn place(&self, t: &mut dyn toml_edit::TableLike, s: &Stretch, flagged: &Flagged) {
+    fn place(&self, t: &mut dyn toml_edit::TableLike, s: &Stretch) {
         if !s.as_it_was {
             place_position(t, &s.at);
-            flagged.set(t, &s.at);
         }
         self.set(t);
     }
@@ -164,7 +163,6 @@ impl Marks<'_> {
         };
         let from: Vec<&toml_edit::Table> = tables.iter().filter(|t| (self.listed)(*t)).collect();
         (self.one_file)(from.iter().map(|t| file_of(*t)).collect())?;
-        let flagged = Flagged::of(from.iter().map(|t| *t as _));
         let mut out = toml_edit::ArrayOfTables::new();
         for t in tables.iter() {
             if !(self.listed)(t) {
@@ -190,7 +188,7 @@ impl Marks<'_> {
                     }
                 }
                 keep_together(&mut e, place);
-                self.place(&mut e, &s, &flagged);
+                self.place(&mut e, &s);
                 out.push(e);
             }
         }
@@ -220,7 +218,6 @@ impl Marks<'_> {
             .filter(|t| (self.listed)(*t))
             .collect();
         (self.one_file)(from.iter().map(|t| file_of(*t)).collect())?;
-        let flagged = Flagged::of(from.iter().map(|t| *t as _));
         let mut out = toml_edit::Array::new();
         for v in entries.iter() {
             if !v.as_inline_table().is_some_and(|t| (self.listed)(t)) {
@@ -233,7 +230,7 @@ impl Marks<'_> {
             }
             for s in self.opened.stretches(positions) {
                 let mut e = from[s.from].clone();
-                self.place(&mut e, &s, &flagged);
+                self.place(&mut e, &s);
                 out.push(e);
             }
         }
@@ -372,7 +369,6 @@ fn said(e: &RecordingEntry) -> String {
         end_s: None,
         settle_s: None,
         masked: Vec::new(),
-        stand_note: None,
         ..e.clone()
     };
     format!("{e:?}")
@@ -394,52 +390,6 @@ fn keep_together(t: &mut toml_edit::Table, place: Option<usize>) {
     }
     if let Some(at) = place {
         put(t, at);
-    }
-}
-
-/// The stretches a motorised stand flagged in a take's entries, before
-/// their positions are put in place: each start, end and the stand's
-/// note (#3053).
-struct Flagged(Vec<(Option<f64>, Option<f64>, String)>);
-
-impl Flagged {
-    fn of<'t>(entries: impl Iterator<Item = &'t dyn toml_edit::TableLike>) -> Flagged {
-        let num = |t: &dyn toml_edit::TableLike, k: &str| {
-            let v = t.get(k)?;
-            v.as_float().or_else(|| v.as_integer().map(|i| i as f64))
-        };
-        Flagged(
-            entries
-                .filter_map(|t| {
-                    let note = t.get("stand_note")?.as_str()?.to_string();
-                    Some((num(t, "start_s"), num(t, "end_s"), note))
-                })
-                .collect(),
-        )
-    }
-
-    /// A stretch's entry keeps the stand's notes on every flagged stretch
-    /// it overlaps, whatever position it is painted now, and none else:
-    /// a note was on that sound, not on whatever the first entry said, and
-    /// painting never makes a flagged reading read as clean (Felix 60).
-    fn set(
-        &self,
-        t: &mut dyn toml_edit::TableLike,
-        (start, end, _): &(Option<f64>, Option<f64>, String),
-    ) {
-        let (a, b) = times(start, end);
-        let notes = timegrapher_core::session::distinct_notes(
-            (self.0.iter())
-                .filter(|(s, e, _)| {
-                    a < e.unwrap_or(f64::INFINITY) && s.unwrap_or(f64::NEG_INFINITY) < b
-                })
-                .map(|(.., n)| n.as_str()),
-        );
-        // Each once, one to a line, as core reads them back.
-        match notes.is_empty() {
-            false => t.insert("stand_note", toml_edit::value(notes.join("\n"))),
-            true => t.remove("stand_note"),
-        };
     }
 }
 
