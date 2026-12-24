@@ -445,7 +445,9 @@ impl TimegrapherApp {
             } else {
                 ui.available_width() - step.x - 4.0
             };
-            let mut combo = egui::ComboBox::from_id_salt("position");
+            // A menu keeps the size it first opened at: one of its own for
+            // six and for ten, or ten open cut to six (#3661).
+            let mut combo = egui::ComboBox::from_id_salt(("position", self.card_ten()));
             if compact {
                 let s = ui.spacing_mut();
                 (s.icon_width, s.icon_spacing, s.button_padding.x) = (0.0, 0.0, pad);
