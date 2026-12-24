@@ -1,6 +1,6 @@
-//! `analyze`, `long` and `session` read a take for the escapement its
-//! session file or its calibre gives (#2313): on a co-axial, no drop beat
-//! error, the escapement named, and the same reading from each.
+//! `analyze`, `long`, `session` and `doctor` read a take for the escapement
+//! its session file or its calibre gives (#2313, #3931): on a co-axial, no
+//! drop beat error, the escapement named, and the same reading from each.
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -261,4 +261,41 @@ fn record_reads_a_co_axial_power_reserve_test_as_one() {
             .any(|c| c["code"] == "coaxial_beat_error"),
         "{hour}"
     );
+}
+
+/// `doctor --file` gives the beat error `analyze` leads with (#3931): the
+/// unlock's on a co-axial, whether its session file or its calibre says so
+/// and whether the beat rate is given or not; the drop's on a Swiss lever
+/// whose unlock is not found. Before, a co-axial got the drop's.
+#[test]
+fn doctor_gives_analyzes_beat_error() {
+    for (tag, session, source) in [
+        ("doctor-file", "escapement = \"co-axial\"", "unlock"),
+        ("doctor-calibre", "calibre = \"Omega 3861\"", "unlock"),
+        ("doctor-lever", "escapement = \"swiss lever\"", "drop"),
+    ] {
+        let (d, wav) = take(tag, Some(session));
+        let w = wav.to_str().unwrap();
+        for bph in [&["--bph", "21600"][..], &[]] {
+            let analyzed = json(&run(&d, &[&["analyze", w, "--json"], bph].concat()));
+            let checked = json(&run(
+                &d,
+                &[&["doctor", "--file", w, "--json"], bph].concat(),
+            ));
+            let at = format!("{tag} {bph:?}");
+            let c = &checked["check"];
+            assert_eq!(c["beat_error_source"], source, "{at}: {c}");
+            let given = match source {
+                "unlock" => &analyzed["beat_error_unlock_ms"],
+                _ => &analyzed["overall"]["beat_error_ms"],
+            };
+            assert_eq!(
+                c["beat_error_ms"].as_f64(),
+                given.as_f64().map(f64::abs),
+                "{at}"
+            );
+            assert!(c["beat_error_ms"].is_number(), "{at}: {c}");
+            assert_eq!(c["rate_s_per_day"], analyzed["rate_s_per_day"], "{at}");
+        }
+    }
 }

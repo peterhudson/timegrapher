@@ -543,7 +543,8 @@ enum Command {
         /// which there is no verdict and no figures (#2333).
         #[arg(long, default_value_t = timegrapher_core::measure::SHORT_SPAN_S, value_parser = parse_recording_seconds)]
         seconds: f64,
-        /// Check a recording instead of listening live.
+        /// Check a recording instead of listening live, with the beat rate
+        /// and escapement `analyze` reads it with.
         #[arg(long)]
         file: Option<PathBuf>,
         /// Keep the recording as a WAV file, with its device and mixer
@@ -556,7 +557,8 @@ enum Command {
         /// computer's settings.
         #[arg(long)]
         apply: bool,
-        /// Beat rate in beats per hour (guessed if omitted).
+        /// Beat rate in beats per hour (default: the take's, for a sound
+        /// file its folder's session.toml lists; else guessed).
         #[arg(long, value_parser = parse_bph)]
         bph: Option<u32>,
         /// Print the report as JSON instead of text.
@@ -1383,8 +1385,8 @@ fn refuse_overwrites(subcommand: &str, file: &Path, outputs: &[(&str, &Option<Pa
     }
 }
 
-/// What `analyze` reads a recording with, and `shape` and `profile` with
-/// it (#2104):
+/// What `analyze` reads a recording with, and `shape`, `profile` and
+/// `doctor` with it (#2104, #3931):
 /// the resolved beat rate, lift angle, escapement and escape wheel, and
 /// the envelope's notches and high-pass corner.
 fn analysis_config(r: &calibres_cmd::Resolved, notch: Vec<f64>, highpass: f64) -> AnalysisConfig {
@@ -1401,6 +1403,17 @@ fn analysis_config(r: &calibres_cmd::Resolved, notch: Vec<f64>, highpass: f64) -
     cfg.envelope.highpass_hz = highpass;
     cfg.usb_whine = r.usb_whine;
     cfg
+}
+
+/// What `doctor` reads the sound with: a `file` as `analyze` reads it, its
+/// take's settings included (#3931); the microphone with the defaults.
+fn doctor_analysis(file: Option<&Path>, bph: Option<u32>) -> Result<AnalysisConfig, String> {
+    let r = match file {
+        Some(f) => calibres_cmd::resolve_for(f, None, bph, None, None)?,
+        None => calibres_cmd::resolve(None, bph, None, None)?,
+    };
+    let highpass = timegrapher_core::dsp::DEFAULT_HIGHPASS_HZ;
+    Ok(analysis_config(&r, Vec::new(), highpass))
 }
 
 /// Profile: the sound of the Tick and of the Tock over a stretch.
@@ -1780,6 +1793,7 @@ fn tool_command(c: Command) -> Result<(), String> {
                 }
             }
             let o = doctor::Options {
+                analysis: doctor_analysis(file.as_deref(), bph)?,
                 device,
                 card,
                 seconds,

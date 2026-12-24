@@ -10,6 +10,7 @@ use crate::output;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use timegrapher_core::analysis::AnalysisConfig;
 use timegrapher_core::audio::{self, Audio};
 use timegrapher_core::diagnose::{self, DiagnoseConfig, SignalCheck};
 use timegrapher_core::figure_text::figure;
@@ -26,6 +27,9 @@ pub struct Options {
     pub apply: bool,
     pub json: bool,
     pub bph: Option<u32>,
+    /// What the sound is read with: for `--file`, `analyze`'s settings for
+    /// the same file (#3931).
+    pub analysis: AnalysisConfig,
 }
 
 #[derive(Serialize)]
@@ -47,7 +51,7 @@ struct Report {
 
 pub fn run(o: &Options) -> Result<(), String> {
     let cfg = DiagnoseConfig {
-        bph: o.bph,
+        analysis: o.analysis.clone(),
         ..Default::default()
     };
     let (audio, source) = acquire(o)?;
@@ -243,18 +247,20 @@ fn print_check(c: &SignalCheck) {
 
 /// The quick look, when there is one: `analyze`'s rate, leading with the
 /// corrected one where the recording's USB lines apply (one clock), and
-/// its beat error; or, where `analyze` hears a watch but waits for more
+/// its beat error, or "none" on a co-axial whose unlock gives none
+/// (#3931); or, where `analyze` hears a watch but waits for more
 /// sound (#2014), why there are no figures, in its words (core
 /// `measure::not_assessed_text`). None where no watch is heard: the
 /// condition says why.
 fn quick_look(c: &SignalCheck) -> Option<String> {
+    let corrected = c.rate_corrected_s_per_day.is_some();
     let rate = c.rate_corrected_s_per_day.or(c.rate_s_per_day);
     match (rate, c.beat_error_ms) {
-        (Some(r), Some(b)) => Some(quick_look_line(
-            r,
-            b,
-            c.beat_error_source,
-            c.rate_corrected_s_per_day.is_some(),
+        (Some(r), Some(b)) => Some(quick_look_line(r, b, c.beat_error_source, corrected)),
+        (Some(r), None) => Some(format!(
+            "Quick look   rate {} s/d, beat error none {}",
+            figure(r, None, base_digits::RATE, true),
+            diagnose::quick_look_basis(None, corrected)
         )),
         _ => c
             .not_assessed
@@ -420,6 +426,20 @@ mod tests {
         );
         c.not_assessed = None;
         assert_eq!(quick_look(&c), None);
+    }
+
+    /// A co-axial whose unlock gives no beat error still says its rate
+    /// (#3931).
+    #[test]
+    fn the_quick_look_says_a_rate_with_no_beat_error() {
+        let mut c = watch_check();
+        c.rate_s_per_day = Some(48.8);
+        c.beat_error_ms = None;
+        c.beat_error_source = None;
+        assert_eq!(
+            quick_look(&c).as_deref(),
+            Some("Quick look   rate +48.8 s/d, beat error none (on the sound card's clock)")
+        );
     }
 
     /// The no-watch condition reads as one line, its evidence after "; "

@@ -4,16 +4,11 @@
 //! Desktop timegrapher: the live trace with rate, amplitude and beat error
 //! from a microphone or a recording.
 //!
-//! All analysis is in `timegrapher-core`; this crate draws it. Two modes
-//! without a window, for scripts and agents:
-//!
-//! - `timegrapher-app --devices` lists the sound input devices as JSON.
-//! - `timegrapher-app --headless FILE` runs a recording through the live
-//!   engine as fast as it can and prints the readings as JSON lines.
-//!
-//! On Windows the app opens without a console window, so these print only
-//! when their output is redirected or piped; the `timegrapher` CLI is the
-//! command-line tool there.
+//! All analysis is in `timegrapher-core`; this crate draws it.
+//! `timegrapher-app --devices` lists the sound input devices as JSON
+//! without a window. On Windows the app opens without a console window, so
+//! that prints only when its output is redirected or piped. The
+//! `timegrapher` CLI is the command-line tool.
 
 mod after_save;
 mod app;
@@ -58,110 +53,36 @@ mod theme;
 mod update;
 mod watches;
 
-use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use timegrapher_core::audio;
-use timegrapher_core::live::{LiveAnalyzer, LiveConfig};
 
 const USAGE: &str = "\
 Usage:
   timegrapher-app [FILE]            open the window with FILE analysed all at once
                                     (a recording, or a folder of segments as one)
-  timegrapher-app --devices         list sound input devices as JSON
-  timegrapher-app --headless FILE [--bph N] [--lift DEG] [--average S] [--every S]
-                                    print live readings for FILE as JSON lines";
+  timegrapher-app --devices         list sound input devices as JSON";
 
 struct Args {
     file: Option<PathBuf>,
-    headless: bool,
     devices: bool,
-    bph: Option<u32>,
-    lift: f64,
-    average_s: f64,
-    every_s: f64,
 }
 
 fn parse_args() -> Result<Args, String> {
     let mut a = Args {
         file: None,
-        headless: false,
         devices: false,
-        bph: None,
-        lift: timegrapher_core::take::DEFAULT_LIFT_DEG,
-        average_s: timegrapher_core::live::DEFAULT_AVERAGE_S,
-        every_s: 10.0,
     };
-    let mut it = std::env::args().skip(1);
-    while let Some(arg) = it.next() {
-        let mut value = |name: &str| -> Result<String, String> {
-            it.next().ok_or_else(|| format!("{name} needs a value"))
-        };
-        let num = |v: String, name: &str| -> Result<f64, String> {
-            v.parse::<f64>()
-                .ok()
-                .filter(|x| x.is_finite() && *x > 0.0)
-                .ok_or_else(|| format!("{name}: not a positive number: {v}"))
-        };
+    for arg in std::env::args().skip(1) {
         match arg.as_str() {
-            "--headless" => a.headless = true,
             "--devices" => a.devices = true,
             // Analysing all at once is all the app does; the old flag still works.
             "--analyse" | "--analyze" => {}
-            "--bph" => {
-                a.bph = Some(
-                    timegrapher_core::input_domain::bph_text(&value("--bph")?)
-                        .map_err(|e| format!("--bph: {e}"))?,
-                )
-            }
-            "--lift" => a.lift = num(value("--lift")?, "--lift")?,
-            "--average" => a.average_s = num(value("--average")?, "--average")?,
-            "--every" => a.every_s = num(value("--every")?, "--every")?,
             "-h" | "--help" => return Err(String::new()),
             s if s.starts_with('-') => return Err(format!("unknown option {s}")),
             s => a.file = Some(PathBuf::from(s)),
         }
     }
     Ok(a)
-}
-
-fn headless(a: &Args) -> Result<(), String> {
-    headless_to(a, &mut std::io::stdout().lock())
-}
-
-/// [`headless`], its lines written to `out`: one every `every_s` of the
-/// file, and one more at its end where sound came in after the last.
-fn headless_to(a: &Args, out: &mut impl Write) -> Result<(), String> {
-    let path = a.file.as_ref().ok_or("--headless needs a FILE")?;
-    let info = audio::info(path).map_err(|e| e.to_string())?;
-    let mut cfg = LiveConfig::default();
-    cfg.analysis.bph = a.bph;
-    cfg.analysis.amplitude.lift_deg = a.lift;
-    let mut live = LiveAnalyzer::new(info.sample_rate, cfg);
-    let mut next = a.every_s;
-    // Stop printing quietly if the reader goes away (`| head`).
-    let mut open = true;
-    // Whether sound came in after the last line printed.
-    let mut unsaid = true;
-    let mut print = |live: &LiveAnalyzer| {
-        if open {
-            let r = live.reading(a.average_s);
-            open = writeln!(out, "{}", serde_json::to_string(&r).expect("json")).is_ok();
-        }
-    };
-    audio::stream(path, 4800, |block| {
-        live.push(block);
-        unsaid = live.duration_s() < next;
-        if !unsaid {
-            print(&live);
-            next += a.every_s;
-        }
-    })
-    .map_err(|e| e.to_string())?;
-    if unsaid {
-        print(&live);
-    }
-    Ok(())
 }
 
 fn main() -> ExitCode {
@@ -191,15 +112,6 @@ fn main() -> ExitCode {
             }
         };
     }
-    if args.headless {
-        return match headless(&args) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("{e}");
-                ExitCode::FAILURE
-            }
-        };
-    }
     // Linux (glibc) gives each new thread a memory pool of its own, up to
     // eight for every core, and a pool keeps what its thread has let go:
     // finding a watch's beat on every core left 2 GB held on 20 of them
@@ -214,8 +126,8 @@ fn main() -> ExitCode {
     // The settings folder `timegrapher report` collects logs from.
     applog::init(timegrapher_core::clockstore::config_dir());
     // The beats of each take opened are kept in the system's cache folder,
-    // so it opens again in seconds (#726); headless runs read the sound
-    // every time, and so does the window with TIMEGRAPHER_NO_BEAT_CACHE set.
+    // so it opens again in seconds (#726), except with
+    // TIMEGRAPHER_NO_BEAT_CACHE set.
     timegrapher_core::beat_cache::set_dir(timegrapher_core::beat_cache::default_dir());
     let file = args.file.clone();
     // OpenGL first; where the graphics can't do OpenGL 2.0 (a virtual
@@ -377,37 +289,4 @@ const ICON: &[u8] = include_bytes!("../../../brand/logo/png/app-icon-512.png");
 /// The window's icon.
 fn icon() -> eframe::egui::IconData {
     eframe::icon_data::from_png_bytes(ICON).unwrap_or_default()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// One line every `--every` seconds, and one at the end only where
-    /// sound came in after the last (#3432).
-    #[test]
-    fn headless_prints_the_last_reading_once() {
-        let file = std::env::temp_dir().join(format!("tg-headless-{}.wav", std::process::id()));
-        for (tenths, lines) in [(399, 4), (400, 4), (401, 5), (50, 1)] {
-            let sound = audio::Audio {
-                sample_rate: 48_000,
-                samples: vec![0.0; tenths * 4_800],
-            };
-            audio::write_wav(&file, &sound).unwrap();
-            let a = Args {
-                file: Some(file.clone()),
-                headless: true,
-                devices: false,
-                bph: None,
-                lift: 52.0,
-                average_s: 10.0,
-                every_s: 10.0,
-            };
-            let mut out = Vec::new();
-            headless_to(&a, &mut out).unwrap();
-            let n = out.iter().filter(|b| **b == b'\n').count();
-            assert_eq!(n, lines, "{} s", tenths as f64 / 10.0);
-        }
-        std::fs::remove_file(&file).unwrap();
-    }
 }
