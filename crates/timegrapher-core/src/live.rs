@@ -843,6 +843,12 @@ impl LiveAnalyzer {
         self.lock_bph_at(t).or_else(|| self.numbered_bph())
     }
 
+    /// The beat rate the Paper Strip and the Scope draw at before one is
+    /// known, so a 28,800 watch's first peaks line up while Auto still
+    /// looks for its rate. [`crate::power_reserve::UNHEARD_BPH`] is the
+    /// Power Reserve Test's own.
+    pub const UNKNOWN_BPH: u32 = 28_800;
+
     /// The beat rate the watch heard at `t` seconds is read at: that of the
     /// lock that holds then, though another watch was locked on to since
     /// (#3450), else [`Self::bph`].
