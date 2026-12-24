@@ -2811,6 +2811,9 @@ microphone (used again when it is plugged in) and the window's size and
 place. Nothing about the watch is kept: the lift angle, beat rate and
 position start fresh, since the next watch on the pickup may differ.
 **Reset Panes** puts the panes back as they started.
+Going back to v1.2 keeps the settings v1.2 knows, on its starting panes,
+and coming up again brings back the rest, with what was changed in v1.2
+(#3800).
 
 **Log and crash records.** The app writes a log, `logs/timegrapher.log`, in
 the timegrapher settings folder (`~/.config/timegrapher` on Linux,

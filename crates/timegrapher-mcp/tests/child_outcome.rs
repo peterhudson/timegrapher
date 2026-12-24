@@ -1,15 +1,17 @@
 //! Subprocess contracts over MCP stdio, without building the CLI or
-//! opening sound input. The deterministic CLI doubles use the Unix shell.
-#![cfg(unix)]
+//! opening sound input.
 
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 use serde_json::{json, Value};
+
+#[allow(clippy::duplicate_mod)] // #3784 puts these files in one program.
+#[path = "shared/double.rs"]
+mod double;
 
 struct Client {
     child: Child,
@@ -108,9 +110,9 @@ fn analysis_double(dir: &Path, doc: &Value) -> PathBuf {
         r#"{"schema":"timegrapher.profile/1","profile_seen":true}"#,
     )
     .unwrap();
-    let cli = dir.join("cli");
-    std::fs::write(
-        &cli,
+    double::write(
+        dir,
+        "cli",
         r#"#!/bin/sh
 folder=$(dirname "$0")
 case "$1" in
@@ -122,10 +124,20 @@ profile)
 *) exit 1 ;;
 esac
 "#,
+        r#"@echo off
+if "%~1"=="analyze" goto analyze
+if not "%~1"=="profile" exit 1
+:arg
+>>"%~dp0profile.args" echo %~1
+shift /1
+if not "%~1"=="" goto arg
+type "%~dp0profile.json"
+exit 0
+:analyze
+type "%~dp0analyze.json"
+exit 0
+"#,
     )
-    .unwrap();
-    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
-    cli
 }
 
 #[test]
@@ -269,17 +281,23 @@ fn invalid_capture_seconds_never_spawn_a_child() {
         std::process::id()
     )));
     std::fs::create_dir_all(&dir.0).unwrap();
-    let cli = dir.0.join("cli");
-    std::fs::write(
-        &cli,
+    let cli = double::write(
+        &dir.0,
+        "cli",
         r#"#!/bin/sh
 folder=$(dirname "$0")
 printf '%s\n' "$@" > "$folder/started"
 printf '%s\n' '{"schema":"timegrapher.test/1"}'
 "#,
-    )
-    .unwrap();
-    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+        r#"@echo off
+:arg
+>>"%~dp0started" echo %~1
+shift /1
+if not "%~1"=="" goto arg
+echo {"schema":"timegrapher.test/1"}
+exit 0
+"#,
+    );
     let mut client = Client::start(&cli, &dir.0.join("config"));
     for tool in ["record_position", "check_microphone"] {
         for seconds in [
@@ -361,6 +379,8 @@ fn child_exit_status_controls_success_even_with_json() {
             "exit code 1",
             false,
         ),
+        // Windows has no signals: a stopped process has an exit code there.
+        #[cfg(unix)]
         (
             "signal-json",
             diagnostics.to_string(),
@@ -387,16 +407,17 @@ fn child_exit_status_controls_success_even_with_json() {
 /// A CLI double that logs each call to `<case>.calls`, prints `stdout`
 /// and a line on stderr, and ends with `finish`: the double and its log.
 fn calibres_double(dir: &Path, case: &str, stdout: &str, finish: &str) -> (PathBuf, PathBuf) {
-    let cli = dir.join(case);
     let invocations = dir.join(format!("{case}.calls"));
     // Fixtures contain no apostrophes; all arguments to the double are ignored.
     let script = format!(
         "#!/bin/sh\nprintf '%s\\n' call >> '{}'\nprintf '%s\\n' '{stdout}'\nprintf '%s\\n' 'child diagnostic' >&2\n{finish}\n",
         invocations.display()
     );
-    std::fs::write(&cli, script).unwrap();
-    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
-    (cli, invocations)
+    std::fs::write(dir.join(format!("{case}.out")), stdout).unwrap();
+    let batch = format!(
+        "@echo off\n>>\"%~dp0{case}.calls\" echo call\ntype \"%~dp0{case}.out\"\n>&2 echo child diagnostic\n{finish}\n"
+    );
+    (double::write(dir, case, &script, &batch), invocations)
 }
 
 /// The result of `list_calibres` on the double of `case`: an error unless
@@ -464,17 +485,23 @@ fn failed_takes_are_not_remembered(client: &mut Client, dir: &Path, invocations:
 fn numeric_inputs_are_rejected_before_any_cli_child_is_spawned() {
     let dir = Scratch(std::env::temp_dir().join(format!("tg-mcp-numeric-{}", std::process::id())));
     std::fs::create_dir_all(&dir.0).unwrap();
-    let cli = dir.0.join("cli");
-    std::fs::write(
-        &cli,
+    let cli = double::write(
+        &dir.0,
+        "cli",
         r#"#!/bin/sh
 folder=$(dirname "$0")
 printf '%s\n' "$@" > "$folder/spawned"
 printf '%s\n' '{"schema":"timegrapher.analyze/2","watch_heard":false}'
 "#,
-    )
-    .unwrap();
-    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+        r#"@echo off
+:arg
+>>"%~dp0spawned" echo %~1
+shift /1
+if not "%~1"=="" goto arg
+echo {"schema":"timegrapher.analyze/2","watch_heard":false}
+exit 0
+"#,
+    );
     let marker = dir.0.join("spawned");
     let mut client = Client::start(&cli, &dir.0.join("config"));
     for (field, value) in [
@@ -512,9 +539,9 @@ printf '%s\n' '{"schema":"timegrapher.analyze/2","watch_heard":false}'
 /// card (#2103): ALSA's lines on stderr, then its own `error:` line.
 fn no_sound_card_double(dir: &Path) -> PathBuf {
     std::fs::create_dir_all(dir).unwrap();
-    let cli = dir.join("cli");
-    std::fs::write(
-        &cli,
+    double::write(
+        dir,
+        "cli",
         r#"#!/bin/sh
 i=0
 while [ $i -lt 24 ]; do
@@ -524,10 +551,12 @@ done
 echo "error: The requested audio device is not available. It may have been disconnected." >&2
 exit 1
 "#,
+        r#"@echo off
+for /l %%i in (1,1,24) do >&2 echo ALSA lib confmisc.c:855:(parse_card) cannot find card '0'
+>&2 echo error: The requested audio device is not available. It may have been disconnected.
+exit 1
+"#,
     )
-    .unwrap();
-    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
-    cli
 }
 
 /// `check_microphone` with no microphone: the tool's error is the command
