@@ -1458,8 +1458,6 @@ impl TimegrapherApp {
         if let Some(l) = self.bench.recording.live.as_mut() {
             l.cut_at(now);
         }
-        self.bench.take.rev.breaks += 1;
-        self.mask_engine();
     }
 
     /// The test's stand has got there at `now`: its turn is masked, as a
@@ -1468,7 +1466,6 @@ impl TimegrapherApp {
         let from = (self.bench.test.guided.as_mut()).and_then(|t| t.turning_from.take());
         self.mask_turn(from, now);
         self.now_known(now);
-        self.mask_engine();
     }
 
     /// Cut the engine's readings where a test's stand's Settle ended, heard
@@ -1481,7 +1478,8 @@ impl TimegrapherApp {
             return;
         };
         let last = (self.bench.test.guided_unused.iter()).rfind(|s| s.2 == guided::SETTLING);
-        let over = last.filter(|_| test.settling_left(now).is_none());
+        // Held, its Settling goes on, though none is left to count.
+        let over = last.filter(|_| test.settling_left(now).is_none() && !test.is_held());
         if let (Some(s), Some(l)) = (over, self.bench.recording.live.as_mut()) {
             l.cut_at(s.1);
         }

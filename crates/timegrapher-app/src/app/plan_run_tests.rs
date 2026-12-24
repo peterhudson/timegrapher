@@ -1955,6 +1955,37 @@ fn a_cycles_first_turn_is_settling_too() {
     none_read(&opened, "opened");
 }
 
+/// A plan's test begins with the stand where nobody knows: until its first
+/// turn arrives the cards say so, and that stretch is masked (#3749).
+#[test]
+fn a_plans_test_says_its_position_is_not_known_until_its_first_turn_arrives() {
+    let plan = Plan {
+        steps: vec![Step::positions_test(Wind::FullWind)],
+        ..four_steps()
+    };
+    let mut b = bench("test-first-turn", &[plan]);
+    b.app.stands.lister = |ids| {
+        ids.iter()
+            .map(crate::app::card_turn::tests::found)
+            .collect()
+    };
+    b.app.list_stands();
+    assert!(b.app.stand_lost());
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_holding(&b.log, CorePosition::CH, &release);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the test began", |a| a.guided_running());
+    hear_run(&mut b, 8, 0, T0);
+    let words = timegrapher_core::measure::Wait::PositionNotKnown.title();
+    assert_eq!(b.app.cards_unheard().map(|w| w.0), Some(words));
+    let now = b.app.heard_now();
+    assert_eq!(b.app.not_known_span(now), now.map(|t| (0.0, t)));
+    release.store(true, Ordering::Relaxed);
+    b.until(T0, "arrived", |a| a.test_turning().is_none());
+    assert_eq!(b.app.not_known_open(), None);
+    assert_eq!(b.app.bench.take.masked.len(), 1);
+}
+
 /// The run's stand is the station's, as the cards and the Stand pane
 /// have it.
 fn on_show(app: &mut TimegrapherApp) {

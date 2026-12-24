@@ -42,11 +42,17 @@ struct Bench {
 
 impl Bench {
     fn new(tag: &str, average_s: f64) -> Bench {
+        Bench::at(tag, average_s, Position::DialUp)
+    }
+
+    /// [`Self::new`], the card at `card` before the test.
+    fn at(tag: &str, average_s: f64, card: Position) -> Bench {
         let log = Log::default();
         open_fakes(&log);
         let mut app = idle();
         app.list_stands();
         app.bench.take.average_s = average_s;
+        app.bench.take.position = card;
         let mut b = Heard::from(app, tag);
         b.app.bench.session.set_settle_s(SETTLE);
         b.app.bench.test.guided_measure_s = EACH;
@@ -173,6 +179,41 @@ fn nothing_heard_while_a_tests_stand_turns_is_read() {
     }
 }
 
+/// A test begun with the card in another position settles once, from the
+/// arrival, not from its start too.
+#[test]
+fn a_test_begun_from_another_position_settles_from_the_arrival_alone() {
+    let mut b = Bench::at("elsewhere", 10.0, Position::CrownLeft);
+    b.to(TURN, |app, t| {
+        assert_eq!(app.settlings(t), [], "{t}");
+    });
+    b.arrives();
+    b.follows = true;
+    b.to(TURN + SETTLE + 1.0, |_, _| {});
+    let settled = TURN + SETTLE;
+    assert_eq!(b.app().settlings(settled), [(TURN, settled)]);
+}
+
+/// Held by the E-STOP while a position settles, the readings are cut at no
+/// moment more: the Settling only goes on (Norm 262 on #3782).
+#[test]
+fn a_settle_the_e_stop_holds_is_not_cut_at_every_look() {
+    let mut b = Bench::new("held-settle", 10.0);
+    b.to(TURN, |_, _| {});
+    b.arrives();
+    b.follows = true;
+    b.to(TURN + 1.0, |_, _| {});
+    b.follows = false;
+    b.app().e_stop();
+    let breaks = |app: &TimegrapherApp| app.bench.recording.live.as_ref().unwrap().breaks().len();
+    let before = breaks(b.app());
+    for i in 1..=6 {
+        b.to(TURN + 1.0 + f64::from(i), |app, t| {
+            assert_eq!(breaks(app), before, "{t}");
+        });
+    }
+}
+
 /// The take of a test whose stand turned the watch, saved and opened
 /// again, leaves out the same turns. Unmasking one by hand puts its sound
 /// back in the take's readings and leaves the test's rows as they were
@@ -263,15 +304,23 @@ fn a_test_stopped_in_a_turn_leaves_the_turn_out() {
     assert_eq!(*masked, [(0.0, TURN), (asked, asked + 4.0)]);
 }
 
-/// A test turned by hand reads what it did: nothing is masked.
+/// A test turned by hand reads what it did: nothing is masked, or cut
+/// where its Settle ends.
 #[test]
 fn a_test_turned_by_hand_masks_nothing() {
     let mut app = idle();
     app.station_mut().stand = None;
     let mut b = Heard::from(app, "by-hand");
+    b.app.bench.session.set_settle_s(SETTLE);
     b.app.begin_guided_test(guided::Kind::Positions, None, true);
-    b.hears(5.0);
-    b.app.guided_follow();
+    for _ in 0..4 {
+        b.hears(2.0);
+        b.app.guided_follow();
+    }
+    let unused = &b.app.bench.test.guided_unused;
+    assert!(unused.iter().any(|s| s.2 == guided::SETTLING), "{unused:?}");
+    let live = b.app.bench.recording.live.as_ref().unwrap();
+    assert!(live.breaks().is_empty(), "{:?}", live.breaks());
     assert_eq!(b.app.test_turning(), None);
     assert!(b.app.masked_drawn().is_empty());
 }
