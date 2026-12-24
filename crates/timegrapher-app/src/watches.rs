@@ -1016,8 +1016,8 @@ pub fn row_test(dir: &std::path::Path) -> Option<(TakeTest, [Option<f64>; 3])> {
 }
 
 /// A Positions Test take's count of positions, its Mean row, and its
-/// hover's paragraphs under the row's figures: what the means are of,
-/// the Beat Error lines and the stand's notes.
+/// hover's paragraphs under the row's figures: what the means are of and
+/// the Beat Error lines.
 pub type TestSummary = (usize, [Option<f64>; 3], String);
 
 /// The [`TestSummary`] of the results a test kept.
@@ -1026,15 +1026,8 @@ pub fn test_summary(f: &crate::guided::FullWind) -> TestSummary {
     let means = [t.mean_rate, t.mean_amplitude, t.mean_beat_error];
     let over = [0, 1].map(|i| (t.mean_over[i], means[i].is_some()));
     let mut text = means_hover(t.rows.len(), over);
-    // The stand's notes on readings it flagged follow in a
-    // paragraph of their own, one to a line (#3053, #3202).
-    for p in [
-        t.beat_error_lines.join(" "),
-        crate::guided::kept_notes(f).join("\n"),
-    ] {
-        if !p.is_empty() {
-            text.push_str(&format!("\n\n{p}"));
-        }
+    if !t.beat_error_lines.is_empty() {
+        text.push_str(&format!("\n\n{}", t.beat_error_lines.join(" ")));
     }
     (t.rows.len(), means, text)
 }
@@ -1734,11 +1727,18 @@ fn take_hover(
     };
     if test == Some(TakeTest::Poise) {
         figures.push_str(&poise_hover(row));
-        // The stand's notes its take kept, after its Beat Error lines, as
-        // a Positions Test's follow its own (#3053, Hugh 186).
-        if !t.stand_notes.is_empty() {
-            figures.push_str(&format!("\n\n{}", t.stand_notes.join("\n")));
-        }
+    }
+    // The notes a stand kept with the take, in a paragraph of their own,
+    // one to a line (#3053, #3202, Hugh 186).
+    if !t.stand_notes.is_empty() {
+        let kind = match test {
+            Some(TakeTest::Poise) => crate::guided::Kind::Poise,
+            _ => crate::guided::Kind::Positions,
+        };
+        figures.push_str(&format!(
+            "\n\n{}",
+            kind.stand_words(&t.stand_notes).join("\n")
+        ));
     }
     let again = row.filter(|_| test == Some(TakeTest::Positions));
     match (cx.readings.of(dir), again) {
@@ -3203,7 +3203,7 @@ mod tests {
             beat_error_ms: Some(0.2),
             beat_error_source: Some(timegrapher_core::session::BeatErrorSource::Unlock),
             ses: timegrapher_core::session::FigureSes::NONE,
-            stand_note: None,
+            stand_notes: Vec::new(),
         };
         let full = crate::guided::FullWind {
             wind_h: None,

@@ -244,6 +244,7 @@ impl TimegrapherApp {
         let kept = self.results_files()?;
         let mut required = vec![(MANIFEST, text.as_bytes())];
         required.extend(kept.iter().map(|(n, b)| (*n, b.as_slice())));
+        self.keep_stand_notes();
         let calibre = self.bench.take.calibre.clone();
         let r = self
             .bench
@@ -634,6 +635,7 @@ impl TimegrapherApp {
             Err(e) => return self.error(e),
         };
         self.note_settings();
+        self.keep_stand_notes();
         let Some(r) = self.bench.session.recorder.as_mut() else {
             return;
         };

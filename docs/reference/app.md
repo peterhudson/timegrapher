@@ -1498,10 +1498,11 @@ null when not known), `settle_s` and `measure_s` (the test's settling and
 measuring in each position, seconds), and `positions`: one entry per
 position in the order measured, with `position` (DU, DD, CD, CL, CU or
 CR, as in `session.toml`), `rate_s_per_day`, `amplitude_deg` and
-`beat_error_ms` (a size), each null when not measured, and `stand_note`
-only on a reading a motorised stand flagged (#3053), core's note as the
-test showed it; that note shows under the saved table, under the Full
-Wind table of a test set against it, and in the take's hover in Watches.
+`beat_error_ms` (a size), each null when not measured, and `stand_notes`
+only on a reading a motorised stand flagged (#3053): the faults, as
+[`session.json` keeps them](sessions.md), with no stretch. Core's words for
+them show under the saved table and under the Full Wind table of a test
+set against it.
 Files saved before
 `bph`, `lift_angle_deg`, `settle_s` and `measure_s` were kept still load.
 A 24 hours after test's file adds `wind_h` (the hours since the
@@ -1810,13 +1811,14 @@ within 1° of where it is to go isn't driven. Both servos are read as each
 measurement starts and ends, and a reading either moved more than 1°
 during, left its limits during, or couldn't be read back after, gets
 core's note under the test's table (in Info for the Dynamic Poise). The
-note is kept with the take, as `stand_note` on that position's entry in
-its `session.toml` and on its row in `positions-test.json` (#3053):
-opened again, the take shows it under This Take, under a saved 24 hour
-half's or My List's table, and in the Dynamic Poise's Info; a test set
-against it (24 Hours After, Compare With a file or a take) shows it under
-the Full Wind table; and saving the take's positions again keeps it on
-every stretch painted over that reading's sound, and on no other. Stop Test, the test's end, quitting or a
+fault, its position and its stretch are kept with the take, in
+`stand_notes` in its `session.json` and on its row in
+`positions-test.json` (#3053, #3191), and worded when shown: opened again,
+the take shows the note under This Take, under a saved 24 hour half's or My
+List's table, and, for an upright position, in the Dynamic Poise's Info;
+the take's hover in Watches has it; and a test set against it (24 Hours
+After, Compare With a file or a take) shows it under the Full Wind table,
+on the position its sound is in now. Stop Test, the test's end, quitting or a
 failure stops a move where the stand is, torque off. When the stand
 can't turn the watch (not set up, a stop
 outside its limits, its controller gone, a reading refused because a
@@ -3807,7 +3809,7 @@ when. It holds:
 | --- | --- |
 | `audio-001.flac`, ... | The audio as captured, mono, 16-bit whatever the microphone gives, in files of at most an hour; listening again after Pause starts a new file, and a break where listening ran on (the computer sleeping, a glitch) goes on in the same one. The hour being recorded is a WAV, kept as FLAC once it closes (checked sample for sample, then the WAV deleted) |
 | `clock.csv` | System time against frames captured, every 10 s, and on both sides of each break; frames run on across a break, with no line made up for the gap |
-| `session.json` | Watch, calibre (left out when none), `escapement` (only when the take's own session file set one, as `session.toml`'s), position, lift angle, beat rate, device, `device_id` (the input's endpoint id, telling it from another input of the same name; left out for a file), `device_twin` (true when another input offered then had the same name, so a clock kept by that name alone isn't used for it, opened as live; left out otherwise), start and end, position changes (one to no position from where nobody knew it, #3658, so a take cut off there opens masked from there), the readings at the end, `bph_heard_longest` (only on Auto where watches at two beat rates or more were heard: the rate of the one heard the longest at Stop, which the take is read at, still on Auto, #3450), `bph_from_watch` (true once the take, with its sound, was moved into a watch that sets its beat rate, so that rate stands though the take was recorded on Auto), and (only once the take has a break, such as the computer sleeping while it listened) `breaks`: one entry per break with `frame` (frames in the take before it), `audio_s`, `segment` (the file the sound after it starts in), `utc` (host time of its first frame), `gap_s` (host time missing, from the clock log either side; at a glitch, from when the sound arrived in the second either side) and `device` (the input after it) |
+| `session.json` | Watch, calibre (left out when none), `escapement` (only when the take's own session file set one, as `session.toml`'s), position, lift angle, beat rate, device, `device_id` (the input's endpoint id, telling it from another input of the same name; left out for a file), `device_twin` (true when another input offered then had the same name, so a clock kept by that name alone isn't used for it, opened as live; left out otherwise), start and end, position changes (one to no position from where nobody knew it, #3658, so a take cut off there opens masked from there), the readings at the end, `bph_heard_longest` (only on Auto where watches at two beat rates or more were heard: the rate of the one heard the longest at Stop, which the take is read at, still on Auto, #3450), `bph_from_watch` (true once the take, with its sound, was moved into a watch that sets its beat rate, so that rate stands though the take was recorded on Auto), `stand_notes` (only when a motorised stand flagged a reading: see [Session files](sessions.md)), and (only once the take has a break, such as the computer sleeping while it listened) `breaks`: one entry per break with `frame` (frames in the take before it), `audio_s`, `segment` (the file the sound after it starts in), `utc` (host time of its first frame), `gap_s` (host time missing, from the clock log either side; at a glitch, from when the sound arrived in the second either side) and `device` (the input after it) |
 | `session.toml` | The session file `timegrapher session` reads: watch, calibre (with the wheels of a custom one), lift angle, beat rate, and one `[[recording]]` per stretch in one position with its `start_s` and `end_s` (for a take saved during a Positions Test, the test's own measured stretches, after each settling and for its measuring time, so `timegrapher session` reads the seconds its table did, with `wind_h` in the 24 hour half) |
 | `poise-test.json` | Only for a Dynamic Poise Test's take: marks it as one, so the Watches list names the test (format `timegrapher.poise-test/1`, and the test's name; no figures, which are the take's own stops). Optional, for a test run with a watch picked (#2672): `wind` (`full_wind` or `let_down`) and `compare_with` (the take folder of the test it was set against: its name where it is beside this take, else its whole path). A mark without them reads as before, and builds before this one ignore them |
 | `poise-trial.json` | Only for a Dynamic Poise Test's take after which a trial correction was recorded (#2672): format `timegrapher.poise-trial/1`, `place_deg` (where, as a heavy spot is named: degrees clockwise from 12H seen from the dial, the hour at the top when it hangs lowest), `act` (`removed`, `turned_in`, `turned_out`, `washer_added`, `washer_removed`, `moved_in`, `moved_out`, `slot_turned_out`, `slot_turned_in`; never a timing screw's place) and `balance` (the watch's `[balance]` as it was then). Recording again replaces it. Optional: a take without it opens as before, builds without it ignore it, and one that can't be read is passed over |

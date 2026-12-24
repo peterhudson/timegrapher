@@ -49,7 +49,7 @@ fn the_full_wind_tests_offered_are_those_from_12_to_36_hours_ago() {
                 beat_error_ms: None,
                 beat_error_source: None,
                 ses: timegrapher_core::session::FigureSes::NONE,
-                stand_note: None,
+                stand_notes: Vec::new(),
             }],
             stops: Vec::new(),
         };
@@ -82,7 +82,7 @@ fn a_full_wind_choice_says_when_and_what_it_measured() {
         beat_error_ms: None,
         beat_error_source: None,
         ses: timegrapher_core::session::FigureSes::NONE,
-        stand_note: None,
+        stand_notes: Vec::new(),
     };
     let mut f = FullWind {
         wind_h: None,
@@ -1309,7 +1309,7 @@ fn an_opened_24_hour_half_shows_its_table_and_comparison() {
         beat_error_ms: None,
         beat_error_source: None,
         ses: timegrapher_core::session::FigureSes::NONE,
-        stand_note: None,
+        stand_notes: Vec::new(),
     };
     let full = FullWind {
         format: RESULTS_FORMAT.into(),
@@ -1364,7 +1364,7 @@ fn an_opened_24_hour_half_shows_no_empty_table_line() {
         beat_error_ms: None,
         beat_error_source: None,
         ses: timegrapher_core::session::FigureSes::NONE,
-        stand_note: None,
+        stand_notes: Vec::new(),
     };
     let full = FullWind {
         format: RESULTS_FORMAT.into(),
@@ -3196,7 +3196,13 @@ fn a_flagged_reading_stays_flagged_in_its_saved_results_and_the_24_hour_half() {
         t.read_new(&log, None, &[], live.settled_s());
         t.advance(each * i as f64);
         if i == 2 {
-            t.note_stand(1, note.into());
+            t.note_stand(
+                1,
+                Fault::Moved {
+                    deg: 2.5,
+                    allowed_deg: 1.0,
+                },
+            );
         }
     }
     t.finish(&log, None, &[]);
@@ -3205,12 +3211,10 @@ fn a_flagged_reading_stays_flagged_in_its_saved_results_and_the_24_hour_half() {
         ..About::default()
     };
     let full = t.kept(&about).unwrap();
-    let kept: Vec<Option<&str>> = (full.positions.iter())
-        .map(|k| k.stand_note.as_deref())
-        .collect();
-    assert_eq!(kept, [None, Some(note), None, None, None, None]);
+    let kept: Vec<usize> = (full.positions.iter().map(|k| k.stand_notes.len())).collect();
+    assert_eq!(kept, [0, 1, 0, 0, 0, 0]);
     let text = full.to_json();
-    assert_eq!(text.matches("\"stand_note\"").count(), 1, "{text}");
+    assert_eq!(text.matches("\"stand_notes\"").count(), 1, "{text}");
     let full = FullWind::from_json(&text).unwrap();
     assert!(kept_table(&full).notes.iter().any(|n| n == note));
     // The 24 hour half's Full Wind table, set against it, says so too.
@@ -3221,10 +3225,17 @@ fn a_flagged_reading_stays_flagged_in_its_saved_results_and_the_24_hour_half() {
         .notes
         .iter()
         .any(|n| n == note));
-    // A file saved before the note was kept reads with none.
+    // A file saved before #3191 keeps the finished words, and one saved
+    // before the note was kept reads with none.
+    let mut older: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let row = older["positions"][1].as_object_mut().unwrap();
+    row.remove("stand_notes");
+    row.insert("stand_note".into(), "DD moved".into());
+    let older = FullWind::from_json(&older.to_string()).unwrap();
+    assert_eq!(kept_notes(&older), ["DD moved"]);
     let mut old: serde_json::Value = serde_json::from_str(&text).unwrap();
     for row in old["positions"].as_array_mut().unwrap() {
-        row.as_object_mut().unwrap().remove("stand_note");
+        row.as_object_mut().unwrap().remove("stand_notes");
     }
     let old = FullWind::from_json(&old.to_string()).unwrap();
     assert!(kept_notes(&old).is_empty());

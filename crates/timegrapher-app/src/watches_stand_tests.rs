@@ -5,12 +5,13 @@
 use super::*;
 use timegrapher_core::plan::takes::PlanGroup;
 use timegrapher_core::plan::{Plan, PlanLink, Run, Step, Wind};
+use timegrapher_core::stand::note::{Fault, StandNote};
 
 const NOTE: &str = "Dial Down (DD): the stand moved 2.5° while this position was measured, \
                     more than the 1° a reading allows.";
 
 /// A take kept as its analysis alone, its notes `notes`.
-fn take(name: &str, stand_notes: Vec<String>) -> Take {
+fn take(name: &str, stand_notes: Vec<StandNote>) -> Take {
     Take {
         name: name.into(),
         bytes: 0,
@@ -121,7 +122,7 @@ fn a_closed_plan_run_with_a_flagged_take_is_tagged() {
         None,
     )
     .unwrap();
-    let linked = |notes: Vec<String>| Take {
+    let linked = |notes: Vec<StandNote>| Take {
         plan_run: Some(PlanLink {
             run: "0123456789abcdef".into(),
             step: 0,
@@ -155,42 +156,39 @@ fn a_closed_plan_run_with_a_flagged_take_is_tagged() {
     assert!(take_tags(&e, &t, &cx_open).starts_with(STAND_FAULT));
 }
 
-/// A Positions Test take whose kept results hold a stand's note on a
-/// row: its hover in Watches gives the note (#3053, Vernon 310).
+/// A flagged take that is no test's gives its note in its hover too
+/// (Hugh 186 on #3191), in its test's names for the positions otherwise.
 #[test]
-fn a_flagged_positions_test_takes_hover_gives_the_note() {
-    let dir = std::env::temp_dir().join(format!("otg-stand-positions-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let row = |position: &str| crate::guided::KeptRow {
-        position: position.into(),
-        rate_s_per_day: Some(5.0),
-        amplitude_deg: Some(300.0),
-        beat_error_ms: Some(0.1),
-        beat_error_source: None,
-        ses: timegrapher_core::session::FigureSes::NONE,
-        stand_note: (position == "DD").then(|| NOTE.to_string()),
+fn a_flagged_takes_hover_gives_the_note_with_no_results_kept() {
+    let base = std::env::temp_dir().join(format!("otg-stand-hover-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let left = StandNote {
+        position: Some("CD".into()),
+        start_s: None,
+        end_s: None,
+        fault: Fault::LeftLimits,
     };
-    let full = crate::guided::FullWind {
-        format: crate::guided::RESULTS_FORMAT.into(),
-        began_utc: "2026-12-10T09:00:00.000Z".into(),
-        began_unix: 0.0,
-        watch: "W".into(),
-        calibre: String::new(),
-        bph: Some(28800),
-        lift_angle_deg: Some(52.0),
-        settle_s: None,
-        measure_s: None,
-        positions: ["DU", "DD", "CD", "CL", "CU", "CR"].map(row).to_vec(),
-        wind_h: None,
-        against: None,
-        listened: false,
-        stops: Vec::new(),
+    let readings = TakeReadings::default();
+    let hover = || {
+        take_hover(
+            &take("t", vec![left.clone()]),
+            &cx(&readings),
+            &base,
+            None,
+            None,
+        )
     };
-    std::fs::write(dir.join(crate::guided::RESULTS_FILE), full.to_json()).unwrap();
-    let (_, _, lines) = positions_summary(&dir).unwrap();
-    assert!(lines.contains(NOTE), "{lines}");
-    let _ = std::fs::remove_dir_all(&dir);
+    let words = "the stand left its limits while this position was measured.";
+    let h = hover();
+    assert!(
+        h.contains(&format!("\n\nCrown Down (CD, 9H): {words}")),
+        "{h}"
+    );
+    std::fs::write(base.join(timegrapher_core::library::POISE_TEST_FILE), "{}").unwrap();
+    let h = hover();
+    assert!(h.contains(&format!("\n\nCrown Down (9H): {words}")), "{h}");
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// The Takes table's texts drawn `w` points wide for `e`.
@@ -315,18 +313,19 @@ fn stand_notes_are_a_paragraph_of_their_own_one_to_a_line() {
     let base = std::env::temp_dir().join(format!("otg-stand-lines-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let readings = TakeReadings::default();
-    let hover = |dir: &Path, notes: Vec<String>| {
+    let notes = || vec![NOTE.into(), other.into()];
+    let hover = |dir: &Path, notes: Vec<StandNote>| {
         take_hover(&take("t", notes), &cx(&readings), dir, None, None)
     };
     let results = |name: &str, beat_error_ms: Option<f64>| {
-        let row = |(position, note): (&str, Option<&str>)| crate::guided::KeptRow {
+        let row = |position: &str| crate::guided::KeptRow {
             position: position.into(),
             rate_s_per_day: Some(5.0),
             amplitude_deg: Some(300.0),
             beat_error_ms,
             beat_error_source: Some(BeatErrorSource::Unlock),
             ses: timegrapher_core::session::FigureSes::NONE,
-            stand_note: note.map(String::from),
+            stand_notes: Vec::new(),
         };
         let full = crate::guided::FullWind {
             format: crate::guided::RESULTS_FORMAT.into(),
@@ -338,9 +337,7 @@ fn stand_notes_are_a_paragraph_of_their_own_one_to_a_line() {
             lift_angle_deg: Some(52.0),
             settle_s: None,
             measure_s: None,
-            positions: [("DU", None), ("DD", Some(NOTE)), ("CU", Some(other))]
-                .map(row)
-                .to_vec(),
+            positions: ["DU", "DD", "CU"].map(row).to_vec(),
             wind_h: None,
             against: None,
             listened: false,
@@ -351,7 +348,7 @@ fn stand_notes_are_a_paragraph_of_their_own_one_to_a_line() {
         std::fs::write(dir.join(crate::guided::RESULTS_FILE), full.to_json()).unwrap();
         dir
     };
-    let h = hover(&results("explained", Some(0.1)), Vec::new());
+    let h = hover(&results("explained", Some(0.1)), notes());
     assert!(
         h.contains(&format!(
             "Beat Error from the Unlock.\n\n{NOTE}\n{other}\n\n"
@@ -359,7 +356,7 @@ fn stand_notes_are_a_paragraph_of_their_own_one_to_a_line() {
         "{h}"
     );
     // No Beat Error lines: no blank paragraph for them.
-    let h = hover(&results("plain", None), Vec::new());
+    let h = hover(&results("plain", None), notes());
     assert!(
         h.contains(&format!("\n\n{NOTE}\n{other}\n\n")) && !h.contains("\n\n\n"),
         "{h}"
@@ -367,7 +364,7 @@ fn stand_notes_are_a_paragraph_of_their_own_one_to_a_line() {
     let poise = base.join("poise");
     std::fs::create_dir_all(&poise).unwrap();
     std::fs::write(poise.join(timegrapher_core::library::POISE_TEST_FILE), "{}").unwrap();
-    let h = hover(&poise, vec![NOTE.into(), other.into()]);
+    let h = hover(&poise, notes());
     assert!(h.contains(&format!("\n\n{NOTE}\n{other}\n\n")), "{h}");
     let _ = std::fs::remove_dir_all(&base);
 }
