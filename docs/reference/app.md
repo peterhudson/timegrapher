@@ -1170,7 +1170,9 @@ stand that isn't set up (core's
 no watch picked. Each step runs as core's `plan::next` says: a test
 through the bench's guided test, its stand turning the watch; a Cycle, one
 held in a single position among them, as a Power Reserve Test
-(#3525); a 24 Hours After step waiting for its time. Each step
+(#3525); a 24 Hours After step waiting for its time. A change made to
+the last take during the wait (its lift angle, its masks) is saved with
+it as the next step starts (#3915). Each step
 keeps its own take in the watch the plan was started on, even where
 another watch's take was opened during a wait (#3642), its session file
 naming the run; with that watch not in the Watches folder any more, the

@@ -1372,3 +1372,36 @@ fn a_finished_plan_stays_finished_as_its_station_goes() {
     let run = store::load_run(&run).unwrap();
     assert!(run.stopped.is_none() && run.steps[0].ended.is_some());
 }
+
+/// #3915, Shane 13: a lift changed while the plan waits is saved with the
+/// step's take as the next step starts, so both halves of a 24-hour test
+/// are read with the same one.
+#[test]
+fn a_change_to_the_last_take_is_saved_as_the_next_step_starts() {
+    let steps = [Wind::FullWind, Wind::DayAfter].map(Step::positions_test);
+    let plan = Plan {
+        name: "Day".into(),
+        steps: steps.to_vec(),
+    };
+    let mut b = bench("kept-before", &[plan]);
+    b.timings(2.0, 10.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the test began", |a| a.guided_running());
+    hear_test_end(&mut b);
+    b.until_within(T0 + 600.0, "the first half is kept", 60, |a| {
+        a.plan_step_under_way().is_none()
+    });
+    let takes = b.app.bench.test.plan_run.as_ref().unwrap();
+    let takes = takes.watch_dir().join(library::TAKES);
+    let take = takes.join(b.run().steps[0].take.as_ref().unwrap());
+    let lift = b.app.bench.take.lift_deg + 1.0;
+    b.app.set_lift(lift);
+    assert!(b.app.metadata_unsaved(), "a change to save");
+    b.until(T0 + 24.5 * H, "the second half began", |a| {
+        a.guided_running()
+    });
+    let kept = read_manifest(&take).unwrap().expect("its session file").0;
+    assert_eq!(kept.lift, Some(lift), "{}", message(&b));
+    let halves = b.app.bench.test.guided.as_ref().unwrap().lifts();
+    assert_eq!(halves[0], Some(lift), "what the second half is set against");
+}

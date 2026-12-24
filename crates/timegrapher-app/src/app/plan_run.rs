@@ -69,6 +69,8 @@ pub(super) struct Running {
     pub(super) live_reads: Option<super::plan_reads::LiveReads>,
     /// Continue pressed on the Cycle step until Continue under way.
     continued: Option<usize>,
+    /// The step whose start saved the take before it (#3915).
+    kept_before: Option<usize>,
 }
 
 impl Running {
@@ -222,6 +224,7 @@ impl TimegrapherApp {
             reads: Vec::new(),
             live_reads: None,
             continued: None,
+            kept_before: None,
             stop_ask: false,
         });
         // Started while the E-STOP holds the stand: the run opens held,
@@ -364,6 +367,7 @@ impl TimegrapherApp {
             Some(Doing::Test { i }) => self.follow_plan_test(i, now),
             Some(Doing::RunDown { i }) => self.follow_plan_run_down(i, now),
             None => match plan::next(&r.run, now, &r.reads) {
+                Next::Start(i) if i > 0 && self.keeps_last_take(i) => {}
                 Next::Start(i) => self.begin_plan_step(i, now),
                 Next::Skip { step, mean_deg } => self.skip_plan_step(step, mean_deg, now),
                 _ => {}
@@ -619,6 +623,24 @@ impl TimegrapherApp {
         self.bench.test.test_ready = None;
         let link = self.bench.test.plan_run.as_ref().map(|r| r.run.link(i));
         self.bench.take.plan_link = link;
+    }
+
+    /// Whether step `i` waits for the take on the bench to be saved, as
+    /// Save does: a change made to it since (its lift, its masks) would go
+    /// without a word, and nobody may be there to ask (#3915). Tried once;
+    /// a save that fails says so, and the plan goes on. Not before the
+    /// first step: what was unsaved was asked about as the plan was set up.
+    fn keeps_last_take(&mut self, i: usize) -> bool {
+        let r = self.bench.test.plan_run.as_mut();
+        if r.is_some_and(|r| r.kept_before.replace(i) != Some(i)) {
+            if self.marks_unsaved() {
+                self.save_marks();
+            }
+            if self.metadata_unsaved() {
+                self.save_again();
+            }
+        }
+        self.plan_saving()
     }
 
     /// Step `i` begins at `now`: noted in the run, then run.
