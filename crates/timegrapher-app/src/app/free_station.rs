@@ -292,6 +292,19 @@ impl TimegrapherApp {
             && self.bench.session.saved_to().is_none()
     }
 
+    /// Whether the sound heard here is a Quick Listen's, which only Save
+    /// keeps: begun as one, or, once Unsorted Takes is clicked (#3917),
+    /// no watch's, picked now or when it was heard, and no test's.
+    pub(super) fn holds_quick_listen(&self) -> bool {
+        let test = self.bench.test.guided.is_some() || self.bench.test.reserve.is_some();
+        self.bench.recording.quick_listen
+            || self.bench.session.mic()
+                && self.bench.session.recorder.is_some()
+                && self.open_watch().is_none()
+                && self.bench.take.watch.is_empty()
+                && !test
+    }
+
     /// Pick `p`, the page the Watches view shows, on the bench on show,
     /// unless it is already. Nothing shown (no watch, not Unsorted) leaves
     /// the bench's own pick. Returns whether the bench may go on: not

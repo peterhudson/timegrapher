@@ -173,7 +173,7 @@ impl TimegrapherApp {
     pub(super) fn listen_icons(&self) -> ListenIcons {
         let testing = self.ready_test().is_some() || self.test_listening();
         let mic = self.bench.recording.input == Input::Microphone;
-        let quick = self.bench.recording.quick_listen;
+        let quick = self.holds_quick_listen();
         let save = !testing
             && if mic {
                 quick
@@ -511,7 +511,7 @@ impl TimegrapherApp {
     /// Whether the Save menu offers Unsorted Takes: a Quick Listen not
     /// saved yet goes there, as File > Save puts it.
     pub(super) fn saves_into_unsorted(&self) -> bool {
-        self.bench.recording.quick_listen
+        self.holds_quick_listen()
             && self.bench.session.saved_to().is_none()
             && self.watch_takes_dir().is_some()
     }
@@ -540,7 +540,7 @@ impl TimegrapherApp {
         // is no Save Again.
         let recording_in = self.streams().then(|| self.kept_place());
         let watches = self.keep_rows();
-        let into_watch = self.addable_take().is_some() || self.bench.recording.quick_listen;
+        let into_watch = self.addable_take().is_some() || self.holds_quick_listen();
         let into_unsorted = can && self.saves_into_unsorted();
         let listening = self.running();
         // A take opened with painting or masks changed: kept in its folder.
