@@ -456,9 +456,10 @@ first half hour of the take with the half hour that starts 24 h after
 full wind, or with the take's last half hour when it ends sooner (it
 needs at least two hours). `--wind-h H` says how many hours after full
 wind the take started. Left out, it is the `wind_h` of the take's
-session file, where every entry gives the same and no time is left out:
-hours are counted along the sound read, so a take joined from more than
-one stretch, or one file that isn't the take's first, takes none. With
+session file, where every entry gives the same, plus the time from the
+take's start to where the reading starts. Hours are counted along the
+sound read, so a take joined from more than one stretch, or one file that
+isn't the take's first, takes none. With
 neither, the wind is not given and is never
 taken as full wind (#1665): the end is always the last half hour, and
 hours are given from the take's start, "1.0–3.5 h into the take (wind

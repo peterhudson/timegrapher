@@ -126,3 +126,34 @@ fn series_takes_no_wind_where_time_is_left_out() {
     assert!(wind("b.wav", &[]).is_null(), "its second file alone");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A take read from part way in counts the time before it: a stretch that
+/// starts 90 s in, after a pause of an hour at 30 s, starts 3.025 h after
+/// full wind where the take started at 2 h (Felix on #3802).
+#[test]
+fn series_counts_the_time_before_a_late_start() {
+    let dir = std::env::temp_dir().join(format!("tg-series-wind-late-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let wav = dir.join("watch.wav");
+    let out = run(&dir, &["synth", wav.to_str().unwrap(), "--duration", "150"]);
+    assert!(out.status.success());
+    let breaks = r#"{"breaks": [{"audio_s": 30.0, "gap_s": 3600.0}]}"#;
+    std::fs::write(dir.join("session.json"), breaks).unwrap();
+    for (field, at) in [
+        ("start_s = 90\nsettle_s = 0", 90.0),
+        ("settle_s = 90", 90.0),
+    ] {
+        let entry = format!(
+            "[[recording]]\nfile = \"watch.wav\"\nposition = \"DU\"\n{field}\nwind_h = 2.0\n"
+        );
+        std::fs::write(dir.join("session.toml"), entry).unwrap();
+        let out = run(&dir, &["series", dir.to_str().unwrap(), "--json"]);
+        assert!(out.status.success());
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let wind = doc["input"]["settings"]["wind_h"].as_f64().unwrap();
+        let want = 2.0 + 1.0 + at / 3600.0;
+        assert!((wind - want).abs() < 1e-3, "{field}: {wind}, not {want}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

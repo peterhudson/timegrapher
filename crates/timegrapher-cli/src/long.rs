@@ -388,12 +388,13 @@ pub(crate) struct Read {
     /// the stretches joined end to end, already on `clock`. Read heard
     /// only ([`read_heard`]), each from its first heard instant to its last.
     pub stretches: Option<Vec<(f64, f64)>>,
-    /// The take's hours since full wind at its start ([`wind_of`]).
+    /// The hours since full wind where the reading starts ([`wind_of`]).
     pub wind_h: Option<f64>,
 }
 
-/// The hours since full wind a take's session file gives its start
-/// ([`full_wind::take_wind_h`]), where its entries all give the same and it
+/// The hours since full wind where the reading of a take starts: those its
+/// session file gives the take's start ([`full_wind::take_wind_h`]) and the
+/// time from there to the one stretch read, `at` true seconds, where its entries all give the same and it
 /// is one `--wind-h` would take: read as one recording, entries at two
 /// winds have no one count of hours. Hours are counted along the sound
 /// read, so none is given either where time is left out of it: stretches
@@ -402,6 +403,7 @@ pub(crate) struct Read {
 fn wind_of(
     m: &session::Manifest,
     stretches: Option<&[(f64, f64)]>,
+    at: impl Fn(f64) -> f64,
     (base, alone): (&Path, Option<&Path>),
 ) -> Option<f64> {
     let first = full_wind::take_wind_h(m)?;
@@ -414,7 +416,9 @@ fn wind_of(
             of_take.first().and_then(|f| real(f)) == real(file)
         })
     };
-    (first >= 0.0 && same && one && from_start()).then_some(first)
+    let from = stretches.and_then(|s| s.first()).map_or(0.0, |s| s.0);
+    let before_h = (at(from) - at(0.0)) / 3600.0;
+    (first >= 0.0 && same && one && from_start()).then_some(first + before_h)
 }
 
 /// The watch settings of a take folder with no session file, from the
@@ -785,7 +789,8 @@ fn read_take(
     let name = files.first().cloned().unwrap_or_else(|| base.clone());
     let wheels = wheels_of(&m);
     let alone = files.first().filter(|_| alone).map(PathBuf::as_path);
-    let wind_h = wind_of(&m, stretches.as_deref(), (&base, alone));
+    let at = longrun::true_time(fit, &read.on_take);
+    let wind_h = wind_of(&m, stretches.as_deref(), at, (&base, alone));
     Ok(Read {
         files,
         take: Some(manifest.to_path_buf()),
