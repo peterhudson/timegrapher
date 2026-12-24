@@ -1696,10 +1696,12 @@ fn a_take_found_gone_as_its_session_ends_is_kept() {
                 window_back(&mut app);
                 assert_eq!(app.unsaved_s(), 3.0, "{name}");
             }
+            let sound = app.recording_dir().unwrap();
             end(&mut app);
+            assert!(kept == 0 || sound.is_dir(), "{name}, lost");
             let found = unsaved::kept_sounds(&base.join("unsaved"));
             let lengths: Vec<_> = found.iter().map(|k| k.duration_s).collect();
-            assert_eq!(lengths, vec![Some(3.0); kept], "{name}");
+            assert_eq!(lengths, vec![Some(3.0); kept], "{name}, listed");
             let _ = std::fs::remove_dir_all(&base);
         }
     }
