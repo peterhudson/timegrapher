@@ -19,7 +19,7 @@ const context = vm.createContext({ MINUS,
   signed: (v, d) => (v >= 0 ? "+" : "") + v.toFixed(d),
   lineChart: (c) => { charts.push(JSON.parse(JSON.stringify(c))); return "<svg/>"; },
 });
-vm.runInContext(definition("rateBasis") + "\n" + definition("stripCards"), context);
+vm.runInContext(definition("esc") + "\n" + definition("rateBasis") + "\n" + definition("stripCards"), context);
 
 const strip = {
   duration_s: 30, average_s: 20,
@@ -99,4 +99,17 @@ test("a lone reading at the first or newest time is a dot drawn whole, bigger th
   assert.deepEqual([dots[0].clip.y, dots[0].clip.h], [plot[1], plot[3]]);
   const lines = groups.find(([, , body]) => body.includes("<path d="));
   assert.deepEqual(Object.values(clips[lines[1]]), plot);
+});
+
+test("under 10 s the amplitude and the unlock say the span core reads them over (#2024)", () => {
+  const notes = { amplitude: "Amplitude's note.", unlock: "The unlock's note." };
+  const hints = (s) => [...context.stripCards({ ...strip, average_s: 2, span_notes: notes, ...s }).matchAll(/<p class="hint">(.*?)<\/p>/g)].map((m) => m[1]);
+  const [rate, amplitude, unlock] = hints({});
+  assert.ok(rate.endsWith(", 2 s average"), rate);
+  assert.ok(amplitude.endsWith(". Amplitude&#39;s note.") && !amplitude.includes("2 s average"), amplitude);
+  assert.ok(unlock.endsWith(". The unlock&#39;s note.") && !unlock.includes("2 s average"), unlock);
+  // The drop keeps the average chosen, beside the unlock or alone.
+  const drop = [[2, -0.4]];
+  assert.ok(hints({ beat_error_drop: drop })[2].includes(", 2 s average from the drop. The unlock"));
+  assert.ok(hints({ beat_error_unlock: [], beat_error_drop: drop })[2].endsWith("recording, 2 s average"));
 });
