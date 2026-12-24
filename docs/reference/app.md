@@ -1528,6 +1528,11 @@ A test stopped before any position was measured has nothing to read
 again: whatever comes of the read, that line says "The test was stopped
 before any position was measured." ("The test was stopped before
 anything was measured." for a Complication Test; #2147).
+Opened again, a Positions Test's or Dynamic Poise Test's take shows the
+same line over the same empty table, though its session file lists the
+position the watch lay in, until a position is painted on it (#3756,
+#3762); `timegrapher session` reads its sound and says the same first
+([sessions.md](sessions.md#a-test-that-measured-nothing)).
 
 The take also keeps the test's marks in `test-marks.json` (format
 `timegrapher.test-marks/1`; #1957): `format`, `test` (`positions`,

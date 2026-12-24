@@ -16,7 +16,7 @@ use timegrapher_core::session::{
     self, Finding, Manifest, Position, Reading, RecordingEntry, SessionReport,
 };
 use timegrapher_core::stream::StreamConfig;
-use timegrapher_core::{analysis_take, audio, csv, power_reserve, take, twostate};
+use timegrapher_core::{analysis_take, audio, csv, power_reserve, take, test_marks, twostate};
 
 pub use timegrapher_core::take::MANIFEST;
 
@@ -1091,11 +1091,14 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
     // Which positions a test was of is the take's own, never of the folder
     // the command was run from.
     let folder = take_folder(paths);
-    let tested = folder.map(|f| take::test_positions(&f, &m)).transpose()?;
-    let report = match tested.flatten() {
+    let tested = (folder.as_ref())
+        .map(|f| take::test_positions(f, &m))
+        .transpose()?;
+    let mut report = match tested.flatten() {
         Some(list) => session::evaluate_test(&readings, &list),
         None => session::evaluate(&readings),
     };
+    report.test_note = folder.and_then(|f| test_note(&f, &m));
     let bph = readings.first().and_then(Reading::rate);
     let files: Vec<PathBuf> = m.recordings.iter().map(|e| base.join(&e.file)).collect();
     let read_with = stream_config(&ctx)?.0;
@@ -1388,6 +1391,19 @@ fn take_folder(paths: &[PathBuf]) -> Option<PathBuf> {
     folders.all(|f| f.as_ref() == Some(&first)).then_some(first)
 }
 
+/// What to say before the figures of the take in `folder` where its test
+/// measured nothing ([`test_marks::TEST_NOTE`]). Marks that can't be read are said,
+/// and the take is read all the same.
+fn test_note(folder: &Path, m: &Manifest) -> Option<&'static str> {
+    match test_marks::none_measured_in(folder, m) {
+        Ok(none) => none.then_some(test_marks::TEST_NOTE),
+        Err(e) => {
+            eprintln!("note: the test's marks weren't read: {e}");
+            None
+        }
+    }
+}
+
 /// The Power Reserve Test's results in the session folder `base`, if it
 /// holds them, hours kept before they were read over whole rounds read
 /// again from the take (core [`power_reserve::read_whole`]); an unreadable
@@ -1503,6 +1519,16 @@ fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) 
             text: csv_report::poise(&head, &readings, &Position::UPRIGHT, ','),
         });
     }
+    if let Some(n) = s.report.test_note {
+        for r in &mut text {
+            // Under its title.
+            let note = format!("\n\n{}\n", text_report::wrap(n, ""));
+            r.text = r.text.replacen("\n\n", &note, 1);
+        }
+        for r in &mut csv {
+            r.text.insert_str(0, &csv_report::line(&[n.into()], ','));
+        }
+    }
     (text, csv)
 }
 
@@ -1604,6 +1630,9 @@ fn finding_lines(f: &Finding) {
 
 fn print_summary(s: &Session) {
     print_watch(s);
+    if let Some(n) = s.report.test_note {
+        println!("{n}");
+    }
     println!();
     print_readings(s);
     print_notes(s);

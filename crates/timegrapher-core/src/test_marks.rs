@@ -9,8 +9,23 @@
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+macro_rules! none_measured {
+    () => {
+        "The test was stopped before any position was measured."
+    };
+}
+
 /// The file's name, beside `session.toml`.
 pub const FILE: &str = "test-marks.json";
+/// Over the empty table of a test stopped before any position was
+/// measured, after Stop and opened again (#2147, #3756).
+pub const NONE_MEASURED: &str = none_measured!();
+/// What `session` says before the figures of such a test's take: it reads
+/// the sound, of which the test read nothing (Felix 88 on #3756).
+pub const TEST_NOTE: &str = concat!(
+    none_measured!(),
+    " These figures are of the take's sound, not of a test."
+);
 /// What the file says it is.
 pub const FORMAT: &str = "timegrapher.test-marks/1";
 
@@ -97,6 +112,14 @@ impl TestMarks {
         (!self.stops.is_empty()).then_some(self.stops.as_slice())
     }
 
+    /// Whether the test was stopped before any position was measured: its
+    /// take's session file then lists where the watch lay, but the test
+    /// read nothing (#3756, #3762). Not a Complication Test's, whose
+    /// session file names each stretch it measured.
+    pub fn none_measured(&self) -> bool {
+        self.test != Test::Complication && self.measured.is_empty()
+    }
+
     /// The file's text.
     pub fn to_json(&self) -> String {
         serde_json::to_string_pretty(self).unwrap_or_default() + "\n"
@@ -121,6 +144,15 @@ impl TestMarks {
         }
         Ok(Some(marks))
     }
+}
+
+/// Whether the take in `dir`, whose session file is `m`, is of a test
+/// stopped before any position was measured
+/// ([`TestMarks::none_measured`]), with no position painted on it since,
+/// which is read. Marks that can't be read are why.
+pub fn none_measured_in(dir: &Path, m: &crate::session::Manifest) -> Result<bool, String> {
+    let marks = TestMarks::read(dir)?;
+    Ok(m.recorded.is_empty() && marks.is_some_and(|t| t.none_measured()))
 }
 
 /// Why a list of `stops` stops can't be the stops of `measured` stretches.
