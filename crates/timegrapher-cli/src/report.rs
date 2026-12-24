@@ -7,6 +7,7 @@ use timegrapher_core::clock;
 use timegrapher_core::library::fixed_text;
 use timegrapher_core::longrun::LongReport;
 use timegrapher_core::longterm::{self, false_alarm_text, Component, Search};
+use timegrapher_core::palette::{Palette, DARK, LIGHT};
 use timegrapher_core::periodicity::Wheel;
 use timegrapher_core::session;
 use timegrapher_core::{chart_scale, period_ticks};
@@ -272,12 +273,15 @@ fn over_time(r: &LongReport) -> String {
         log: false,
     };
     let slice = slice_name(r.slice_s);
-    for (title, pts, unit) in [("Rate", rate, "s/d"), ("Amplitude", amp, "deg")] {
+    for (title, class, pts, unit) in [
+        ("Rate", "rate", rate, "s/d"),
+        ("Amplitude", "amplitude", amp, "deg"),
+    ] {
         let ys: Vec<f64> = pts.iter().map(|p| p.1).collect();
         let ya = Axis::of_values(&ys);
         let _ = write!(
             out,
-            "<h3>{title} in {slice} slices</h3>{}",
+            r#"<h3>{title} in {slice} slices</h3><div class="{class}">{}</div>"#,
             chart(
                 &xa,
                 &ya,
@@ -366,14 +370,15 @@ fn search_chart(s: &Search, wheels: &[Wheel]) -> String {
     )
 }
 
-/// Diverging blue-grey-red for a raster cell, `v` scaled to -1..1.
-fn diverging(v: f64) -> String {
+/// A raster cell's fill, `v` scaled to -1..1: grey below the middle and
+/// the reading's own colour above it, the stronger the further.
+fn shade(v: f64) -> String {
     if !v.is_finite() {
-        return "var(--empty)".into();
+        return r#"fill="var(--empty)""#.into();
     }
     let v = v.clamp(-1.0, 1.0);
-    let k = (v.abs() * 8.0).round() as usize;
-    format!("var(--{}{k})", if v < 0.0 { "neg" } else { "pos" })
+    let side = if v < 0.0 { "mark" } else { "series" };
+    format!(r#"fill="var(--{side})" fill-opacity="{:.2}""#, v.abs())
 }
 
 /// How a raster row is coloured: the folded values as they are (times
@@ -437,20 +442,20 @@ fn raster(c: &Component, kind: RasterKind, unit: &str) -> String {
     let mut s = format!("<h4>Every cycle, {each}, top to bottom</h4>");
     let _ = write!(
         s,
-        r#"<svg viewBox="0 0 {W} {}" role="img" aria-label="raster">"#,
-        h + 34.0
+        r#"<svg viewBox="0 0 {W} {}" role="img" aria-label="raster" shape-rendering="crispEdges">"#,
+        h + 40.0
     );
     for (i, row) in merged.iter().enumerate() {
         for (j, &v) in row.iter().enumerate() {
             let val = v;
             let _ = write!(
                 s,
-                r#"<rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" fill="{}"><title>{}, {} s into it: {}</title></rect>"#,
+                r#"<rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" {}><title>{}, {} s into it: {}</title></rect>"#,
                 ML + j as f64 * cw,
                 MT + i as f64 * rh,
-                cw + 0.3,
-                rh + 0.3,
-                diverging(val / lim),
+                cw,
+                rh,
+                shade(val / lim),
                 cycles_text(thinned.rows[i]),
                 fixed_text((j as f64 + 0.5) / cols as f64 * c.period_s, 1),
                 if val.is_finite() {
@@ -472,7 +477,7 @@ fn raster(c: &Component, kind: RasterKind, unit: &str) -> String {
     );
     let _ = write!(
         s,
-        r#"<text class="label" x="{}" y="{:.1}" text-anchor="middle">seconds into each {} s cycle; blue below, red above; full colour at ±{} {unit}</text></svg>"#,
+        r#"<text class="label" x="{}" y="{:.1}" text-anchor="middle">seconds into each {} s cycle; grey below, colour above; full colour at ±{} {unit}</text></svg>"#,
         (ML + W - MR) / 2.0,
         MT + h + 18.0,
         fixed_text(c.period_s, 1),
@@ -550,16 +555,19 @@ fn component(
     });
     let ya = Axis::of_values(&vals);
     let rows = c.fold.raster.len();
+    let wheel = match said.wheel.as_str() {
+        "" => String::new(),
+        w => format!(" {}.", esc(&capitalise(w))),
+    };
     format!(
         r#"<div class="component"><h3>{kind}: {} s cycle</h3>
-<p>{}; false-alarm chance {}; period known to ±{} s. {}.</p>
+<p>{}; false-alarm chance {}; period known to ±{} s.{wheel}</p>
 <h4>One cycle, averaged over {rows} cycles</h4>{}
 {}</div>"#,
         fixed_text(c.period_s, 2),
         esc(&said.lead),
         false_alarm_text(c.significance, c.beyond_simulated, false_alarm),
         fixed_text(c.resolution_s, 2),
-        esc(&capitalise(&said.wheel)),
         chart(&xa, &ya, "seconds into the cycle", unit, &lines, &[], None),
         raster(c, raster_kind, unit)
     )
@@ -698,7 +706,7 @@ fn none_level() -> String {
 
 /// The search for periodic changes in rate, and each one named.
 fn rate_cycles(body: &mut String, r: &LongReport, wheels: &[Wheel]) {
-    body.push_str("<h2>Periodic changes in rate</h2>");
+    body.push_str(r#"<section class="rate"><h2>Periodic changes in rate</h2>"#);
     let _ = write!(
         body,
         r#"<p class="note">Each trial period is scored together with its harmonics against the noise around it. {} Grey lines mark the wheels' turn periods.</p>"#,
@@ -756,12 +764,13 @@ fn rate_cycles(body: &mut String, r: &LongReport, wheels: &[Wheel]) {
     for n in notes.into_iter().flatten() {
         let _ = write!(body, r#"<p class="note">{}</p>"#, esc(&n));
     }
+    body.push_str("</section>");
 }
 
 /// The search for periodic changes in amplitude, each one named, and how
 /// to read the rasters.
 fn amplitude_cycles(body: &mut String, r: &LongReport, wheels: &[Wheel]) {
-    body.push_str("<h2>Periodic changes in amplitude</h2>");
+    body.push_str(r#"<section class="amplitude"><h2>Periodic changes in amplitude</h2>"#);
     body.push_str(&search_chart(&r.amplitude.search, wheels));
     shortest_searched(body, &r.amplitude.search);
     if r.amplitude.components.is_empty() && r.amplitude.search.searched() {
@@ -790,7 +799,7 @@ fn amplitude_cycles(body: &mut String, r: &LongReport, wheels: &[Wheel]) {
             RasterKind::Value(1.0),
         ));
     }
-    body.push_str(r#"<p class="note">In the rasters each row is one turn of the cycle. A change that repeats once per turn lines up at the same place in every row. Rows are merged when there are more than 240 cycles.</p>"#);
+    body.push_str(r#"<p class="note">In the rasters each row is one turn of the cycle. A change that repeats once per turn lines up at the same place in every row. Rows are merged when there are more than 240 cycles.</p></section>"#);
 }
 
 /// The whole page around `body`, with its light and dark styles.
@@ -800,69 +809,52 @@ fn page(title: &str, body: &str) -> String {
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Long run report</title>
 <style>
-:root {{
-  color-scheme: light;
-  --surface: #fcfcfb; --text: #0b0b0b; --text2: #52514e; --muted: #8a8984; --rule: #e4e3df;
-  --series: #2a78d6; --empty: #f7f7f5;
-  {light_ramp}
-}}
-@media (prefers-color-scheme: dark) {{
-  :root:not([data-theme="light"]) {{
-    color-scheme: dark;
-    --surface: #1a1a19; --text: #ffffff; --text2: #c3c2b7; --muted: #8f8e86; --rule: #34342f;
-    --series: #3987e5; --empty: #232321;
-    {dark_ramp}
-  }}
-}}
-:root[data-theme="dark"] {{
-  color-scheme: dark;
-  --surface: #1a1a19; --text: #ffffff; --text2: #c3c2b7; --muted: #8f8e86; --rule: #34342f;
-  --series: #3987e5; --empty: #232321;
-  {dark_ramp}
-}}
-body {{ background: var(--surface); color: var(--text); font: 15px/1.45 system-ui, sans-serif; margin: 0 auto; max-width: 800px; padding: 16px; }}
+:root {{ {light} }}
+@media (prefers-color-scheme: dark) {{ :root:not([data-theme="light"]) {{ {dark} }} }}
+:root[data-theme="dark"] {{ {dark} }}
+.rate {{ --series: var(--rate); }} .amplitude {{ --series: var(--amplitude); }}
+body {{ background: var(--surface); color: var(--text); font: 15px/1.45 {font}; font-variant-numeric: tabular-nums; margin: 0 auto; max-width: 800px; padding: 16px; }}
 h1 {{ font-size: 22px; margin: 8px 0 4px; }} h2 {{ font-size: 18px; margin-top: 28px; }} h3 {{ font-size: 15px; margin: 18px 0 4px; }} h4 {{ font-size: 13px; color: var(--text2); margin: 10px 0 2px; font-weight: 600; }}
 p {{ margin: 6px 0; }} .note {{ color: var(--text2); font-size: 13px; }}
 svg {{ width: 100%; height: auto; display: block; }}
 .facts {{ border-collapse: collapse; width: 100%; }} .facts th {{ text-align: left; color: var(--text2); font-weight: 600; padding: 3px 12px 3px 0; vertical-align: top; white-space: nowrap; }} .facts td {{ padding: 3px 0; }}
-.grid {{ stroke: var(--rule); stroke-width: 1; }} .axis {{ stroke: var(--muted); stroke-width: 1; }}
+.grid {{ stroke: var(--rule); stroke-width: 1; }} .axis {{ stroke: var(--axis); stroke-width: 1; }}
 .tick {{ fill: var(--text2); font-size: 11px; }} .label {{ fill: var(--text2); font-size: 12px; }}
 .series {{ fill: none; stroke: var(--series); stroke-width: 2; stroke-linejoin: round; }}
 .dot {{ fill: var(--series); fill-opacity: 0.45; }}
-.wheel {{ stroke: var(--muted); stroke-dasharray: 3 3; }} .wheel-label {{ fill: var(--text2); font-size: 11px; }}
-.threshold {{ stroke: var(--text2); stroke-dasharray: 6 4; }}
+.wheel {{ stroke: var(--mark); stroke-dasharray: 3 3; }} .wheel-label {{ fill: var(--text2); font-size: 11px; }}
+.threshold {{ stroke: var(--mark); stroke-dasharray: 6 4; }}
 .component {{ border-top: 1px solid var(--rule); margin-top: 16px; }}
 </style></head><body>
 <h1>{}</h1>
-<p class="note">Long-run analysis by timegrapher {}</p>
+<p class="note">Long-run analysis by Open Timegrapher {}</p>
 {body}
 </body></html>
 "#,
         esc(title),
         env!("CARGO_PKG_VERSION"),
-        light_ramp = ramp("#f0efec", "#1c5cab", "#c0302f"),
-        dark_ramp = ramp("#383835", "#5598e7", "#e66767"),
+        light = colours(&LIGHT, "light"),
+        dark = colours(&DARK, "dark"),
+        font = crate::profile_cmd::FONT,
     )
 }
 
-/// CSS variables `--neg0..8` and `--pos0..8` from the neutral mid colour to each pole.
-fn ramp(mid: &str, neg: &str, pos: &str) -> String {
-    let rgb = |h: &str| {
-        let v = u32::from_str_radix(&h[1..], 16).unwrap_or(0);
-        [(v >> 16) as f64, ((v >> 8) & 255) as f64, (v & 255) as f64]
-    };
-    let (m, n, p) = (rgb(mid), rgb(neg), rgb(pos));
-    let mut s = String::new();
-    for k in 0..=8 {
-        let t = k as f64 / 8.0;
-        for (name, pole) in [("neg", n), ("pos", p)] {
-            let c: Vec<u8> = (0..3)
-                .map(|i| (m[i] + (pole[i] - m[i]) * t).round() as u8)
-                .collect();
-            let _ = write!(s, "--{name}{k}: #{:02x}{:02x}{:02x}; ", c[0], c[1], c[2]);
-        }
-    }
-    s
+/// The page's colours in one theme, from core's palette: each reading its
+/// own, everything else a grey (brand guide, section 4).
+fn colours(p: &Palette, scheme: &str) -> String {
+    format!(
+        "color-scheme: {scheme}; --surface: {}; --text: {}; --text2: {}; --axis: {}; --rule: {}; \
+         --mark: {}; --empty: {}; --rate: {}; --amplitude: {};",
+        p.card.css(),
+        p.text.css(),
+        p.text_secondary.css(),
+        p.over_card(p.axis_opacity).css(),
+        p.over_card(p.grid_opacity).css(),
+        p.callout.css(),
+        p.control.css(),
+        p.trace_rate.css(),
+        p.trace_amplitude.css()
+    )
 }
 
 #[cfg(test)]
@@ -1173,5 +1165,47 @@ mod tests {
         assert_eq!(rate_text(-0.001), "0.0 s/d");
         assert_eq!(rate_text(1.234), "+1.2 s/d");
         assert_eq!(rate_text(16.5), "+16.5 s/d");
+    }
+
+    /// Every colour on the page is one of core's palette's, each reading in
+    /// its own (#3545).
+    #[test]
+    fn the_report_draws_in_the_palettes_colours() {
+        let r = timegrapher_core::longrun::analyse(
+            &timegrapher_core::stream::BeatLog {
+                lock_template_kept: false,
+                rate_guessed: false,
+                other_rates: Vec::new(),
+                sample_rate: 48_000,
+                duration_s: 600.0,
+                bph: 18_000,
+                lift_deg: 52.0,
+                escapement: Default::default(),
+                beats: Vec::new(),
+                amplitude_windows: Vec::new(),
+                clipped_beats: Vec::new(),
+                clipped_samples: 0,
+                jumps: Vec::new(),
+                sided: Vec::new(),
+                by_count: Vec::new(),
+                snippets: Vec::new(),
+            },
+            None,
+            &timegrapher_core::longterm::LongConfig::default(),
+        );
+        let page = html("take", (&r, 0.0), &[], (None, None));
+        for (p, scheme) in [(&LIGHT, "light"), (&DARK, "dark")] {
+            assert!(page.contains(&colours(p, scheme)), "{scheme}");
+            assert!(colours(p, scheme).contains(&format!("--rate: {};", p.trace_rate.css())));
+        }
+        let own = colours(&LIGHT, "light") + &colours(&DARK, "dark");
+        for (i, _) in page.match_indices('#') {
+            let hex: String = page[i + 1..]
+                .chars()
+                .take_while(char::is_ascii_hexdigit)
+                .collect();
+            assert!(hex.len() != 6 || own.contains(&hex), "#{hex}");
+        }
+        assert!(shade(-1.0).contains("--mark") && shade(1.0).contains("--series"));
     }
 }
