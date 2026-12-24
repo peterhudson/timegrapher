@@ -198,6 +198,8 @@ fn scan(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
     let mut out = Vec::new();
     for p in paths {
         if !p.is_dir() {
+            // Not there: said so, not that its name gives no position (#3475).
+            fs::metadata(p).map_err(|e| format!("{}: {e}", p.display()))?;
             out.push(p.clone());
             continue;
         }
@@ -467,6 +469,8 @@ pub(crate) struct Ctx<'a> {
     /// beside references read from the same recordings on that clock
     /// ([`session::Reference::same_clock_as`]), as `regress` does.
     pub card_clock: bool,
+    /// The USB lines read for this take's entries.
+    pub usb: take::UsbOnce,
 }
 
 impl<'a> Ctx<'a> {
@@ -487,6 +491,7 @@ impl<'a> Ctx<'a> {
             tty: !quiet && std::io::stderr().is_terminal(),
             quiet,
             card_clock: false,
+            usb: Default::default(),
         }
     }
 }
@@ -610,6 +615,7 @@ fn read_take_of(
         tty: false,
         quiet: true,
         card_clock: false,
+        usb: Default::default(),
     };
     for e in &m.recordings {
         position_of(e)?;
@@ -840,9 +846,14 @@ fn read_one_inner(
         card_clock: c.card_clock,
         settle_s: c.o.settle,
     };
-    let read = take::measure_entry(c.base, c.m, e, &settings, take::usb, |first| {
-        take::correction_for(c.m, first, None, None)
-    })?;
+    let read = take::measure_entry(
+        c.base,
+        c.m,
+        e,
+        &settings,
+        |f| c.usb.read(f),
+        |first| take::correction_for(c.m, first, None, None),
+    )?;
     if capture && read.kept.is_some() {
         return Err(format!(
             "{}: kept as its analysis alone, with no sound to record provenance for",
@@ -1077,7 +1088,14 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
     if ctx.tty {
         eprintln!();
     }
-    let report = session::evaluate(&readings);
+    // Which positions a test was of is the take's own, never of the folder
+    // the command was run from.
+    let folder = take_folder(paths);
+    let tested = folder.map(|f| take::test_positions(&f, &m)).transpose()?;
+    let report = match tested.flatten() {
+        Some(list) => session::evaluate_test(&readings, &list),
+        None => session::evaluate(&readings),
+    };
     let bph = readings.first().and_then(Reading::rate);
     let files: Vec<PathBuf> = m.recordings.iter().map(|e| base.join(&e.file)).collect();
     let read_with = stream_config(&ctx)?.0;
@@ -1252,7 +1270,7 @@ fn whole_take_run(c: &Ctx) -> Result<Option<power_reserve::Results>, String> {
         c.m,
         settings,
         Masks::Cut,
-        take::usb,
+        |f: &[PathBuf]| c.usb.read(f),
         |first| take::correction_for(c.m, first, None, None),
         |_, _| {},
     )?;
@@ -1428,13 +1446,14 @@ fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) 
     let (mut text, mut csv) = (Vec::new(), Vec::new());
     // A take holding typed angles (#3062, step A1d2) is reported as a
     // list of its stops in the order read, each its own row, as the app
-    // reports a test of My List; one of the named positions alone, over
-    // the six.
-    let listed = readings.iter().any(|r| r.position.is_typed());
+    // reports a test of My List; a test not of the six, over the
+    // positions it was of (#3727); any other, over the six.
+    let tested = s.report.test_positions.as_ref();
+    let listed = tested.is_some() || readings.iter().any(|r| r.position.is_typed());
     if flat || listed || !poise {
         let figures = text_report::figures(&readings);
-        let mut list: Vec<Position> = Vec::new();
-        for r in readings.iter().filter(|_| listed) {
+        let mut list: Vec<Position> = tested.cloned().unwrap_or_default();
+        for r in readings.iter().filter(|_| listed && tested.is_none()) {
             if !list.contains(&r.position) {
                 list.push(r.position);
             }
@@ -1755,9 +1774,7 @@ fn print_notes(s: &Session) {
         "Readings leave out the settling time at the start of each position, as record's quick check does. That check uses the session file's settle_s (20 s when the file has none, as this summary does) and none of --settle, --bph, --lift, --calibre, a reading's own settle_s, measure_s, start_s, end_s, a clock log, card_ppm_fast or a restart in listening, so a reading that uses one of these can differ from it."
     );
     if s.readings.iter().any(|r| r.measurement.calibrated) {
-        println!(
-            "The sound card's clock is corrected where a clock log or card_ppm_fast is given."
-        );
+        println!("The sound card's clock is corrected in every reading not marked (card clock).");
     }
     if let Some(n) = s.report.run_note {
         println!("{n}");
@@ -1773,23 +1790,48 @@ fn print_notes(s: &Session) {
 /// A state of wind's line in the text output: Witschi's characteristic
 /// values, then the largest beat error with its ± where its position's
 /// figure has one (core [`StateIndices::beat_error_max_words`], #2893).
-fn state_line(st: &timegrapher_core::session::StateIndices, names: PositionNames) -> String {
-    format!(
-        "{:<21} X {} s/d (H {}, V {}); D {} s/d, {} deg; DVH {} s/d, {} deg; Di {} s/d; largest beat error {}",
-        {
-            let w = wind_state(st.wind_h, st.run.as_deref());
-            w[..1].to_uppercase() + &w[1..]
-        },
-        signed(st.x, 1),
-        signed(st.xh, 1),
-        signed(st.xv, 1),
+/// What a test wasn't of is left out (core [`SessionReport::groups_shown`]).
+fn state_line(
+    report: &SessionReport,
+    st: &timegrapher_core::session::StateIndices,
+    names: PositionNames,
+) -> String {
+    let shown = report.groups_shown();
+    let w = wind_state(st.wind_h, st.run.as_deref());
+    let mut x = format!("X {} s/d", signed(st.x, 1));
+    let means = [(shown.horizontal, "H", st.xh), (shown.vertical, "V", st.xv)];
+    let means: Vec<String> = (means.into_iter().filter(|m| m.0))
+        .map(|(_, name, v)| format!("{name} {}", signed(v, 1)))
+        .collect();
+    if !means.is_empty() {
+        x += &format!(" ({})", means.join(", "));
+    }
+    let mut parts = vec![x];
+    parts.push(format!(
+        "D{} {} s/d, {} deg",
+        report.d_over(st),
         opt(st.d_rate, 1),
-        opt(st.d_amplitude, 0),
-        signed(st.dvh_rate, 1),
-        signed(st.dvh_amplitude, 0),
-        signed(st.di, 1),
-        st.beat_error_max_words(names)
-            .unwrap_or_else(|| "-".into())
+        opt(st.d_amplitude, 0)
+    ));
+    if shown.six {
+        parts.push(format!(
+            "DVH {} s/d, {} deg",
+            signed(st.dvh_rate, 1),
+            signed(st.dvh_amplitude, 0)
+        ));
+    }
+    if shown.di {
+        parts.push(format!("Di {} s/d", signed(st.di, 1)));
+    }
+    let largest = st.beat_error_max_words(names);
+    parts.push(format!(
+        "largest beat error {}",
+        largest.unwrap_or_else(|| "-".into())
+    ));
+    format!(
+        "{:<21} {}",
+        w[..1].to_uppercase() + &w[1..],
+        parts.join("; ")
     )
 }
 
@@ -1807,7 +1849,7 @@ fn print_states(s: &Session) {
     }
     println!();
     for st in &r.states {
-        println!("{}", state_line(st, s.names));
+        println!("{}", state_line(r, st, s.names));
     }
     for i in &r.isochronism {
         println!(
@@ -1870,7 +1912,7 @@ mod tests {
                     row(Position::H6, 0.7, se),
                 ],
             );
-            state_line(&st, PositionNames::Crown)
+            state_line(&session::evaluate(&[]), &st, PositionNames::Crown)
         };
         let with = line(Some(0.031));
         assert!(
@@ -1973,6 +2015,7 @@ mod tests {
                 tty: false,
                 quiet: true,
                 card_clock: false,
+                usb: Default::default(),
             };
             lift_known(&c, cal)
         };
@@ -2016,6 +2059,7 @@ mod tests {
                 tty: false,
                 quiet: true,
                 card_clock: false,
+                usb: Default::default(),
             };
             let (cfg, cal) = stream_config(&c).unwrap();
             assert_eq!(lift_known(&c, cal), expected, "{text}, {flag:?}");
@@ -2136,6 +2180,7 @@ mod tests {
             tty: false,
             quiet: true,
             card_clock: false,
+            usb: Default::default(),
         };
         stream_config(&ctx).unwrap().0.analysis
     }
@@ -2501,6 +2546,7 @@ mod tests {
                 tty: false,
                 quiet: true,
                 card_clock,
+                usb: Default::default(),
             };
             read_one(&m.recordings[0], &c).unwrap().measurement
         };
@@ -2712,6 +2758,7 @@ mod tests {
             first_s: Some(2.0),
             last_s: Some(2.0 + 151_200.0),
             pauses: Vec::new(),
+            lost: Vec::new(),
         };
         let r = Results::of(
             &heard,

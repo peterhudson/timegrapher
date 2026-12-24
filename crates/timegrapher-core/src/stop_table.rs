@@ -44,7 +44,7 @@ pub fn largest_difference_label(list: &[Stop], figures: &ListFigures) -> String 
 /// and its largest difference row's name, for a test of `list`. For the
 /// six, [`crate::session::sourced_indices_over`] and "Largest
 /// Difference", as every Positions Test has given; for any other list,
-/// the Average, largest differences and vertical less horizontal are
+/// the Average, largest differences, horizontal and vertical figures are
 /// [`list_figures`]'s over the stops read, the row named for their count.
 #[derive(Debug, Clone)]
 pub struct PositionsFigures {
@@ -56,6 +56,9 @@ pub struct PositionsFigures {
     /// How many stops gave a rate, and an amplitude: those its mean is
     /// over, where it has one (#2922).
     pub over: [usize; 2],
+    /// All six positions are in the list, so vertical less horizontal has
+    /// what it is of; else no row or line names it ([`holds_the_six`]).
+    pub six: bool,
 }
 
 impl PositionsFigures {
@@ -68,25 +71,51 @@ impl PositionsFigures {
             largest_label: LARGEST_DIFFERENCE.into(),
             counts: None,
             over,
+            six: true,
         }
     }
 }
 
 /// [`PositionsFigures`] of `figures` over `order`, for a test of `list`.
+/// A position read that isn't in `list` is in none of the figures under
+/// the rows, and one read again that the list has once counts once, as
+/// the mean of its readings (#3727).
 pub fn positions_figures(
     figures: &[crate::session::SourcedFigures],
     order: &[Position],
     list: &[Position],
 ) -> PositionsFigures {
     let mut ix = crate::session::sourced_indices_over(None, figures, order);
+    let six = holds_the_six(list);
+    let again = |ps: &[Position]| (1..ps.len()).any(|i| ps[..i].contains(&ps[i]));
+    let rows: Vec<Position> = figures.iter().map(|f| f.0).collect();
+    let averaged: Vec<crate::session::SourcedFigures>;
+    let figures = if again(&rows) && !again(list) {
+        let row = |v: &crate::session::PositionValue| {
+            let be = (v.beat_error_ms, v.beat_error_source);
+            (
+                v.position,
+                v.rate_s_per_day,
+                v.amplitude_deg,
+                be.0,
+                be.1,
+                v.ses,
+            )
+        };
+        averaged = ix.positions.iter().map(row).collect();
+        &averaged
+    } else {
+        figures
+    };
+    let read: Vec<StopFigures> = figures
+        .iter()
+        .filter(|f| list.contains(&f.0))
+        .map(|&(p, rate, amp, be, source, ses)| (p.named(), rate, amp, be, source, ses))
+        .collect();
     let list: Vec<Stop> = list.iter().map(|&p| p.into()).collect();
     if is_the_six(&list) {
         return PositionsFigures::of(ix);
     }
-    let read: Vec<StopFigures> = figures
-        .iter()
-        .map(|&(p, rate, amp, be, source, ses)| (p.named(), rate, amp, be, source, ses))
-        .collect();
     let lf = list_figures(&list, &read);
     ix.x = lf.rate.mean;
     ix.amplitude_mean = lf.amplitude.mean;
@@ -94,13 +123,32 @@ pub fn positions_figures(
     ix.d_rate = lf.rate.largest_difference;
     ix.d_amplitude = lf.amplitude.largest_difference;
     ix.d_beat_error = lf.beat_error.largest_difference;
-    ix.dvh_rate = lf.groups.dvh_rate;
-    ix.dvh_amplitude = lf.groups.dvh_amplitude;
+    let g = lf.groups;
+    (ix.xh, ix.xv, ix.di) = (g.xh, g.xv, g.di);
+    (ix.dh_rate, ix.dv_rate) = (g.dh_rate, g.dv_rate);
+    (ix.dvh_rate, ix.dvh_amplitude) = (g.dvh_rate, g.dvh_amplitude);
     PositionsFigures {
         ix,
         largest_label: largest_difference_label(&list, &lf),
         counts: lf.counts_hover(),
         over: [lf.rate.stops, lf.amplitude.stops],
+        six,
+    }
+}
+
+/// The positions a kept Positions Test was of, in its table's order: the
+/// `stops` it kept, where it was not of the six or the ten, else by the
+/// positions it `read`: the six, or the ten where one is a 45° stop. The
+/// one rule for a test the app opens and one `session` reads (#3727).
+pub fn kept_list(stops: &[Stop], read: &[Position]) -> Vec<Position> {
+    let picked: Vec<Position> = stops.iter().map_while(Stop::key).collect();
+    if !stops.is_empty() && picked.len() == stops.len() {
+        picked
+    } else if read.iter().all(|p| Position::ALL.contains(p)) {
+        Position::ALL.to_vec()
+    } else {
+        let flat = Position::ALL.into_iter().filter(|p| p.is_horizontal());
+        flat.chain(Position::UPRIGHT).collect()
     }
 }
 
@@ -135,6 +183,14 @@ pub struct GroupFigures {
 /// six as `session` gives them ([`crate::session::sourced_indices`]).
 pub fn is_the_six(list: &[Stop]) -> bool {
     list.len() == Position::ALL.len() && Position::ALL.iter().all(|p| list.iter().any(|s| s == p))
+}
+
+/// Whether a test of `list` was of all six positions, read or not, others
+/// with them or not: what a figure over the six is given for (vertical
+/// less horizontal, Im and Ie), and left out for any other list (Norm 262
+/// on #3705).
+pub fn holds_the_six(list: &[Position]) -> bool {
+    Position::ALL.iter().all(|p| list.contains(p))
 }
 
 /// One read stop's figures: the named position the stop is (none for

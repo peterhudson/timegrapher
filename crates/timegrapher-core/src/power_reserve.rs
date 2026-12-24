@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
 
 pub mod cycle;
 pub mod rounds;
+mod times;
+pub use times::Times;
 
 /// The results file's name, in the take's folder.
 pub const FILE: &str = "power-reserve.json";
@@ -276,6 +278,11 @@ pub struct Heard {
     pub last_s: Option<f64>,
     /// Silences of [`PAUSE_S`] or more inside the run.
     pub pauses: Vec<Pause>,
+    /// Each stretch of the clock with no sound in it, start and end, audio
+    /// seconds, oldest first ([`crate::live::LiveAnalyzer::lost`]; none in
+    /// a saved take, whose audio leaves them out): sound not listened to,
+    /// so no silence (Norm 262 on #3729).
+    pub lost: Vec<(f64, f64)>,
 }
 
 impl Heard {
@@ -297,8 +304,17 @@ impl Heard {
     pub fn stopped_after(&self, now_s: f64, after_s: f64, listened_from_s: Option<f64>) -> bool {
         self.last_s.is_some_and(|l| {
             let from = listened_from_s.map_or(l, |r| r.max(l));
-            now_s - from >= after_s
+            self.listened_s(from, now_s) >= after_s
         })
+    }
+
+    /// The seconds of sound listened to from `from_s` to `to_s`: those
+    /// between, less those lost ([`Heard::lost`]). The one count of a
+    /// silence, for a pause, a position held and the stop (Norm 262 on
+    /// #3729).
+    pub(crate) fn listened_s(&self, from_s: f64, to_s: f64) -> f64 {
+        let lost = self.lost.iter().map(|&(a, b)| b.min(to_s) - a.max(from_s));
+        to_s - from_s - lost.filter(|s| *s > 0.0).sum::<f64>()
     }
 
     /// How a test that began at `began_s` has ended by `now_s` (audio
@@ -315,9 +331,9 @@ impl Heard {
         }
     }
 
-    /// Seconds since the last beat heard, at `now_s`.
+    /// Seconds of sound listened to since the last beat heard, at `now_s`.
     pub fn silent_s(&self, now_s: f64) -> Option<f64> {
-        self.last_s.map(|l| (now_s - l).max(0.0))
+        self.last_s.map(|l| self.listened_s(l, now_s).max(0.0))
     }
 }
 
@@ -370,6 +386,7 @@ pub fn of_test(
     let mut r = Results::of(&run, ending, started_utc, position, sound_kept, |s| {
         crate::clean::true_time(clock, breaks, s)
     })?;
+    r.times = Some(Times::Sound);
     r.hours = hours(at_rate, clock, breaks, &[], r.first_beat_s, r.last_beat_s);
     Some(r)
 }
@@ -455,6 +472,13 @@ pub struct Hearing {
 }
 
 impl Hearing {
+    /// Read the beats on a clock with no sound in the stretches `lost`
+    /// ([`Heard::lost`]): the next [`Self::update`] counts none of them as
+    /// silence. One is told before a beat after it is read.
+    pub fn without(&mut self, lost: &[(f64, f64)]) {
+        self.closed.lost = lost.to_vec();
+    }
+
     /// What the beats heard in `beats` (in time order) at `beat_s` seconds
     /// a beat put the run at, as [`heard`] reads it.
     pub fn update(&mut self, beats: &[Beat], beat_s: f64) -> Heard {
@@ -466,6 +490,10 @@ impl Hearing {
         if !kept {
             *self = Hearing {
                 beat_s,
+                closed: Heard {
+                    lost: std::mem::take(&mut self.closed.lost),
+                    ..Heard::default()
+                },
                 ..Hearing::default()
             };
         }
@@ -502,13 +530,13 @@ impl Hearing {
 
 /// A run of good beats, its first and last and how many, ended: heard if
 /// it is [`RUN_BEATS`] long or more, after a pause if [`PAUSE_S`] or more
-/// passed since the last run heard.
+/// of sound was listened to since the last run heard.
 fn close(run: Option<(f64, f64, usize)>, out: &mut Heard) {
     let Some((a, b, _)) = run.filter(|r| r.2 >= RUN_BEATS) else {
         return;
     };
     if let Some(l) = out.last_s {
-        if a - l >= PAUSE_S {
+        if out.listened_s(l, a) >= PAUSE_S {
             out.pauses.push(Pause { from_s: l, to_s: a });
         }
     }
@@ -756,12 +784,17 @@ pub fn measured_so_far(wind_s: f64) -> &'static str {
 
 /// The Power Reserve results kept in the take folder `dir`: none where
 /// it holds no [`FILE`]; a file there that can't be read or parsed is an
-/// error in words, as opening the take says it (Felix 66 on #3295).
+/// error in words, as opening the take says it (Felix 66 on #3295). The
+/// one reader of a take's file: a run kept before #3735 is moved onto the
+/// take's sound here ([`Results::times`]).
 pub fn read_in(dir: &std::path::Path) -> Result<Option<Results>, String> {
     let why =
         |e: &dyn std::fmt::Display| format!("This take's Power Reserve results can't be read: {e}");
     match std::fs::read_to_string(dir.join(FILE)) {
-        Ok(text) => Results::from_json(&text).map(Some).map_err(|e| why(&e)),
+        Ok(text) => Results::from_json(&text)
+            .and_then(|r| r.on_its_sound(dir))
+            .map(Some)
+            .map_err(|e| why(&e)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(why(&e)),
     }
@@ -827,6 +860,10 @@ pub struct Results {
     /// before #3430, whose hours are not used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hours_read: Option<rounds::HoursRead>,
+    /// The clock its times are on, absent in a file kept before #3735
+    /// ([`Times`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub times: Option<Times>,
 }
 
 impl Results {
@@ -858,6 +895,7 @@ impl Results {
             source: Source::Test,
             cycle: None,
             hours_read: None,
+            times: None,
         })
     }
 
@@ -1786,6 +1824,7 @@ mod tests {
             first_s: last.map(|_| 1.0),
             last_s: last,
             pauses: Vec::new(),
+            lost: Vec::new(),
         };
         let end = 1000.0;
         let quiet_since = |s: f64| saved(Some(end - s));
@@ -2633,6 +2672,7 @@ mod tests {
             first_s: Some(10.0),
             last_s: Some(10.0 + 166_320.0),
             pauses: vec![],
+            lost: Vec::new(),
         };
         let r = Results::of(
             &h,
@@ -2658,6 +2698,7 @@ mod tests {
             first_s: Some(10.0),
             last_s: Some(4000.0),
             pauses: vec![],
+            lost: Vec::new(),
         };
         let r = Results::of(
             &h,

@@ -144,6 +144,15 @@ pub fn header_text(r: &crate::session::Reading) -> String {
     }
 }
 
+/// [`header_text`] of a reading on Auto whose lock was judged off every
+/// standard rate, "Auto, 17571 bph heard" (#2554): a report whose Beat
+/// Rate line would give the standard rate it was read against gives this.
+/// `None` for a rate set, or found.
+pub fn off_standard_text(r: &crate::session::Reading) -> Option<String> {
+    let off = crate::measure::off_standard(&r.measurement.caveats).is_some();
+    (r.bph_set.is_none() && off).then(|| header_text(r))
+}
+
 /// What a session file whose calibre's rate is set aside says
 /// ([`set_aside_why`]): its takes are read on Auto, unless a rate is set.
 pub fn session_set_aside_text(calibre: Option<&Calibre>, bph: Option<u32>) -> Option<String> {
@@ -265,7 +274,7 @@ pub fn neighbours(bph: u32) -> (Option<u32>, Option<u32>) {
 /// beating at another rate, whose rate heard is named while its figures
 /// are withheld (Hugh 120 on #2904, Norm's other option on #2656). A take
 /// read alone names one for any reason, once its sound read at that rate
-/// hears a watch ([`crate::take::measure_opened`], #3472).
+/// hears a watch ([`crate::take::heard_at_other_rate`], #3472).
 pub fn judged(watch_heard: bool, no_watch: Option<crate::measure::NoWatchReason>) -> bool {
     watch_heard || no_watch == Some(crate::measure::NoWatchReason::SkipsPlaces)
 }

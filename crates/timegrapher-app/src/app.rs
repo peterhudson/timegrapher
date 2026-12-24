@@ -25,7 +25,9 @@ use distributions::DistReadings;
 use eframe::egui::{self, Color32, RichText, Vec2};
 use egui_plot::{GridMark, Line, LineStyle, Plot, Points};
 use egui_tiles::{Linear, LinearDir, SimplificationOptions, TileId, Tiles, Tree, UiResponse};
-use result_keys::{DistKey, FreeKey, ScopeKey, ScopeRead, SoundKey, StripKey, TrendKey, WholeKey};
+use result_keys::{
+    DistKey, FreeKey, OtherRateKey, ScopeKey, ScopeRead, SoundKey, StripKey, TrendKey, WholeKey,
+};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
@@ -1991,19 +1993,23 @@ impl TimegrapherApp {
     /// Work the charts out again over the whole session, for a new
     /// averaging time or lift angle.
     fn rebuild_trend(&mut self) {
+        let average_s = self.bench.take.average_s;
         let points = self
-            .bench
-            .recording
-            .live
-            .as_ref()
-            .map_or_else(Vec::new, |l| l.trend(self.bench.take.average_s));
+            .engine_read()
+            .map_or_else(Vec::new, |l| l.trend(average_s));
         self.put_trend(points);
     }
 
     /// The charts from the engine's readings at the averaging time,
-    /// `points`, read here or off the window's thread.
+    /// `points`, read here or off the window's thread. A stopped take's
+    /// come in its saved sound's time, which leaves the pauses out.
     fn put_trend(&mut self, mut points: Vec<TrendPoint>) {
         self.bench.results.strip_points = None;
+        if self.stopped_take().is_some() {
+            for p in &mut points {
+                p.t = self.bench.session.elapsed_of(p.t).unwrap_or(p.t);
+            }
+        }
         points.retain(|p| self.bench.session.replay_reading_allowed(p.t));
         self.bench.results.trend = points;
         self.bench.results.trend_key = self.trend_now();
@@ -3388,9 +3394,7 @@ fn entries_of(spans: &[(f64, f64, Position)], settles: &[(f64, f64)]) -> Entries
         .collect()
 }
 
-/// [`entries_of`] a layer of positions and their settling, read to `end`;
-/// one stretch read to the sound's end has no times, settled first or not,
-/// as `[[recorded]]` lists it.
+/// [`entries_of`] a layer of positions and their settling, read to `end`.
 fn entries_in((stretches, settles): &Positions, end: Option<f64>) -> Entries {
     let spans: Vec<(f64, f64, Position)> = (0..stretches.len())
         .map(|i| {
@@ -3401,11 +3405,7 @@ fn entries_in((stretches, settles): &Positions, end: Option<f64>) -> Entries {
             (if i == 0 { f64::NEG_INFINITY } else { a }, b, p)
         })
         .collect();
-    let mut out = entries_of(&spans, settles);
-    if let [(start, None, _)] = out.as_mut_slice() {
-        *start = None;
-    }
-    out
+    entries_of(&spans, settles)
 }
 
 /// The breaks a whole take is read across, in the caveat's words: a

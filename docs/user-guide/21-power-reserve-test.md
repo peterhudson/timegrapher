@@ -46,7 +46,9 @@ A cycled run starts once the stand has turned the watch to the first
 position. Each visit is the Positions Test's one Settle and Each
 Position. The stand turns the watch on only while it is heard, so a turn
 never shakes a just-stopped watch back to life; after 30 s with no beat
-it holds the position, and the run ends as any run does. The stand's
+it holds the position, and the run ends as any run does. When the app
+loses sound (the computer slept, say), the visit runs that much longer, so
+it still measures its whole time. The stand's
 motors are off between moves. The Current Position card shows where the
 stand last held the watch, and the Info panel says the positions it turns
 through, in your Position Names, and, once the watch stops, the position
@@ -88,7 +90,8 @@ zone. A beat counts when it matches the watch's
 sound with a quality over 0.4, in a run of at least eight such beats each
 within one and a half beats of the last, so a lone click is not the
 watch. Beats that come back sooner join the run, and each silence of 30 s
-or more inside it is counted as a stop on the way. A run still going at
+or more inside it is counted as a stop on the way. Time the app lost the
+sound for is no silence. A run still going at
 80 hours ends there.
 
 The take is kept in the watch's history, named by its local start time
@@ -206,7 +209,7 @@ the last part hour as the watch stops.
 | A run well short of the calibre's power reserve | The mainspring, its lubrication, the barrel, or a wind that wasn't full. |
 | The amplitude falling steadily, then faster near the end | The mainspring letting down; the last hours have the least power. |
 | The rate moving as the amplitude falls | The watch's isochronism (chapter 19). |
-| Stops on the way | Silences of 30 s or more: the watch stopping and starting, or the sound lost. |
+| Stops on the way | Silences of 30 s or more: the watch stopping and starting, or its pickup slipping. |
 | A low Read % in an hour | Little of that hour could be read: noise, or a weak sound late in the run. |
 
 **Good practice:** compare the run with the maker's figure for the

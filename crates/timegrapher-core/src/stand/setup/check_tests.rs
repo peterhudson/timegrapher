@@ -1335,16 +1335,16 @@ fn match_cut_short(after: usize, lost: bool, store: &std::path::Path) -> (SetUp,
 /// matched again, so no plan starts on it and ends at 180° (#3571).
 #[test]
 fn a_stand_ready_after_a_stopped_match_refuses_no_turn() {
-    let (mut ready, mut not) = (0, 0);
-    for after in 0..120 {
+    let (ready, not) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    side_by_side(120, |after| {
         let p = scratch(&format!("match-cut-{after}"));
         let (mut s, failed) = match_cut_short(after, false, &p);
         if !kept(&p).set_up() {
-            not += 1;
+            not.fetch_add(1, Ordering::Relaxed);
             s.matched().unwrap();
             assert!(kept(&p).set_up(), "matched again, after {after}");
         } else if failed {
-            ready += 1;
+            ready.fetch_add(1, Ordering::Relaxed);
         }
         for deg in [-90.0, 90.0, 180.0, 0.0] {
             let to = Target::Angles {
@@ -1354,7 +1354,8 @@ fn a_stand_ready_after_a_stopped_match_refuses_no_turn() {
             let turned = s.bench.move_to(to, Some(HIGH));
             assert!(turned.is_ok(), "after {after}, to {deg}°: {turned:?}");
         }
-    }
+    });
+    let (ready, not) = (ready.into_inner(), not.into_inner());
     assert!(ready > 0 && not > 0, "{ready} ready, {not} not");
 }
 
@@ -1362,18 +1363,34 @@ fn a_stand_ready_after_a_stopped_match_refuses_no_turn() {
 /// may be forgotten, and the next Match works all the same (#3571).
 #[test]
 fn match_after_a_stop_that_lost_an_answer_works() {
-    let mut forgotten = 0;
-    for after in 0..120 {
+    let forgotten = AtomicUsize::new(0);
+    side_by_side(120, |after| {
         let p = scratch(&format!("match-lost-{after}"));
         let (mut s, failed) = match_cut_short(after, true, &p);
         let k = kept(&p);
         if failed && k.rotation.zero.and(k.tilt.zero).is_none() {
-            forgotten += 1;
+            forgotten.fetch_add(1, Ordering::Relaxed);
         }
         let again = s.matched();
         assert!(again.is_ok(), "after {after}: {again:?}");
-    }
-    assert!(forgotten > 0, "some runs forget a zero");
+    });
+    assert!(forgotten.into_inner() > 0, "some runs forget a zero");
+}
+
+/// `one` for each of 0..`n`, sixteen at a time: a stand's moves are waits,
+/// so they wait together.
+fn side_by_side(n: usize, one: impl Fn(usize) + Sync) {
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..16 {
+            s.spawn(|| loop {
+                match next.fetch_add(1, Ordering::Relaxed) {
+                    i if i < n => one(i),
+                    _ => return,
+                }
+            });
+        }
+    });
 }
 
 /// A stand found past its seam stays so through a jog, the long way round
