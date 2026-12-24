@@ -333,7 +333,8 @@ pub struct Trend {
     /// a rise and fall.
     pub curve_explained: f64,
     /// The curve at the start and the end, and its turning point when
-    /// that falls inside the take (time from the take's start, value).
+    /// that falls inside the take (time along the sound read, as a
+    /// chart of the readings draws it, value).
     pub start: f64,
     pub end: f64,
     pub turn: Option<(f64, f64)>,
@@ -1282,7 +1283,7 @@ pub fn check_series(
         turn: (qc[2] != 0.0
             && vertex > t_a + 0.1 * (t_b - t_a)
             && vertex < t_b - 0.1 * (t_b - t_a))
-            .then(|| (cfg.take_s(vertex), curve_at(vertex))),
+            .then(|| (vertex, curve_at(vertex))),
         p_value: family::trend_p(y, explained(y, &curve)),
         significant: false,
         named: false,

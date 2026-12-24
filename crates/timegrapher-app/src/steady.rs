@@ -256,14 +256,17 @@ pub struct Steadiness {
     pub by_position: Option<ByPosition>,
 }
 
-/// A run-down's take as each position is read from it: the whole take on
-/// its own time, cut only where no watch is heard, its clock and the
-/// run's visits (audio seconds).
-pub struct PositionsRead {
+/// What a run of the tests reads: the log, its cuts and the clock it is on.
+pub struct Input {
     pub log: BeatLog,
     pub breaks: Vec<timegrapher_core::breaks::Break>,
     pub clock: Option<timegrapher_core::clock::ClockFit>,
-    pub visits: Vec<Visit>,
+    /// What to add to the time read to be the take's
+    /// ([`timegrapher_core::heard_read::HeardRead::time_out`]).
+    pub time_out: Vec<(f64, f64)>,
+    /// A run-down's visits (audio seconds), its take read whole on its own
+    /// time for them; none for any other take.
+    pub visits: Option<Vec<Visit>>,
 }
 
 /// Each position's isochronism and the visits it was read for.
@@ -392,6 +395,7 @@ pub fn compute(log: &BeatLog, wheels: Option<Vec<Wheel>>) -> Steadiness {
         wheels,
         None,
         true,
+        &Config::default(),
         &std::sync::atomic::AtomicU8::new(0),
     )
 }
@@ -424,40 +428,36 @@ pub enum Answer {
     Isochronism(Box<IsochronismAlone>),
 }
 
-/// What `need` wants of `log`, as [`compute_with`] reads it; the
-/// isochronism alone without the long-run analysis or the tests. Given a
-/// run-down turned through positions (`positions`), each position's
-/// isochronism is read beside it from that read of the take
-/// ([`steadiness::isochronism_by_position`]).
+/// What `need` wants of `input`, as [`compute_with`] reads it, its hours
+/// from the take's first sound; the isochronism alone without the long-run
+/// analysis or the tests. Given a run-down turned through positions
+/// ([`Input::visits`]), each position's isochronism is read beside it from
+/// the same read of the take ([`steadiness::isochronism_by_position`]).
 pub fn compute_for(
     need: Need,
-    log: &BeatLog,
-    breaks: &[timegrapher_core::breaks::Break],
+    input: &Input,
     wheels: Option<Vec<Wheel>>,
-    clock: Option<&timegrapher_core::clock::ClockFit>,
-    positions: Option<&PositionsRead>,
     stage: &std::sync::atomic::AtomicU8,
 ) -> Answer {
+    let (log, breaks, clock) = (&input.log, &input.breaks[..], input.clock.as_ref());
+    let cfg = Config {
+        time_out: input.time_out.clone(),
+        ..Default::default()
+    };
     let by_position = || {
-        positions.map(|p| ByPosition {
-            visits: p.visits.clone(),
-            read: steadiness::isochronism_by_position(
-                &p.log,
-                p.clock.as_ref(),
-                &p.breaks,
-                &p.visits,
-                &Config::default(),
-            ),
+        input.visits.as_ref().map(|visits| ByPosition {
+            visits: visits.clone(),
+            read: steadiness::isochronism_by_position(log, clock, breaks, visits, &cfg),
         })
     };
     if need > Need::Isochronism {
         let maps = need == Need::Maps;
-        let mut tests = compute_with(log, breaks, wheels, clock, maps, stage);
+        let mut tests = compute_with(log, breaks, wheels, clock, maps, &cfg, stage);
         tests.by_position = by_position();
         return Answer::Tests(Box::new(tests));
     }
     stage.store(2, std::sync::atomic::Ordering::Relaxed);
-    let (isochronism, walk) = steadiness::isochronism_alone(log, clock, breaks, &Config::default());
+    let (isochronism, walk) = steadiness::isochronism_alone(log, clock, breaks, &cfg);
     Answer::Isochronism(Box::new(IsochronismAlone {
         isochronism,
         walk,
@@ -482,13 +482,15 @@ pub fn stage_text(stage: u8) -> &'static str {
 /// lines) is read on it throughout, its readings drawn as the cards and
 /// `timegrapher series` give them. `breaks` are the cuts the readings
 /// stop at, with the time each gap held ([`reading_breaks`]), as
-/// `series` passes core's. The time-frequency maps are read only `with_maps`.
+/// `series` passes core's, and `cfg` the tests' settings. The time-frequency
+/// maps are read only `with_maps`.
 pub fn compute_with(
     log: &BeatLog,
     breaks: &[timegrapher_core::breaks::Break],
     wheels: Option<Vec<Wheel>>,
     clock: Option<&timegrapher_core::clock::ClockFit>,
     with_maps: bool,
+    cfg: &Config,
     stage: &std::sync::atomic::AtomicU8,
 ) -> Steadiness {
     use std::sync::atomic::Ordering::Relaxed;
@@ -497,14 +499,13 @@ pub fn compute_with(
         wheels: wheels.unwrap_or_else(|| default_wheels(log.bph)),
         ..Default::default()
     };
-    let cfg = Config::default();
     let long = longrun::analyse_with_breaks(log, clock, breaks, &lc);
     stage.store(2, Relaxed);
     // The maps, with the same clock the long-run analysis above was given,
     // need nothing of the tests: they are read beside them (#1839).
     let (maps, report) = timegrapher_core::cores::both(
         || with_maps.then(|| timegrapher_core::timefreq::for_take(log, clock, &long, &lc)),
-        || steadiness::check(log, clock, &long, &lc, &cfg),
+        || steadiness::check(log, clock, &long, &lc, cfg),
     );
     stage.store(3, Relaxed);
     // The tests' own grids: a rate reading over a dropout or a jump is left

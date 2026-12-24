@@ -1,6 +1,7 @@
 //! The Steadiness and Isochronism panes: their settings, jobs and drawing.
 
 use super::*;
+use timegrapher_core::heard_read::HeardRead;
 use timegrapher_core::power_reserve::cycle;
 use timegrapher_core::steadiness::{IsoShort, IsochronismCurve, PositionIsochronism};
 use timegrapher_core::walk::IsochronismWalk;
@@ -309,8 +310,7 @@ impl TimegrapherApp {
         // now: none starts on readings not yet read again (Vernon on #2477).
         let fresh = self.trend_current();
         if self.bench.results.steady_job.is_none() && fresh && due && heard >= steady::MIN_S {
-            if let Some((log, breaks, clock, positions)) = self.steady_input(visits, clock, joined)
-            {
+            if let Some(input) = self.steady_input(visits, clock, joined) {
                 let wheels = self.calibre_wheels();
                 let meshes = self.calibre_meshes();
                 let (tx, rx) = std::sync::mpsc::channel();
@@ -318,15 +318,7 @@ impl TimegrapherApp {
                 let stage = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
                 self.bench.results.steady_work = (stage.clone(), std::time::Instant::now());
                 std::thread::spawn(move || {
-                    let mut a = steady::compute_for(
-                        need,
-                        &log,
-                        &breaks,
-                        wheels,
-                        clock.as_ref(),
-                        positions.as_ref(),
-                        &stage,
-                    );
+                    let mut a = steady::compute_for(need, &input, wheels, &stage);
                     match &mut a {
                         steady::Answer::Tests(s) => {
                             s.meshes = meshes;
@@ -400,7 +392,7 @@ impl TimegrapherApp {
         &self,
         runs: &timegrapher_core::take_context::Stretches<Position>,
         clock: Option<&timegrapher_core::clock::ClockFit>,
-    ) -> Option<(BeatLog, Vec<timegrapher_core::breaks::Break>)> {
+    ) -> Option<HeardRead> {
         let log = steady::log_of(self.engine_shown()?)?;
         Some(self.read_cut(log, runs, Some(self.heard()), clock))
     }
@@ -418,7 +410,8 @@ impl TimegrapherApp {
         runs: &timegrapher_core::take_context::Stretches<Position>,
         clock: Option<&timegrapher_core::clock::ClockFit>,
     ) -> (BeatLog, Vec<timegrapher_core::breaks::Break>) {
-        self.read_cut(log, runs, None, clock)
+        let r = self.read_cut(log, runs, None, clock);
+        (r.log, r.breaks)
     }
 
     /// What a run-down turned through positions is read from (#3062), its
@@ -431,7 +424,7 @@ impl TimegrapherApp {
         &self,
         visits: Vec<timegrapher_core::power_reserve::Visit>,
         clock: Option<timegrapher_core::clock::ClockFit>,
-    ) -> Option<steady::PositionsRead> {
+    ) -> Option<steady::Input> {
         let live = self.engine_shown()?;
         let unread = cycle::left_out(&visits, live.duration_s());
         let masked = timegrapher_core::session::with_holes(live.masked(), &unread);
@@ -446,11 +439,12 @@ impl TimegrapherApp {
             Some(self.heard()),
             clock.as_ref(),
         );
-        Some(steady::PositionsRead {
+        Some(steady::Input {
             log: r.log,
             breaks: r.breaks,
             clock,
-            visits,
+            time_out: r.time_out,
+            visits: Some(visits),
         })
     }
 
@@ -465,7 +459,7 @@ impl TimegrapherApp {
         runs: &timegrapher_core::take_context::Stretches<Position>,
         heard: Option<timegrapher_core::heard_read::Heard>,
         clock: Option<&timegrapher_core::clock::ClockFit>,
-    ) -> (BeatLog, Vec<timegrapher_core::breaks::Break>) {
+    ) -> HeardRead {
         let opened = self.bench.take.take_breaks.clone().unwrap_or_default();
         let whole = self.bench.session.stretches().is_empty();
         let breaks = if whole {
@@ -474,9 +468,7 @@ impl TimegrapherApp {
             opened
         };
         let runs = (!whole).then_some(runs);
-        let r =
-            timegrapher_core::heard_read::heard_read(log, breaks, Vec::new(), runs, heard, clock);
-        (r.log, r.breaks)
+        timegrapher_core::heard_read::heard_read(log, breaks, Vec::new(), runs, heard, clock)
     }
 
     /// A Steadiness pane's toolbar: which series, its settings and
@@ -618,9 +610,7 @@ impl TimegrapherApp {
         self.heard_runs().read
     }
 
-    /// What a steadiness run reads: the log, its cuts and the clock it is
-    /// on, and for a run-down turned through positions (`visits`), that
-    /// read for its positions too. A run-down turned through positions is
+    /// What a steadiness run reads. A run-down turned through positions is
     /// read whole on its own time and `clock` ([`Self::positions_read`]),
     /// tests and positions alike; any other take as the position now's
     /// runs ([`Self::steady_read`]), the `clock` dropped when they are
@@ -630,17 +620,18 @@ impl TimegrapherApp {
         visits: Option<Vec<timegrapher_core::power_reserve::Visit>>,
         clock: Option<timegrapher_core::clock::ClockFit>,
         joined: bool,
-    ) -> Option<SteadyInput> {
-        match visits {
-            Some(v) => {
-                let p = self.positions_read(v, clock)?;
-                Some((p.log.clone(), p.breaks.clone(), p.clock.clone(), Some(p)))
-            }
-            None => {
-                let (log, breaks) = self.steady_read(&self.current_runs(), clock.as_ref())?;
-                Some((log, breaks, clock.filter(|_| !joined), None))
-            }
+    ) -> Option<steady::Input> {
+        if let Some(v) = visits {
+            return self.positions_read(v, clock);
         }
+        let r = self.steady_read(&self.current_runs(), clock.as_ref())?;
+        Some(steady::Input {
+            log: r.log,
+            breaks: r.breaks,
+            clock: clock.filter(|_| !joined),
+            time_out: r.time_out,
+            visits: None,
+        })
     }
 
     /// What the steadiness tests wait for, in the terms of what is being
@@ -734,14 +725,6 @@ impl TimegrapherApp {
         }
     }
 }
-
-/// What a steadiness run reads ([`TimegrapherApp::steady_input`]).
-type SteadyInput = (
-    BeatLog,
-    Vec<timegrapher_core::breaks::Break>,
-    Option<timegrapher_core::clock::ClockFit>,
-    Option<steady::PositionsRead>,
-);
 
 /// The spinner's size beside what the steadiness tests are doing.
 const SPINNER: f32 = 12.0;
