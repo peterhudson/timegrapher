@@ -75,8 +75,10 @@ fn a_run_whose_input_fails_after_a_loss_opens_as_it_ended() {
     assert!(ended.pauses.is_empty(), "{:?}", ended.pauses);
 
     let kept = b.app.bench.session.recorder.as_ref().unwrap().dir();
+    let written = std::fs::read_to_string(kept.join(core_reserve::FILE)).unwrap();
     let app = opened_after_a_crash(kept, &b.base.join("crashed"));
     let opened = results(&app);
+    assert_eq!(opened.to_json(), written, "on the sound's clock already");
     assert_eq!(opened.ending, ended.ending);
     let from = |v: &[Visit]| v[1].measure_from_s;
     let moved = from(&heard) - from(&opened.cycle.unwrap().visits);
