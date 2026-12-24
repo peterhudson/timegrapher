@@ -526,6 +526,15 @@ impl Measurement {
         self.watch_heard && !self.awaiting
     }
 
+    /// Whether a watch is heard with no run of its beats to fit: beats in
+    /// the stretch, but none of [`timing::MIN_PIECE_S`] between its masks
+    /// and breaks, so no rate. A reading shown on its own gives no other
+    /// figure then (Norm 262 on #3698); one read among others, as a
+    /// Cycle's visit or a Power Reserve hour, keeps its amplitude.
+    pub fn no_run(&self) -> bool {
+        self.watch_heard && self.beats > 0 && self.beats_fitted == 0
+    }
+
     /// The beat rate heard over this measurement where it is read against
     /// `bph` (#2223): from its rate, on its clock, and the rate's ±. None
     /// when no rate is read.

@@ -273,6 +273,10 @@ figures show there only when the beats' sound already shows a watch.
 When it can't tell yet, the cards show no figures, only **Listening**.
 Where a settle is running, the cards say **Settling** instead.
 
+On a stopped take or an opened recording, **Too Few Beats in a Row**
+means the watch was heard, but masks or breaks leave no run of 10 s to
+read. Unmask some of it, or pick another Average Over.
+
 ### No Regular Beat Found
 
 When the beats found don't come at regular intervals, the cards show no

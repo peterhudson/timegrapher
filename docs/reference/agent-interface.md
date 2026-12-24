@@ -647,7 +647,9 @@ A field the user never set is `null`. Each take's `path` is a standard
 take folder to pass to `session`, `long` or `series` as it is; `audio` is
 false for a take kept as its analysis alone, which can't be measured
 again from its sound; `reading` is the take's own reading, its last
-position as `session` reads it with no flags (`position`, `rate_s_per_day`
+position as `session` reads it with no flags, but with no amplitude nor
+beat error where no run of 10 s of beats between masks and breaks gives a
+rate, as the app's cards then show none (`position`, `rate_s_per_day`
 on the take's clock where `calibrated` is true, `amplitude_deg`,
 `beat_error_ms` signed, from the unlock, else from the drop where
 the unlock is not found, `watch_heard`), `null` for an
