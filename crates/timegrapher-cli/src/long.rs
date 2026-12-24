@@ -957,18 +957,13 @@ pub fn run(
     let to = out.join("summary.json");
     fs::write(&to, &summary).map_err(|e| format!("{}: {e}", to.display()))?;
     let no_rate = rep.no_rate_text(cfg.analysis.bph);
-    write_html(
-        &out,
-        &file,
-        &files,
-        (&rep, length_s),
-        &lc.wheels,
-        (clock_note, no_rate.as_deref()),
-    )?;
+    let filter = cfg.analysis.usb_whine.said();
+    let said = (clock_note, no_rate.as_deref(), filter);
+    write_html(&out, &file, &files, (&rep, length_s), &lc.wheels, said)?;
     if json {
         println!("{summary}");
     } else {
-        print_summary(&rep, length_s, &lc.wheels, clock_note, no_rate.as_deref());
+        print_summary(&rep, length_s, &lc.wheels, said);
         println!("Report       {}", out.join("report.html").display());
     }
     Ok(())
@@ -1028,14 +1023,15 @@ fn write_tables(
 }
 
 /// The one-page HTML report written to `out`, titled by the first file:
-/// `rep` with the take's length beside it ([`Read::length_s`]).
+/// `rep` with the take's length beside it ([`Read::length_s`]), and what
+/// is `said` of its clock, rate and filter ([`crate::report::html`]).
 fn write_html(
     out: &Path,
     file: &Path,
     files: &[PathBuf],
     (rep, length_s): (&LongReport, f64),
     wheels: &[Wheel],
-    (clock_note, no_rate): (Option<&str>, Option<&str>),
+    said: (Option<&str>, Option<&str>, Option<&str>),
 ) -> Result<(), String> {
     let io = |p: PathBuf, r: std::io::Result<()>| r.map_err(|e| format!("{}: {e}", p.display()));
     let name = file
@@ -1051,7 +1047,7 @@ fn write_html(
         out.join("report.html"),
         fs::write(
             out.join("report.html"),
-            crate::report::html(&title, (rep, length_s), wheels, (clock_note, no_rate)),
+            crate::report::html(&title, (rep, length_s), wheels, said),
         ),
     )?;
     Ok(())
@@ -1257,13 +1253,13 @@ pub(crate) fn at_bph_words(bph: Option<u32>) -> String {
 /// `length_s`: the take's length ([`Read::length_s`]), its sound, not
 /// the report's span on true time (#2351). `no_rate`: what the report
 /// says in its rate's place where it gives no rate in s/d
-/// ([`LongReport::no_rate_text`]).
+/// ([`LongReport::no_rate_text`]). `filter`: the USB whine filter's words
+/// where the take was read through it (`UsbWhine::said`).
 fn print_summary(
     r: &LongReport,
     length_s: f64,
     wheels: &[Wheel],
-    clock_note: Option<&str>,
-    no_rate: Option<&str>,
+    (clock_note, no_rate, filter): (Option<&str>, Option<&str>, Option<&str>),
 ) {
     println!(
         "Recording    {} at {} Hz{}, {} beats ({}% clean)",
@@ -1293,6 +1289,9 @@ fn print_summary(
     }
     if r.clock.as_ref().is_some_and(|c| c.corrects()) {
         println!("             tg, and a session's reference rates, read on the sound card's clock: add the error above to compare");
+    }
+    if let Some(said) = filter {
+        println!("Filter       {said}");
     }
     // No regular beat: the sentence alone, as `analyze` gives it.
     if let Some(line) = no_rate.filter(|_| r.no_watch().is_some()) {

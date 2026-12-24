@@ -82,12 +82,13 @@ pub(super) fn row_cells(t: &Table, i: usize) -> Option<[String; 5]> {
     ])
 }
 
-/// The Average row's Rate, Amplitude and Beat Error cells.
-pub(super) fn mean_cells(t: &Table) -> [String; 3] {
+/// The Average row's Rate, Amplitude and Beat Error cells
+/// ([`Table::average_row`]).
+pub(super) fn mean_cells([rate, amplitude, beat_error]: [Option<f64>; 3]) -> [String; 3] {
     [
-        signed(t.mean_rate, RATE),
-        plain(t.mean_amplitude, AMPLITUDE),
-        plain(t.mean_beat_error, BEAT_ERROR),
+        signed(rate, RATE),
+        plain(amplitude, AMPLITUDE),
+        plain(beat_error, BEAT_ERROR),
     ]
 }
 
@@ -128,9 +129,8 @@ pub(super) fn cols(
         (FIGURE_W, GAP)
     };
     let rows: Vec<[String; 5]> = (0..t.rows.len()).filter_map(|i| row_cells(t, i)).collect();
-    let averaged = session::has_mean(t.rows.iter().map(|r| r.1));
-    let mean = averaged.then(|| mean_cells(t));
-    let largest = (averaged && !poise).then(|| largest_cells(t));
+    let mean = t.average_row().map(mean_cells);
+    let largest = (mean.is_some() && !poise).then(|| largest_cells(t));
     let tail: Vec<[String; 3]> = mean
         .into_iter()
         .chain(largest)

@@ -138,7 +138,8 @@ pub fn run(o: Options) -> Result<(), String> {
         }
         crate::output::print("series", crate::output::input(&files, settings), &doc)
     } else {
-        print_text(&rep, length_s, clock, long.no_rate_text(bph_set));
+        let filter = stream_cfg.analysis.usb_whine.said();
+        print_text(&rep, length_s, (clock, filter), long.no_rate_text(bph_set));
         Ok(())
     }
 }
@@ -272,8 +273,14 @@ fn walk_line(w: &timegrapher_core::walk::IsochronismWalk) -> String {
 /// `length_s`: the take's length (`long::Read::length_s`, #2351). `no_rate`:
 /// what the take's long-run report says in its rate's place where it gives
 /// no rate in s/d (`LongReport::no_rate_text`), said under the recording,
-/// as `long` says it.
-fn print_text(r: &Report, length_s: f64, clock: Option<&ClockFit>, no_rate: Option<String>) {
+/// as `long` says it. `filter`: the USB whine filter's words where the
+/// take was read through it (`UsbWhine::said`).
+fn print_text(
+    r: &Report,
+    length_s: f64,
+    (clock, filter): (Option<&ClockFit>, Option<&str>),
+    no_rate: Option<String>,
+) {
     let calibrated = clock.is_some_and(ClockFit::corrects);
     println!(
         "Recording    {}{}{}",
@@ -285,6 +292,9 @@ fn print_text(r: &Report, length_s: f64, clock: Option<&ClockFit>, no_rate: Opti
             ""
         }
     );
+    if let Some(said) = filter {
+        println!("Filter       {said}");
+    }
     if let Some(line) = no_rate {
         println!("{line}");
     }

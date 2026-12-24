@@ -291,11 +291,11 @@ fn the_cycle_says_its_positions_visit_and_stop_whole() {
     let c = six(0.0);
     assert_eq!(
         c.text(PositionNames::Crown),
-        "The stand turns the watch through DU DD CD CL CU CR, 1 min in each after a 20 s settle."
+        "The stand turns the watch through DU, DD, CD, CL, CU, CR, 1 min in each after a 20 s settle."
     );
     assert_eq!(
         c.text(PositionNames::HourDown),
-        "The stand turns the watch through DU DD 3 Down 12 Down 9 Down 6 Down, 1 min in each after a 20 s settle."
+        "The stand turns the watch through DU, DD, 3 Down, 12 Down, 9 Down, 6 Down, 1 min in each after a 20 s settle."
     );
     let ended = "The stand turned the watch, 1 min in each position after a 20 s settle.";
     let mut r = results(30.0, Ending::Stopped, &[]);
@@ -310,7 +310,7 @@ fn the_cycle_says_its_positions_visit_and_stop_whole() {
     assert_eq!(r.cycle.unwrap().text(PositionNames::Crown), ended);
     assert_eq!(
         codes_in("DU DD CD CL", PositionNames::HourDown),
-        "DU DD 3 Down 12 Down"
+        "DU, DD, 3 Down, 12 Down"
     );
     assert_eq!(c.last_held(), "DU");
 }

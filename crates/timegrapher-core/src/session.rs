@@ -1145,12 +1145,12 @@ impl std::fmt::Display for BeatErrorSource {
 }
 
 impl BeatErrorSource {
-    /// Whether a beat error from `source` is drawn grey: one not taken
-    /// from the unlock (the drop, or its source not recorded). The one
-    /// rule for every surface's tables and charts (#1076), always with
-    /// [`crate::power_reserve::GREY_BEAT_ERROR_KEY`].
-    pub fn greyed(source: Option<Self>) -> bool {
-        source != Some(Self::Unlock)
+    /// Whether `beat_error_ms` from `source` is drawn grey: one there is,
+    /// not taken from the unlock (the drop, or its source not recorded).
+    /// The one rule for every surface's tables and charts (#1076, #3773),
+    /// always with [`crate::power_reserve::GREY_BEAT_ERROR_KEY`].
+    pub fn greyed(beat_error_ms: Option<f64>, source: Option<Self>) -> bool {
+        beat_error_ms.is_some() && source != Some(Self::Unlock)
     }
 
     /// The factual caveat for falling back to the drop.
@@ -1879,6 +1879,11 @@ pub struct SessionReport {
     /// and for any other take.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_note: Option<&'static str>,
+    /// That the characteristic values are over the six positions alone
+    /// ([`SIX_ONLY_NOTE`]), where another was read too and the take is not
+    /// a test of other positions (#3153, #2998).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub six_note: Option<&'static str>,
     /// For the take of a test stopped before any position was measured,
     /// that its figures are not a test's
     /// ([`crate::test_marks::TEST_NOTE`]); left out for any other.
@@ -2062,6 +2067,9 @@ fn evaluate_over(readings: &[Reading], list: Option<&[Position]>) -> SessionRepo
     }
     let mut report = evaluate_states(states, findings(readings));
     report.run_note = crate::take::run_note(readings);
+    if list.is_none() {
+        report.six_note = six_only_note(readings.iter().map(|r| r.position));
+    }
     let mut lanes = Position::TEN.to_vec();
     lanes.extend(list.into_iter().flatten().filter(|p| p.is_typed()));
     report.position_lines = crate::position_line::state_lines_listed(
@@ -2174,6 +2182,7 @@ pub fn evaluate_states(states: Vec<StateIndices>, findings: Vec<Finding>) -> Ses
         ie,
         findings,
         run_note: None,
+        six_note: None,
         test_note: None,
         test_positions: None,
     }

@@ -528,7 +528,7 @@ fn the_run_line_moves_into_its_homes() {
     assert_eq!(run_title(&t), "Ran 31 s \u{b7} Stopped by hand");
     if let Some(r) = t.results.as_mut() {
         r.source = power_reserve::Source::LongTake;
-        r.hours[1].beat_error_source = Some(BeatErrorSource::Drop);
+        r.hours[1].beat_error_source = Some(timegrapher_core::session::BeatErrorSource::Drop);
     }
     t.heard.pauses.push(power_reserve::Pause {
         from_s: 10.0,
@@ -1603,7 +1603,7 @@ fn a_cycled_runs_info_names_its_positions_as_the_menu_does() {
     );
     assert_eq!(
         lines[1],
-        "The stand turns the watch through DU DD 3 Down 12 Down 9 Down 6 Down, 1 min in each after a 20 s \
+        "The stand turns the watch through DU, DD, 3 Down, 12 Down, 9 Down, 6 Down, 1 min in each after a 20 s \
          settle."
     );
     t.cycle.as_mut().unwrap().lost(30.0);
@@ -1622,7 +1622,7 @@ fn a_cycled_runs_info_names_its_positions_as_the_menu_does() {
     let lines = info_lines_in(&ended, "", &[], PositionNames::HourDown);
     assert_eq!(
         lines[0],
-        "Power reserve 31 s in DU 3 Down. No beat heard for 10 min. The run is from the first \
+        "Power reserve 31 s in DU, 3 Down. No beat heard for 10 min. The run is from the first \
          beat heard to the last, in true time."
     );
     assert_eq!(
