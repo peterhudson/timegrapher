@@ -865,6 +865,31 @@ fn a_stopped_card_reads_back_a_piece_at_most() {
     }
 }
 
+/// A run of a piece or more after such a gap is the watch, not a few last
+/// beats (#3859): a minute of it, its last 11 s scattered, says why those
+/// can't be read, not that it was too short.
+#[test]
+fn a_long_run_after_a_short_gap_is_never_too_short() {
+    let mut log = saved_log(&lifted_into_clicks(40.0, 20.0, (5.0, 0.0)), Some(28_800));
+    let last = *(log.beats.iter().rfind(|b| b.is_good())).expect("the watch");
+    log.beats.retain(|b| b.time <= last.time);
+    let mut x: u64 = 99;
+    for k in 0..570 {
+        let off = if k < 480 { 0.0 } else { 0.1 * noise(&mut x) };
+        log.beats.push(Beat {
+            index: last.index + 12 + i64::from(k),
+            time: last.time + 1.5 + f64::from(k) * 0.125 + f64::from(off),
+            quality: 1.0,
+        });
+    }
+    let end = log.beats.last().expect("the run").time;
+    let (at, r) = (opened(&log, Some(28_800)).stopped_reading_at(10.0)).expect("a reading");
+    assert!((at - end).abs() < 1e-6, "{at}");
+    assert_eq!(r.rate_s_per_day, None, "{r:?}");
+    let why = no_watch_reason_in(&r.caveats);
+    assert_eq!(why, Some(NoWatchReason::Scatter), "{r:?}");
+}
+
 /// More beats after such a gap, still too few to read (Norm 263 on #3859):
 /// 4 or 5 leave the card at the watch's last beat before the gap; 16, a
 /// watch heard on its own, say no regular beat, too short; 8 say so after

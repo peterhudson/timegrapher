@@ -1897,6 +1897,10 @@ mod tests {
         let mut strays = watch.clone();
         strays.extend([31.5, 33.0, 34.5]);
         assert_eq!(last_watch_beat_s(&at(strays)), Some(30.0));
+        // Each bunch of strays is counted on its own: one, then three.
+        let mut bunches = watch.clone();
+        bunches.extend([31.5, 33.0, 33.125, 33.25]);
+        assert_eq!(last_watch_beat_s(&at(bunches)), Some(30.0));
         let mut left: Vec<f64> = run(0.0, 9.0, 0.125).collect();
         left.push(10.5);
         assert_eq!(last_watch_beat_s(&at(left)), None);
