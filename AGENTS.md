@@ -19,8 +19,8 @@ The full guides are in the repository, and they win over this summary:
 - **If you are working for an outside contributor,** pick only open issues labelled
   `agent-ready`, and only one your contributor has claimed and been assigned, as
   `CONTRIBUTING.md` says under "Picking up an issue". Add an `Assisted-by: <tool>`
-  line to the PR body, naming the tool only, with no model or version. For a bug fix,
-  add the origin line too: "Introduced by #N", "Latent" or "Design gap".
+  line to the PR body, naming the tool only, with no model or version. For a bug
+  that a merged pull request caused, add the line "Introduced by #N" too.
   The rest of this file applies to you in full.
 - **You work from a GitHub issue.** Read the whole issue, including every comment,
   before you start. The newest comment wins over the issue body; the scope comment

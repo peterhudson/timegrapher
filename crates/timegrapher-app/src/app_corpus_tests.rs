@@ -18,6 +18,8 @@
 //! set, as in CI, a missing one fails.
 
 use super::*;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::Instant;
 
 /// The longest the app may take to open one take: the overnight take is
@@ -129,8 +131,19 @@ fn two_session_runs_for_one_take_get_two_folders() {
     assert!(!kept.exists(), "a run's folder outlives its run");
 }
 
-/// `timegrapher session --json` for the take.
+/// `timegrapher session --json` for the take, run once for each folder and
+/// kept: the cards' test and the panes' both need every corpus take's
+/// (#3790). A second caller waits for the first. No test here changes a take
+/// after `session` has read it.
 fn session_json(cli: &Path, dir: &Path) -> serde_json::Value {
+    type Kept = LazyLock<Mutex<HashMap<PathBuf, Arc<OnceLock<serde_json::Value>>>>>;
+    static KEPT: Kept = LazyLock::new(Mutex::default);
+    let kept = Arc::clone(KEPT.lock().unwrap().entry(dir.into()).or_default());
+    kept.get_or_init(|| run_session(cli, dir)).clone()
+}
+
+/// One run of `timegrapher session --json`.
+fn run_session(cli: &Path, dir: &Path) -> serde_json::Value {
     let out = RunFolder::new(&dir.file_name().unwrap().to_string_lossy());
     let t = Instant::now();
     let run = std::process::Command::new(cli)

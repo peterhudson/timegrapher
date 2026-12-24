@@ -240,6 +240,13 @@ Metadata belongs in `corpus.json`; audio can be under `takes/<take>/` or directl
 under `<take>/`. The fixture-validation unit cases use tiny constructed files
 without acoustic analysis or process-wide environment changes.
 
+### Corpus tests elsewhere in core
+
+Three tests that read corpus takes sit among core's other tests, and the same job
+runs them by name (#3410). A new test that reads the corpus goes into one of that
+job's commands: without the corpus it checks nothing, and
+`.github/ci/test_corpus_tests_run.py` fails until a command runs it.
+
 ### The R16 Power Reserve check
 
 The same job then runs `crates/timegrapher-cli/tests/record_reserve_corpus.rs`
