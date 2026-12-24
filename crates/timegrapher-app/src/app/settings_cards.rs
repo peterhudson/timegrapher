@@ -79,9 +79,9 @@ pub(super) fn card_grid(
     let mut feet = vec![0.0_f32; cols];
     let mut columns = Vec::with_capacity(n);
     for k in 0..n {
-        let col = match kept {
-            true => was.columns[k],
-            false => shortest(&feet),
+        let col = match was.columns.get(k) {
+            Some(&col) if kept => col,
+            _ => shortest(&feet),
         };
         let at = origin + Vec2::new(col as f32 * (w + CARD_GAP), feet[col]);
         let rect = egui::Rect::from_min_size(at, Vec2::new(w, f32::INFINITY));
