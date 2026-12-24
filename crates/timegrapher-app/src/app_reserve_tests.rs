@@ -1925,6 +1925,23 @@ fn a_power_reserve_test_kept_as_analysis_only_never_writes_its_sound() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// #3742: one its stand couldn't turn back, kept as its analysis only,
+/// still says why it stopped, over where it is kept.
+#[test]
+fn an_analysis_only_test_its_stand_stopped_still_says_why() {
+    let (mut app, base, _, _tx) = analysis_only_heard("ao-stand");
+    app.not_turned_back("unplugged".into());
+    let why = app.message.clone().unwrap().0;
+    kept_take(&mut app);
+    let (all, error) = app.message.clone().unwrap();
+    let kept = all.strip_prefix(&format!("{why}\n"));
+    assert!(
+        error && kept.is_some_and(|k| k.starts_with("Kept ")),
+        "{all}"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A Power Reserve Test kept as its analysis only cuts its USB lines at a
 /// stall, as its saved take would be cut there (#2991): 7.3 ms of sound
 /// dropped 13 s in, before the 30 s the lines need, and the kept analysis
@@ -2453,6 +2470,27 @@ fn a_power_reserve_test_waits_out_an_input_stall() {
     assert_eq!(t.ending, Some(power_reserve::Ending::InputFailed));
     drop(tx);
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// #3738: a watch that ran down before its stand couldn't turn it back,
+/// its silence not yet read by the test, stopped by itself, and the run
+/// says so; one still ticking then was ended by the stand.
+#[test]
+fn a_watch_that_ran_down_before_its_stand_failed_stopped_by_itself() {
+    use power_reserve::Ending;
+    let silence = power_reserve::STOP_AFTER_S as usize + 5;
+    for (silent_s, ending) in [(0, Ending::TurnBackFailed), (silence, Ending::Stopped)] {
+        let (mut app, base, _tx) = reserve_heard(&format!("ran-down-{silent_s}"));
+        for _ in 0..silent_s {
+            let live = app.bench.recording.live.as_mut().unwrap();
+            live.push(&[0.0; 48_000]);
+        }
+        app.not_turned_back("unplugged".into());
+        let t = app.bench.test.reserve.as_ref().unwrap();
+        assert_eq!(t.ending, Some(ending));
+        assert_eq!(t.results.as_ref().unwrap().ending, ending);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
 
 /// An ordinary live take, no Power Reserve Test running, whose microphone

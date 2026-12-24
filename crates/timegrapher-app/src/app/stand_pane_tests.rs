@@ -789,7 +789,7 @@ fn details_of_a_held_stand_come_from_its_thread() {
         fn reading_starts(&mut self) -> Result<(), String> {
             Ok(())
         }
-        fn reading_ends(&mut self, _: &str) -> Option<String> {
+        fn reading_ends(&mut self) -> Option<timegrapher_core::stand::note::Fault> {
             None
         }
         fn confirmed(&self) -> bool {
@@ -925,7 +925,7 @@ fn details_asked_of_a_holder_that_lets_go_are_read_alone() {
         fn reading_starts(&mut self) -> Result<(), String> {
             Ok(())
         }
-        fn reading_ends(&mut self, _: &str) -> Option<String> {
+        fn reading_ends(&mut self) -> Option<timegrapher_core::stand::note::Fault> {
             None
         }
         fn confirmed(&self) -> bool {
@@ -1228,7 +1228,7 @@ fn details_of_a_stand_waiting_to_be_confirmed_are_read() {
         fn reading_starts(&mut self) -> Result<(), String> {
             Ok(())
         }
-        fn reading_ends(&mut self, _: &str) -> Option<String> {
+        fn reading_ends(&mut self) -> Option<timegrapher_core::stand::note::Fault> {
             None
         }
         fn confirmed(&self) -> bool {

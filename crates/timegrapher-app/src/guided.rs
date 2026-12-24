@@ -46,6 +46,7 @@ use timegrapher_core::library::TakeTest;
 use timegrapher_core::poise_picture::AVERAGE;
 use timegrapher_core::reading_text::WindHours;
 use timegrapher_core::session::{self, FigureSes, Measurement, Reading, SourcedFigures};
+use timegrapher_core::stand::note::{Fault, StandNote};
 use timegrapher_core::steadiness::SeriesKind;
 use timegrapher_core::stop::{self, Stop};
 use timegrapher_core::stream::BeatLog;
@@ -136,13 +137,17 @@ pub struct KeptRow {
     /// was shown with (Norm 157 on #2995). None in a save from before.
     #[serde(flatten, default)]
     pub ses: FigureSes,
-    /// What a motorised stand said of this reading, where it flagged it
-    /// (#3053): core's note, as the test showed it under its table and
-    /// its take's `session.toml` keeps it on the entry. Absent for a
-    /// reading nothing flagged, and from every file saved before; older
-    /// builds ignore it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stand_note: Option<String>,
+    /// Why a motorised stand flagged this reading (#3053), as facts core
+    /// words when shown (#3191). Absent for a reading nothing flagged;
+    /// older builds ignore it. `stand_note`, the finished words kept
+    /// before, is read too.
+    #[serde(
+        default,
+        alias = "stand_note",
+        deserialize_with = "timegrapher_core::stand::note::deserialize",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub stand_notes: Vec<StandNote>,
 }
 
 impl KeptRow {
@@ -552,9 +557,8 @@ pub struct Test {
     /// in words, under a plan: the plan stops the test, saying why
     /// (Hugh 179 on #3146).
     pub stand_fault: Option<String>,
-    /// Core's note on each step's reading the stand moved during, by
-    /// step (#3030: a reading is flagged when a servo moved more than 1°).
-    stand_notes: Vec<(usize, String)>,
+    /// Why the stand flagged each step's reading it did, by step (#3030).
+    stand_notes: Vec<(usize, Fault)>,
     /// A position's measuring clock has passed 0, even if that time was
     /// later given up (Pause, Measure Again, a Set Up that changed the
     /// stand): the test has begun ([`Test::measured_any`], Hugh 211 on
@@ -857,7 +861,7 @@ impl Test {
                 .map(|(i, r)| {
                     let mut row = KeptRow {
                         position: r.position.file_code().to_string(),
-                        stand_note: self.stand_note(i).map(String::from),
+                        stand_notes: self.stand_flag(i).into_iter().collect(),
                         ..Default::default()
                     };
                     row.read(&r.measurement);
@@ -1124,28 +1128,32 @@ impl Test {
         self.stand_notes.retain(|&(i, _)| i < from);
     }
 
-    /// Keep core's `note` on step `step`'s reading, flagged by the stand
-    /// (#3030), while that step's measurement stands: a note that comes
+    /// Keep core's `fault` on step `step`'s reading, flagged by the stand
+    /// (#3030), while that step's measurement stands: one that comes
     /// back after it was measured again is let go.
-    pub fn note_stand(&mut self, step: usize, note: String) {
+    pub fn note_stand(&mut self, step: usize, fault: Fault) {
         if self.spans.len() > step && self.stand_notes.iter().all(|(i, _)| *i != step) {
-            self.stand_notes.push((step, note));
+            self.stand_notes.push((step, fault));
             self.stand_notes.sort_by_key(|(i, _)| *i);
         }
     }
 
     /// The stand's notes on the readings so far, in step order, for the
     /// notes under the test's table.
-    pub fn stand_notes(&self) -> impl Iterator<Item = &str> {
-        self.stand_notes.iter().map(|(_, n)| n.as_str())
+    pub fn stand_notes(&self) -> impl Iterator<Item = String> + '_ {
+        (self.stand_notes.iter()).map(|(i, f)| f.words(&self.row_label(*i)))
     }
 
-    /// The stand's note on step `step`'s reading, where it flagged it:
-    /// kept with that step's entry in the take's session file (#3053).
-    pub fn stand_note(&self, step: usize) -> Option<&str> {
-        (self.stand_notes.iter())
-            .find(|(i, _)| *i == step)
-            .map(|(_, n)| n.as_str())
+    /// The stand's note on step `step`'s reading, where it flagged it,
+    /// to keep with the take (#3053).
+    pub fn stand_flag(&self, step: usize) -> Option<StandNote> {
+        let (_, fault) = self.stand_notes.iter().find(|(i, _)| *i == step)?;
+        Some(StandNote {
+            position: Some(self.order.get(step)?.core().file_code().to_string()),
+            start_s: None,
+            end_s: None,
+            fault: fault.clone(),
+        })
     }
 
     /// Step `step`'s position as its row in the test's table names it,
@@ -2910,7 +2918,7 @@ pub(crate) fn test_table(
         complication_grid(ui, t, status, live);
     } else {
         let mut shown = table_in(t.readings_so_far(), t.kind, t.order());
-        shown.notes.extend(t.stand_notes().map(String::from));
+        shown.notes.extend(t.stand_notes());
         table_grid(ui, (id, t.kind), &shown, status, live);
     }
 }
@@ -2956,8 +2964,8 @@ fn this_take_marked(ui: &mut egui::Ui, (f, m): (&FreeTable, &FreeMarks), card: &
     free_grid_marked(ui, f, m);
     // The stand's notes kept with the take, after core's (#3053).
     let notes: Vec<String> = (f.beat_error_note.iter())
-        .chain(&m.stand_notes)
         .cloned()
+        .chain(Kind::Positions.stand_words(&m.stand_notes))
         .collect();
     fact_lines(ui, (f.beat_error_max.as_deref(), f.dvh), &notes);
 }
@@ -3200,11 +3208,9 @@ pub fn kept_table(full: &FullWind) -> Table {
 /// order measured: under its table wherever it shows, as they showed
 /// under the test's.
 pub fn kept_notes(full: &FullWind) -> Vec<String> {
-    timegrapher_core::session::distinct_notes(
-        full.positions
-            .iter()
-            .filter_map(|k| k.stand_note.as_deref()),
-    )
+    let rows = full.positions.iter();
+    let notes: Vec<StandNote> = rows.flat_map(|k| k.stand_notes.clone()).collect();
+    Kind::Positions.stand_words(&notes)
 }
 
 /// [`kept_table`] with its rows in `order`, the rows of the table it sits

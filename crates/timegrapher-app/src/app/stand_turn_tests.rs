@@ -9,8 +9,9 @@ use crate::app::tests::{queued_capture, synthetic};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use timegrapher_core::session::Position as StandPosition;
+use timegrapher_core::stand::note;
 
-/// What the stand was asked, in order: "turn DU", "start", "end DU".
+/// What the stand was asked, in order: "turn CH", "start", "end".
 pub(crate) type Log = Arc<Mutex<Vec<String>>>;
 
 /// How [`TestStand::open`] opens a stand in a test on this thread: a
@@ -164,7 +165,7 @@ pub(crate) fn open_fakes_with(log: &Log, faults: &[Fault]) {
 struct Fake {
     log: Log,
     fail_at: Option<StandPosition>,
-    noted: Option<String>,
+    noted: Option<&'static str>,
     /// While set, a turn waits for the stop flag, as a long move would.
     slow: Option<Arc<AtomicBool>>,
     /// A turn to this position arrives once the flag is set.
@@ -207,6 +208,14 @@ impl Fake {
     }
 }
 
+/// The fault of a reading a [`Fake`] flags, and its words after the label.
+const NOTED: note::Fault = note::Fault::Moved {
+    deg: 2.5,
+    allowed_deg: 1.0,
+};
+const NOTED_WORDS: &str = "the stand moved 2.5° while this position was measured, more than the \
+                           1° a reading allows.";
+
 /// Why a [`Fake`] that slipped fails.
 pub(crate) const SLIPPED: &str = "the stand's rotation servo is at +62°, not at +90°";
 
@@ -246,9 +255,9 @@ impl Drive for Fake {
         self.log.lock().unwrap().push("start".into());
         self.refuse_start.clone().map_or(Ok(()), Err)
     }
-    fn reading_ends(&mut self, label: &str) -> Option<String> {
-        self.log.lock().unwrap().push(format!("end {label}"));
-        (self.noted.as_deref() == Some(label)).then(|| format!("{label}: the stand moved."))
+    fn reading_ends(&mut self) -> Option<note::Fault> {
+        self.log.lock().unwrap().push("end".into());
+        (self.noted == Some(self.at.as_str())).then_some(NOTED)
     }
     fn visit_starts(&mut self) -> Result<(), String> {
         let what = format!("starts {}", self.at);
@@ -422,10 +431,10 @@ fn the_stand_turns_the_watch_through_a_positions_test() {
     follow_until(&mut app, 200.0, |a| a.bench.test.stand.is_none());
     let log = log.lock().unwrap().clone();
     let mut want = Vec::new();
-    for (i, p) in guided::ORDER.iter().enumerate() {
+    for p in guided::ORDER.iter() {
         want.push(format!("turn {}", p.core().code()));
         want.push("start".to_string());
-        want.push(format!("end {}", test_of(&app).row_label(i)));
+        want.push("end".to_string());
     }
     assert_eq!(log, want);
 }
@@ -473,7 +482,7 @@ fn a_reading_the_stand_moved_during_is_noted() {
     let mut stand = fake(&log);
     let test = guided::Test::new().timed(0.5, 2.0);
     let label = test.row_label(0);
-    stand.noted = Some(label.clone());
+    stand.noted = Some(guided::ORDER[0].core().code());
     let (mut app, _gone) = bench_with(test, stand, "noted");
     follow_until(&mut app, 100.0, |a| !moving(a));
     for t in [100.0, 100.25, 101.0, 102.6] {
@@ -483,8 +492,8 @@ fn a_reading_the_stand_moved_during_is_noted() {
     follow_until(&mut app, 102.6, |a| {
         test_of(a).stand_notes().count() == 1 && test_of(a).step == 1
     });
-    let note = test_of(&app).stand_notes().next().unwrap().to_string();
-    assert_eq!(note, format!("{label}: the stand moved."));
+    let note = test_of(&app).stand_notes().next().unwrap();
+    assert_eq!(note, format!("{label}: {NOTED_WORDS}"));
     // Restart of the second position part way: its reading is given up.
     app.follow_stand_at(Some(103.5));
     app.apply_guided_action(guided::Action::Redo, 103.6);
@@ -492,11 +501,7 @@ fn a_reading_the_stand_moved_during_is_noted() {
     app.stand_test_ended();
     follow_until(&mut app, 103.7, |a| a.bench.test.stand.is_none());
     let log = log.lock().unwrap().clone();
-    assert_eq!(
-        &log[log.len() - 2..],
-        ["start", "end "],
-        "given up, unlabelled"
-    );
+    assert_eq!(&log[log.len() - 2..], ["start", "end"], "given up");
     assert_eq!(test_of(&app).stand_notes().count(), 1);
 }
 
@@ -541,11 +546,10 @@ fn a_stand_that_fails_part_way_stops_the_test() {
         )
     );
     let first = format!("turn {}", guided::ORDER[0].core().code());
-    let label = test_of(&app).row_label(0);
     let next = format!("turn {}", guided::ORDER[1].core().code());
     assert_eq!(
         *log.lock().unwrap(),
-        [first, "start".into(), format!("end {label}"), next]
+        [first, "start".into(), "end".into(), next]
     );
 }
 
@@ -862,8 +866,8 @@ impl Drive for RefusesAgain {
             _ => Err(self.why.into()),
         }
     }
-    fn reading_ends(&mut self, label: &str) -> Option<String> {
-        self.fake.reading_ends(label)
+    fn reading_ends(&mut self) -> Option<note::Fault> {
+        self.fake.reading_ends()
     }
     fn confirmed(&self) -> bool {
         self.fake.confirmed()
@@ -911,11 +915,10 @@ fn a_reading_refused_after_measure_again_says_stopped() {
         ))
     );
     let first = format!("turn {}", guided::ORDER[0].core().code());
-    // The first reading given up ends with no step's label, then the
-    // second start is refused.
+    // The first reading given up ends, then the second start is refused.
     assert_eq!(
         *log.lock().unwrap(),
-        [first.as_str(), "start", "end ", "start"]
+        [first.as_str(), "start", "end", "start"]
     );
 }
 
@@ -1188,49 +1191,75 @@ fn set_up_after_a_no_waits_only_for_listening() {
     assert!(app.stands.setup.is_none());
 }
 
-/// A reading the stand flagged stays flagged once kept (#3053): its
-/// entry in the take's session file carries core's note and the others
-/// none, and the take opened again has the note for under its table.
+/// A reading the stand flagged stays flagged once kept (#3053): the saved
+/// take's `session.json` has its fault, position and stretch, and its
+/// session file nothing v1.2.1 doesn't know (#3801). Opened again, the
+/// take has the note, on that stretch.
 #[test]
-fn a_flagged_reading_keeps_its_note_in_the_session_file() {
+fn a_flagged_reading_keeps_its_note_with_the_take() {
+    use crate::app::tests::reopened;
     let log = Log::default();
     let mut stand = fake(&log);
     let test = guided::Test::new().timed(0.5, 2.0);
     let label = test.row_label(1);
-    stand.noted = Some(label.clone());
+    stand.noted = Some(guided::ORDER[1].core().code());
     let (mut app, _gone) = bench_with(test, stand, "kept-note");
     let t = run_through(&mut app, 3);
     follow_until(&mut app, t, |a| test_of(a).stand_notes().count() == 1);
-    let note = format!("{label}: the stand moved.");
     // The sound kept, so the test's stretches are in the take's seconds.
-    let kept = std::env::temp_dir().join(format!("otg-stand-kept-note-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&kept);
-    let mut r = Recorder::start(&kept, app.info("test", 8000, 16)).unwrap();
-    r.write(&timegrapher_core::capture::Block {
-        samples: vec![0.0; 8000 * 120],
-        at: std::time::SystemTime::now(),
-    })
-    .unwrap();
+    let base = std::env::temp_dir().join(format!("otg-stand-kept-note-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mut r = Recorder::start(&base.join("rec"), app.info("test", 8000, 16)).unwrap();
+    let sound = timegrapher_core::synth::SynthConfig {
+        duration_s: 120.0,
+        sample_rate: 8000,
+        ..Default::default()
+    };
+    let sound = timegrapher_core::synth::generate(&sound, |_| 280.0, |_| 0.0);
+    let start = std::time::SystemTime::now();
+    for (second, samples) in (1..).zip(sound.samples.chunks(8000)) {
+        r.write(&timegrapher_core::capture::Block {
+            samples: samples.to_vec(),
+            at: start + Duration::from_secs(second),
+        })
+        .unwrap();
+    }
     app.bench.session.recorder = Some(r);
-    let m = app.take_manifest();
+    // Kept as its analysis alone first, then with its sound: both have it.
+    app.start_analysis_save(&base.join("analysis"));
+    let since = Instant::now();
+    while app.bench.keeping.analysis_save.is_some() && since.elapsed().as_secs() < 120 {
+        app.poll();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let (analysis, _) = app.bench.keeping.analysis_kept_to.clone().expect("kept");
+    app.save_into(&base.join("saved"));
+    app.wait_for_save();
+    let take = app.bench.session.saved_to().unwrap().to_path_buf();
     app.bench.session.discard_recording();
-    let _ = std::fs::remove_dir_all(&kept);
-    let kept: Vec<Option<String>> = (m.recordings.iter())
-        .map(|e| e.stand_note.clone())
+    let text = std::fs::read_to_string(take.join(MANIFEST)).unwrap();
+    assert!(!text.contains("stand_note"), "{text}");
+    let m: Manifest = toml::from_str(&text).unwrap();
+    let notes = note::in_folder(&take);
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].fault, NOTED);
+    assert_eq!(note::in_folder(&analysis), notes);
+    let on: Vec<bool> = (m.recordings.iter())
+        .map(|e| notes[0].overlaps(e.start_s, e.end_s))
         .collect();
-    assert_eq!(kept, [None, Some(note.clone()), None]);
-    let text = toml::to_string_pretty(&m).unwrap();
-    assert_eq!(text.matches("stand_note = ").count(), 1, "{text}");
-    // Opened again, the note is the take's, for under its table.
-    let back: Manifest = toml::from_str(&text).unwrap();
-    let mut opened = synthetic(20.0, 0.0);
-    opened.apply_manifest(&back, &back.recordings, None);
-    assert_eq!(opened.bench.take.stand_notes, [note]);
+    assert_eq!(on, [false, true, false]);
+    let opened = reopened(&take);
+    assert_eq!(opened.bench.take.stand_notes, notes);
+    assert_eq!(
+        guided::Kind::Positions.stand_words(&notes),
+        [format!("{label}: {NOTED_WORDS}")]
+    );
+    let _ = std::fs::remove_dir_all(&base);
 }
 
-/// A take opened with a stand's note kept on an entry shows it under the
-/// take's tables (#3053); a new take after it, and the next take opened
-/// with none, show none (Vernon 310).
+/// A take opened with a stand's note kept as finished words on an entry,
+/// as before #3191, shows it under the take's tables (#3053); a new take
+/// after it, and the next take opened with none, show none (Vernon 310).
 #[test]
 fn an_opened_take_brings_its_stand_note_back() {
     use crate::app::tests::opened_recording;
@@ -1247,10 +1276,10 @@ fn an_opened_take_brings_its_stand_note_back() {
     );
     std::fs::write(base.join("flagged").join(MANIFEST), manifest).unwrap();
     let mut app = opened_recording(&base.join("flagged"), "audio-001.wav", 40.0);
-    assert_eq!(app.bench.take.stand_notes, [note]);
     let ctx = egui::Context::default();
     let marks = app.free_marks(&app.free_table(&ctx).unwrap());
-    assert_eq!(marks.stand_notes, [note]);
+    let shown = guided::Kind::Positions.stand_words(&marks.stand_notes);
+    assert_eq!(shown, [note]);
     app.new_session();
     assert!(app.bench.take.stand_notes.is_empty());
     let plain = opened_recording(&base.join("plain"), "take.wav", 20.0);

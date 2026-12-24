@@ -260,6 +260,61 @@ fn a_turn_the_stand_cant_make_stops_listening() {
     assert_eq!(app.bench.take.position, Position::DialUp, "the next take's");
 }
 
+/// #3742: a stand unplugged as it turns stops a kept take, and the save
+/// that follows doesn't cover why: it is said under it. With no error to
+/// read, the save is said alone, as ever.
+#[test]
+fn the_save_after_a_failed_turn_doesnt_cover_why_it_stopped() {
+    let log = Log::default();
+    open_fakes_failing_at(&log, CorePosition::H9);
+    let (mut app, _gone) = listening("save-after-fault");
+    let kept = std::env::temp_dir().join(format!("otg-after-fault-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&kept);
+    let id = app.station().stand.clone().unwrap();
+    app.stands.connected = Some(vec![found(&id)]);
+    app.stand_motion(&id).set_lost(false);
+    let mut r = Recorder::start(&kept.join("new"), app.info("test", 8000, 16)).unwrap();
+    r.write(&timegrapher_core::capture::Block {
+        samples: vec![0.0; 8000],
+        at: std::time::SystemTime::now(),
+    })
+    .unwrap();
+    app.bench.session.recorder = Some(r);
+    // A Quick Listen take saved once: Stop saves it again by itself.
+    app.bench.recording.quick_listen = true;
+    app.save_into(&kept.join("saved"));
+    app.wait_for_save();
+    let said = |a: &TimegrapherApp| a.message.clone().unwrap();
+    assert!(said(&app).0.starts_with("Saved ") && !said(&app).1);
+    assert!(app.kept_take() && app.running());
+
+    app.pick_position(Position::CrownDown);
+    let now = heard(&app) + 3.0;
+    follow_until_let_go(&mut app, Some(now));
+    assert!(!app.running(), "listening stopped");
+    let why = said(&app);
+    assert!(why.1 && why.0.starts_with("The stand couldn't turn the watch\n"));
+    assert!(app.bench.keeping.saving.is_some(), "saving as it stopped");
+    app.wait_for_save();
+    let (all, error) = said(&app);
+    assert!(error, "still red: {all}");
+    let saved = all.strip_prefix(&format!("{}\n", why.0));
+    assert!(saved.is_some_and(|s| s.starts_with("Saved ")), "{all}");
+    // Saved again, it is said once, not a line more each time.
+    app.save_into(&kept.join("saved"));
+    app.wait_for_save();
+    assert_eq!(said(&app), (all, true));
+    // A save that failed is put right by the next: nothing of it stays.
+    app.save_failed(Streamed::No, &kept, "No space left".into());
+    assert!(said(&app).1);
+    app.save_into(&kept.join("saved"));
+    app.wait_for_save();
+    let (all, error) = said(&app);
+    assert!(!error && all.starts_with("Saved "), "{all}");
+    app.bench.session.discard_recording();
+    let _ = std::fs::remove_dir_all(&kept);
+}
+
 /// The turning line goes once the stand is there only if it is still the
 /// one shown: a message since stays.
 #[test]
