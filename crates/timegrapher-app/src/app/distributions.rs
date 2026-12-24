@@ -897,16 +897,18 @@ impl RateTwoS {
     pub(super) fn refresh(&mut self, live: &LiveAnalyzer, masked: &[(f64, f64)]) {
         let beats = live.beats();
         let first = beats.first().map(|b| b.time);
+        // The watch heard last's, also once Auto has let it go (#3836).
+        let bph = live.bph_at(live.duration_s());
         if self.first != first
             || self.beats > beats.len()
-            || self.bph != live.bph()
+            || self.bph != bph
             || self.breaks != live.breaks()
             || self.masked != masked
         {
             *self = RateTwoS {
                 stopped: self.stopped,
                 first,
-                bph: live.bph(),
+                bph,
                 breaks: live.breaks().to_vec(),
                 masked: masked.to_vec(),
                 ..Default::default()
