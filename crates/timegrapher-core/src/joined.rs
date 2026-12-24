@@ -224,6 +224,10 @@ pub fn join_parts(parts: &[Part]) -> Option<Joined> {
                 .map(|&t| time(t) - shift_t)
                 .collect()
         };
+        // Its beats' kept sound, which tells noise from a watch where the
+        // scatter alone doesn't ([`crate::measure::no_watch_reason`]): only
+        // at the joined log's sample rate, the one its windows are read at.
+        let same_rate = log.sample_rate == out.sample_rate;
         let mut part_landed = Vec::with_capacity(part.spans.len());
         for &(a, b) in part.spans {
             let b = b.min(log.duration_s);
@@ -289,6 +293,12 @@ pub fn join_parts(parts: &[Part]) -> Option<Joined> {
             );
             out.clipped_beats
                 .extend(within(&log.clipped_beats, a, b, shift_t));
+            out.snippets.extend(
+                log.snippets
+                    .iter()
+                    .filter(|s| same_rate && s.0 >= a && s.0 < b)
+                    .map(|(t, w)| (time(*t) - shift_t, w.clone())),
+            );
             let last = out.beats.last().unwrap();
             out.duration_s = time(b) - shift_t;
             part_landed.push(Some((time(a) - shift_t, out.duration_s)));
@@ -448,6 +458,36 @@ mod tests {
         // The join is a cut, at the second stretch's start on the clock.
         assert_eq!(cuts.len(), 1, "{cuts:?}");
         assert!((cuts[0].audio_s - (50.0 * 1.0001 + JOIN_S)).abs() < 1e-9);
+    }
+
+    /// The kept sound of the joined beats comes along, each window at its
+    /// own beat's time ([`BeatLog::beat_sound`] finds it there) and on its
+    /// side, on the take's clock too; a part at another sample rate brings
+    /// its beats without it.
+    #[test]
+    fn a_join_keeps_its_beats_sound() {
+        let mut log = log();
+        // Each window holds its beat's side.
+        let side = |b: &Beat| b.index.rem_euclid(2) as f32;
+        log.snippets = log.beats.iter().map(|b| (b.time, vec![side(b)])).collect();
+        let other = BeatLog {
+            sample_rate: 44_100,
+            ..log.clone()
+        };
+        let clock = ClockFit::fixed(-100.0, 200.0);
+        let part = |log| Part {
+            log,
+            spans: &[(10.2, 40.0), (100.0, 190.0)],
+            breaks: &[],
+            clock: Some(&clock),
+        };
+        let joined = join_parts(&[part(&log), part(&other)]).unwrap().log;
+        let (heard, rest) = joined.beats.split_at(joined.beats.len() / 2);
+        assert_eq!(joined.snippets.len(), heard.len());
+        for ((t, w), b) in joined.snippets.iter().zip(heard) {
+            assert!((t - b.time).abs() < 1e-9 && w == &[side(b)], "{t}: {b:?}");
+        }
+        assert!(!rest.is_empty());
     }
 
     fn manifest(text: &str) -> Manifest {

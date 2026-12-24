@@ -69,6 +69,9 @@ pub struct LongConfig {
     /// statistically certain and still not worth reporting.
     pub min_explained: f64,
     pub wheels: Vec<Wheel>,
+    /// Seconds of the log's time not read ([`crate::heard_read::HeardRead::unread_s`]),
+    /// which hold no beats to expect.
+    pub unread_s: f64,
 }
 
 /// The slow change [`detrend`] takes out by default: a 30-minute running
@@ -85,6 +88,7 @@ impl Default for LongConfig {
             false_alarm: 0.01,
             min_explained: 0.005,
             wheels: Vec::new(),
+            unread_s: 0.0,
         }
     }
 }

@@ -87,6 +87,12 @@ pub struct Config {
     /// as full wind (#1665): hours are then from the take's start
     /// ([`hours_since_wind`]).
     pub wind_h: Option<f64>,
+    /// From each of these seconds of the time read on, what to add to be
+    /// seconds from the take's first sound
+    /// ([`crate::heard_read::HeardRead::time_out`]): its hours count from
+    /// there. None where the time read is that already.
+    #[serde(skip)]
+    pub time_out: Vec<(f64, f64)>,
     /// Length of the stretches the distributions are also counted over,
     /// seconds; 0 counts the whole take only.
     pub stretch_s: f64,
@@ -110,6 +116,7 @@ impl Default for Config {
             outlier_sigma: 6.0,
             max_points: 600,
             wind_h: None,
+            time_out: Vec::new(),
             stretch_s: 3600.0,
         }
     }
@@ -318,15 +325,15 @@ pub struct Changes {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Trend {
-    /// Slope, units per hour, and the share of the variance a straight
-    /// line explains.
+    /// Slope, units per hour of the take ([`Config::time_out`]), and the
+    /// share of the variance a straight line over the time read explains.
     pub per_hour: f64,
     pub explained: f64,
     /// The share a smooth curve (a quadratic) explains, which also covers
     /// a rise and fall.
     pub curve_explained: f64,
     /// The curve at the start and the end, and its turning point when
-    /// that falls inside the take (time, value).
+    /// that falls inside the take (time from the take's start, value).
     pub start: f64,
     pub end: f64,
     pub turn: Option<(f64, f64)>,
@@ -1240,19 +1247,22 @@ pub fn check_series(
     }
 
     // Straight-line trend.
-    let (mut sx, mut sy, mut sxx, mut sxy, mut c) = (0.0, 0.0, 0.0, 0.0, 0.0);
-    for (i, &v) in y.iter().enumerate() {
-        if v.is_finite() {
-            let t = g.time(i);
-            sx += t;
-            sy += v;
-            sxx += t * t;
-            sxy += t * v;
-            c += 1.0;
+    let straight = |time: &dyn Fn(usize) -> f64| {
+        let (mut sx, mut sy, mut sxx, mut sxy, mut c) = (0.0, 0.0, 0.0, 0.0, 0.0);
+        for (i, &v) in y.iter().enumerate() {
+            if v.is_finite() {
+                let t = time(i);
+                sx += t;
+                sy += v;
+                sxx += t * t;
+                sxy += t * v;
+                c += 1.0;
+            }
         }
-    }
-    let slope = (c * sxy - sx * sy) / (c * sxx - sx * sx).max(1e-300);
-    let icpt = (sy - slope * sx) / c;
+        let slope = (c * sxy - sx * sy) / (c * sxx - sx * sx).max(1e-300);
+        (slope, (sy - slope * sx) / c)
+    };
+    let (slope, icpt) = straight(&|i| g.time(i));
     let line: Vec<f64> = (0..y.len()).map(|i| icpt + slope * g.time(i)).collect();
     let (ft, fy): (Vec<f64>, Vec<f64>) = (0..y.len())
         .filter(|&i| y[i].is_finite())
@@ -1264,7 +1274,7 @@ pub fn check_series(
     let (t_a, t_b) = (ft[0], ft[ft.len() - 1]);
     let vertex = -qc[1] / (2.0 * qc[2]);
     let trend = Trend {
-        per_hour: slope * 3600.0,
+        per_hour: straight(&|i| cfg.take_s(g.time(i))).0 * 3600.0,
         explained: explained(y, &line),
         curve_explained: explained(y, &curve),
         start: curve_at(t_a),
@@ -1272,7 +1282,7 @@ pub fn check_series(
         turn: (qc[2] != 0.0
             && vertex > t_a + 0.1 * (t_b - t_a)
             && vertex < t_b - 0.1 * (t_b - t_a))
-            .then(|| (vertex, curve_at(vertex))),
+            .then(|| (cfg.take_s(vertex), curve_at(vertex))),
         p_value: family::trend_p(y, explained(y, &curve)),
         significant: false,
         named: false,
@@ -2750,7 +2760,7 @@ fn isochronism_curve(rate: &Grid, amp: &Grid, noise: &[f64], cfg: &Config) -> Is
         .collect();
     let pairs: Vec<(f64, f64, f64)> = kept
         .iter()
-        .map(|&i| (x.y[i], y.y[i], y.time(i) / 3600.0))
+        .map(|&i| (x.y[i], y.y[i], cfg.take_s(y.time(i)) / 3600.0))
         .collect();
     // The slope from every reading, none smoothed, so a short swing of
     // amplitude counts, read off the amplitude's noise (#651).

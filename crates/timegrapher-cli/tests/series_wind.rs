@@ -87,12 +87,12 @@ fn series_takes_the_wind_from_the_takes_session_file() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Hours are counted along the sound read, so a take read with time left
-/// out before or inside it takes no wind from its session file: two
-/// positions with a gap between, joined end to end, and a file alone that
-/// isn't the take's first (Norm on #3802). `--wind-h` still gives one.
+/// Hours count the time left out between a take's positions, so two with a
+/// gap between them take the session file's wind (#3823). The time before a
+/// file alone that isn't the take's first is not known, so it takes none
+/// (Norm on #3802).
 #[test]
-fn series_takes_no_wind_where_time_is_left_out() {
+fn series_takes_the_wind_only_where_the_time_before_is_known() {
     let dir = std::env::temp_dir().join(format!("tg-series-wind-left-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -119,8 +119,8 @@ fn series_takes_no_wind_where_time_is_left_out() {
         doc["input"]["settings"]["wind_h"].clone()
     };
     session(entry("a.wav", "DU", 0) + &entry("a.wav", "CL", 40));
-    assert!(wind("a.wav", &[]).is_null(), "two positions with a gap");
-    assert_eq!(wind("a.wav", &["--wind-h", "2"]), 2.0);
+    assert_eq!(wind("a.wav", &[]), 2.0, "two positions with a gap");
+    assert_eq!(wind("a.wav", &["--wind-h", "3"]), 3.0);
     session(entry("a.wav", "DU", 0) + &entry("b.wav", "DU", 0));
     assert_eq!(wind("a.wav", &[]), 2.0, "the take's first file");
     assert!(wind("b.wav", &[]).is_null(), "its second file alone");
@@ -136,7 +136,7 @@ fn series_counts_the_time_before_a_late_start() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let wav = dir.join("watch.wav");
-    let out = run(&dir, &["synth", wav.to_str().unwrap(), "--duration", "150"]);
+    let out = run(&dir, &["synth", wav.to_str().unwrap(), "--duration", "750"]);
     assert!(out.status.success());
     // The gap at second 0 is before the take's first sound: not counted.
     let breaks = r#"{"breaks": [{"audio_s": 0.0, "gap_s": 7200.0},
@@ -153,9 +153,21 @@ fn series_counts_the_time_before_a_late_start() {
         let out = run(&dir, &["series", dir.to_str().unwrap(), "--json"]);
         assert!(out.status.success());
         let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
-        let wind = doc["input"]["settings"]["wind_h"].as_f64().unwrap();
-        let want = 2.0 + 1.0 + at / 3600.0;
-        assert!((wind - want).abs() < 1e-3, "{field}: {wind}, not {want}");
+        assert_eq!(doc["input"]["settings"]["wind_h"], 2.0, "the take's own");
+        // The walk's first point is the middle of its 5 min.
+        let wind = doc["walk"]["points"][0]["wind_h"].as_f64().unwrap();
+        // Its first reading can start up to a reading, 10 s, late.
+        let want = 2.0 + 1.0 + (at + 150.0) / 3600.0;
+        assert!((wind - want).abs() < 3e-3, "{field}: {wind}, not {want}");
     }
+    // Nor is it in a folder with no session file.
+    std::fs::remove_file(dir.join("session.toml")).unwrap();
+    let before = r#"{"breaks": [{"audio_s": 0.0, "gap_s": 7200.0}]}"#;
+    std::fs::write(dir.join("session.json"), before).unwrap();
+    let out = run(&dir, &["series", dir.to_str().unwrap(), "--json"]);
+    assert!(out.status.success());
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let t_s = doc["walk"]["points"][0]["t_s"].as_f64().unwrap();
+    assert!((t_s - 150.0).abs() < 10.0, "{t_s}");
     let _ = std::fs::remove_dir_all(&dir);
 }
