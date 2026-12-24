@@ -258,13 +258,14 @@ impl TimegrapherApp {
     /// Why the wind of `take` can't be written now, from the card or from
     /// Set Wind (Felix on #1947): the session's own saved take, whose next
     /// save would undo it, or a take being kept, recorded or read, whose
-    /// session file is about to be replaced. On any bench (#1862).
+    /// session file is about to be replaced. On any bench (#1862). Nor in a
+    /// Watches folder this copy of the app may only read (#3944).
     pub(super) fn take_wind_refused(&mut self, take: &Path) -> Option<String> {
         let held = |a: &mut Self| (a.take_held().as_deref() == Some(take)).then_some(());
         if self.any_bench(held).is_some() {
             return Some(crate::take_wind::HELD.into());
         }
-        self.take_busy(take, true)
+        self.only_reads(take).or_else(|| self.take_busy(take, true))
     }
 
     /// The take `take`'s hours since full wind written into its session
