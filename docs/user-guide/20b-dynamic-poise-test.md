@@ -56,9 +56,9 @@ same test up for the watch picked there, and saves the take into it
    Test · … · 7H30, 2 of 8" as it goes.
 3. While the first position settles and measures, the banner gives the
    amplitude so far ("Amplitude now …"). If it says the amplitude is near
-   219.5°, the heavy spot won't be stated (below): press **Pause**, let the
-   watch down or wind it fully, then press **Resume**, which settles and
-   measures the position again from the start.
+   219.5°, the heavy spot won't be stated (below): press **Stop Test…**,
+   let the watch down or wind it fully, set **Wind** to match, and start
+   again.
 4. When a position is done, the banner names the next one by the hour at
    the top: "Turn the watch 45°, to 7:30 Up (7H30) at the top". Turn it,
    then press **Start 7H30 Measurement**.
