@@ -372,8 +372,9 @@ fn stepped(seconds: f64, turn_s: f64, pieces: &[(f64, Option<f64>)]) -> Timegrap
 /// the other's rate, live and opened alike. Opened, the card names the
 /// last visit's position (`reserve_cycle_card`), in which the take's
 /// session holds no seconds: the run is still read, whole (Vernon 297).
+/// Main only (Norm 263 on #3215).
 #[test]
-fn each_position_reads_only_its_own_seconds_of_the_take() {
+fn each_position_reads_only_its_own_seconds_of_the_take_on_main() {
     let ctx = super::tests::themed();
     let (seconds, turn_s, step_s) = (1200.0, 50.0, 600.0);
     let mut app = stepped(

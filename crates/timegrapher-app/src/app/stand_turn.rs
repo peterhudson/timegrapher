@@ -1561,6 +1561,18 @@ impl TimegrapherApp {
         self.card_test_stand().filter(|s| s.asking())
     }
 
+    /// Whether a stand on this bench waits so ([`Self::asking_stand`]):
+    /// nothing turns until Yes.
+    pub(super) fn stand_asks(&self) -> bool {
+        let test = &self.bench.test;
+        test.stand.as_ref().is_some_and(TestStand::asking)
+            || test
+                .card_turn
+                .as_ref()
+                .is_some_and(card_turn::CardTurn::asking)
+            || (test.reserve_stand.as_ref()).is_some_and(reserve_cycle::ReserveStand::asking)
+    }
+
     /// Before a stand turns the watch for the first time since the app
     /// started or last lost track of it, on any bench: the stand drawn
     /// where its servos read, and the person says whether it matches
@@ -1634,7 +1646,7 @@ impl TimegrapherApp {
             );
         });
         match choice {
-            Some(0) => stand.confirm(true),
+            Some(0) => self.stand_matches(),
             Some(_) => {
                 stand.confirm(false);
                 self.stands.set_up_again = Some(station);

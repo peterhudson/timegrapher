@@ -283,21 +283,7 @@ pub fn breaks(
     listed: Listed,
     mut clock: Option<&mut ClockFit>,
 ) -> breaks::Found {
-    let found = match listed {
-        Listed::Files(files) => {
-            breaks::of_files_on_clock(files, clock.as_deref_mut(), log.sample_rate)
-        }
-        Listed::Session(json) => {
-            let found = match json {
-                Ok(json) => breaks::for_take(json, clock.as_deref(), log.sample_rate),
-                Err(why) => breaks::of_clock(clock.as_deref(), why),
-            };
-            breaks::Found {
-                breaks: breaks::on_clock(found.breaks, clock.as_deref_mut()),
-                ..found
-            }
-        }
-    };
+    let found = listed_breaks(listed, clock.as_deref_mut(), log.sample_rate);
     let all = breaks::with_jumps(found.breaks, &log.jumps);
     // Numbered on by the gaps true time keeps (#646).
     log.by_count = breaks::renumber(
@@ -310,6 +296,22 @@ pub fn breaks(
     breaks::Found {
         breaks: all,
         unlisted: found.unlisted,
+    }
+}
+
+/// The breaks `listed`, placed on the take's `clock` with every clock step
+/// none of them explains.
+fn listed_breaks(listed: Listed, clock: Option<&mut ClockFit>, sample_rate: u32) -> breaks::Found {
+    let found = match listed {
+        Listed::Files(files) => {
+            return breaks::of_files_on_clock(files, clock, sample_rate);
+        }
+        Listed::Session(Ok(json)) => breaks::for_take(json, clock.as_deref(), sample_rate),
+        Listed::Session(Err(why)) => breaks::of_clock(clock.as_deref(), why),
+    };
+    breaks::Found {
+        breaks: breaks::on_clock(found.breaks, clock),
+        ..found
     }
 }
 
@@ -1510,6 +1512,34 @@ pub fn read_clock(
 ) -> Result<ReadClock, String> {
     let (log, format) = ((text, path), (rate, bytes_per_frame));
     read_placed_clock(log, format, duration_s, usb, correction, |_| {})
+}
+
+/// The clock of the recording kept in `dir` as listening has read it, with
+/// no second read of its sound: [`open_entry`]'s, from its clock log with
+/// the breaks its [`RECORD`] lists, the USB lines `usb` heard in it and the
+/// `correction` kept for its input (#3895). Its sound is at `rate` Hz with
+/// `bytes_per_frame`, `duration_s` long.
+pub fn heard_clock(
+    dir: &Path,
+    format: (u32, u32),
+    duration_s: f64,
+    usb: Option<UsbClock>,
+    correction: Option<(f64, String)>,
+) -> Result<ReadClock, String> {
+    let log = dir.join(CLOCK_LOG);
+    let text = fs::read_to_string(&log).map_err(|e| format!("{}: {e}", log.display()))?;
+    let json = breaks::read_session(&dir.join(RECORD));
+    read_placed_clock(
+        (Some(&text), Some(&log)),
+        format,
+        duration_s,
+        || Ok(usb),
+        || Ok(correction),
+        |fit| {
+            let listed = Listed::Session(json.as_ref().map(Option::as_ref).map_err(|w| *w));
+            listed_breaks(listed, fit, format.0);
+        },
+    )
 }
 
 /// [`read_clock`], with the take's breaks put on the clock by `place`:
@@ -3258,6 +3288,60 @@ mod tests {
             (at[0] - 30.0).abs() < 1e-9 && (at[1] - 60.0).abs() < 1e-9,
             "{at:?}"
         );
+    }
+
+    /// The clock of a recording just stopped, read with no sound, is the one
+    /// its saved take opens on (#3895): its log's, its listed breaks placed
+    /// at their own seconds; rated by the USB lines, or, too short to say,
+    /// by the correction kept for its input.
+    #[test]
+    fn a_recordings_clock_reads_with_no_sound_as_its_take_opens() {
+        let dir = std::env::temp_dir().join(format!("tg-heard-clock-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        // A card 100 ppm fast, a line every 10 s, paused 30 s at 607 s.
+        let put = |length_s: usize| {
+            let mut text = String::from("unix_s,frames\n");
+            for audio_s in (0..=length_s).step_by(10).map(|s| s as f64) {
+                let paused_s = if audio_s > 607.0 { 30.0 } else { 0.0 };
+                let unix_s = 1.7e9 + audio_s * (1.0 - 100e-6) + paused_s;
+                text.push_str(&format!("{unix_s:.6},{}\n", (audio_s * 48_000.0) as u64));
+            }
+            fs::write(dir.join(CLOCK_LOG), text).unwrap();
+        };
+        fs::write(
+            dir.join(RECORD),
+            r#"{"breaks": [{"audio_s": 607.0, "gap_s": 30.0}]}"#,
+        )
+        .unwrap();
+        let usb = |ppm| UsbClock {
+            ppm,
+            lines: 8,
+            spread_ppm: 0.2,
+        };
+        let kept = || Some((40.0, "the kept one".to_string()));
+        let read = |length_s, usb, kept| {
+            heard_clock(&dir, (48_000, 2), length_s, usb, kept).expect("a clock")
+        };
+        put(1200);
+        let r = read(1200.0, None, kept());
+        let fit = r.fit.expect("its log's");
+        assert_eq!(r.from, Some(ClockFrom::Log));
+        assert!((fit.ppm - 100.0).abs() < 0.5, "{}", fit.ppm);
+        let at: Vec<f64> = fit.breaks.iter().map(|b| b.audio_s).collect();
+        assert_eq!(at, [607.0], "at its listed second");
+        let r = read(1200.0, Some(usb(60.0)), None);
+        assert_eq!(
+            (r.from, r.ppm),
+            (Some(ClockFrom::LogRatedByUsb), Some(60.0))
+        );
+        put(30);
+        let r = read(30.0, None, kept());
+        assert_eq!(r.from, Some(ClockFrom::LogRatedByCorrection));
+        assert!(r.source.is_some_and(|s| s.starts_with("the kept one")));
+        fs::remove_file(dir.join(CLOCK_LOG)).unwrap();
+        assert!(heard_clock(&dir, (48_000, 2), 30.0, None, None).is_err());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A pause the take lists that its clock log spans and shows no gap

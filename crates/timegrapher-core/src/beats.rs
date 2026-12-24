@@ -2968,9 +2968,9 @@ mod tests {
     /// follows noise for a few seconds before it finds them again, and the
     /// count across that stretch picks the sides by chance. A whole file
     /// finds the jump from the good beats either side, as live listening
-    /// does, and its side check keeps the sides.
+    /// does, and its side check keeps the sides. Main only (Norm 263 on #3215).
     #[test]
-    fn a_dropout_the_tracker_follows_noise_through_keeps_the_sides() {
+    fn a_dropout_the_tracker_follows_noise_through_keeps_the_sides_on_main() {
         use crate::live::{LiveAnalyzer, LiveConfig};
         use crate::stream::{analyze_samples, StreamConfig};
         use crate::synth::{render_beat, Rng, SynthConfig};

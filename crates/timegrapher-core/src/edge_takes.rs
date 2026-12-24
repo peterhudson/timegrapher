@@ -903,9 +903,9 @@ mod tests {
     /// across it, not from the first minute alone: neither side shows an
     /// unlock or a drop, so the sound says no watch, and `analyze`, a saved
     /// reading and the live card all read no watch (silence_empty_stand's
-    /// first file, #1250).
+    /// first file, #1250). Main only (Norm 263 on #3215).
     #[test]
-    fn five_minutes_of_stand_noise_are_judged_by_their_sound() {
+    fn five_minutes_of_stand_noise_are_judged_by_their_sound_on_main() {
         let samples = silence(300.0, 1);
         let log = crate::stream::analyze_samples(&samples, FS, &Default::default());
         let cfg = crate::amplitude::AmplitudeConfig::default();
@@ -926,8 +926,9 @@ mod tests {
         assert!(!live.watch_heard);
     }
 
+    /// Main only (Norm 263 on #3215).
     #[test]
-    fn stand_noise_reads_no_watch_on_the_seeded_draws() {
+    fn stand_noise_reads_no_watch_on_the_seeded_draws_on_main() {
         let take = all()
             .into_iter()
             .find(|t| t.id == "edge_all_silence")

@@ -1070,9 +1070,9 @@ fn the_isochronism_alone_is_kept_only_where_the_same_is_left_out() {
 }
 
 /// The isochronism read alone, with only an Isochronism pane asking,
-/// counts the beats heard, and the next read steps on them (#2451).
+/// counts the beats heard, and the next read steps on them (#2451). Main only (Norm 263 on #3215).
 #[test]
-fn the_isochronism_alone_counts_beats_heard() {
+fn the_isochronism_alone_counts_beats_heard_on_main() {
     let ctx = egui::Context::default();
     let mut app = heard_in_pieces(&[(false, 180.0), (true, 330.0)]);
     let start = std::time::Instant::now();

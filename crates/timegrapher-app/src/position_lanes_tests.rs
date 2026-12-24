@@ -275,7 +275,9 @@ fn outlines(out: &egui::FullOutput) -> Vec<egui::Rect> {
 #[test]
 fn a_hovered_lane_outlines_its_row_and_leaving_clears_it() {
     let saved = halves();
-    let size = egui::vec2(2000.0, 820.0);
+    // Tall enough that the corner is under every table, the Full Wind
+    // one too.
+    let size = egui::vec2(2000.0, 1200.0);
     let (texts, still, _) = drawn(&saved, size, None, true);
     assert!(outlines(&still).is_empty(), "{:?}", outlines(&still));
     let row = **find(&texts, "Crown Up (CU, 3H)").first().expect("row");

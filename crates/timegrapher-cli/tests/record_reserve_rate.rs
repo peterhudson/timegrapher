@@ -30,9 +30,9 @@ fn synth(dir: &Path, name: &str, seconds: &str, bph: &str) -> PathBuf {
 
 /// 32 s of 72,000 clicks (Auto's first lock), then 620 s of a 28,800
 /// watch: the test runs the whole file and ends by hand. Held at the
-/// first lock, it ended as stopped 600 s after the clicks.
+/// first lock, it ended as stopped 600 s after the clicks. Main only (Norm 263 on #3215).
 #[test]
-fn a_first_lock_on_noise_does_not_end_the_test_as_stopped() {
+fn a_first_lock_on_noise_does_not_end_the_test_as_stopped_on_main() {
     let d = std::env::temp_dir().join(format!("tg-reserve-rate-{}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
     fs::create_dir_all(&d).unwrap();
@@ -168,9 +168,9 @@ fn a_tests_run_is_read_at_the_tests_rate() {
 /// #2543's file C: 100 s of a 28,800 watch, then 700 s of silence, a
 /// real stop. The take and the test read it at the one rate, so it is
 /// written as it was before the fix: stopped, the last beat the watch's
-/// last tick (99.92 s at #2542's head).
+/// last tick (99.92 s at #2542's head). Main only (Norm 263 on #3215).
 #[test]
-fn a_real_stop_read_at_the_tests_rate_stays_as_it_was() {
+fn a_real_stop_read_at_the_tests_rate_stays_as_it_was_on_main() {
     let (session, doc) = reserve_run("file-c", &[("100", Some("28800")), ("700", None)]);
     let r = published(&session, &doc);
     assert_eq!(r["ending"], "stopped", "{r}");

@@ -486,7 +486,11 @@ impl TimegrapherApp {
         if held.is_empty() {
             return;
         }
-        applog::info("E-STOP: every stand stopped and held");
+        // One press is said once: it stops all again at the frame's end
+        // (#3609).
+        if !held.iter().all(|&i| self.e_stop_holds(i)) {
+            applog::info("E-STOP: every stand stopped and held");
+        }
         for b in 0..self.bench_count() {
             self.with_bench(b, |a| {
                 if !a.bench.take_only && held.contains(&a.bench.station) {
@@ -645,7 +649,8 @@ impl TimegrapherApp {
         self.plan_hold(plan_run::plan_clock());
         // The card's turn no longer goes on: the status bar says so
         // (Walter 253 on #3289).
-        if self.bench.test.card_turn.is_some() {
+        let said = (self.message.as_ref()).is_some_and(|(m, _)| m == HELD_LINE);
+        if self.bench.test.card_turn.is_some() && !said {
             self.info_msg(HELD_LINE.into());
         }
         let Some(now) = self.bench.recording.live.as_ref().map(|l| l.duration_s()) else {

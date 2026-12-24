@@ -933,6 +933,62 @@ fn a_kept_trial_sets_the_next_kept_test_against_it() {
     );
 }
 
+/// The test on the Bench is set against the trial from its start to its
+/// end: its take's folder is listed while it runs and marked as a Dynamic
+/// Poise Test's only as it ends, and the answer is there before and after,
+/// with no other take opened (#3903).
+#[test]
+fn a_test_on_the_bench_keeps_its_answer_as_its_take_is_marked() {
+    let Kept {
+        mut app,
+        base,
+        made,
+        newer,
+        trial,
+        ..
+    } = two_kept_tests("3903");
+    let ctx = egui::Context::default();
+    let readings = app.free_table(&ctx).expect("its stops").upright.0;
+    let mark = newer.join(library::POISE_TEST_FILE);
+    let text = std::fs::read_to_string(&mark).unwrap();
+    std::fs::remove_file(&mark).unwrap();
+    // Opened with no test on the Bench, a take not marked is no poise test.
+    app.poise_balance_in(&ctx, &readings, Some(180.0));
+    let found = app.bench.test.poise_trial.found.as_ref().unwrap();
+    assert!(found.1.is_none(), "no trial for another take");
+    app.bench.test.guided = Some(guided::Test::poise());
+    let running = answered(&mut app, &ctx, &readings);
+    assert_eq!(running.trial, Some(trial.clone()), "while it runs");
+    // "Stop here" waits for its end, the trial with it.
+    let stop_here = |app: &mut TimegrapherApp| {
+        let answer = app.bench.test.poise_trial.answer.as_mut().unwrap();
+        answer.1.as_mut().unwrap().outcome = Outcome::Done;
+        let said = app.poise_balance_in(&ctx, &readings, Some(180.0));
+        assert_eq!(said.trial.is_some(), said.correction.is_some());
+        said.correction.map(|c| c.outcome)
+    };
+    assert_eq!(stop_here(&mut app), None, "with stops left");
+    app.bench.test.guided.as_mut().unwrap().end_unread();
+    assert_eq!(stop_here(&mut app), Some(Outcome::Done), "ended");
+    // Marked, as the save at its end does.
+    std::fs::write(&mark, text).unwrap();
+    // At once: the test before isn't read again.
+    let ended = app.poise_balance_in(&ctx, &readings, Some(180.0));
+    assert_eq!(ended.trial, Some(trial), "once it has ended");
+    let texts = [running, ended].map(|b| b.correction.expect("an answer").text);
+    assert_eq!(texts[0], texts[1]);
+    // Looked for again after a read that failed, its files as they were:
+    // read again, not left unread.
+    let st = &mut app.bench.test.poise_trial;
+    (st.read, st.rev) = (Some(Err("not read".into())), st.rev + 1);
+    assert!(answered(&mut app, &ctx, &readings).trial.is_some());
+    drop(app);
+    let _ = (
+        std::fs::remove_dir_all(&base),
+        std::fs::remove_dir_all(&made),
+    );
+}
+
 /// The kept tests a trial is worked out from are read at their own beat
 /// rate, never the Bench's, and at the lift of the test on show, so the
 /// fit's one lift scale holds (#2879, Norm 144 on #2909): the older
