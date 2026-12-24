@@ -462,6 +462,9 @@ impl TimegrapherApp {
             Some(e @ (Ending::Limit | Ending::StopNotConfirmed)) if !met => {
                 Some(format!("{}\n{}.", plan::words::PLAN_STOPPED, e.text()))
             }
+            // Its time over with no sound at all: no take is kept, so it
+            // isn't done (Walter 297 on #3861).
+            _ if self.nothing_heard() => Some(self.input_stopped()),
             _ => None,
         };
         let stopped = !met && ending == Some(Ending::Stopped);
@@ -1008,9 +1011,9 @@ impl TimegrapherApp {
     }
 
     /// Stop Plan…'s body and its default button, by whether a take is
-    /// being made now (Hugh 160 on #3095).
+    /// being made now (Hugh 160 on #3095): none is before any sound came.
     pub(super) fn stop_plan_words(&self) -> (&'static str, &'static str) {
-        if self.plan_take_under_way() {
+        if self.plan_take_under_way() && !self.nothing_heard() {
             (STOP_PLAN_BODY, "Keep Measuring")
         } else {
             (STOP_PLAN_WAITING_BODY, "Keep Waiting")

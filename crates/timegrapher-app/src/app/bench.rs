@@ -452,7 +452,7 @@ impl TimegrapherApp {
         self.wait_for_save();
         // Asks waiting on it are let go, but a Stop's save is made below.
         let asked = !std::mem::take(&mut self.bench.keeping.after_save).is_empty();
-        if (streamed || asked) && self.kept_take() {
+        if (streamed || asked) && self.kept_take() && !self.nothing_heard() {
             self.save_again();
             self.wait_for_save();
         }

@@ -336,6 +336,9 @@ impl TimegrapherApp {
             return self.end_reserve();
         }
         self.pause();
+        if self.nothing_heard() {
+            return;
+        }
         // A Positions Test with no watch picked: asked where it goes.
         if self.bench.test.positions_take
             && self.open_watch().is_none()
@@ -359,6 +362,13 @@ impl TimegrapherApp {
         if self.kept_take() {
             self.save_again();
         }
+    }
+
+    /// Whether the session stopped before any sound came: there is nothing
+    /// to keep as a take (#3861).
+    pub(super) fn nothing_heard(&self) -> bool {
+        let r = self.bench.session.recorder.as_ref();
+        self.bench.session.saved_to().is_none() && r.is_some_and(|r| r.duration_s() <= 0.0)
     }
 
     /// Whether the take on the microphone is kept, so Stop saves it with

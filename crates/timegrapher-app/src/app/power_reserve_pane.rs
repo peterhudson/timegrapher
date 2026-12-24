@@ -655,6 +655,15 @@ impl TimegrapherApp {
         // The results go into the take with its sound, through
         // `results_files`.
         self.finish_reserve();
+        // Ended before any sound came: no take (#3861).
+        if self.nothing_heard() {
+            self.bench.recording.kept_live = Default::default();
+            // The test no longer carries on.
+            if self.message.as_ref().is_some_and(|m| m.0 == stall_words()) {
+                self.message = None;
+            }
+            return;
+        }
         // With no watch picked, asked where it goes before it is saved.
         if self.open_watch().is_none() {
             self.bench.test.test_keep = Some(TestKeep::PowerReserve);

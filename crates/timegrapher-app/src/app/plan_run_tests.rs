@@ -228,12 +228,43 @@ impl Bench {
     /// its take kept, and the step with it.
     pub(in crate::app) fn end_test(&mut self, i: usize, now: f64) {
         self.until(now, "the test began", |a| a.guided_running());
+        self.hear_a_second();
         self.app.stop_test();
         self.until(now, "the step ended", |a| {
             let r = &a.bench.test.plan_run.as_ref().unwrap().run;
             r.steps[i].take.is_some()
         });
         self.input = None;
+    }
+}
+
+impl Bench {
+    /// A second of silence taken in where the step under way has heard
+    /// nothing yet: a take with no sound isn't kept (#3861).
+    fn hear_a_second(&mut self) {
+        if self.app.heard_s() > 0.0 {
+            return;
+        }
+        let tx = self.input.clone().expect("the test's input");
+        hear_silence(&mut self.app, &tx, self.clock);
+    }
+}
+
+/// A second of silence stamped `at` sent to `a`'s input by `tx`, and taken
+/// in.
+fn hear_silence(
+    a: &mut TimegrapherApp,
+    tx: &std::sync::mpsc::Sender<Event>,
+    at: std::time::SystemTime,
+) {
+    let to = a.heard_s() + 0.9;
+    let samples = vec![0.0; 48_000];
+    let block = timegrapher_core::capture::Block { samples, at };
+    tx.send(Event::Audio(block)).unwrap();
+    let began = Instant::now();
+    while a.heard_s() < to {
+        assert!(began.elapsed().as_secs() < 10, "a second not taken in");
+        a.poll_for(std::time::Duration::from_millis(50));
     }
 }
 
@@ -452,6 +483,9 @@ fn stop_plan_keeps_the_take_under_way_and_starts_nothing_more() {
     let mut b = bench("stop", &[four_steps()]);
     b.app.start_plan_at(T0);
     b.until(T0, "the test began", |a| a.guided_running());
+    let none_yet = b.app.stop_plan_words().0;
+    assert!(none_yet.starts_with("No take is being made now"));
+    b.hear_a_second();
     assert!(b.app.plan_running());
     // A take is being made: its question says it ends and is kept.
     assert_eq!(
@@ -709,6 +743,7 @@ fn held_then_full(tag: &str, full_began: f64) -> Bench {
     let mut b = bench(tag, &[plan]);
     b.app.start_plan_at(T0);
     b.until(T0, "listening in DU", |a| a.running());
+    b.hear_a_second();
     b.until(T0 + 12.0 * H, "the hold ended", |a| {
         a.bench.test.plan_run.as_ref().unwrap().run.steps[0]
             .take
@@ -870,6 +905,7 @@ fn a_stand_stopping_in_a_test_step_stops_the_plan_saying_why() {
     let mut b = bench("stand-stops", &[four_steps()]);
     b.app.start_plan_at(T0);
     b.until(T0, "the first test began", |a| a.guided_running());
+    b.hear_a_second();
     let why = "the stand's tilt servo is outside its limits";
     b.app.bench.test.guided.as_mut().unwrap().stand_fault = Some(why.into());
     b.until(T0 + 60.0, "the plan stopped", |a| {
@@ -3435,6 +3471,7 @@ fn a_hold_the_e_stop_held_gets_its_time_back() {
     let mut b = bench("e-stop-hold", &[an_hour_held()]);
     b.app.start_plan_at(T0);
     b.until(T0, "listening in CL", |a| a.running());
+    b.hear_a_second();
     let pressed = T0 + 0.25 * H;
     let before = row_words(&b, pressed);
     assert!(
@@ -3465,6 +3502,7 @@ fn a_plan_on_an_unticked_stand_waits_until_it_is_resumed() {
         Some(serde_json::from_str(r#"{"controller":{"sim":2},"bus_ids":[1,2]}"#).unwrap());
     b.app.start_plan_at(T0);
     b.until(T0, "listening in CL", |a| a.running());
+    b.hear_a_second();
     let pressed = T0 + 0.25 * H;
     let before = row_words(&b, pressed);
     assert!(
@@ -3536,6 +3574,7 @@ fn a_hold_set_up_held_gets_its_time_back_or_all_of_it_when_changed() {
         let mut b = bench(&tag, &[an_hour_held()]);
         b.app.start_plan_at(T0);
         b.until(T0, "listening in CL", |a| a.running());
+        b.hear_a_second();
         let pressed = T0 + 0.25 * H;
         let before = row_words(&b, pressed);
         let ctx = set_up_at(&mut b, pressed);
@@ -3695,6 +3734,7 @@ fn a_plan_started_while_held_begins_at_all_clear() {
         "its whole time left"
     );
     b.app.plan_tick_at(cleared + H - 1.0);
+    b.hear_a_second();
     assert!(b.app.running(), "its whole hour");
     b.until(cleared + H, "the hold ended", step_kept);
 }
@@ -4161,6 +4201,7 @@ fn a_test_with_a_rate_and_no_amplitude_goes_on() {
     let mut b = bench("rate-only", &[four_steps()]);
     b.app.start_plan_at(T0);
     b.until(T0, "the test began", |a| a.guided_running());
+    b.hear_a_second();
     b.app.stop_test();
     let read = guided::tests::whole(guided::Test::new(), Some(3.0), None);
     b.app.bench.test.guided = Some(read);
@@ -4559,6 +4600,7 @@ fn quitting_asks_before_it_ends_a_plan() {
         };
         if measuring {
             b.until(due, "began", |a| a.guided_running());
+            b.hear_a_second();
         }
         if hidden {
             b.app.stations.push(Default::default());
@@ -4683,6 +4725,8 @@ fn end_day_after(b: &mut Bench, i: usize, now: f64) {
             a.plan_tick_at(now);
             if a.guided_running() && !stopped {
                 stopped = true;
+                let tx = b.input.as_ref().expect("its input");
+                hear_silence(a, tx, b.clock);
                 a.stop_test();
             }
             kept = a.bench.test.plan_run.as_ref().unwrap().run.steps[1]
@@ -5120,6 +5164,85 @@ fn a_waiting_plan_keeps_its_watch_when_its_last_take_is_moved() {
         assert_eq!((m.lift, m.bph), (Some(46.0), Some(21_600)));
         let _ = std::fs::remove_dir_all(&b.base);
     }
+}
+
+/// A test plan stopped before any sound came leaves no take in the watch
+/// and says nothing of one: its first step a Positions Test, or a Cycle
+/// with its sound or its analysis alone kept (#3861).
+#[test]
+fn a_plan_stopped_before_any_sound_leaves_no_take() {
+    let ways = [
+        ("sound-test", four_steps(), true),
+        ("sound-cycle", six_for(1.0), true),
+        ("sound-analysis", six_for(1.0), false),
+    ];
+    for (tag, plan, keep_sound) in ways {
+        let mut b = bench(tag, &[plan]);
+        b.app.bench.test.reserve_keep_sound = keep_sound;
+        b.app.start_plan_at(T0);
+        b.until(T0, "listening", |a| {
+            a.running() && (a.guided_running() || a.reserve_running())
+        });
+        b.app.message = None;
+        // A run-down says it waits for sound, and that it carries on.
+        b.app.reserve_waits_out(4.0);
+        b.app.stop_plan_at(T0 + 1.0);
+        b.until(T0 + 1.0, "stopped", |a| {
+            a.bench
+                .test
+                .plan_run
+                .as_ref()
+                .unwrap()
+                .run
+                .stopped
+                .is_some()
+        });
+        assert_eq!(takes_kept(&b), 0, "{tag}");
+        assert_eq!(b.run().steps[0].take, None, "{tag}");
+        let said = b.app.message.clone();
+        assert_eq!(said, None, "{tag}");
+        assert!(
+            !b.app.kept_running() && !b.app.needs_save_confirmation(),
+            "{tag}"
+        );
+    }
+}
+
+/// Nor does one whose app quits before any sound came (#3861).
+#[test]
+fn a_plan_quit_before_any_sound_leaves_no_take() {
+    let mut b = bench("quit-no-sound", &[four_steps()]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "listening", |a| a.running() && a.guided_running());
+    b.app.bench_exit(true);
+    assert_eq!(takes_kept(&b), 0);
+}
+
+/// A Cycle whose time is over with no sound at all isn't done: the plan
+/// stops, saying why (Walter 297 on #3861).
+#[test]
+fn a_cycle_that_heard_no_sound_stops_the_plan() {
+    let mut b = bench("cycle-no-sound", &[six_for(1.0)]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "listening", |a| a.running() && a.reserve_running());
+    b.until(T0 + H, "the plan stopped", |a| {
+        a.bench
+            .test
+            .plan_run
+            .as_ref()
+            .unwrap()
+            .stopped_why()
+            .is_some()
+    });
+    let run = b.run();
+    assert!(run.stopped.is_some() && run.steps[0].ended.is_none());
+    assert_eq!(takes_kept(&b), 0);
+}
+
+/// How many takes the watch's folder holds.
+fn takes_kept(b: &Bench) -> usize {
+    let takes = b.watch_dir.join(library::TAKES);
+    std::fs::read_dir(takes).map_or(0, Iterator::count)
 }
 
 #[path = "plan_slip_tests.rs"]

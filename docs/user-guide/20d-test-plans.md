@@ -116,6 +116,7 @@ the plan's title says what:
   position and starts the tests.
 - **Stop Plan…** on the Listen card ends the plan, after asking. The
   step under way ends and its take is kept, with every take before it.
+  One stopped before any sound came leaves no take.
   **Quit** asks the same question first.
 
 ### What Is Kept
