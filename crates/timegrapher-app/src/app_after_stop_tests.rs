@@ -4,7 +4,9 @@
 //! in a Settle (#2977) and the picker's beat rate (#2889).
 use super::whole_tests::opened_take;
 use super::*;
+use std::sync::mpsc::Sender;
 use timegrapher_core::audio::Audio;
+use timegrapher_core::capture::{Block, Event};
 use timegrapher_core::synth::{generate, SynthConfig};
 
 /// Seconds the takes here are paused for.
@@ -20,7 +22,6 @@ fn stopped(
     ppm: f64,
     pause: Option<f64>,
 ) -> TimegrapherApp {
-    use timegrapher_core::capture::{Block, Event};
     let _ = std::fs::remove_dir_all(base);
     std::fs::create_dir_all(base).unwrap();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
@@ -267,7 +268,6 @@ fn listening_on_after_stop_lets_the_stopped_takes_clock_go() {
 /// `test` run on a card 100 ppm fast, two stretches measured, then
 /// Stop, and the Stop read in.
 fn guided_stopped(base: &Path, test: guided::Test) -> TimegrapherApp {
-    use timegrapher_core::capture::{Block, Event};
     let _ = std::fs::remove_dir_all(base);
     std::fs::create_dir_all(base).unwrap();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
@@ -428,4 +428,119 @@ fn after_stop_a_paused_takes_panes_follow_each_change() {
         was = now;
     }
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A session heard from [`hear`], kept under `base` by a recorder `set` up.
+fn kept_session(base: &Path, set: impl FnOnce(&mut Recorder)) -> TimegrapherApp {
+    let _ = std::fs::remove_dir_all(base);
+    std::fs::create_dir_all(base).unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "after stop".into());
+    app.bench.session.listen();
+    let info = app.info("after stop", 48000, 16);
+    let mut r = Recorder::start(&base.join("live"), info).unwrap();
+    set(&mut r);
+    app.bench.session.recorder = Some(r);
+    app
+}
+
+/// Seconds `from` to `to` of a watch at +5 s/d heard on a card 100 ppm
+/// fast: 13.65 s/d on true time.
+fn hear(app: &mut TimegrapherApp, tx: &Sender<Event>, from: usize, to: usize) {
+    static AUDIO: std::sync::OnceLock<Audio> = std::sync::OnceLock::new();
+    let audio = AUDIO.get_or_init(|| watch(28_800, 120.0));
+    for k in from * 50..to * 50 {
+        let us = 3e6 + (k + 1) as f64 * 0.02 * (1.0 - 1e-4) * 1e6;
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_micros(us as u64);
+        let samples = audio.samples[k * 960..(k + 1) * 960].to_vec();
+        tx.send(Event::Audio(Block { samples, at })).unwrap();
+    }
+    while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+}
+
+/// The Rate card's rate, and the strip's clock.
+fn rate_and_clock(app: &TimegrapherApp) -> (f64, Option<f64>) {
+    let rate = app.card_reading().and_then(|r| r.rate_s_per_day);
+    (rate.expect("a rate"), app.take_rate_clock().map(|c| c.ppm))
+}
+
+/// A take whose first hour is in its saved take alone, as listening leaves
+/// one of over an hour, listened to again and stopped: whole nowhere, so
+/// not read again. Its cards and strip are on the card's clock from the
+/// Stop on, as its saved copy opens, and not 8.64 s/d off (#3895); a
+/// guided test's last position measured again (#3012) too (#3888).
+#[test]
+fn a_take_whole_nowhere_at_stop_is_on_the_cards_clock() {
+    let base = base("again");
+    let mut app = kept_session(&base, Recorder::keep_saved_hours_in_copy);
+    let tx = super::tests::queued_capture(&mut app, &base);
+    hear(&mut app, &tx, 0, 60);
+    app.save_into(&base.join("saved"));
+    app.wait_for_save();
+    app.stop();
+    app.save_again();
+    app.wait_for_save();
+    let t = std::time::Instant::now();
+    while app.stop_read_waits().is_some()
+        || app.bench.session.recorder.as_ref().unwrap().releasing()
+    {
+        assert!(t.elapsed().as_secs() < 120, "read, and let go");
+        app.poll_stop_read();
+        app.tidy_recording();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let answer = app.resume_opening();
+    let (c, tx) = super::tests::quiet_input(&base.join("again"));
+    answer.send(Ok(c)).unwrap();
+    app.poll();
+    assert!(app.running(), "{:?}", app.message);
+    app.bench.test.guided = Some(guided::Test::new());
+    hear(&mut app, &tx, 60, 120);
+    app.stop();
+    app.bench_frame(true);
+    assert!(app.stopped_take().is_none(), "whole nowhere");
+    assert!(app.stop_read_waits().is_none(), "no wait");
+    let at_stop = rate_and_clock(&app);
+    app.save_again();
+    app.wait_for_save();
+    app.bench_frame(true);
+    assert_eq!(rate_and_clock(&app), at_stop, "nothing changes after");
+    let dir = app.bench.session.saved_to().expect("saved").to_path_buf();
+    let opened = rate_and_clock(&opened_take(&dir));
+    let _ = std::fs::remove_dir_all(&base);
+    assert!((at_stop.0 - opened.0).abs() < 0.3, "{at_stop:?} {opened:?}");
+    assert!((at_stop.0 - 13.65).abs() < 0.1, "{at_stop:?}");
+    assert_eq!(at_stop.1, opened.1, "the strip's clock");
+}
+
+/// A take kept with no sound can't be read again at Stop: it is on its
+/// clock log's clock then too, where its card has no kept correction, and
+/// back on live's once listened to again (#3895).
+#[test]
+fn a_take_kept_with_no_sound_is_on_the_cards_clock_at_stop() {
+    let base = base("no-sound");
+    let mut app = kept_session(&base, |r| r.without_sound().unwrap());
+    let tx = super::tests::queued_capture(&mut app, &base);
+    hear(&mut app, &tx, 0, 120);
+    app.bench_frame(true);
+    let heard = rate_and_clock(&app);
+    assert!(
+        (heard.0 - 5.0).abs() < 0.1 && heard.1.is_none(),
+        "{heard:?}"
+    );
+    app.stop();
+    app.bench_frame(true);
+    let (rate, ppm) = rate_and_clock(&app);
+    assert!((rate - 13.65).abs() < 0.1, "{rate} {:?}", app.message);
+    assert!((ppm.expect("its log's") - 100.0).abs() < 1.5, "{ppm:?}");
+    let source = app.bench.take.take_clock_source.clone();
+    assert!(source.unwrap_or_default().contains("clock.csv"));
+    let length_s = app.bench.recording.live.as_ref().unwrap().duration_s();
+    let clock = app.bench.take.take_clock.clone().expect("a clock");
+    assert!(clock.witnesses(30.0), "the log's own map, no pause in it");
+    app.bench.session.resume("test").unwrap();
+    app.bench.session.resumed_at(length_s);
+    app.bench_frame(true);
+    let _ = std::fs::remove_dir_all(&base);
+    assert!(rate_and_clock(&app).1.is_none(), "live's again");
 }
