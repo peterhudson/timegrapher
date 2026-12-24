@@ -303,9 +303,11 @@ impl<'a> Cuts<'a> {
 
     /// Where the whole stretch holding `end` (true time) starts: the end
     /// of the latest hole begun by `end`, or `end` itself inside one.
-    /// Minus infinity with no hole by then.
+    /// Minus infinity with no hole by then. A mask that begins at `end`
+    /// holds none of the sound before it, so the stretch up to there is
+    /// read (#3970).
     pub fn stretch_from(&self, end: f64) -> f64 {
-        self.latest_hole_end(end, |_| true)
+        self.latest_hole_end(end, |h| h.kind != HoleKind::Mask || h.start_s < end)
     }
 
     /// The end of the latest hole begun by `end` that `keep` keeps, or
@@ -883,6 +885,10 @@ mod tests {
         assert_eq!(cuts.stretch_from(40.0), 30.0);
         // Inside a mask, at the reading's own time: nothing to read.
         assert_eq!(cuts.stretch_from(65.0), 65.0);
+        // Up to where a mask begins, the sound before it is read (#3970);
+        // up to a break, nothing is, as before.
+        assert_eq!(cuts.stretch_from(60.0), 30.0);
+        assert_eq!(cuts.stretch_from(30.0), 30.0);
         assert_eq!(cuts.stretch_from(75.0), 70.0);
         assert_eq!(cuts.run_cut(&beats, 10.0, 20.0), f64::NEG_INFINITY);
         assert_eq!(cuts.run_cut(&beats, 25.0, 40.0), 30.0);

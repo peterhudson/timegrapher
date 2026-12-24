@@ -2229,6 +2229,7 @@ fn a_poise_takes_row_shows_the_average_its_pane_shows() {
         duration_s: None,
         positions: stops.iter().map(|p| p.code().to_string()).collect(),
         by_position: false,
+        complication_test: None,
         at_end: None,
         power_reserve: None,
         wind_h: None,
