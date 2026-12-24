@@ -199,7 +199,7 @@ fn the_check_keeps_the_beats_every_reading_keeps() {
     let cfg = DiagnoseConfig::default();
     let c = check(&a, &cfg);
     let fs = a.sample_rate as f64;
-    let env = dsp::envelope(&a.samples, fs, &cfg.envelope);
+    let env = dsp::envelope(&a.samples, fs, &cfg.analysis.envelope);
     let (found, _) = beats::detect(&env, fs, c.bph);
     let between = found
         .iter()

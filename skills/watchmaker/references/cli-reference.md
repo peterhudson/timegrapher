@@ -108,10 +108,10 @@ timegrapher doctor [--device NAME] [--card N] [--seconds S] [--file WAV]
 | `--device NAME` | Input to use: part of its name or its id from `devices` (default: system default input) |
 | `--card N` | Linux: ALSA card number or name whose mixer to read (default: from the device, or the only USB card) |
 | `--seconds S` | How long to listen (default 5) |
-| `--file WAV` | Check a recording instead of listening |
+| `--file WAV` | Check a recording instead of listening, read with the beat rate, escapement and other settings `analyze` reads it with. A `session.toml` that can't be read is named on stderr |
 | `--save WAV` | Keep what it heard, with `WAV.json` beside it (device, format, mixer settings) |
 | `--apply` | Run the proposed mixer commands (Linux) and check again. **Only after the person agrees.** |
-| `--bph N` | Beat rate, if the guess is wrong |
+| `--bph N` | Beat rate (default: the take's, for a sound file its folder's `session.toml` lists; else guessed). `input.settings.bph` gives the one used |
 
 JSON body:
 
@@ -134,7 +134,8 @@ JSON body:
 `rate_corrected_s_per_day` (corrected where the recording's USB lines
 apply), `beat_error_ms` with `beat_error_source` (`unlock` or `drop`):
 `analyze`'s reading of the same sound, null where it gives none (no
-regular beat, or under 10 s not yet judged), `not_assessed` (why there
+regular beat, under 10 s not yet judged, or a co-axial's unlock not
+found: a co-axial has no beat error from the drop), `not_assessed` (why there
 are no figures though a watch is heard, else null),
 `suggested_gain_change_db` (negative: turn down), and `issues`:
 `[{ code, title, evidence }]` with `code` one of `silent`, `too_quiet`,
@@ -254,7 +255,7 @@ given), `session_file`, `position`, `wind_h`,
 `timing_scatter_ms`, `timing_scatter_fraction`, `bph` (null where no
 regular beat is heard and no rate was set), `beats_found` (0 where no
 regular beat is heard), `beats_expected` (null where no beats are counted), `rate_s_per_day`, `amplitude_deg`, `beat_error_ms`,
-`clipping`, `caveats[]`: where no watch is heard, `no_watch` with its
+`beat_error_source` (`unlock` or `drop`), `clipping`, `caveats[]`: where no watch is heard, `no_watch` with its
 `reason` (none for `no_beat_sound`), and `set_rate_disagrees` with the rate `heard` where the take
 beats at another rate than the one set), and `input.settings.lift_from` says where the lift angle
 came from: `given`, `take` (the session file's, for a later take),

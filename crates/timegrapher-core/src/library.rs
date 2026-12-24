@@ -2670,9 +2670,8 @@ pub fn settings_of(
     }
     if let Some(l) = w.take_lift(user) {
         let known = doc.get("lift_known").and_then(|i| i.as_bool());
-        if number(doc, "lift") != Some(l) || known == Some(false) {
-            doc["lift"] = toml_edit::value(l);
-            doc["lift_known"] = toml_edit::value(true);
+        if number(doc, lift_key(doc)) != Some(l) || known == Some(false) {
+            set_lift(doc, l, true);
             changed = true;
         }
     }
@@ -2683,6 +2682,24 @@ pub fn settings_of(
         }
     }
     changed
+}
+
+/// The key the session file `doc` gives its lift angle under: `lift`, or
+/// `lift_angle` where it is written so, which readers take as the same.
+fn lift_key(doc: &toml_edit::DocumentMut) -> &'static str {
+    match doc.contains_key("lift_angle") {
+        true => "lift_angle",
+        false => "lift",
+    }
+}
+
+/// Put the lift angle `lift` into the session file `doc`, and whether it is
+/// `known` rather than assumed: under the key it already has, since a file
+/// with both `lift` and `lift_angle` can't be read (#3935).
+pub fn set_lift(doc: &mut toml_edit::DocumentMut, lift: f64, known: bool) {
+    let key = lift_key(doc);
+    doc[key] = toml_edit::value(lift);
+    doc["lift_known"] = toml_edit::value(known);
 }
 
 #[path = "library_add.rs"]

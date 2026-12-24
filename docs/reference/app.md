@@ -67,7 +67,11 @@ in a tab of its own, named for the take. That tab belongs to no station
 and never listens: Listen, the tests' New Take and Quick Listen are
 greyed or say so there, and the microphone setup waits for a station's
 tab. Opening a take some tab already shows, or records into, goes to
-that tab. A take's tab shows **×** on hover; closing it keeps nothing
+that tab, however it is opened: from **+**, Watches or the File menu, or
+dropped on the window. So does opening a recording in that take, or the
+folder of a recording a tab shows; the status line then says which the
+tab has. A take can't be open twice, so no tab saves its masks and
+positions over another's. A take's tab shows **×** on hover; closing it keeps nothing
 for a station. Take tabs are not reopened at the next start.
 
 A station's tab has no **×**: it goes only with its station, by Remove
@@ -770,8 +774,10 @@ can't be measured again without its sound, and the Scope doesn't
 work on it, while the readings, charts, Steadiness and the Positions Test
 still do. It then reads the sound once more in the background, with
 progress and **Cancel** under the table, writes the analysis beside the
-take, checks it reads back, and only then puts it in the take's place
-and deletes the sound; `session.toml` gains `audio = false` and keeps
+take, checks it reads back and opens as a take does, and only then puts it in the take's place
+and deletes the sound; a take whose session file holds a value no reader
+accepts, such as a lift of 95°, is refused before anything is written, the
+status bar naming it (#3934); `session.toml` gains `audio = false` and keeps
 everything else it says. It works on a take whose `session.toml` names
 the whole folder in each recording entry, as the app's own takes do; a
 take that lists its sound file by file has the item greyed out, its
@@ -1247,7 +1253,9 @@ says its own instead, "20.3–21.3 h · DU" or "20.3–21.3 h · 6 positions"
 view, its row grown to show its plot as an opened run's take grows it; until then it says
 the same reading line. It shows the run's own caption, which counts the takes read,
 then, as the Power Reserve pane does, any step not read: its take no longer in
-the watch's folder, or a Cycle through several positions cut before its results
+the watch's folder, a take with its folder's name whose session file doesn't
+name this run and this step (`plan_run`), such as another watch's begun in the
+same minute and moved here since (#3932), or a Cycle through several positions cut before its results
 were written, whose session file names only the first (`RunDown::unread`); then
 any step at another beat rate (`RunDown::other_rate`); then each position's
 curve over the takes joined, each on its own clock with every seam a cut
@@ -3773,7 +3781,10 @@ the app quits without asking (on a Mac, Cmd+Q and Quit in the app menu or
 the Dock, which can't be held back; on any system, a logout or a
 shutdown) with more than 5 s of unsaved sound other than a Quick Listen
 take's, or is stopped by a crash,
-the sound stays there, and the next start says so in the status bar,
+the sound stays there, and so does any its take's last save couldn't add,
+all of it where the take's folder is gone (Remove Station keeps it the same
+way, its question saying so, and so does whatever starts a new session with
+no question about that sound, a test plan's next step too, #3897), and the next start says so in the status bar,
 **Unsaved Take Found…** (with more than one, their number, "3 Unsaved
 Takes Found…"), on every station's tab (#3685), which opens the message with when it started (in this computer's time), its length and
 size, and **Open** (analysed here with the calibre, escapement, lift angle, beat rate and position it was heard with, from its `session.json`, as the watch it was heard with, or as No Watch when none in Watches has that name, or more than one; sound kept by a version before #2396 has no calibre there, so opens with Calibre Not Set; offered again next time, #2376),
@@ -3979,18 +3990,12 @@ is `Open Timegrapher.exe` on Windows, `Open Timegrapher.AppImage` on Linux and
 
 ```sh
 timegrapher-app --devices          # sound input devices and their formats, as JSON
-timegrapher-app --headless rec.flac --every 10 --average 10
 ```
 
-`--headless` runs a recording through the live engine as fast as it can and
-prints a JSON line of readings every `--every` seconds of audio (also
-`--bph`, `--lift`). The same calls are in the core library
-(`timegrapher_core::capture` for devices, capture and levels,
-`timegrapher_core::live` for the live readings,
-`timegrapher_core::recorder` for saving), so the command-line tool can
-offer them too. On Windows the app opens without a console window, so
-these two print only when their output is redirected to a file or piped
-to another program (`timegrapher-app --devices > devices.json`).
+On Windows the app opens without a console window, so this prints only
+when its output is redirected to a file or piped to another program
+(`timegrapher-app --devices > devices.json`). To read a recording, use the
+command line, `timegrapher analyze` ([agent-interface.md](agent-interface.md)).
 
 ## How the live readings are made
 

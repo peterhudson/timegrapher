@@ -196,6 +196,8 @@ fn takes_build_up_a_session() {
             .unwrap_or_else(|| panic!("{report} in {r0}"));
         assert!((a - b).abs() < 1e-9, "{check}: record {a}, session {b}");
     }
+    assert_eq!(du["beat_error_source"], "unlock", "{du}");
+    assert_eq!(du["beat_error_source"], r0["beat_error_source"], "{r0}");
 
     // An entry given more settling than its take holds reads nothing: it
     // is noted and left out, and the rest are still read.

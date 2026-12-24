@@ -235,6 +235,37 @@ fn takes_are_added_moved_kept_as_analysis_and_deleted() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// `keep-analysis-only` on a take whose lift no reader accepts removes
+/// nothing and names it (#3934); with the lift put right, it is kept.
+#[test]
+fn a_take_no_reader_accepts_keeps_its_sound() {
+    let base = scratch("keep-refused");
+    ok(&base, &["watches", "new", "Pepsi"]);
+    let outside = base.join("2026-11-12 09.00 Dial Up");
+    take(&outside);
+    let doc = ok(
+        &base,
+        &["watches", "add-take", "Pepsi", outside.to_str().unwrap()],
+    );
+    let kept = PathBuf::from(doc["take"].as_str().unwrap());
+    let toml = kept.join("session.toml");
+    let good = std::fs::read_to_string(&toml).unwrap();
+    std::fs::write(&toml, format!("lift = 95.0\n{good}")).unwrap();
+    let args = ["watches", "keep-analysis-only", kept.to_str().unwrap()];
+    let e = refused(&base, &args);
+    assert!(e.contains("nothing was changed"), "{e}");
+    assert!(
+        e.contains("lift angle must be from 10 to 90 degrees, not 95"),
+        "{e}"
+    );
+    assert!(kept.join("take_part01-001.wav").is_file());
+    assert!(!kept.join("analysis").exists());
+    std::fs::write(&toml, format!("lift = 90.0\n{good}")).unwrap();
+    ok(&base, &args);
+    assert!(!kept.join("take_part01-001.wav").exists());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// `keep-analysis-only` says the take's size now and before, with no word
 /// that it got smaller: a short take's analysis can be larger than the
 /// sound it replaces (#3046).
