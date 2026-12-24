@@ -133,3 +133,42 @@ fn explicit_zero_and_unsaved_log_fit_bypass_store_but_valid_store_preserves_defa
     assert_eq!(doc["devices"][0]["span_s"], 0.0);
     assert!(doc["devices"][0]["ppm_sd"].is_null());
 }
+
+/// A correction kept under a USB port would never be used, so it is
+/// refused, and `--device` says why it finds none (#3628).
+#[test]
+fn a_usb_port_is_no_name_for_a_clock_correction() {
+    let f = Fixture::new();
+    let port = "alsa:usb:1-2,DEV=0";
+    let set = f.run(&["clock", "set", port, "3"]);
+    let error = String::from_utf8_lossy(&set.stderr);
+    assert!(!set.status.success());
+    assert!(error.contains("is a USB port"), "{error}");
+    assert!(!f.0.join("clocks.json").exists());
+    let wav = f.0.join("watch.wav");
+    let wav = wav.to_str().unwrap();
+    assert!(f.run(&["synth", wav, "--duration", "12"]).status.success());
+    let read = f.run(&["analyze", wav, "--device", port]);
+    let error = String::from_utf8_lossy(&read.stderr);
+    assert!(!read.status.success());
+    assert!(error.contains("is a USB port"), "{error}");
+}
+
+/// A likely slip is kept as typed and said: an error no sound card has,
+/// or a name nothing was stored for (#3652).
+#[test]
+fn clock_set_says_a_likely_slip() {
+    let f = Fixture::new();
+    let set = |name: &str, ppm: &str| {
+        let out = f.run(&["clock", "set", name, ppm]);
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{err}");
+        (
+            err.contains("more than a sound card"),
+            err.contains("only an input of that name"),
+        )
+    };
+    assert_eq!(set("USB", "5000"), (true, true));
+    assert_eq!(set("USB", "-100.5"), (true, false));
+    assert_eq!(set("USB", "100"), (false, false));
+}

@@ -23,6 +23,7 @@
 //! they were plugged in, so plugged in the other way round they swap.
 
 use crate::clock::ClockFit;
+use crate::usbclock::MAX_CARD_PPM;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -145,6 +146,19 @@ pub fn ambiguous_text(input: &InputId) -> String {
          doesn't say which one it was measured on.",
         input.name
     )
+}
+
+/// Why `which` names no input here, where it is the USB port a station
+/// keeps a microphone by ([`crate::capture::kept_id`]): the store tells
+/// inputs apart by name or endpoint id, so a correction kept under a port
+/// would never be used (#3628).
+fn kept_by_port(which: &str) -> Option<String> {
+    which.starts_with("alsa:usb:").then(|| {
+        format!(
+            "'{which}' is a USB port, which only listening takes; clock corrections are kept by \
+             an input's name or id, as `timegrapher devices` lists them"
+        )
+    })
 }
 
 /// A rate read on a clock `ppm` fast, corrected onto true time, s/d.
@@ -274,6 +288,19 @@ impl DeviceClock {
                 false
             ),
         )
+    }
+
+    /// What to say of an error past [`MAX_CARD_PPM`], the most a sound
+    /// card's own crystal gives: kept as typed, but likely a slip (#3652).
+    pub fn unlikely_text(&self) -> Option<String> {
+        use crate::figure_text::fixed_text;
+        (self.ppm.abs() > MAX_CARD_PPM).then(|| {
+            format!(
+                "{} ppm is more than a sound card's clock is usually off (under {} ppm)",
+                fixed_text(self.ppm, crate::figure_text::base_digits::CLOCK),
+                fixed_text(MAX_CARD_PPM, 0)
+            )
+        })
     }
 
     /// Where a correction taken from the store came from, in words.
@@ -431,9 +458,9 @@ impl ClockStore {
             found = of(&|n| n.eq_ignore_ascii_case(which));
         }
         if found.len() < 2 {
-            return Err(format!(
-                "no clock correction stored for '{which}'; see `timegrapher clock list`"
-            ));
+            return Err(kept_by_port(which).unwrap_or_else(|| {
+                format!("no clock correction stored for '{which}'; see `timegrapher clock list`")
+            }));
         }
         let names: Vec<String> = found.iter().map(|d| self.label(d)).collect();
         let by_name = match found.iter().any(|d| d.id.is_none()) {
@@ -507,7 +534,8 @@ impl ClockStore {
     /// `host:`), else the one entry of that name, is replaced, keeping its
     /// input's id and name. A name several stored entries share is refused,
     /// as `--device` refuses it ([`ClockStore::named`]); with no entry of
-    /// that name it is kept by name alone. Returns the entry as kept.
+    /// that name it is kept by name alone, unless the name is a USB port
+    /// ([`kept_by_port`]). Returns the entry as kept.
     pub fn set_named(&mut self, mut d: DeviceClock) -> Result<DeviceClock, String> {
         if d.id.is_none() {
             match self.named(&d.device) {
@@ -520,7 +548,11 @@ impl ClockStore {
                 {
                     return Err(e);
                 }
-                Err(_) => {}
+                Err(_) => {
+                    if let Some(why) = kept_by_port(&d.device) {
+                        return Err(why);
+                    }
+                }
             }
         }
         self.set(d.clone());

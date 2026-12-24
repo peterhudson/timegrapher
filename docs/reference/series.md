@@ -455,7 +455,9 @@ position. It compares the median rate, amplitude and beat error of the
 first half hour of the take with the half hour that starts 24 h after
 full wind, or with the take's last half hour when it ends sooner (it
 needs at least two hours). `--wind-h H` says how many hours after full
-wind the take started. Left out, the wind is not given and is never
+wind the take started. Left out, it is the `wind_h` of the take's
+session file, where every entry gives the same; with neither, the wind
+is not given and is never
 taken as full wind (#1665): the end is always the last half hour, and
 hours are given from the take's start, "1.0–3.5 h into the take (wind
 not given)", which stand in for no state of wind (core
@@ -486,7 +488,7 @@ the fields below. Version 2 removed the one-word `verdict` of each
 series, the findings' `severity` and `advice`, and `rate_amplitude`'s
 `moves_with`, and the `rate_moves_with_amplitude` finding with it; the
 headlines state facts. Version 4 (#1665) leaves the wind not given unless
-`--wind-h` sets it: `config.wind_h`, each bin's and stretch's
+`--wind-h` or the take's session file gives it: `config.wind_h`, each bin's and stretch's
 `from_wind_h` and `to_wind_h`, and each walk point's `wind_h` are null
 then, and the bins and stretches gain `from_h` and `to_h`, hours from the
 take's start, always given. Version 5 (#2738) gives `bph` null where no

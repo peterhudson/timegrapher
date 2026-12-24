@@ -242,3 +242,22 @@ fn analyze_says_why_its_lift_is_the_default() {
     let out = f.run(&["analyze", wav.to_str().unwrap(), "--calibre", "Bench 44"]);
     assert!(!String::from_utf8_lossy(&out.stdout).contains("the default"));
 }
+
+/// A folder with no session file is read at the lift its `session.json`
+/// was recorded with, as the app opens it (#3493).
+#[test]
+fn a_folder_with_only_session_json_is_read_at_its_lift() {
+    let f = Fixture::new();
+    let dir = f.0.join("recorded");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(f.wav(), dir.join("watch.wav")).unwrap();
+    let doc = json!({"lift_deg": 47.0, "bph": 28800, "segments": ["watch.wav"]});
+    std::fs::write(dir.join("session.json"), doc.to_string()).unwrap();
+    for command in ["long", "series"] {
+        let (lift, err, _) = f.lift_read(command, dir.clone(), &[]);
+        assert_eq!(lift, 47.0, "{command}");
+        assert!(!has_note(&err), "{command}: {err}");
+        let (lift, ..) = f.lift_read(command, dir.clone(), &["--lift", "50"]);
+        assert_eq!(lift, 50.0, "{command}: the flag comes first");
+    }
+}

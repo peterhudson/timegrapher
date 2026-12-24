@@ -90,7 +90,7 @@ Lists sound inputs. JSON body: `devices`: list of
 where each config is `{ min_channels, max_channels, min_sample_rate, max_sample_rate,
 sample_format }`. `kept_id` is the id to keep an input by: on Linux a USB
 card's input by its USB port path (`alsa:usb:1-2,DEV=0`, which `--device`
-takes), so identical microphones keep their place after a restart; `sure`
+takes to listen; `clock` takes `name` or `id`), so identical microphones keep their place after a restart; `sure`
 is false where it can't be told from a twin. `input.host` names the audio
 system (ALSA, CoreAudio, WASAPI).
 
@@ -438,7 +438,8 @@ card's clock, uncorrected. `--wheel` names another wheel by its period
 wheels. With no calibre, no wheel is named but `--escape-teeth`'s and
 `--wheel`'s, and `input.settings.reference_lines` gives 1 min and 1 h
 (`label`, `period_s`) as periods to mark, not wheels. The lift angle is
-`--lift`, else the calibre's when `--calibre` is given, else 52°. Output folder (default `<recording>_long/` beside it):
+`--lift`, else the calibre's when `--calibre` is given, else the one in a
+take folder's `session.toml` or `session.json`, else 52°. Output folder (default `<recording>_long/` beside it):
 `report.html`, `summary.json` (the same as `--json`), `beats.csv`
 (`index,time_s,true_time_s,quality`, `quality` as in `analyze --beats`), `amplitude.csv`
 (`start_s,end_s,true_start_s,even_deg,odd_deg,beat_error_ms,beat_error_unlock_ms`),
@@ -485,8 +486,8 @@ rate against the amplitude, always given) and `findings[]` (`code`,
 `--calibre` names periodic changes after that movement's wheels (with
 no calibre, only `--escape-teeth`'s and `--wheel`'s, as for `long`); a
 name not in the table is an error that points to `timegrapher calibres
---search`, as it is for `analyze` and `record`. The lift angle is
-`--lift`, else the calibre's when `--calibre` is given, else 52°.
+--search`, as it is for `analyze` and `record`. The lift angle and the
+wind (`--wind-h`) are the flag's, else the take's own, as for `long`.
 `FILES` are read as for `long`. The clock is the recording's USB
 lines, else `--clock` where it can correct (10 entries or more, to 20 ppm),
 else the session file's `card_ppm_fast`, else the error stored for the
