@@ -555,7 +555,9 @@ Records a few seconds from the default input (or `--device`, matched against
 the id or name from `devices`), or reads `--file`, and reports in `check`.
 A file is read with the beat rate, escapement and other settings `analyze`
 reads it with: a sound file its folder's `session.toml` lists, with that
-take's; `--bph` comes first.
+take's; `--bph` comes first. `input.settings.bph` is the beat rate used, null
+where it was guessed. A `session.toml` that can't be read is named on stderr,
+and the sound is read without it.
 
 | Field | Meaning |
 |---|---|

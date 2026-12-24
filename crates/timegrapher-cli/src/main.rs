@@ -1406,8 +1406,13 @@ fn analysis_config(r: &calibres_cmd::Resolved, notch: Vec<f64>, highpass: f64) -
 }
 
 /// What `doctor` reads the sound with: a `file` as `analyze` reads it, its
-/// take's settings included (#3931); the microphone with the defaults.
+/// take's settings included (#3931); the microphone with the defaults. A
+/// session file that can't be read is said on stderr, which the MCP server
+/// shows with the result.
 fn doctor_analysis(file: Option<&Path>, bph: Option<u32>) -> Result<AnalysisConfig, String> {
+    if let Some(Err(e)) = file.map(timegrapher_core::take_path::take_of) {
+        eprintln!("note: read without the take's settings. {e}");
+    }
     let r = match file {
         Some(f) => calibres_cmd::resolve_for(f, None, bph, None, None)?,
         None => calibres_cmd::resolve(None, bph, None, None)?,
@@ -1801,7 +1806,6 @@ fn tool_command(c: Command) -> Result<(), String> {
                 save,
                 apply,
                 json,
-                bph,
             };
             doctor::run(&o)
         }

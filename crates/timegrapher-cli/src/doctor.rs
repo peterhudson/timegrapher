@@ -26,7 +26,6 @@ pub struct Options {
     pub save: Option<PathBuf>,
     pub apply: bool,
     pub json: bool,
-    pub bph: Option<u32>,
     /// What the sound is read with: for `--file`, `analyze`'s settings for
     /// the same file (#3931).
     pub analysis: AnalysisConfig,
@@ -97,8 +96,7 @@ pub fn run(o: &Options) -> Result<(), String> {
     };
     if o.json {
         let files: Vec<PathBuf> = o.file.iter().cloned().collect();
-        let settings =
-            json!({ "seconds": o.seconds, "bph": o.bph, "device": o.device, "card": o.card });
+        let settings = json!({ "seconds": o.seconds, "bph": o.analysis.bph, "device": o.device, "card": o.card });
         output::print("doctor", output::input(&files, settings), &rep)?;
     } else {
         print_report(&rep, o.apply);

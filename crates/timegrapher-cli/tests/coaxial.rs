@@ -299,3 +299,28 @@ fn doctor_gives_analyzes_beat_error() {
         }
     }
 }
+
+/// `doctor --file` gives the beat rate it used in its settings, as
+/// `analyze` does, and says when a session file can't be read, so a
+/// co-axial is not read as a lever unseen (Felix 89 on #3948).
+#[test]
+fn doctor_says_which_settings_it_read_with() {
+    let (d, wav) = take("doctor-said", Some("bph = 21600"));
+    let args = ["doctor", "--file", wav.to_str().unwrap(), "--json"];
+    let read = run(&d, &args);
+    assert_eq!(json(&read)["input"]["settings"]["bph"], 21600);
+    let said = |o: &Output| String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(!said(&read).contains("session.toml"), "{}", said(&read));
+    let bad = "bph = 999\n[[recording]]\nfile = \"watch.wav\"\nposition = \"DU\"\n";
+    for text in [bad, "escapement = "] {
+        std::fs::write(d.join("session.toml"), text).unwrap();
+        let read = run(&d, &args);
+        let (doc, err) = (json(&read), said(&read));
+        assert!(doc["input"]["settings"]["bph"].is_null(), "{doc}");
+        assert!(
+            err.starts_with("note: read without the take's settings. ")
+                && err.contains("session.toml"),
+            "{err}"
+        );
+    }
+}
