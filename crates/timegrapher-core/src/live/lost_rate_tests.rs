@@ -76,6 +76,22 @@ fn another_watch_put_on_is_named() {
     }
 }
 
+/// Even beats lock on at another rate at once, but not at half the
+/// watch's own: every other beat of the same watch is as even, and 14,400
+/// was locked on to as a 28,800 watch was put back.
+#[test]
+fn even_beats_lock_at_once_but_not_at_half_the_rate() {
+    let mut live = heard(&watch(28_800, 1)[..20 * FS], None).0;
+    let mut may = |of: u32, at: u32| {
+        let env = envelope(&watch(of, 2)[..4 * FS], live.fs, &Default::default());
+        let beats = beats::detect(&env, live.fs, at).0;
+        live.may_lock(at, &beats, 4.0)
+    };
+    assert!(may(21_600, 21_600));
+    assert!(may(36_000, 36_000));
+    assert!(!may(28_800, 14_400));
+}
+
 /// Another rate than the watch's waits until passes name it alone for 6 s;
 /// the watch's own never does, nor any with a rate set, nor any once a new
 /// listen starts.

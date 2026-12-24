@@ -377,21 +377,26 @@ impl LiveAnalyzer {
     /// heard a watch in this listen, 4 s of loud, uneven sound can name
     /// any rate (#3846), so another rate than that watch's waits: until its
     /// beats are even, filled as a lock's are ([`LOCK_GOOD_SHARE`]) and
-    /// scattering less than noise can ([`beats::NOISE_DOUBT_FRACTION`]), or
-    /// until passes have named it alone for [`OTHER_RATE_NAMED_S`]. The
-    /// earlier rate only asks for more; it is never named by itself (Norm
+    /// scattering less than noise can ([`beats::NOISE_DOUBT_FRACTION`]), and
+    /// not every other beat of the same watch; or until passes have named it
+    /// alone for [`OTHER_RATE_NAMED_S`]. The earlier rate only asks for more; it is never named by itself (Norm
     /// on #3846).
     pub(super) fn may_lock(&mut self, bph: u32, beats: &[Beat], window_s: f64) -> bool {
         let auto = self.cfg.analysis.bph.is_none();
-        if !auto || self.last_heard.is_none_or(|h| h == bph) {
+        let Some(last) = self.last_heard.filter(|&h| auto && h != bph) else {
             self.guessed_since = None;
             return true;
-        }
+        };
         let before = self.guessed_since.filter(|g| g.0 == bph);
         let passes = before.map_or(1, |g| g.1 + 1);
         self.guessed_since = Some((bph, passes));
         if f64::from(passes) * self.cfg.update_s >= OTHER_RATE_NAMED_S {
             return true;
+        }
+        // A whole fraction of it finds every other beat of the same watch,
+        // even and filled.
+        if last.is_multiple_of(bph) {
+            return false;
         }
         let good = beats.iter().filter(|b| b.is_good()).count();
         let slots = beats::expected_beats(window_s, bph).floor();
