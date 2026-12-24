@@ -675,21 +675,26 @@ function recordingView(doc, extra, limits, noBeat, pm, notCounted) {
   // No beat rate where none was heard or set (analyze/3, #2378).
   const bph = Number.isFinite(doc.bph) ? ` · ${esc(doc.bph)} beats per hour` : "";
   const head = `<h1>Recording</h1><p class="sub">${esc(name)}${name ? " · " : ""}${timeLabel(doc.duration_s)}${bph} · lift angle ${esc(doc.lift_deg)}°</p>`;
-  const takeReadings = doc.take && Array.isArray(doc.take.readings) && doc.take.readings.length ? doc.take.readings : null;
+  const take = doc.take || {};
+  const leftOut = take.left_out && take.left_out.length ? leftOutCard(take.left_out) : "";
+  const takeReadings = Array.isArray(take.readings) && take.readings.length ? take.readings : null;
   if (takeReadings) {
     // The profile is the first reading's stretch with a shape (views.rs
     // profile_stretch), so its drop beat error places Tick and Tock.
     const shaped = takeReadings.find((r) => r.shape && Number.isFinite(r.shape.from_s)) || {};
-    return head + takeTiles(takeReadings, pm.readings) + recordingCards(doc, extra, limits, (shaped.measurement || {}).beat_error_ms);
+    return head + takeTiles(takeReadings, pm.readings) + leftOut + recordingCards(doc, extra, limits, (shaped.measurement || {}).beat_error_ms);
   }
+  // A listed file the take reads nothing of: why, and that what follows is
+  // the whole file's, as the text beside the view says.
+  const whole = head + leftOut + (doc.take ? `<p class="sub">The whole file read alone (no settling)</p>` : "");
   if (doc.watch_heard === false) {
-    return head + `<div class="card notice"><b>${esc(NO_BEAT_TITLE)}</b>${esc(noBeat || "")}</div>`;
+    return whole + `<div class="card notice"><b>${esc(NO_BEAT_TITLE)}</b>${esc(noBeat || "")}</div>`;
   }
   const o = doc.overall || {};
   const rate = analyzeRate(doc);
   const rateNote = [esc(rate.basis)];
   if (Number.isFinite(doc.rate_p05)) rateNote.push(`Card-clock 90% of windows ${signed(doc.rate_p05, BASE_DIGITS.rate_range)} to ${signed(doc.rate_p95, BASE_DIGITS.rate_range)}`);
-  const html = head + readingTiles({
+  const html = whole + readingTiles({
     rate: rate.value, ratePm: pm.rate, beatErrorPm: pm.beat_error, digits: pm.digits, rateNote: rateNote.join("<br>"),
     amplitude: doc.amplitude_deg, amplitudePm: pm.amplitude, even: doc.amplitude_even_deg, odd: doc.amplitude_odd_deg,
     unlock: doc.beat_error_unlock_ms, drop: o.beat_error_ms, source: doc.beat_error_source,
@@ -734,6 +739,11 @@ function recordingCards(doc, extra, limits, dropBeatError) {
   html += stripCards(extra && extra.strip);
   html += profileCard(extra && extra.profile, "Tick and Tock", dropBeatError, extra && extra.profile_facts);
   return html;
+}
+
+// Each entry of the take with nothing to read, with core's reason.
+function leftOutCard(list) {
+  return `<div class="card notice"><b>Left Out</b>${list.map((l) => `${esc(positionName(l.position))}: ${esc(l.why)}`).join("<br>")}</div>`;
 }
 
 // A file its take's session file lists is shown as that take reads it, as
