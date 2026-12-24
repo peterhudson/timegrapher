@@ -57,6 +57,8 @@ use charts::chart_key;
 pub use charts::{lane_text, lane_width, paint_key, LANE_AFTER_TITLE, LANE_GAP};
 pub use poise_pane::POISE_VIEWS;
 pub use position::Position;
+mod clock_note;
+use clock_note::{CardChip, ClockNote};
 mod compare_take;
 mod complication_pane;
 use new_take::{NewTake, NEW_TAKES};
@@ -165,6 +167,8 @@ struct Readouts {
     listen_compact: bool,
     /// The Calibre card's limits, for its chip beside the Watch line.
     calibre_limits: Vec<(String, String)>,
+    /// Keep was pressed in the Rate card's clock note.
+    keep_clock: bool,
 }
 
 /// The controls the readings' cards carry, each in a strip at its card's foot.
@@ -1740,6 +1744,8 @@ pub struct TimegrapherApp {
     /// when done. The library's, so every bench's writes wait for it
     /// (#2718).
     library_moving: Option<(PathBuf, LibraryMove)>,
+    /// When [`Self::take_over_library`] last asked.
+    take_over_asked: Option<Instant>,
     /// Where the bench on show sits among them all, in tab order.
     shown_at: usize,
 }
@@ -1947,6 +1953,7 @@ impl TimegrapherApp {
             scopes: Default::default(),
             wav_keep: None,
             library_moving: None,
+            take_over_asked: None,
             shown_at: 0,
             report: ReportDialog::default(),
             updates: Default::default(),
@@ -3284,6 +3291,7 @@ impl eframe::App for TimegrapherApp {
         self.take_note_dialog(ctx);
         self.move_when_read();
         self.reread_library_on_focus(ctx);
+        self.take_over_library(ctx);
         self.report_ui(ctx);
         self.report_save_asked();
         self.e_stop_over_the_frame(esc);

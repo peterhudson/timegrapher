@@ -113,11 +113,10 @@ plus three that name the periodic components after wheels:
   It also sets the lift angle when `--lift` is not given (52° when the
   table has no lift angle for the calibre); it does not set the beat
   rate, which `--bph` gives or the recording shows.
-- `--escape-teeth N` sets the escape wheel's teeth. With a calibre whose
-  table gives no escape wheel and no `--escape-teeth`, both common escape
-  wheels are named, 15 teeth (30 beats a turn) and 20 teeth (40 beats,
-  the ETA 2824 family and Rolex's): at 28,800 bph 3.75 s and 5 s, and the
-  line the recording shows picks one. With no calibre, no wheel is named
+- `--escape-teeth N` sets the escape wheel's teeth. A calibre whose
+  table gives no escape wheel names none without it: many movements have
+  15 teeth (30 beats a turn), others 20 (40 beats, the ETA 2824 family
+  and Rolex's), and which is not guessed. With no calibre, no wheel is named
   but the escape wheel `--escape-teeth` gives, if any: which wheel turns
   once a minute or once an hour is the calibre's to say. The JSON then
   gives 1 min and 1 h as `input.settings.reference_lines` (`label`,

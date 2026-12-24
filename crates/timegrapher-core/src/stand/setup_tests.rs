@@ -448,6 +448,47 @@ fn a_held_jog_stops_at_a_limit() {
     assert_eq!(at, 2048 + 23, "stopped at the limit, never past it");
 }
 
+/// #3822: pressed again at the limit it stopped at, it says why nothing
+/// moves and which button goes back, for either servo and either way.
+#[test]
+fn a_jog_at_a_kept_limit_says_why() {
+    let p = scratch("at-limit");
+    for (role, high, words) in [
+        (Role::Rotation, true, "The rotation goes no further this way: +2° is as far as it turns. Press Anticlockwise to go back."),
+        (Role::Rotation, false, "The rotation goes no further this way: −2° is as far as it turns. Press Clockwise to go back."),
+        (Role::Tilt, true, "The tilt goes no further this way: +2° is as far as it tilts. Press Clamp Away From You to go back."),
+        (Role::Tilt, false, "The tilt goes no further this way: −2° is as far as it tilts. Press Clamp Toward You to go back."),
+    ] {
+        let (bus, mut s) = set_up([2048, 2048], &p);
+        s.keep_roles(PROTOTYPE).unwrap();
+        StandStore::update_at(&p, |st| {
+            let stand = &mut st.stands[0];
+            let servo = match role {
+                Role::Rotation => &mut stand.rotation,
+                Role::Tilt => &mut stand.tilt,
+            };
+            servo.direction = Some(Direction::Forward);
+            servo.zero = Some(2048);
+            servo.limits_deg = Some([-2.0, 2.0]);
+            Ok(())
+        })
+        .unwrap();
+        s.bench.reload(&p);
+        let step = if high { 1.0 } else { -1.0 };
+        let stop = AtomicBool::new(false);
+        s.hold(role, step, &stop).unwrap();
+        let id = if role == Role::Rotation { HIGH } else { LOW };
+        let at = position(&bus, id);
+        assert_ne!(at, 2048, "it got to its limit");
+        assert_eq!(s.hold(role, step, &stop).unwrap_err(), words);
+        assert_eq!(position(&bus, id), at, "nothing moved");
+        // The button it names goes back.
+        stop.store(true, Ordering::Relaxed);
+        s.hold(role, -step, &stop).unwrap();
+        assert_ne!(position(&bus, id), at);
+    }
+}
+
 #[test]
 fn a_held_jog_that_would_pass_the_seam_is_refused() {
     let p = scratch("seam");

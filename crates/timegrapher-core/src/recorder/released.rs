@@ -294,6 +294,12 @@ impl Recorder {
         self.saved_hours = SavedHours::new(copy.written.clone());
     }
 
+    /// Whether the last save left a closed hour at `at`, `len` bytes long.
+    pub(super) fn saved_whole(&self, at: &Path, len: u64) -> bool {
+        let mut hours = self.saved_hours.hours.iter();
+        hours.any(|h| h.at == at && h.len == len)
+    }
+
     /// The copy moved from `from` to `to`: the hours it holds alone are
     /// read from there.
     pub(super) fn released_moved(&mut self, from: &Path, to: &Path) {

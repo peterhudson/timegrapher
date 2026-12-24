@@ -36,7 +36,9 @@ has, in this order:
   known correction.
 - **Quartz Correction** (on each card in Settings > Stations, chapter 3) times the card
   against the computer's clock while you listen, and offers to keep the
-  error once it is known to half a ppm, after 20 minutes or more.
+  error once it is known to half a ppm, after 20 minutes or more. With no
+  correction known, a chip on the Rate card says it is being measured, then
+  offers the same Keep.
 - **The correction:** a card `ppm` fast makes rates read slow by about
   `ppm × 0.0864` s/d. The app corrects exactly:
   `(1 + rate/86,400) ÷ (1 − ppm × 10⁻⁶)`, less 1, times 86,400.
@@ -95,8 +97,8 @@ has, in this order:
 ## What It Can't Tell You
 
 - **Without a log, lines or a kept correction,** nothing: the readings stay
-  on the card's clock, and the Rate card's ? says the input's clock isn't
-  measured. A line-in or built-in sound input has no USB lines.
+  on the card's clock, and the Rate card says so: a chip, **Measuring Quartz
+  Correction**, while listening, the Rate's hover after. A line-in or built-in sound input has no USB lines.
 - **The computer's clock, through a hub, dock or Thunderbolt device.**
   The lines are timed by whichever USB controller sends the frames, so
   behind one with its own controller they time the card against its
@@ -105,8 +107,9 @@ has, in this order:
   4 minutes of listening or more, longer where the computer is busy. On
   an opened take its clock log is used, from 3 minutes on.
   Within 5 ppm of each other, the lines correct the rate, and the hover
-  says that the computer's clock agrees. Further apart, a chip says the
-  lines are not used, and the Rate hover says: "The USB lines read
+  says that the computer's clock agrees. Further apart, they are not
+  used. The Rate hover says so, and so does the click on **Measuring
+  Quartz Correction**: "The USB lines read
   the card 151 ppm off, and the computer's clock doesn't agree, so
   they are not used. If the mic is plugged into a hub, dock or
   Thunderbolt device, plug it straight into the computer." A recording

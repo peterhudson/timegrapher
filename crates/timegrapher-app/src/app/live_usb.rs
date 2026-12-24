@@ -128,7 +128,8 @@ impl TimegrapherApp {
         }
         u.applied = Some(now);
         if let Some((fit, source)) = stopped_s.and_then(|s| self.heard_clock(now.0, s)) {
-            return self.put_take_clock(Some(fit), source);
+            self.put_take_clock(Some(fit), source);
+            return self.reread_ended_test();
         }
         let fit = timegrapher_core::take::live_clock(&now.0, ppm, duration_s);
         let source = match now.0.applied() {
@@ -597,6 +598,7 @@ mod tests {
                 app.follow_live_usb();
                 if k + 1 == 2000 {
                     early = app.live_usb_read_note();
+                    assert!(app.clock_note().is_some(), "the chip shows meanwhile");
                     assert!(app.bench.take.take_clock.is_none(), "not judged yet");
                 }
             }
@@ -632,6 +634,7 @@ mod tests {
                 assert!(said.contains("clock doesn't agree"), "{said}");
             }
             assert!(app.clock_measured().is_none(), "Keep waits for 20 min");
+            assert_eq!(app.clock_note().is_none(), used, "the chip goes once used");
             app.pause();
             let t = std::time::Instant::now();
             while app.stopped_take().is_none() {

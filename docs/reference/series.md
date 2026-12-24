@@ -62,7 +62,7 @@ autocorrelation carries no p-value, so in the pane it only refines a
 cycle the period search kept. Each test's own figures are given as they
 are. The target is a steady watch naming nothing on 95 takes in 100; on
 the seeded 2 h control scenario it names nothing on 192 takes in 200
-(#723; `a_steady_watch_names_nothing_on_the_whole_pane` in
+(#723; `a_steady_watch_names_nothing_on_the_whole_pane_on_main` in
 `scenarios.rs`). On steady takes whose readings follow themselves
 (AR(1)), the counts below are the caps kept in
 `a_steady_watch_with_red_noise_names_little_on_the_whole_pane` and

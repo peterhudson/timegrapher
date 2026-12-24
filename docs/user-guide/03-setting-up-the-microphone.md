@@ -115,7 +115,7 @@ is room, so you can set up any station whichever tab is on show.
 | 8 | **Reduce USB Whine** | Takes out the steady whine some USB stands add (below). Kept for each microphone. | When the beat under it shows ripples before the unlock. |
 | 9 | The beat | This microphone's beat, live, with its unlock marked. | To check the watch is heard, and to see what Reduce USB Whine does. |
 | 10 | The clock | The correction kept for this microphone's clock, or how far its timing has got: here **Timing "Stand Mic 1"** ([Quartz Correction](#quartz-correction)). | So every rate read on it is corrected. |
-| 11 | **Remove Station** | Forgets the station's name and microphone choice, and closes its tab, asking first where it is listening or holds sound not saved. Nothing saved is touched. Only shown with two stations or more. | When a microphone is gone for good. |
+| 11 | **Remove Station** | Forgets the station's name and microphone choice, and closes its tab, asking first where it is listening, runs a test plan or holds sound not saved. Nothing saved is touched. Only shown with two stations or more. | When a microphone is gone for good. |
 | 12 | **Add Station** and **Find Stands** | Add Station adds a station on the first microphone no station has yet, or none if every one is taken. Find Stands looks for motorised stands ([chapter 3c](03c-motorised-stand.md)). | For each more microphone you time watches on. |
 
 **Done**, at the top right, or a click outside closes Settings.
@@ -302,8 +302,13 @@ every rate by 1 to 4 s/d.
 1. While a station listens, the app times its sound card's clock against
    the computer's. Its card shows how much of the 20 minutes has been
    heard. Listening for Settings alone times nothing.
+   With no correction kept, and no USB lines that give one, a chip on the
+   **Rate** card says **Measuring Quartz Correction** too. Click it for the
+   time heard so far.
 2. After 20 minutes, once the error is known to half a ppm, the card
-   offers it with a **Keep** button.
+   offers it with a **Keep** button. The chip on the **Rate** card then
+   says **Quartz Correction Ready**, and a click on it offers the same
+   **Keep**.
 3. Keep stores it for that microphone. The card then gives the error, when it was measured and over how long.
 
 **Forget** removes a kept clock, after asking. Clocks kept for

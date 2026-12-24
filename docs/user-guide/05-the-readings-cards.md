@@ -250,6 +250,8 @@ the first and how many more ("12 s of Beats +1").
 | **540 of 600 Beats** | Under 95% of the beats expected were found. | Check the contact and the level. |
 | **3% Clipped** | Over 1% of the beats in the reading clipped (Amplitude and Beat Error). | Lower the input level. See chapter 3. |
 | **28800 bph Heard** | The beat rate set differs from the one heard. | Check the calibre or the beat rate. |
+| **Measuring Quartz Correction** (Rate) | No correction is known for this microphone's clock yet, so every rate includes its error, usually 1 to 4 s/d. The app is timing it. In less room, the share heard so far: **30%**. | Listen for 20 minutes in one go. A click says how far it has got. See [chapter 3](03-setting-up-the-microphone.md#quartz-correction). |
+| **Quartz Correction Ready** (Rate) | The clock has been timed. In less room, **Keep**. | Click it, then **Keep**, and the rates are corrected at once. |
 | **1 Break** | The reading's stretch holds a break in listening, such as the computer sleeping. | Nothing; the reading is fitted either side. |
 | **6.8 s Masked** | Masked time in the stretch. | Nothing; you masked it, or the app did while a motorised stand turned the watch, was held by the E-STOP, or wasn't known to be in position. |
 | **Sides Named by Count** (Beat Error) | On an opened take, Tick and Tock were named across a break by counting beats, not by their sound. | Treat the beat error's sign across that break with care. |

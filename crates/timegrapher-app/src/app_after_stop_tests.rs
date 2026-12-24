@@ -629,3 +629,36 @@ fn a_paused_take_not_read_whole_counts_its_pause_once() {
         let _ = std::fs::remove_dir_all(&base);
     }
 }
+
+/// A guided test stopped on a take not read whole: its table is on the
+/// card's clock with the Rate card, not left on live's (#3895).
+#[test]
+fn a_guided_test_not_read_whole_has_its_table_on_the_cards_clock() {
+    let base = base("test-no-sound");
+    let mut app = kept_session(&base, |r| r.without_sound().unwrap());
+    let tx = super::tests::queued_capture(&mut app, &base);
+    app.bench.test.guided = Some(guided::Test::new().timed(5.0, 40.0));
+    app.bench.session.set_settle_s(5.0);
+    let ctx = egui::Context::default();
+    for s in 0..120 {
+        hear(&mut app, &tx, s, s + 1);
+        let now = app.bench.recording.live.as_ref().unwrap().duration_s();
+        app.guided_tick(&ctx);
+        let t = app.bench.test.guided.as_mut().unwrap();
+        let read = t.tick(now) == guided::Phase::Turn && !t.needs_reading();
+        if read && t.readings_so_far().len() == 1 {
+            app.apply_guided_action(guided::Action::Next, now);
+        }
+    }
+    app.stop_test();
+    let heard = guided_rates(&app);
+    app.bench_frame(true);
+    let stopped = guided_rates(&app);
+    let _ = std::fs::remove_dir_all(&base);
+    assert!(app.stopped_take().is_none(), "whole nowhere");
+    assert_eq!((heard.len(), stopped.len()), (2, 2));
+    for (heard, stopped) in heard.iter().zip(&stopped) {
+        assert!((heard - 5.0).abs() < 0.1, "live's: {heard}");
+        assert!((stopped - 13.65).abs() < 0.1, "the card's: {stopped}");
+    }
+}

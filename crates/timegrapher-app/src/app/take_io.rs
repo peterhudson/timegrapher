@@ -1241,8 +1241,9 @@ impl TimegrapherApp {
         // opened, even one in a settling gap; `timegrapher session`
         // counts only the part inside an entry's stretch. One still open
         // (the stand turning, held or not known where) is masked so far.
-        let masked: Vec<[f64; 2]> = self
-            .masked_drawn()
+        let before = self.before_first_turned();
+        let masked = timegrapher_core::session::with_holes(&self.masked_drawn(), before.as_slice());
+        let masked: Vec<[f64; 2]> = masked
             .into_iter()
             .filter_map(|(a, b)| {
                 Some([

@@ -7,7 +7,8 @@
 
 use super::*;
 use crate::app::stand_turn::tests::{
-    open_fakes, open_fakes_failing_at, open_fakes_holding, open_fakes_unconfirmed, Log, OPENER,
+    open_fakes, open_fakes_cut_short, open_fakes_failing_at, open_fakes_holding,
+    open_fakes_unconfirmed, Log, OPENER,
 };
 use crate::app::tests::quiet_input;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1025,6 +1026,17 @@ fn wait_asks(b: &mut Bench) {
         b.app.reserve_stand_follow(b.app.heard_s());
         b.app.reserve_first_asks()
     });
+}
+
+/// The run heard on, a second at a time, until `done`: 2 min of wall clock
+/// at most, for a busy machine reads the sound slowly.
+fn hear_on(b: &mut Bench, what: &str, done: impl Fn(&TimegrapherApp) -> bool) {
+    let began = std::time::Instant::now();
+    while !done(&b.app) {
+        assert!(began.elapsed().as_secs() < 120, "{what}");
+        let heard = b.app.heard_s().round() as usize;
+        hear_run_on(b, heard, 1, 0, T0);
+    }
 }
 
 /// [`hear_run`] in a take that has heard `from_s` seconds already, its
@@ -2068,9 +2080,7 @@ fn a_cycle_whose_stand_asks_first_says_its_position_is_not_known() {
     all_left_out(&b.app);
     assert_eq!(strip(&mut b.app), [true, false]);
     let began = |a: &TimegrapherApp| a.reserve_visits().is_some_and(|v| !v.is_empty());
-    let heard = b.app.heard_s() as usize;
-    hear_run_on(&mut b, heard, 3, 0, T0);
-    assert!(began(&b.app), "the stand arrived");
+    hear_on(&mut b, "the stand never arrived", began);
     let settled = b.app.reserve_visits().unwrap()[0].measure_from_s;
     assert_eq!(b.app.settlings(settled), [(0.0, settled)]);
 }
@@ -2576,9 +2586,9 @@ fn a_cycle_stopped_with_its_plan_keeps_its_wind() {
 
 /// The watch stopping in a Cycle until its 12 h are up ends the plan: the
 /// row says when, to the last beat, and the next step never starts
-/// (Vernon 356, ask 8b; Walter 250 on #3281).
+/// (Vernon 356, ask 8b; Walter 250 on #3281). Main only (Norm 263 on #3215).
 #[test]
-fn a_watch_stopping_in_a_cycle_for_hours_ends_the_plan_at_its_last_beat() {
+fn a_watch_stopping_in_a_cycle_for_hours_ends_the_plan_at_its_last_beat_on_main() {
     let mut b = bench("six-stops", &[six_for(12.0)]);
     b.app.start_plan_at(T0);
     b.until(T0, "the cycle began", |a| a.reserve_running());
@@ -2753,8 +2763,9 @@ fn hear_until_at(
 /// A Cycle until the verticals average a line ends on its own visits,
 /// read from its run's beats: once Crown Left's last three are at or
 /// under it, the next step starts; above it, it keeps cycling (#3272).
+/// Main only (Norm 263 on #3215).
 #[test]
-fn a_cycle_ends_when_its_visits_meet_its_until() {
+fn a_cycle_ends_when_its_visits_meet_its_until_on_main() {
     let plan = |deg: f64| Plan {
         name: format!("Under {deg}"),
         steps: vec![
@@ -3171,9 +3182,9 @@ fn two_cycles_run(tag: &str) -> Bench {
 /// Cycles has ended (here by Stop Plan), its row offers the button, and
 /// their takes are read as one run-down: core's caption, their hours each
 /// placed after the wind, and one joined isochronism.
-/// Opened from Watches in a new launch, it is the same.
+/// Opened from Watches in a new launch, it is the same. Main only (Norm 263 on #3215).
 #[test]
-fn an_ended_run_opens_its_takes_as_one_run_down() {
+fn an_ended_run_opens_its_takes_as_one_run_down_on_main() {
     let mut b = two_cycles_run("run-down-view");
     assert!(b.app.run_down_offered(), "an ended run of two Cycles");
     for pane in [Pane::PowerReserve, Pane::Isochronism] {
@@ -3576,9 +3587,9 @@ fn a_changed_set_up_masks_a_timed_hold_back_to_where_its_step_began() {
 }
 
 /// Norm 258's test 5 on #3348: the watch stops while Set Up holds the
-/// stand. The run-down ends at the stop heard, and the plan ends.
+/// stand. The run-down ends at the stop heard, and the plan ends. Main only (Norm 263 on #3215).
 #[test]
-fn a_run_down_ends_when_the_watch_stops_during_set_up() {
+fn a_run_down_ends_when_the_watch_stops_during_set_up_on_main() {
     let mut b = bench("set-up-run-down", &[run_down_only()]);
     b.timings(5.0, 20.0);
     b.app.start_plan_at(T0);
@@ -3604,9 +3615,9 @@ fn a_run_down_ends_when_the_watch_stops_during_set_up() {
 
 /// Norm 245's test 3 on #3285: the watch stops while the stand is held.
 /// The run-down ends at the stop heard, the plan ends, and the stand
-/// stays held, turned no more.
+/// stays held, turned no more. Main only (Norm 263 on #3215).
 #[test]
-fn a_run_down_ends_when_the_watch_stops_while_held() {
+fn a_run_down_ends_when_the_watch_stops_while_held_on_main() {
     let mut b = bench("e-stop-run-down", &[run_down_only()]);
     b.timings(5.0, 20.0);
     b.app.start_plan_at(T0);
@@ -3634,9 +3645,9 @@ fn a_run_down_ends_when_the_watch_stops_while_held() {
 /// Norm 245's test 5 on #3285: a Cycle until the verticals are at or
 /// under 300°, heard at 320°. A drop to 280° heard only while the stand
 /// is held doesn't end it; the same drop heard after All Clear's settle
-/// does.
+/// does. Main only (Norm 263 on #3215).
 #[test]
-fn a_drop_heard_while_held_meets_no_until() {
+fn a_drop_heard_while_held_meets_no_until_on_main() {
     let plan = Plan {
         name: "Under 300".into(),
         steps: vec![Step::cycle(
@@ -3687,6 +3698,94 @@ fn a_plan_started_while_held_begins_at_all_clear() {
     b.app.plan_tick_at(cleared + H - 1.0);
     assert!(b.app.running(), "its whole hour");
     b.until(cleared + H, "the hold ended", step_kept);
+}
+
+/// #3854: the E-STOP stops a plan's turn part way, then Stop Plan, and
+/// Start Plan with the stand still held: the card names no position, as
+/// All Clear says, until All Clear has the stand turn on.
+#[test]
+fn a_plan_started_over_a_stand_held_part_way_names_no_position() {
+    let plan = Plan {
+        steps: vec![Step::positions_test(Wind::FullWind)],
+        ..four_steps()
+    };
+    let mut b = bench("e-stop-part-way", &[plan]);
+    b.app.stands.lister = |ids| {
+        ids.iter()
+            .map(crate::app::card_turn::tests::found)
+            .collect()
+    };
+    b.app.list_stands();
+    let id = b.app.station().stand.clone().unwrap();
+    b.app.stand_motion(&id).set_lost(false);
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_cut_short(&b.log, CorePosition::CH, &release);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the stand turns", |a| {
+        a.guided_running() && a.test_turning().is_some()
+    });
+    while b.turns().is_empty() {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    // A first turn under way names where it goes, held by nothing.
+    b.app.stand_motion(&id).set_lost(true);
+    assert_eq!(b.app.known_position_name(), "Dial Up");
+    b.app.stand_motion(&id).set_lost(false);
+    e_stop_at(&mut b, T0);
+    assert_eq!(b.app.known_position_name(), "Not known");
+    b.app.stop_plan_at(T0);
+    release.store(true, Ordering::Relaxed);
+    b.until(T0, "stopped, its stand let go", |a| {
+        !a.plan_running() && a.bench.test.stand.is_none() && a.bench.keeping.saving.is_none()
+    });
+    b.input = None;
+    b.app.new_take(NewTake::TestPlan, false);
+    b.app.follow_not_known();
+    assert_eq!(b.app.known_position_name(), "Not known");
+    open_fakes(&b.log);
+    b.app.start_plan_at(T0);
+    b.app.follow_not_known();
+    assert!(b.run().holding(), "opened held");
+    assert_eq!(b.app.known_position_name(), "Not known");
+    all_clear_at(&mut b, T0);
+    b.until(T0, "arrived", |a| {
+        a.guided_running() && a.bench.test.stand.is_some() && a.test_turning().is_none()
+    });
+    b.app.follow_not_known();
+    assert_eq!(b.app.known_position_name(), "Dial Up");
+}
+
+/// The E-STOP on a stand nobody knows the position of, a kept take opened:
+/// the card still names the take's position, which is its history.
+#[test]
+fn a_stand_held_where_nobody_knows_leaves_an_opened_take_its_position() {
+    let steps = vec![
+        Step::positions_test(Wind::FullWind),
+        Step::positions_test(Wind::DayAfter),
+    ];
+    let name = "Opened held".into();
+    let mut b = bench("opened-held", &[Plan { name, steps }]);
+    b.app.stands.lister = |ids| {
+        ids.iter()
+            .map(crate::app::card_turn::tests::found)
+            .collect()
+    };
+    b.app.list_stands();
+    b.app.start_plan_at(T0);
+    b.until(T0, "listening", |a| a.guided_running() && a.running());
+    hear_run(&mut b, 4, 0, T0);
+    b.end_test(0, T0 + 60.0);
+    let take = b.run().steps[0].take.clone().expect("a take kept");
+    let kept = b.watch_dir.join(library::TAKES).join(take);
+    b.app.open_recording(&kept, false);
+    // Read whole as it opens, which takes long on a busy machine.
+    b.until_within(T0 + 60.0, "opened", 60, |a| a.opened_position());
+    let id = b.app.station().stand.clone().unwrap();
+    b.app.stand_motion(&id).set_lost(true);
+    e_stop_at(&mut b, T0 + 60.0);
+    b.app.follow_not_known();
+    assert_eq!((b.app.held_here(), b.app.stand_lost()), (true, true));
+    assert_eq!(b.app.known_position_name(), "Dial Up");
 }
 
 #[path = "reserve_lost_tests.rs"]
@@ -4808,9 +4907,9 @@ fn a_cycle_whose_hours_have_passed_makes_no_take() {
 /// tab on show or its own, and nothing but the listening thread's turns,
 /// as with the screen locked: the stand
 /// turns the watch on, the test ends by itself, and the save of each take
-/// is seen to end (#3512).
+/// is seen to end (#3512). Main only (Norm 263 on #3215).
 #[test]
-fn a_test_and_a_take_with_no_frames_end_and_are_kept() {
+fn a_test_and_a_take_with_no_frames_end_and_are_kept_on_main() {
     for behind in [true, false] {
         a_test_and_a_take_with_no_frames(behind);
     }

@@ -170,7 +170,7 @@ impl TimegrapherApp {
             Ok(o) => o,
             Err(e) => return self.stop_read_failed(&e.to_string()),
         };
-        let inputs = ready_engine_inputs(self.open_inputs(&[], &[]), &opening.1, duration_s);
+        let inputs = self.stopped_inputs(&opening.1, duration_s);
         read.bph = inputs.bph;
         let settings = self.entry_settings(&opening.1);
         let (read_tx, read_rx) = std::sync::mpsc::channel();
@@ -186,6 +186,18 @@ impl TimegrapherApp {
                 drop(hold);
             });
         self.bench.results.bg.stop_read = Some(read);
+    }
+
+    /// What the take just stopped, `length_s` long with the session file
+    /// `m`, is read on, as opening its saved take gives it.
+    fn stopped_inputs(&self, m: &Manifest, length_s: f64) -> OpenInputs {
+        let settles = self.cycle_settles_kept();
+        let window = OpenInputs {
+            changes: settles.iter().map(|s| s.0).collect(),
+            settles,
+            ..self.open_inputs(&[], &[])
+        };
+        ready_engine_inputs(window, m, length_s)
     }
 
     /// Whether the read of the take just stopped still holds: the take
@@ -229,7 +241,7 @@ impl TimegrapherApp {
             .stop_read
             .as_ref()
             .map_or(0.0, |s| s.duration_s);
-        let now = ready_engine_inputs(self.open_inputs(&[], &[]), &self.take_manifest(), length_s);
+        let now = self.stopped_inputs(&self.take_manifest(), length_s);
         let Some(s) = self.bench.results.bg.stop_read.as_mut() else {
             return;
         };
@@ -262,11 +274,7 @@ impl TimegrapherApp {
                 self.bench.take.rev.clock += 1;
                 self.put_in_session();
                 self.read_run_again();
-                // A test ended at Stop: on its clock too (#3885).
-                let ended = self.bench.test.guided.as_ref();
-                if ended.is_some_and(|t| t.saved_read == guided::SavedRead::Pending) {
-                    self.reread_guided();
-                }
+                self.reread_ended_test();
             }
             Ok(None) => self.bench.results.bg.stop_read = None,
             Err(e) => {

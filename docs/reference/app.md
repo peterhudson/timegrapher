@@ -155,7 +155,7 @@ ring, crown on the left. The picture sits at the card's left, centred
 between the title row and the picker; beside it is the position's name
 ("Crown Down") and, with a servo stand, a line under it: "Held by the
 stand", or "Turning" while the card's stand turns it (Hugh 200's card B,
-#3286). The picture's hover gives the position's label ("Crown Down (CD,
+#3286), not while the app asks whether it matches its drawing (#3459). The picture's hover gives the position's label ("Crown Down (CD,
 9H)"), its other names and how long each change of position settles
 (the Positions Test pane's Settle). Across the controls row is the
 picker, **‹ name ▾ ›**: the menu lists the six (or ten) by their labels
@@ -796,7 +796,8 @@ to the front, so a take another program added meanwhile
 (`timegrapher watches add-take`, which works while the app is open, or a
 sync) is listed without a restart; only takes whose files changed are
 read again.
-Watches another copy of the app has open are read only: New Watch…, Edit…, Add Photos… and a photo's Delete… are
+Watches another copy of the app has open are read only until that copy
+closes or turns to another folder; this one then takes them over within a few seconds, with no click (#3491). Until then New Watch…, Edit…, Add Photos… and a photo's Delete… are
 off, Save refuses masks and positions painted on a take there, says why and keeps them unsaved, the Listen icon says Quick Listen can't keep its take, and Save…
 asks where. **New Session**, in the File menu, clears what is shown,
 and lets go of a recording opened, listening or not (listening carries
@@ -1035,8 +1036,9 @@ were named by the beat count across them, says so, as `session` does.
 Where the whole take has no amplitude because its sides read out of
 range, the Amplitude hover says so, with the lift angle and the range
 (#2875). No reading is graded. That the input's clock hasn't been measured is
-said in the Rate card's **?** rather than on the card, with how to
-measure it. When the beats found don't come at regular intervals (their
+said while listening in a chip on the Rate card, **Measuring Quartz
+Correction** (see True Clock), and in the Rate's hover on a stopped or
+opened take. When the beats found don't come at regular intervals (their
 timing scatter is 2% of a beat or more, `beats::watch_heard`, as
 `analyze` uses), the cards show no figures, only **No regular beat found
 (timing scatter 8.6 ms, 5.2% of a beat)**, or, where the scatter is half a beat
@@ -1214,7 +1216,8 @@ launch; and the step's take, which is kept). The run then opens as saved:
 its Takes list row says "Stopped · 2 of 5 steps done", and the row's
 hover gives the step it reached as "Stopped 03:00 · 41:00". A copy that only reads the library
 (another copy holds its lock) ends none; the next launch that holds the
-lock does.
+lock does. A copy that takes the library over ends none either: the
+other may only have turned to another folder, and still run the plan.
 
 **Open Run-Down** (#3272 step 3, #3437, Hugh 199, Hugh 213, Norm 246): under an
 ended run's rows, where two or more of its Cycle steps have a take
@@ -1474,7 +1477,9 @@ table, the averages, the largest differences and those lines, as a CSV file a
 spreadsheet opens; **Copy** puts the same on the clipboard with tabs
 between the columns. Both are written by core `csv_report::positions`,
 the one writer `timegrapher session` uses for `positions-report.csv`
-(#2851). Units are in brackets in every head (`Beat Rate (bph)`,
+(#2851). On Auto off every standard rate, its Beat Rate line gives the
+rate heard, "Auto, 17571 bph heard", as Save as Text… does (#3882). Units
+are in brackets in every head (`Beat Rate (bph)`,
 `Rate (s/d)`). Each Rate, Amplitude and Beat Error has a Standard Error
 column after it: the text the table writes after its "±", at the
 figure's place and rounded up (core `figure_text::pm_text`), empty where
@@ -1519,7 +1524,8 @@ the same watch, kept in its folder or named for it; a take of another
 watch keeps its own lift, core `library::beside_settings`, #2879): the
 pane shows those results as
 a Full Wind table with when that test began, the watch and the calibre,
-and **Remove** sets them aside. Start Test then runs the six again
+its rows in the order the next test runs them (under another table, in
+that table's order), and **Remove** sets them aside. Start Test then runs the six again
 against them, and the banner names the hours since the full-wind test
 began. As it goes, the pane adds a Full Wind Against N Hours table: each
 position's rate and amplitude at full wind and now, and the change, then
@@ -1531,9 +1537,9 @@ since and that table, its text report adds the table under "Against the
 Full-Wind Test", and the session file marks its stretches with
 `wind_h`, the hours since full wind. Saving the session keeps this
 test's results as `positions-test.json` too, with `wind_h` and `against`
-(below), so the take opens on This Test, N h After Full Wind and the
-Full Wind Against N Hours table again, built from the saved figures
-alone, and Watches lists it as a Positions Test (#1347). Moved to a watch
+(below), so the take opens on This Test, N h After Full Wind, the
+Full Wind Against N Hours table and the Full Wind table again (with no
+Remove, as nothing is loaded), built from the saved figures alone, and Watches lists it as a Positions Test (#1347). Moved to a watch
 with another lift angle or beat rate, its own figures are worked out again
 from the take first, the pane saying "Reading the take…" (#3696); the
 full-wind test's stay as they were. Compare With
@@ -1630,7 +1636,9 @@ positions' figure. With no test on the Bench the table of the take's own
 stops shows from the first upright stop marked, with a Duration column;
 each stop with no reading says, as This Take does, the Settle counting
 down while it settles, "Ended in Settle", its time and "Under 10 s", or
-"Not marked" (#2966). Beside it, or under it on a narrow pane, each rate is
+"Not marked" (#2966). A Dynamic Poise Test's take, opened, shows the table
+its test ended with: a stop the test never reached is blank, and each figure
+and ± is `timegrapher session`'s (#3775). Beside it, or under it on a narrow pane, each rate is
 drawn at its hour with its ± (one standard error) in magenta, on a line
 from 12H to 12H with a mark every 45°, or round a watch face, further out
 when faster, and the average as a dotted ring,
@@ -1787,7 +1795,9 @@ turn is never a trial), and
 **Record** writes `poise-trial.json` into the take (below). The next
 Dynamic Poise test of that watch, kept or on the Bench, is set against the
 newest trial kept with an older Dynamic Poise take (core
-`poise_balance::trial_tests`): core's `poise_correction::correct` on the
+`poise_balance::trial_tests`), from the stops measured so far while it runs,
+but for "Stop here", which waits for its end (core
+`Outcome::said_part_way`, #3903): core's `poise_correction::correct` on the
 test the trial followed, the first test after it, and the test on show
 where it is later still, each kept test read at its own beat rate, never
 the Bench's, and at the lift of the test on show, so both tests' amplitudes
@@ -2219,7 +2229,18 @@ are and the day the kept one was measured, since an input reached by a
 shared name (the system default, say) may be another sound card. A busy
 computer delivers sound less evenly, so the offer can come later. The
 timing is only right when the computer's clock is kept by internet time
-(NTP). When the microphone's own clock error has been kept (by **Keep**,
+(NTP). With no error kept for the input, and once the first 30 s of sound
+gave no USB lines that correct the clock, a chip beside the Rate card's
+title says **Measuring Quartz Correction**, with or without a watch
+(#3916). Its click gives how much of the 20 minutes has been heard, and
+why USB lines that were read are not used, or that they are being checked. Once timed it says **Quartz
+Correction Ready**, and its click gives the error, what it does to every
+rate and a **Keep** button, the same Keep as the station's card. In less
+room the chip says the share heard (**30%**), then **Keep**. On the
+narrowest card it is at the end of the trend row, a bare warning mark while
+timing and **Keep** in the trend's place after. Beside another limit it is
+counted with it. It never shows with an error kept, or on a stopped or
+opened take. When the microphone's own clock error has been kept (by **Keep**,
 `timegrapher clock measure --save`, or `clock from-log --save` after a
 take with a clock log; see `clock` in [the agent
 interface](agent-interface.md#clock)), the station's card shows it, with
@@ -3168,7 +3189,8 @@ colour, for 1.5 s of sound, so tapping a microphone shows which station
 it is. **Remove
 Station**, at the bottom right while there are two stations or more,
 forgets its name and microphone choice, closes its tab (asking first, as
-above, where the tab is listening or holds sound not saved) and touches
+above, where the tab is listening, runs a test plan or holds sound not
+saved) and touches
 nothing saved. The **Add Station** tile adds a station named "Station N" by the first
 number no station is shown as, on the first microphone listed that no station
 has, none when every one is taken or none are listed yet. Under it,
@@ -3372,8 +3394,9 @@ is not a Watches folder and can be deleted),
 **Choose Another…** (a Watches folder elsewhere, or an empty folder
 for a new one; nothing is moved) and, once another is chosen, **Use the
 Default**. Only one copy of the app at a time can change your watches: a
-second copy opens them to read only and says so in Settings, and the
-folder can't be moved while another copy has it open. The Watches view adds watches to it and saves takes into them.
+second copy opens them to read only and says so in Settings, until the
+first closes or turns to another folder and it takes them over, and the folder can't be moved while
+another copy has it open. The Watches view adds watches to it and saves takes into them.
 
 - **Input.** The microphone, chosen in Settings under Stations or on
   the Set Up the Microphone sheet, or a WAV or FLAC file
@@ -3841,9 +3864,9 @@ watch at the rate set and names another in the status bar: its first 60 s are li
 which takes some seconds, "Analysing" meanwhile, and not where it keeps no
 sound (#3566); and "Masked" where
 the moment shown is in a masked stretch, the E-STOP's hold or a turn
-included, on a stopped take, an opened recording or with the strip moved
-back, as the Tick Tock Profile says it; while listening at the newest
-moment the settle's count shows instead (#3300); "Position Not
+included, as the Tick Tock Profile says it; while listening at the newest
+moment too, the settle's count showing once the stand is there or let go
+(#3821); "Position Not
 Known" where it was heard before the station's stand had turned the watch
 to a position (#3449); and "21600 bph Heard"
 where it is in another watch's part of the take, at that beat rate (#3450),
@@ -3902,7 +3925,7 @@ in the Watches folder that is still a WAV (saved before hours were kept
 as FLAC, or stopped before one was converted), and renames it in that
 take's `session.json`. The status bar says **Keeping saved takes as
 FLAC: 2 of 5** while it works. A take being recorded is left alone, and
-so is the whole folder when another copy of the app has it open. An hour
+so is the whole folder while another copy of the app has it open. An hour
 that can't be converted stays a whole WAV, and the status line names it.
 
 Opening a recording or folder that has a `session.toml` beside it (or in
