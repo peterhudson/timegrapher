@@ -2092,10 +2092,21 @@ impl TimegrapherApp {
     /// [`Self::stop`] what is about to be let go. A failed close leaves
     /// files behind: what it says is given back, to be shown once what
     /// comes next is in place (#3522); none where the recording had failed
-    /// before, and said so then.
+    /// before, and said so then. A take in its folder takes its last
+    /// seconds first, as at a quit, unless the user said they may go
+    /// (Vernon 416 on #3956).
     pub(super) fn stop_to_let_go(&mut self) -> Option<(String, bool)> {
         self.message = None;
         self.stop();
+        if self.unsaved_s() > 0.0
+            && self.bench.session.saved_to().is_some()
+            && !self.saved_copy_gone()
+            && !self.said_may_go()
+            && self.kept_take()
+        {
+            self.save_again();
+            self.wait_for_save();
+        }
         let failed = self.bench.session.recording_fault().is_some();
         self.message.clone().filter(|_| failed)
     }

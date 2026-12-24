@@ -188,17 +188,23 @@ impl TimegrapherApp {
         self.bench.keeping.let_go = self.recording_dir().map(|d| (d, gone));
     }
 
+    /// Whether [`Self::may_let_go`] was said of this recording, with its
+    /// take as it was last found: said while the take was there, it says
+    /// nothing of the only copy left (#3897).
+    pub(super) fn said_may_go(&self) -> bool {
+        let gone = self.saved_copy_gone();
+        let said = self.bench.keeping.let_go.as_ref();
+        said.is_some_and(|(d, knew)| Some(d) == self.recording_dir().as_ref() && (*knew || !gone))
+    }
+
     /// Let go of the session's own copy of its sound, for a new session.
     /// Its take is looked at first: sound it lacks that nobody was asked
     /// about, as a plan goes on to its next step, is kept for the next
-    /// start to offer back ([`Self::exit_keeps`]). An answer given while
-    /// the take was there says nothing of the only copy left (#3897).
+    /// start to offer back ([`Self::exit_keeps`]).
     pub(super) fn let_go_of_sound(&mut self) {
         self.look_at_saved_copy();
-        let gone = self.saved_copy_gone();
-        let here = self.recording_dir();
-        let said = self.bench.keeping.let_go.take();
-        let answered = said.is_some_and(|(d, knew)| Some(d) == here && (knew || !gone));
+        let answered = self.said_may_go();
+        self.bench.keeping.let_go = None;
         if self.exit_keeps(answered) {
             applog::warn("sound its take lacks is kept for the next start");
             self.bench.session.keep_recording();

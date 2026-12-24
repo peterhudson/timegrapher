@@ -1590,6 +1590,37 @@ fn a_quit_keeps_what_the_take_lacks() {
     }
 }
 
+/// Vernon 416 on #3956: a new session begun while a take records into its
+/// folder, or once it is paused, adds the seconds heard since its last
+/// write, so its sound is there whole and nothing is offered back. Sound
+/// the user said may go isn't added.
+#[test]
+fn a_new_session_adds_the_last_seconds_to_the_take() {
+    for (tag, paused, said, whole_s) in [
+        ("listening", false, false, 5.0),
+        ("paused", true, false, 5.0),
+        ("said", false, true, 3.0),
+    ] {
+        let name = format!("new-tail-{tag}");
+        let (mut app, base, take, _tx) = recording_into_its_take(&name, |_| {});
+        let r = app.bench.session.recorder.as_mut().unwrap();
+        r.write(&silence(2, 3)).unwrap();
+        if paused {
+            app.pause();
+        }
+        if said {
+            app.may_let_go();
+        }
+        app.new_session();
+        let found = unsaved::kept_sounds(&base.join("unsaved"));
+        assert_eq!(found.len(), 0, "{tag}");
+        let heard = unsaved::kept_sounds(take.parent().unwrap());
+        let whole: Vec<_> = heard.iter().map(|k| k.duration_s).collect();
+        assert_eq!(whole, [Some(whole_s)], "{tag}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 /// #3897, Walter 299: the window closed on a take whose folder went a
 /// moment before. Its last save fails, so the quit asks, and no answer is
 /// taken as given: whatever ends the app then, the only copy stays.
