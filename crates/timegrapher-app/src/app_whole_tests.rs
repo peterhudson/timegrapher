@@ -2328,3 +2328,53 @@ fn a_stopped_take_reads_its_profile_as_its_file_does_at_every_moment() {
     }
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Opening another recording lets the first one's masks and the Mask tool
+/// go (#3601).
+#[test]
+fn opening_another_recording_lets_the_first_ones_masks_go() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let base = std::env::temp_dir().join(format!("tg-open-another-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let cfg = SynthConfig {
+        bph: 28_800,
+        duration_s: 6.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    let (first, second) = (base.join("first.wav"), base.join("second.wav"));
+    for wav in [&first, &second] {
+        timegrapher_core::audio::write_wav(wav, &audio).unwrap();
+    }
+    let mut app = opened_masked(&first, (2.0, 4.0));
+    app.bench.take.masking = true;
+    app.open_recording(&second, false);
+    let t = std::time::Instant::now();
+    while app.bench.recording.batch.is_some() {
+        assert!(t.elapsed().as_secs() < 120, "still opening");
+        app.poll();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let _ = std::fs::remove_dir_all(&base);
+    assert_eq!(app.bench.take.masked, []);
+    assert!(!app.bench.take.masking);
+}
+
+/// Several positions with no settling between them all load, and the last
+/// is the one the watch is in (#3601).
+#[test]
+fn positions_with_no_settling_all_load() {
+    let mut session = crate::session::Session::default();
+    let two = [(0.0, Position::DialUp), (30.0, Position::CrownDown)];
+    let last = super::take_io::load_positions(
+        &mut session,
+        &two,
+        &[],
+        (None, Default::default()),
+        60.0,
+        Position::DialUp,
+    );
+    assert_eq!(last, Position::CrownDown);
+    assert_eq!(session.stretches(), two);
+}

@@ -291,8 +291,10 @@ impl TimegrapherApp {
         }
         if self.bench.recording.live.is_some() {
             // The Positions Test and a Power Reserve Test set their own
-            // wind; a Dynamic Poise or Complication Test doesn't (Gus).
+            // wind; a Dynamic Poise or Complication Test doesn't (Gus). A
+            // plan's steps all count from the one it began at (#3666).
             let own = self.reserve_is_test()
+                || self.plan_running()
                 || self
                     .bench
                     .test
