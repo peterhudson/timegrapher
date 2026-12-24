@@ -5284,6 +5284,25 @@ fn a_stop_written_later_names_the_steps_take() {
     assert!(b.watch_dir.join(library::TAKES).join(take).is_dir());
 }
 
+/// Where the run's file says it was stopped meanwhile, by another copy of
+/// the app or the command line, that stop stands and nothing is tried again
+/// (Vernon 405 on #3963).
+#[test]
+fn a_stop_not_written_yields_to_one_in_the_file() {
+    let mut b = waiting_a_day("stop-elsewhere");
+    let (path, held) = run_file_out(&b);
+    b.app.stop_plan_at(T0 + 2.0 * H);
+    let ours = b.run().stopped.clone().expect("stopped here");
+    std::fs::write(&path, held).unwrap();
+    let theirs = utc_of(T0 + H);
+    store::update_run(&path, |run| run.stop(&theirs, None)).unwrap();
+    assert_ne!(ours, theirs);
+    a_minute_on(&mut b, T0 + 3.0 * H);
+    assert_eq!(b.run().stopped, Some(theirs.clone()));
+    assert_eq!(b.app.stop_retry_in(), None);
+    assert_eq!(store::load_run(&path).unwrap().stopped, Some(theirs));
+}
+
 /// The pane says why a plan stopped though its stop couldn't be written
 /// either: the recording failing on a full disk, and a step's end that
 /// couldn't be noted (#3868).
