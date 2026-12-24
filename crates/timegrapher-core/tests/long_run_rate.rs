@@ -107,6 +107,7 @@ fn log_of(beats: Vec<Beat>, duration_s: f64) -> BeatLog {
         sided: vec![],
         by_count: vec![],
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     }
 }
 

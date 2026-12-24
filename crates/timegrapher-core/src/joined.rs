@@ -114,6 +114,7 @@ fn empty_like(log: &BeatLog) -> BeatLog {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     }
 }
 
@@ -337,6 +338,7 @@ mod tests {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         }
     }
 

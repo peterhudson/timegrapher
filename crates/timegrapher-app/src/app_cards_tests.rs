@@ -934,6 +934,7 @@ fn gaining_log(gain: f64) -> BeatLog {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     }
 }
 
@@ -2347,6 +2348,7 @@ fn an_opened_recording_with_no_regular_beat_is_not_read_so_far() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     app.bench.recording.live = Some(timegrapher_core::live::LiveAnalyzer::from_log(
         log,

@@ -1299,6 +1299,7 @@ fn heard(hours: f64, drift: f64, lift_deg: f64, masked: &[(f64, f64)]) -> BeatLo
         sided: vec![],
         by_count: vec![],
         snippets: vec![],
+        sound_answers: Vec::new(),
     };
     crate::session::mask_log(&mut log, masked);
     log

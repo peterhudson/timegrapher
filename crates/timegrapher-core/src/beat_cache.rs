@@ -46,8 +46,9 @@ use std::time::{Duration, SystemTime};
 /// whether the rate was only guessed (`rate_guessed`, #2548); 7, each
 /// window's sides whose drop was not apart from the sound before it, with
 /// their edges (#2641); 8, the stretches heard at another beat rate
-/// (`other_rates`, #3450).
-pub const FORMAT: &[u8; 16] = b"timegrapher.bc/8";
+/// (`other_rates`, #3450); 9, whether the beats' sound was a watch's at
+/// each half second ([`crate::sound_answers`], #3528).
+pub const FORMAT: &[u8; 16] = b"timegrapher.bc/9";
 /// Bytes in each span of a sound file read into the key.
 const HEAD_BYTES: usize = 1 << 16;
 /// Spans of each sound file read into the key: the first at its start,
@@ -535,6 +536,8 @@ pub fn encode(log: &BeatLog, peak: f32) -> Vec<u8> {
         o.extend(r.from_s.to_le_bytes());
         o.extend(r.to_s.to_le_bytes());
     }
+    len(&mut o, log.sound_answers.len());
+    o.extend(crate::sound_answers::letters(&log.sound_answers));
     o
 }
 
@@ -662,6 +665,9 @@ pub fn decode(bytes: &[u8]) -> Option<(BeatLog, f32)> {
             })
         })
         .collect::<Option<Vec<_>>>()?;
+    let n = r.len(1)?;
+    let letters = (0..n).map(|_| r.u8()).collect::<Option<Vec<_>>>()?;
+    let sound_answers = crate::sound_answers::from_letters(&letters)?;
     if !r.0.is_empty() {
         return None;
     }
@@ -682,6 +688,7 @@ pub fn decode(bytes: &[u8]) -> Option<(BeatLog, f32)> {
         sided,
         by_count,
         snippets,
+        sound_answers,
     };
     Some((log, peak))
 }

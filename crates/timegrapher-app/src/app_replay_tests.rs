@@ -287,6 +287,7 @@ fn whole_recording_viewer_keeps_known_jumps_with_or_without_position_cuts() {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let original: Vec<_> = log
             .beats
@@ -498,6 +499,7 @@ fn replay_readouts_and_rebuilt_trends_respect_imported_settling() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     app.bench.recording.live = Some(LiveAnalyzer::from_log(log, app.live_config()));
     app.bench.session.replay();

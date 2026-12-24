@@ -2019,6 +2019,7 @@ mod tests {
             sided: vec![],
             by_count: vec![],
             snippets: vec![],
+            sound_answers: Vec::new(),
         }
     }
 
@@ -2473,6 +2474,7 @@ mod tests {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let pause = [crate::breaks::Break {
             audio_s: 1800.0,
@@ -2506,6 +2508,7 @@ mod tests {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         }
     }
 

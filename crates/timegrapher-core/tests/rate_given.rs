@@ -43,6 +43,7 @@ fn log(scatter_s: f64) -> BeatLog {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     }
 }
 

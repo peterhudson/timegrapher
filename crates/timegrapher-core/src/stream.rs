@@ -91,6 +91,10 @@ pub struct BeatLog {
     /// in it can be looked at by its sound ([`BeatLog::beat_sound`]).
     #[serde(skip)]
     pub snippets: Vec<(f64, Vec<f32>)>,
+    /// Whether the beats' sound was a watch's, asked at each half second
+    /// ([`crate::sound_answers`]); none for a log kept before it was.
+    #[serde(skip)]
+    pub sound_answers: Vec<crate::sound_answers::Answer>,
     /// Whether the chunk the watch was first heard in was read with the
     /// template a short window gave, as live locks on with, because the
     /// chunk's own read both sides in fewer amplitude windows by more than
@@ -145,12 +149,37 @@ impl BeatLog {
             v.retain(|&t| t > from_s);
         }
         self.snippets.retain(|s| s.0 >= from_s);
+        crate::sound_answers::forget(&mut self.sound_answers, f64::NEG_INFINITY, from_s);
+    }
+
+    /// Whether the beats' sound from `from_s` to `end_s` (audio seconds) is
+    /// a watch's: as answered while the take was read
+    /// ([`crate::sound_answers::verdict`]), or, where none of those answers
+    /// can be used, from the take's sample of it
+    /// ([`Self::sample_sound`]). `cuts` are the breaks in the sound.
+    pub fn beat_sound(
+        &self,
+        (from_s, end_s): (f64, f64),
+        cuts: &[f64],
+        masked: &[(f64, f64)],
+        cfg: &crate::amplitude::AmplitudeConfig,
+    ) -> Option<bool> {
+        crate::sound_answers::verdict(&self.sound_answers, (from_s, end_s), cuts, masked).or_else(
+            || {
+                let run = crate::session::stretch_beats(&self.beats, from_s, end_s);
+                let beats: Vec<Beat> = (self.beats[run].iter())
+                    .filter(|b| !crate::session::in_mask(masked, b.time))
+                    .copied()
+                    .collect();
+                self.sample_sound(&beats, cfg)
+            },
+        )
     }
 
     /// [`crate::measure::stretch_beat_sound`] for `beats`, a stretch's
     /// beats as this log holds them (audio time): the profiles of their
     /// kept envelope windows, Tick from the even beats.
-    pub fn beat_sound(
+    pub fn sample_sound(
         &self,
         beats: &[Beat],
         cfg: &crate::amplitude::AmplitudeConfig,
@@ -233,6 +262,7 @@ struct State {
     clipped_beats: Vec<f64>,
     clipped_samples: usize,
     snippets: crate::sound_sample::SoundSample<Vec<f32>>,
+    sound_answers: crate::sound_answers::SoundAnswers,
     /// This state as the first chunk left it, kept for a read that can be
     /// resumed from there ([`resume`]).
     first: resume::First,
@@ -289,6 +319,18 @@ impl State {
         alt.lock_template_kept = true;
         *self = alt;
         alt_job
+    }
+
+    /// Answer whether the beats' sound is a watch's up to `to_s`, the
+    /// beats before it all in ([`crate::sound_answers`]).
+    fn answer_to(&mut self, to_s: f64) {
+        let how = crate::sound_answers::Asked {
+            fs: self.fs,
+            bph: self.bph,
+            part_s: self.cfg.analysis.amplitude_window_s,
+            cfg: &self.cfg.analysis.amplitude,
+        };
+        self.sound_answers.settle(to_s, &self.beats, how);
     }
 
     /// [`State::chunk`] read with the template it has, or else the one
@@ -369,10 +411,12 @@ impl State {
                     continue;
                 }
             }
+            self.answer_to(t);
             self.beats.push(Beat { time: t, ..b });
             if let Some(w) = beat_window(env, fs, &b) {
                 if let Some((tick, w)) = sound_snippet(&b, w) {
                     self.snippets.push(t, tick, w.to_vec());
+                    self.sound_answers.push(t, tick, w);
                 }
                 self.sides.beat(t, b.index, b.quality, w);
             }
@@ -1193,6 +1237,7 @@ impl State {
             clipped_beats: Vec::new(),
             clipped_samples: 0,
             snippets: Default::default(),
+            sound_answers: Default::default(),
             first: Default::default(),
         }
     }
@@ -1203,7 +1248,8 @@ impl State {
     }
 
     /// The log of a recording of `total` samples, every chunk analysed.
-    fn finish(self, sample_rate: u32, total: usize) -> BeatLog {
+    fn finish(mut self, sample_rate: u32, total: usize) -> BeatLog {
+        self.answer_to(crate::take_length::length_s(total as u64, sample_rate));
         let rate_guessed = self.rate_guessed();
         BeatLog {
             sample_rate,
@@ -1229,6 +1275,7 @@ impl State {
             jumps: self.jumps,
             sided: self.sides.sided().to_vec(),
             snippets: self.snippets.into_items(),
+            sound_answers: self.sound_answers.into_answers(),
             lock_template_kept: self.lock_template_kept,
             rate_guessed,
             other_rates: Vec::new(),

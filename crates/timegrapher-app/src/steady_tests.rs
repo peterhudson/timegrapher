@@ -1398,6 +1398,7 @@ fn context_log() -> BeatLog {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     }
 }
 
@@ -1674,6 +1675,7 @@ fn views_leave_out_a_rate_reading_over_a_dropout() {
         sided: vec![],
         by_count: vec![],
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let at = |g: &Grid, t: f64| g.y[((t - g.t0) / g.step).floor() as usize];
     let raw = steady_views::grids_with_breaks(&log, 10.0, &[]);
@@ -1968,6 +1970,7 @@ fn a_repeats_note_is_hover_only_on_a_short_plot() {
         sided: vec![],
         by_count: vec![],
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let s = compute(&log, None);
     let a = s.report.series[0].autocorrelation.as_ref().expect("acf");
@@ -2504,6 +2507,7 @@ fn allan_session_from(first: usize) -> Steadiness {
         sided: vec![],
         by_count: vec![],
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let mut s = compute(&log, None);
     // The deviation runs above the independent line, its last point, on

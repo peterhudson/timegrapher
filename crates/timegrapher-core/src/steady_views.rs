@@ -1709,6 +1709,7 @@ mod tests {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let legacy = grids(&log, 10.0)[0].clone();
         let breaks: Vec<_> = log
@@ -1834,6 +1835,7 @@ mod tests {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let lc = LongConfig {
             wheels: default_wheels(log.bph),
@@ -1922,6 +1924,7 @@ mod tests {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let lc = LongConfig {
             wheels: default_wheels(log.bph),
@@ -2014,6 +2017,7 @@ mod tests {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         }
     }
 

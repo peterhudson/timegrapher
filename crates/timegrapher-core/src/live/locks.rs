@@ -413,6 +413,7 @@ impl LiveAnalyzer {
         self.clipped.retain(|&t| t < from_s);
         self.amp.retain(|w| w.end_s <= from_s);
         self.sample.retain(|x| x.0 < from_s);
+        self.sound_answers.back_to(from_s);
         self.by_timing.retain(|s| s.0 < from_s);
         self.taken_late.retain(|s| s.0 < from_s);
         self.candidates.retain(|c| c.time < from_s);
@@ -523,6 +524,9 @@ impl LiveAnalyzer {
         self.clipped.retain(|&t| !out(t));
         self.amp.retain(|w| !out(w.start_s));
         self.sample.retain(|x| !out(x.0));
+        for &(a, b) in spans {
+            self.sound_answers.let_go(a, b);
+        }
         self.snippets.retain(|x| !out(x.0));
     }
 

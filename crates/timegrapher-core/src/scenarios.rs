@@ -388,6 +388,7 @@ pub fn beat_log(s: &Scenario, seed: u64) -> crate::stream::BeatLog {
         sided: vec![],
         by_count: vec![],
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     }
 }
 

@@ -2057,6 +2057,7 @@ mod tests {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let none = Cuts::new(None, &[], &[]);
         let part = trimmed(&log, &none, 10.0, 30.0);
@@ -2184,6 +2185,7 @@ mod tests {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         }
     }
 
@@ -2573,6 +2575,7 @@ mod tests {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let read = kept_at_lift(&kept, 45.0, Default::default());
         let at10 = &read.amplitude_windows[10];
@@ -3265,6 +3268,7 @@ mod tests {
                 sided: Vec::new(),
                 by_count: Vec::new(),
                 snippets: Vec::new(),
+                sound_answers: Vec::new(),
             };
             let found = breaks(&mut log, Listed::Session(Ok(Some(&json))), Some(&mut fit));
             let lead = |b: &crate::beats::Beat| {

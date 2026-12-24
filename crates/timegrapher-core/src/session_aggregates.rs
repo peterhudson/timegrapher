@@ -1452,6 +1452,7 @@ mod tests {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let mut m = measure(&log, None, 0.0, 60.0);
         m.rate_s_per_day = rate;

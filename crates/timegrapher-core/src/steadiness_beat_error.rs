@@ -195,6 +195,7 @@ mod tests {
             sided: vec![],
             by_count: vec![],
             snippets: vec![],
+            sound_answers: Vec::new(),
             amplitude_windows: (0..n)
                 .map(|i| AmplitudeWindow {
                     start_s: i as f64 * 2.0,
