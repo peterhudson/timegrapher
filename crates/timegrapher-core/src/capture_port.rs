@@ -128,10 +128,7 @@ fn kept_mic_sure_by(
     let by_card = card_of(kept).is_some_and(|card| {
         let by_number = card.bytes().all(|b| b.is_ascii_digit());
         // Only a `hw:` id has a USB port key, so the card is asked for by one.
-        let usb = || {
-            card_of(&d.id)
-                .is_some_and(|c| key(&format!("alsa:hw:CARD={c},DEV=0")).starts_with(USB_PREFIX))
-        };
+        let usb = || key(&format!("alsa:hw:CARD={card},DEV=0")).starts_with(USB_PREFIX);
         (by_number || usb())
             && (named_twice(devices, &d.name)
                 || others

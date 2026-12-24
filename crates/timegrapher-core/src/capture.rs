@@ -697,7 +697,6 @@ fn offered(devices: &[InputDevice], noun: &str) -> Vec<InputChoice> {
     let direct = direct_devices(&alsa);
     for d in &direct {
         // The device named where its card has several of one name.
-        let card_of = |id: &str| hw_parts(id).map(|p| p.0);
         let twins = direct
             .iter()
             .filter(|o| o.name == d.name && card_of(&o.id) == card_of(&d.id))
@@ -711,7 +710,7 @@ fn offered(devices: &[InputDevice], noun: &str) -> Vec<InputChoice> {
                 o.name == d.name && hw_parts(&o.id).map(|p| p.1) == hw_parts(&d.id).map(|p| p.1)
             })
             .count();
-        let card = hw_parts(&d.id).map(|p| p.0).filter(|_| same > 1);
+        let card = card_of(&d.id).filter(|_| same > 1);
         out.push(InputChoice {
             id: d.id.clone(),
             label: match (card, dev) {

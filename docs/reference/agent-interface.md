@@ -936,7 +936,8 @@ stand kept with the servo.
   null in no stand), `set_up` (this servo has its own direction, zero and
   limits, which is all `move` and `jog` ask for: a stand that `list` gives as
   not set up only for its seam still moves, and a turn that would pass the
-  seam is refused), `angle_deg` (null when not set up or in the gap) and `outside` (`past_high_deg`, `short_of_low_deg`; null
+  seam is refused), `angle_deg` (null when not set up or in the gap) and
+  `outside` (`past_high_deg`, `short_of_low_deg`; null
   unless set up and in the gap; high is the clockwise or
   clamp-toward-you limit, low the anticlockwise or clamp-away-from-you
   one, as the text names them), `limits_deg` (low, high; null when not
