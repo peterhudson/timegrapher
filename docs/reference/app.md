@@ -1497,6 +1497,11 @@ A test stopped before any position was measured has nothing to read
 again: whatever comes of the read, that line says "The test was stopped
 before any position was measured." ("The test was stopped before
 anything was measured." for a Complication Test; #2147).
+Opened again, a Positions Test's or Dynamic Poise Test's take shows the
+same line over the same empty table, though its session file lists the
+position the watch lay in, until a position is painted on it (#3756,
+#3762); `timegrapher session` reads its sound and says the same first
+([sessions.md](sessions.md#a-test-that-measured-nothing)).
 
 The take also keeps the test's marks in `test-marks.json` (format
 `timegrapher.test-marks/1`; #1957): `format`, `test` (`positions`,
@@ -2775,6 +2780,9 @@ microphone (used again when it is plugged in) and the window's size and
 place. Nothing about the watch is kept: the lift angle, beat rate and
 position start fresh, since the next watch on the pickup may differ.
 **Reset Panes** puts the panes back as they started.
+Going back to v1.2 keeps the settings v1.2 knows, on its starting panes,
+and coming up again brings back the rest, with what was changed in v1.2
+(#3800).
 
 **Log and crash records.** The app writes a log, `logs/timegrapher.log`, in
 the timegrapher settings folder (`~/.config/timegrapher` on Linux,
