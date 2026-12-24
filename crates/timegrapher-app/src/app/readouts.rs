@@ -629,10 +629,10 @@ impl TimegrapherApp {
     pub(super) fn listening(&self, r: Option<&LiveReading>) -> Option<(String, String)> {
         // With no beat at all, once over, the cards' "No Beats Heard".
         let none = r.is_some_and(no_beat) && self.sound_over();
-        // Looking back into a masked stretch, it says Masked (#3329).
+        // In a masked stretch, it says Masked (#3329).
         r.and_then(|r| r.listening)
             .filter(|_| !none && heard(r) && self.settling_left().is_none())
-            .filter(|_| !self.masked_looked_back() && !self.cards_not_known())
+            .filter(|_| !self.cards_masked() && !self.cards_not_known())
             .map(|since| match self.sound_over() {
                 // The sound over, under 10 s heard is a fact, not a wait:
                 // no more will come (Hugh on #2066).
@@ -715,10 +715,9 @@ impl TimegrapherApp {
             let other = r.other_rate().filter(|_| !self.cards_masked());
             return no_beat(r).then(|| wait_words(other.unwrap_or(quiet)));
         }
-        // A masked moment on a stopped take or the strip moved back says
-        // so, not a settle counted inside it; live, still held, the
-        // settle counts on (Walter 260 on #3302).
-        if self.masked_looked_back() {
+        // A masked moment says so, not a settle counted inside it (Walter
+        // 260 on #3302), live and still held too (#3821).
+        if self.cards_masked() {
             return Some(wait_words(Wait::Masked));
         }
         // A stretch the test didn't use, on its take opened: the strip's
@@ -760,15 +759,6 @@ impl TimegrapherApp {
             _ => None,
         });
         named.or_else(|| self.other_rate_wanted().map(|_| measure::Wait::Analysing))
-    }
-
-    /// Whether the cards look back, on a stopped take or the strip moved
-    /// back, at a masked moment: they say Masked, not a settle counted
-    /// or a wait inside it (Walter 260 on #3302, Walter 272 on #3329).
-    /// Live, still held, at the newest moment, the settle counts on.
-    fn masked_looked_back(&self) -> bool {
-        let looked_back = !self.running() || self.bench.panes_view.strip_end.is_some();
-        looked_back && self.cards_masked()
     }
 
     /// Whether the moment the cards show is masked: the strip's newest

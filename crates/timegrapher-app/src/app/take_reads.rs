@@ -605,11 +605,15 @@ impl TimegrapherApp {
         if visits.is_some_and(|v| !open(v)) || self.cycle_turning().is_some() {
             return None;
         }
-        // A visit the E-STOP holds stands as the press left it: the cards
-        // count a Settle over and over until All Clear (Walter 294).
+        // A visit the E-STOP holds stands as the press left it (Walter 294).
         let held = visits.and(self.bench.test.e_stop_from);
         if let Some(left) = self.settle_count().filter(|_| held.is_none()) {
-            return Some((p, left));
+            // Held, or the stand turning, the whole Settle is to come: no
+            // count that starts again and again (#3460).
+            let test = &self.bench.test;
+            let masked = test.e_stop_from.is_some() || test.card_turn.is_some();
+            let whole = masked.then(|| self.bench.session.settle_len());
+            return Some((p, whole.unwrap_or(left)));
         }
         let (from, to) = match visits {
             // The visit the stand holds the watch in now.

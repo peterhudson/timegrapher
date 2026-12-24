@@ -155,7 +155,7 @@ ring, crown on the left. The picture sits at the card's left, centred
 between the title row and the picker; beside it is the position's name
 ("Crown Down") and, with a servo stand, a line under it: "Held by the
 stand", or "Turning" while the card's stand turns it (Hugh 200's card B,
-#3286). The picture's hover gives the position's label ("Crown Down (CD,
+#3286), not while the app asks whether it matches its drawing (#3459). The picture's hover gives the position's label ("Crown Down (CD,
 9H)"), its other names and how long each change of position settles
 (the Positions Test pane's Settle). Across the controls row is the
 picker, **‹ name ▾ ›**: the menu lists the six (or ten) by their labels
@@ -3806,9 +3806,9 @@ watch at the rate set and names another in the status bar: its first 60 s are li
 which takes some seconds, "Analysing" meanwhile, and not where it keeps no
 sound (#3566); and "Masked" where
 the moment shown is in a masked stretch, the E-STOP's hold or a turn
-included, on a stopped take, an opened recording or with the strip moved
-back, as the Tick Tock Profile says it; while listening at the newest
-moment the settle's count shows instead (#3300); "Position Not
+included, as the Tick Tock Profile says it; while listening at the newest
+moment too, the settle's count showing once the stand is there or let go
+(#3821); "Position Not
 Known" where it was heard before the station's stand had turned the watch
 to a position (#3449); and "21600 bph Heard"
 where it is in another watch's part of the take, at that beat rate (#3450),
