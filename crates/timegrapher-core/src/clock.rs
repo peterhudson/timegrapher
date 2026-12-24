@@ -1080,6 +1080,13 @@ impl ClockFit {
         self.map_rel(audio_s - self.origin.0) - zero
     }
 
+    /// A rate read from `from_s` to `to_s` of audio time, on the card's
+    /// clock, corrected onto true time, s/d.
+    pub fn correct_rate(&self, card_rate_s_per_day: f64, from_s: f64, to_s: f64) -> f64 {
+        let scale = (self.map(to_s) - self.map(from_s)) / (to_s - from_s);
+        crate::clockstore::correct_rate(card_rate_s_per_day, ppm_of_scale(scale))
+    }
+
     /// A hash of everything [`ClockFit::map`] rests on: two fits with the
     /// same one map every time alike, so what was placed by one stands
     /// for the other (the strip's dots, #1857).

@@ -520,10 +520,9 @@ fn ready_engine_inputs(window: OpenInputs, m: &Manifest, length_s: f64) -> OpenI
 #[cfg(test)]
 impl TimegrapherApp {
     /// `engine` in place of the stopped take's, on its clock: a run of
-    /// hours without its sound.
+    /// hours without its sound. The live engine keeps its own beats.
     pub(in crate::app) fn long_engine(&mut self, engine: LiveAnalyzer) {
         let read = self.bench.results.bg.stop_read.as_mut().unwrap();
-        read.read.as_mut().unwrap().live = engine.clone();
-        self.bench.recording.live = Some(engine);
+        read.read.as_mut().unwrap().live = engine;
     }
 }

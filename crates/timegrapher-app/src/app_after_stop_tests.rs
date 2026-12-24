@@ -61,6 +61,7 @@ fn stopped(
     // Read and kept while listening: read again once the take is.
     app.rebuild_trend();
     dist_rates(&mut app);
+    dist_rates_2s(&mut app);
     assert!(app.bench.results.dist_readings.is_some());
     app.stop();
     let t = std::time::Instant::now();
@@ -104,6 +105,13 @@ fn dist_rates(app: &mut TimegrapherApp) -> Vec<f64> {
     app.bench.panes_view.hist_readings = true;
     app.update_dist_readings(None);
     app.hist_values(SeriesKind::Rate, false, crate::theme::palette(false))
+        .0
+}
+
+/// The 2 s rates Distributions shows, s/d.
+fn dist_rates_2s(app: &mut TimegrapherApp) -> Vec<f64> {
+    app.refresh_rate_2s();
+    app.hist_values(SeriesKind::Rate, true, crate::theme::palette(false))
         .0
 }
 
@@ -163,6 +171,10 @@ fn after_stop_every_pane_is_on_the_cards_clock() {
             assert!((r - card(&app)).abs() < 0.1, "{what}: {dist:?}, {table:?}");
         }
         assert_near(&dist, &dist_rates(&mut opened), what);
+        let twos = dist_rates_2s(&mut app);
+        let mean = twos.iter().sum::<f64>() / twos.len() as f64;
+        assert!((mean - card(&app)).abs() < 0.2, "{what}: 2 s, {mean}");
+        assert_near(&twos, &dist_rates_2s(&mut opened), what);
         assert_near(&table, &table_rates(&opened), what);
         assert_eq!(steady(&app), steady(&opened), "{what}");
     }
@@ -183,6 +195,7 @@ fn after_stop_steadiness_reads_the_beats_the_opened_take_does() {
         let _ = std::fs::remove_dir_all(&base);
         assert_eq!(steady(&app), steady(&opened), "{what}");
         assert_near(&dist_rates(&mut app), &dist_rates(&mut opened), what);
+        assert_near(&dist_rates_2s(&mut app), &dist_rates_2s(&mut opened), what);
     }
 }
 
@@ -335,6 +348,16 @@ fn after_stop_a_guided_tests_table_is_on_the_cards_clock() {
         }
         assert_eq!(ended(&app), guided::SavedRead::Read, "{what}");
         assert_near(&stopped, &guided_rates(&app), what);
+        // The take read whole again leaves the figures read from its save.
+        let saved = guided_rates(&app);
+        app.start_stop_read();
+        while app.stop_read_waits().is_some() {
+            app.poll_stop_read();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(app.stopped_take().is_some(), "{what}: read whole again");
+        assert_eq!(ended(&app), guided::SavedRead::Read, "{what}");
+        assert_eq!(guided_rates(&app), saved, "{what}");
         app.set_masked(vec![(20.0, 20.6)]);
         assert_eq!(ended(&app), guided::SavedRead::Pending, "{what}");
         for r in stopped.iter().chain(&guided_rates(&app)) {
@@ -361,4 +384,47 @@ fn after_stop_a_long_takes_hours_are_on_the_cards_clock() {
         let rate = h.rate_s_per_day.expect("a rate");
         assert!((rate - 4.32 - 8.64).abs() < 0.01, "{rate}");
     }
+}
+
+/// The amplitudes of the 2 s windows Distributions shows, degrees.
+fn dist_amplitudes(app: &TimegrapherApp) -> Vec<f64> {
+    app.position_windows()
+        .iter()
+        .filter_map(|w| w.mean())
+        .collect()
+}
+
+/// A mask, a lift angle and a position changed after a stop, the take
+/// paused before it: Steadiness and Distributions follow each, as the
+/// saved copy opened does.
+#[test]
+fn after_stop_a_paused_takes_panes_follow_each_change() {
+    let base = base("changed");
+    let audio = watch(28_800, 200.0);
+    let moves = [(140.0, Position::DialDown)];
+    let mut app = stopped(&base, &audio, &moves, 0.0, Some(60.0));
+    let frame = |app: &mut TimegrapherApp| {
+        app.poll_stop_read();
+        app.refresh_trend();
+        (steady(app), dist_amplitudes(app))
+    };
+    let mut was = frame(&mut app);
+    let changes: [(&str, fn(&mut TimegrapherApp)); 3] = [
+        ("a mask", |a| a.set_masked(vec![(300.0, 306.0)])),
+        ("a lift angle", |a| a.set_lift(46.0)),
+        ("a position", |a| {
+            let at = a.bench.session.stretches()[1].0;
+            a.move_position_change(at, at + 10.0);
+        }),
+    ];
+    for (what, change) in changes {
+        change(&mut app);
+        let now = frame(&mut app);
+        assert_ne!(was, now, "{what}");
+        let opened = saved_and_opened(&mut app, &base);
+        assert_eq!(now.0, steady(&opened), "{what}");
+        assert_near(&now.1, &dist_amplitudes(&opened), what);
+        was = now;
+    }
+    let _ = std::fs::remove_dir_all(&base);
 }

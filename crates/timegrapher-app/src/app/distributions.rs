@@ -241,6 +241,13 @@ impl TimegrapherApp {
     pub(super) fn refresh_rate_2s(&mut self) {
         let left_out = core_session::with_holes(&self.bench.take.masked, &self.unheard());
         let mut read = std::mem::take(&mut self.bench.panes_view.dist.rate_2s);
+        let stopped = self.stopped_take().is_some();
+        if read.stopped != stopped {
+            read = RateTwoS {
+                stopped,
+                ..Default::default()
+            };
+        }
         match self.engine_shown() {
             Some(live) => read.refresh(live, &left_out),
             None => read = RateTwoS::default(),
@@ -621,6 +628,7 @@ impl TimegrapherApp {
             })
         };
         use timegrapher_core::distribution::{AMPLITUDE, BEAT_ERROR, RATE};
+        let clock = self.take_rate_clock();
         match reading {
             SeriesKind::Rate if short => (
                 self.bench
@@ -630,7 +638,7 @@ impl TimegrapherApp {
                     .values
                     .iter()
                     .filter(|&&(a, _)| inside(a + RateTwoS::STEP_S) && inside(a + 1e-6))
-                    .map(|&(_, v)| v)
+                    .map(|&(a, v)| clock.map_or(v, |c| c.correct_rate(v, a, a + RateTwoS::STEP_S)))
                     .collect(),
                 RATE,
                 color,
@@ -861,10 +869,14 @@ fn value_grid(g: egui_plot::GridInput) -> Vec<GridMark> {
 }
 
 /// The rate over each 2 seconds of beats, on a grid from the first beat,
-/// worked out on as beats arrive: (start, s/d). Whatever it was worked
+/// worked out on as beats arrive: (start, s/d), on the card's clock as it
+/// runs ([`TimegrapherApp::hist_values`] corrects it). Whatever it was worked
 /// out from is kept, so it starts again when that changes.
 #[derive(Debug, Default)]
 pub(super) struct RateTwoS {
+    /// Read of the take just stopped, not of the live engine, whose beats
+    /// differ a little.
+    stopped: bool,
     first: Option<f64>,
     beats: usize,
     bph: Option<u32>,
@@ -892,6 +904,7 @@ impl RateTwoS {
             || self.masked != masked
         {
             *self = RateTwoS {
+                stopped: self.stopped,
                 first,
                 bph: live.bph(),
                 breaks: live.breaks().to_vec(),
