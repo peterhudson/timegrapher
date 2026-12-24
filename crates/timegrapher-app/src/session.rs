@@ -187,6 +187,13 @@ pub struct Session {
     /// The one record of it (#1988): the strip, the cards, each guided
     /// test as it starts and the saved Settings all read it here.
     settle_s: Option<f64>,
+    /// The settling an opened take came with ([`Session::load`]), until
+    /// Settle is set on it: the middle one of its lengths, as one can be
+    /// cut short by the next move.
+    opened_settle_s: Option<f64>,
+    /// What an opened take had masked: a settling that began with one, the
+    /// stand's turn, is counted from its end ([`settled_after`]).
+    turns: Vec<(f64, f64)>,
     events: Vec<Event>,
     /// The positions and settling as recorded, kept under what the
     /// Position Brush painted over them: `None` while nothing painted
@@ -229,6 +236,8 @@ impl Session {
         self.unplaced = false;
         self.settle_pending = false;
         self.settle_to = None;
+        self.opened_settle_s = None;
+        self.turns.clear();
         self.events.clear();
         self.recorded = None;
         self.joins.clear();
@@ -531,14 +540,16 @@ impl Session {
     /// stays as the test read it: its table is fixed (#1956).
     pub fn resettle(&mut self, s: f64) {
         self.set_settle_s(s);
+        self.opened_settle_s = None;
+        let turns = &self.turns;
         let under_way = self.settle_to.is_some();
         let tests = self.tests.clone();
         match self.recorded.as_mut() {
             Some(r) => {
-                redraw_settles(r, s, &tests);
+                redraw_settles(r, s, &tests, turns);
                 self.compose();
             }
-            None => redraw_settles(&mut self.events, s, &tests),
+            None => redraw_settles(&mut self.events, s, &tests, turns),
         }
         // A settling under way ends where its band now does.
         if under_way {
@@ -549,6 +560,13 @@ impl Session {
     /// How long the watch settles after a change of position.
     pub fn settle_len(&self) -> f64 {
         self.settle_s.unwrap_or(crate::guided::SETTLE_S)
+    }
+
+    /// The settling the positions on show were read with, for the Settle
+    /// field: an opened take's own, never the app's setting (Hugh 215 on
+    /// #2263), else [`Session::settle_len`].
+    pub fn settle_read(&self) -> f64 {
+        self.opened_settle_s.unwrap_or_else(|| self.settle_len())
     }
 
     /// While listening at `now`: `Some(true)` while settling (read
@@ -918,6 +936,23 @@ impl Session {
         for &(from_s, to_s) in settles {
             self.events.push(Event::Settle { from_s, to_s });
         }
+        self.load_turns(&[]);
+    }
+
+    /// What the take loaded had `masked`, the stand's turns with it: the
+    /// watch settled from where each ends, not from where it began.
+    pub fn load_turns(&mut self, masked: &[(f64, f64)]) {
+        self.turns = masked.to_vec();
+        let mut lengths: Vec<f64> = (self.settles().iter())
+            .map(|&(from, to)| {
+                // Masked right through, by hand or in a take saved with
+                // #3750's fault, it shows its whole length (Norm 262).
+                let at = Some(settled_after(from, masked)).filter(|t| *t <= to);
+                to - at.unwrap_or(from)
+            })
+            .collect();
+        lengths.sort_by(f64::total_cmp);
+        self.opened_settle_s = lengths.get(lengths.len() / 2).copied();
     }
 
     /// Where the positions loaded stop being read.
@@ -1399,13 +1434,18 @@ impl Session {
     /// the sound during a pause, independently of any position changes.
     /// Endpoints beyond the sound kept so far are bounded by its duration.
     pub fn audio_of(&self, t: f64) -> Option<f64> {
-        let r = self.recorder.as_ref()?;
-        let audio_s = match self.anchor_at(t).map(|i| &self.audio_timeline[i]) {
+        let end = self.recorder.as_ref()?.duration_s();
+        Some(self.sound_of(t).clamp(0.0, end))
+    }
+
+    /// [`Self::audio_of`] on past the sound kept so far, for a time still
+    /// to come, such as a Settle's end.
+    pub fn sound_of(&self, t: f64) -> f64 {
+        match self.anchor_at(t).map(|i| &self.audio_timeline[i]) {
             Some(a) if a.advancing => a.audio_s + (t - a.at_s),
             Some(a) => a.audio_s,
             None => t,
-        };
-        Some(audio_s.clamp(0.0, r.duration_s()))
+        }
     }
 
     /// [`Self::audio_of`], none in a pause, where no sound was kept.
@@ -1606,12 +1646,22 @@ fn record_settle(events: &mut Vec<Event>, t: f64, len: f64) {
     });
 }
 
-/// Every settling in `events` redrawn `s` long, each still ending by the
+/// Where the watch began to settle in a settling from `from`: the end of
+/// the stretch in `turns` that covers its start, the stand still turning
+/// until then (#3750), else its start.
+fn settled_after(from: f64, turns: &[(f64, f64)]) -> f64 {
+    (turns.iter())
+        .find(|t| (t.0 <= from || same_time(t.0, from)) && t.1 > from)
+        .map_or(from, |t| t.1)
+}
+
+/// Every settling in `events` redrawn `s` long from where the watch began
+/// to settle ([`settled_after`] its `turns`), each still ending by the
 /// next change of position. One running right up to the next settling
 /// (a stand's turn in a take kept before #3265, settled again from its
 /// arrival, #3237) keeps its end: redrawn shorter, it would leave the
 /// turn read.
-fn redraw_settles(events: &mut [Event], s: f64, tests: &[(f64, f64)]) {
+fn redraw_settles(events: &mut [Event], s: f64, tests: &[(f64, f64)], turns: &[(f64, f64)]) {
     let changes: Vec<f64> = changes_in(events).iter().map(|c| c.0).collect();
     let starts: Vec<f64> = settles_in(events).iter().map(|x| x.0).collect();
     let in_test = |t: f64| tests.iter().any(|&(a, b)| t >= a && t < b);
@@ -1628,7 +1678,7 @@ fn redraw_settles(events: &mut [Event], s: f64, tests: &[(f64, f64)]) {
                 .copied()
                 .find(|&c| c > *from_s + 1e-9)
                 .unwrap_or(f64::INFINITY);
-            *to_s = (*from_s + s).min(next);
+            *to_s = (settled_after(*from_s, turns) + s).min(next);
         }
     }
 }

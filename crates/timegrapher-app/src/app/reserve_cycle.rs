@@ -545,6 +545,7 @@ impl TimegrapherApp {
             return;
         };
         let file = rec.dir().join(power_reserve::FILE);
+        let r = r.on_sound(|s| self.bench.session.sound_of(s));
         let write = move || {
             if let Err(e) = library::write_atomic(&file, r.to_json().as_bytes()) {
                 applog::warn(&format!("couldn't write the run so far: {e}"));
@@ -578,11 +579,12 @@ impl TimegrapherApp {
     pub(super) fn keep_cycle_results(&self) {
         let t = self.bench.test.reserve.as_ref();
         let ended = t.filter(|t| t.cycle.is_some() && !t.running());
-        let results = ended.and_then(|t| t.results.as_ref());
+        let results = ended.and_then(|t| t.results.clone());
         let (Some(r), Some(rec)) = (results, self.bench.session.recorder.as_ref()) else {
             return;
         };
         let file = rec.dir().join(power_reserve::FILE);
+        let r = r.on_sound(|s| self.bench.session.sound_of(s));
         if let Err(e) = library::write_atomic(&file, r.to_json().as_bytes()) {
             applog::warn(&format!("couldn't write the ended run: {e}"));
         }

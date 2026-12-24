@@ -25,7 +25,9 @@ use distributions::DistReadings;
 use eframe::egui::{self, Color32, RichText, Vec2};
 use egui_plot::{GridMark, Line, LineStyle, Plot, Points};
 use egui_tiles::{Linear, LinearDir, SimplificationOptions, TileId, Tiles, Tree, UiResponse};
-use result_keys::{DistKey, FreeKey, ScopeKey, ScopeRead, SoundKey, StripKey, TrendKey, WholeKey};
+use result_keys::{
+    DistKey, FreeKey, OtherRateKey, ScopeKey, ScopeRead, SoundKey, StripKey, TrendKey, WholeKey,
+};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};

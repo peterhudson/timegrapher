@@ -59,7 +59,7 @@ impl TimegrapherApp {
         // A visit is read as far as the stand was last read in place
         // (#3415).
         let end = c.read_to(t.now_s);
-        let spans = until::spans(c.visits(), k, each_s, &t.heard.pauses, end);
+        let spans = t.heard.spans(c.visits(), k, each_s, end);
         let Some(live) = self.bench.recording.live.as_ref() else {
             return;
         };
