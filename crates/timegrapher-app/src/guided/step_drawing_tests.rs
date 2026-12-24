@@ -310,6 +310,66 @@ fn the_step_panel_keeps_one_height_beside_the_drawing() {
     }
 }
 
+/// The Dynamic Poise step panel keeps its height with the amplitude so
+/// far given at its first stop, the longest words for it included, as the
+/// test settles, measures and is paused (#3604: Pause grew the panel, so
+/// the table under it jumped), and gives it until the stop is paused.
+#[test]
+fn the_amplitude_so_far_never_grows_the_step_panel() {
+    use timegrapher_core::poise::{amplitude_now_text, NULL_AMPLITUDE_DEG};
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let near = amplitude_now_text(NULL_AMPLITUDE_DEG, Some(10.0));
+    let mut test = Test::poise().timed(20.0, 90.0);
+    for names in Names::ALL {
+        test.names = names;
+        for w in (420..=1400).step_by(5) {
+            let panel = |phase, note| {
+                let mut h = 0.0;
+                let mut said = false;
+                for _ in 0..2 {
+                    let input = egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(
+                            Pos2::ZERO,
+                            Vec2::new(w as f32, 400.0),
+                        )),
+                        ..Default::default()
+                    };
+                    let out = ctx.run(input, |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            h = ui
+                                .scope(|ui| super::super::banner(ui, &test, phase, note))
+                                .response
+                                .rect
+                                .height();
+                        });
+                    });
+                    said = out.shapes.iter().any(|c| match &c.shape {
+                        Shape::Text(t) => t.galley.text().contains("Amplitude now"),
+                        _ => false,
+                    });
+                }
+                (h, said)
+            };
+            let plain = panel(Phase::Measuring(30.0), None).0;
+            for (phase, shows) in [
+                (Phase::Settling(12.0), true),
+                (Phase::Measuring(30.0), true),
+                (Phase::Paused, false),
+                (Phase::Held, false),
+                (Phase::Moving, false),
+            ] {
+                let (h, said) = panel(phase, Some(near.as_str()));
+                assert!(
+                    (h - plain).abs() < 0.5,
+                    "{names:?} at {w}: {phase:?} is {h} pt, with no amplitude {plain} pt"
+                );
+                assert_eq!(said, shows, "{phase:?}");
+            }
+        }
+    }
+}
+
 /// Every position has its chip in every phase and choice of names, its
 /// words inside it and all of them inside the panel, or, in a panel too
 /// narrow for them, none has (#2820, #3058, Walter 299 on #3597).

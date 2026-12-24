@@ -1514,7 +1514,10 @@ fn step_panel(ui: &mut egui::Ui, test: &Test, phase: Phase, note: Option<&str>) 
     let room = ui.available_width();
     ui.set_width(room);
     let (title, mut detail, frac) = phase_words(test, phase);
-    if let Some(n) = note {
+    // Only while the stop is under way: after the longer lines, Paused's
+    // first, it would grow the panel (#3604).
+    let under_way = matches!(phase, Phase::Settling(_) | Phase::Measuring(_));
+    if let Some(n) = note.filter(|_| under_way) {
         detail = format!("{detail} · {n}");
     }
     let (first_w, restart_w) = slot_widths(ui, test);
