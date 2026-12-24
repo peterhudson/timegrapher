@@ -189,7 +189,9 @@ those masks (#3749). Where listening runs behind the microphone, a turn
 ends for the app, here and in every test, only once the sound up to the
 stand's arrival is taken in, so none from before it is filed under the
 new position (#3709), and the card and the Stand pane say **Arrived,
-catching up** meanwhile, a test's row **Catching up…**. A turn
+catching up** meanwhile, a test's row **Catching up…**, and its cards
+**Masked** with no figure. A watch moved by hand while listening runs
+behind has the sound still to come masked, and settles after it. A turn
 the stand can't make says "The stand couldn't
 turn the watch" on the status bar, with why in the whole message, and
 stops listening, and the take keeps no visit to the position picked
