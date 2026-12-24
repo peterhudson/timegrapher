@@ -89,7 +89,7 @@ impl ClockNote {
                         min(*needed_s)
                     ),
                 );
-                let frac = (heard_s / needed_s).clamp(0.0, 1.0) as f32;
+                let frac = (heard_s / needed_s) as f32;
                 ui.add(egui::ProgressBar::new(frac).desired_height(6.0));
                 let heard = if heard_s < needed_s {
                     format!(
