@@ -321,6 +321,15 @@ impl TimegrapherApp {
         Some(Err(key))
     }
 
+    /// A cycled run's turns and settlings, in the time its whole take is
+    /// read in: the sound's own for one just stopped.
+    fn whole_turns(&self) -> Vec<(f64, f64)> {
+        match self.stopped_take() {
+            Some(_) => self.cycle_settles_kept(),
+            None => self.cycle_settles(f64::MAX),
+        }
+    }
+
     /// What the whole take is read from (see [`Self::whole_read`]): none
     /// for a run whose results can't be read, several positions in one
     /// (Norm 268).
@@ -350,7 +359,15 @@ impl TimegrapherApp {
         read.sort_by(|a, b| a.0.total_cmp(&b.0));
         let key = WholeKey {
             beats: live.beats().len(),
-            spans: within(self.current_spans()),
+            // A cycled run is one stretch, its turns and settlings inside
+            // it: read as the stretches between them, as a watch moved by
+            // hand is. Only cut there, a first position too short for two
+            // clean windows was left out as noise before the watch (#3969).
+            spans: timegrapher_core::live::spans_outside(
+                &within(self.current_spans()),
+                &self.whole_turns(),
+                end,
+            ),
             read,
             masked: stopped.map_or_else(|| self.bench.take.masked.clone(), |s| s.masked().to_vec()),
             rev: self.bench.take.rev,
@@ -460,11 +477,7 @@ impl TimegrapherApp {
         if let (Some(&(from, _)), Some(&(_, to))) = (spans.first(), spans.last()) {
             cut.extend(every.iter().filter(|s| s.1 <= from || s.0 >= to));
         }
-        // A cycled run is one stretch, its turns and settlings inside it.
-        let turns = match self.stopped_take() {
-            Some(_) => self.cycle_settles_kept(),
-            None => self.cycle_settles(f64::MAX),
-        };
+        let turns = self.whole_turns();
         let heard =
             |live: &LiveAnalyzer, masked: &[(f64, f64)]| log_over(live, masked, &turns, cut);
         let ppm = self.bench.recording.clock.as_ref().map(|c| c.ppm);
