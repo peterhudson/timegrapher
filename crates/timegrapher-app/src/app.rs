@@ -60,6 +60,7 @@ pub use position::Position;
 mod compare_take;
 mod complication_pane;
 use new_take::{NewTake, NEW_TAKES};
+mod crash;
 mod dialogs;
 mod distributions;
 mod dock;
@@ -1662,8 +1663,8 @@ pub struct TimegrapherApp {
     /// Why the computer isn't being kept awake although asked, set by the
     /// listening thread.
     pub(crate) awake_fault: Option<String>,
-    /// Why the listening thread didn't start, if it didn't: then sound is
-    /// only taken while the window draws.
+    /// That the listening thread didn't start, and why, or crashed: then
+    /// sound is only taken while the window draws.
     pub(crate) pump_fault: Option<String>,
     /// The user's calibres, the short list and the recent picks.
     cal: calibre_ui::Calibres,

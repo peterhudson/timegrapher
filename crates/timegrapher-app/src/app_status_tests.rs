@@ -125,7 +125,7 @@ fn notices_sit_in_the_status_bar_and_never_move_the_readings() {
     app.message = Some(("The microphone couldn't be opened.".into(), true));
     let after = draw(&mut app);
     assert_eq!(top(&after, "Rate"), rate, "the readings didn't move");
-    let bar = top(&after, "Closed Unexpectedly…");
+    let bar = top(&after, "Crashed Last Time…");
     assert!(bar > 700.0, "in the status bar: {bar}");
     assert!(top(&after, "The microphone couldn't be opened.…") > 700.0);
     let _ = std::fs::remove_file(crash);
@@ -172,7 +172,7 @@ fn the_status_bar_cuts_its_left_side_short_of_the_notices() {
         // A bare "…" in the bar's small text, once the fonts are loaded.
         let small = egui::TextStyle::Small.resolve(&ctx.style());
         let bare = ctx.fonts_mut(|f| f.layout_no_wrap("…".into(), small, Color32::WHITE).size().x);
-        let notices = ["Closed Unexpectedly…"];
+        let notices = ["Crashed Last Time…"];
         let edge = found
             .iter()
             .filter(|(t, _)| notices.contains(&t.as_str()))
@@ -532,7 +532,7 @@ fn a_crash_record_shown_leaves_the_buttons_clear() {
             .map(|(_, r)| *r)
             .unwrap_or_else(|| panic!("{text}: {found:?}"))
     };
-    let bar = at(&draw(&mut app, None), "Closed Unexpectedly…").center();
+    let bar = at(&draw(&mut app, None), "Crashed Last Time…").center();
     let notice = draw(&mut app, Some(bar));
     let shown = draw(&mut app, Some(at(&notice, "Show the Record").center()));
     let record = at(&shown, "record line 0");
