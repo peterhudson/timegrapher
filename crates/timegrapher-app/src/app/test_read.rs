@@ -339,8 +339,7 @@ impl TimegrapherApp {
     /// after Stop. Positions painted now, not saved yet, are read.
     pub(super) fn opened_unmeasured(&self) -> Option<guided::Kind> {
         let (test, _) = self.bench.results.bg.opened_marks.as_ref()?;
-        let none = !self.running()
-            && self.marks_opened()
+        let none = self.marks_opened()
             && TestMarks::new(*test, Vec::new(), self.bench.test.guided_measured.clone())
                 .none_measured()
             && self.bench.session.recorded().is_none();

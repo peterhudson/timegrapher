@@ -1082,12 +1082,14 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
     // Which positions a test was of is the take's own, never of the folder
     // the command was run from.
     let folder = take_folder(paths);
-    let tested = folder.map(|f| take::test_positions(&f, &m)).transpose()?;
+    let tested = (folder.as_ref())
+        .map(|f| take::test_positions(f, &m))
+        .transpose()?;
     let mut report = match tested.flatten() {
         Some(list) => session::evaluate_test(&readings, &list),
         None => session::evaluate(&readings),
     };
-    report.test_note = take_folder(paths).and_then(|f| test_note(&f, &m));
+    report.test_note = folder.and_then(|f| test_note(&f, &m));
     let bph = readings.first().and_then(Reading::rate);
     let files: Vec<PathBuf> = m.recordings.iter().map(|e| base.join(&e.file)).collect();
     let read_with = stream_config(&ctx)?.0;

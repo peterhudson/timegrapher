@@ -265,6 +265,7 @@ fn a_test_that_measured_nothing_is_said_before_the_figures() {
         let out =
             |f: &str| std::fs::read_to_string(root.0.join("take/session_report").join(f)).unwrap();
         let html = out("report.html").replace("&#39;", "'");
+        assert_eq!(html.matches(NOTE).count(), 1, "{html}");
         assert!(html.find(NOTE) < html.find("<h2>Readings"), "{html}");
         let text = out("positions-report.txt");
         let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -275,6 +276,15 @@ fn a_test_that_measured_nothing_is_said_before_the_figures() {
         let csv = out("positions-report.csv");
         assert!(csv.lines().next().unwrap().contains(NOTE), "{csv}");
     }
+
+    // With a position painted on it and saved since, it is read as any take.
+    let session = root.0.join("take/session.toml");
+    let toml = std::fs::read_to_string(&session).unwrap();
+    let painted = format!("{toml}[[recorded]]\nposition = \"CD\"\nstart_s = 0.0\n");
+    std::fs::write(&session, painted).unwrap();
+    assert!(report(&root).get("test_note").is_none(), "painted since");
+    std::fs::write(&session, toml).unwrap();
+    assert_eq!(report(&root)["test_note"], NOTE);
 
     // Files listed from inside another test's folder have their own marks,
     // and none here.

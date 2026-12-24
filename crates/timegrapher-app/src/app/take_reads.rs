@@ -494,11 +494,7 @@ impl TimegrapherApp {
     pub(super) fn free_marks(&self, t: &guided::FreeTable) -> guided::FreeMarks {
         guided::FreeMarks {
             settling: self.row_settle(t),
-            // As after Stop, an empty table (#3756).
-            ended: match self.opened_unmeasured().is_some() {
-                true => Vec::new(),
-                false => self.rows_ended_in_settle(),
-            },
+            ended: self.rows_ended_in_settle(),
             settle_s: self.bench.session.settle_len(),
             stand_notes: self.bench.take.stand_notes.clone(),
             opened_test: self.opened_test(),
