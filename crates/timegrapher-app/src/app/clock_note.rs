@@ -221,8 +221,8 @@ fn ready_words(f: &timegrapher_core::clock::ClockFit) -> String {
     let off = figure(f.rate_error_s_per_day.abs(), None, base::RATE, false);
     if is_zero_text(&off) {
         return format!(
-            "This microphone's clock runs {ppm}, too little to show in a rate. Keep stores \
-             that, now and each time you listen on it."
+            "This microphone's clock runs {ppm}, too little to change a rate. Keep saves it, \
+             and this note won't show again for this microphone."
         );
     }
     let way = match f.rate_error_s_per_day < 0.0 {
