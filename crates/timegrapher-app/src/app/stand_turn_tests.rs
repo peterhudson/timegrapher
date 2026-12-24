@@ -100,6 +100,24 @@ pub(crate) fn open_fakes_cut_short(log: &Log, at: StandPosition, release: &Arc<A
     });
 }
 
+/// [`open_fakes_holding`], doing `fault` once as well.
+pub(crate) fn open_fakes_holding_with(
+    log: &Log,
+    at: StandPosition,
+    release: &Arc<AtomicBool>,
+    fault: Fault,
+) {
+    let (log, release) = (Arc::clone(log), Arc::clone(release));
+    OPENER.with(|o| {
+        *o.borrow_mut() = Some(Arc::new(move || {
+            let mut f = fake(&log);
+            f.hold = Some((at, Arc::clone(&release)));
+            f.faults = VecDeque::from([fault.clone()]);
+            Ok(Box::new(f) as Box<dyn Drive>)
+        }));
+    });
+}
+
 /// Stands opened on this thread are `fake`s noting to `log`, confirmed
 /// when first opened; opened again, as after Set Up, each asks first.
 pub(crate) fn open_fakes_asking_again(log: &Log) {

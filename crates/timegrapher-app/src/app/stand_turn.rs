@@ -52,6 +52,8 @@ const NO_DETAILS: &str = "this stand can't read its servos";
 /// Why the stand turns nothing after the person said it doesn't match
 /// its drawing.
 const NOT_MATCHED: &str = "you said it doesn't match its drawing";
+/// Why a plan's step whose time ran out while that was still asked ended.
+pub(super) const NOT_ANSWERED: &str = "nobody said whether it matches its drawing";
 
 /// What a test asks of its stand: core's [`Turner`], or one in a test.
 pub(crate) trait Drive: Send {

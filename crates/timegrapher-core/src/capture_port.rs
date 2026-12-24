@@ -15,7 +15,7 @@
 //! twin's: [`kept_mic_sure`] says so, and the pairing asks for a Check
 //! rather than trust it (#3220, "Sure and unsure").
 
-use super::{hw_parts, InputDevice};
+use super::{card_of, hw_parts, InputDevice};
 use std::path::Path;
 
 /// How a kept id starts when it names a USB card by its port path.
@@ -96,7 +96,8 @@ fn kept_input_by<'a>(
 
 /// Whether the microphone kept as `kept` is surely the one listed in
 /// `devices` under it (#3220), given the ids `others` the other stations
-/// keep. Unsure where it is kept by a Linux card's name that finds a USB
+/// keep. Unsure where it is kept by a Linux card's name, in a `hw:` id or
+/// any other that names a card (`plughw:`, #3630), that finds a USB
 /// card now, or by a card's number (names of USB cards and all numbers
 /// follow plug order), while another input offered has its name, or
 /// another station keeps a card, by name, number or USB port path,
@@ -124,14 +125,16 @@ fn kept_mic_sure_by(
     // names a PCI card from its driver (`PCH`), which no USB mic can take.
     // A card's number is handed out in probe order across both, so it is
     // in doubt whatever it finds (Norm 224 on #3227).
-    let by_number =
-        hw_parts(kept).is_some_and(|(card, _)| card.bytes().all(|b| b.is_ascii_digit()));
-    let by_card = hw_parts(kept).is_some()
-        && (by_number || key(&d.id).starts_with(USB_PREFIX))
-        && (named_twice(devices, &d.name)
-            || others
-                .iter()
-                .any(|o| *o != kept && (hw_parts(o).is_some() || o.starts_with(USB_PREFIX))));
+    let by_card = card_of(kept).is_some_and(|card| {
+        let by_number = card.bytes().all(|b| b.is_ascii_digit());
+        // Only a `hw:` id has a USB port key, so the card is asked for by one.
+        let usb = || key(&format!("alsa:hw:CARD={card},DEV=0")).starts_with(USB_PREFIX);
+        (by_number || usb())
+            && (named_twice(devices, &d.name)
+                || others
+                    .iter()
+                    .any(|o| *o != kept && (card_of(o).is_some() || o.starts_with(USB_PREFIX))))
+    });
     !shared && !by_card
 }
 
@@ -180,6 +183,54 @@ mod tests {
     }
 
     const PNP: &str = "USB PnP Sound Device, USB Audio";
+
+    /// Two identical USB microphones: an id that names a card by any other
+    /// form than `hw:` is unsure too, as the card's name may be the
+    /// twin's after a restart (#3630). It is sure for a microphone with no
+    /// twin and for built-in sound.
+    #[test]
+    fn any_id_that_names_a_twins_card_is_unsure() {
+        let sys = sysfs(
+            "plugins",
+            &[
+                (0, "PCH", "0000:00:1f.3"),
+                (1, "Device", "1-2:1.0"),
+                (2, "Device_1", "1-3:1.0"),
+            ],
+        );
+        let key = |id: &str| kept_id_in(&sys, id);
+        let pch = "HDA Intel PCH, ALC897 Analog";
+        for form in [
+            "plughw:CARD=#,DEV=0",
+            "sysdefault:CARD=#",
+            "front:CARD=#,DEV=0",
+            "dsnoop:CARD=#,DEV=0",
+        ] {
+            let id = |card: &str| format!("alsa:{}", form.replace('#', card));
+            let devices = [
+                dev("alsa:hw:CARD=PCH,DEV=0", pch),
+                dev(&id("PCH"), pch),
+                dev("alsa:hw:CARD=Device,DEV=0", PNP),
+                dev(&id("Device"), PNP),
+                dev("alsa:hw:CARD=Device_1,DEV=0", PNP),
+                dev(&id("Device_1"), PNP),
+            ];
+            let sure = |n: usize, card: &str| kept_mic_sure_by(&devices[..n], &id(card), &[], key);
+            assert!(!sure(6, "Device"), "{form}");
+            assert!(!sure(6, "Device_1"), "{form}");
+            assert!(sure(4, "Device"), "{form}: no twin");
+            assert!(sure(6, "PCH"), "{form}: built in");
+            // Another station's card is in doubt by this form as by `hw:`.
+            let other = id("Device_1");
+            assert!(!kept_mic_sure_by(
+                &devices[..4],
+                "alsa:hw:CARD=Device,DEV=0",
+                &[&other],
+                key
+            ));
+        }
+        let _ = std::fs::remove_dir_all(&sys);
+    }
 
     /// The card in a USB port is kept by that port, by its name or its
     /// number; built-in sound, and any id but `hw:`, as it is.
