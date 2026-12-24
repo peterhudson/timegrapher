@@ -5335,6 +5335,42 @@ fn the_plan_menu_names_the_plan_running_after_it_is_deleted() {
     assert_eq!(menu(&b), "Aardvark");
 }
 
+/// A Cycle kept as its analysis alone names its take in the run, by the
+/// time it ends and by Stop Plan, and the next step waits until it is
+/// written (#3875).
+#[test]
+fn a_cycle_kept_as_its_analysis_alone_names_its_take() {
+    for stop in [false, true] {
+        let mut b = bench(&format!("analysis-{stop}"), &[six_for(1.0)]);
+        b.app.bench.test.reserve_keep_sound = false;
+        b.app.start_plan_at(T0);
+        b.until(T0, "the cycle began", |a| a.reserve_running());
+        hear_run(&mut b, 70, 0, T0);
+        assert!(b.app.kept_running(), "no sound written");
+        let now = T0 + if stop { 60.0 } else { H };
+        if stop {
+            b.app.stop_plan_at(now);
+        }
+        // The write is taken in by the listening thread, as with no frames.
+        let began = Instant::now();
+        let over = |a: &TimegrapherApp| {
+            let run = &a.bench.test.plan_run.as_ref().unwrap().run;
+            run.stopped.is_some() || run.steps[0].ended.is_some()
+        };
+        CLOCK.with(|c| c.set(Some(now)));
+        while !over(&b.app) {
+            assert!(began.elapsed().as_secs() < 120, "{:?}", b.app.message);
+            b.app.pump();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let take = b.run().steps[0].take.clone().expect("its take named");
+        let dir = b.watch_dir.join(library::TAKES).join(take);
+        assert!(timegrapher_core::analysis_take::is_analysis_only(&dir));
+        assert_eq!(b.kept_take(0).step, 1);
+        assert_eq!(b.run().stopped.is_some(), stop);
+    }
+}
+
 /// A test plan stopped before any sound came leaves no take in the watch
 /// and says nothing of one: its first step a Positions Test, or a Cycle
 /// with its sound or its analysis alone kept (#3861).

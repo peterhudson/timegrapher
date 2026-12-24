@@ -72,6 +72,11 @@ pub(super) fn kept_under(writing: bool, again: Option<&Path>, root: &Path) -> bo
 /// How a write went, with what it was written from.
 type Written = (Result<PathBuf, String>, Option<Unwritten>);
 
+/// What a write that ended without a word gives.
+fn part_way() -> Written {
+    (Err("it stopped part way".into()), None)
+}
+
 impl TimegrapherApp {
     /// Whether the take records into a reading of its own, its sound never
     /// written.
@@ -284,13 +289,26 @@ impl TimegrapherApp {
         let Some((rx, recording)) = &self.bench.recording.kept_live.writing else {
             return;
         };
-        let recording = recording.clone();
         let written = match rx.try_recv() {
             Ok(w) => w,
             Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => (Err("it stopped part way".into()), None),
+            Err(TryRecvError::Disconnected) => part_way(),
         };
+        let recording = recording.clone();
         self.bench.recording.kept_live.writing = None;
+        self.kept_written_as(&recording, written);
+    }
+
+    /// Wait for a take kept as its analysis alone being written, if there
+    /// is one: its bench goes next ([`Self::bench_exit`]).
+    pub(super) fn wait_for_kept(&mut self) {
+        if let Some((rx, recording)) = self.bench.recording.kept_live.writing.take() {
+            let written = rx.recv().unwrap_or_else(|_| part_way());
+            self.kept_written_as(&recording, written);
+        }
+    }
+
+    fn kept_written_as(&mut self, recording: &Path, written: Written) {
         match written {
             (Ok(dir), Some(u)) => {
                 self.done_msg(format!(
@@ -317,7 +335,7 @@ impl TimegrapherApp {
                      went is in {}.",
                     recording.display()
                 ));
-                if self.is_recording(&recording) {
+                if self.is_recording(recording) {
                     if let Some(t) = self.bench.test.reserve.as_mut() {
                         t.saving = false;
                     }

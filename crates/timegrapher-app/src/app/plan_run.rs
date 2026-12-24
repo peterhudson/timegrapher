@@ -611,10 +611,13 @@ impl TimegrapherApp {
     }
 
     /// Whether a save is still being written, or asks wait on one: a
-    /// step's take is noted only once it is kept. Says nothing, unlike
-    /// [`Self::saving_busy`], since it is asked each frame.
+    /// step's take is noted only once it is kept, its sound or its
+    /// analysis alone (#3875). Says nothing, unlike [`Self::saving_busy`],
+    /// since it is asked each frame.
     pub(super) fn plan_saving(&self) -> bool {
-        !self.bench.keeping.after_save.is_empty() || self.bench.keeping.saving.is_some()
+        !self.bench.keeping.after_save.is_empty()
+            || self.bench.keeping.saving.is_some()
+            || self.kept_writing()
     }
 
     /// The watch the run on bench `b` was started on, by id, in the library

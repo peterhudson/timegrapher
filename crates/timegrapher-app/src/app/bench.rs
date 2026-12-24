@@ -449,7 +449,9 @@ impl TimegrapherApp {
         self.stop();
         // A save being written finishes first: quitting part way would
         // leave half a take, and the sound it copies is let go below.
+        // So does a take kept as its analysis alone.
         self.wait_for_save();
+        self.wait_for_kept();
         // Asks waiting on it are let go, but a Stop's save is made below.
         let asked = !std::mem::take(&mut self.bench.keeping.after_save).is_empty();
         if (streamed || asked) && self.kept_take() && !self.nothing_heard() {
