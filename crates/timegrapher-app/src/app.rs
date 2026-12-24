@@ -279,6 +279,8 @@ struct OpenAsk {
     /// What the recording's own files say.
     has: OpenHas,
     bph: Option<u32>,
+    /// Why the beat rate last typed was refused.
+    bph_refused: Option<String>,
     lift: f64,
     /// The lift angle was typed or picked, not left at the default.
     lift_set: bool,
@@ -3228,8 +3230,6 @@ impl eframe::App for TimegrapherApp {
                 .collect()
         });
         if let Some(p) = dropped.into_iter().next() {
-            self.bench.recording.input = Input::File;
-            self.bench.recording.file_path = p.display().to_string();
             self.open_recording(&p, true);
         }
 

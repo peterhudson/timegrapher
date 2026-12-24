@@ -509,8 +509,6 @@ impl TimegrapherApp {
                 }
                 self.watches_view.view = View::Bench;
                 self.bench.keeping.take_picked = Some(dir.clone());
-                self.bench.recording.input = Input::File;
-                self.bench.recording.file_path = dir.display().to_string();
                 self.open_recording(&dir, true);
             }
             Some(watches::TakeAction::OpenInTab(dir)) => self.open_take_tab(dir),
@@ -699,10 +697,6 @@ impl TimegrapherApp {
             self.put_watch_settings(w);
             self.start_stop_read();
         } else if filed && (opened || session) {
-            // Opened as Open opens it, so the status line names it (Walter
-            // on #1999).
-            self.bench.recording.input = Input::File;
-            self.bench.recording.file_path = to.display().to_string();
             self.open_recording(to, false);
         }
     }

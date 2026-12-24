@@ -84,6 +84,11 @@ impl TimegrapherApp {
         else {
             return;
         };
+        // Stopped before any sound was written: nothing to read, and
+        // nothing wrong (#3060).
+        if r.segment_paths().is_empty() {
+            return;
+        }
         // An hour already kept in its take alone (#2040) is no longer in
         // the session's folder, so the folder can't be read whole: a kept
         // take listened to again after a save, as a guided test's last

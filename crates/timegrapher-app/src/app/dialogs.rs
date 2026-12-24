@@ -692,7 +692,6 @@ impl TimegrapherApp {
         let need = self.open_need(&a);
         let asks = Self::open_asks(&a, need);
         let started = parse_local_minute(&a.started);
-        let ready = Self::open_ready(&a, need);
         let mut answer = None;
         let modal = theme::sheet(egui::Id::new("open question")).show(ctx, |ui| {
             ui.set_width(440.0);
@@ -747,6 +746,10 @@ impl TimegrapherApp {
                 theme::alert_label(ui, theme::Alert::Bad, e, false);
             }
             ui.add_space(6.0);
+            // A rate still being typed counts, so the button is there for
+            // the click that ends the typing.
+            let bph = fields::bph_typing(ui.ctx(), OPEN_BPH).unwrap_or(a.bph);
+            let ready = Self::open_ready(&OpenAsk { bph, ..a.clone() }, need);
             let go = match (a.keeping, a.add) {
                 (true, _) => "Keep",
                 (false, true) => "Add and Open",
@@ -1428,24 +1431,35 @@ fn open_ask_watch(ui: &mut egui::Ui, a: &mut OpenAsk, watches: &[(String, String
     }
 }
 
+/// The Beat Rate field's name in what Open asks.
+const OPEN_BPH: &str = "open bph";
+
 /// What Open asks: what neither the files nor the watch say (`asks`), for
 /// the take `a` makes; `started_ok` when its start time reads.
 fn open_ask_fields(ui: &mut egui::Ui, a: &mut OpenAsk, asks: OpenNeed, started_ok: bool) {
     let pal = theme::pal(ui);
     if asks.bph {
-        theme::row(ui, "Beat Rate", Some("Beats per hour"), |ui| {
-            egui::ComboBox::from_id_salt("open bph")
-                .width(ui.available_width())
-                .selected_text(match a.bph {
+        let set = theme::row(
+            ui,
+            "Beat Rate",
+            Some("Beats per hour: type it, or pick a common one from the menu."),
+            |ui| {
+                let shown = match a.bph {
                     Some(b) => format!("{b} bph"),
                     None => "Choose a Beat Rate".into(),
-                })
-                .show_ui(ui, |ui| {
-                    for b in STANDARD_BPH {
-                        ui.selectable_value(&mut a.bph, Some(b), format!("{b} bph"));
-                    }
-                });
-        });
+                };
+                let w = ui.available_width();
+                fields::bph_given_field(ui, OPEN_BPH, a.bph, &shown, w).1
+            },
+        );
+        // Refused, none is set, so the dialog can't go on at the one before.
+        if let Some(set) = set {
+            a.bph_refused = set.as_ref().err().cloned();
+            a.bph = set.ok().flatten();
+        }
+        if let Some(why) = &a.bph_refused {
+            theme::alert_label(ui, theme::Alert::Bad, why, false);
+        }
     }
     if asks.lift {
         let changed = theme::row(
