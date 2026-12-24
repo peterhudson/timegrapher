@@ -536,6 +536,18 @@ fn a_flagged_reading_gets_a_note_and_a_held_one_none() {
         moved.fault().map(|f| f.words("DU")).as_deref(),
         Some("DU: the stand moved 1.4° while this position was measured, more than the 1° a reading allows.")
     );
+    // Moved just as far as is allowed: only where it ended is wrong.
+    let off = ReadBack {
+        off_plan_deg: Some(2.5),
+        ..held.clone()
+    };
+    assert_eq!(
+        off.fault(),
+        Some(crate::stand::note::Fault::OffPosition {
+            deg: 2.5,
+            allowed_deg: 2.0
+        })
+    );
     let left = ReadBack {
         tilt_moved_deg: None,
         ..held

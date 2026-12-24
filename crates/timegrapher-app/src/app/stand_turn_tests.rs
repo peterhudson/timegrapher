@@ -1207,6 +1207,14 @@ fn a_flagged_reading_keeps_its_note_with_the_take() {
         .unwrap();
     }
     app.bench.session.recorder = Some(r);
+    // Kept as its analysis alone first, then with its sound: both have it.
+    app.start_analysis_save(&base.join("analysis"));
+    let since = Instant::now();
+    while app.bench.keeping.analysis_save.is_some() && since.elapsed().as_secs() < 120 {
+        app.poll();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let (analysis, _) = app.bench.keeping.analysis_kept_to.clone().expect("kept");
     app.save_into(&base.join("saved"));
     app.wait_for_save();
     let take = app.bench.session.saved_to().unwrap().to_path_buf();
@@ -1217,6 +1225,7 @@ fn a_flagged_reading_keeps_its_note_with_the_take() {
     let notes = note::in_folder(&take);
     assert_eq!(notes.len(), 1);
     assert_eq!(notes[0].fault, NOTED);
+    assert_eq!(note::in_folder(&analysis), notes);
     let on: Vec<bool> = (m.recordings.iter())
         .map(|e| notes[0].overlaps(e.start_s, e.end_s))
         .collect();
