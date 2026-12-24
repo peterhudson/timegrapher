@@ -442,6 +442,175 @@ fn live_matches_analyze_on_real_takes() {
     }
 }
 
+/// How far a live reading may be from the reopened one, as rate (s/d),
+/// amplitude (degrees) and beat error (ms), by Average Over: under a
+/// minute, and from a minute on (`docs/developer/math-standards.md`,
+/// section 16).
+const LIVE_TOLERANCE: [(f64, [f64; 3]); 2] = [
+    (10.0, [0.5, 3.0, 0.05]),
+    (60.0, [RATE, AMPLITUDE, BEAT_ERROR]),
+];
+
+/// How much of a take's first file is heard, seconds.
+const HEARD_S: f64 = 200.0;
+
+/// What known bugs put outside [`LIVE_TOLERANCE`]: the take, what is
+/// outside and the issue. A line whose bug is fixed fails the test until
+/// it is removed.
+const OUTSIDE: [(&str, &str, &str); 3] = [
+    ("fakemic_silentstart_stand_ym42_DU", "breaks", "#3353"),
+    ("ym42_DD_30min", "60 s rate", "#3353"),
+    ("ym42_DD_30min", "breaks", "#3353"),
+];
+
+/// The live readings of every scored corpus take, once live has built the
+/// file's template, are within [`LIVE_TOLERANCE`] of the reopened take's
+/// for the same stretch, but for the bugs named in [`OUTSIDE`] (#3539).
+/// The holdout takes are left alone.
+#[test]
+fn live_readings_of_the_corpus_are_within_tolerance_of_the_reopened_take() {
+    let takes = scored_takes();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let read_some = || {
+        let mut found = Vec::new();
+        while let Some(id) = takes.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+            let path = corpus_takes(&[id]).pop().unwrap();
+            found.extend(
+                outside_tolerance(&path)
+                    .into_iter()
+                    .map(|w| (id.clone(), w)),
+            );
+        }
+        found
+    };
+    let mut found: Vec<(String, String)> = std::thread::scope(|s| {
+        let readers: Vec<_> = (0..4).map(|_| s.spawn(read_some)).collect();
+        readers
+            .into_iter()
+            .flat_map(|r| r.join().unwrap())
+            .collect()
+    });
+    found.sort();
+    let known = OUTSIDE.iter().filter(|_| !takes.is_empty());
+    let known: Vec<_> = known
+        .map(|&(take, what, _)| (take.into(), what.into()))
+        .collect();
+    assert_eq!(
+        found, known,
+        "outside the tolerance (left), known bugs (right)"
+    );
+}
+
+/// The corpus's takes that are neither examples nor held out.
+fn scored_takes() -> Vec<String> {
+    let Some(root) = std::env::var_os("TIMEGRAPHER_CORPUS").map(PathBuf::from) else {
+        corpus_takes(&[]);
+        return Vec::new();
+    };
+    let corpus = std::fs::read(root.join("corpus.json")).unwrap();
+    let corpus: serde_json::Value = serde_json::from_slice(&corpus).unwrap();
+    let scored = |t: &&serde_json::Value| {
+        matches!(t["tier"].as_str(), Some("referenced" | "paired" | "smoke"))
+    };
+    let takes = corpus["takes"].as_array().unwrap().iter().filter(scored);
+    takes.map(|t| t["id"].as_str().unwrap().into()).collect()
+}
+
+/// The gap that 95 in 100 readings are within, for each figure of
+/// [`LIVE_TOLERANCE`]. A figure only one of the two reads gives is outside
+/// any gap.
+fn gaps<'a>(pairs: impl Iterator<Item = (&'a LiveReading, LiveReading)>) -> [f64; 3] {
+    let figures = |r: &LiveReading| {
+        [
+            r.rate_s_per_day,
+            r.amplitude_deg,
+            size(r.beat_error_unlock_ms),
+        ]
+    };
+    let mut gaps = [const { Vec::new() }; 3];
+    for (a, b) in pairs {
+        for ((gaps, a), b) in gaps.iter_mut().zip(figures(a)).zip(figures(&b)) {
+            match (a, b) {
+                (Some(a), Some(b)) => gaps.push((a - b).abs()),
+                (None, None) => {}
+                _ => gaps.push(f64::INFINITY),
+            }
+        }
+    }
+    gaps.map(|mut g| {
+        g.sort_by(f64::total_cmp);
+        g.get((g.len() * 95).div_ceil(100).saturating_sub(1))
+            .copied()
+            .unwrap_or(0.0)
+    })
+}
+
+/// What is outside [`LIVE_TOLERANCE`] in the first [`HEARD_S`] of `path`.
+fn outside_tolerance(path: &Path) -> Vec<String> {
+    let rate = timegrapher_core::audio::info(path).unwrap().sample_rate;
+    let samples = |s: f64| (s * f64::from(rate)) as usize;
+    let mut x = Vec::new();
+    let keep = |b: &[f32]| x.extend_from_slice(b);
+    timegrapher_core::audio::stream_head(path, samples(HEARD_S), 1 << 16, keep).unwrap();
+    let open = |cut_s: f64| {
+        let log = analyze_samples(&x[samples(cut_s)..], rate, &StreamConfig::default());
+        LiveAnalyzer::from_log(log, LiveConfig::default())
+    };
+    let opened = open(0.0);
+    let mut live = LiveAnalyzer::new(rate, LiveConfig::default());
+    // Built from the file's first chunk, or given up on.
+    let mut built = false;
+    let mut heard = Vec::new();
+    for (k, block) in x.chunks(samples(0.1)).enumerate() {
+        live.push(block);
+        built |= live.template_switch_s().is_some() || live.template_rebuild_given_up().is_some();
+        if k % 20 == 0 && built {
+            heard.push(LIVE_TOLERANCE.map(|(average_s, _)| live.reading(average_s)));
+        }
+    }
+    let mut out = Vec::new();
+    // Breaks and whether a watch is heard have no tolerance. A break is the
+    // same one within a second.
+    let unmatched = |a: &[f64], b: &[f64]| a.iter().any(|a| b.iter().all(|b| (a - b).abs() > 1.0));
+    let (l, o) = (live.breaks(), opened.breaks());
+    if built && (unmatched(l, o) || unmatched(o, l)) {
+        out.push("breaks".into());
+    }
+    for (i, (average_s, limits)) in LIVE_TOLERANCE.into_iter().enumerate() {
+        // Live may say it is still finding the beat.
+        let sure = |r: &&LiveReading| !r.finding_beat && !r.fit_waiting && r.listening.is_none();
+        let shown: Vec<_> = heard.iter().map(|r| &r[i]).filter(sure).collect();
+        let saved: Vec<_> = shown
+            .iter()
+            .map(|r| opened.reading_at(r.time_s, average_s))
+            .collect();
+        if shown
+            .iter()
+            .zip(&saved)
+            .any(|(l, o)| l.watch_heard != o.watch_heard)
+        {
+            out.push(format!("{average_s} s watch heard"));
+        }
+        let live_gaps = gaps(shown.iter().copied().zip(saved.iter().cloned()));
+        if live_gaps.iter().zip(&limits).all(|(g, limit)| g <= limit) {
+            continue;
+        }
+        // A take that is hard to read: the reopened take's own move when a
+        // little is cut off its start, and half as much again.
+        let own = [0.37, 5.0].map(|cut_s| {
+            let cut = open(cut_s);
+            let again = |r: &&LiveReading| cut.reading_at(r.time_s - cut_s, average_s);
+            gaps(saved.iter().zip(shown.iter().map(again)))
+        });
+        for (f, figure) in ["rate", "amplitude", "beat error"].into_iter().enumerate() {
+            if live_gaps[f] > limits[f].max(1.5 * own[0][f].max(own[1][f])) {
+                out.push(format!("{average_s} s {figure}"));
+            }
+        }
+    }
+    out
+}
+
 /// The reporter's NH35 of #3197, whose beats each have a sound louder
 /// than the drop after them, at its lift of 53°, as recorded (96 kHz) and
 /// resampled here to 48 kHz and 44.1 kHz (in memory; Felix on #3206):
