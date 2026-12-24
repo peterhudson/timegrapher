@@ -874,7 +874,11 @@ impl TimegrapherApp {
             },
             None => (None, None),
         };
-        let (correction, trial) = self.trial_answer(ctx, readings).unzip();
+        // A test ends as its last stop is read.
+        let part_way = (self.poise_test()).is_some_and(|t| t.readings.is_none());
+        let (correction, trial) = (self.trial_answer(ctx, readings))
+            .filter(|(c, _)| !part_way || c.outcome.said_part_way())
+            .unzip();
         let read_only = match &self.library {
             Ok(Some(l)) => l.read_only.clone(),
             _ => None,
@@ -908,11 +912,16 @@ impl TimegrapherApp {
         readings: &[Reading],
     ) -> Option<(Correction, KeptTrial)> {
         let take = self.poise_take();
+        // The Bench's test isn't kept as one, newer than every take, until
+        // its end marks its take: the trial is looked for again then
+        // (#3903).
+        let test = self.poise_test().is_some();
+        let kept = (take.clone()).filter(|d| !test || library::is_poise_test(d));
         let (key, takes) = {
             let e = self.poise_watch()?;
             let key = TrialKey {
                 watch: e.watch.id.clone(),
-                take: take.clone(),
+                take: kept.clone(),
                 takes: e.takes.iter().map(|t| t.name.clone()).collect(),
                 rev: self.bench.test.poise_trial.rev,
                 lift: (self.bench.take.lift_deg, self.lift_known()),
@@ -927,7 +936,7 @@ impl TimegrapherApp {
         if let Some(e) = takes {
             // The newest trial unread: no answer, and why (Felix 121 on
             // #2690), said once each time it is looked for.
-            let tests = balance_core::trial_tests(&e, take.as_deref()).unwrap_or_else(|why| {
+            let tests = balance_core::trial_tests(&e, kept.as_deref()).unwrap_or_else(|why| {
                 self.error(why);
                 None
             });

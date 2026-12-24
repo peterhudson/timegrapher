@@ -1780,7 +1780,9 @@ turn is never a trial), and
 **Record** writes `poise-trial.json` into the take (below). The next
 Dynamic Poise test of that watch, kept or on the Bench, is set against the
 newest trial kept with an older Dynamic Poise take (core
-`poise_balance::trial_tests`): core's `poise_correction::correct` on the
+`poise_balance::trial_tests`), from the stops measured so far while it runs,
+but for "Stop here", which waits for its end (core
+`Outcome::said_part_way`, #3903): core's `poise_correction::correct` on the
 test the trial followed, the first test after it, and the test on show
 where it is later still, each kept test read at its own beat rate, never
 the Bench's, and at the lift of the test on show, so both tests' amplitudes
