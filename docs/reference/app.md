@@ -1133,8 +1133,7 @@ or note, then Settle and Each Position, on one line at every width) and
 **Full Wind** or **24 Hours After** (due 24 h after Start Plan; a plan with
 one and no Full Wind Positions Test before it is kept but can't start);
 **Dynamic Poise** (its eight stops); **Cycle** (#3272), its positions
-(the current one, one of the six, the six in turn, or the Positions Test's
-list) and its Until, from core's `plan::until`: for a time, until hours
+(any of the ten) and its Until, from core's `plan::until`: for a time, until hours
 after winding (either typed as hours or as a length, "30 min"), until it is under an amplitude ("until the verticals
 average" when it visits a vertical), until it has fallen some degrees from
 full wind (70° to begin with), until Steady, until it stops, or until

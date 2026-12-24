@@ -1,0 +1,40 @@
+# Chapter 20d: Settings at Test Plans, a plan of five steps on its card,
+# the positions of its last step open. The plan is kept in plans.json.
+output = "test-plan-card.png"
+crop = [95, 102, 1730, 650]
+
+# 1 the name, 2 a step's kind, 3 its wind, 4 its times, 5 a Cycle's
+# Until, 6 the arrows and the cross, 7 the positions and their boxes,
+# 8 the card's foot, 9 New Plan.
+marks = [[1, 255, 143], [2, 181, 349], [3, 322, 205], [4, 385, 236], [5, 88, 379],
+         [6, 765, 205], [7, 669, 525], [8, 685, 565], [9, 1287, 213]]
+
+actions = [["sleep", 4], ["key", "ctrl+comma"], ["sleep", 2], ["click", 1070, 73], ["sleep", 2], ["click", 316, 487], ["sleep", 3]]
+
+layout = ["column", [0.55, "TestPlan"], [0.45, "Strip"]]
+
+[config."plans.json"]
+schema = "timegrapher.plans/1"
+plans = [{ name = "Full Check", steps = [
+    { kind = "positions-test", wind = "full-wind", positions = "cycle-six", settle_s = 20.0, each_s = 60.0 },
+    { kind = "dynamic-poise", settle_s = 20.0, each_s = 60.0 },
+    { kind = "cycle", positions = "cycle-six", until = { kind = "hours-after-wind", h = 24.0 }, settle_s = 20.0, each_s = 300.0 },
+    { kind = "positions-test", wind = "24-hours-after", settle_s = 20.0, each_s = 60.0 },
+    { kind = "cycle", positions = { chosen = ["CB", "6H"] }, until = { kind = "stops" }, settle_s = 20.0, each_s = 300.0 },
+] }]
+
+[config."stands.json"]
+schema = "timegrapher.stands/1"
+stands = [{ controller = { sim = 1 }, rotation = { bus_id = 1, direction = "forward", zero = 2048, limits_deg = [-150.0, 150.0] }, tilt = { bus_id = 2, direction = "forward", zero = 2048, limits_deg = [-95.0, 95.0] } }]
+
+[env]
+OTG_SIM_STAND = "1"
+
+[wait]
+at_least = 3
+
+[window]
+size = [1800, 1000]
+
+[settings]
+stations = [{ name = "Station 1", mic_set_up = true, stand = { controller = { sim = 1 }, bus_ids = [1, 2] } }]
