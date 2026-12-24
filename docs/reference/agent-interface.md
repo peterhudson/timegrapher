@@ -813,10 +813,10 @@ as long over a `move` as real ones do; a real stand ignores it.
 Nothing moves unless the action says so: `list`, `read`, `release` and
 `set-bus-id` move nothing. Every move starts from where the servo reads
 and ends with its torque off, so it makes no sound while a take records.
-A servo that a stand in the store has set up (direction, zero and limits)
-moves only inside its limits and never through the gap between them. One
-that isn't set up moves only by `jog` or `wiggle`, along its raw counts,
-by at most 15° a jog, and never across its encoder's seam (count 4095 to
+`move` turns only a stand that is set up, as `list` gives it (#3830); any
+other moves only by `jog` or `wiggle`. A servo with a direction, zero and
+limits in the store moves only inside its limits and never through the gap
+between them. One without them jogs along its raw counts, by at most 15° a jog, and never across its encoder's seam (count 4095 to
 0). Every move is checked before anything turns: a refused move (one a
 limit, the gap or the seam stops, or a servo read in the gap) exits 1
 and moves nothing, and the message says what to do from where the servo
@@ -933,15 +933,13 @@ stand kept with the servo.
 - `read`: `controller` (the port opened) and `servos`, each `bus_id`,
   `raw` (0 to 4095), `torque_on`, `faults` (any of `voltage`, `encoder`,
   `temperature`, `current`, `overload`), `role` (`rotation`, `tilt`, or
-  null in no stand), `set_up` (this servo has its own direction, zero and
-  limits, which is all `move` and `jog` ask for: a stand that `list` gives as
-  not set up only for its seam still moves, and a turn that would pass the
-  seam is refused), `angle_deg` (null when not set up or in the gap) and
+  null in no stand), `set_up` (its stand is, as `list` gives it),
+  `angle_deg` (null with no zero and limits kept for it, or in the gap) and
   `outside` (`past_high_deg`, `short_of_low_deg`; null
-  unless set up and in the gap; high is the clockwise or
+  unless it has limits and is in the gap; high is the clockwise or
   clamp-toward-you limit, low the anticlockwise or clamp-away-from-you
-  one, as the text names them), `limits_deg` (low, high; null when not
-  set up), and the servo's own report as the `read` command above gives
+  one, as the text names them), `limits_deg` (low, high; null when
+  none are kept), and the servo's own report as the `read` command above gives
   it: `speed_deg_per_s`, `load_pct`, `voltage_v`, `temperature_c`,
   `current_ma`, `moving`, `firmware`, `servo_version`,
   `max_temperature_c`, `voltage_range_v`, `max_torque_pct` (#3342),

@@ -113,7 +113,7 @@ pub fn run(a: Action, controller: Option<&str>, json: bool) -> Result<(), String
                     rotation_deg: rotation,
                 },
             };
-            show(action, controller, &b.move_to(target, id)?, json)
+            show(action, controller, &b.move_set_up(target, id)?, json)
         }
         Action::Release { ids, all_ids } => {
             show(action, controller, &b.release(&ids, all_ids)?, json)

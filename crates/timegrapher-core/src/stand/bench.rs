@@ -307,15 +307,16 @@ pub struct ServoRow {
     faults: Vec<&'static str>,
     /// `rotation` or `tilt` when a stand in the store has this servo.
     role: Option<&'static str>,
-    /// Whether that stand has set it up (direction, zero, limits).
+    /// Whether that stand is set up, as [`StandRow`]'s.
     set_up: bool,
-    /// The angle inside its limits, degrees; null when not set up or in
-    /// the gap.
+    /// The angle inside its limits, degrees; null when it has no zero or
+    /// limits kept, or in the gap.
     angle_deg: Option<f64>,
-    /// How far into the gap it reads; null when not set up or inside.
+    /// How far into the gap it reads; null when without limits kept, or
+    /// inside.
     outside: Option<OutsideRow>,
     /// Its limits as Set Up kept them, degrees, low then high; null when
-    /// not set up.
+    /// none are.
     limits_deg: Option<[f64; 2]>,
     /// How fast it turns, degrees a second, either way (Stand pane
     /// Details, #3342: the rest are the servo's own report too).
@@ -1230,7 +1231,7 @@ impl Bench {
                 torque_on,
                 faults: Vec::new(),
                 role: role.map(role_name),
-                set_up: axis.is_some(),
+                set_up: self.servo(id).is_some_and(|(_, s)| s.set_up()),
                 angle_deg: None,
                 outside: None,
                 limits_deg: axis.map(|a| [a.limits().low_deg(), a.limits().high_deg()]),
@@ -1573,19 +1574,23 @@ impl Bench {
         Ok(())
     }
 
-    /// The stand set up on this controller, or the one with a servo on
-    /// `id` when several are.
-    fn stand_for(&self, id: Option<u8>) -> Result<&StandSettings, String> {
+    /// The stand on this controller that is `ready`, or the one with a
+    /// servo on `id` when several are.
+    fn stand_for(
+        &self,
+        id: Option<u8>,
+        ready: fn(&StandSettings) -> bool,
+    ) -> Result<&StandSettings, String> {
         let set_up: Vec<&StandSettings> = self
             .stands
             .iter()
-            .filter(|s| s.stand().is_some())
+            .filter(|s| ready(s))
             .filter(|s| id.is_none_or(|i| s.rotation.bus_id == i || s.tilt.bus_id == i))
             .collect();
         match set_up.as_slice() {
             [one] => Ok(one),
             [] => Err(format!(
-                "no stand on {} is set up{}: a move needs its servos' zeros and limits \
+                "no stand on {} is set up{}: match it in Set Up in the app first \
                  (`jog` moves a servo that isn't set up)",
                 self.info.port,
                 id.map_or(String::new(), |i| format!(" with bus ID {i}"))
@@ -1597,7 +1602,18 @@ impl Bench {
         }
     }
 
-    /// Move the stand set up on this controller (the one with a servo on
+    /// [`Bench::move_to`] for `timegrapher stand move`: only a stand that is
+    /// set up as the app counts it ([`StandSettings::set_up`]) turns
+    /// (#3830). Set Up itself turns one whose seams it has still to put in
+    /// their gaps, by `move_to`.
+    pub fn move_set_up(&mut self, target: Target<'_>, id: Option<u8>) -> Result<Moved, String> {
+        self.need_store()?;
+        let stand = self.stand_for(id, StandSettings::set_up)?;
+        let id = stand.rotation.bus_id;
+        self.move_to(target, Some(id))
+    }
+
+    /// Move the stand matched on this controller (the one with a servo on
     /// `id`, when several are) to `target`, one servo after the other, and
     /// switch the torque off. A move of one angle keeps the other servo at
     /// the angle it reads. The moves are [`turn::ordered_move`]'s, as a
@@ -1620,10 +1636,12 @@ impl Bench {
         legs
     }
 
-    pub fn move_to(&mut self, target: Target<'_>, id: Option<u8>) -> Result<Moved, String> {
+    pub(super) fn move_to(&mut self, target: Target<'_>, id: Option<u8>) -> Result<Moved, String> {
         self.need_store()?;
-        let s = self.stand_for(id)?.clone();
-        let stand = s.stand().expect("stand_for gives a stand set up");
+        let s = self.stand_for(id, |s| s.stand().is_some())?.clone();
+        let stand = s
+            .stand()
+            .expect("stand_for gives a stand with its geometry");
         let ids = Ids {
             tilt: s.tilt.bus_id,
             rotation: s.rotation.bus_id,
