@@ -510,7 +510,8 @@ function nearest(points, x) {
   return best;
 }
 
-// Every line's value at the pointer, in one box, as the app does.
+// The time with a reading nearest the pointer, and every line's value at
+// that one time, in one box. A line with none there is left out.
 function wireCharts(root) {
   for (const el of root.querySelectorAll(".chart[data-chart]")) {
     const c = charts.get(el.dataset.chart);
@@ -521,16 +522,15 @@ function wireCharts(root) {
       const px = (ev.clientX - box.left) / box.width * c.W;
       if (px < c.L || px > c.L + c.plotW) { tip.style.display = "none"; cursor.style.display = "none"; return; }
       const x = c.x0 + (px - c.L) / c.plotW * (c.x1 - c.x0);
-      const rows = [];
-      let at = x;
+      const near = nearest(c.o.series.flatMap((s) => s.points), x);
+      if (!near) return;
+      const at = near[0], rows = [];
       for (const s of c.o.series) {
-        const p = nearest(s.points, x);
+        const p = s.points.find(([t, y]) => t === at && Number.isFinite(y));
         if (p) {
-          at = p[0];
           rows.push(`<span class="swatch dot" style="display:inline-block;background:var(${s.key || s.color})"></span> ${esc(s.name)} ${esc(hoverFigure(p[1], c.o))}`);
         }
       }
-      if (!rows.length) return;
       cursor.setAttribute("x1", c.sx(at)); cursor.setAttribute("x2", c.sx(at)); cursor.style.display = "";
       tip.innerHTML = `<div style="color:var(--text2)">${esc(c.o.time ? fmtTime(at) : at.toFixed(2) + (c.o.xUnit || ""))}</div>${rows.join("<br>")}`;
       tip.style.display = "block";
@@ -2783,14 +2783,13 @@ function pollLive() {
 // The trend a live file carries, as the charts over time take it.
 function trendStrip(t) {
   if (!t || !t.t_s) return null;
-  const pts = (ys) => (ys || []).map((y, i) => [t.t_s[i], y == null ? NaN : y]).filter(([, y]) => Number.isFinite(y));
+  // A time with no reading stays as a hole, so the line lifts there.
+  const line = (values) => values.some(([, y]) => Number.isFinite(y)) ? values : [];
+  const pts = (ys) => line((ys || []).map((y, i) => [t.t_s[i], y == null ? NaN : y]));
   // The beat error as a size, as the take's check gives it: the live and
   // the whole-take measures do not agree on its sign.
-  const sourced = (source) => {
-    const values = (t.beat_error || []).map((y, i) => [t.t_s[i],
-      ((t.beat_error_source || [])[i] ?? null) === source && Number.isFinite(y) ? Math.abs(y) : NaN]);
-    return values.some(([, y]) => Number.isFinite(y)) ? values : [];
-  };
+  const sourced = (source) => line((t.beat_error || []).map((y, i) => [t.t_s[i],
+    ((t.beat_error_source || [])[i] ?? null) === source && Number.isFinite(y) ? Math.abs(y) : NaN]));
   return { rate: pts(t.rate), amplitude: pts(t.amplitude),
     beat_error_unlock: sourced("unlock"), beat_error_drop: sourced("drop"), beat_error_unknown: sourced(null) };
 }
