@@ -14,6 +14,8 @@ use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 use serde::Serialize;
 use std::sync::{Arc, LazyLock, Mutex};
 
+#[path = "beats/averaged.rs"]
+mod averaged;
 #[path = "beats/slide.rs"]
 mod slide;
 pub(crate) use slide::Carried;
@@ -114,13 +116,41 @@ pub fn beats_on(dt_s: f64, beat_s: f64) -> i64 {
 /// mean, so a watch fading in as it is set down guesses its own rate
 /// (#2937).
 ///
+/// That is one oscillation's evidence, and noise often outscores a quiet
+/// watch in it. So the evidence averaged over many is asked first
+/// ([`averaged::guess`]), and this only where that tells no rate.
+///
 /// The 10 s looked at start where sound does ([`sound_onset`]), and hold
 /// no digital silence ([`guess_stretch`]): silence before a watch is
 /// placed holds no beat, and a rate with no beat energy behind it (a
 /// score of 0 or below) is never picked (#476). With none scoring above
 /// 0, as in digital silence, the guess is 28,800 bph.
+///
+/// The guess is then asked at twice it ([`beats_at_both_sides`]): a watch
+/// whose one side is much quieter sounds most like half its rate (#3538).
 pub fn guess_bph(env: &[f32], fs: f64) -> u32 {
     let env = guess_stretch(env, fs);
+    let bph = sounds_like(env, fs);
+    if beats_at_both_sides(env, fs, 2 * bph) {
+        2 * bph
+    } else {
+        bph
+    }
+}
+
+/// Whether `env`, read at `bph`, a standard rate, holds a watch's beats at
+/// Tick and at Tock, each judged alone ([`crate::timing::both_sides_beat`]).
+/// Read at twice its rate, a watch leaves only noise at one of them.
+fn beats_at_both_sides(env: &[f32], fs: f64, bph: u32) -> bool {
+    if !STANDARD_BPH.contains(&bph) {
+        return false;
+    }
+    let read = crate::templates::detect_for_first_seconds(env, fs, bph, Default::default());
+    crate::timing::both_sides_beat(&read.beats, bph, env.len() as f64 / fs)
+}
+
+/// The standard rate the autocorrelation of `env` tells ([`guess_bph`]).
+fn sounds_like(env: &[f32], fs: f64) -> u32 {
     let n = env.len();
     if n == 0 {
         return 28800;
@@ -140,6 +170,9 @@ pub fn guess_bph(env: &[f32], fs: f64) -> u32 {
         *c = realfft::num_complex::Complex::new(c.norm_sqr(), 0.0);
     }
     inv.process(&mut spec, &mut buf).expect("ifft");
+    if let Some(bph) = averaged::guess(&buf, n, fs) {
+        return bph;
+    }
     let ac = |lag: f64| -> f64 {
         // Allow a little slack around the nominal lag for a fast or slow
         // watch, and for beat error, which moves the tick-to-toc lag by
@@ -2092,6 +2125,117 @@ mod tests {
             }
             let env = crate::dsp::envelope(&x, fs, &e);
             assert_eq!(guess_bph(&env, fs), bph, "{bph} bph, 12 dB, 0.5 s fade");
+        }
+    }
+
+    /// The guess of 10.5 s of the synth watch of `c`.
+    fn guess_of(c: crate::synth::SynthConfig) -> u32 {
+        guess_of_wandering(c, |_| 0.0)
+    }
+
+    /// The same, its rate `rate_at` s/d at each second.
+    fn guess_of_wandering(c: crate::synth::SynthConfig, rate_at: impl Fn(f64) -> f64) -> u32 {
+        let c = crate::synth::SynthConfig {
+            duration_s: 10.5,
+            ..c
+        };
+        let x = crate::synth::generate(&c, |_| 280.0, rate_at).samples;
+        let fs = f64::from(c.sample_rate);
+        guess_bph(
+            &crate::dsp::envelope(&x, fs, &crate::dsp::EnvelopeConfig::default()),
+            fs,
+        )
+    }
+
+    /// A quiet watch, 10 to 11 dB, guesses its own rate: each rate's
+    /// evidence is averaged over 4 s of oscillations ([`averaged::guess`]).
+    /// On one oscillation noise can outscore the watch, as it did for
+    /// 18,000 bph at 10 dB, seed 2 (#2902, #2907, #2914).
+    #[test]
+    fn a_quiet_watch_guesses_its_own_rate() {
+        for bph in [18_000, 21_600, 28_800, 36_000] {
+            for (snr_db, seed) in [(10.0, 1), (10.0, 2), (10.0, 3), (11.0, 4), (11.0, 5)] {
+                let c = crate::synth::SynthConfig {
+                    bph,
+                    snr_db,
+                    seed,
+                    ..Default::default()
+                };
+                assert_eq!(guess_of(c), bph, "{bph} bph, {snr_db} dB, seed {seed}");
+            }
+        }
+    }
+
+    /// A watch at the end of Auto's reach guesses the standard rate it is
+    /// in reach of: the oscillation is looked for that far off the rate.
+    /// A 17,280 watch gaining 990 s/d guessed 18,000 (#2867).
+    #[test]
+    fn a_watch_far_off_its_rate_guesses_its_own() {
+        for bph in [17_280, 18_000, 19_800, 28_800] {
+            for rate_s_per_day in [-990.0, 990.0] {
+                let c = crate::synth::SynthConfig {
+                    bph,
+                    rate_s_per_day,
+                    snr_db: 12.0,
+                    ..Default::default()
+                };
+                assert_eq!(guess_of(c), bph, "{bph} bph, {rate_s_per_day} s/d");
+            }
+        }
+    }
+
+    /// A watch whose one side is much quieter guesses its own rate, not
+    /// half of it, though what falls half way between the louder side's
+    /// beats scores under half as much as they do (#2897).
+    #[test]
+    fn a_watch_with_one_much_quieter_side_is_not_halved() {
+        for bph in [28_800, 36_000] {
+            for seed in 1..=6 {
+                let mut c = crate::synth::SynthConfig {
+                    bph,
+                    snr_db: 20.0,
+                    seed,
+                    ..Default::default()
+                };
+                c.odd_gains = Some(c.sounds.map(|s| s.gain * 0.45));
+                assert_eq!(guess_of(c), bph, "{bph} bph, seed {seed}");
+            }
+        }
+    }
+
+    /// A watch whose period wanders by 3% keeps no evidence over 4 s of
+    /// oscillations, and what is left there is noise: that names no rate,
+    /// so the one oscillation that tells it is still asked. Taken as told,
+    /// the noise named 12,000.
+    #[test]
+    fn a_watch_that_wanders_is_not_named_from_noise() {
+        let c = crate::synth::SynthConfig {
+            bph: 28_800,
+            snr_db: 14.0,
+            seed: 7,
+            ..Default::default()
+        };
+        let wander = |t: f64| 3000.0 * (0.9 * t + 7.0).sin();
+        assert_eq!(guess_of_wandering(c, wander), 28_800);
+    }
+
+    /// Where the rates supported are not all subharmonics of the fastest,
+    /// the best scored is the guess. A 12,000 watch whose Tock is half as
+    /// loud as its Tick also scores about half at 18,000, every third beat
+    /// of which falls on a Tick.
+    #[test]
+    fn the_best_scored_of_unrelated_rates_is_the_guess() {
+        for bph in [12_000, 14_400] {
+            for seed in 1..=6 {
+                let mut c = crate::synth::SynthConfig {
+                    bph,
+                    snr_db: 20.0,
+                    seed,
+                    ..Default::default()
+                };
+                c.odd_gains = Some(c.sounds.map(|s| s.gain * 0.5));
+                assert_eq!(guess_of(c), bph, "{bph} bph, seed {seed}");
+            }
         }
     }
 
