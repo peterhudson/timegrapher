@@ -1070,19 +1070,26 @@ fn a_run_stopped_on_its_first_turn_names_no_position() {
     in_no_position(&b, "cut");
 }
 
-/// The run's two takes, in its watch and kept beside it, as a crash now
-/// leaves them, opened.
-fn crashed(b: &mut Bench, tag: &str) -> [(TimegrapherApp, String); 2] {
-    b.app.wait_for_so_far();
-    b.app.wait_for_save();
+/// The run's takes as a crash now leaves them, opened: in its watch, and
+/// kept beside it while that has sound a save hasn't moved to the watch.
+fn crashed(b: &mut Bench, tag: &str) -> Vec<(TimegrapherApp, String)> {
+    let take = take_as_live(&mut b.app);
     let rec = b.app.bench.session.recorder.as_mut().unwrap();
     rec.flush().unwrap();
     let kept = rec.dir().to_path_buf();
-    let take = b.app.bench.session.saved_to().unwrap().to_path_buf();
-    [(take, "in its watch"), (kept, "kept beside it")].map(|(from, which)| {
-        let to = b.base.join(format!("{tag} {which}"));
-        (opened_after_a_crash(&from, &to), format!("{tag} {which}"))
-    })
+    let sound = |dir: &PathBuf| {
+        let files = std::fs::read_dir(dir).unwrap().flatten();
+        let name = |e: std::fs::DirEntry| e.file_name().to_string_lossy().into_owned();
+        files.map(name).any(|n| n.starts_with("audio-"))
+    };
+    [(take, "in its watch"), (kept, "kept beside it")]
+        .into_iter()
+        .filter(|(from, which)| *which == "in its watch" || sound(from))
+        .map(|(from, which)| {
+            let to = b.base.join(format!("{tag} {which}"));
+            (opened_after_a_crash(&from, &to), format!("{tag} {which}"))
+        })
+        .collect()
 }
 
 /// `app`, a run's take opened, is in no position, no figure read in it.
@@ -1238,6 +1245,11 @@ fn remove_pressed(b: &mut Bench) {
 /// The words of the question on screen, its button `press` pressed.
 fn answered(b: &mut Bench, press: &str) -> String {
     assert_eq!(b.app.confirm, Some(Confirm::CloseBench), "asked");
+    // While the sound so far is written the sheet says that, then asks.
+    crate::app::e_stop::tests::wait("the save never ended", || {
+        b.app.poll_saving();
+        b.app.bench.keeping.saving.is_none()
+    });
     let ctx = crate::app::tests::themed();
     let mut draw = |events: Vec<egui::Event>| {
         let screen = egui::RawInput {
