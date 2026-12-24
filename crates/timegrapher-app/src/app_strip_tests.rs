@@ -1613,3 +1613,112 @@ fn a_first_minutes_lines_are_the_newest_reads_own() {
     assert!(shown.iter().any(|p| p.amplitude_deg.is_some()), "{shown:?}");
     let _ = std::fs::remove_dir_all(base);
 }
+
+/// Where the strip draws its dots, the pane drawn at one size.
+fn dots_drawn(app: &mut TimegrapherApp) -> Vec<egui::Pos2> {
+    let ctx = themed();
+    let out = ctx.run(super::tests::screen(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| app.strip_pane(ui));
+    });
+    (out.shapes.iter())
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Circle(d) => Some(d.center),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A 21,600 watch heard on Auto, then lifted: once core lets its beat rate
+/// go, what was heard is drawn where it was, not at 28,800's spacing, and
+/// Centre still works (#3810). Pushed straight to the engine, which then
+/// waits for its template built again: the beats never move by chance.
+#[test]
+fn a_take_keeps_its_strip_once_auto_lets_its_rate_go() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "test".into());
+    let push = |app: &mut TimegrapherApp, samples: &[f32]| {
+        let live = app.bench.recording.live.as_mut().unwrap();
+        for b in samples.chunks(960) {
+            live.push(b);
+        }
+    };
+    let cfg = SynthConfig {
+        bph: 21_600,
+        duration_s: 30.0,
+        rate_s_per_day: 5.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    push(&mut app, &audio.samples);
+    app.poll();
+    app.bench.panes_view.follow = false;
+    app.bench.panes_view.strip_fit = false;
+    app.bench.panes_view.strip.set_span(15.0);
+    app.bench.panes_view.strip_end = Some(25.0);
+    app.centre();
+    let bph = |app: &TimegrapherApp| app.bench.recording.live.as_ref().unwrap().bph();
+    let anchor = |app: &TimegrapherApp| app.bench.recording.anchor.map(|a| (a.index, a.time));
+    assert_eq!(bph(&app), Some(21_600));
+    let centred = anchor(&app).expect("centred");
+    let drawn = dots_drawn(&mut app);
+    assert!(drawn.len() > 80, "{} dots", drawn.len());
+
+    // The stand alone, its noise faint.
+    let mut x = 1_u32;
+    let quiet = |_| {
+        x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (f64::from(x) / f64::from(u32::MAX) - 0.5) as f32 * 1e-4
+    };
+    let quiet: Vec<f32> = (0..48000 * 12).map(quiet).collect();
+    push(&mut app, &quiet);
+    assert_eq!(bph(&app), None, "Auto let the rate go");
+
+    let after = dots_drawn(&mut app);
+    assert_eq!(after.len(), drawn.len());
+    // Within what the beats read again move by.
+    let moved = after.iter().zip(&drawn).map(|(a, b)| a.distance(*b));
+    let moved = moved.fold(0.0, f32::max);
+    assert!(moved < 1.0, "a dot moved {moved} px");
+    app.bench.recording.anchor = None;
+    app.centre();
+    let again = anchor(&app).expect("Centre does nothing");
+    assert_eq!(again.0, centred.0);
+    assert!((again.1 - centred.1).abs() < 1e-4, "{again:?} {centred:?}");
+}
+
+/// Time of Day on the microphone after a pause: the take's seconds already
+/// run on through it, so the clock counts it once (#3812).
+#[test]
+fn time_of_day_on_the_microphone_counts_a_pause_once() {
+    let base = std::env::temp_dir().join(format!("otg-strip-pause-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "test".into());
+    app.bench.panes_view.strip.clock = true;
+    app.bench.session.listen();
+    app.bench.session.recorder =
+        Some(Recorder::start(&base.join("live"), app.info("test", 48000, 16)).unwrap());
+    let ten = vec![0.0_f32; 48000 * 10];
+    let tx = super::tests::queued_capture(&mut app, &base);
+    hear(&mut app, &tx, &ten, 2000);
+    app.pause();
+    app.bench.session.resume("test").unwrap();
+    // A minute's pause, as Resume moves the take's clock on.
+    let live = app.bench.recording.live.as_mut().unwrap();
+    live.skip(60.0);
+    app.bench.session.resumed_at(live.duration_s());
+    let tx = super::tests::queued_capture(&mut app, &base);
+    hear(&mut app, &tx, &ten, 72_000);
+    assert_eq!(
+        app.bench.session.recorder.as_ref().unwrap().breaks().len(),
+        1
+    );
+    let w = app.strip_wall(&egui::Context::default()).unwrap();
+    for t in [5.0, 40.0, 71.0, 79.0] {
+        let read = w.unix_at(t) - w.unix_at(0.0);
+        assert!((read - t).abs() < 0.01, "{read} s at the take's {t}");
+    }
+    app.bench.session.discard_recording();
+    let _ = std::fs::remove_dir_all(&base);
+}

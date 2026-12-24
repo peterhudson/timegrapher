@@ -818,7 +818,7 @@ impl TimegrapherApp {
         let (trend, _) = self.strip_trend(from, end, self.bench.take.average_s);
         let live = &self.bench.recording.live;
         let Some(live) = live else { return };
-        let period = live.bph().map_or(0.125, |b| 3600.0 / b as f64);
+        let period = super::scope_panes::beat_s_at(live, end);
         let rate_line = self.strip_rate_line();
         let mut overlays = strip_overlays_drawn(
             self.bench.panes_view.overlays,
@@ -895,11 +895,11 @@ impl TimegrapherApp {
 
     /// The take on this computer's clock, for Time of Day: none with it
     /// off, or when it isn't known when the take's second 0 was. A take on
-    /// the microphone began when its recording did, the breaks its
-    /// recorder kept moving the clock on; with no recording, none. One
-    /// opened began when its session.json says, its breaks moving the
-    /// clock on; one segment opened alone, whose second 0 is not the
-    /// take's start, has none.
+    /// the microphone began when its recording did, each break its
+    /// recorder kept counted once (core's `WallClock::of_listening`,
+    /// #3812); with no recording, none. One opened began when its
+    /// session.json says, its breaks moving the clock on; one segment
+    /// opened alone, whose second 0 is not the take's start, has none.
     pub(super) fn strip_wall(
         &self,
         ctx: &egui::Context,
@@ -919,7 +919,9 @@ impl TimegrapherApp {
                     gap_s: b.gap_s,
                 })
                 .collect();
-            return Some(WallClock::new(self.recording_began_unix()?, &breaks));
+            let lost = self.bench.recording.live.as_ref()?.lost();
+            let began = self.recording_began_unix()?;
+            return Some(WallClock::of_listening(began, &breaks, lost));
         }
         if self.bench.take.take_unlisted == Some(Unlisted::NotTheTake) {
             return None;

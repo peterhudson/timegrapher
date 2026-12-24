@@ -765,7 +765,7 @@ fn the_sound_panes_moved_back_read_the_first_watch_at_its_own_rate() {
         app.bench.panes_view.strip_end = Some(at);
         let live = app.bench.recording.live.as_ref().unwrap();
         assert_eq!(
-            scope_panes::scope_beat_s(live, at),
+            scope_panes::beat_s_at(live, at),
             3600.0 / f64::from(bph),
             "{at} s"
         );
