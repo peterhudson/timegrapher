@@ -656,7 +656,7 @@ Each reading is:
   lines and a known correction are more than 5 ppm apart, the caveat
   `clock_sources_disagree` says so. A reading with a mask or a restart in
   listening is cut at both ends of each: each stretch between cuts is
-  fitted on its own, a stretch whose beats span under 10 s is left out,
+  fitted on its own, a stretch under 10 s long is left out,
   and the rest are combined weighted by their beats. A reading that
   hears 35 min or more gives the time the watch gained over the time
   heard instead, from the beats at each stretch's two ends, as `long`

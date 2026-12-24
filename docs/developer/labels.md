@@ -1,12 +1,12 @@
 # Issue labels
 
-Every issue carries labels from four groups, so bugs can be counted by where they are, who found them and why they happened. This page is the one place their meanings are written down. Decided on 1 December 2026 ([#2803](https://github.com/peterhudson/timegrapher/issues/2803)).
+Every issue carries labels from four groups, so bugs can be counted by where they are, who found them and whether a change of ours caused them. This page is the one place their meanings are written down. Decided on 1 December 2026 ([#2803](https://github.com/peterhudson/timegrapher/issues/2803)).
 
 ## Who adds them
 
 - **Someone filing an issue is never asked for labels.** The issue forms set a `type:` where they can, and the issue gets `needs-triage`. A maintainer adds the rest and then removes `needs-triage`.
 - **Issues the project's agents file** (from the maintainer's account) carry `type:`, `area:` and, on a bug, `found:` from the moment they are opened.
-- **`origin:`** is added by whoever fixes the bug, once the pull request for the fix exists. It is never set when the bug is filed.
+- **`origin:regression`** is added by the workflow below when a bug closes as fixed. Nobody adds it by hand.
 - The **Issue labels** workflow (`.github/workflows/issue-labels.yml`) adds `needs-labels` to an issue whose labels are incomplete or wrong, and takes it off once they are right. It never comments.
 
 ## `type`: exactly one on every issue
@@ -49,16 +49,13 @@ Who or what first found the bug. Set when the bug is filed. Only `type:bug` issu
 | `found:ci` | An automated check failed: CI on main, a scheduled run, the holdout check or the CI watchdog. |
 | `found:agent` | An agent found it while doing other work, outside a planned test, audit or review. |
 
-## `origin`: exactly one on every bug fixed
+## `origin:regression`: a bug one of our changes caused
 
-Why the bug existed. Added by the fixer once the fix's pull request exists. A bug closed as not planned or as a duplicate gets none.
+It worked, and a named merged pull request broke it. It is still a regression when the fix needed a new ruling.
 
-| Label | Meaning |
-|---|---|
-| `origin:regression` | It worked, and a named merged pull request broke it. The issue or the fixing pull request says "Introduced by #N". It is still a regression when the fix needed a new ruling. |
-| `origin:latent` | Wrong since the code was first written; no later pull request broke it. |
-| `origin:design-gap` | The code did what it was designed to do, but the design missed this case or got it wrong, and nothing that worked before was broken. The fix needed a new decision, not only a code correction. |
-| `origin:unknown` | The fixer looked and could not tell. The closing comment says why. This should be rare. |
+The pull request that fixes the bug says so on a line of its own: `Introduced by #N`, with the number of the pull request that broke it. If it closes several issues, the line names the ones it means: `Introduced by #N (#A, #B)`. The label follows from that line. To change it, edit the line first, then the label.
+
+A fixed bug without the label is one nobody traced to a pull request.
 
 ## Process labels
 
@@ -72,8 +69,7 @@ Set by the workflow, not by people.
 ## What the workflow checks
 
 - `type:` exactly one; `area:` at least one.
-- On `type:bug`: `found:` exactly one; at most one `origin:`. An open bug with an `origin:` must have a pull request that references it. A bug closed as completed needs one `origin:`; one closed as not planned or duplicate has none.
-- `found:` and `origin:` only on `type:bug`.
+- `found:` exactly one on `type:bug`, and none on the others.
 
 It cannot tell whether a label is the right one, only whether the set is complete. Issues opened by the workflow token (the CI watchdog's) start no workflow run, so they are not checked.
 
