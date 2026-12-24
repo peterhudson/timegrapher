@@ -86,3 +86,43 @@ fn series_takes_the_wind_from_the_takes_session_file() {
     assert!(wind(&[]).is_null(), "a wind below 0, as the flag refuses");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Hours are counted along the sound read, so a take read with time left
+/// out before or inside it takes no wind from its session file: two
+/// positions with a gap between, joined end to end, and a file alone that
+/// isn't the take's first (Norm on #3802). `--wind-h` still gives one.
+#[test]
+fn series_takes_no_wind_where_time_is_left_out() {
+    let dir = std::env::temp_dir().join(format!("tg-series-wind-left-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["a.wav", "b.wav"] {
+        let wav = dir.join(name);
+        let out = run(&dir, &["synth", wav.to_str().unwrap(), "--duration", "60"]);
+        assert!(out.status.success());
+    }
+    let entry = |file: &str, position: &str, at: u32| {
+        format!(
+            "[[recording]]\nfile = \"{file}\"\nposition = \"{position}\"\nstart_s = {at}\n\
+             settle_s = 0\nmeasure_s = 20\nwind_h = 2.0\n"
+        )
+    };
+    let session = |entries: String| std::fs::write(dir.join("session.toml"), entries).unwrap();
+    let wind = |file: &str, extra: &[&str]| {
+        let path = dir.join(file);
+        let mut args = vec!["series", path.to_str().unwrap(), "--json"];
+        args.extend_from_slice(extra);
+        let out = run(&dir, &args);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{err}");
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+        doc["input"]["settings"]["wind_h"].clone()
+    };
+    session(entry("a.wav", "DU", 0) + &entry("a.wav", "CL", 40));
+    assert!(wind("a.wav", &[]).is_null(), "two positions with a gap");
+    assert_eq!(wind("a.wav", &["--wind-h", "2"]), 2.0);
+    session(entry("a.wav", "DU", 0) + &entry("b.wav", "DU", 0));
+    assert_eq!(wind("a.wav", &[]), 2.0, "the take's first file");
+    assert!(wind("b.wav", &[]).is_null(), "its second file alone");
+    let _ = std::fs::remove_dir_all(&dir);
+}

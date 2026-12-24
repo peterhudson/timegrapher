@@ -393,12 +393,28 @@ pub(crate) struct Read {
 }
 
 /// The hours since full wind a take's session file gives its start
-/// ([`full_wind::take_wind_h`]), where its entries all give the same and it is one
-/// `--wind-h` would take: read
-/// as one recording, entries at two winds have no one count of hours.
-fn wind_of(m: &session::Manifest) -> Option<f64> {
-    let first = full_wind::take_wind_h(m);
-    first.filter(|h| *h >= 0.0 && m.recordings.iter().all(|e| e.wind_h == first))
+/// ([`full_wind::take_wind_h`]), where its entries all give the same and it
+/// is one `--wind-h` would take: read as one recording, entries at two
+/// winds have no one count of hours. Hours are counted along the sound
+/// read, so none is given either where time is left out of it: stretches
+/// joined end to end, or `alone`, one file of the take in `base`, that is
+/// not its first (Norm on #3802).
+fn wind_of(
+    m: &session::Manifest,
+    stretches: Option<&[(f64, f64)]>,
+    (base, alone): (&Path, Option<&Path>),
+) -> Option<f64> {
+    let first = full_wind::take_wind_h(m)?;
+    let same = m.recordings.iter().all(|e| e.wind_h == Some(first));
+    let one = stretches.is_none_or(|s| s.len() < 2);
+    let from_start = || {
+        alone.is_none_or(|file| {
+            let of_take = take_path::recordings_in(base).unwrap_or_default();
+            let real = |p: &Path| p.canonicalize().ok();
+            of_take.first().and_then(|f| real(f)) == real(file)
+        })
+    };
+    (first >= 0.0 && same && one && from_start()).then_some(first)
 }
 
 /// The watch settings of a take folder with no session file, from the
@@ -704,6 +720,7 @@ fn read_take(
     // A clock log given names the take's clock for every entry, as the
     // one clock log the whole take is read on.
     let mut m = m;
+    let alone = only.is_some();
     if let Some(entries) = only {
         m.recordings = entries;
     }
@@ -767,7 +784,8 @@ fn read_take(
     let (log, breaks, masked, stretches) = (read.log, read.breaks, read.masked, read.runs);
     let name = files.first().cloned().unwrap_or_else(|| base.clone());
     let wheels = wheels_of(&m);
-    let wind_h = wind_of(&m);
+    let alone = files.first().filter(|_| alone).map(PathBuf::as_path);
+    let wind_h = wind_of(&m, stretches.as_deref(), (&base, alone));
     Ok(Read {
         files,
         take: Some(manifest.to_path_buf()),
