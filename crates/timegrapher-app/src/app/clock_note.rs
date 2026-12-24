@@ -93,7 +93,11 @@ impl ClockNote {
                     ),
                 );
                 let frac = (heard_s / needed_s) as f32;
-                ui.add(egui::ProgressBar::new(frac).desired_height(6.0));
+                ui.scope(|ui| {
+                    // The bar's empty part, seen on the popup's own ground.
+                    ui.visuals_mut().extreme_bg_color = theme::pal(ui).control_active;
+                    ui.add(egui::ProgressBar::new(frac).desired_height(6.0));
+                });
                 let heard = if heard_s < needed_s {
                     format!(
                         "{:.0} min of {:.0} min heard",
@@ -116,7 +120,10 @@ impl ClockNote {
                 theme::chip_sentence(ui, words);
                 if open {
                     let keep = ui.horizontal(|ui| ui.add(theme::primary(ui, "Keep")));
-                    self.keep.set(keep.inner.clicked());
+                    if keep.inner.clicked() {
+                        self.keep.set(true);
+                        ui.close();
+                    }
                 }
                 theme::chip_sentence(
                     ui,

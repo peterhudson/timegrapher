@@ -1233,7 +1233,8 @@ impl TimegrapherApp {
 
     /// That the rate `rate`, stopped or opened, is on the sound card's own
     /// clock, for its hover, in core's words (`caveats` its reading's).
-    /// While listening the card's clock note says it ([`ClockNote`]).
+    /// While listening the card's clock note says it ([`ClockNote`]), and
+    /// stopped but not read yet, [`Self::clock_not_yet`] does.
     fn clock_unknown_words(&self, rate: Option<f64>, caveats: &[Caveat]) -> Option<String> {
         rate.filter(|_| !self.running() && self.clock_not_yet(rate).is_none())?;
         let c = caveats.iter().find(|c| **c == Caveat::ClockUnknown)?;

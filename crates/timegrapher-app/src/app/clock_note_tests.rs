@@ -247,6 +247,11 @@ fn a_stopped_or_opened_take_says_in_its_hover_that_the_clock_is_unknown() {
         !words(&heard).contains(unknown),
         "the chip says it while listening"
     );
+    // Stopped and not read yet, the wait for its USB lines says it.
+    let unread = synthetic(12.0, 5.0);
+    let said = words(&unread);
+    assert!(said.contains("For now this rate is on"), "{said}");
+    assert!(!said.contains(unknown), "{said}");
     let _ = std::fs::remove_dir_all(base);
 }
 
@@ -276,7 +281,8 @@ fn keep_in_the_popup_keeps_this_stations_clock() {
     }
     let base = folder("keep");
     let ctx = themed();
-    let mut app = synthetic(40.0, 5.0);
+    // Off every standard rate: a limit that stays on the card after Keep.
+    let mut app = synthetic(40.0, -2174.4);
     app.bench.panes_view.readings_pinned = true;
     let fit = |ppm| (1260.0, Some(fixed(ppm)));
     listens(&mut app, ("A Mic", &base), Some(NO_LINES), fit(115.9));
@@ -326,7 +332,7 @@ fn keep_in_the_popup_keeps_this_stations_clock() {
         let _ = frame(&mut app, vec![]);
     }
     let out = frame(&mut app, vec![]);
-    let chip = at(&out, READY).expect("the chip");
+    let chip = at(&out, &format!("{READY} +1")).unwrap_or_else(|| panic!("{}", painted_text(&out)));
     let out = click(&mut app, chip);
     assert!(
         app.bench.recording.clock.is_none(),
@@ -336,10 +342,102 @@ fn keep_in_the_popup_keeps_this_stations_clock() {
     let out = click(&mut app, keep);
     let ppm = |c: &Option<clockstore::DeviceClock>| c.as_ref().map(|c| c.ppm);
     assert_eq!(ppm(&app.bench.recording.clock), Some(115.9));
-    assert!(!painted_text(&out).contains(READY), "the chip is gone");
+    assert!(!painted_text(&out).contains(READY), "the note is gone");
+    assert!(!egui::Popup::is_any_open(&ctx), "Keep closes the popup");
     let store = clockstore::ClockStore::load().expect("readable");
     let names: Vec<&str> = store.devices.iter().map(|d| d.device.as_str()).collect();
     assert_eq!(names, ["A Mic"]);
     app.with_bench(1, |a| assert!(a.bench.recording.clock.is_none()));
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// A click on the chip shows the Rate card's other limits, why USB lines
+/// read are not used and how far the timing has got, one popup for all.
+#[test]
+fn the_popup_says_the_limits_the_lines_and_the_time_heard() {
+    let base = folder("popup");
+    let ctx = themed();
+    let mut app = synthetic(12.0, 5.0);
+    app.bench.panes_view.readings_pinned = true;
+    let clock = lines(151.1);
+    let not_used = clock.not_used_text().expect("not used");
+    let usb = LiveClock::Implausible {
+        clock,
+        over_s: MAX_DURATION_S,
+    };
+    listens(&mut app, ("A Mic", &base), Some(usb), (360.0, None));
+    let note = app.clock_note().expect("a note");
+    let limits = [("9 s of beats".to_string(), "Few beats.".to_string())];
+    let shown = |pointer: &[egui::Event]| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(800.0, 600.0),
+            )),
+            events: pointer.to_vec(),
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let clock = Some(&note);
+                CardChip {
+                    limits: &limits,
+                    clock,
+                }
+                .draw(ui, "Chip", "Rate", 200.0);
+            });
+        });
+        painted_text(&out)
+    };
+    let pos = egui::pos2(20.0, 16.0);
+    let button = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let _ = shown(&[]);
+    let _ = shown(&[egui::Event::PointerMoved(pos)]);
+    let _ = shown(&[button(true)]);
+    let _ = shown(&[button(false)]);
+    let _ = shown(&[]);
+    let text = shown(&[]);
+    for want in ["Few beats.", MEASURING, &not_used, "6 min of 20 min heard"] {
+        assert!(text.contains(want), "{want}: {text}");
+    }
+    app.bench.recording.capture = None;
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// On the narrowest card Keep takes the trend's place, and a clock still
+/// being timed leaves the trend where it is.
+#[test]
+fn keep_takes_the_trends_place_on_a_narrow_card() {
+    let base = folder("trend");
+    let ctx = themed();
+    for (fit, trend) in [(None, true), (Some(fixed(115.9)), false)] {
+        let mut app = synthetic(40.0, 5.0);
+        app.bench.panes_view.readings_pinned = true;
+        listens(&mut app, ("A Mic", &base), Some(NO_LINES), (360.0, fit));
+        let mut out = None;
+        for _ in 0..4 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(800.0, 800.0),
+                )),
+                ..Default::default()
+            };
+            out = Some(ctx.run(input, |ctx| app.panels(ctx)));
+        }
+        let out = out.unwrap();
+        let rate = theme::LIGHT.trace_rate;
+        let ends = out.shapes.iter().filter(|c| {
+            matches!(&c.shape, egui::Shape::Circle(e)
+                if e.radius == 2.5 && e.center.y < 160.0
+                    && [rate, theme::DARK.trace_rate].contains(&e.fill))
+        });
+        assert_eq!(ends.count() > 0, trend, "{trend}");
+    }
     let _ = std::fs::remove_dir_all(base);
 }
