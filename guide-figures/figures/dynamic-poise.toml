@@ -1,20 +1,30 @@
 # Chapter 20b, Dynamic Poise Test: a saved take of a Rolex 3235 turned
-# through the eight upright stops, 45° apart, 60 s each, reopened and
-# shown in Dial view.
+# through the eight upright stops, 45° apart, 60 s each, opened again from
+# its watch in the Watches view and shown in Dial view.
 output = "dynamic-poise.png"
-actions = [["sleep", 20], ["click", 117, 479], ["sleep", 2]]
-
-marks = [[1, 140, 568], [2, 350, 890], [3, 1258, 579], [4, 945, 614], [5, 1366, 668],
-         [6, 1288, 917], [7, 1758, 545], [8, 1100, 322, 995, 352]]
+actions = [["sleep", 3], ["click", 283, 19], ["sleep", 2], ["click", 90, 150], ["sleep", 3], ["click", 440, 343], ["sleep", 1], ["click", 1275, 256], ["sleep", 30]]
+marks = [[1, 140, 570], [2, 350, 890], [3, 1360, 581], [4, 1040, 603], [5, 1347, 708],
+         [6, 1267, 917], [7, 1758, 544], [8, 1100, 322, 995, 352]]
 
 layout = ["column", [0.3, "Strip"], [0.7, "DynamicPoise"]]
 
-[data]
+[[watch]]
+name = "Rolex Submariner 41mm"
+calibre = "Rolex 3235 (53°)"
+bph = 28800
+lift = 53
+
+[[watch.take]]
 path = "~/takes/2026-11-13 19.17 Dynamic Poise"
-source = "not yet in timegrapher-corpus; ask the maintainer for the take"
+source = "not in timegrapher-corpus; ask the maintainer for the take"
+folder = "2026-11-13 19.17 Dynamic Poise"
+
+[settings]
+poise_views = [false, true]
+poise_balance_view = false
 
 [wait]
-at_least = 20
+at_least = 10
 at_most = 120
 
 [window]

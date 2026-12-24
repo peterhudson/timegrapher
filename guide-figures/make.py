@@ -386,8 +386,15 @@ def watches_folder(home, fig, corpus):
             with open(os.path.join(folder, "watch.toml"), "w") as f:
                 f.write("\n".join(lines) + "\n")
         for take in watch.get("take", []):
-            source = fetch_take(corpus(), take["corpus"])
             target = os.path.join(folder, "takes", take["folder"])
+            if "path" in take:
+                # A take that is not in the corpus, opened as it was saved.
+                source = os.path.expanduser(take["path"])
+                if not os.path.exists(source):
+                    raise SystemExit(f"{source} is not here; {take.get('source', 'see the figure file')}")
+                shutil.copytree(source, target, copy_function=shutil.copyfile)
+                continue
+            source = fetch_take(corpus(), take["corpus"])
             os.makedirs(target)
             for entry in sorted(os.listdir(source)):
                 if entry.lower().endswith((".flac", ".wav")):
