@@ -1,25 +1,26 @@
-# Chapter 20d: the Test Plan pane with a plan of four steps picked and
-# set up with New Test on a clear Bench, before Start Plan. The plan is
+# Chapter 20d: the Test Plan pane with a plan of five steps, set up with
+# New Test on a clear Bench for a watch picked, before Start Plan. The plan is
 # kept in plans.json; Station 1 has a simulated stand (OTG_SIM_STAND).
 output = "test-plan.png"
 
 # 1 Plan, 2 New Test's place (Cancel Test once set up), 3 the pane's ?,
 # 4 the title line, 5 a step's row and its state, 6 Start Plan on the
-# Listen card (greyed here: no watch is picked).
-marks = [[1, 160, 255, 160, 292], [2, 302, 255, 302, 292], [3, 1795, 300],
-         [4, 260, 338], [5, 1672, 462], [6, 660, 137]]
+# Listen card.
+marks = [[1, 160, 255, 160, 292], [2, 273, 255, 273, 292], [3, 1795, 300],
+         [4, 226, 338], [5, 1672, 453], [6, 660, 137]]
 
-actions = [["sleep", 5], ["click", 247, 234], ["sleep", 3]]
+actions = [["sleep", 5], ["click", 372, 69], ["sleep", 1], ["click", 349, 158], ["sleep", 2], ["click", 217, 234], ["sleep", 3]]
 
 layout = ["column", [0.55, "TestPlan"], [0.45, "Strip"]]
 
 [config."plans.json"]
 schema = "timegrapher.plans/1"
-plans = [{ name = "Morning Check", steps = [
-    { kind = "positions-test", wind = "full-wind" },
-    { kind = "dynamic-poise", stops = 8 },
-    { kind = "hold-a-position", position = "DU", for_s = 7200.0 },
-    { kind = "positions-test", wind = "24-hours-after" },
+plans = [{ name = "Full Check", steps = [
+    { kind = "positions-test", wind = "full-wind", positions = "cycle-six", settle_s = 20.0, each_s = 60.0 },
+    { kind = "dynamic-poise", settle_s = 20.0, each_s = 60.0 },
+    { kind = "cycle", positions = "cycle-six", until = { kind = "hours-after-wind", h = 24.0 }, settle_s = 20.0, each_s = 300.0 },
+    { kind = "positions-test", wind = "24-hours-after", settle_s = 20.0, each_s = 60.0 },
+    { kind = "cycle", positions = { chosen = ["CB", "6H"] }, until = { kind = "stops" }, settle_s = 20.0, each_s = 300.0 },
 ] }]
 
 [config."stands.json"]
@@ -37,3 +38,9 @@ size = [1800, 1000]
 
 [settings]
 stations = [{ name = "Station 1", mic_set_up = true, stand = { controller = { sim = 1 }, bus_ids = [1, 2] } }]
+
+[[watch]]
+name = "Two-Tone Diver"
+calibre = "Dandong 3235"
+bph = 28800
+lift = 59
