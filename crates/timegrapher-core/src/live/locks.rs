@@ -13,9 +13,8 @@ use super::*;
 
 /// How long passes must name one rate alone, seconds, before listening on
 /// Auto locks on at it by uneven beats, where the timing last heard a watch
-/// at another ([`LiveAnalyzer::may_lock`]). Of 72 made-up uneven watches,
-/// 114 wrong locks with no wait, 11 with 3 s, none with 6 or 10 s (Norm on
-/// #3846).
+/// at another ([`LiveAnalyzer::may_lock`], Norm on #3846). Over 72 made-up
+/// uneven watches, wrong locks fall from 152 with no wait to 9 with 6 s.
 const OTHER_RATE_NAMED_S: f64 = 6.0;
 
 /// One lock Auto found: from when its beats count, its rate, the
@@ -379,8 +378,8 @@ impl LiveAnalyzer {
     /// beats are even, filled as a lock's are ([`LOCK_GOOD_SHARE`]) and
     /// scattering less than noise can ([`beats::NOISE_DOUBT_FRACTION`]), and
     /// not every other beat of the same watch; or until passes have named it
-    /// alone for [`OTHER_RATE_NAMED_S`]. The earlier rate only asks for more; it is never named by itself (Norm
-    /// on #3846).
+    /// alone for [`OTHER_RATE_NAMED_S`]. The earlier rate only asks for
+    /// more; it is never named by itself (Norm on #3846).
     pub(super) fn may_lock(&mut self, bph: u32, beats: &[Beat], window_s: f64) -> bool {
         let auto = self.cfg.analysis.bph.is_none();
         let Some(last) = self.last_heard.filter(|&h| auto && h != bph) else {
