@@ -1853,7 +1853,9 @@ readings)". Hovering a point gives its figure. **Info** shows core's
 note on the method and the ±, in short paragraphs. The key under the
 plots drops whole parts, last first, where the pane is narrow; over the
 table, the plots keep a fixed height so the table shows under them.
-Copy writes the watch, the position, the table and the findings.
+Copy writes the watch, when the test began, its settling and measuring
+times, the position, the table and the findings; from an opened take the
+three times are the take's own, left out where it doesn't say (#3904).
 
 **A stand turns the watch.** With a stand picked for the station and set
 up (Set Up a stand, below), Start Test on a Positions Test or a Dynamic

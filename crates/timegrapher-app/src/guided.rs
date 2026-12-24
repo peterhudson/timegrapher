@@ -161,6 +161,13 @@ impl KeptRow {
     }
 }
 
+/// `unix` seconds as a report or a run file gives a time, UTC.
+pub fn utc_of(unix: f64) -> String {
+    timegrapher_core::recorder::utc(
+        std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(unix.max(0.0)),
+    )
+}
+
 pub fn unix_now() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -710,13 +717,17 @@ impl Test {
     /// A Complication Test kept with a take, at `p`, its Off, On and Off
     /// stretches `spans` (seconds of the take's sound) as its session file
     /// lists them (#1620): finished but not yet read ([`Self::finish`]).
-    pub fn saved_complication(p: Position, spans: &[(f64, f64)]) -> Option<Self> {
+    pub fn saved_complication(
+        p: Position,
+        spans: &[(f64, f64)],
+        began: Option<f64>,
+    ) -> Option<Self> {
         if spans.len() != complication::ORDER.len() {
             return None;
         }
         let mut t = Test::complication(p);
         t.spans = spans.iter().map(|&(a, b)| (p, a, b)).collect();
-        t.began = spans.first().map(|s| s.0 - t.settle_s);
+        t.began = began.or_else(|| spans.first().map(|s| s.0 - t.settle_s));
         t.step = spans.len() - 1;
         Some(t)
     }
@@ -881,9 +892,7 @@ impl Test {
 
     /// When the test began: `2026-10-08T21:04:05.123Z`.
     pub fn began_utc(&self) -> String {
-        timegrapher_core::recorder::utc(
-            std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(self.began_unix),
-        )
+        utc_of(self.began_unix)
     }
 
     /// When the test began, seconds of the session's sound: the first
@@ -3623,16 +3632,7 @@ pub fn export_text(test: &Test, about: &About, sep: char) -> String {
     };
     let readings = test.readings_so_far();
     match test.kind {
-        Kind::Complication => {
-            let mut out = csv_report::head(&head, readings, sep);
-            out += &csv_report::line(
-                &["Position".into(), test.position().name().to_string()],
-                sep,
-            );
-            out.push('\n');
-            out += &complication_text(test, sep);
-            out
-        }
+        Kind::Complication => complication_export(&head, test, sep),
         Kind::Poise => poise_csv(&head, readings, sep),
         Kind::Positions => {
             let full = test.full.as_ref().map(|(f, h)| (kept_of(f), *h));
@@ -3643,6 +3643,38 @@ pub fn export_text(test: &Test, about: &About, sep: char) -> String {
             csv_report::positions_listed(&head, &figures, readings, earlier, (&order, &list), sep)
         }
     }
+}
+
+/// The Complication Test as text under `head`.
+fn complication_export(head: &csv_report::Head, test: &Test, sep: char) -> String {
+    let mut out = csv_report::head(head, test.readings_so_far(), sep);
+    out += &csv_report::line(
+        &["Position".into(), test.position().name().to_string()],
+        sep,
+    );
+    out.push('\n');
+    out += &complication_text(test, sep);
+    out
+}
+
+/// An opened take's Complication Test as text, as [`export_text`] gives
+/// the test's when it ran (#3904): when it began, Unix seconds, and its
+/// settling and measuring times are the take's, each left out where the
+/// take doesn't say.
+pub fn opened_complication_text(
+    test: &Test,
+    about: &About,
+    began_unix: Option<f64>,
+    (settle_s, measure_s): (Option<f64>, Option<f64>),
+    sep: char,
+) -> String {
+    let head = csv_report::Head {
+        began_utc: began_unix.map(utc_of),
+        settle_s,
+        measure_s,
+        ..csv_head(about)
+    };
+    complication_export(&head, test, sep)
 }
 
 /// Core's positions of `order`.

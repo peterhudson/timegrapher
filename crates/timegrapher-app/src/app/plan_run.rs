@@ -16,6 +16,7 @@
 //! started by hand.
 
 use super::*;
+pub(super) use crate::guided::utc_of;
 use std::path::PathBuf;
 use timegrapher_core::plan::{self, store, Next, Run, Step, Wind};
 use timegrapher_core::power_reserve::Ending;
@@ -121,13 +122,6 @@ const WATCH_GONE: &str = "Its watch isn't in the Watches folder now.";
 /// first line, which the status bar shows (Hugh 160 on #3095).
 pub(super) fn stand_stopped(said: &str) -> String {
     format!("{}\n{}", plan::words::PLAN_STOPPED, said)
-}
-
-/// `unix` seconds as a run file keeps a time, UTC.
-pub(super) fn utc_of(unix: f64) -> String {
-    timegrapher_core::recorder::utc(
-        std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(unix.max(0.0)),
-    )
 }
 
 impl TimegrapherApp {
