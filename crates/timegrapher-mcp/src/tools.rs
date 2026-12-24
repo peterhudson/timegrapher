@@ -106,7 +106,9 @@ const LIBRARY: Param = p(
     Kind::Path,
     Arg::Flag("--library"),
     false,
-    "Full path of the watch library the app keeps (the app's own if left out).",
+    "Full path of the watch library's folder: Timegrapher Data in the home folder if left \
+     out. A library the person moved elsewhere in the app's Settings is not found by \
+     itself: ask them where it is and give that folder.",
 );
 const BPH: Param = p(
     "bph",
@@ -512,7 +514,8 @@ pub const TOOLS: &[ToolSpec] = &[
         description: "The watches in the library the app keeps: each one's name, calibre, \
             beat rate and lift angle as the person entered them, how many takes it has and \
             when the newest started, and how many Quick Listen takes wait in Unsorted. \
-            Every watch is listed. It only reads, so the app can be open.",
+            Every watch is listed; `library` is the folder they were read from. It only \
+            reads, so the app can be open.",
         command: &["watches", "list"],
         params: &[
             LIBRARY,
