@@ -168,7 +168,10 @@ the time column is the one that looks like a Unix time (seconds,
 milliseconds or nanoseconds, told apart by size), and the audio column's
 unit is whichever of seconds, frames or bytes makes it advance one second
 per second. Only the slope matters, so a constant offset in the audio
-count (a WAV header, a pipe buffer) does no harm. An entry every minute is plenty. Entries more than five
+count (a WAV header, a pipe buffer) does no harm. An entry every minute is plenty. An entry half a
+second or more late, where the ones after it fall back by as much (a
+computer that froze and woke with the sound it had kept), is left out.
+Entries more than five
 robust SDs off the fit (a timestamp taken late) are dropped, unless they
 are more than a quarter of the log: its times then fall in groups, and all
 are kept, so the standard error is the whole log's. Runs over
