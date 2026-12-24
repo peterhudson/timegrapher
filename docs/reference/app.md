@@ -1133,8 +1133,7 @@ or note, then Settle and Each Position, on one line at every width) and
 **Full Wind** or **24 Hours After** (due 24 h after Start Plan; a plan with
 one and no Full Wind Positions Test before it is kept but can't start);
 **Dynamic Poise** (its eight stops); **Cycle** (#3272), its positions
-(the current one, one of the six, the six in turn, or the Positions Test's
-list) and its Until, from core's `plan::until`: for a time, until hours
+(any of the ten) and its Until, from core's `plan::until`: for a time, until hours
 after winding (either typed as hours or as a length, "30 min"), until it is under an amplitude ("until the verticals
 average" when it visits a vertical), until it has fallen some degrees from
 full wind (70° to begin with), until Steady, until it stops, or until
@@ -1602,8 +1601,8 @@ lit or not, those lit side by side where there is room, kept between runs), then
 then **Copy** and Export…, with **Info** at the right. The banner works as
 the Positions Test's, naming each stop by the hour at the top ("Done:
 Crown Down (9H, 1 of 8)", "Turn the watch 45°, to 7:30 Up (7H30) at the top",
-**Start 7H30 Measurement**); before the first stop is in it adds the
-amplitude so far, with a word when it is near 219.5°. The status bar
+**Start 7H30 Measurement**); while the first stop settles and measures it
+adds the amplitude so far, with a word when it is near 219.5°. The status bar
 reads, for instance, "Dynamic Poise Test · … · 7H30, 2 of 8", and the
 strip marks the time **Not Used for Dynamic Poise Test**. The table lists
 the eight in the stand's order, each named by the hour ("Crown Down
@@ -1789,7 +1788,8 @@ is no answer and the app says "The trial kept with … can't be read", never
 setting the test against an older trial. A change to anything the answer
 rests on takes it away until it is worked out again (#3427): either test's
 wind, masks, positions or figures and their ±, the trial, the lift on show,
-the user's calibres. A test whose upright positions span more than one state
+the user's calibres. A trial file put back or mended is found the same way
+(#3495). A test whose upright positions span more than one state
 of wind gives no answer, and the app says why, as the CLI does (core
 `poise_balance::take_winds_mixed`). A kept test's watch is its take's:
 a take in Unsorted, or outside the Watches folder, has none, and Record Trial…
