@@ -231,6 +231,9 @@ jobs:
         with:
           shared-key: test
           save-if: ${{ github.ref == 'refs/heads/main' && matrix.part != '2/2' }}
+          # A Mac half builds and tests in one job. If a test fails or the time
+          # limit stops it, what it built is still saved (#3774).
+          cache-on-failure: ${{ matrix.part == '1/2' }}
       - name: ALSA headers for sound input
         if: runner.os == 'Linux' && steps.changes.outputs.full != 'false'
         run: .github/ci/apt-install.sh libasound2-dev

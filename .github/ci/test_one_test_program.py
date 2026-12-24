@@ -17,7 +17,9 @@ def not_run(crate):
     named = set(re.findall(r'(?m)^\[\[test\]\]\nname = "(\w+)"$', manifest))
     if "all" in named:
         named |= set(re.findall(r"(?m)^mod (\w+);$", (crate / "tests/all.rs").read_text(encoding="utf-8")))
-    return sorted(p.stem for p in (crate / "tests").glob("*.rs") if p.stem not in named)
+    # Cargo takes tests/<name>.rs and tests/<name>/main.rs for a program.
+    files = {p.stem for p in (crate / "tests").glob("*.rs")} | {p.parent.name for p in (crate / "tests").glob("*/main.rs")}
+    return sorted(files - named)
 
 
 class OneTestProgram(unittest.TestCase):
