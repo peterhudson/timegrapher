@@ -133,9 +133,9 @@ impl LiveAnalyzer {
         self
     }
 
-    /// The figures' analyzer: the newest read as a file while those give
-    /// them, else this one.
-    pub(super) fn figures(&self) -> Option<&LiveAnalyzer> {
+    /// The figures' analyzer while reads as a file give them: the newest
+    /// read. None until one lands, and once the figures are live's own.
+    pub fn figures(&self) -> Option<&LiveAnalyzer> {
         self.as_file.on.then(|| self.newest_read()).flatten()
     }
 

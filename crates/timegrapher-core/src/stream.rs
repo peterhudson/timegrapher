@@ -75,9 +75,9 @@ pub struct BeatLog {
     /// [`crate::breaks::with_jumps`] makes them breaks for the readings.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub jumps: Vec<f64>,
-    /// Of `jumps`, those where the side sounds told Tick from Tock after
-    /// the jump, so the beat numbers there already keep the sides; at the
-    /// others the count across the hole is a guess.
+    /// The jumps and listed breaks where the side sounds told Tick from
+    /// Tock after them, so the beat numbers there already keep the sides;
+    /// at the other jumps the count across the hole is a guess.
     #[serde(skip)]
     pub sided: Vec<f64>,
     /// The breaks, audio seconds, whose sides are named by the beat count
