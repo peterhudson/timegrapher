@@ -20,6 +20,9 @@ pub const FILE: &str = "test-marks.json";
 /// Over the empty table of a test stopped before any position was
 /// measured, after Stop and opened again (#2147, #3756).
 pub const NONE_MEASURED: &str = none_measured!();
+/// Of a test that went through every position and heard no regular beat in
+/// any (#3870).
+pub const NOTHING_HEARD: &str = "No regular beat was heard in any position.";
 /// What `session` says before the figures of such a test's take: it reads
 /// the sound, of which the test read nothing (Felix 88 on #3756).
 pub const TEST_NOTE: &str = concat!(

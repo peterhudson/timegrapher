@@ -104,6 +104,11 @@ impl TimegrapherApp {
         else {
             return;
         };
+        // Stopped before any sound was written: nothing to read, and
+        // nothing wrong (#3060).
+        if r.segment_paths().is_empty() {
+            return;
+        }
         // Read from the session's folder, so none of its hours goes from
         // there until this read is done (#2779). An hour kept in the saved
         // take alone (#2040) is no longer there: the saved take is read

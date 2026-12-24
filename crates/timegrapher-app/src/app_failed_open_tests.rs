@@ -213,3 +213,99 @@ fn opening_the_take_being_recorded_stops_it_first() {
     app.bench.session.discard_recording();
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Open's question closed without opening anything leaves what is on
+/// show as it was: a stopped microphone session on the strip (#3576), and
+/// an opened take, its sound still read from its own files.
+#[test]
+fn a_question_closed_leaves_what_is_on_show() {
+    let base = std::env::temp_dir().join(format!("otg-open-cancel-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let good = base.join("good");
+    good_take(&good);
+    let other = base.join("other");
+    good_take(&other);
+    let root = base.join("Timegrapher Data");
+    drop(library::Library::create(&root).unwrap());
+    let ctx = super::tests::themed();
+    let outside = || egui::RawInput {
+        events: std::iter::once(egui::Event::PointerMoved(egui::pos2(1.0, 1.0)))
+            .chain([true, false].map(|pressed| egui::Event::PointerButton {
+                pos: egui::pos2(1.0, 1.0),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            }))
+            .collect(),
+        ..Default::default()
+    };
+    let cancel = |app: &mut TimegrapherApp| {
+        app.open_picked(other.clone());
+        assert!(app.bench.keeping.open_ask.is_some(), "asked");
+        for input in [Default::default(), Default::default(), outside()] {
+            let _ = ctx.run(input, |ctx| app.open_ask_dialog(ctx));
+        }
+        assert!(app.bench.keeping.open_ask.is_none(), "closed");
+    };
+
+    let mut app = synthetic(10.0, 0.0);
+    app.use_library(Some(root.clone()));
+    app.bench.session.listen();
+    let _ = app.bench.session.pause(10.0);
+    cancel(&mut app);
+    assert!(app.bench.session.mic() && !app.mic_session_set_aside());
+    drop(app);
+
+    let mut app = reopened(&good);
+    app.use_library(Some(root.clone()));
+    let (before, files) = (on_show(&app), app.opened_files());
+    assert!(!files.is_empty());
+    cancel(&mut app);
+    assert_eq!(on_show(&app), before);
+    assert_eq!(app.opened_files(), files);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A take opened from Watches over unsaved sound asks first, and Cancel
+/// there leaves the microphone's session on the strip too (#3576).
+#[test]
+fn a_take_of_watches_asked_about_leaves_the_microphones_session() {
+    let (mut app, base) = save_failure_fixture("open-asked");
+    for at in 2..20 {
+        super::tests::append_save_test_second(&mut app, at);
+    }
+    let _ = app.bench.session.pause(19.0);
+    app.take_action(Some(watches::TakeAction::Open(base.join("take"))));
+    assert!(matches!(app.confirm, Some(Confirm::Open { .. })));
+    assert!(app.bench.session.mic() && !app.mic_session_set_aside());
+    app.bench.session.discard_recording();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// An unsaved take found at the start, opened over unsaved sound, asks
+/// first, and leaves the microphone's session on the strip too (#3576).
+#[test]
+fn an_unsaved_take_asked_about_leaves_the_microphones_session() {
+    let (mut app, base) = save_failure_fixture("kept-asked");
+    for at in 2..20 {
+        super::tests::append_save_test_second(&mut app, at);
+    }
+    let _ = app.bench.session.pause(19.0);
+    let k = super::unsaved::KeptSound {
+        dir: base.join("take"),
+        started: None,
+        duration_s: None,
+        bytes: 0,
+        streamed_to: None,
+        parts: false,
+        partial: false,
+        device_id: None,
+    };
+    app.last_run.kept.push(k.clone());
+    app.open_kept(&k, &k.dir);
+    assert!(matches!(app.confirm, Some(Confirm::Open { .. })));
+    assert!(app.bench.session.mic() && !app.mic_session_set_aside());
+    app.bench.session.discard_recording();
+    let _ = std::fs::remove_dir_all(&base);
+}

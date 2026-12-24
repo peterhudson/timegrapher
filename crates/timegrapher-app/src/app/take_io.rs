@@ -1736,12 +1736,9 @@ impl TimegrapherApp {
     }
 
     /// A recording couldn't be opened: say why, and put the path box back
-    /// to the one still shown, or the microphone's session back on show.
+    /// to the one still shown.
     fn open_failed(&mut self, e: String) {
         self.error(e);
-        if self.bench.session.mic() || self.opening_input() {
-            self.bench.recording.input = Input::Microphone;
-        }
         if !self.bench.keeping.opened_path.is_empty() {
             self.bench.recording.file_path = self.bench.keeping.opened_path.clone();
         }
@@ -1864,6 +1861,9 @@ impl TimegrapherApp {
     fn open_whole(&mut self, take: ToOpen, carried: Option<WatchSetup>) {
         let carried_masks = self.clear_for_open(carried.is_some());
         let path = take.path.as_path();
+        // On show from here on, not while the open is still asked about:
+        // Cancel leaves what is on show as it was (#3576).
+        self.bench.recording.input = Input::File;
         let (manifest, opening) = (take.manifest, take.opening);
         if self.bench.recording.file_path.trim() != path.display().to_string() {
             self.bench.recording.file_path = path.display().to_string();

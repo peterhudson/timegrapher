@@ -1766,6 +1766,29 @@ fn a_chosen_set_is_evaluated_over_its_own_positions() {
     assert_eq!(changes.collect::<Vec<_>>(), [3.0, 5.0, -32.0]);
 }
 
+/// A report over the six that also read a 45° stop or typed angles says
+/// they are not in its values, in a table or a listing by hand alike; one
+/// of the six says nothing, nor does a test of other positions, whose
+/// values are over its own (#3153, #2998).
+#[test]
+fn values_that_leave_out_a_position_read_carry_the_note() {
+    use timegrapher_core::session::SIX_ONLY_NOTE;
+    let of = |ps: &[Position]| -> Vec<_> {
+        let read = |p: &Position| reading(*p, 0.0, 2.0, 280.0, 0.1);
+        ps.iter().map(read).collect()
+    };
+    let six = of(&Position::ALL);
+    assert_eq!(evaluate(&six).six_note, None);
+    assert_eq!(evaluate_test(&six, &Position::ALL).six_note, None);
+    let typed = Position::parse("Wrist Out (tilt 30°, rotation 90°)").unwrap();
+    for other in [Position::H1h30, typed] {
+        let positions = [&Position::ALL[..], &[other]].concat();
+        let read = of(&positions);
+        assert_eq!(evaluate(&read).six_note, Some(SIX_ONLY_NOTE), "{other}");
+        assert_eq!(evaluate_test(&read, &positions).six_note, None, "{other}");
+    }
+}
+
 /// What a chosen set's report says it is over: each state's chart by the
 /// list, not only the last's; D's count only from two stops of a test; and
 /// a lane for a typed angle the test was of (Vernon 412 on #3737).
