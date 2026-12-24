@@ -5428,8 +5428,10 @@ fn a_plan_quit_before_any_sound_leaves_no_take() {
 #[test]
 fn a_cycle_that_heard_no_sound_stops_the_plan() {
     let mut b = bench("cycle-no-sound", &[six_for(1.0)]);
+    b.timings(5.0, 20.0);
     b.app.start_plan_at(T0);
-    b.until(T0, "listening", |a| a.running() && a.reserve_running());
+    b.until(T0, "settling", |a| a.settling_left().is_some());
+    b.app.bench.recording.opened_at -= std::time::Duration::from_secs(4);
     b.until(T0 + H, "the plan stopped", |a| {
         a.bench
             .test
@@ -5442,6 +5444,16 @@ fn a_cycle_that_heard_no_sound_stops_the_plan() {
     let run = b.run();
     assert!(run.stopped.is_some() && run.steps[0].ended.is_none());
     assert_eq!(takes_kept(&b), 0);
+    // The input was open, and silent.
+    let why = b.app.running_rows_at(T0 + H).unwrap().stopped_why.unwrap();
+    assert_eq!(
+        why,
+        "The plan stopped\nNo sound is arriving from this input."
+    );
+    let ending = b.app.bench.test.reserve.as_ref().unwrap().ending;
+    assert_eq!(ending, Some(Ending::InputFailed));
+    // The cards wait for nothing to settle.
+    assert_eq!(b.app.waiting(None).unwrap().0, "No Beats Heard");
 }
 
 /// How many takes the watch's folder holds.

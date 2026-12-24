@@ -454,7 +454,13 @@ impl TimegrapherApp {
                 self.reserve_stand_follow(heard);
             }
             if self.reserve_running() && !self.reserve_turning() {
-                self.plan_ends_reserve();
+                // Its time over with no sound at all: no take is kept, so it
+                // isn't done but its input at fault (Walter 297 on #3861).
+                if self.nothing_heard() && self.input_quiet() {
+                    self.input_silent();
+                } else {
+                    self.plan_ends_reserve();
+                }
             }
         }
         let t = self.bench.test.reserve.as_ref();
@@ -475,9 +481,6 @@ impl TimegrapherApp {
             Some(e @ (Ending::Limit | Ending::StopNotConfirmed)) if !met => {
                 Some(format!("{}\n{}.", plan::words::PLAN_STOPPED, e.text()))
             }
-            // Its time over with no sound at all: no take is kept, so it
-            // isn't done (Walter 297 on #3861).
-            _ if self.nothing_heard() => Some(self.input_stopped()),
             _ => None,
         };
         let stopped = !met && ending == Some(Ending::Stopped);

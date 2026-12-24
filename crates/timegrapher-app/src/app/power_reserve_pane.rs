@@ -1,5 +1,6 @@
 //! The Power Reserve pane: its settings, and the test's start, tick, end and save.
 
+use super::take_io::NO_SOUND;
 use super::*;
 
 /// The Power Reserve pane's Info button (#1528).
@@ -765,31 +766,36 @@ impl TimegrapherApp {
         }
     }
 
+    /// How long the input has sent nothing, seconds.
+    fn input_quiet_s(&self) -> f64 {
+        let r = &self.bench.recording;
+        (r.audio_at.unwrap_or(r.opened_at).elapsed()).as_secs_f64()
+    }
+
+    /// Whether the input has sent nothing for over 3 s.
+    pub(super) fn input_quiet(&self) -> bool {
+        self.input_quiet_s() > 3.0
+    }
+
     /// Whether the live microphone has sent nothing for over 3 s and so has
     /// failed: a Power Reserve Test waits a stall out first
     /// ([`Self::reserve_waits_out`], #2004). Once sound arrives again, the
     /// stall's message goes, as core gives no break for a late backlog
     /// with nothing lost (Felix on #2018).
     pub(super) fn mic_stalled(&mut self) -> bool {
-        let quiet = self
-            .bench
-            .recording
-            .audio_at
-            .unwrap_or(self.bench.recording.opened_at)
-            .elapsed();
         let mic = self
             .bench
             .recording
             .capture
             .as_ref()
             .is_some_and(|c| !c.is_file);
-        if quiet.as_secs_f64() <= 3.0 {
+        if !self.input_quiet() {
             if self.message.as_ref().is_some_and(|m| m.0 == stall_words()) {
                 self.message = None;
             }
             return false;
         }
-        mic && !self.reserve_waits_out(quiet.as_secs_f64())
+        mic && !self.reserve_waits_out(self.input_quiet_s())
     }
 
     /// Whether a Power Reserve Test waits out an input that has sent
@@ -1034,8 +1040,7 @@ impl TimegrapherApp {
 /// ([`TimegrapherApp::reserve_waits_out`]).
 fn stall_words() -> String {
     format!(
-        "No sound is arriving from this input. The test carries on, and ends if \
-         none comes for {}.",
+        "{NO_SOUND} The test carries on, and ends if none comes for {}.",
         fields::duration(power_reserve::STOP_AFTER_S)
     )
 }

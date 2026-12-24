@@ -11,6 +11,9 @@ use timegrapher_core::take_context::{EntryWindow, FilePart};
 /// ([`TimegrapherApp::behind_save`]).
 pub(super) type AfterSave = Box<dyn FnOnce(&mut TimegrapherApp) + Send>;
 
+/// Of an input that is open and sends nothing.
+pub(super) const NO_SOUND: &str = "No sound is arriving from this input.";
+
 impl TimegrapherApp {
     pub(super) fn live_config(&self) -> LiveConfig {
         config_for(&self.open_inputs(&[], &[]))
@@ -2546,9 +2549,7 @@ impl TimegrapherApp {
         }
         // A microphone that opened but sends nothing.
         if failure.is_none() && self.mic_stalled() {
-            failure = Some(CaptureFailure::Input(
-                "No sound is arriving from this input.".to_string(),
-            ));
+            failure = Some(CaptureFailure::Input(NO_SOUND.to_string()));
             ended = true;
         }
         let r = &mut self.bench.recording;
@@ -2582,6 +2583,11 @@ impl TimegrapherApp {
             true => self.late_s(),
             false => 0.0,
         }
+    }
+
+    /// The input, open all along, gave no sound: it ends as failed.
+    pub(super) fn input_silent(&mut self) {
+        self.capture_outcome(true, Some(CaptureFailure::Input(NO_SOUND.to_string())));
     }
 
     /// Stop when the input ended and say why it failed, if it did.

@@ -823,6 +823,10 @@ impl TimegrapherApp {
     /// On a test's take opened, to the end of the strip's own Settling band
     /// (#3392).
     pub(super) fn settle_left_at(&self, at: f64) -> Option<f64> {
+        // Stopped before any sound came, nothing settles (#3861).
+        if !self.running() && self.nothing_heard() {
+            return None;
+        }
         if self.marks_opened() {
             return (self.settlings_marked().iter())
                 .find(|s| at >= s.0 && at < s.1)
