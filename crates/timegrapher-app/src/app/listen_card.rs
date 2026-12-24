@@ -1004,10 +1004,20 @@ impl TimegrapherApp {
 
     /// How the reading shown came by its beat rate on Auto, in core's one
     /// rule ([`AutoRate::of`], as the session header has it): found, or
-    /// heard off every standard rate; none with no watch heard.
+    /// heard off every standard rate. At the end of a take stopped or
+    /// opened where no watch is heard, how its whole reading did (#2889),
+    /// which has figures of its own beside the picker; none with no watch
+    /// heard.
     pub(super) fn auto_rate(&self) -> Option<AutoRate> {
-        self.card_reading()
-            .and_then(|r| AutoRate::of(&r.caveats, r.watch_heard, r.bph))
+        let at_card = self
+            .card_reading()
+            .and_then(|r| AutoRate::of(&r.caveats, r.watch_heard, r.bph));
+        if at_card.is_some() || self.bench.panes_view.strip_end.is_some() {
+            return at_card;
+        }
+        let whole = self.whole_read()?.ok()??.m;
+        let bph = self.engine_read().and_then(|l| l.bph());
+        AutoRate::of(&whole.caveats, whole.heard_as_watch(), bph)
     }
 
     /// The calibre's beat rate, where the take is read at another, with

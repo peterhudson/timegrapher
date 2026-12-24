@@ -167,8 +167,12 @@ impl TimegrapherApp {
 
     /// The visits of the run-down on the bench turned through positions
     /// on a stand, audio seconds of its take: its kept results' once it
-    /// has them, else its cycle's so far. `None` for any other take.
+    /// has them, else its cycle's so far; none in any position for a run
+    /// opened whose results can't be read. `None` for any other take.
     pub(super) fn reserve_visits(&self) -> Option<&[timegrapher_core::power_reserve::Visit]> {
+        if self.bench.test.reserve_unread {
+            return Some(&[]);
+        }
         let t = self.bench.test.reserve.as_ref()?;
         match t.results.as_ref().and_then(|r| r.cycle.as_ref()) {
             Some(c) => Some(&c.visits[..]),
@@ -288,7 +292,10 @@ impl TimegrapherApp {
     /// step's too (#3282).
     pub(super) fn reserve_positions_menu(&mut self, ui: &mut egui::Ui, running: bool) {
         let names = self.position_names;
-        let item = words::current_item(self.bench.take.position.core(), names);
+        let item = match self.names_no_position() {
+            true => words::CURRENT_ONLY.to_string(),
+            false => words::current_item(self.bench.take.position.core(), names),
+        };
         let now = self.reserve_positions_shown_now(running);
         let ps = now.picked();
         let hint = if running {

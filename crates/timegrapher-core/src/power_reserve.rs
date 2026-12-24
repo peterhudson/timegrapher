@@ -310,7 +310,7 @@ impl Heard {
     /// or the input back after the computer slept), later than the last
     /// beat, counts its silence from there: the audio clock moves on by a
     /// pause, which wasn't listened to (Norm 145 on #2942). A Power
-    /// Reserve Test never pauses.
+    /// Reserve Test passes none: its lost sound is left out by itself.
     pub fn stopped_after(&self, now_s: f64, after_s: f64, listened_from_s: Option<f64>) -> bool {
         self.last_s.is_some_and(|l| {
             let from = listened_from_s.map_or(l, |r| r.max(l));
@@ -1131,14 +1131,14 @@ pub fn from_long_take(
     started_utc: &str,
     sound_kept: bool,
 ) -> Option<Results> {
-    let mut r = long_run_of(log, clock, positions, started_utc, sound_kept)?;
+    let mut r = long_run_of(log, clock, &[], positions, started_utc, sound_kept)?;
     r.hours = hours(log, clock, breaks, masked, r.first_beat_s, r.last_beat_s);
     Some(r)
 }
 
-/// [`from_long_take`] of a take still being heard, so with its sound,
-/// `before` its reading a little earlier on the same breaks and masks and
-/// the same clock, one fit and not one made again for the longer take: its
+/// [`from_long_take`] of a take heard here, so with its sound, on a clock
+/// with no sound in the stretches `lost` ([`Heard::lost`]), `before` its
+/// reading a little earlier on the same breaks and masks and the same clock, one fit and not one made again for the longer take: its
 /// settled hours are kept, and only the rest measured, the last of them
 /// with a beat error among the rest. None is kept where that one's beat
 /// error reads otherwise now: Tick and Tock can change names hours into a
@@ -1151,10 +1151,11 @@ pub fn from_long_take_so_far(
     clock: Option<&crate::clock::ClockFit>,
     breaks: &[crate::breaks::Break],
     masked: &[(f64, f64)],
+    lost: &[(f64, f64)],
     positions: &[&str],
     before: Option<&Results>,
 ) -> Option<Results> {
-    let mut r = long_run_of(log, clock, positions, "", true)?;
+    let mut r = long_run_of(log, clock, lost, positions, "", true)?;
     let (first, last) = (r.first_beat_s, r.last_beat_s);
     r.hours = before
         .filter(|b| b.first_beat_s == first)
@@ -1188,7 +1189,7 @@ pub fn from_parts(
     started_utc: &str,
 ) -> Option<Results> {
     let unstopped = Ending::RecordingFailed;
-    let mut r = run_of(log, clock, positions, started_utc, false, unstopped)?;
+    let mut r = run_of(log, clock, &[], positions, started_utc, false, unstopped)?;
     r.hours = hours(log, clock, breaks, masked, r.first_beat_s, r.last_beat_s);
     Some(r)
 }
@@ -1216,12 +1217,13 @@ pub fn of_take(
 fn long_run_of(
     log: &crate::stream::BeatLog,
     clock: Option<&crate::clock::ClockFit>,
+    lost: &[(f64, f64)],
     positions: &[&str],
     started_utc: &str,
     sound_kept: bool,
 ) -> Option<Results> {
     let ended = Ending::TakeEnded;
-    let mut r = run_of(log, clock, positions, started_utc, sound_kept, ended)?;
+    let mut r = run_of(log, clock, lost, positions, started_utc, sound_kept, ended)?;
     r.source = Source::LongTake;
     (r.run_s >= LONG_TAKE_S).then_some(r)
 }
@@ -1232,6 +1234,7 @@ fn long_run_of(
 fn run_of(
     log: &crate::stream::BeatLog,
     clock: Option<&crate::clock::ClockFit>,
+    lost: &[(f64, f64)],
     positions: &[&str],
     started_utc: &str,
     sound_kept: bool,
@@ -1242,7 +1245,9 @@ fn run_of(
         Some((p, rest)) if rest.iter().all(|q| q == p) => p,
         Some(_) => return None,
     };
-    let heard = heard(&log.beats, beat_s(Some(log.bph)));
+    let mut hearing = Hearing::default();
+    hearing.without(lost);
+    let heard = hearing.update(&log.beats, beat_s(Some(log.bph)));
     let ending = if heard.stopped(log.duration_s) {
         Ending::Stopped
     } else {
@@ -2084,6 +2089,30 @@ mod tests {
         );
     }
 
+    /// A long take read as it is heard counts silence only over sound
+    /// listened to: lost sound is no pause on the way, and none of the ten
+    /// minutes with no beat that say the watch stopped (#3753).
+    #[test]
+    fn a_long_take_heard_on_counts_no_lost_sound_as_silence() {
+        let run = LONG_TAKE_S + 1800.0;
+        // Beats, a gap of `gap_s` a while in, then `after_s` with none.
+        let read = |gap_s: f64, after_s: f64, lost: &[(f64, f64)]| {
+            let mut log = take_of(run, after_s);
+            log.beats
+                .retain(|b| !(100.0..100.0 + gap_s).contains(&b.time));
+            let r = from_long_take_so_far(&log, None, &[], &[], lost, &["DU"], None).unwrap();
+            (r.pauses.len(), r.ending)
+        };
+        let end = 5.0 + run;
+        assert_eq!(read(40.0, 60.0, &[]), (1, Ending::TakeEnded));
+        let lost = [(105.0, 135.0), (end, end + 700.0)];
+        assert_eq!(read(40.0, 700.0, &lost), (0, Ending::TakeEnded));
+        // Ten minutes heard silent after it are a stop.
+        let after = 700.0 + STOP_AFTER_S;
+        assert_eq!(read(40.0, after - 1.0, &lost), (0, Ending::TakeEnded));
+        assert_eq!(read(40.0, after + 1.0, &lost), (0, Ending::Stopped));
+    }
+
     /// A test kept in parts whose save never finished is read as a test
     /// of any length to its last part: at least as long as heard, the
     /// recording ending there, unless the parts hold the watch's stop by
@@ -2134,7 +2163,7 @@ mod tests {
             log
         };
         let read = |log: &crate::stream::BeatLog, before: Option<&Results>| {
-            from_long_take_so_far(log, None, &[], &cut, &["DU"], before).unwrap()
+            from_long_take_so_far(log, None, &[], &cut, &[], &["DU"], before).unwrap()
         };
         let (soon, later) = (LONG_TAKE_S + 1800.0, LONG_TAKE_S + 5400.0);
         let before = read(&take(soon, 0), None);

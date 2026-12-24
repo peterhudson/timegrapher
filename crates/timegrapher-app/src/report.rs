@@ -296,6 +296,12 @@ impl ReportDialog {
         matches!(self.clip, Some(Ok(_)))
     }
 
+    /// What the app said it shows, for a test.
+    #[cfg(test)]
+    pub(crate) fn told(&self) -> &serde_json::Value {
+        &self.shown.app
+    }
+
     /// Save Report… pressed, for a test.
     #[cfg(test)]
     pub(crate) fn press_save(&mut self) {

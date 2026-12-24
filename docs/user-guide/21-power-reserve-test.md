@@ -110,7 +110,8 @@ kept, and the run reads "at least", since the watch may have run on
 after that, unless the watch's stop was already heard by then. The
 notice says how much was recorded; the run, from the first beat heard
 to the last, is no longer. **Move To…** puts it in a folder of your
-own.
+own. Once kept in a watch it is a take like any other, its Info panel
+saying that its beats and readings are kept without sound.
 
 ## The Results
 
