@@ -548,11 +548,8 @@ impl TimegrapherApp {
         if self.reserve_is_test() {
             return None;
         }
-        let live = self.bench.recording.live.clone()?;
-        let (take_clock, opened) = (
-            self.bench.take.take_clock.clone(),
-            self.bench.take.take_breaks.is_some(),
-        );
+        let live = self.engine_shown()?.clone();
+        let (take_clock, opened) = (self.clock_shown().clone(), self.clock_is_whole());
         let (ppm, take_breaks) = (
             self.bench.recording.clock.as_ref().map(|c| c.ppm),
             self.bench.take.take_breaks.clone(),

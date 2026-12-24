@@ -256,6 +256,11 @@ impl TimegrapherApp {
                 self.bench.take.rev.clock += 1;
                 self.put_in_session();
                 self.read_run_again();
+                // A test ended at Stop: on its clock too (#3885).
+                let ended = self.bench.test.guided.as_ref();
+                if ended.is_some_and(|t| t.saved_read == guided::SavedRead::Pending) {
+                    self.reread_guided();
+                }
             }
             Ok(None) => self.bench.results.bg.stop_read = None,
             Err(e) => {
@@ -331,6 +336,14 @@ impl TimegrapherApp {
             Some((_, now)) => &now.clock,
             None => &self.bench.take.take_clock,
         }
+    }
+
+    /// Whether [`Self::clock_shown`] is the whole take's, as opened or just
+    /// stopped and read: with none, the input's kept clock doesn't stand in
+    /// (`live_usb::reading_clock`).
+    pub(in crate::app) fn clock_is_whole(&self) -> bool {
+        self.bench.take.take_breaks.is_some()
+            || (self.stopped_take()).is_some_and(|s| s.in_session.is_some())
     }
 
     /// [`Self::clock_shown`] where it corrects: its mapping, which may drift
@@ -509,5 +522,16 @@ fn ready_engine_inputs(window: OpenInputs, m: &Manifest, length_s: f64) -> OpenI
             .collect(),
         settles: [settles, window.settles].concat(),
         ..window
+    }
+}
+
+#[cfg(test)]
+impl TimegrapherApp {
+    /// `engine` in place of the stopped take's, on its clock: a run of
+    /// hours without its sound.
+    pub(in crate::app) fn long_engine(&mut self, engine: LiveAnalyzer) {
+        let read = self.bench.results.bg.stop_read.as_mut().unwrap();
+        read.read.as_mut().unwrap().live = engine.clone();
+        self.bench.recording.live = Some(engine);
     }
 }

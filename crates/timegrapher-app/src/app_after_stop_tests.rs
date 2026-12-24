@@ -250,3 +250,115 @@ fn listening_on_after_stop_lets_the_stopped_takes_clock_go() {
     assert!(app.take_rate_clock().is_none());
     assert_ne!(app.bench.take.rev, kept);
 }
+
+/// `test` run on a card 100 ppm fast, two stretches measured, then
+/// Stop, and the Stop read in.
+fn guided_stopped(base: &Path, test: guided::Test) -> TimegrapherApp {
+    use timegrapher_core::capture::{Block, Event};
+    let _ = std::fs::remove_dir_all(base);
+    std::fs::create_dir_all(base).unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "after stop".into());
+    app.bench.session.listen();
+    let info = app.info("after stop", 48000, 16);
+    app.bench.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
+    let tx = super::tests::queued_capture(&mut app, base);
+    app.bench.test.guided = Some(test.timed(5.0, 40.0));
+    app.bench.session.set_settle_s(5.0);
+    let ctx = egui::Context::default();
+    for (k, samples) in watch(28_800, 200.0).samples.chunks(960).enumerate() {
+        let t = (k + 1) as f64 * 0.02;
+        let us = 3e6 + t * (1.0 - 1e-4) * 1e6;
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_micros(us as u64);
+        tx.send(Event::Audio(Block {
+            samples: samples.to_vec(),
+            at,
+        }))
+        .unwrap();
+        if k % 50 != 49 {
+            continue;
+        }
+        while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+        let now = app.bench.recording.live.as_ref().unwrap().duration_s();
+        app.guided_tick(&ctx);
+        let t = app.bench.test.guided.as_mut().unwrap();
+        if t.tick(now) == guided::Phase::Turn && !t.needs_reading() {
+            if t.readings_so_far().len() == 2 {
+                break;
+            }
+            app.apply_guided_action(guided::Action::Next, now);
+        }
+    }
+    app.stop_test();
+    while app.stop_read_waits().is_some() {
+        app.poll_stop_read();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    app.poll_stop_read();
+    assert!(app.stopped_take().is_some(), "read whole");
+    app
+}
+
+/// The rates of the guided test's stretches read, s/d.
+fn guided_rates(app: &TimegrapherApp) -> Vec<f64> {
+    let test = app.bench.test.guided.as_ref().expect("a test");
+    let readings = test.readings_so_far().iter();
+    readings
+        .filter_map(|r| r.measurement.rate_s_per_day)
+        .collect()
+}
+
+/// A guided test stopped part way on a card 100 ppm fast: from Stop on its
+/// table is on the card's clock, as the Rate card is, before its take is
+/// saved, once read again from it, and after a mask changed since (#3885).
+#[test]
+fn after_stop_a_guided_tests_table_is_on_the_cards_clock() {
+    let kinds = [
+        ("positions", guided::Test::new()),
+        ("poise", guided::Test::poise()),
+        ("complication", guided::Test::complication(Position::DialUp)),
+    ];
+    for (what, test) in kinds {
+        let base = base(what);
+        let mut app = guided_stopped(&base, test);
+        let ended = |a: &TimegrapherApp| a.bench.test.guided.as_ref().unwrap().saved_read.clone();
+        assert_eq!(ended(&app), guided::SavedRead::Pending, "{what}");
+        let stopped = guided_rates(&app);
+        assert_eq!(stopped.len(), 2, "{what}");
+        app.save_into(&base.join("saved"));
+        app.wait_for_save();
+        let t = std::time::Instant::now();
+        while app.bench.results.bg.test_read.is_some() {
+            app.poll();
+            assert!(t.elapsed().as_secs() < 120, "{what}: still reading");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(ended(&app), guided::SavedRead::Read, "{what}");
+        assert_near(&stopped, &guided_rates(&app), what);
+        app.set_masked(vec![(20.0, 20.6)]);
+        assert_eq!(ended(&app), guided::SavedRead::Pending, "{what}");
+        for r in stopped.iter().chain(&guided_rates(&app)) {
+            assert!((r - 13.65).abs() < 0.05, "{what}: {r}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// A long take stopped on a card 100 ppm fast: the Power Reserve pane's
+/// hours are on the card's clock, 8.64 s/d from the engine's own (#3885).
+#[test]
+fn after_stop_a_long_takes_hours_are_on_the_cards_clock() {
+    use timegrapher_core::live::{LiveAnalyzer, LiveConfig};
+    let base = base("long");
+    let mut app = stopped(&base, &watch(28_800, 200.0), &[], 100.0, None);
+    let _ = std::fs::remove_dir_all(&base);
+    let log = super::masks_tests::long_log(6.5);
+    app.long_engine(LiveAnalyzer::from_log(log, LiveConfig::default()));
+    let run = app.long_take_reader().expect("a take")().expect("a run");
+    let hours = run.results.expect("read").hours;
+    assert!(hours.len() > 5, "{}", hours.len());
+    for h in hours {
+        let rate = h.rate_s_per_day.expect("a rate");
+        assert!((rate - 4.32 - 8.64).abs() < 0.01, "{rate}");
+    }
+}

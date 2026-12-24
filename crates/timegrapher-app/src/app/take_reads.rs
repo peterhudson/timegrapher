@@ -777,8 +777,9 @@ impl TimegrapherApp {
         if !running && job.is_some() {
             return None;
         }
-        let (take_clock, opened, ppm) = (
+        let (take_clock, whole, opened, ppm) = (
             self.clock_shown().clone(),
+            self.clock_is_whole(),
             self.bench.take.take_breaks.clone(),
             self.bench.recording.clock.as_ref().map(|c| c.ppm),
         );
@@ -791,7 +792,7 @@ impl TimegrapherApp {
             ..Default::default()
         };
         let read = move |log: BeatLog| {
-            let clock = reading_clock(take_clock.as_ref(), opened.is_some(), ppm, log.duration_s);
+            let clock = reading_clock(take_clock.as_ref(), whole, ppm, log.duration_s);
             let breaks = steady::reading_breaks(opened.unwrap_or_default(), &log);
             let mut t = read_table(&log, clock.as_ref(), &breaks, &masked, &stretches, bph_set);
             if let Some(files) = folder.and_then(|f| timegrapher_core::take::sound_files(&[f]).ok())

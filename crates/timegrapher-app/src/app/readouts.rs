@@ -1548,8 +1548,8 @@ impl TimegrapherApp {
         duration_s: f64,
     ) -> Option<timegrapher_core::clock::ClockFit> {
         reading_clock(
-            self.bench.take.take_clock.as_ref(),
-            self.bench.take.take_breaks.is_some(),
+            self.clock_shown().as_ref(),
+            self.clock_is_whole(),
             self.bench.recording.clock.as_ref().map(|c| c.ppm),
             duration_s,
         )
