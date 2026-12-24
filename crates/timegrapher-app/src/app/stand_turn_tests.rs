@@ -1657,6 +1657,21 @@ fn a_test_settles_from_the_sound_of_the_arrival() {
     held_and_let_go(app.bench.test.stand.as_mut().unwrap(), long_ago);
 }
 
+/// Listening behind, the stand's arrival has waited for its sound: the
+/// second position settles from there, not later by as much again.
+#[test]
+fn a_test_settles_each_position_once_from_its_arrival() {
+    let log = Log::default();
+    let test = guided::Test::new().timed(0.5, 2.0);
+    let (mut app, _gone) = bench_with(test, fake(&log), "once");
+    run_through(&mut app, 1);
+    assert!(moving(&app), "on to the second");
+    app.bench.recording.behind = Instant::now().checked_sub(Duration::from_secs(50));
+    assert!(app.late_s() > 45.0);
+    follow_until(&mut app, 110.0, |a| !moving(a));
+    assert_eq!(test_of(&app).settling_left(110.0), Some(0.5));
+}
+
 /// `stand`, there with the sound up to then unheard since `long_ago`: held it
 /// still waits, and let go it doesn't.
 fn held_and_let_go(stand: &mut TestStand, long_ago: Instant) {
