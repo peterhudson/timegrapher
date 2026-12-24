@@ -1,6 +1,6 @@
 //! A stop a guided test measures (#3062, Norm 175 Q6a, Hugh 151): one of
-//! the named [`Position`]s, or tilt and rotation angles typed for a
-//! stand. A typed stop is never counted as a position, even where its
+//! the named [`Position`]s, or, in a take made before #3705, tilt and
+//! rotation angles typed for a stand. A typed stop is never counted as a position, even where its
 //! angles land on one (no snapping).
 //!
 //! Stored, a named position is its code as today ("3H", "CH"); a typed
@@ -8,7 +8,7 @@
 //! `{"name": "Wrist Out", "tilt_deg": 30.0, "rotation_deg": 90.0}`.
 //!
 //! The app's stand thread asks its stand to turn to a `Stop` (#3062,
-//! step A1a), and its My List builds typed stops (step A1c).
+//! step A1a).
 #![cfg_attr(not(test), allow(dead_code))]
 
 use crate::position_names::PositionNames;
@@ -62,26 +62,11 @@ impl Stop {
         Position::UPRIGHT.map(Stop::Position).to_vec()
     }
 
-    /// Typed angles named `name` as the user enters them, refused
-    /// without a name, with a name [`Stop::parse`] reads as a position or
-    /// (it would sit beside that position's row under the same name,
-    /// Hugh 151 on #3067), or with an angle that is not a
-    /// number.
-    pub fn typed(name: &str, tilt_deg: f64, rotation_deg: f64) -> Result<Stop, String> {
-        if Stop::parse(name.trim()).is_some() {
-            return Err(format!(
-                "\u{201c}{}\u{201d} names a position: give the typed angles another name",
-                name.trim()
-            ));
-        }
-        Stop::kept_typed(name, tilt_deg, rotation_deg)
-    }
-
     /// Typed angles as a file keeps them: refused without a name or with
     /// an angle that is not a number, but not for a name a later release
     /// reads as a position, so a take kept before still opens with every
     /// mark (Felix 40 on #3067).
-    fn kept_typed(name: &str, tilt_deg: f64, rotation_deg: f64) -> Result<Stop, String> {
+    pub fn typed(name: &str, tilt_deg: f64, rotation_deg: f64) -> Result<Stop, String> {
         let name = name.trim();
         if name.is_empty() {
             return Err("A typed stop needs a name".into());
@@ -172,36 +157,9 @@ impl Stop {
         }
     }
 
-    /// The line under a My List row's name: "Position" for a named stop,
-    /// "Typed: tilt 30°, rotation 90°" for typed angles (#3062 spec 3A).
-    pub fn kind_line(&self) -> String {
-        match self {
-            Stop::Typed {
-                tilt_deg,
-                rotation_deg,
-                ..
-            } => format!(
-                "Typed: tilt {}°, rotation {}°",
-                degrees(*tilt_deg),
-                degrees(*rotation_deg)
-            ),
-            _ => "Position".into(),
-        }
-    }
-
     /// The stop a name gives: any name [`Position::parse`] takes.
     pub(crate) fn parse(s: &str) -> Option<Stop> {
         Position::parse(s).map(Stop::Position)
-    }
-}
-
-/// An angle as the user typed it: whole degrees bare, else to a tenth.
-fn degrees(deg: f64) -> String {
-    let tenths = (deg * 10.0).round() / 10.0;
-    if tenths.fract() == 0.0 {
-        format!("{tenths:.0}")
-    } else {
-        format!("{tenths:.1}")
     }
 }
 
@@ -234,7 +192,7 @@ impl<'de> Deserialize<'de> for Stop {
                 name,
                 tilt_deg,
                 rotation_deg,
-            }) => Stop::kept_typed(&name, tilt_deg, rotation_deg).map_err(D::Error::custom),
+            }) => Stop::typed(&name, tilt_deg, rotation_deg).map_err(D::Error::custom),
         }
     }
 }

@@ -33,15 +33,6 @@ fn typed_angles_are_never_a_named_position() {
     assert_eq!(s.label_in(HourDown), "Wrist Out");
     assert_eq!(s.also_in(Crown), None);
     assert_eq!(
-        Stop::typed("Wrist Out", 30.0, 90.0).unwrap().kind_line(),
-        "Typed: tilt 30°, rotation 90°"
-    );
-    assert_eq!(
-        Stop::typed("Wrist Out", -22.5, 180.0).unwrap().kind_line(),
-        "Typed: tilt -22.5°, rotation 180°"
-    );
-    assert_eq!(Stop::Position(Position::CH).kind_line(), "Position");
-    assert_eq!(
         Stop::typed("  ", 0.0, 0.0),
         Err("A typed stop needs a name".into())
     );
@@ -49,20 +40,12 @@ fn typed_angles_are_never_a_named_position() {
         Stop::typed("Wrist Out", f64::NAN, 0.0),
         Err("Wrist Out: tilt and rotation must be numbers".into())
     );
-    // "inf" typed in a box reads as infinity: refused the same way.
     for (t, r) in [(f64::INFINITY, 0.0), (0.0, f64::NEG_INFINITY)] {
         assert_eq!(
             Stop::typed("Wrist Out", t, r),
             Err("Wrist Out: tilt and rotation must be numbers".into())
         );
     }
-    // A position's name is refused: it would sit beside that position's
-    // row under the same name.
-    assert_eq!(
-        Stop::typed("Crown Up", 0.0, 0.0),
-        Err("\u{201c}Crown Up\u{201d} names a position: give the typed angles another name".into())
-    );
-    assert!(Stop::typed("CU", 0.0, 0.0).is_err());
 }
 
 /// A position's names are parsed; an hour no position has at the top,
@@ -782,4 +765,56 @@ fn typed_angles_count_in_no_group_of_the_six() {
     );
     assert_eq!(listed.ix.x, Some(12.0));
     assert_eq!(listed.largest_label, "Largest Difference over 3 stops");
+}
+
+/// A chosen set's figures, each group's given only where all its
+/// positions are picked, and the known answer for Dial Down and 4:30 Down
+/// (Norm 262 on #3705).
+#[test]
+fn a_chosen_set_gives_the_figures_its_positions_make() {
+    use Position::{H10h30, H1h30, H4h30, H7h30, CB, CH, H12, H3, H6, H9};
+    let sourced = |p: Position, rate: f64| {
+        let (_, r, a, b, s, e) = read_at(Some(p), rate, Some(280.0));
+        (p, r, a, b, s, e)
+    };
+    let of = |read: &[(Position, f64)]| {
+        let list: Vec<Position> = read.iter().map(|r| r.0).collect();
+        let figures: Vec<_> = read.iter().map(|&(p, r)| sourced(p, r)).collect();
+        positions_figures(&figures, &list, &list)
+    };
+    let lines = |f: &crate::stop::table::PositionsFigures| {
+        use crate::session::PositionGroup::{Horizontal, Vertical};
+        let list: Vec<Stop> = f.ix.positions.iter().map(|p| p.position.into()).collect();
+        [Horizontal, Vertical].map(|g| crate::stop::table::group_in(&list, g))
+    };
+    for (rates, average, from, largest) in [
+        ([3.0, -1.0], 1.0, [2.0, -2.0], 4.0),
+        ([1.0, -4.0], -1.5, [2.5, -2.5], 5.0),
+    ] {
+        let f = of(&[(CB, rates[0]), (H1h30, rates[1])]);
+        assert_eq!(f.ix.x, Some(average));
+        let rate = |p| rates[usize::from(p != CB)];
+        assert_eq!([CB, H1h30].map(|p| rate(p) - average), from);
+        assert_eq!(f.ix.d_rate, Some(largest));
+        assert_eq!(f.largest_label, "Largest Difference over 2 stops");
+        assert_eq!((f.six, f.ix.dvh_rate, lines(&f)), (false, None, [false; 2]));
+    }
+    let flat = [(CH, 1.0), (CB, 3.0)];
+    let upright = [H9, H6, H3, H12].map(|p| (p, 5.0));
+    let slant = [H1h30, H4h30, H7h30, H10h30].map(|p| (p, 9.0));
+    let with_slant = [&flat[..], &slant].concat();
+    for (read, groups) in [
+        (&flat[..], [true, false]),
+        (&upright[..], [false, true]),
+        (&with_slant[..], [true, false]),
+    ] {
+        let f = of(read);
+        assert_eq!((lines(&f), f.six, f.ix.dvh_rate), (groups, false, None));
+    }
+    let one = of(&[(CB, 3.0)]);
+    assert_eq!(one.ix.positions.len(), 1);
+    assert_eq!((one.ix.x, one.ix.d_rate), (None, None));
+    let six = of(&[&flat[..], &upright].concat());
+    assert!(six.six);
+    assert_eq!((lines(&six), six.ix.dvh_rate), ([true; 2], Some(3.0)));
 }

@@ -1,6 +1,12 @@
 //! The Positions Test pane: its settings, and the test's start, tick and end.
 
 use super::*;
+use timegrapher_core::plan::{picks, RunDownPositions};
+use timegrapher_core::session::Position as CorePosition;
+
+/// New Test's and Start Test's hover, greyed, for the 24 hour half of a
+/// test made with typed angles, before #3705 took them out.
+pub(super) const TYPED_GONE: &str = "This test has typed angles, which are no longer measured";
 
 impl TimegrapherApp {
     /// The guided test that began at `began` runs to the end of the last
@@ -80,28 +86,14 @@ impl TimegrapherApp {
         if !self.running() {
             return;
         }
-        // The list this test runs: a 24 hour half its full-wind test's.
-        let list = half
-            .as_ref()
-            .map_or(self.bench.test.positions_list, guided::FullWind::list);
+        // A plan's step has its own positions, never the pane's (#3705).
         let test = match (kind, half.clone()) {
             (guided::Kind::Poise, _) => guided::Test::poise(),
             (guided::Kind::Complication, _) => guided::Test::complication(self.bench.take.position),
             (_, Some(full)) => guided::Test::after(full),
-            (_, None) if list == guided::List::Mine => {
-                // My List with typed angles needs a stand to turn to them
-                // (step A1d2): its choice is greyed without one, so only a
-                // list or station changed under it gets here.
-                let stand = self.station().stand.is_some();
-                let test = guided::Test::of_stops(&self.my_list.stops);
-                let (Some(t), None) = (test, self.my_list.lack(stand)) else {
-                    let lack = self.my_list.lack(stand).unwrap_or(my_list::Lack::Empty);
-                    self.info_msg(lack.not_started().to_string());
-                    return;
-                };
-                t
-            }
-            (_, None) => guided::Test::of_list(list),
+            (_, None) => guided::Test::of_positions(
+                &(self.plan_step_positions()).unwrap_or_else(|| self.test_positions()),
+            ),
         };
         // A list with a 45° stop puts them on the card's ten (Hugh 159:
         // the test's own list, not the menu's).
@@ -391,8 +383,9 @@ impl TimegrapherApp {
 
     /// A guided test's take opened from `dir`: a 24 hour half's saved
     /// results, so its pane shows the run's table and comparison again,
-    /// or a test of My List's, whose stops (typed angles among them) only
-    /// its own table has rows for (#3062 step A1d2, Walter 213 on #2348);
+    /// or a test of positions picked, whose stops (typed angles too, in one
+    /// made before #3705) only its own table has rows for (Walter 213 on
+    /// #2348);
     /// and the test's marks, so its strip shows it as it ran (#1957).
     /// Results the take isn't read as any more are read again first
     /// ([`results_again`], #3696).
@@ -400,7 +393,7 @@ impl TimegrapherApp {
         self.bench.test.guided_saved = std::fs::read_to_string(dir.join(guided::RESULTS_FILE))
             .ok()
             .and_then(|t| guided::FullWind::from_json(&t).ok())
-            .filter(|f| f.against.is_some() || f.list() == guided::List::Mine);
+            .filter(|f| f.against.is_some() || !f.stops.is_empty());
         self.bench.results.bg.results_again = None;
         if self.bench.test.guided_saved.is_some() && results_again::outdated(dir) {
             self.bench.test.guided_saved = None;
@@ -467,12 +460,12 @@ impl TimegrapherApp {
                 "New Test",
                 &format!(
                     "Set a Positions Test up on a clear Bench: wind the watch, then press Start \
-                     Test on the Listen card. It begins in Dial Up and leads the watch through \
-                     the {} positions.",
-                    self.next_list().0.name().to_lowercase()
+                     Test on the Listen card. It begins in {} and leads the watch through {}.",
+                    self.next_first_stop(),
+                    self.next_list().0.positions()
                 ),
                 true,
-                self.new_test_why_not(),
+                (self.new_test_why_not()).or(self.next_has_typed().then_some(TYPED_GONE)),
             ) {
                 self.new_take(NewTake::Positions, false);
             }
@@ -487,118 +480,85 @@ impl TimegrapherApp {
         self.positions_results(ui);
     }
 
-    /// How many stops the Positions Test's list has, My List's unnamed
-    /// ones too: what a plan step's planned length counts.
-    pub(super) fn positions_list_n(&self) -> usize {
-        match self.bench.test.positions_list {
-            guided::List::Mine => self.my_list.stops.len(),
-            l => l.order().len(),
-        }
+    /// The positions the Positions Test's picker holds.
+    pub(super) fn test_positions(&self) -> Vec<CorePosition> {
+        self.bench.test.test_positions.picked()
     }
 
-    /// The list the next Positions Test runs, and whether it is a 24
-    /// hour half's, which runs the list of its full-wind test (Hugh 159):
-    /// the half is set whenever one is to compare with, as Start Test
-    /// begins it. While one runs, its own list.
-    pub(super) fn next_list(&self) -> (guided::List, bool) {
-        // A Positions Test running: its own list (Walter 195).
-        if let Some(t) = self
-            .bench
-            .test
-            .guided
-            .as_ref()
-            .filter(|t| t.kind == guided::Kind::Positions && t.readings.is_none())
-        {
-            return (t.list(), t.full.is_some());
-        }
-        // Full-wind results are the next test's half only where they are
-        // compared with: with a watch, in 24 Hours After alone; a pick
-        // left showing in Full Wind runs nothing against it (Walter 195).
-        let half = self
-            .bench
-            .test
-            .guided_earlier
-            .as_ref()
-            .filter(|_| self.bench.test.guided_after || self.open_watch().is_none());
-        match half {
-            Some(full) => (full.list(), true),
-            None => (self.bench.test.positions_list, false),
-        }
+    /// The positions of the plan's Positions Test step under way: its own.
+    fn plan_step_positions(&self) -> Option<Vec<CorePosition>> {
+        let i = self.plan_step_under_way()?;
+        let run = &self.bench.test.plan_run.as_ref()?.run;
+        run.plan.steps[i]
+            .own_positions()
+            .map(RunDownPositions::picked)
     }
 
-    /// The name of the stop the next Positions Test begins in: its
-    /// list's first, My List's too (Walter 204). Empty where My List
-    /// can't run, as no test is set up then.
-    pub(super) fn next_first_stop(&self) -> &'static str {
-        let names = self.position_names;
-        let first = match self.next_list().0 {
-            guided::List::Mine => {
-                guided::Test::of_stops(&self.my_list.stops).and_then(|t| t.order().first().copied())
+    /// The positions the next Positions Test runs, and whether it is a 24
+    /// hour half's, which runs its full-wind test's (Hugh 159): the half
+    /// is set whenever one is to compare with, as Start Test begins it.
+    /// While one runs, its own.
+    pub(super) fn next_positions(&self) -> (Vec<Position>, bool) {
+        // A Positions Test running: its own (Walter 195).
+        if let Some(t) = self.positions_test().filter(|t| t.readings.is_none()) {
+            return (t.order().to_vec(), t.full.is_some());
+        }
+        match self.next_half() {
+            Some(full) => (guided::kept_order(full), true),
+            None => {
+                let ps = self.test_positions();
+                (
+                    ps.into_iter().filter_map(Position::of_core).collect(),
+                    false,
+                )
             }
-            list => list.order().first().copied(),
-        };
-        first.map_or("", |p| p.name_in(names))
-    }
-
-    /// The Positions menu's button: the next list's 6 or 10, My List with
-    /// the count of the stops it runs: a running test's, a 24 hour half's
-    /// kept stops, else My List's now (Hugh 168).
-    pub(super) fn positions_menu_label(&self) -> String {
-        let (list, half) = self.next_list();
-        if list != guided::List::Mine {
-            return list.digits().to_string();
         }
-        let running = (self.bench.test.guided.as_ref())
-            .filter(|t| t.kind == guided::Kind::Positions && t.readings.is_none())
-            .map(|t| t.order().len());
-        let kept = (self.bench.test.guided_earlier.as_ref())
-            .filter(|_| half)
-            .map(|f| f.stops.len());
-        my_list::name_of(running.or(kept).unwrap_or(self.my_list.stops.len()))
     }
 
-    /// The Positions Test settings' Positions menu (#3062, steps A1b and
-    /// A1c): the six, the ten or My List, the next test measures, then
-    /// Edit My List…. Fixed while one runs; greyed for a 24 hour half,
-    /// showing the list of the full-wind test it is set against. My List
-    /// is greyed while it can't run ([`my_list::MyList::why_not`]).
+    /// The full-wind results the next Positions Test is set against: only
+    /// where they are compared with, so with a watch in 24 Hours After
+    /// alone; a pick left showing in Full Wind runs nothing against it
+    /// (Walter 195).
+    fn next_half(&self) -> Option<&guided::FullWind> {
+        (self.bench.test.guided_earlier.as_ref())
+            .filter(|_| self.bench.test.guided_after || self.open_watch().is_none())
+    }
+
+    /// Whether the next test is the 24 hour half of one with typed angles.
+    pub(super) fn next_has_typed(&self) -> bool {
+        (self.next_half()).is_some_and(|f| f.stops.iter().any(|s| s.position().is_none()))
+    }
+
+    /// The set the next Positions Test runs, for the words that name it,
+    /// and whether it is a 24 hour half's ([`Self::next_positions`]).
+    pub(super) fn next_list(&self) -> (guided::List, bool) {
+        let (ps, half) = self.next_positions();
+        (guided::List::of(&ps), half)
+    }
+
+    /// The name of the position the next Positions Test begins in.
+    pub(super) fn next_first_stop(&self) -> &'static str {
+        let first = self.next_positions().0.first().copied();
+        first.map_or("", |p| p.name_in(self.position_names))
+    }
+
+    /// The Positions Test settings' positions picker (#3705): its button
+    /// their count, so the row keeps to 1000 pt (Hugh 159). Fixed while a
+    /// test runs; greyed for a 24 hour half, showing the positions of the
+    /// full-wind test it is set against.
     fn positions_list(&mut self, ui: &mut egui::Ui, running: bool) {
-        let (mut pick, after) = self.next_list();
-        let why = if running { FIXED_IN_TEST } else { AFTER_LIST };
+        let (next, after) = self.next_positions();
+        let ps: Vec<CorePosition> = next.iter().map(|p| p.core()).collect();
         let names = self.position_names;
-        let mine = my_list::name_of(self.my_list.stops.len());
-        let shown = self.positions_menu_label();
-        let mut edit = false;
+        let why = if running { FIXED_IN_TEST } else { AFTER_LIST };
+        let shown = ps.len().to_string();
+        let hover = format!("{LIST_HINT}. {}", picks::hover(&ps, names));
+        let mut picked = None;
         let mut menu = |ui: &mut egui::Ui| {
-            // Its words 4 pt in from its sides, as the 6 | 10 switch's
-            // were, so the row keeps to 1000 pt (Hugh 159).
+            // Its words 4 pt in from its sides (Hugh 159).
             ui.spacing_mut().button_padding.x = MENU_PAD;
-            egui::ComboBox::from_id_salt("positions list")
-                .selected_text(shown.as_str())
-                // As wide as its words and arrow, never cut (Hugh 168).
-                .width(0.0)
-                .wrap_mode(egui::TextWrapMode::Extend)
-                .show_ui(ui, |ui| {
-                    for l in guided::List::ALL {
-                        ui.selectable_value(&mut pick, l, l.digits())
-                            .on_hover_text(l.hint(names));
-                    }
-                    let stand = self.station().stand.is_some();
-                    let can = self.my_list.why_not(stand).is_none();
-                    let hint = self.my_list.hint(names, stand);
-                    ui.add_enabled_ui(can, |ui| {
-                        ui.selectable_value(&mut pick, guided::List::Mine, &mine)
-                            .on_hover_text(&hint)
-                            .on_disabled_hover_text(&hint);
-                    });
-                    ui.separator();
-                    edit = ui
-                        .button("Edit My List\u{2026}")
-                        .on_hover_text("Change the stops of My List, and their order")
-                        .clicked();
-                })
-                .response
-                .on_hover_text(LIST_HINT);
+            let id = egui::Id::new("positions list");
+            picked = position_picker::picker(ui, id, (&shown, &hover), (&ps, names), |_| {});
         };
         ui.add_enabled_ui(!running && !after, |ui| {
             // No label in the row; named where it folds under "…".
@@ -611,12 +571,9 @@ impl TimegrapherApp {
             });
         })
         .response
-        .on_disabled_hover_text(why);
-        if !after {
-            self.bench.test.positions_list = pick;
-        }
-        if edit {
-            self.edit_my_list();
+        .on_disabled_hover_text(format!("{} {why}", picks::hover(&ps, names)));
+        if let Some(ps) = picked.filter(|_| !after) {
+            self.bench.test.test_positions = picks::kept(&ps);
         }
     }
 
@@ -940,8 +897,8 @@ impl TimegrapherApp {
             .map(|t| timegrapher_core::csv_report::file_text(&t))
     }
 
-    /// An opened 24 hour half's or My List test's saved results, as the
-    /// pane shows them with no test on the Bench (#1706, #3062).
+    /// An opened 24 hour half's saved results, or those of a test of
+    /// positions picked, as the pane shows them with no test on the Bench (#1706, #3062).
     pub(super) fn positions_saved(&self) -> Option<&guided::FullWind> {
         self.bench
             .test
@@ -1265,7 +1222,7 @@ pub(super) fn kept_so_far(t: &guided::Test, kept: &str) -> String {
 const MENU_PAD: f32 = 4.0;
 
 /// What the Positions menu is.
-const LIST_HINT: &str = "Which positions the next Positions Test measures, in order";
+const LIST_HINT: &str = "Which positions the next Positions Test measures";
 
 /// Why the Positions menu is greyed for 24 Hours After.
 const AFTER_LIST: &str =

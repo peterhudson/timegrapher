@@ -282,16 +282,15 @@ pub fn se_cell(figure: Option<f64>, se: Option<f64>, digits: usize) -> String {
 /// The 24 hour half set against the full-wind test (core
 /// [`session::comparison`]): a head, each position's rate and amplitude
 /// at full wind and now and the change, then Im, Ie and any note on the
-/// amplitudes. Im and Ie only where the later test's `list` holds the six
-/// ([`crate::stop::table::holds_the_six`]). None when the two share no
-/// position.
+/// amplitudes. Im and Ie only where both were of the six
+/// ([`session::Comparison::six`]). None when the two share no position.
 pub fn comparison(
     e: Earlier,
     (later, list): (&[SourcedFigures], &[Position]),
     names: crate::position_names::PositionNames,
     sep: char,
 ) -> Option<String> {
-    let c = session::comparison(e.figures, e.hours.hours, later, e.lifts)?;
+    let c = session::comparison(e.figures, e.hours.hours, later, e.lifts, [e.picked, list])?;
     let h = format!("{:.1} h", c.hours);
     let mut out = line(
         &[
@@ -317,7 +316,7 @@ pub fn comparison(
         }
         out += &line(&cells, sep);
     }
-    if crate::stop::table::holds_the_six(list) {
+    if c.six {
         out.push('\n');
         for (name, v) in [(session::IM_NAME, c.im), (session::IE_NAME, c.ie)] {
             out += &line(&[format!("{name}, s/d"), num(v, base_digits::RATE)], sep);
