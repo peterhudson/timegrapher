@@ -252,7 +252,7 @@ impl TimegrapherApp {
             l.new_stretch();
         }
         self.bench.take.rev.breaks += 1;
-        !self.opened_position()
+        true
     }
 
     /// The watch is where the card says from `now` on: what was heard

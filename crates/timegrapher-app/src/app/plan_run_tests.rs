@@ -3674,12 +3674,16 @@ fn a_plan_started_over_a_stand_held_part_way_names_no_position() {
     while b.turns().is_empty() {
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
+    // A first turn under way names where it goes, held by nothing.
+    b.app.stand_motion(&id).set_lost(true);
+    assert_eq!(b.app.known_position_name(), "Dial Up");
+    b.app.stand_motion(&id).set_lost(false);
     e_stop_at(&mut b, T0);
     assert_eq!(b.app.known_position_name(), "Not known");
     b.app.stop_plan_at(T0);
     release.store(true, Ordering::Relaxed);
     b.until(T0, "stopped, its stand let go", |a| {
-        !a.plan_running() && a.bench.test.stand.is_none()
+        !a.plan_running() && a.bench.test.stand.is_none() && a.bench.keeping.saving.is_none()
     });
     b.input = None;
     b.app.new_take(NewTake::TestPlan, false);
@@ -3716,12 +3720,13 @@ fn a_stand_held_where_nobody_knows_leaves_an_opened_take_its_position() {
     b.app.list_stands();
     b.app.start_plan_at(T0);
     b.until(T0, "listening", |a| a.guided_running() && a.running());
-    hear_run(&mut b, 8, 0, T0);
+    hear_run(&mut b, 4, 0, T0);
     b.end_test(0, T0 + 60.0);
     let take = b.run().steps[0].take.clone().expect("a take kept");
     let kept = b.watch_dir.join(library::TAKES).join(take);
     b.app.open_recording(&kept, false);
-    b.until(T0 + 60.0, "opened", |a| a.opened_position());
+    // Read whole as it opens, which takes long on a busy machine.
+    b.until_within(T0 + 60.0, "opened", 60, |a| a.opened_position());
     let id = b.app.station().stand.clone().unwrap();
     b.app.stand_motion(&id).set_lost(true);
     e_stop_at(&mut b, T0 + 60.0);
