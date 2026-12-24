@@ -1194,6 +1194,9 @@ fn trimmed(log: &BeatLog, holes: &Cuts, from_s: f64, to_s: f64) -> BeatLog {
     for s in &mut l.snippets {
         s.0 -= from_s;
     }
+    // The answers are each half second of the take's own time: moved here
+    // they would tell of its start. The sample above is asked instead.
+    l.sound_answers.clear();
     l.duration_s = to_s.min(log.duration_s) - from_s;
     l
 }
@@ -2070,6 +2073,22 @@ mod tests {
         let part = trimmed(&log, &masked, 10.0, 30.0);
         let starts: Vec<f64> = part.amplitude_windows.iter().map(|w| w.start_s).collect();
         assert_eq!(starts, vec![18.5]);
+    }
+
+    /// A part timed from its own start isn't judged on what the sound of
+    /// the take's start was answered (#3528): a position measured after one
+    /// with no watch found no cycle in its rate.
+    #[test]
+    fn a_measured_part_takes_no_answer_of_the_takes_start() {
+        use crate::sound_answers::Answer;
+        let mut log = bare_log(200.0, &[]);
+        log.sound_answers = vec![Answer::NoWatch; 200];
+        log.sound_answers.resize(401, Answer::Watch);
+        let cfg = crate::amplitude::AmplitudeConfig::default();
+        let heard = |l: &BeatLog, span| l.beat_sound(span, &[], &[], &cfg);
+        assert_eq!(heard(&log, (120.0, 180.0)), Some(true));
+        let part = trimmed(&log, &Cuts::new(None, &[], &[]), 110.0, 200.0);
+        assert_eq!(heard(&part, (10.0, 70.0)), None);
     }
 
     /// A take's clock from a known correction runs over all its sound
