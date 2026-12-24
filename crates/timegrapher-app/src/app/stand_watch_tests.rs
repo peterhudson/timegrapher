@@ -3,7 +3,9 @@
 use super::*;
 use crate::app::card_turn::tests::{found, idle};
 use crate::app::not_known::tests::{card_texts, names_any, opened, waits, Heard};
+use crate::app::plan_run::tests::{bench, full_wind, H, T0};
 use crate::app::stand_turn::tests::{begun, open_fakes, ready, Log};
+use crate::app::test_plan_pane::tests::drawn_by;
 use std::cell::RefCell;
 
 thread_local! {
@@ -276,4 +278,82 @@ fn a_stand_knocked_while_nothing_listens_is_not_known_from_before() {
     b.app.follow_stand_watch();
     let known = b.app.bench.test.stand_watch.good;
     assert_eq!(known, Some(good));
+}
+
+/// #3863: the stand unplugged while a test plan waits for its next step is
+/// said then, in the Test Plan pane and on the status bar, not when the
+/// step is due; plugged in again, the line goes and the step runs. None is
+/// listed while a step is under way.
+#[test]
+fn a_stand_unplugged_while_a_plan_waits_is_said() {
+    use timegrapher_core::plan::{Plan, Step, Wind};
+    const GONE: &str = "Station 1's stand isn't connected. Step 2 needs it.";
+    let plan = Plan {
+        name: "Waits".into(),
+        steps: vec![
+            Step::positions_test(Wind::FullWind),
+            Step::positions_test(Wind::DayAfter),
+        ],
+    };
+    let mut b = bench("unplugged", &[plan]);
+    b.app.stands.lister = |ids| ids.iter().map(found).collect();
+    b.app.list_stands();
+    // Both places: whether each says it.
+    let said = |a: &TimegrapherApp| {
+        let rows = a.running_rows().unwrap();
+        let pane = rows.waits.is_some_and(|(w, _)| w == GONE);
+        assert_eq!(rows.warns, pane);
+        (pane, a.status_words().ends_with(&format!(" · {GONE}")))
+    };
+
+    // Unplugged before the plan or during its first step, it isn't listed.
+    b.app.stands.lister = |_| Vec::new();
+    later(&mut b.app);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the first test began", |a| a.guided_running());
+    later(&mut b.app);
+    assert_ne!(b.app.stand_doing(), Some(StandDoing::NotConnected));
+    b.app.stands.lister = |ids| ids.iter().map(found).collect();
+    b.end_test(0, T0 + 600.0);
+    let first = b.run().steps[0].take.clone().unwrap();
+    std::fs::write(
+        (b.watch_dir.join(library::TAKES).join(first)).join(guided::RESULTS_FILE),
+        full_wind(T0).to_json(),
+    )
+    .unwrap();
+    b.until(T0 + 600.0, "the plan waits", |a| a.plan_awaits_step());
+    later(&mut b.app);
+    assert_eq!(said(&b.app), (false, false), "still plugged in");
+
+    b.app.stands.lister = |_| Vec::new();
+    b.app.follow_stand_watch();
+    assert_eq!(said(&b.app), (false, false), "not every frame");
+    later(&mut b.app);
+    assert_eq!(said(&b.app), (true, true));
+    // Whole on the bar however narrow, the plan's words giving way.
+    let bar = |app: &mut TimegrapherApp, w| {
+        let texts = drawn_by(app, w, |a, ui| a.status_bar(ui));
+        texts.into_iter().map(|t| t.0).collect::<Vec<_>>()
+    };
+    let whole = b.app.status_words();
+    let (wide, narrow) = (bar(&mut b.app, 1600.0), bar(&mut b.app, 500.0));
+    assert!(wide.contains(&whole), "{wide:?}");
+    assert!(narrow.iter().any(|t| t == GONE), "{narrow:?}");
+    let pane = drawn_by(&mut b.app, 700.0, |a, ui| a.plan_pane(ui));
+    assert!(pane.iter().any(|t| t.0 == GONE), "{pane:?}");
+    // Not before the ports are listed, nor with no stand to turn it.
+    let listed = b.app.stands.connected.take();
+    assert_eq!(said(&b.app), (false, false), "not known yet");
+    b.app.stands.connected = listed;
+    let stand = b.app.station_mut().stand.take();
+    assert_eq!(said(&b.app), (false, false), "no stand");
+    b.app.station_mut().stand = stand;
+    assert_eq!(said(&b.app), (true, true));
+
+    b.app.stands.lister = |ids| ids.iter().map(found).collect();
+    later(&mut b.app);
+    assert_eq!(said(&b.app), (false, false));
+    assert_eq!(b.app.stand_doing(), Some(StandDoing::NotKnown));
+    let due = T0 + 24.0 * H;
+    b.until(due, "the second test began", |a| a.guided_running());
 }
