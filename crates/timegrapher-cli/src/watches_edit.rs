@@ -468,15 +468,16 @@ fn keep_analysis_only(library: Option<&Path>, take: &Path) -> Result<Done, Strin
     let mut lib = open(library, false)?;
     let take = absolute(take);
     let watch = take_of(&lib, &take)?;
-    let plan = analysis_take::plan_keep(&take, &user_calibres()?)
-        .map_err(|e| format!("the sound couldn't be removed, so nothing was changed: {e}"))?;
+    let unchanged = |e| format!("the sound couldn't be removed, so nothing was changed: {e}");
+    let plan = analysis_take::plan_keep(&take, &user_calibres()?).map_err(unchanged)?;
     let before = library::folder_bytes(&take);
     eprintln!(
         "reading {} ({:.0} s of sound, read twice)",
         take.display(),
         plan.total_s
     );
-    let kept = analysis_take::write_kept(&take, &plan, output::software(), |_| {})?;
+    let kept =
+        analysis_take::write_kept(&take, &plan, output::software(), |_| {}).map_err(unchanged)?;
     let left = lib.put_kept(&take, &kept)?;
     let after = library::folder_bytes(&take);
     Ok(Done {

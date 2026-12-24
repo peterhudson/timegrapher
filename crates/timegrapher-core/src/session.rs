@@ -2586,18 +2586,22 @@ impl Manifest {
     /// Check the four persisted analysis scalars at a manifest consumption
     /// boundary. Parsing, construction and serialization do not call this.
     /// Valid fields keep their values and precedence; no watch ranges are added.
+    /// Each refusal names the field, its range and the value found.
     pub fn validate_analysis_inputs(&self) -> Result<(), String> {
         if let Some(value) = self.bph {
-            crate::input_domain::bph(u64::from(value)).map_err(|e| format!("bph: {e}"))?;
+            crate::input_domain::bph(u64::from(value))
+                .map_err(|e| format!("bph: {e}, not {value}"))?;
         }
         if let Some(value) = self.lift {
-            crate::input_domain::lift_deg(value).map_err(|e| format!("lift: {e}"))?;
+            crate::input_domain::lift_deg(value).map_err(|e| format!("lift: {e}, not {value}"))?;
         }
         if let Some(value) = self.escape_teeth {
-            crate::input_domain::escape_teeth(value).map_err(|e| format!("escape_teeth: {e}"))?;
+            crate::input_domain::escape_teeth(value)
+                .map_err(|e| format!("escape_teeth: {e}, not {value}"))?;
         }
         if let Some(value) = self.card_ppm {
-            crate::input_domain::card_ppm(value).map_err(|e| format!("card_ppm_fast: {e}"))?;
+            crate::input_domain::card_ppm(value)
+                .map_err(|e| format!("card_ppm_fast: {e}, not {value}"))?;
         }
         Ok(())
     }

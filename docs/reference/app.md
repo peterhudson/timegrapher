@@ -774,8 +774,10 @@ can't be measured again without its sound, and the Scope doesn't
 work on it, while the readings, charts, Steadiness and the Positions Test
 still do. It then reads the sound once more in the background, with
 progress and **Cancel** under the table, writes the analysis beside the
-take, checks it reads back, and only then puts it in the take's place
-and deletes the sound; `session.toml` gains `audio = false` and keeps
+take, checks it reads back and opens as a take does, and only then puts it in the take's place
+and deletes the sound; a take whose session file holds a value no reader
+accepts, such as a lift of 95°, is refused before anything is written, the
+status bar naming it (#3934); `session.toml` gains `audio = false` and keeps
 everything else it says. It works on a take whose `session.toml` names
 the whole folder in each recording entry, as the app's own takes do; a
 take that lists its sound file by file has the item greyed out, its
@@ -1251,7 +1253,9 @@ says its own instead, "20.3–21.3 h · DU" or "20.3–21.3 h · 6 positions"
 view, its row grown to show its plot as an opened run's take grows it; until then it says
 the same reading line. It shows the run's own caption, which counts the takes read,
 then, as the Power Reserve pane does, any step not read: its take no longer in
-the watch's folder, or a Cycle through several positions cut before its results
+the watch's folder, a take with its folder's name whose session file doesn't
+name this run and this step (`plan_run`), such as another watch's begun in the
+same minute and moved here since (#3932), or a Cycle through several positions cut before its results
 were written, whose session file names only the first (`RunDown::unread`); then
 any step at another beat rate (`RunDown::other_rate`); then each position's
 curve over the takes joined, each on its own clock with every seam a cut

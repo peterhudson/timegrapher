@@ -2939,8 +2939,7 @@ fn fill_take(take: &Path, watch: &library::Watch, fill: &Fill) -> Result<(), Str
         doc["bph"] = toml_edit::value(i64::from(b));
     }
     if let Some((l, known)) = fill.lift {
-        doc["lift"] = toml_edit::value(l);
-        doc["lift_known"] = toml_edit::value(known);
+        library::set_lift(&mut doc, l, known);
     }
     if let Some(p) = fill.position {
         let set = |t: &mut dyn toml_edit::TableLike| {
