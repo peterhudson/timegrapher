@@ -972,7 +972,8 @@ fn a_test_on_the_bench_keeps_its_answer_as_its_take_is_marked() {
     assert_eq!(stop_here(&mut app), Some(Outcome::Done), "ended");
     // Marked, as the save at its end does.
     std::fs::write(&mark, text).unwrap();
-    let ended = answered(&mut app, &ctx, &readings);
+    // At once: the test before isn't read again.
+    let ended = app.poise_balance_in(&ctx, &readings, Some(180.0));
     assert_eq!(ended.trial, Some(trial), "once it has ended");
     let texts = [running, ended].map(|b| b.correction.expect("an answer").text);
     assert_eq!(texts[0], texts[1]);

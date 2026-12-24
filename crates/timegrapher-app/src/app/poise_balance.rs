@@ -93,6 +93,11 @@ fn stamp(file: &Path) -> Stamp {
     Some((m.modified().ok()?, m.len()))
 }
 
+/// Whether none of `files` was written since it was looked at.
+fn as_they_were(files: &Files) -> bool {
+    files.iter().all(|(file, was)| stamp(file) == *was)
+}
+
 /// The files the trial found among the takes of `e` rests on, each as it
 /// is now: every Dynamic Poise take's trial, there or not, so one put back
 /// or mended is found (#3495); each kept test's session file (its wind,
@@ -930,7 +935,7 @@ impl TimegrapherApp {
             let found = st
                 .found
                 .as_ref()
-                .is_some_and(|f| f.0 == key && f.2.iter().all(|(file, was)| stamp(file) == *was));
+                .is_some_and(|f| f.0 == key && as_they_were(&f.2));
             (key, (!found).then(|| e.clone()))
         };
         if let Some(e) = takes {
@@ -942,9 +947,20 @@ impl TimegrapherApp {
             });
             let files = trial_files(&e, tests.as_ref());
             let st = &mut self.bench.test.poise_trial;
-            (st.rx, st.read, st.answer) = (None, None, None);
+            // The same tests, their files as they were: what was read of
+            // them stands, so the answer stays as a test's take is marked
+            // at its end (Walter 297 on #3903). One unread is tried again.
+            let stands = !matches!(st.read, Some(Err(_)))
+                && (st.found.as_ref()).is_some_and(|(was, had, on)| {
+                    was.lift == key.lift && *had == tests && as_they_were(on)
+                });
+            st.answer = None;
             st.found = Some((key, tests.clone(), files));
-            if let Some(Err(why)) = tests.map(|t| self.read_trial_tests(ctx, &e, &t)) {
+            if !stands {
+                (st.rx, st.read) = (None, None);
+            }
+            let read = tests.filter(|_| !stands);
+            if let Some(Err(why)) = read.map(|t| self.read_trial_tests(ctx, &e, &t)) {
                 let why = balance_core::tests_unread(&why);
                 self.bench.test.poise_trial.read = Some(Err(why.clone()));
                 self.error(why);
