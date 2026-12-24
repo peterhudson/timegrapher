@@ -393,5 +393,5 @@ fn a_name_that_starts_as_a_formula_is_written_as_text() {
         calibre: "@SUM(1,2)".into(),
         ..Default::default()
     };
-    assert!(head(&h, ',').starts_with("Watch,'=1+1\nCalibre,\"'@SUM(1,2)\"\n"));
+    assert!(head(&h, &[], ',').starts_with("Watch,'=1+1\nCalibre,\"'@SUM(1,2)\"\n"));
 }

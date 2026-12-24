@@ -1458,7 +1458,9 @@ table, the averages, the largest differences and those lines, as a CSV file a
 spreadsheet opens; **Copy** puts the same on the clipboard with tabs
 between the columns. Both are written by core `csv_report::positions`,
 the one writer `timegrapher session` uses for `positions-report.csv`
-(#2851). Units are in brackets in every head (`Beat Rate (bph)`,
+(#2851). On Auto off every standard rate, its Beat Rate line gives the
+rate heard, "Auto, 17571 bph heard", as Save as Text… does (#3882). Units
+are in brackets in every head (`Beat Rate (bph)`,
 `Rate (s/d)`). Each Rate, Amplitude and Beat Error has a Standard Error
 column after it: the text the table writes after its "±", at the
 figure's place and rounded up (core `figure_text::pm_text`), empty where

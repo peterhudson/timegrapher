@@ -6,13 +6,23 @@
 /// tab for the clipboard): quoted where it holds `sep`, a double quote or
 /// a line break, with each double quote doubled inside the quotes
 /// (RFC 4180); otherwise as it is. Text a spreadsheet would run as a
-/// formula ([`runs_as_a_formula`]) has a `'` put before it.
+/// formula ([`runs_as_a_formula`]) has a `'` put before it, after each
+/// semicolon too: a spreadsheet may split the file there, and one that
+/// splits only there does not heed the quotes (#3834).
 pub fn field(s: &str, sep: char) -> String {
-    let guard = if runs_as_a_formula(s) { "'" } else { "" };
-    if s.contains([sep, '"', '\n', '\r']) {
-        format!("\"{guard}{}\"", s.replace('"', "\"\""))
+    let guarded = |part: &str| {
+        let guard = if runs_as_a_formula(part.trim_start_matches('"')) {
+            "'"
+        } else {
+            ""
+        };
+        format!("{guard}{part}")
+    };
+    let text = s.split(';').map(guarded).collect::<Vec<_>>().join(";");
+    if text.contains([sep, '"', '\n', '\r']) {
+        format!("\"{}\"", text.replace('"', "\"\""))
     } else {
-        format!("{guard}{s}")
+        text
     }
 }
 
@@ -58,5 +68,18 @@ mod tests {
             assert_eq!(field(s, ','), s);
         }
         assert_eq!(field("a=b", ','), "a=b");
+    }
+
+    /// Nor does text after a semicolon, where a spreadsheet may split the
+    /// file (#3834).
+    #[test]
+    fn text_after_a_semicolon_never_runs_as_a_formula() {
+        assert_eq!(field("x;=1+1", ','), "x;'=1+1");
+        assert_eq!(field("=1;x;@A1;", ','), "'=1;x;'@A1;");
+        assert_eq!(field("x, y;=1+1;", ','), "\"x, y;'=1+1;\"");
+        assert_eq!(field("x;\"=1+1;", ','), "\"x;'\"\"=1+1;\"");
+        for s in ["Serviced; ran well", "x;-4.2", "a;b=c"] {
+            assert_eq!(field(s, ','), s);
+        }
     }
 }
