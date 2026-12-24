@@ -1385,6 +1385,8 @@ impl TimegrapherApp {
         }
         if whole_amplitude.is_some() {
             behind += &c.whole_caveats[1];
+        } else if let Some(w) = whole.as_ref().filter(|_| out.is_none()) {
+            behind += &whole_out_text(w, lift_now);
         }
         let amplitude = r.and_then(amplitude_figure);
         // Faint sides, or sides out of range, say why it is empty, in the
@@ -2893,6 +2895,20 @@ pub(super) fn amplitude_out_words(
         w.title(),
         c.long(Some(lift_deg)).unwrap_or_else(|| w.text()),
     ))
+}
+
+/// The Amplitude hover's paragraph for a whole take with no amplitude
+/// because its sides read out of range at the lift angle `lift_deg`, in
+/// core's sentence, where the stretch shown doesn't say so itself (#2875).
+/// Empty for any other whole take.
+pub(super) fn whole_out_text(w: &WholeTake, lift_deg: f64) -> String {
+    amplitude_out_words(&w.m.caveats, w.m.amplitude_deg.is_none(), lift_deg).map_or_else(
+        String::new,
+        |(_, why)| {
+            let why = why.replacen("No amplitude", "no amplitude", 1);
+            format!("\n\nWhole take over {}, {why}", length_text(w.span))
+        },
+    )
 }
 
 /// The card a caveat leaves without a figure, said there though it bears
