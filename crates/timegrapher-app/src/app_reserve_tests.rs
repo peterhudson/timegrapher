@@ -2225,6 +2225,9 @@ fn a_test_whose_save_never_finished_opens_to_its_last_part() {
         read_through(&mut again);
         assert!(again.bench.recording.live.is_some(), "{:?}", again.message);
         again.reserve_from_long_take();
+        // Its Info panel says what is kept, and where (#3617).
+        let run = again.bench.test.reserve.as_ref();
+        assert_eq!(run.and_then(|t| t.saved.as_deref()), Some(dir));
         again
     };
     let mut again = open(&crashed);

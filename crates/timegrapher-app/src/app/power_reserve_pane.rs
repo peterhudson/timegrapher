@@ -610,6 +610,9 @@ impl TimegrapherApp {
             }?;
             let position = Position::from_name(&r.position).unwrap_or(position);
             let mut t = reserve::Test::new(position, r.sound_kept, String::new(), 0.0);
+            // A test the app stopped in: the pane says what is kept of it
+            // (Walter 297 on #3886).
+            t.saved = take.filter(|p| timegrapher_core::checkpoint::only(p));
             t.ending = Some(r.ending);
             t.results = Some(r);
             Some(t)
