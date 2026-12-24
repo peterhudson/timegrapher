@@ -735,10 +735,11 @@ of its `session.toml`, the rest of the file kept, as the app's Note…
 does (core `take_note::set_take_notes`); with no TEXT, or one of only
 spaces, the note is removed. A note changes nothing the take is read
 from. `keep-analysis-only` reads the
-take's sound once more, keeps its analysis, checks it reads back and only
+take's sound once more, keeps its analysis, checks it reads back and opens, and only
 then deletes the sound, as Keep Analysis Only does (it takes as long as
 reading the take twice; a take whose `session.toml` lists its sound files
-by name is refused). `delete-take` and `delete-photo` can't be undone and
+by name, or holds a lift, beat rate, escape teeth or card correction out of
+range, is refused and left as it was). `delete-take` and `delete-photo` can't be undone and
 need `--yes`.
 
 Every change takes the library's lock, as the app does, so it is refused

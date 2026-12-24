@@ -763,8 +763,10 @@ can't be measured again without its sound, and the Scope doesn't
 work on it, while the readings, charts, Steadiness and the Positions Test
 still do. It then reads the sound once more in the background, with
 progress and **Cancel** under the table, writes the analysis beside the
-take, checks it reads back, and only then puts it in the take's place
-and deletes the sound; `session.toml` gains `audio = false` and keeps
+take, checks it reads back and opens as a take does, and only then puts it in the take's place
+and deletes the sound; a take whose session file holds a value no reader
+accepts, such as a lift of 95°, is refused before anything is written, the
+status bar naming it (#3934); `session.toml` gains `audio = false` and keeps
 everything else it says. It works on a take whose `session.toml` names
 the whole folder in each recording entry, as the app's own takes do; a
 take that lists its sound file by file has the item greyed out, its
