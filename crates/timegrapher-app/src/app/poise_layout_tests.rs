@@ -433,3 +433,29 @@ fn the_pictures_stay_put_when_the_heavy_spot_row_comes() {
         top(&after)
     );
 }
+
+/// One stop's figures are no average beside the other test's either
+/// (#3598).
+#[test]
+fn the_compare_table_averages_no_single_stop() {
+    let kept = eight();
+    let ctx = egui::Context::default();
+    crate::theme::install(&ctx);
+    let row = |n: usize| {
+        let mut shapes = Vec::new();
+        for _ in 0..2 {
+            let out = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    poise_compare::compare_table(ui, [&kept[..n], &kept[..n]]);
+                });
+            });
+            shapes = out.shapes.into_iter().map(|c| c.shape).collect();
+        }
+        let t = texts(&shapes);
+        let y = at(&t, poise_picture::AVERAGE).center().y;
+        let on = t.iter().filter(|t| (t.1.center().y - y).abs() < 1.0);
+        on.filter(|t| t.0.chars().any(|c| c.is_ascii_digit()))
+            .count()
+    };
+    assert_eq!([row(1), row(2)], [0, 4]);
+}

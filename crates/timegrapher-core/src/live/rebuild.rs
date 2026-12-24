@@ -17,6 +17,8 @@ pub(super) struct Rebuild {
     pub(super) done: bool,
     /// When the sound read again took over, seconds.
     switch_s: Option<f64>,
+    /// The time before which it left the beats as they were, s.
+    stands_to: f64,
     /// How far the beats moved then: seconds, the median over the beats
     /// both reads found (the new template's reference point against the
     /// old one's), and how their count moved.
@@ -74,6 +76,12 @@ impl LiveAnalyzer {
     /// until then.
     pub fn template_switch_s(&self) -> Option<f64> {
         self.rebuild.switch_s
+    }
+
+    /// The time before which the sound read again left the beats as they
+    /// were, s: 0 when it was read from the start.
+    pub fn template_stands_to_s(&self) -> f64 {
+        self.rebuild.stands_to
     }
 
     /// How far the beats moved when the first chunk read again took over:
@@ -419,6 +427,7 @@ impl LiveAnalyzer {
         l.beats_gen = fresh_gen();
         l.past_gen = fresh_gen();
         let stands_to = if old > 0 { from_s } else { 0.0 };
+        l.rebuild.stands_to = stands_to;
         l.past_since = (self.past_gen, l.past_gen, stands_to);
         // Counted by where the beats are in the list.
         l.places = Default::default();
@@ -734,6 +743,7 @@ mod tests {
         let (was, now, from_s) = l.past_since();
         assert_eq!((was, now), (gen_was, l.past_gen()));
         assert!((0.0..=4.0).contains(&(from_s - BACK_S)), "{from_s}");
+        assert_eq!(l.template_stands_to_s(), from_s);
         assert_eq!(l.jumps().len(), 1, "no reading crosses the silence");
         let alone = heard_in_turn(&[(true, 80.0)], |_| {});
         let from = l.beats.partition_point(|b| b.time < BACK_S);

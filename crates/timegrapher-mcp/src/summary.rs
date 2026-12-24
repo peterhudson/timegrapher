@@ -151,15 +151,8 @@ pub fn lead(doc: &Value) -> Option<String> {
         for s in states.into_iter().flatten() {
             lines.push(characteristic_values(s, &doc["report"]));
         }
-        // A test of other positions has its values over its own (#3727).
-        let of_the_six = !doc["report"]["test_positions"].is_array();
-        if of_the_six && states.is_some_and(|s| !s.is_empty()) {
-            // Core's own words for what they leave out (#3153).
-            let read = doc["readings"].as_array().into_iter().flatten();
-            let read = read.filter_map(|r| r["position"].as_str());
-            let read = read.filter_map(timegrapher_core::session::Position::parse);
-            lines.extend(timegrapher_core::session::six_only_note(read).map(String::from));
-        }
+        // Core's own words for what they leave out (#3153).
+        lines.extend(doc["report"]["six_note"].as_str().map(String::from));
         lines.extend(poise_lines(&doc["poise"]));
         // The two-amplitude comparison, whole, in core's words (#2672).
         if let Some(text) = doc["poise_compare"]["text"].as_str() {
@@ -953,43 +946,23 @@ mod tests {
         assert!(!s.contains("full wind"), "{s}");
     }
 
-    /// The characteristic values are over the six positions: a session
-    /// that also read a 45° stop or typed angles says they are not in
-    /// them, once, after the values. One of the six says nothing (#3153),
-    /// nor does a test of other positions, whose values are over its own.
+    /// The report's note that the characteristic values are over the six
+    /// (core `SIX_ONLY_NOTE`, #3153) is said once, after the values; a
+    /// report without it says nothing.
     #[test]
     fn figures_that_leave_out_a_position_read_say_so() {
-        use timegrapher_core::session::{Position, SIX_ONLY_NOTE};
-        let typed = "Wrist Out (tilt 30°, rotation 90°)";
-        assert!(Position::parse(typed).unwrap().is_typed());
-        let read = |positions: &[&str]| {
-            let readings: Vec<Value> = positions
-                .iter()
-                .map(|p| {
-                    json!({ "position": p, "wind_h": null,
-                        "measurement": { "watch_heard": true, "rate_s_per_day": 4.0 } })
-                })
-                .collect();
-            json!({
-                "schema": "timegrapher.session/4",
-                "readings": readings,
-                "report": { "states": [{ "wind_h": null, "x": 4.0 }, { "wind_h": 24.0, "x": 5.0 }] },
-            })
-        };
-        let six = ["CH", "CB", "9H", "6H", "3H", "12H"];
-        for other in ["1H30", typed] {
-            let positions = [&six[..], &[other]].concat();
-            let mut doc = read(&positions);
-            let s = lead(&doc).unwrap();
-            assert_eq!(s.matches(SIX_ONLY_NOTE).count(), 1, "{other}: {s}");
-            let after = s.find("Characteristic values after 24 h").unwrap();
-            assert!(s.find(SIX_ONLY_NOTE).unwrap() > after, "{other}: {s}");
-            doc["report"]["test_positions"] = json!(positions);
-            let s = lead(&doc).unwrap();
-            assert!(!s.contains(SIX_ONLY_NOTE), "{other}: {s}");
-        }
-        let s = lead(&read(&six)).unwrap();
-        assert!(!s.contains(SIX_ONLY_NOTE), "{s}");
+        use timegrapher_core::session::SIX_ONLY_NOTE;
+        let mut doc = json!({
+            "schema": "timegrapher.session/4",
+            "readings": [],
+            "report": { "states": [{ "wind_h": null, "x": 4.0 }, { "wind_h": 24.0, "x": 5.0 }] },
+        });
+        assert!(!lead(&doc).unwrap().contains(SIX_ONLY_NOTE));
+        doc["report"]["six_note"] = json!(SIX_ONLY_NOTE);
+        let s = lead(&doc).unwrap();
+        assert_eq!(s.matches(SIX_ONLY_NOTE).count(), 1, "{s}");
+        let after = s.find("Characteristic values after 24 h").unwrap();
+        assert!(s.find(SIX_ONLY_NOTE).unwrap() > after, "{s}");
     }
 
     /// Positions read over a run the stand turned through them are said to

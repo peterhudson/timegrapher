@@ -720,6 +720,9 @@ pub fn html(sn: &Session) -> String {
     body.push_str(&readings_section(sn));
     body.push_str("<h2>Characteristic values</h2>");
     body.push_str(&indices_table(&sn.report, sn.names));
+    if let Some(n) = sn.report.six_note {
+        let _ = write!(body, r#"<p class="note">{}</p>"#, esc(n));
+    }
     body.push_str(&isochronism_section(sn));
     body.push_str(&poise_section(sn));
     body.push_str(&state_charts(sn));
@@ -759,7 +762,7 @@ fn facts_table(sn: &Session) -> String {
 <tr><th>Movement</th><td>{}, {}</td></tr>
 <tr><th>Recordings</th><td>{} in {} position(s): {}</td></tr>
 <tr><th>Clock</th><td>{}</td></tr>
-{}{}</table>"#,
+{}{}{}</table>"#,
         esc(&sn.rate_text()),
         sn.lift_text(),
         sn.readings.len(),
@@ -770,6 +773,7 @@ fn facts_table(sn: &Session) -> String {
             n if n == sn.readings.len() => "every rate is corrected for the sound card's clock".to_string(),
             n => format!("{n} of {} rates corrected for the sound card's clock; the others are on the card's clock", sn.readings.len()),
         },
+        crate::report::filter_row(sn.whine_said()),
         kept_row(&sn.input["settings"]["analysis_only"]),
         sn.notes
             .map(|n| format!("<tr><th>Notes</th><td>{}</td></tr>", esc(n)))
@@ -821,6 +825,9 @@ fn readings_section(sn: &Session) -> String {
     }
     for l in crate::session_cmd::other_watch_lines(sn) {
         let _ = write!(body, r#"<p class="note">Left out: {}</p>"#, esc(&l));
+    }
+    for l in crate::session_cmd::set_rate_lines(sn) {
+        let _ = write!(body, r#"<p class="note">{}</p>"#, esc(&l));
     }
     body.push_str(&format!(r#"<p class="note">Each reading starts after the settling time and runs to the end of the recording (or the measuring time set in the session file). 10 s rates: the 5th to 95th percentile of rate over 10 s windows, a measure of how steady the rate is. Beat error is a size: which beat is longer is not shown, because it depends on the beat the analysis locked on first. The settling time is left out, as the quick check <code>record</code> prints leaves it out. That check uses the session file's <code>settle_s</code> (20 s when the file has none, as this report does) and none of <code>--settle</code>, <code>--bph</code>, <code>--lift</code>, <code>--calibre</code>, a reading's own <code>settle_s</code>, <code>measure_s</code>, <code>start_s</code>, <code>end_s</code>, a clock log, <code>card_ppm_fast</code> or a restart in listening, so a reading that uses one of these can differ from it.{}</p>"#, if sn.readings.iter().any(|r| r.measurement.calibrated) { " The sound card's clock is corrected in every reading not marked card clock." } else { "" }));
     body
@@ -1243,6 +1250,34 @@ mod tests {
         assert!(page.contains("Left out: ") && page.contains(said), "{page}");
         r.measurement.watch_heard = false;
         assert!(!render(vec![r]).contains("Left out: "));
+    }
+
+    /// A reading whose set beat rate is not the one heard says so under the
+    /// table, in core's sentence (#2906); any other says nothing.
+    #[test]
+    fn a_reading_at_a_set_rate_not_heard_says_so() {
+        use timegrapher_core::measure::Caveat;
+        let mut r = reading(None, Position::CH);
+        r.measurement.watch_heard = true;
+        let said = "The beat rate set differs from the 17571 bph heard.";
+        assert!(!render(vec![r.clone()]).contains(said));
+        let differs = Caveat::SetRateDisagrees { heard: 17_571 };
+        r.measurement.caveats.push(differs);
+        let page = render(vec![r]);
+        assert_eq!(page.matches(said).count(), 1, "{page}");
+        assert!(!page.contains("Left out: "), "{page}");
+    }
+
+    /// A take read at a 45° stop too says its characteristic values are
+    /// over the six, once, under them (#2998); one of the six says nothing.
+    #[test]
+    fn values_that_leave_out_a_position_read_say_so() {
+        use timegrapher_core::session::SIX_ONLY_NOTE;
+        let of = |ps: &[Position]| render(ps.iter().map(|&p| reading(None, p)).collect());
+        assert!(!of(&Position::ALL).contains(SIX_ONLY_NOTE));
+        let ten = of(&Position::TEN);
+        assert_eq!(ten.matches(SIX_ONLY_NOTE).count(), 1);
+        assert!(ten.find(SIX_ONLY_NOTE) > ten.find("Largest beat error"));
     }
 
     /// A Dynamic Poise test at full wind and another let down give core's

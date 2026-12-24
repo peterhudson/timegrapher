@@ -590,6 +590,7 @@ impl TimegrapherApp {
             new_name: String::new(),
             has,
             bph: None,
+            bph_refused: None,
             lift: DEFAULT_LIFT_DEG,
             lift_set: false,
             position: named,
