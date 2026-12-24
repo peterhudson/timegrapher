@@ -58,8 +58,10 @@ fn stopped(
         tx.send(Event::Audio(Block { samples, at })).unwrap();
     }
     caught_up(&mut app);
-    // Kept while listening: read again once the take is.
+    // Read and kept while listening: read again once the take is.
+    app.rebuild_trend();
     dist_rates(&mut app);
+    assert!(app.bench.results.dist_readings.is_some());
     app.stop();
     let t = std::time::Instant::now();
     while app.stop_read_waits().is_some() {
@@ -148,6 +150,13 @@ fn after_stop_every_pane_is_on_the_cards_clock() {
             let ppm = a.take_rate_clock().map_or(0.0, |c| c.ppm);
             assert!((ppm - 100.0).abs() < 0.01, "{what}: the strip's {ppm} ppm");
         }
+        // Its times are the session's, which already hold the pause.
+        let clock = app.take_rate_clock().unwrap();
+        let spanned = clock.map(app.latest_s()) - clock.map(10.0);
+        assert!(
+            (spanned - (app.latest_s() - 10.0)).abs() < 0.1,
+            "{what}: {spanned} s"
+        );
         let (dist, table) = (dist_rates(&mut app), table_rates(&app));
         assert!(!dist.is_empty() && table.len() == 2, "{what}");
         for r in dist.iter().chain(&table) {
@@ -231,7 +240,7 @@ fn the_picker_names_the_whole_takes_rate_after_a_quiet_end() {
 #[test]
 fn listening_on_after_stop_lets_the_stopped_takes_clock_go() {
     let base = base("on");
-    let mut app = stopped(&base, &watch(28_800, 60.0), &[], 100.0, None);
+    let mut app = stopped(&base, &watch(28_800, 200.0), &[], 100.0, None);
     assert!(app.take_rate_clock().is_some());
     let kept = app.bench.take.rev;
     app.bench.session.resume("test").unwrap();
