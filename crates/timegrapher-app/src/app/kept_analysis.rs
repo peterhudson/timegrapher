@@ -282,18 +282,6 @@ impl TimegrapherApp {
         self.bench.recording.kept_live.writing = Some((rx, recording));
     }
 
-    /// Wait for a take kept as its analysis alone to be written, if one is,
-    /// and say how it went. Whether it is still unwritten, a write that
-    /// failed being tried again.
-    pub(super) fn wait_for_kept(&mut self) -> bool {
-        while self.kept_writing() {
-            self.kept_written();
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        let k = &self.bench.recording.kept_live;
-        k.run.is_some() || k.unwritten.is_some()
-    }
-
     /// The take written, once it is: the session saved there, and the
     /// analysis kept on the disk as it went let go; or, when it couldn't
     /// be, kept to write again.
@@ -312,12 +300,15 @@ impl TimegrapherApp {
     }
 
     /// Wait for a take kept as its analysis alone being written, if there
-    /// is one: its bench goes next ([`Self::bench_exit`]).
-    pub(super) fn wait_for_kept(&mut self) {
+    /// is one: its bench goes next ([`Self::bench_exit`]). Whether it is
+    /// still unwritten, a write that failed being tried again.
+    pub(super) fn wait_for_kept(&mut self) -> bool {
         if let Some((rx, recording)) = self.bench.recording.kept_live.writing.take() {
             let written = rx.recv().unwrap_or_else(|_| part_way());
             self.kept_written_as(&recording, written);
         }
+        let k = &self.bench.recording.kept_live;
+        k.run.is_some() || k.unwritten.is_some()
     }
 
     fn kept_written_as(&mut self, recording: &Path, written: Written) {
