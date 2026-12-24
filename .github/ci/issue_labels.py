@@ -14,12 +14,15 @@ so runs that queue behind each other judge the labels as they are now.
 - Any other issue must carry a complete set. If a group is missing or wrong
   it gets `needs-labels`, and the run's summary lists what is wrong. Once the
   set is complete, `needs-labels` comes off.
+- A bug closed as completed gets `origin:regression` when a pull request that
+  closes it says "Introduced by #N".
 
 It never comments, so the maintainer is not notified.
 """
 
 import json
 import os
+import re
 import sys
 import urllib.parse
 import urllib.request
@@ -27,6 +30,10 @@ import urllib.request
 AGENT_ACCOUNTS = {"peterhudson"}
 NEEDS_LABELS = "needs-labels"
 NEEDS_TRIAGE = "needs-triage"
+REGRESSION = "origin:regression"
+CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):? #(\d+)", re.I)
+# A line of its own, in a list or in bold too: "Introduced by #12 (#34)".
+INTRODUCED = re.compile(r"^[\s>*_-]*introduced by #\d+(.*)$", re.I | re.M)
 TIMELINE_PAGES = 5
 
 
@@ -34,7 +41,7 @@ def group(labels, prefix):
     return sorted(name for name in labels if name.startswith(prefix + ":"))
 
 
-def problems(labels, state, state_reason, has_fix_pr):
+def problems(labels):
     """What is wrong with this set of label names, in words; empty when complete."""
     out = []
     types = group(labels, "type")
@@ -44,23 +51,10 @@ def problems(labels, state, state_reason, has_fix_pr):
         out.append("needs at least one area: label")
     bug = types == ["type:bug"]
     founds = group(labels, "found")
-    origins = group(labels, "origin")
     if bug and len(founds) != 1:
         out.append(f"a bug needs exactly one found: label (has {len(founds)})")
     if founds and not bug:
         out.append("found: goes only on a type:bug issue")
-    if origins and not bug:
-        out.append("origin: goes only on a type:bug issue")
-    elif bug and len(origins) > 1:
-        out.append(f"a bug takes one origin: label (has {len(origins)})")
-    elif bug and state == "closed":
-        completed = state_reason in (None, "completed")  # issues closed before 2022 have none
-        if completed and not origins:
-            out.append("a bug closed as completed needs its origin: label")
-        if not completed and origins:
-            out.append("a bug closed as not planned or duplicate takes no origin: label")
-    elif bug and origins and not has_fix_pr:
-        out.append("origin: is set by the fixer, once a pull request for the fix exists")
     return out
 
 
@@ -68,9 +62,10 @@ def is_agent(user):
     return user.get("login") in AGENT_ACCOUNTS or user.get("type") == "Bot"
 
 
-def plan(user, labels, state, state_reason, has_fix_pr, triaged):
+def plan(user, labels, triaged, regression=False):
     """(labels to add, labels to remove, problems found).
 
+    `regression`: a pull request that fixed it says "Introduced by #N".
     Decided from the author and the issue's state, never from which event
     started the run: a form issue fires `opened` and one `labeled` per label,
     and the per-issue concurrency group can drop any of those runs."""
@@ -78,12 +73,12 @@ def plan(user, labels, state, state_reason, has_fix_pr, triaged):
         return ([] if NEEDS_TRIAGE in labels else [NEEDS_TRIAGE]), [], []
     if NEEDS_TRIAGE in labels:
         return [], [], []
-    found = problems(labels, state, state_reason, has_fix_pr)
+    found = problems(labels)
+    add = [REGRESSION] if regression and REGRESSION not in labels else []
     if found and NEEDS_LABELS not in labels:
-        return [NEEDS_LABELS], [], found
-    if not found and NEEDS_LABELS in labels:
-        return [], [NEEDS_LABELS], found
-    return [], [], found
+        add.append(NEEDS_LABELS)
+    remove = [NEEDS_LABELS] if not found and NEEDS_LABELS in labels else []
+    return add, remove, found
 
 
 def was_triaged(events):
@@ -93,11 +88,30 @@ def was_triaged(events):
                for event in events)
 
 
-def cites_a_pr(events):
-    """True when a pull request has referenced the issue (e.g. "Closes #N")."""
-    return any(event.get("event") == "cross-referenced"
-               and "pull_request" in ((event.get("source") or {}).get("issue") or {})
-               for event in events)
+def says_introduced(body, number):
+    """True when this pull request closes the issue and says which one broke it.
+
+    One that closes several issues names those it means on the same line, as
+    in "Introduced by #12 (#34)"; with none named it can't be told which."""
+    closes = set(CLOSES.findall(body))
+    lines = [closes & set(re.findall(r"#(\d+)", rest)) for rest in INTRODUCED.findall(body)]
+    return any(str(number) in (named or (closes if len(closes) == 1 else ())) for named in lines)
+
+
+def is_regression(events, number):
+    """True when a pull request that fixed the issue says "Introduced by #N".
+
+    One that never merged counts only from the agents: its commits can reach
+    main in another's landing."""
+    for event in events:
+        pr = (event.get("source") or {}).get("issue") or {}
+        if event.get("event") != "cross-referenced" or "pull_request" not in pr:
+            continue
+        if not is_agent(pr.get("user") or {}) and not pr["pull_request"].get("merged_at"):
+            continue
+        if says_introduced(pr.get("body") or "", number):
+            return True
+    return False
 
 
 class Api:
@@ -125,14 +139,17 @@ def main():
     labels = {label["name"] for label in issue.get("labels", [])}
     user = issue.get("user") or {}
     events = []
-    if not is_agent(user) or "type:bug" in labels and group(labels, "origin"):
+    # Issues closed before 2022 have no reason.
+    fixed = ("type:bug" in labels and issue.get("state") == "closed"
+             and issue.get("state_reason") in (None, "completed"))
+    if fixed or not is_agent(user):
         for page in range(1, TIMELINE_PAGES + 1):
             batch = api.request("GET", f"/issues/{number}/timeline?per_page=100&page={page}") or []
             events += batch
             if len(batch) < 100:
                 break
-    add, remove, found = plan(user, labels, issue.get("state"), issue.get("state_reason"),
-                              cites_a_pr(events), was_triaged(events))
+    add, remove, found = plan(user, labels, was_triaged(events),
+                              fixed and is_regression(events, number))
     if add:
         api.request("POST", f"/issues/{number}/labels", {"labels": add})
     for name in remove:

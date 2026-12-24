@@ -33,8 +33,8 @@ without the fix. It also needs:
 - the [CLA](CLA.md) accepted before the first merge;
 - all eight required checks green (a maintainer starts CI on a first pull
   request from a fork);
-- for a bug fix, one line saying where the bug came from: "Introduced by #N", "Latent" (it
-  was always there) or "Design gap" (nothing was meant to handle the case);
+- for a bug that a merged pull request caused, a line of its own saying which:
+  "Introduced by #N";
 - if an AI agent wrote any of it, an `Assisted-by: <tool>` line in the body,
   naming the tool only, with no model or version (for example
   `Assisted-by: Codex`).
