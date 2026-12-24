@@ -265,6 +265,10 @@ impl TimegrapherApp {
         if self.any_bench(held).is_some() {
             return Some(crate::take_wind::HELD.into());
         }
+        // A move holds the folder read-only too, but ends (#2718).
+        if self.moving_holds(take) {
+            return Some(super::library_folder::MOVING_NOW.into());
+        }
         self.only_reads(take).or_else(|| self.take_busy(take, true))
     }
 
