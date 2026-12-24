@@ -1126,12 +1126,12 @@ impl std::fmt::Display for BeatErrorSource {
 }
 
 impl BeatErrorSource {
-    /// Whether a beat error from `source` is drawn grey: one not taken
-    /// from the unlock (the drop, or its source not recorded). The one
-    /// rule for every surface's tables and charts (#1076), always with
-    /// [`crate::power_reserve::GREY_BEAT_ERROR_KEY`].
-    pub fn greyed(source: Option<Self>) -> bool {
-        source != Some(Self::Unlock)
+    /// Whether `beat_error_ms` from `source` is drawn grey: one there is,
+    /// not taken from the unlock (the drop, or its source not recorded).
+    /// The one rule for every surface's tables and charts (#1076, #3773),
+    /// always with [`crate::power_reserve::GREY_BEAT_ERROR_KEY`].
+    pub fn greyed(beat_error_ms: Option<f64>, source: Option<Self>) -> bool {
+        beat_error_ms.is_some() && source != Some(Self::Unlock)
     }
 
     /// The factual caveat for falling back to the drop.

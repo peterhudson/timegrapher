@@ -23,7 +23,7 @@ use timegrapher_core::library::length_text;
 use timegrapher_core::position_names::PositionNames;
 use timegrapher_core::power_reserve::{self, Ending, Heard, Results};
 use timegrapher_core::recorder::STORED_BITS;
-use timegrapher_core::session::{beat_error_source_label, BeatErrorSource};
+use timegrapher_core::session::beat_error_source_label;
 use timegrapher_core::steadiness::SeriesKind;
 
 /// Bytes of sound written an hour at `sample_rate`, one channel, as the
@@ -915,13 +915,6 @@ macro_rules! dim_key {
     () => {
         timegrapher_core::grey_beat_error_key!()
     };
-}
-
-/// Whether a beat error is dimmed: one not taken from the unlock (from
-/// the drop, or its source not recorded). The one rule for every table
-/// that shows beat errors, Power Reserve and Positions Test (#1076).
-pub fn beat_error_dimmed(source: Option<BeatErrorSource>) -> bool {
-    BeatErrorSource::greyed(source)
 }
 
 /// The dimming's key, over a table so it is in view with the rows, only

@@ -3298,7 +3298,7 @@ fn table_of_over(
             .collect(),
         beat_error_dimmed: figures
             .iter()
-            .map(|f| f.3.is_some() && crate::reserve::beat_error_dimmed(f.4))
+            .map(|f| session::BeatErrorSource::greyed(f.3, f.4))
             .collect(),
         beat_error_lines: ix.beat_error_lines(|p| kind.row_label(p)),
         beat_error_mean_hover: session::beat_error_source_label(ix.beat_error_source).into(),
