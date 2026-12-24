@@ -1099,3 +1099,27 @@ fn every_position_fits_the_compact_position_card() {
         }
     }
 }
+
+/// A recording added to a watch whose session file spells its lift angle
+/// `lift_angle` keeps that one spelling when the lift is filled in, and
+/// opens afterwards (#3935).
+#[test]
+fn a_lift_filled_in_keeps_the_spelling_it_has() {
+    let take = std::env::temp_dir().join(format!("otg-fill-lift-{}", std::process::id()));
+    std::fs::create_dir_all(&take).unwrap();
+    let fill = Fill {
+        bph: None,
+        lift: Some((52.0, true)),
+        position: None,
+        started_utc: None,
+        duration_s: 0.0,
+    };
+    for key in ["lift", "lift_angle"] {
+        let toml = format!("{key} = 55.0\nlift_known = false\n\n[[recording]]\nfile = \".\"\n");
+        std::fs::write(take.join(MANIFEST), toml).unwrap();
+        fill_take(&take, &library::Watch::new("Pepsi"), &fill).unwrap();
+        let (m, _) = read_manifest(&take).expect(key).unwrap();
+        assert_eq!((m.lift, m.lift_known), (Some(52.0), Some(true)), "{key}");
+    }
+    let _ = std::fs::remove_dir_all(&take);
+}
