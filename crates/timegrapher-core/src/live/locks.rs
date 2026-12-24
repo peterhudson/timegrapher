@@ -11,6 +11,13 @@
 
 use super::*;
 
+/// How long passes must name one rate alone, seconds, before listening on
+/// Auto locks on at it by uneven beats, where the timing last heard a watch
+/// at another ([`LiveAnalyzer::may_lock`]). Of 72 made-up uneven watches,
+/// 114 wrong locks with no wait, 11 with 3 s, none with 6 or 10 s (Norm on
+/// #3846).
+const OTHER_RATE_NAMED_S: f64 = 6.0;
+
 /// One lock Auto found: from when its beats count, its rate, the
 /// template it heard them with, and how the Tick and Tock stood before
 /// it.
@@ -353,7 +360,7 @@ impl LiveAnalyzer {
             .collect();
         // A few knocks can fall in time at a rate: a watch fills its beats.
         let good = peaks.iter().filter(|b| b.is_good()).count();
-        let slots = (measure::SHORT_SPAN_S * f64::from(guess) / 3600.0).floor();
+        let slots = beats::expected_beats(measure::SHORT_SPAN_S, guess).floor();
         // And they beat within reach of a standard rate, not the lock's (a
         // 17,280 watch can be guessed as 18,000) or a fraction of it: with
         // knocks beside it, two in three beats of a 28,800 watch fitted
@@ -363,6 +370,35 @@ impl LiveAnalyzer {
         good as f64 >= LOCK_GOOD_SHARE * slots
             && by_timing::timing_hears_peaks(&peaks, guess, to, &self.pass_cuts(to))
             && near.is_some_and(|n| !bph.is_multiple_of(n))
+    }
+
+    /// Whether a pass with no lock may lock on at `bph`, guessed from its
+    /// `window_s` of sound with `beats` found in it. Once the timing has
+    /// heard a watch in this listen, 4 s of loud, uneven sound can name
+    /// any rate (#3846), so another rate than that watch's waits: until its
+    /// beats are even, filled as a lock's are ([`LOCK_GOOD_SHARE`]) and
+    /// scattering less than noise can ([`beats::NOISE_DOUBT_FRACTION`]), or
+    /// until passes have named it alone for [`OTHER_RATE_NAMED_S`]. The
+    /// earlier rate only asks for more; it is never named by itself (Norm
+    /// on #3846).
+    pub(super) fn may_lock(&mut self, bph: u32, beats: &[Beat], window_s: f64) -> bool {
+        let auto = self.cfg.analysis.bph.is_none();
+        if !auto || self.last_heard.is_none_or(|h| h == bph) {
+            self.guessed_since = None;
+            return true;
+        }
+        let before = self.guessed_since.filter(|g| g.0 == bph);
+        let passes = before.map_or(1, |g| g.1 + 1);
+        self.guessed_since = Some((bph, passes));
+        if f64::from(passes) * self.cfg.update_s >= OTHER_RATE_NAMED_S {
+            return true;
+        }
+        let good = beats.iter().filter(|b| b.is_good()).count();
+        let slots = beats::expected_beats(window_s, bph).floor();
+        let fit = crate::timing::window_fit(beats, bph, window_s / 2.0);
+        good as f64 >= LOCK_GOOD_SHARE * slots
+            && beats::timing_scatter_fraction(fit.map(|f| f.jitter_us), bph)
+                .is_some_and(|f| f < beats::NOISE_DOUBT_FRACTION)
     }
 
     /// Whether the lock that holds at `t` (the latest found by then) is

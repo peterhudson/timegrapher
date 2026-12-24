@@ -1,0 +1,106 @@
+//! Live on Auto once a watch's rate was heard and its lock lost (#3846).
+
+use super::put_back_tests::{heard, names, noise, watch, FS};
+use super::*;
+
+/// `seconds` of a watch at `bph` whose beats come `scatter_s` off their
+/// time, one side `late_s` late, with the share `missing` of them not
+/// heard, and its rate swinging by the share `swing` over 7 s.
+fn uneven(
+    (bph, seed, seconds): (u32, u64, usize),
+    (scatter_s, late_s): (f64, f64),
+    (missing, swing): (f64, f64),
+) -> Vec<f32> {
+    let (sound, mut n) = (watch(bph, seed), noise(seed + 70));
+    let beat = 3600.0 / f64::from(bph);
+    // One beat's own sound, from its loudest sample, laid down again.
+    let cell = (beat * FS as f64) as usize;
+    let peak = (cell..2 * cell)
+        .max_by(|&a, &b| sound[a].abs().total_cmp(&sound[b].abs()))
+        .unwrap();
+    let one = &sound[peak - FS / 40..peak + FS / 200];
+    let mut y: Vec<f32> = (0..seconds * FS).map(|_| n() * 0.03).collect();
+    let (mut t, mut k) = (0.1, 0);
+    while t < seconds as f64 - 0.2 {
+        let late = if k % 2 == 1 { late_s } else { 0.0 };
+        if f64::from(n().abs()) >= missing {
+            let at = ((t + late) * FS as f64) as usize;
+            y[at..at + one.len()]
+                .iter_mut()
+                .zip(one)
+                .for_each(|(v, o)| *v += o);
+        }
+        let g = f64::from((0..12).map(|_| n()).sum::<f32>()) / 2.0;
+        let turn = std::f64::consts::TAU * t / 7.0;
+        t += (beat * (1.0 + swing * turn.sin()) + g * scatter_s).max(0.02);
+        k += 1;
+    }
+    y
+}
+
+/// A loud watch whose beats turn uneven loses its lock again and again, and
+/// 4 s of it can name any rate: 19,800 for 21,600 (#3846). None but its own
+/// is locked on to.
+#[test]
+fn an_uneven_watch_is_locked_on_to_at_its_own_rate_only() {
+    for seed in 1..=4 {
+        let gone = uneven((21_600, seed, 90), (0.012, 0.020), (0.35, 0.05));
+        let y = [&watch(21_600, seed)[..25 * FS], &gone[..]].concat();
+        assert_eq!(names(&heard(&y, None).1), [21_600], "{seed}");
+    }
+}
+
+/// When each rate in turn is locked on to, seconds after the second watch,
+/// `next`, is put on: 25 s of a 21,600 watch, 12 s of a quiet stand, then it.
+fn put_on(next: &[f32], seed: u64) -> Vec<(u32, f64)> {
+    let mut n = noise(seed);
+    let stand: Vec<f32> = (0..12 * FS).map(|_| n() * 0.02).collect();
+    let y = [&watch(21_600, seed)[..25 * FS], &stand, next].concat();
+    let rates = heard(&y, None).1;
+    rates.into_iter().map(|(r, t)| (r, t - 37.0)).collect()
+}
+
+/// Another watch put on is named as soon as its window is heard where it
+/// beats evenly, and within 20 s where its beats scatter by 6 ms.
+#[test]
+fn another_watch_put_on_is_named() {
+    for seed in 1..=2 {
+        for (next, within) in [
+            (watch(28_800, seed + 9)[..40 * FS].to_vec(), 5.0),
+            (uneven((28_800, seed, 40), (0.006, 0.005), (0.0, 0.0)), 20.0),
+        ] {
+            let rates = put_on(&next, seed);
+            assert_eq!(names(&rates), [21_600, 28_800], "{seed}");
+            assert!(rates[1].1 < within, "{seed}: {} s", rates[1].1);
+        }
+    }
+}
+
+/// Another rate than the watch's waits until passes name it alone for 6 s;
+/// the watch's own never does, nor any with a rate set, nor any once a new
+/// listen starts.
+#[test]
+fn another_rate_waits_only_after_a_watch_on_auto() {
+    let mut live = heard(&watch(21_600, 1)[..20 * FS], None).0;
+    assert_eq!(live.last_heard, Some(21_600));
+    // No beats found: nothing even.
+    let passes = |l: &mut LiveAnalyzer, bph| {
+        (1..=20)
+            .find(|_| l.may_lock(bph, &[], 4.0))
+            .map(|n| f64::from(n) * l.cfg.update_s)
+    };
+    assert_eq!(passes(&mut live, 19_800), Some(6.0));
+    let mut set = live.clone();
+    set.cfg.analysis.bph = Some(19_800);
+    // One other guess between starts the wait again.
+    live.let_go_of_lock();
+    for _ in 0..11 {
+        assert!(!live.may_lock(19_800, &[], 4.0));
+    }
+    assert!(!live.may_lock(18_000, &[], 4.0));
+    assert_eq!(passes(&mut live, 19_800), Some(6.0));
+    assert!(live.may_lock(21_600, &[], 4.0));
+    assert!(set.may_lock(19_800, &[], 4.0));
+    live.restart();
+    assert!(live.may_lock(19_800, &[], 4.0));
+}
