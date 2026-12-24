@@ -642,9 +642,14 @@ under it its calibre, beat rate, lift angle and added fields, with
   stretch ending at the watch's last beat: the end of the latest run of
   good beats with no gap over 2 s, at least 10 s long (core's
   `beats::last_watch_beat_s`, #2081), so a quiet stand after the watch
-  is lifted, and any stray beat in its hiss, moves nothing. Where a watch
-  came back after that beat for a shorter run (its beats regular and
-  their sound a watch's, not the clicks of handling it), they read the
+  is lifted, and any stray beat in its hiss, moves nothing. Fewer than 4
+  good beats after a gap over 1 s, as a tick of another watch put on is,
+  don't count as that run's end; 4 or more, still under 10 s and with no
+  rate, don't either unless they are a watch heard on its own, reading
+  back 10 s at most (#3859).
+  Where a watch came back after that beat for a shorter run (its beats
+  regular and their sound a watch's, not the clicks of handling it), or
+  after a gap over 1 s with too few beats for a rate, they read the
   stretch ending at its last beat instead, and show **No regular beat
   found (the beats were regular, but no run of them lasted the 10 s a
   reading needs)** with no figures, never the run before the pause
