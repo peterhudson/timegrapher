@@ -306,10 +306,12 @@ pub fn log_of(live: &LiveAnalyzer) -> Option<BeatLog> {
 /// heard at another beat rate, another watch's (core
 /// `LiveAnalyzer::other_rate_spans`, #3450): a long
 /// take's run reads its log with the masks by hand alone, so a settling
-/// culled from its hours never moves where it starts (#1233).
+/// culled from its hours never moves where it starts (#1233). Read at the
+/// rate of the watch heard last, whose spans those are, also once Auto has
+/// let it go (#3919).
 pub fn log_masked(live: &LiveAnalyzer, masked: &[(f64, f64)]) -> Option<BeatLog> {
     let out = timegrapher_core::session::with_holes(masked, &live.other_rate_spans());
-    log_masked_at(live, &out, live.bph())
+    log_masked_at(live, &out, live.bph_at(live.duration_s()))
 }
 
 /// [`log_of`] at `bph`, when the session's rate is no longer locked: a
