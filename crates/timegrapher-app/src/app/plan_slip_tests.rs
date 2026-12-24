@@ -735,7 +735,8 @@ fn a_plan_started_after_a_stand_stop_runs() {
         b.until(T0, "the run began", |a| a.reserve_running());
         if no {
             hear_run(&mut b, 1, 0, T0);
-            b.app.asking_stand().expect("the stand asks").confirm(false);
+            wait_asks(&mut b);
+            b.app.asking_stand().unwrap().confirm(false);
         }
         // Until the plan stops, however long its stand takes.
         hear(&mut b, 200);
@@ -807,15 +808,21 @@ const LATE: f64 = T0 + 1.5 * H;
 /// and a half on, two seconds more heard.
 fn up(tag: &str, next: Step, at: CorePosition, ticks_s: usize) -> (Bench, Arc<AtomicBool>) {
     let release = Arc::new(AtomicBool::new(false));
-    let mut b = up_on(tag, next, ticks_s, |log| {
+    let b = up_on(tag, next, ticks_s, Some(at), |log| {
         open_fakes_holding(log, at, &release)
     });
-    turning_to(&mut b, at);
     (b, release)
 }
 
-/// [`up`] on the stands `open` opens.
-fn up_on(tag: &str, next: Step, ticks_s: usize, open: impl Fn(&Log)) -> Bench {
+/// [`up`] on the stands `open` opens, the hour up once the stand turns to
+/// `at`, or asks its question with none.
+fn up_on(
+    tag: &str,
+    next: Step,
+    ticks_s: usize,
+    at: Option<CorePosition>,
+    open: impl Fn(&Log),
+) -> Bench {
     let mut plan = cycle(plan::Until::ForH { h: 1.0 });
     plan.steps.push(next);
     let mut b = bench(tag, &[plan]);
@@ -825,14 +832,30 @@ fn up_on(tag: &str, next: Step, ticks_s: usize, open: impl Fn(&Log)) -> Bench {
     b.app.start_plan_at(T0);
     b.until(T0, "the run began", |a| a.reserve_running());
     hear_run(&mut b, ticks_s, 0, T0);
+    match at {
+        Some(at) => {
+            // A stand slow to answer turns later in the sound.
+            let (log, to) = (Arc::clone(&b.log), format!("turn {}", at.code()));
+            hear_on(&mut b, "turning", |_| {
+                log.lock().unwrap().last() == Some(&to)
+            });
+        }
+        None => wait_asks(&mut b),
+    }
     hear_late(&mut b, 2);
     b
 }
 
-/// Waits until the stand's thread has taken up its turn to `at`.
-fn turning_to(b: &mut Bench, at: CorePosition) {
-    let (log, to) = (Arc::clone(&b.log), format!("turn {}", at.code()));
-    b.until(LATE, "turning", |_| log.lock().unwrap().last() == Some(&to));
+/// The first step heard on, a second at a time, until `done`.
+fn hear_on(b: &mut Bench, what: &str, done: impl Fn(&TimegrapherApp) -> bool) {
+    crate::app::e_stop::tests::wait(what, || {
+        let there = done(&b.app);
+        if !there {
+            let heard = b.app.heard_s().round() as usize;
+            hear_run_on(b, heard, 1, 0, T0);
+        }
+        there
+    });
 }
 
 /// The station's stand is listed, set up, so the app follows where it is.
@@ -901,7 +924,8 @@ fn a_cycle_whose_time_is_up_finishes_its_turn_first() {
 #[test]
 fn a_turn_that_fails_after_the_time_is_up_stops_the_plan() {
     let release = Arc::new(AtomicBool::new(false));
-    let mut b = up_on("late-fails", cycle(HOURS).steps.remove(0), 40, |log| {
+    let next = cycle(HOURS).steps.remove(0);
+    let mut b = up_on("late-fails", next, 40, Some(CorePosition::CB), |log| {
         open_fakes_failing_once(log, CorePosition::CB, &release)
     });
     assert!(b.app.reserve_running(), "still turning");
@@ -918,10 +942,10 @@ fn a_turn_that_fails_after_the_time_is_up_stops_the_plan() {
 #[test]
 fn the_e_stop_stops_a_turn_the_time_ran_out_in() {
     let release = Arc::new(AtomicBool::new(false));
-    let mut b = up_on("late-e-stop", cycle(HOURS).steps.remove(0), 40, |log| {
+    let next = cycle(HOURS).steps.remove(0);
+    let mut b = up_on("late-e-stop", next, 40, Some(CorePosition::CB), |log| {
         open_fakes_holding_with(log, CorePosition::CB, &release, Fault::Unread("turn CB"))
     });
-    turning_to(&mut b, CorePosition::CB);
     e_stop_at(&mut b, LATE + 3.0);
     release.store(true, Ordering::Relaxed);
     hear_late(&mut b, 5);
@@ -956,14 +980,13 @@ fn a_step_that_waited_for_its_turn_keeps_its_wind_and_its_visits() {
     for (tag, slips) in [("late-wind", false), ("late-slip", true)] {
         let release = Arc::new(AtomicBool::new(false));
         let next = cycle(HOURS).steps.remove(0);
-        let mut b = up_on(tag, next, 40, |log| match slips {
+        let mut b = up_on(tag, next, 40, Some(CorePosition::CB), |log| match slips {
             false => open_fakes_holding(log, CorePosition::CB, &release),
             true => {
                 let slip = Fault::Slip("turn CB");
                 open_fakes_holding_with(log, CorePosition::CB, &release, slip);
             }
         });
-        turning_to(&mut b, CorePosition::CB);
         let wind_s = |b: &Bench| b.app.bench.test.reserve.as_ref().map(|t| t.wind_s);
         let held = wind_s(&b).unwrap();
         assert!(held > 0.0, "{tag}");
@@ -1025,9 +1048,13 @@ fn in_no_position(b: &Bench, tag: &str) {
 /// why, and its take names no position.
 #[test]
 fn a_question_nobody_answered_stops_the_plan() {
-    let mut b = up_on("unanswered", cycle(HOURS).steps.remove(0), 20, |log| {
-        open_fakes_unconfirmed(log)
-    });
+    let mut b = up_on(
+        "unanswered",
+        cycle(HOURS).steps.remove(0),
+        20,
+        None,
+        |log| open_fakes_unconfirmed(log),
+    );
     stopped(&mut b);
     let why = b.app.bench.test.plan_run.as_ref().unwrap().stopped_why();
     assert!(
@@ -1066,6 +1093,9 @@ fn a_step_continued_as_its_stand_turns_back_finishes_the_turn() {
     b.app.start_plan_at(T0);
     b.until(T0, "the run began", |a| a.reserve_running());
     hear_run(&mut b, 12, 0, T0);
+    hear_on(&mut b, "never there", |a| {
+        a.reserve_visits().is_some_and(|v| !v.is_empty())
+    });
     release.store(false, Ordering::Relaxed);
     let ctx = set_up_at(&mut b, T0 + 60.0);
     b.log.lock().unwrap().clear();

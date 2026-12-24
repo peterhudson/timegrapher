@@ -1018,6 +1018,15 @@ fn hear_run(b: &mut Bench, ticks_s: usize, silent_s: usize, now: f64) -> usize {
     hear_run_on(b, 0, ticks_s, silent_s, now)
 }
 
+/// Waits until the run's stand asks whether it matches its drawing: its
+/// thread asks in its own time.
+fn wait_asks(b: &mut Bench) {
+    crate::app::e_stop::tests::wait("the stand never asked", || {
+        b.app.reserve_stand_follow(b.app.heard_s());
+        b.app.reserve_first_asks()
+    });
+}
+
 /// [`hear_run`] in a take that has heard `from_s` seconds already, its
 /// blocks' clock carrying on from there.
 fn hear_run_on(b: &mut Bench, from_s: usize, ticks_s: usize, silent_s: usize, now: f64) -> usize {
@@ -2003,7 +2012,7 @@ fn a_cycle_whose_stand_asks_first_says_its_position_is_not_known() {
     b.app.start_plan_at(T0);
     b.until(T0, "the run-down's input opened", |a| a.reserve_running());
     hear_run(&mut b, 15, 0, T0);
-    assert!(b.app.reserve_first_asks(), "the stand asks");
+    wait_asks(&mut b);
     let said = |a: &TimegrapherApp| a.waiting(a.card_reading().as_ref()).map(|w| w.0);
     let all_left_out = |a: &TimegrapherApp| {
         let now = a.latest_s();
