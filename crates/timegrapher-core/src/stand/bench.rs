@@ -130,8 +130,8 @@ fn unreadable(e: &str) -> String {
 pub struct StandRow {
     rotation_bus_id: u8,
     tilt_bus_id: u8,
-    /// Whether both servos have a direction, zero and limits, so `move`
-    /// can drive it.
+    /// Whether the stand is set up, as the app counts it
+    /// ([`StandSettings::set_up`]).
     set_up: bool,
 }
 
@@ -182,7 +182,7 @@ impl ControllerRow {
                 .map(|s| StandRow {
                     rotation_bus_id: s.rotation.bus_id,
                     tilt_bus_id: s.tilt.bus_id,
-                    set_up: s.stand().is_some(),
+                    set_up: s.set_up(),
                 })
                 .collect(),
         }

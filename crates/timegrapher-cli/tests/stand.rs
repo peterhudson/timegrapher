@@ -96,6 +96,21 @@ fn list_says_whether_each_controller_reports_a_serial_number() {
     assert_eq!(sims[1]["stands"], json!([]));
 }
 
+/// A Match stopped part way can leave a servo's seam inside its limits:
+/// the app says that stand isn't set up, and so does `list` (#3614). Here
+/// the tilt's count 0 is at -60°, inside its -95° to +95°.
+#[test]
+fn list_says_a_stand_with_a_seam_inside_its_limits_is_not_set_up() {
+    let f = Fixture::new("list-seam").stand_with(683);
+    let doc = f.json("1", &["list"]);
+    let c = doc["controllers"].as_array().unwrap();
+    let sim = c.iter().find(|c| c["port"] == "sim:1").unwrap();
+    assert_eq!(sim["stands"][0]["set_up"], false);
+    let text = f.run("1", &["list"]);
+    let text = String::from_utf8_lossy(&text.stdout);
+    assert!(text.contains("tilt servo bus ID 1, not set up"), "{text}");
+}
+
 #[test]
 fn read_gives_each_servo_its_role_and_angle_and_moves_nothing() {
     let f = Fixture::new("read").with_stand();
