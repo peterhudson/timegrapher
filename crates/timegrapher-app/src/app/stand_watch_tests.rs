@@ -309,10 +309,15 @@ fn a_stand_unplugged_while_a_plan_waits_is_said() {
     // Unplugged before the plan or during its first step, it isn't listed.
     b.app.stands.lister = |_| Vec::new();
     later(&mut b.app);
+    assert_ne!(b.app.stand_doing(), Some(StandDoing::NotConnected));
     b.app.start_plan_at(T0);
     b.until(T0, "the first test began", |a| a.guided_running());
     later(&mut b.app);
     assert_ne!(b.app.stand_doing(), Some(StandDoing::NotConnected));
+    // Found gone by another look, the step says it by its own rules.
+    let listed = b.app.stands.connected.replace(Vec::new());
+    assert!(b.app.plan_stand_gone().is_none(), "a step is under way");
+    b.app.stands.connected = listed;
     b.app.stands.lister = |ids| ids.iter().map(found).collect();
     b.end_test(0, T0 + 600.0);
     let first = b.run().steps[0].take.clone().unwrap();
@@ -356,4 +361,10 @@ fn a_stand_unplugged_while_a_plan_waits_is_said() {
     assert_eq!(b.app.stand_doing(), Some(StandDoing::NotKnown));
     let due = T0 + 24.0 * H;
     b.until(due, "the second test began", |a| a.guided_running());
+    // Nor once the plan is stopped.
+    b.app.stop_plan_at(due + 60.0);
+    b.until(due + 60.0, "the plan stopped", |a| !a.guided_running());
+    b.app.stands.lister = |_| Vec::new();
+    later(&mut b.app);
+    assert_ne!(b.app.stand_doing(), Some(StandDoing::NotConnected));
 }
