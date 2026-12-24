@@ -2813,6 +2813,26 @@ fn an_opened_cycled_run_begins_in_its_first_visits_position() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Opens in `app` a take of 30 s kept at `dir` as Dial Up's, with
+/// `results` as its Power Reserve file.
+fn open_with_results(app: &mut TimegrapherApp, dir: &Path, results: Option<&str>) {
+    let cfg = SynthConfig {
+        duration_s: 30.0,
+        ..Default::default()
+    };
+    let ticks = generate(&cfg, |_| 280.0, |_| 0.0);
+    std::fs::create_dir_all(dir).unwrap();
+    timegrapher_core::audio::write_wav(&dir.join("audio-001.wav"), &ticks).unwrap();
+    let entry = "[[recording]]\nfile = \".\"\nposition = \"DU\"\n";
+    std::fs::write(dir.join(MANIFEST), entry).unwrap();
+    if let Some(r) = results {
+        std::fs::write(dir.join(power_reserve::FILE), r).unwrap();
+    }
+    app.start_batch(dir);
+    read_through(app);
+    assert!(app.bench.recording.live.is_some(), "{:?}", app.message);
+}
+
 /// A run opened whose results can't be read was in positions nobody can
 /// say: its session file names only the first of a turned run's. The card
 /// and the strip name none, and This Take, the Distributions and the
@@ -2822,27 +2842,9 @@ fn an_opened_cycled_run_begins_in_its_first_visits_position() {
 fn a_run_whose_results_cant_be_read_is_read_in_no_position() {
     let base = std::env::temp_dir().join(format!("tg-app-unread-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
-    let cfg = SynthConfig {
-        duration_s: 30.0,
-        ..Default::default()
-    };
-    let ticks = generate(&cfg, |_| 280.0, |_| 0.0);
-    let open = |app: &mut TimegrapherApp, name: &str, results: Option<&str>| {
-        let dir = base.join(name);
-        std::fs::create_dir_all(&dir).unwrap();
-        timegrapher_core::audio::write_wav(&dir.join("audio-001.wav"), &ticks).unwrap();
-        let entry = "[[recording]]\nfile = \".\"\nposition = \"DU\"\n";
-        std::fs::write(dir.join(MANIFEST), entry).unwrap();
-        if let Some(r) = results {
-            std::fs::write(dir.join(power_reserve::FILE), r).unwrap();
-        }
-        app.start_batch(&dir);
-        read_through(app);
-        assert!(app.bench.recording.live.is_some(), "{:?}", app.message);
-    };
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     for (name, results, known) in [("cut", Some("{"), false), ("whole", None, true)] {
-        open(&mut app, name, results);
+        open_with_results(&mut app, &base.join(name), results);
         assert_eq!(!app.names_no_position(), known, "{name}: the card");
         assert_eq!(!app.strip_tracks().0.is_empty(), known, "{name}: the strip");
         let timed = |t: guided::FreeTable| t.rows.iter().any(|r| r.1 > 0.0);
@@ -2870,6 +2872,41 @@ fn a_run_whose_results_cant_be_read_is_read_in_no_position() {
         let line = painted_text(&out);
         assert_eq!(line.contains("Runs in Dial Up (DU)"), known, "{line}");
         assert!(line.contains("set on the"), "{line}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Such a run takes no Position Brush, as nothing would read what it
+/// paints, a problem report names no position for it, and with a stand
+/// the Positions picker names none (Norm 268 and Walter 297 on #3886).
+/// The next take opened has all three.
+#[test]
+fn a_run_whose_results_cant_be_read_is_not_painted_or_reported_in_one() {
+    let base = std::env::temp_dir().join(format!("tg-app-unpainted-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let stand: timegrapher_core::stand::pairing::StandId =
+        serde_json::from_str(r#"{"controller":{"sim":1},"bus_ids":[1,2]}"#).unwrap();
+    app.station_mut().stand = Some(stand);
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    for (name, results, known) in [("cut", Some("{"), false), ("whole", None, true)] {
+        open_with_results(&mut app, &base.join(name), results);
+        app.bench.take.brush = Some(Position::DialDown);
+        let out = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                app.brush_control(ui, true);
+                app.reserve_settings(ui);
+            });
+        });
+        assert_eq!(app.bench.take.brush.is_some(), known, "{name}: the brush");
+        let words = painted_text(&out);
+        assert!(words.contains("Current Position Only"), "{name}: {words}");
+        let named = words.contains("Current Position Only (DU)");
+        assert_eq!(named, known, "{name}: {words}");
+        app.open_report();
+        let position = if known { "DU" } else { "" };
+        assert_eq!(app.report.told()["position"], position, "{name}: a report");
     }
     let _ = std::fs::remove_dir_all(&base);
 }

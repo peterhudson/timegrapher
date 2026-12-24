@@ -1137,7 +1137,7 @@ impl TimegrapherApp {
                 "showing": self.bench.recording.source_label,
                 "watch": self.bench.take.watch.trim(),
                 "calibre": self.bench.take.calibre,
-                "position": self.position_code(),
+                "position": self.reported_position(),
                 "bph_set": self.bench.take.bph,
                 "lift_deg": self.bench.take.lift_deg,
                 "averaging_s": self.bench.take.average_s,

@@ -791,6 +791,10 @@ const KEEP_HEARD_HINT: &str = "Keep this take in this watch: listening goes on, 
      take the watch's calibre, lift angle and beat rate, and Stop saves it into the watch";
 /// Why a Positions Test's take takes no Position Brush.
 const POSITIONS_TAKE_PAINT: &str = "A Positions Test sets its own positions; paint a Listen take.";
+/// Why a Power Reserve run whose results can't be read takes none: they
+/// say where the watch was, and nothing reads a painting without them.
+const UNREAD_PAINT: &str =
+    "This take's Power Reserve results can't be read, so its positions aren't known.";
 /// The hover on a test's setting it can't change while it runs.
 const FIXED_IN_TEST: &str = "Fixed while the test runs.";
 const NEW_SESSION_HINT: &str = "Clear everything and start again with the next watch or position. \

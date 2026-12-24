@@ -284,7 +284,10 @@ impl TimegrapherApp {
     /// step's too (#3282).
     pub(super) fn reserve_positions_menu(&mut self, ui: &mut egui::Ui, running: bool) {
         let names = self.position_names;
-        let item = words::current_item(self.bench.take.position.core(), names);
+        let item = match self.names_no_position() {
+            true => words::CURRENT_ONLY.to_string(),
+            false => words::current_item(self.bench.take.position.core(), names),
+        };
         let now = self.reserve_positions_shown_now(running);
         let ps = now.picked();
         let hint = if running {

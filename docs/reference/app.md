@@ -2547,8 +2547,9 @@ is masked, when a new take, New Session or another recording starts.
 **Position Brush** (the highlighter, the brush's position code in teal,
 then ▾) marks a stretch of the strip as one position, on a live take or
 one opened. A Positions Test's take, run or opened, sets its own
-positions: the brush is greyed there, and while a Power Reserve Test
-runs, which keeps one position.
+positions: the brush is greyed there, while a Power Reserve Test
+runs, which keeps one position, and on a Power Reserve take whose results
+can't be read (#3757).
 
 - Pick a position from its menu, then drag along the strip. While
   dragging, a teal preview says the position and the times, such as

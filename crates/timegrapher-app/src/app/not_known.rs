@@ -217,6 +217,15 @@ impl TimegrapherApp {
         }
     }
 
+    /// The position a problem report names: none for a run whose results
+    /// can't be read either (Norm 268 on #3886).
+    pub(super) fn reported_position(&self) -> String {
+        match self.bench.test.reserve_unread {
+            true => String::new(),
+            false => self.position_code(),
+        }
+    }
+
     /// The position's code `code` in a saved take's list: none where the
     /// take names none. The time before a take's first pick turned the
     /// stand is masked, and goes with that pick.
