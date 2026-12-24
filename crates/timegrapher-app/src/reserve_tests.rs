@@ -190,6 +190,28 @@ fn the_run_lines_hover_says_how_the_take_is_kept() {
     );
 }
 
+/// A run recorded with Analysis Only that the app stopped in says what is
+/// kept of it: never that its sound is being deleted, as none was saved
+/// (#3617).
+#[test]
+fn a_run_cut_short_with_analysis_only_says_what_is_kept() {
+    use timegrapher_core::checkpoint;
+    let take = std::env::temp_dir().join(format!("tg-reserve-cut-{}", std::process::id()));
+    let mut t = finished_run(3);
+    (t.keep_sound, t.saved) = (false, Some(take.clone()));
+    let saving = |t: &Test| {
+        let hours = t.results.as_ref().unwrap().hours.clone();
+        let info = info_lines(t, "Pepsi", &hours).join(" ");
+        assert_ne!(info.contains("is deleted"), info.contains("without sound"));
+        info.contains("is deleted")
+    };
+    std::fs::create_dir_all(take.join(checkpoint::DIR)).unwrap();
+    assert!(saving(&t), "its sound is there until its analysis is");
+    std::fs::write(take.join(checkpoint::DIR).join(checkpoint::HEADER), "{}").unwrap();
+    assert!(!saving(&t));
+    let _ = std::fs::remove_dir_all(&take);
+}
+
 /// The last hours of a run-down, heard but too irregular for a
 /// regular beat, say so in the Rate column and every dash's hover,
 /// not dashes alone (#1967, the v1.1 shakedown).

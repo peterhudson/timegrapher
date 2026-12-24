@@ -65,9 +65,16 @@ pub const COUNT_GAP_S: f64 = 1.0;
 fn count_gaps(beats: &[Beat]) -> Vec<f64> {
     let good: Vec<&Beat> = beats.iter().filter(|b| b.is_good()).collect();
     good.windows(2)
-        .filter(|w| w[1].time - w[0].time > COUNT_GAP_S)
+        .filter(|w| count_unsure(w[0], w[1]))
         .map(|w| w[1].time - EDGE_S)
         .collect()
+}
+
+/// Whether good beat `b` comes so long after good beat `a` that the count
+/// across is a guess: more than [`COUNT_GAP_S`]. The one rule for
+/// [`count_gaps`] and the watch's last beat (`beats::last_watch_beat_s`).
+pub(crate) fn count_unsure(a: &Beat, b: &Beat) -> bool {
+    b.time - a.time > COUNT_GAP_S
 }
 
 /// Whether beat `b` follows beat `a` after a pause: more than [`GAP_S`]

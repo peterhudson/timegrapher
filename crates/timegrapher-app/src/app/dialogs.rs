@@ -28,7 +28,9 @@ impl TimegrapherApp {
         if let Confirm::CloseToListen(watch) = what {
             return self.close_to_listen_dialog(ctx, watch);
         }
-        if what == Confirm::CloseBench && self.running() {
+        // With a change to save, that is asked first, the plan named with it.
+        let plan = self.plan_running() && !self.line_pick_asks();
+        if what == Confirm::CloseBench && (self.running() || plan) {
             return self.close_bench_dialog(ctx);
         }
         let mut choice = None;
@@ -157,7 +159,7 @@ impl TimegrapherApp {
                     length_text(self.unsaved_s())
                 ),
             ),
-            _ => (REMOVE_UNSAVED.0, text()),
+            _ => (REMOVE_UNSAVED.0, text() + self.remove_ends_plan()),
         }
     }
 
@@ -231,9 +233,13 @@ impl TimegrapherApp {
     fn close_bench_dialog(&mut self, ctx: &egui::Context) {
         let mut choice = None;
         let text = self.close_bench_text();
+        let title = match self.running() {
+            true => CLOSE_BENCH_TITLE,
+            false => REMOVE_PLAN_TITLE,
+        };
         theme::sheet(egui::Id::new("confirm")).show(ctx, |ui| {
             ui.set_width(360.0);
-            ui.label(RichText::new(CLOSE_BENCH_TITLE).font(theme::semibold(15.0)));
+            ui.label(RichText::new(title).font(theme::semibold(15.0)));
             ui.add_space(4.0);
             ui.label(text);
             ui.add_space(8.0);
@@ -275,7 +281,21 @@ impl TimegrapherApp {
         } else {
             String::new()
         };
-        format!("{name} is listening. Removing it stops it and closes its tab.{kept}")
+        let plan = self.remove_ends_plan();
+        match self.plan_running() && !self.running() {
+            true => format!("{name} is running a test plan.{plan}"),
+            false => {
+                format!("{name} is listening. Removing it stops it and closes its tab.{kept}{plan}")
+            }
+        }
+    }
+
+    /// What Remove Station's question adds while a plan runs there.
+    fn remove_ends_plan(&self) -> &'static str {
+        match self.plan_running() {
+            true => REMOVE_ENDS_PLAN,
+            false => "",
+        }
     }
 
     /// What the question before Listen closes a recording opened says.
@@ -1217,6 +1237,11 @@ const LATER_HINT: &str = "Leave it where it is: it is offered again at the next 
 /// The title of the question before Remove Station closes a listening
 /// station's tab (Hugh 198).
 pub(super) const CLOSE_BENCH_TITLE: &str = "Stop listening and remove this station?";
+/// Its title for a station whose test plan runs, listening to nothing now.
+const REMOVE_PLAN_TITLE: &str = "Stop the test plan and remove this station?";
+/// What the question says a running plan loses.
+const REMOVE_ENDS_PLAN: &str =
+    " Its test plan ends: no more steps start, and every take made so far is kept.";
 /// [`CLOSE_BENCH_TITLE`]'s destructive button.
 pub(super) const STOP_AND_REMOVE: &str = "Stop and Remove";
 /// The unsaved question's title and destructive button while Remove

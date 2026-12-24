@@ -865,7 +865,7 @@ impl TimegrapherApp {
             } else {
                 self.bench.take.take_breaks.as_deref().unwrap_or_default()
             },
-            // The clock the rate line's reading is on: the live engine's.
+            // The clock the rate line's reading is on.
             clock: self.take_rate_clock(),
             // The peaks heard while guessing are no beats of the log.
             beats_gen: (!guessing).then(|| live.beats_gen()),

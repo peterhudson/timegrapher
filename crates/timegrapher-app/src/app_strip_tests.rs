@@ -900,55 +900,67 @@ fn dots_drawn(app: &mut TimegrapherApp) -> Vec<egui::Pos2> {
         .collect()
 }
 
-/// A 21,600 watch heard on Auto, then lifted: once core lets its beat rate
-/// go, what was heard is drawn where it was, not at 28,800's spacing, and
-/// Centre still works (#3810). Pushed straight to the engine, which then
-/// waits for its template built again: the beats never move by chance.
-#[test]
-fn a_take_keeps_its_strip_once_auto_lets_its_rate_go() {
+/// `samples` pushed straight to the engine, which then waits for its
+/// template built again: the beats never move by chance.
+fn push(app: &mut TimegrapherApp, samples: &[f32]) {
+    let live = app.bench.recording.live.as_mut().unwrap();
+    for b in samples.chunks(960) {
+        live.push(b);
+    }
+}
+
+/// Half a minute of a 21,600 watch heard on Auto.
+fn heard_on_auto() -> TimegrapherApp {
     use timegrapher_core::synth::{generate, SynthConfig};
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.reset_session(48000, "test".into());
     let live = app.bench.recording.live.as_ref().unwrap();
     let beat = scope_panes::beat_s_at(live, 0.0);
     assert_eq!(beat, 0.125, "28,800's until a rate is known");
-    let push = |app: &mut TimegrapherApp, samples: &[f32]| {
-        let live = app.bench.recording.live.as_mut().unwrap();
-        for b in samples.chunks(960) {
-            live.push(b);
-        }
-    };
     let cfg = SynthConfig {
         bph: 21_600,
         duration_s: 30.0,
         rate_s_per_day: 5.0,
         ..Default::default()
     };
-    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
-    push(&mut app, &audio.samples);
+    push(&mut app, &generate(&cfg, |_| 280.0, |_| 0.0).samples);
     app.poll();
-    app.bench.panes_view.follow = false;
-    app.bench.panes_view.strip_fit = false;
-    app.bench.panes_view.strip.set_span(15.0);
-    app.bench.panes_view.strip_end = Some(25.0);
-    app.centre();
-    let bph = |app: &TimegrapherApp| app.bench.recording.live.as_ref().unwrap().bph();
-    let anchor = |app: &TimegrapherApp| app.bench.recording.anchor.map(|a| (a.index, a.time));
-    assert_eq!(bph(&app), Some(21_600));
-    let centred = anchor(&app).expect("centred");
-    let drawn = dots_drawn(&mut app);
-    assert!(drawn.len() > 80, "{} dots", drawn.len());
+    let bph = app.bench.recording.live.as_ref().unwrap().bph();
+    assert_eq!(bph, Some(21_600));
+    app
+}
 
-    // The stand alone, its noise faint.
+/// The watch lifted: the stand alone, its noise faint, until Auto lets the
+/// beat rate go.
+fn lift(app: &mut TimegrapherApp) {
     let mut x = 1_u32;
     let quiet = |_| {
         x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         (f64::from(x) / f64::from(u32::MAX) - 0.5) as f32 * 1e-4
     };
     let quiet: Vec<f32> = (0..48000 * 12).map(quiet).collect();
-    push(&mut app, &quiet);
-    assert_eq!(bph(&app), None, "Auto let the rate go");
+    push(app, &quiet);
+    let bph = app.bench.recording.live.as_ref().unwrap().bph();
+    assert_eq!(bph, None, "Auto let the rate go");
+}
 
+/// A 21,600 watch heard on Auto, then lifted: once core lets its beat rate
+/// go, what was heard is drawn where it was, not at 28,800's spacing, and
+/// Centre still works (#3810).
+#[test]
+fn a_take_keeps_its_strip_once_auto_lets_its_rate_go() {
+    let mut app = heard_on_auto();
+    app.bench.panes_view.follow = false;
+    app.bench.panes_view.strip_fit = false;
+    app.bench.panes_view.strip.set_span(15.0);
+    app.bench.panes_view.strip_end = Some(25.0);
+    app.centre();
+    let anchor = |app: &TimegrapherApp| app.bench.recording.anchor.map(|a| (a.index, a.time));
+    let centred = anchor(&app).expect("centred");
+    let drawn = dots_drawn(&mut app);
+    assert!(drawn.len() > 80, "{} dots", drawn.len());
+
+    lift(&mut app);
     let after = dots_drawn(&mut app);
     assert_eq!(after.len(), drawn.len());
     // Within what the beats read again move by.
@@ -960,6 +972,30 @@ fn a_take_keeps_its_strip_once_auto_lets_its_rate_go() {
     let again = anchor(&app).expect("Centre does nothing");
     assert_eq!(again.0, centred.0);
     assert!((again.1 - centred.1).abs() < 1e-4, "{again:?} {centred:?}");
+}
+
+/// The 2 s rates of the Distributions pane stand once Auto has let the
+/// beat rate go, and the strip cleared of its centre line then gets one
+/// again (#3836).
+#[test]
+fn the_rates_and_the_centre_line_stand_once_auto_lets_the_rate_go() {
+    let mut app = heard_on_auto();
+    app.refresh_trend();
+    app.refresh_rate_2s();
+    let rates = app.bench.panes_view.dist.rate_2s.values.clone();
+    assert!(rates.len() > 10, "{} rates", rates.len());
+    lift(&mut app);
+    app.refresh_rate_2s();
+    let kept = &app.bench.panes_view.dist.rate_2s.values;
+    assert!(
+        kept.len() >= rates.len(),
+        "{} of {}",
+        kept.len(),
+        rates.len()
+    );
+    app.bench.recording.anchor = None;
+    app.poll();
+    assert!(app.bench.recording.anchor.is_some(), "no centre line");
 }
 
 /// Time of Day on the microphone after a pause: the take's seconds already
