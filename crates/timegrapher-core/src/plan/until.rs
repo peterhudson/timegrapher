@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::breaks::Break;
 use crate::escapement::Escapement;
-use crate::power_reserve::{Heard, Pause, Visit};
+use crate::power_reserve::{cycle, Heard, Pause, Visit, LIMIT_S};
 use crate::session::Position;
 use crate::stream::BeatLog;
 
@@ -134,11 +134,13 @@ impl Until {
         }
     }
 
-    /// The numbers a card's Until field takes: hours from 0.1 to 1000,
-    /// degrees from 1 to 360; none for an Until with no number.
+    /// The numbers a card's Until field takes; none for an Until with no
+    /// number. A step runs [`LIMIT_S`] at most (#3632), counted from its
+    /// own start, so hours after the wind can be more.
     pub fn value_range(self) -> Option<std::ops::RangeInclusive<f64>> {
         match self {
-            Until::ForH { .. } | Until::HoursAfterWind { .. } => Some(0.1..=1000.0),
+            Until::ForH { .. } => Some(0.1..=LIMIT_S / 3600.0),
+            Until::HoursAfterWind { .. } => Some(0.1..=1000.0),
             Until::VerticalsAtOrUnder { .. } | Until::FallenBy { .. } => Some(1.0..=360.0),
             Until::Steady | Until::Stops | Until::Continue => None,
         }
@@ -188,15 +190,22 @@ pub struct Span {
     pub whole: bool,
 }
 
+/// How far under its `each_s` a visit may be measured and still be whole,
+/// seconds: its parts' times, moved onto the saved sound's, may not add up
+/// to the last bit (Norm 263 on #3408).
+const WHOLE_SLACK_S: f64 = 0.001;
+
 /// The stretches a cycle through `positions` positions reads, from its
 /// `visits` heard to audio second `end_s` with the run's `pauses`: each
-/// closed visit's measured span ([`crate::power_reserve::cycle::measured`]),
-/// whole when it ran its `each_s` and no pause fell in it; with one
-/// position, each visit's whole `each_s` stretches after its Settle, each
-/// whole when no pause fell in it, as far as the stand was last read in
-/// place (`end_s`, [`crate::power_reserve::cycle::Cycle::read_to`]). A
-/// visit still open isn't read. One left out is never whole, so the means
-/// pass over it and Steady starts again after it (Norm 262 on #3415).
+/// closed visit's measured span, whole when what was measured of it
+/// ([`cycle::measured`]) comes to its `each_s` and no pause fell in it.
+/// With one position, each visit's whole `each_s` stretches, from its
+/// Settle and again from the settle after each hold, whole when no pause
+/// fell in them, and what the E-STOP held a stretch of its own that isn't
+/// (Norm 263 on #3408), as far as the stand was last read in place
+/// (`end_s`, [`cycle::Cycle::read_to`]). A visit still open isn't read. One
+/// left out is never whole, so the means pass over it and Steady starts
+/// again after it (Norm 262 on #3415).
 pub fn spans(
     visits: &[Visit],
     positions: usize,
@@ -204,45 +213,59 @@ pub fn spans(
     pauses: &[Pause],
     end_s: f64,
 ) -> Vec<Span> {
-    let paused = |a: f64, b: f64| pauses.iter().any(|p| p.from_s < b && p.to_s > a);
-    let span = |v: &Visit, at: f64, a: f64, b: f64, whole: bool| Span {
-        position: v.position.clone(),
-        visit_s: at,
-        from_s: a,
-        to_s: b,
-        whole: whole && !paused(a, b),
+    let heard = Heard {
+        pauses: pauses.to_vec(),
+        ..Heard::default()
     };
-    let mut out = Vec::new();
-    for v in visits {
-        let a = v.measure_from_s;
-        match v.to_s {
-            Some(b) if !v.counts() => out.push(span(v, v.from_s, a.min(b), b, false)),
-            None if !v.counts() => {}
-            to if positions == 1 && each_s > 0.0 => {
-                let n = ((to.unwrap_or(end_s) - a) / each_s).floor().max(0.0) as usize;
-                out.extend((0..n).map(|j| {
-                    let from = a + j as f64 * each_s;
-                    let at = if j == 0 { v.from_s } else { from };
-                    span(v, at, from, from + each_s, true)
-                }));
-            }
-            Some(b) if b > a => out.push(span(v, v.from_s, a, b, b - a >= each_s)),
-            _ => {}
-        }
-    }
-    out
+    heard.spans(visits, positions, each_s, end_s)
 }
 
 impl Heard {
-    /// [`spans`] of a run whose beats these are, still being heard. With one
-    /// position, a stretch that lost sound ([`Heard::lost`]) isn't whole: it
-    /// ran its `each_s` with less measured. A visit the stand turns from
-    /// is kept that much longer instead (Norm 262 on #3729).
+    /// [`spans`] of a run whose beats these are, still being heard: sound
+    /// lost ([`Heard::lost`]) isn't measured. A stretch of one position
+    /// that lost any isn't whole; a visit the stand turns from is kept that
+    /// much longer instead (Norm 262 on #3729).
     pub fn spans(&self, visits: &[Visit], positions: usize, each_s: f64, end_s: f64) -> Vec<Span> {
-        let mut out = spans(visits, positions, each_s, &self.pauses, end_s);
-        if positions == 1 {
-            for s in &mut out {
-                s.whole &= self.listened_s(s.from_s, s.to_s) >= s.to_s - s.from_s;
+        let paused = |a: f64, b: f64| self.pauses.iter().any(|p| p.from_s < b && p.to_s > a);
+        let span = |v: &Visit, a: f64, b: f64, whole: bool| Span {
+            position: v.position.clone(),
+            visit_s: if a > v.measure_from_s { a } else { v.from_s },
+            from_s: a,
+            to_s: b,
+            whole: whole && !paused(a, b),
+        };
+        let mut out = Vec::new();
+        for v in visits {
+            let mut at = v.measure_from_s;
+            match v.to_s {
+                Some(b) if !v.counts() => out.push(span(v, at.min(b), b, false)),
+                None if !v.counts() => {}
+                to if positions == 1 && each_s > 0.0 => {
+                    let end = to.unwrap_or(end_s);
+                    // Past the last hold, the part to the end.
+                    for &(a, b) in v.held.iter().chain([&(end, f64::INFINITY)]) {
+                        let n = ((a.min(end) - at) / each_s).floor().max(0.0) as usize;
+                        let ends = |j: usize| at + j as f64 * each_s;
+                        out.extend((0..n).map(|j| {
+                            let (a, b) = (ends(j), ends(j + 1));
+                            span(v, a, b, self.listened_s(a, b) >= b - a)
+                        }));
+                        // Not read until its settle is over.
+                        if a >= end || b > end {
+                            break;
+                        }
+                        if b > at {
+                            out.push(span(v, ends(n), b, false));
+                            at = b;
+                        }
+                    }
+                }
+                Some(b) if b > at => {
+                    let parts = cycle::measured(std::slice::from_ref(v), b);
+                    let s: f64 = parts.iter().map(|&(a, b)| self.listened_s(a, b)).sum();
+                    out.push(span(v, at, b, s >= each_s - WHOLE_SLACK_S));
+                }
+                _ => {}
             }
         }
         out

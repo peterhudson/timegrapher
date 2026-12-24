@@ -66,7 +66,7 @@ A Cycle's **Until** is one of:
 
 | Until | Ends when |
 | --- | --- |
-| **for a time…** | the hours you type have passed ("30 min" and "1:30" are read too). |
+| **for a time…** | the hours you type have passed, 80 at most ("30 min" and "1:30" are read too). |
 | **until hours after winding…** | that many hours after Start Plan (at once, if that has passed). |
 | **until the verticals average…** | the latest whole visits in the vertical positions picked average at or under the degrees you type (190° to begin with, for a Dynamic Poise next). With one position, or only dial up and dial down, it reads **until it is under…**; one position goes by the average of its last 15 min. |
 | **until it has fallen…** | amplitude has fallen that many degrees (70° to start with) below its full-wind figure, read from visits in the same positions within 2 h of Start Plan. Where one of its positions can't be visited in time, its row says so and **Start Plan** is greyed. |

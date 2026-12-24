@@ -400,6 +400,25 @@ fn a_visit_left_out_drops_its_round() {
     }));
 }
 
+/// A visit the E-STOP held, then run on for its time, keeps its round; one
+/// ended early drops it (Norm 263 on #3408).
+#[test]
+fn a_held_visit_that_ended_early_drops_its_round() {
+    let run = made(slow_run(600.0, 84.0 * 60.0));
+    let read = |held_s: f64, each_s: f64| {
+        let mut r = run.results();
+        let c = r.cycle.as_mut().unwrap();
+        c.each_s = each_s;
+        let at = c.visits[3].measure_from_s + 100.0;
+        c.visits[3].held = vec![(at, at + held_s)];
+        r.read_hours(&run.sound());
+        r.hours.remove(0)
+    };
+    // Each visit here was measured for 600 s, less what was held.
+    near(&read(100.0, 500.0), 260.0, (0.5, 0.2));
+    blank(&read(101.0, 500.0));
+}
+
 /// Acceptance 10: two Cycle takes, each ending part way through a round,
 /// join with no step.
 #[test]

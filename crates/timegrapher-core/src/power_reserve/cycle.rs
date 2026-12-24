@@ -125,14 +125,14 @@ pub fn visit_fault_text(why: LeftOut, reason: &str) -> String {
 }
 
 /// Positions given by their codes, joined by spaces (as a cycled run's
-/// `position` keeps them), in `names`: "DU DD 3 Down" in Hour Down. A code
+/// `position` keeps them), in `names`: "DU, DD, 3 Down" in Hour Down. A code
 /// that names no position stays as it is.
 pub fn codes_in(joined: &str, names: PositionNames) -> String {
     joined
         .split_whitespace()
         .map(|c| Position::parse(c).map_or_else(|| c.to_string(), |p| p.short_in(names)))
         .collect::<Vec<_>>()
-        .join(" ")
+        .join(", ")
 }
 
 /// What the cycle does next, at the moment asked.
@@ -161,8 +161,9 @@ pub struct Cycle {
     /// Held by the E-STOP since this audio second, until All Clear.
     holding: Option<f64>,
     /// In a visit with no turn to come (one position): how many of its
-    /// Each Position stretches ended with both servos read in place, and
-    /// the last such read, audio seconds (Norm 262 on #3415).
+    /// Each Position stretches ended with both servos read in place since
+    /// it settled, after a hold again, and the last such read, audio
+    /// seconds (Norm 262 on #3415, Norm 263 on #3408).
     held_reads: (u32, Option<f64>),
     /// [`Cycled::lost_s`].
     lost_s: Option<(f64, f64)>,
@@ -232,12 +233,6 @@ impl Cycle {
         measured(here, now_s)
     }
 
-    /// Their seconds, any lost among them: a visit with no turn to come is
-    /// read in stretches of the clock ([`Self::read_due`]).
-    fn counted_s(&self, now_s: f64) -> f64 {
-        self.counted(now_s).iter().map(|(a, b)| b - a).sum()
-    }
-
     /// Held by the E-STOP from audio second `at_s` (#3285): no turn, and
     /// the visit's time stops counting, until [`Self::unhold`].
     pub fn hold(&mut self, at_s: f64) {
@@ -270,10 +265,12 @@ impl Cycle {
     /// All Clear: the held stretch runs to `to_s`, the end of the settle
     /// after it, measured as nothing and in no position; the visit held
     /// gets its time back, and later turns come that much later (Norm 245
-    /// on #3285).
+    /// on #3285). In one position its stretches start again there (Norm 263
+    /// on #3408).
     pub fn unhold(&mut self, to_s: f64) {
         if let (Some(from), Some(v)) = (self.holding.take(), self.visits.last_mut()) {
             v.held.push((from, to_s.max(from)));
+            self.held_reads.0 = 0;
         }
     }
 
@@ -365,11 +362,12 @@ impl Cycle {
     }
 
     /// Whether at `now_s` a visit with no turn to come has run another
-    /// Each Position, so the stand is to be read back though it stays.
+    /// Each Position since it settled, so the stand is to be read back
+    /// though it stays: at the ends of [`crate::plan::until::spans`]'
+    /// stretches, by the clock.
     pub fn read_due(&self, now_s: f64) -> bool {
-        self.settled(now_s)
-            && self.target().is_none()
-            && self.counted_s(now_s) >= f64::from(self.held_reads.0 + 1) * self.each_s
+        let due = |from| now_s - from >= f64::from(self.held_reads.0 + 1) * self.each_s;
+        self.target().is_none() && self.settled_s(now_s).is_some_and(due)
     }
 
     /// The stand was read in place at `at_s`, as [`Self::read_due`] asked.
@@ -390,17 +388,21 @@ impl Cycle {
     /// Whether the visit under way has begun to be measured by `now_s`:
     /// then its end needs a read, whatever ends it.
     pub fn measuring(&self, now_s: f64) -> bool {
-        (self.visits.last()).is_some_and(|v| v.to_s.is_none()) && self.counted_s(now_s) > 0.0
+        (self.visits.last()).is_some_and(|v| v.to_s.is_none()) && !self.counted(now_s).is_empty()
     }
 
     /// Whether at `now_s` the watch has settled in a visit still to be
     /// measured, so the stand is to be read as its measuring starts.
     pub fn settled(&self, now_s: f64) -> bool {
-        self.holding.is_none()
-            && self.visits.last().is_some_and(|v| {
-                let from = (v.held.last()).map_or(v.measure_from_s, |h| h.1.max(v.measure_from_s));
-                v.to_s.is_none() && v.counts() && now_s >= from
-            })
+        self.settled_s(now_s).is_some()
+    }
+
+    /// Since when: the end of its Settle, or of the last hold's.
+    fn settled_s(&self, now_s: f64) -> Option<f64> {
+        let v = self.visits.last()?;
+        let from = (v.held.last()).map_or(v.measure_from_s, |h| h.1.max(v.measure_from_s));
+        let there = self.holding.is_none() && v.to_s.is_none() && v.counts();
+        (there && now_s >= from).then_some(from)
     }
 
     /// The turn [`Cycle::next`] asked for, started at audio second
@@ -445,7 +447,7 @@ impl Cycle {
 
     /// The cycle in words while it runs, positions in `names`, as the
     /// Power Reserve pane's Positions menu names them: "The stand turns
-    /// the watch through DU DD CD CL CU CR, 1 min in each after a 20 s
+    /// the watch through DU, DD, CD, CL, CU, CR, 1 min in each after a 20 s
     /// settle." Through one, it gives no time in it (#3706).
     pub fn text(&self, names: PositionNames) -> String {
         if let [p] = self.positions[..] {
@@ -454,7 +456,7 @@ impl Cycle {
         let codes: Vec<String> = self.positions.iter().map(|p| p.short_in(names)).collect();
         format!(
             "The stand turns the watch through {}, {} in each after a {} settle.",
-            codes.join(" "),
+            codes.join(", "),
             duration_text(self.each_s),
             duration_text(self.settle_s)
         )

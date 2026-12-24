@@ -5,6 +5,7 @@
 use super::super::*;
 use super::*;
 use crate::position_names::PositionNames;
+use crate::power_reserve::cycle::Cycle;
 use crate::power_reserve::{Heard, Pause, Visit};
 
 const H: f64 = 3600.0;
@@ -382,6 +383,136 @@ fn whole_visits_are_cut_from_the_cycle_its_pauses_and_its_settle() {
             (620.0, 620.0, false)
         ]
     );
+}
+
+/// A Cycle in one position, 20 s Settle and 60 s each, run to `end_s` a
+/// second at a time as the app does, the E-STOP pressed and its settle over
+/// at each of `held`, Set Up changing the stand in it where `true`: every
+/// stretch, with the second it could first be read.
+fn one_position_run(held: &[(f64, f64, bool)], end_s: u32) -> Vec<(u32, Span)> {
+    let mut c = Cycle::start(&[p("CL")], 20.0, 60.0, 0.0).unwrap();
+    let mut out: Vec<(u32, Span)> = Vec::new();
+    for now in 0..=end_s {
+        let t = f64::from(now);
+        for &(from, to, set_up) in held {
+            if t == from {
+                c.hold(t);
+                if set_up {
+                    c.hold_whole();
+                    out.clear();
+                }
+                // All Clear is pressed 20 s before its settle is over.
+            } else if t == to - 20.0 {
+                c.unhold(to);
+            }
+        }
+        if c.read_due(t) {
+            c.held_to(t);
+        }
+        let spans = Heard::default().spans(c.visits(), 1, 60.0, c.read_to(t));
+        out.extend(spans[out.len()..].iter().map(|s| (now, s.clone())));
+    }
+    out
+}
+
+/// Norm 263 on #3408: a stretch the E-STOP held part of isn't whole, and the
+/// next begins where the settle after the hold ends, read at its own end.
+#[test]
+fn a_held_stretch_is_not_whole_and_the_next_begins_at_its_settle() {
+    let whole = |held: &[(f64, f64, bool)]| -> Vec<u32> {
+        let run = one_position_run(held, 400);
+        run.iter().filter(|r| r.1.whole).map(|r| r.0).collect()
+    };
+    assert_eq!(whole(&[])[..3], [80, 140, 200]);
+    assert_eq!(whole(&[(50.0, 80.0, false)])[..3], [140, 200, 260]);
+    assert_eq!(whole(&[(50.0, 75.0, false)])[..3], [135, 195, 255]);
+    // Off the first stretches' grid.
+    assert_eq!(whole(&[(50.0, 81.0, false)])[..3], [141, 201, 261]);
+    let two = [(85.0, 110.0, false), (150.0, 180.0, false)];
+    assert_eq!(whole(&two)[..3], [80, 240, 300]);
+    // Set Up changed the stand: nothing before the hold is whole.
+    assert_eq!(whole(&[(150.0, 180.0, true)]), [240, 300, 360]);
+    // The held one says so, from the last stretch's end to its settle's.
+    let at = |held: (f64, f64, bool)| -> Vec<(f64, f64, bool)> {
+        let run = one_position_run(&[held], 200);
+        let of = |s: &Span| (s.from_s, s.to_s, s.whole);
+        run.iter().map(|r| of(&r.1)).collect()
+    };
+    let first = (20.0, 80.0, false);
+    assert_eq!(at((50.0, 80.0, false))[..2], [first, (80.0, 140.0, true)]);
+    // Held just as a stretch ended: that one stands, and the hold is its own.
+    let kept = [
+        (20.0, 80.0, true),
+        (80.0, 110.0, false),
+        (110.0, 170.0, true),
+    ];
+    assert_eq!(at((80.0, 110.0, false)), kept);
+    // Still held, or its settle not over: nothing new is read.
+    assert_eq!(at((85.0, 1000.0, false)), kept[..1]);
+    assert_eq!(at((85.0, 210.0, false)), kept[..1]);
+}
+
+/// A hold starts Steady's count again (Norm 263 on #3408).
+#[test]
+fn a_hold_between_two_stretches_starts_steady_again() {
+    let steady = |held: &[(f64, f64, bool)]| {
+        let run = one_position_run(held, 3700);
+        let reads: Vec<Read> = (run.iter())
+            .map(|(_, s)| Read {
+                whole: s.whole,
+                ..read(0, "CL", s.from_s / H, s.to_s - s.from_s, 250.0, 1.0)
+            })
+            .collect();
+        steadiness(1, &reads).steady()
+    };
+    assert!(steady(&[]));
+    assert!(!steady(&[(1820.0, 1850.0, false)]));
+}
+
+/// The stand found moved after a hold: what was read in place before it
+/// stays, and nothing after is read (Norm 263 on #3408).
+#[test]
+fn a_stand_moved_in_a_hold_keeps_what_was_read_before_it() {
+    let mut c = Cycle::start(&[p("CL")], 20.0, 60.0, 0.0).unwrap();
+    c.held_to(80.0);
+    c.hold(90.0);
+    c.unhold(120.0);
+    assert_eq!(c.read_to(130.0), 80.0);
+    c.leave_out(crate::power_reserve::LeftOut::Moved);
+    c.lost(130.0);
+    let spans = until::spans(c.visits(), 1, 60.0, &[], 500.0);
+    let got: Vec<(f64, f64, bool)> = spans.iter().map(|s| (s.from_s, s.to_s, s.whole)).collect();
+    assert_eq!(got, [(20.0, 80.0, true), (80.0, 130.0, false)]);
+}
+
+/// Through several positions a visit is whole when its Each Position was
+/// measured, held time and lost sound left out (Norm 263 on #3408): one run
+/// on for what it lost is, one ended early isn't.
+#[test]
+fn a_visit_is_whole_by_the_time_measured() {
+    let whole = |to_s: f64, held: &[(f64, f64)], lost: &[(f64, f64)]| {
+        let visit = Visit {
+            position: "CL".into(),
+            from_s: 0.0,
+            measure_from_s: 20.0,
+            to_s: Some(to_s),
+            held: held.to_vec(),
+            left_out: None,
+        };
+        let heard = Heard {
+            lost: lost.to_vec(),
+            ..Heard::default()
+        };
+        heard.spans(&[visit], 2, 60.0, to_s)[0].whole
+    };
+    let held = [(50.0, 80.0)];
+    assert!(whole(110.0, &held, &[]) && !whole(109.0, &held, &[]));
+    let lost = [(30.0, 70.0)];
+    assert!(whole(120.0, &[], &lost) && !whole(119.0, &[], &lost));
+    // Lost while held is taken off once: 30 s before the hold and 20 s in it.
+    assert!(whole(130.0, &held, &lost) && !whole(129.0, &held, &lost));
+    // Times that don't round, as moved onto the saved sound.
+    assert!(whole(109.9995, &held, &[]) && !whole(109.998, &held, &[]));
 }
 
 /// Norm 262 on #3729: a stretch of one position that lost sound isn't
@@ -1190,6 +1321,10 @@ fn the_until_menu_offers_each_kind_in_order_keeping_the_number() {
         Until::HoursAfterWind { h: 24.0 }.value_range(),
         Some(0.1..=1000.0)
     );
+    // A step runs as long as a Power Reserve Test may (#3632).
+    let for_h = Until::ForH { h: 200.0 };
+    assert_eq!(for_h.value_range(), Some(0.1..=80.0));
+    assert_eq!(for_h.check(), Ok(()), "a plan kept with more still opens");
     assert_eq!(Until::Continue.value_range(), None);
     let plan = |steps| Plan {
         name: "P".into(),
