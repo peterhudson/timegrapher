@@ -553,20 +553,51 @@ fn weaker(bph: u32, seconds: f64, snr_db: f64, seed: u64) -> Vec<f32> {
 
 /// A watch put on straight after the one found keeps its own name, though
 /// its beats can be numbered at that one's rate too, and that one ends where
-/// it starts (Norm 262 and Vernon 412 on #3780).
+/// it starts, wherever in a minute listened to that is (Norm 262 and Vernon
+/// 412 on #3780).
 #[test]
 fn a_watch_put_on_straight_after_the_one_found_keeps_its_name() {
-    for (a, b, c) in [
-        (28_800, 18_000, 17_280),
-        (28_800, 17_280, 18_000),
-        (21_600, 14_400, 28_800),
+    for (a, b, b_s, c) in [
+        (28_800, 18_000, 200.0, 17_280),
+        (28_800, 17_280, 200.0, 18_000),
+        (28_800, 18_000, 54.0, 17_280),
+        (28_800, 18_000, 100.0, 17_280),
+        (21_600, 14_400, 200.0, 28_800),
     ] {
         let mut x = watch(a, 330.0, A, 1);
-        x.extend(watch(b, 200.0, B, 2));
-        x.extend(watch(c, 100.0, B, 3));
-        let (found, _) = heard_and_given(&x, 300.0);
-        finds(&found, &[(b, 330.0, 530.0), (c, 530.0, 630.0)]);
+        x.extend(watch(b, b_s, B, 2));
+        x.extend(watch(c, 60.0, B, 3));
+        let (found, _) = heard_and_given(&x, b_s + 60.0);
+        let on = 330.0 + b_s;
+        finds(&found, &[(b, 330.0, on), (c, on, on + 60.0)]);
         assert!(found[0].to_s <= found[1].from_s, "{found:?}");
+    }
+}
+
+/// A watch put on between two turns of another is named, and so is each turn
+/// (#3798).
+#[test]
+fn a_watch_put_on_between_two_turns_of_another_is_named() {
+    for between_s in [60.0, 300.0] {
+        let mut x = watch(28_800, 90.0, A, 1);
+        x.extend(watch(21_600, 60.0, B, 2));
+        x.extend(watch(18_000, between_s, B, 3));
+        x.extend(watch(21_600, 60.0, B, 4));
+        let (cfg, off) = (StreamConfig::default(), 150.0 + between_s);
+        let read = Read {
+            beats: &stream::analyze_samples(&x[..90 * FS as usize], FS, &cfg).beats,
+            bph: 28_800,
+            lock_rate: None,
+            duration_s: off + 60.0,
+            sample_rate: FS,
+        };
+        let found = find(&read, &cfg, &|s, t| feed_held(&x, s, t)).unwrap();
+        let expected = [
+            (21_600, 90.0, 150.0),
+            (18_000, 150.0, off),
+            (21_600, off, off + 60.0),
+        ];
+        finds(&found, &expected);
     }
 }
 

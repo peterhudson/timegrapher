@@ -254,19 +254,17 @@ fn may_lock(
 }
 
 /// Where the sound of a watch at `bph` locked on to in `p` ends at the latest,
-/// samples: of the `pieces` one after another from `p`, with the last part
-/// Auto may lock on in at that rate, and then the next at another. A watch
-/// put on next can beat near enough to be numbered at `bph` too (17,280 at
-/// 18,000, Norm 262 on #3780).
+/// samples: with the first part after `p` Auto may lock on in at another
+/// rate, of the `pieces` one after another from it. A watch put on next can
+/// beat near enough to be numbered at `bph` too (17,280 at 18,000, Norm 262
+/// on #3780).
 fn heard_to(pieces: &[Piece], p: &Piece, bph: u32) -> usize {
     let from = pieces.partition_point(|q| q.from < p.from);
     let run = pieces[from..].chunk_by(|a, b| b.from < a.to).next();
     let run = run.unwrap_or_default();
-    let rates = || run.iter().flat_map(|q| &q.rates);
-    let own = rates().filter(|r| r.0 == bph).map(|r| r.1 .1).max();
-    let own = own.unwrap_or(p.to);
-    let next = rates().filter(|r| r.0 != bph && r.1 .1 > own);
-    let next = next.map(|r| r.1 .0.max(own)).min();
+    let rates = run.iter().flat_map(|q| &q.rates);
+    let next = rates.filter(|r| r.0 != bph && r.1 .1 > p.to);
+    let next = next.map(|r| r.1 .0.max(p.to)).min();
     next.unwrap_or(run.last().map_or(p.to, |q| q.to))
 }
 
