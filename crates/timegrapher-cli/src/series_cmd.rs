@@ -36,6 +36,19 @@ pub fn run(o: Options) -> Result<(), String> {
         .iter()
         .map(|w| crate::long::parse_wheel(w))
         .collect::<Result<_, _>>()?;
+    let read = crate::long::read_heard(
+        o.files,
+        crate::long::ClockArgs {
+            log: o.clock_log,
+            device: None,
+            card_ppm: None,
+        },
+        &o.stream,
+        o.lift,
+        o.train,
+        crate::long::HeardAt::series(o.check.rate_reading_s),
+    )?;
+    let lc = read.long_config(extra);
     let crate::long::Read {
         files,
         take: take_file,
@@ -44,7 +57,6 @@ pub fn run(o: Options) -> Result<(), String> {
         calibre,
         escape_teeth,
         clock_log,
-        wheels: take_wheels,
         log,
         length_s,
         clock: applied_clock,
@@ -55,34 +67,19 @@ pub fn run(o: Options) -> Result<(), String> {
         masked,
         stretches,
         wind_h,
+        time_out,
         ..
-    } = crate::long::read_heard(
-        o.files,
-        crate::long::ClockArgs {
-            log: o.clock_log,
-            device: None,
-            card_ppm: None,
-        },
-        &o.stream,
-        o.lift,
-        o.train,
-        o.check.rate_reading_s,
-    )?;
+    } = read;
     // `--wind-h`, else the take's own.
     let check = Config {
         wind_h: o.check.wind_h.or(wind_h),
+        time_out,
         ..o.check
     };
     // Read only where a watch is heard, as the app's panes read it
     // (#2480): each stretch heard no watch in is in `masked`, its heard
     // flags from readings over `reading_s`.
     let meshes = resolved_train.meshes();
-    let mut lc = LongConfig {
-        wheels: resolved_train.wheels(log.bph),
-        ..Default::default()
-    };
-    lc.wheels.extend(take_wheels);
-    lc.wheels.extend(extra);
     let clock = applied_clock.as_ref().map(|c| &c.fit);
     let (on_clock, bph_set) = (stretches.is_some(), stream_cfg.analysis.bph);
     let mut long = longrun::read_take(&log, clock, &breaks, on_clock, bph_set, &lc);
