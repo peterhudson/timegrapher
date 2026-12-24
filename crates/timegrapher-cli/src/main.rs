@@ -359,7 +359,7 @@ enum Command {
         #[arg(long)]
         calibre: Option<String>,
         /// Escape wheel teeth, used to name periodic components (default:
-        /// the calibre's, or both 15 and 20 when no calibre is given).
+        /// the calibre's; with neither, no escape wheel is named).
         #[arg(long, value_parser = parse_escape_teeth)]
         escape_teeth: Option<u32>,
         /// Another wheel to name, as NAME=SECONDS per turn (repeatable),
@@ -409,7 +409,7 @@ enum Command {
         #[arg(long)]
         calibre: Option<String>,
         /// Escape wheel teeth, used to name periodic components (default:
-        /// the calibre's, or both 15 and 20 when no calibre is given).
+        /// the calibre's; with neither, no escape wheel is named).
         #[arg(long, value_parser = parse_escape_teeth)]
         escape_teeth: Option<u32>,
         /// Another wheel to name, as NAME=SECONDS per turn (repeatable).
