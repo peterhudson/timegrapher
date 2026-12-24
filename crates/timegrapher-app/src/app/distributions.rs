@@ -1095,7 +1095,7 @@ mod source_tests {
     /// keeps its own (Walter on #3819).
     #[test]
     fn two_boxes_share_a_corner_both_leave_clear() {
-        use crate::fact_box::share_corner;
+        use crate::fact_box::{share_corner, Corner};
         let frame = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1200.0, 90.0));
         // A point across and a point down to one unit.
         let t = egui_plot::PlotTransform::new(
@@ -1110,18 +1110,21 @@ mod source_tests {
         let high = run(0, 1200, 5.0);
         let right = run(900, 1200, 5.0);
         let bottom = [run(0, 300, 5.0), run(0, 1200, 85.0)].concat();
-        let centres = |a: &[[f64; 2]], b: &[[f64; 2]]| {
+        // Where the boxes go, each drawn last in `was`, if it was.
+        let after = |a: &[[f64; 2]], b: &[[f64; 2]], was: [Option<Corner>; 2]| {
             let ctx = egui::Context::default();
             crate::theme::install(&ctx);
             let mut at = Vec::new();
             for _ in 0..3 {
                 let _ = ctx.run(Default::default(), |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        let boxes = [("Rate", a), ("Amplitude", b)].map(|(name, tops)| {
+                        let both = [("Rate", a, was[0]), ("Amplitude", b, was[1])];
+                        let boxes = both.map(|(name, tops, was)| {
                             let rows = ["Median", "Off the scale"]
                                 .map(|n| (n.to_string(), "1.0".to_string()));
                             let mut f = facts_box(ui, name, rows.to_vec(), Vec::new());
                             f.tops = tops.to_vec();
+                            f.was = was.map(|at| (2, at));
                             (f, t)
                         });
                         share_corner(ctx, &boxes);
@@ -1137,13 +1140,100 @@ mod source_tests {
             }
             at
         };
+        let centres = |a: &[[f64; 2]], b: &[[f64; 2]]| after(a, b, [None; 2]);
         let (top_left, top_right) = ((true, true), (false, true));
-        let bottom_right = (false, false);
+        let (bottom_left, bottom_right) = ((true, false), (false, false));
         assert_eq!(centres(&right, &right), [top_left; 2]);
         assert_eq!(centres(&high, &right), [bottom_right; 2]);
         assert_eq!(centres(&right, &high), [bottom_right; 2]);
         assert_eq!(centres(&bottom, &[]), [top_right; 2]);
         assert_eq!(centres(&high, &bottom), [bottom_right, top_right]);
+        // A top corner before a bottom one, where both are clear.
+        assert_eq!(centres(&run(0, 300, 5.0), &[]), [top_right; 2]);
+        // The bottom left, where it is the only one, under a high trace.
+        let but_left = [high.clone(), run(900, 1200, 60.0)].concat();
+        assert_eq!(centres(&but_left, &[]), [bottom_left; 2]);
+        // Boxes that agree stay, though the right, tried first, is clear.
+        let emptier_left = [high.clone(), run(900, 1200, 25.0)].concat();
+        assert_eq!(centres(&emptier_left, &emptier_left), [bottom_left; 2]);
+        // A trace 5 pt over the bottom boxes in two columns: too near to
+        // go there, clear enough to stay.
+        let near = run(0, 1200, 49.0);
+        let was = |at| [Some(Corner::BottomRight), Some(at)];
+        assert_eq!(
+            after(&high, &near, was(Corner::TopLeft)),
+            [bottom_right, top_left]
+        );
+        assert_eq!(
+            after(&high, &near, was(Corner::BottomRight)),
+            [bottom_right; 2]
+        );
+    }
+
+    /// The hover that gives every row is over the box where it is drawn,
+    /// in the corner shared, not where it would go alone (Vernon on #3819).
+    #[test]
+    fn the_hover_is_over_the_box_in_the_shared_corner() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        ctx.all_styles_mut(|s| {
+            s.interaction.tooltip_delay = 0.0;
+            s.interaction.show_tooltips_only_when_still = false;
+        });
+        // Along the top of the first plot; nothing in the second.
+        let high: Vec<[f64; 2]> = (0..=200).map(|i| [f64::from(i) / 200.0, 0.96]).collect();
+        let hovered = |right: bool| {
+            let mut pointer = None;
+            let mut said = false;
+            for _ in 0..5 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1200.0, 300.0),
+                    )),
+                    events: pointer.map(egui::Event::PointerMoved).into_iter().collect(),
+                    ..Default::default()
+                };
+                let out = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let boxes = [("Rate", high.clone()), ("Amplitude", Vec::new())].map(
+                            |(name, tops)| {
+                                let rows = ["Readings", "Median", "Middle 80%", "Off the scale"]
+                                    .map(|n| (n.to_string(), "1".to_string()));
+                                let mut f = facts_box(ui, name, rows.to_vec(), vec![2, 0]);
+                                f.tops = tops;
+                                let r = Plot::new(name)
+                                    .height(42.0)
+                                    .show_axes(false)
+                                    .default_x_bounds(0.0, 1.0)
+                                    .default_y_bounds(0.0, 1.0)
+                                    .show(ui, |p| {
+                                        f.plot_h = p.transform().frame().height();
+                                        p.add(f.clone());
+                                    });
+                                shed_hover(&r, &f);
+                                (f, r.transform)
+                            },
+                        );
+                        crate::fact_box::share_corner(ctx, &boxes);
+                        let plot = *boxes[1].1.frame();
+                        let x = if right {
+                            plot.right() - 20.0
+                        } else {
+                            plot.left() + 20.0
+                        };
+                        pointer = Some(egui::pos2(x, plot.center().y));
+                    });
+                });
+                said = out.shapes.iter().any(|c| match &c.shape {
+                    egui::Shape::Text(t) => t.galley.text().contains("Middle 80%: 1"),
+                    _ => false,
+                });
+            }
+            said
+        };
+        assert!(hovered(true));
+        assert!(!hovered(false));
     }
 
     /// Drawn in the pane, the boxes of every plot are in one corner, though
