@@ -20,8 +20,7 @@ pub(super) const NAME_PT: f32 = 19.0;
 const PENCIL: f32 = 14.0;
 const PENCIL_GAP: f32 = 6.0;
 
-/// Heights within this of each other are the same: two columns as
-/// short, or a card's height unchanged since last frame.
+/// Columns whose feet are within this of each other are as short.
 const SAME_H: f32 = 0.5;
 
 /// How many columns sit across `room`: as many as fit `least` wide, one
@@ -36,30 +35,33 @@ pub(super) fn grid_width(room: f32, cols: usize) -> f32 {
     (room - CARD_GAP * (cols - 1) as f32) / cols as f32
 }
 
-/// Where each card goes, given their `heights` in order: its column and
-/// its top. Each goes to the foot of the shortest column, the leftmost
+/// The shortest of the columns whose `feet` these are, the leftmost
 /// where two are as short.
-pub(super) fn masonry(heights: &[f32], cols: usize) -> Vec<(usize, f32)> {
-    let mut feet = vec![0.0_f32; cols.max(1)];
-    (heights.iter())
-        .map(|h| {
-            let mut c = 0;
-            for k in 1..feet.len() {
-                if feet[k] < feet[c] - SAME_H {
-                    c = k;
-                }
-            }
-            let top = feet[c];
-            feet[c] += h + CARD_GAP;
-            (c, top)
-        })
-        .collect()
+fn shortest(feet: &[f32]) -> usize {
+    let mut c = 0;
+    for k in 1..feet.len() {
+        if feet[k] < feet[c] - SAME_H {
+            c = k;
+        }
+    }
+    c
+}
+
+/// The column each of a grid's cells is in, how many columns there are,
+/// and the pass that drew them last.
+#[derive(Clone, Default)]
+struct Placed {
+    columns: Vec<usize>,
+    cols: usize,
+    pass: u64,
 }
 
 /// `n` cells in a masonry grid across the room left, each at least
 /// `least` wide, stretched edge to edge: `cell` draws cell `k` in its `w`.
-/// The cells' heights are last frame's (`id` keeps them); a frame whose
-/// heights changed is laid again before it is shown.
+/// Each goes to the foot of the shortest column as it is first drawn, and
+/// keeps that column (`id` remembers it) while the grid stays open with
+/// as many cells and columns: a card that grows moves only what is under
+/// it (#3455).
 pub(super) fn card_grid(
     ui: &mut egui::Ui,
     id: egui::Id,
@@ -70,14 +72,18 @@ pub(super) fn card_grid(
     let room = ui.available_width();
     let cols = grid_columns(room, least);
     let w = grid_width(room, cols);
-    let key = id.with(("grid heights", cols));
-    let mut was: Vec<f32> = ui.data(|d| d.get_temp(key)).unwrap_or_default();
-    was.resize(n, 0.0);
+    let pass = ui.ctx().cumulative_pass_nr();
+    let was: Placed = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+    let kept = was.columns.len() == n && was.cols == cols && was.pass + 1 >= pass;
     let origin = ui.cursor().min;
-    let mut heights = Vec::with_capacity(n);
-    let mut bottom = origin.y;
-    for (k, (col, top)) in masonry(&was, cols).into_iter().enumerate() {
-        let at = origin + Vec2::new(col as f32 * (w + CARD_GAP), top);
+    let mut feet = vec![0.0_f32; cols];
+    let mut columns = Vec::with_capacity(n);
+    for k in 0..n {
+        let col = match kept {
+            true => was.columns[k],
+            false => shortest(&feet),
+        };
+        let at = origin + Vec2::new(col as f32 * (w + CARD_GAP), feet[col]);
         let rect = egui::Rect::from_min_size(at, Vec2::new(w, f32::INFINITY));
         let mut child = ui.new_child(
             egui::UiBuilder::new()
@@ -87,22 +93,20 @@ pub(super) fn card_grid(
         );
         child.set_width(w);
         cell(&mut child, k, w);
-        let r = child.min_rect();
-        heights.push(r.height());
-        bottom = bottom.max(r.bottom());
+        feet[col] += child.min_rect().height() + CARD_GAP;
+        columns.push(col);
     }
-    ui.advance_cursor_after_rect(egui::Rect::from_min_max(
+    let bottom = feet.iter().fold(0.0_f32, |a, b| a.max(*b)) - CARD_GAP;
+    ui.advance_cursor_after_rect(egui::Rect::from_min_size(
         origin,
-        egui::pos2(origin.x + room, bottom),
+        Vec2::new(room, bottom.max(0.0)),
     ));
-    let moved = heights
-        .iter()
-        .zip(&was)
-        .any(|(h, w)| (h - w).abs() > SAME_H);
-    if moved {
-        ui.data_mut(|d| d.insert_temp(key, heights));
-        ui.ctx().request_discard("settings cards' heights changed");
-    }
+    let placed = Placed {
+        columns,
+        cols,
+        pass,
+    };
+    ui.data_mut(|d| d.insert_temp(id, placed));
 }
 
 /// A Settings card `w` wide, `add` drawn in it: first its
@@ -157,8 +161,9 @@ pub(super) fn head_icon(ui: &mut egui::Ui, icon: theme::Icon) -> egui::Response 
 /// A card's name as a field `w` wide, `id`'s, with a pencil 6 pt after
 /// its text as drawn (#3258): a click on the name or the pencil selects
 /// the whole name to type over. While it is edited the field takes all
-/// of `w` and the pencil hides. `hint` shows where `text` is empty;
-/// `hover` is both hovers. The field's response.
+/// of `w` and the pencil hides; not edited, a name too long for its room
+/// ends in "…", whole in its hover (#3280). `hint` shows where `text` is
+/// empty; `hover` is both hovers. The field's response.
 pub(super) fn name_field(
     ui: &mut egui::Ui,
     id: egui::Id,
@@ -194,19 +199,30 @@ pub(super) fn name_field(
         true => w,
         false => text_w.min(w - PENCIL_GAP - PENCIL).max(0.0),
     };
+    let cut = !editing && !text.is_empty() && text_w > field_w;
+    let whole = cut.then(|| format!("{text}\n\n{hover}"));
+    let mut ending = |ui: &egui::Ui, t: &dyn egui::TextBuffer, w: f32| {
+        let ink = ui.visuals().widgets.inactive.text_color();
+        let font = theme::display(NAME_PT);
+        let mut job = egui::text::LayoutJob::simple_singleline(t.as_str().into(), font, ink);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(w);
+        ui.fonts_mut(|f| f.layout_job(job))
+    };
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
+        let mut field = egui::TextEdit::singleline(text)
+            .id(id)
+            .font(theme::display(NAME_PT))
+            .hint_text(hint)
+            .frame(false)
+            .margin(egui::Margin::ZERO)
+            .desired_width(field_w);
+        if cut {
+            field = field.layouter(&mut ending);
+        }
         let r = ui
-            .add(
-                egui::TextEdit::singleline(text)
-                    .id(id)
-                    .font(theme::display(NAME_PT))
-                    .hint_text(hint)
-                    .frame(false)
-                    .margin(egui::Margin::ZERO)
-                    .desired_width(field_w),
-            )
-            .on_hover_text(hover);
+            .add(field)
+            .on_hover_text(whole.as_deref().unwrap_or(hover));
         if r.gained_focus() {
             ui.data_mut(|d| d.insert_temp(select, true));
         }
@@ -233,6 +249,58 @@ pub(super) fn name_field(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One pass of a grid of cells `heights` tall, `cols` across: each
+    /// cell's column and top as drawn.
+    fn drawn(ctx: &egui::Context, heights: &[f32], cols: usize) -> Vec<(usize, f32)> {
+        let least = 100.0;
+        let room = least * cols as f32 + CARD_GAP * (cols - 1) as f32;
+        let mut at = Vec::new();
+        let _ = ctx.run(Default::default(), |ctx| {
+            egui::Area::new(egui::Id::new("grid")).show(ctx, |ui| {
+                ui.set_width(room);
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                at.clear();
+                let o = ui.cursor().min;
+                card_grid(
+                    ui,
+                    egui::Id::new("cells"),
+                    least,
+                    heights.len(),
+                    |ui, k, w| {
+                        let p = ui.cursor().min - o;
+                        at.push(((p.x / (w + CARD_GAP)).round() as usize, p.y));
+                        ui.allocate_exact_size(Vec2::new(w, heights[k]), egui::Sense::hover());
+                    },
+                );
+            });
+        });
+        at
+    }
+
+    /// Where a grid just opened draws each card.
+    fn masonry(heights: &[f32], cols: usize) -> Vec<(usize, f32)> {
+        drawn(&egui::Context::default(), heights, cols)
+    }
+
+    /// A card that grows while the grid is open moves only the cards
+    /// under it, and covers none (#3455); the grid closed and opened
+    /// again fills from the shortest column afresh.
+    #[test]
+    fn a_card_that_grows_keeps_every_card_in_its_column() {
+        let ctx = egui::Context::default();
+        let before = [100.0, 110.0, 120.0, 50.0, 50.0];
+        let cols = |p: &[(usize, f32)]| p.iter().map(|c| c.0).collect::<Vec<_>>();
+        assert_eq!(cols(&drawn(&ctx, &before, 3)), [0, 1, 2, 0, 1]);
+        let grown = [200.0, 110.0, 120.0, 50.0, 50.0];
+        let placed = drawn(&ctx, &grown, 3);
+        assert_eq!(cols(&placed), [0, 1, 2, 0, 1]);
+        assert_eq!(placed[3].1, 200.0 + CARD_GAP, "under the grown card");
+        assert_eq!(placed[4].1, 110.0 + CARD_GAP, "not moved");
+        // A pass without it: closed.
+        let _ = ctx.run(Default::default(), |_| {});
+        assert_eq!(cols(&drawn(&ctx, &grown, 3)), [0, 1, 2, 1, 2]);
+    }
 
     /// The spec's case (Hugh 211 on #3340): a tall first card, then four
     /// short ones and the New tile, three across. Cards 2 to 5 go to
