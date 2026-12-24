@@ -6,7 +6,7 @@ name: Issue labels
 # required group is missing or wrong. A fixed bug gets `origin:regression` from
 # its pull request's "Introduced by #N" line. Logic and offline tests:
 # .github/ci/issue_labels.py. It checks out only main's copy of that file,
-# reads no issue text, and never comments.
+# reads no issue text but those pull requests' bodies, and never comments.
 on:
   issues:
     types: [opened, reopened, closed, labeled, unlabeled]

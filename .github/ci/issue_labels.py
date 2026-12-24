@@ -32,8 +32,10 @@ NEEDS_LABELS = "needs-labels"
 NEEDS_TRIAGE = "needs-triage"
 REGRESSION = "origin:regression"
 CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):? #(\d+)", re.I)
-# A line of its own, in a list or in bold too: "Introduced by #12 (#34)".
-INTRODUCED = re.compile(r"^[\s>*_-]*introduced by #\d+(.*)$", re.I | re.M)
+# A line of its own, in a list or in bold too: "Introduced by #12 (#34)". Only
+# with its capital, so a sentence wrapped at "introduced by" isn't one.
+INTRODUCED = re.compile(r"^[ \t>*_-]*Introduced by #\d+(.*)$", re.M)
+NAMED = re.compile(r"\(#\d+(?:, #\d+)*\)")
 TIMELINE_PAGES = 5
 
 
@@ -91,11 +93,17 @@ def was_triaged(events):
 def says_introduced(body, number):
     """True when this pull request closes the issue and says which one broke it.
 
-    One that closes several issues names those it means on the same line, as
-    in "Introduced by #12 (#34)"; with none named it can't be told which."""
+    The line can name the issues it means, as in "Introduced by #12 (#34)".
+    With none named it means the one issue closed; of several, it can't be
+    told which."""
     closes = set(CLOSES.findall(body))
-    lines = [closes & set(re.findall(r"#(\d+)", rest)) for rest in INTRODUCED.findall(body)]
-    return any(str(number) in (named or (closes if len(closes) == 1 else ())) for named in lines)
+    if str(number) not in closes:
+        return False
+    for rest in INTRODUCED.findall(body):
+        named = re.findall(r"\d+", " ".join(NAMED.findall(rest)))
+        if str(number) in named or not named and len(closes) == 1:
+            return True
+    return False
 
 
 def is_regression(events, number):

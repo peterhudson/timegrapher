@@ -97,16 +97,23 @@ class Regression(unittest.TestCase):
         self.assertFalse(self.says("Closes #34"))
         self.assertFalse(self.says("Part of #34\nIntroduced by #12"))
         self.assertFalse(self.says("Closes #345\nIntroduced by #12"))
+        self.assertTrue(self.says("Closes: #34\nIntroduced by #12"))
+        self.assertFalse(self.says("Prefixes #34\nIntroduced by #12"))
 
     def test_only_a_line_of_its_own_counts(self):
         self.assertFalse(self.says("Closes #34\nDesign gap. Not introduced by #12."))
         self.assertFalse(self.says("Closes #34\nIntroduced by #N"))
+        self.assertFalse(self.says("Closes #34\n\nThe stall was\nintroduced by #12? No."))
 
     def test_with_several_closed_the_line_names_its_own(self):
         body = "Closes #34\nCloses #35\nCloses #36\n"
         self.assertFalse(self.says(body + "Introduced by #12"))
         named = body + "Introduced by #12 (#34, #36)"
         self.assertEqual([self.says(named, n) for n in (34, 35, 36)], [True, False, True])
+
+    def test_a_line_that_names_another_issue_is_not_about_this_one(self):
+        self.assertFalse(self.says("Closes #34\nIntroduced by #12 (#35)"))
+        self.assertFalse(self.says("Closes #35\nIntroduced by #12 (#34)"))
 
     def test_another_pull_request_named_on_the_line_is_not_an_issue(self):
         self.assertTrue(self.says("Closes #34\nIntroduced by #12 (Settings) and #13"))
@@ -121,7 +128,7 @@ class Regression(unittest.TestCase):
 class Main(unittest.TestCase):
     """The whole run, on a made-up GitHub."""
 
-    def added(self, labels, state, reason):
+    def added(self, labels, state, reason, user=AGENT):
         sent = []
 
         class Api:
@@ -132,9 +139,10 @@ class Main(unittest.TestCase):
                 if method != "GET":
                     sent.append((method, body))
                 elif "timeline" in path:
-                    return cites("Closes #34\nIntroduced by #12")
+                    return cites("Closes #34\nIntroduced by #12") + [
+                        {"event": "unlabeled", "label": {"name": "needs-triage"}}]
                 else:
-                    return {"user": AGENT, "state": state, "state_reason": reason,
+                    return {"user": user, "state": state, "state_reason": reason,
                             "labels": [{"name": n} for n in labels]}
 
         env = {"ISSUE": "34", "ACTION": "closed", "REPOSITORY": "o/r", "GITHUB_TOKEN": "t",
@@ -146,7 +154,9 @@ class Main(unittest.TestCase):
     def test_a_bug_gets_the_label_once_fixed(self):
         label = [("POST", {"labels": ["origin:regression"]})]
         self.assertEqual(self.added(BUG, "closed", "completed"), label)
+        self.assertEqual(self.added(BUG, "closed", "completed", PERSON), label)
         self.assertEqual(self.added(BUG, "open", None), [])
+        self.assertEqual(self.added(BUG, "open", None, PERSON), [])
         self.assertEqual(self.added(BUG, "closed", "not_planned"), [])
         self.assertEqual(self.added({"type:factory", "area:ci"}, "closed", "completed"), [])
 
