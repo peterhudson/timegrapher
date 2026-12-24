@@ -2246,27 +2246,32 @@ fn press_in(
 
 /// A take saved by hand, with no watch open, takes the seconds heard since,
 /// at a new session as at a quit: it is there whole, and nothing is offered
-/// back (#3897).
+/// back. Quit Without Saving adds none (#3897).
 #[test]
 fn a_take_saved_by_hand_takes_its_last_seconds() {
-    for quit in [false, true] {
-        let (mut app, base, take, _tx) = recording_into_its_take(&format!("hand-{quit}"), |_| {});
+    type End = fn(&mut TimegrapherApp);
+    let new: End = |a| a.new_session();
+    let quit: End = |a| eframe::App::on_exit(a, None);
+    let declined: End = |a| a.bench_exit(true);
+    for (tag, end, whole_s) in [
+        ("new", new, 5.0),
+        ("quit", quit, 5.0),
+        ("no", declined, 3.0),
+    ] {
+        let (mut app, base, take, _tx) = recording_into_its_take(&format!("hand-{tag}"), |_| {});
         app.bench.recording.quick_listen = false;
         assert!(!app.kept_take() && app.bench.session.saved_to().is_some());
         let r = app.bench.session.recorder.as_mut().unwrap();
         r.write(&silence(2, 3)).unwrap();
         app.pause();
-        match quit {
-            true => eframe::App::on_exit(&mut app, None),
-            false => app.new_session(),
-        }
+        end(&mut app);
         assert!(
             unsaved::kept_sounds(&base.join("unsaved")).is_empty(),
-            "{quit}"
+            "{tag}"
         );
         let there = unsaved::kept_sounds(take.parent().unwrap());
         let whole: Vec<_> = there.iter().map(|k| k.duration_s).collect();
-        assert_eq!(whole, [Some(5.0)], "{quit}");
+        assert_eq!(whole, [Some(whole_s)], "{tag}");
         let _ = std::fs::remove_dir_all(&base);
     }
 }
