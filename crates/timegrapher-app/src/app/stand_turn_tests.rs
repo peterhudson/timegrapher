@@ -1227,9 +1227,11 @@ fn a_flagged_reading_keeps_its_note_with_the_take() {
     app.bench.session.recorder = Some(r);
     // Kept as its analysis alone first, then with its sound: both have it.
     app.start_analysis_save(&base.join("analysis"));
+    // Only that save is polled: the fake input, silent for over 3 s on a
+    // slow computer, would count as failed.
     let since = Instant::now();
     while app.bench.keeping.analysis_save.is_some() && since.elapsed().as_secs() < 120 {
-        app.poll();
+        app.poll_analysis_save();
         std::thread::sleep(Duration::from_millis(5));
     }
     let (analysis, _) = app.bench.keeping.analysis_kept_to.clone().expect("kept");
