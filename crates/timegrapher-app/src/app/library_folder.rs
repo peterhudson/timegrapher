@@ -4,6 +4,7 @@ use super::*;
 use crate::watches::Recording;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
+use timegrapher_core::library::TAKE_OVER_EVERY;
 use timegrapher_core::recorder;
 
 /// Saved takes whose hours are still WAVs (saved before hours were kept
@@ -309,6 +310,38 @@ impl TimegrapherApp {
         self.read_clocks_later(ctx);
     }
 
+    /// While another copy of the app has the Watches folder open, ask each
+    /// [`TAKE_OVER_EVERY`] whether it has ended: this copy then takes the
+    /// folder over, and does there what a launch does (#3491).
+    pub(super) fn take_over_library(&mut self, ctx: &egui::Context) {
+        let Ok(Some(l)) = &mut self.library else {
+            return;
+        };
+        if !l.held_elsewhere() || self.library_moving.is_some() {
+            return;
+        }
+        ctx.request_repaint_after(TAKE_OVER_EVERY);
+        let asked = self.take_over_asked;
+        if asked.is_some_and(|t| t.elapsed() < TAKE_OVER_EVERY) {
+            return;
+        }
+        self.take_over_asked = Some(Instant::now());
+        let why = l.read_only.clone();
+        if !l.take_over() {
+            return;
+        }
+        // What was refused for it ("Quick Listen can't keep its take: …")
+        // is no longer so.
+        self.message
+            .take_if(|(m, _)| why.is_some_and(|w| m.contains(&w)));
+        applog::info("The other copy of the app closed: this one can change the watches now");
+        self.stop_cut_short_plans();
+        if self.wav_keep.is_none() {
+            self.keep_saved_wavs();
+        }
+        ctx.request_repaint();
+    }
+
     /// Read on the reading thread the clocks of the takes the library's
     /// scans left for later, so no frame waits on a take's sound (#2413);
     /// once they are read, the library is scanned again for their
@@ -601,6 +634,67 @@ impl TimegrapherApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The copy of the app left open when the other closes takes the
+    /// Watches folder over with no click (#3491), and then does what a
+    /// launch does there: a saved hour still a WAV is kept as FLAC.
+    #[test]
+    fn the_copy_left_open_takes_the_watches_folder_over() {
+        let base = std::env::temp_dir().join(format!("tg-app-take-over-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("Timegrapher Data");
+        let other = library::Library::create(&root).unwrap();
+        let dir = root.join(library::UNSORTED).join(library::TAKES).join("t");
+        std::fs::create_dir_all(&dir).unwrap();
+        let audio = timegrapher_core::audio::Audio {
+            samples: vec![0.1; 8000],
+            sample_rate: 8000,
+        };
+        timegrapher_core::audio::write_wav(&dir.join("audio-001.wav"), &audio).unwrap();
+        let record = r#"{"segments": ["audio-001.wav"]}"#;
+        std::fs::write(dir.join("session.json"), record).unwrap();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.use_library(Some(root.clone()));
+        let read_only = |app: &TimegrapherApp| match &app.library {
+            Ok(Some(l)) => l.read_only.is_some(),
+            _ => unreachable!(),
+        };
+        let ctx = egui::Context::default();
+        let ask = |app: &mut TimegrapherApp| {
+            app.take_over_asked = None;
+            let _ = ctx.run(egui::RawInput::default(), |ctx| app.take_over_library(ctx));
+        };
+        for _ in 0..3 {
+            ask(&mut app);
+        }
+        assert!(read_only(&app) && app.wav_keep.is_none(), "still held");
+        assert!(!app.quick_listen_ready(true), "refused, and said");
+        assert!(app.message.is_some());
+        drop(other);
+        ask(&mut app);
+        // Asked again only once the time is up, not each frame.
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.take_over_library(ctx));
+        assert!(read_only(&app));
+        // Never while a move is under way.
+        let (_tx, rx) = mpsc::channel();
+        app.library_moving = Some((base.join("moved"), rx));
+        ask(&mut app);
+        assert!(read_only(&app));
+        app.library_moving = None;
+        ask(&mut app);
+        assert!(!read_only(&app));
+        assert_eq!(app.message, None, "said no longer");
+        let t = Instant::now();
+        while app.wav_keep.is_some() && t.elapsed().as_secs() < 30 {
+            app.poll_wav_keep();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(dir.join("audio-001.flac").is_file());
+        assert!(!dir.join("audio-001.wav").exists());
+        assert!(!read_only(&app), "kept when the folder is read again");
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     /// The app opens its library leaving a changed take's clock for later
     /// (#2413), reads it on the reading thread (not for the take being
