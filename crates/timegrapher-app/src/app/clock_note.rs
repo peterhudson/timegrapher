@@ -57,7 +57,10 @@ impl ClockNote {
         match &self.state {
             State::Measuring {
                 heard_s, needed_s, ..
-            } => format!("{:.0}%", (heard_s / needed_s * 100.0).floor().min(99.0)),
+            } if heard_s < needed_s => {
+                format!("{:.0}%", (heard_s / needed_s * 100.0).floor())
+            }
+            State::Measuring { .. } => "99%".into(),
             State::Ready(_) => "Keep".into(),
         }
     }
