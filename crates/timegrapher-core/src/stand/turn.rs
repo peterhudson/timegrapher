@@ -58,6 +58,7 @@ use super::geometry::{
     EDGE_SLACK_DEG,
 };
 use super::live::Live;
+use super::note::Fault;
 use super::port;
 use super::setup::{angle_words, Pose};
 use super::store::{StandId, StandStore};
@@ -368,27 +369,29 @@ impl ReadBack {
             || self.off_plan_deg.is_none_or(|d| d > REST_DEG)
     }
 
-    /// What the test's notes say of the reading of the position labelled
-    /// `label`, when it is flagged: how far the stand moved while it was
+    /// Why the reading is flagged: how far the stand moved while it was
     /// measured, or that it left its limits. None when it isn't flagged.
-    pub(crate) fn note(&self, label: &str) -> Option<String> {
+    pub(crate) fn fault(&self) -> Option<Fault> {
         if !self.flagged() {
             return None;
         }
-        let moved = [self.tilt_moved_deg, self.rotation_moved_deg];
-        let drifted = moved.iter().any(|m| m.is_some_and(|d| d > READBACK_DEG));
-        Some(match moved {
-            [Some(_), Some(_)] if !drifted => format!(
-                "{label}: the stand was {:.1}° from this position as it was measured, more than \
-                 the {REST_DEG:.0}° a reading allows.",
-                self.off_plan_deg.unwrap_or(f64::INFINITY)
-            ),
-            [Some(t), Some(r)] => format!(
-                "{label}: the stand moved {:.1}° while this position was measured, more than \
-                 the {READBACK_DEG:.0}° a reading allows.",
-                t.max(r)
-            ),
-            _ => format!("{label}: the stand left its limits while this position was measured."),
+        let (Some(t), Some(r), Some(off)) = (
+            self.tilt_moved_deg,
+            self.rotation_moved_deg,
+            self.off_plan_deg,
+        ) else {
+            return Some(Fault::LeftLimits);
+        };
+        Some(if t.max(r) > READBACK_DEG {
+            Fault::Moved {
+                deg: t.max(r),
+                allowed_deg: READBACK_DEG,
+            }
+        } else {
+            Fault::OffPosition {
+                deg: off,
+                allowed_deg: REST_DEG,
+            }
         })
     }
 }
@@ -643,11 +646,10 @@ impl Turner {
         self.begin_reading().map_err(|e| self.lost(e).to_string())
     }
 
-    /// The reading of the position labelled `label` ends
-    /// ([`Turner::end_reading`]): its note when it is flagged, None when
-    /// both servos held. A reading that couldn't be read back is flagged
-    /// too: the stand may have moved during it.
-    pub fn reading_ends(&mut self, label: &str) -> Option<String> {
+    /// The reading ends ([`Turner::end_reading`]): its fault when it is
+    /// flagged, None when both servos held. A reading that couldn't be
+    /// read back is flagged too: the stand may have moved during it.
+    pub fn reading_ends(&mut self) -> Option<Fault> {
         match self.end_reading() {
             Ok(r) => {
                 // A flagged read-back is a stand that moved or isn't where
@@ -655,13 +657,11 @@ impl Turner {
                 if let (true, Some(id)) = (r.flagged(), &self.id) {
                     forget(id);
                 }
-                r.note(label)
+                r.fault()
             }
-            Err(e) => Some(format!(
-                "{label}: the stand couldn't be read back after this position was measured \
-                 ({}), so it may have moved.",
-                self.lost(e)
-            )),
+            Err(e) => Some(Fault::NotReadBack {
+                why: self.lost(e).to_string(),
+            }),
         }
     }
 

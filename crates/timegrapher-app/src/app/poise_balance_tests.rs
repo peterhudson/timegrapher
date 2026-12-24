@@ -2090,6 +2090,51 @@ fn a_kept_test_that_cant_be_read_says_so() {
     cleared(k);
 }
 
+/// A trial file that can't be read, or is gone, takes the answer away, and
+/// put back as it was brings it back with nothing else changed (#3495). No
+/// sound: the kept test's figures are given, not read.
+#[test]
+fn a_trial_file_put_back_is_looked_at_again() {
+    let ctx = egui::Context::default();
+    let (mut app, base, w) = with_library("3495");
+    let take = w.join(library::TAKES).join("2026-11-01 10.00");
+    std::fs::create_dir_all(&take).unwrap();
+    std::fs::write(take.join(MANIFEST), "").unwrap();
+    let mark = timegrapher_core::poise_test::Mark::new(None, None, Path::new(""));
+    std::fs::write(take.join(library::POISE_TEST_FILE), mark.text()).unwrap();
+    let trial = KeptTrial::new(0.0, Act::Removed, &Balance::new(Kind::PlainRim)).unwrap();
+    match &app.library {
+        Ok(Some(lib)) => lib.keep_trial(&take, &trial).unwrap(),
+        _ => panic!("no library"),
+    }
+    app.scan_library();
+    let answer = |app: &mut TimegrapherApp| {
+        // The trial looked for, then the kept test read.
+        app.poise_balance_in(&ctx, &[], Some(180.0));
+        let st = &mut app.bench.test.poise_trial;
+        (st.rx, st.read) = (None, Some(Ok(vec![state(20.0, 0.0)])));
+        app.poise_balance_in(&ctx, &[], Some(180.0)).trial
+    };
+    let file = take.join(balance_core::TRIAL_FILE);
+    let text = std::fs::read_to_string(&file).unwrap();
+    // The first unreadable from the start, before any trial was found.
+    for bad in [Some("not a trial"), None] {
+        match bad {
+            Some(t) => std::fs::write(&file, t).unwrap(),
+            None => std::fs::remove_file(&file).unwrap(),
+        }
+        app.message = None;
+        assert_eq!(answer(&mut app), None, "{bad:?}");
+        assert_eq!(said(&app).contains("can't be read"), bad.is_some());
+        // Said once, not on every frame.
+        app.message = None;
+        assert_eq!((answer(&mut app), said(&app)), (None, ""), "{bad:?}");
+        std::fs::write(&file, &text).unwrap();
+        assert_eq!(answer(&mut app).as_ref(), Some(&trial), "{bad:?}: back");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// The wind of the test on show written outside the app reaches the
 /// answer when the Watches folder is next scanned, though its session
 /// file was seen to change before that (#3427).

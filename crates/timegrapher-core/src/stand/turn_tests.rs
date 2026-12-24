@@ -527,26 +527,38 @@ fn a_flagged_reading_gets_a_note_and_a_held_one_none() {
         rotation_moved_deg: Some(1.0),
         off_plan_deg: Some(0.4),
     };
-    assert_eq!(held.note("DU"), None);
+    assert_eq!(held.fault(), None);
     let moved = ReadBack {
         rotation_moved_deg: Some(1.4),
         ..held.clone()
     };
     assert_eq!(
-        moved.note("DU").as_deref(),
+        moved.fault().map(|f| f.words("DU")).as_deref(),
         Some("DU: the stand moved 1.4° while this position was measured, more than the 1° a reading allows.")
+    );
+    // Moved just as far as is allowed: only where it ended is wrong.
+    let off = ReadBack {
+        off_plan_deg: Some(2.5),
+        ..held.clone()
+    };
+    assert_eq!(
+        off.fault(),
+        Some(crate::stand::note::Fault::OffPosition {
+            deg: 2.5,
+            allowed_deg: 2.0
+        })
     );
     let left = ReadBack {
         tilt_moved_deg: None,
         ..held
     };
     assert_eq!(
-        left.note("DU").as_deref(),
+        left.fault().map(|f| f.words("DU")).as_deref(),
         Some("DU: the stand left its limits while this position was measured.")
     );
     // No reading started: it can't be read back, so it is flagged.
     let (mut t, _, _) = wide();
-    let note = t.reading_ends("DU").unwrap();
+    let note = t.reading_ends().unwrap().words("DU");
     assert!(
         note.starts_with("DU: the stand couldn't be read back"),
         "{note}"
@@ -560,12 +572,12 @@ fn reading_ends_notes_only_a_reading_the_stand_moved_during() {
     let (mut t, w, _) = wide();
     t.turn(Position::CH).unwrap();
     t.reading_starts().unwrap();
-    assert_eq!(t.reading_ends("CH"), None);
+    assert_eq!(t.reading_ends(), None);
     t.reading_starts().unwrap();
     let at = w.bus.bus().position(ROTATION).unwrap();
     // 2° by hand: 23 counts.
     w.bus.bus().turn_by_hand(ROTATION, at + 23);
-    let note = t.reading_ends("CH").unwrap();
+    let note = t.reading_ends().unwrap().words("CH");
     assert!(note.contains("moved 2.0°"), "{note}");
 }
 
@@ -583,7 +595,7 @@ fn a_knock_across_the_gap_is_noted_by_the_shorter_way_round() {
     w.bus
         .bus()
         .turn_by_hand(ROTATION, (at + 546) % COUNTS_PER_TURN);
-    let note = t.reading_ends("CU").unwrap();
+    let note = t.reading_ends().unwrap().words("CU");
     assert!(note.contains("moved 48.0°"), "{note}");
 }
 
@@ -790,7 +802,7 @@ fn the_public_turn_takes_any_stop() {
         .unwrap();
     let at = || [TILT, ROTATION].map(|id| w.bus.bus().position(id));
     t.reading_starts().unwrap();
-    assert_eq!(t.reading_ends("Wrist Out"), None);
+    assert_eq!(t.reading_ends(), None);
     let before = at();
     let refused = t
         .turn(Stop::typed("Wrist Out", 0.0, 305.0).unwrap())
@@ -1234,7 +1246,7 @@ fn a_reading_that_ends_off_the_planned_position_is_flagged() {
             .max(back.rotation_moved_deg.unwrap());
         assert!(moved <= READBACK_DEG, "{moved}");
         assert_eq!(
-            back.note("3U").as_deref(),
+            back.fault().map(|f| f.words("3U")).as_deref(),
             Some("3U: the stand was 2.5° from this position as it was measured, more than the 2° a reading allows.")
         );
     }
@@ -1345,7 +1357,7 @@ fn a_miss_or_a_lost_reply_asks_again_and_a_refusal_doesnt() {
     for _ in 0..8 {
         w.bus.bus().queue_fault(Fault::Drop);
     }
-    let note = lost.reading_ends("3 down").unwrap();
+    let note = lost.reading_ends().unwrap().words("3 down");
     assert!(note.contains("couldn't be read back"), "{note}");
     assert!(!lost.confirmed(), "a read-back lost");
 }
@@ -1371,7 +1383,7 @@ fn a_knock_during_a_reading_asks_again() {
     t.reading_starts().unwrap();
     let at = w.bus.bus().position(TILT).unwrap();
     assert!(w.bus.bus().turn_by_hand(TILT, at + 40));
-    let note = t.reading_ends("3 down").unwrap();
+    let note = t.reading_ends().unwrap().words("3 down");
     assert!(note.contains("while this position was measured"), "{note}");
     assert!(!t.confirmed());
     assert!(t
