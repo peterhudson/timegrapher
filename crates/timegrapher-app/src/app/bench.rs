@@ -456,6 +456,8 @@ impl TimegrapherApp {
         if (streamed || asked) && self.kept_take() {
             self.save_again();
             self.wait_for_save();
+        } else if !answered {
+            self.save_last_seconds();
         }
         // A plan stopped by this notes its take while it is still held.
         self.finish_stop();

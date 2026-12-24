@@ -2151,3 +2151,180 @@ fn the_cards_settle_line_writes_its_length_as_the_field_does() {
         position_card::settle_hint(20.0).starts_with("Each change of position settles for 20 s (")
     );
 }
+
+/// A new session deletes sound never saved where the user said it may go,
+/// by Don't Save or a test's Throw Away, where a test's stand failed before
+/// it began, and a Quick Listen's; anything else over 5 s is kept for the
+/// next start. An answer holds for the recording it was about alone (#3897).
+#[test]
+fn sound_the_user_let_go_is_not_offered_again() {
+    type End = fn(&mut TimegrapherApp);
+    let new: End = |a| a.new_session();
+    let dont_save: End = |a| {
+        a.confirm = Some(Confirm::NewSession);
+        press_in(a, "Don't Save", |a, ctx| a.confirm_dialog(ctx));
+    };
+    let throw_away: End = |a| {
+        a.bench.test.test_keep = Some(TestKeep::Positions);
+        press_in(a, "Throw Away", |a, ctx| a.test_keep_dialog(ctx));
+    };
+    let before_begun: End = |a| a.stopped_before_begun("Cycle", "The stand stopped", false);
+    let quick: End = |a| {
+        a.bench.recording.quick_listen = true;
+        a.new_session()
+    };
+    let another: End = |a| {
+        let dir = std::path::PathBuf::from("another recording");
+        a.bench.keeping.let_go = Some((dir, false));
+        a.new_session()
+    };
+    for (tag, end, secs, kept) in [
+        ("nobody asked", new, 6, 1),
+        ("under 5 s", new, 4, 0),
+        ("dont save", dont_save, 6, 0),
+        ("throw away", throw_away, 6, 0),
+        ("before begun", before_begun, 6, 0),
+        ("quick listen", quick, 6, 0),
+        ("another's answer", another, 6, 1),
+    ] {
+        let base = std::env::temp_dir().join(format!("tg-app-let-go-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.bench.recording.quick_listen = false;
+        app.bench.session.listen();
+        let mut r = Recorder::start(&base.join("unsaved"), app.info("", 48000, 16)).unwrap();
+        r.write(&silence(secs, 0)).unwrap();
+        app.bench.session.recorder = Some(r);
+        app.bench
+            .session
+            .pause(f64::from(secs as u32))
+            .unwrap()
+            .unwrap();
+        end(&mut app);
+        assert!(app.bench.session.recorder.is_none(), "{tag}: a new session");
+        let found = unsaved::kept_sounds(&base.join("unsaved"));
+        assert_eq!(found.len(), kept, "{tag}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// Press `button` in the dialog `draw` shows.
+fn press_in(
+    app: &mut TimegrapherApp,
+    button: &str,
+    draw: impl Fn(&mut TimegrapherApp, &egui::Context),
+) {
+    let ctx = super::tests::themed();
+    let mut at = None;
+    for frame in 0..4 {
+        let mut events = Vec::new();
+        if let Some(pos) = at.filter(|_| frame == 3) {
+            events.push(egui::Event::PointerMoved(pos));
+            events.extend([true, false].map(|pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            }));
+        }
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| draw(app, ctx));
+        if frame < 3 {
+            at = out.shapes.iter().find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == button => {
+                    Some(t.galley.rect.translate(t.pos.to_vec2()).center())
+                }
+                _ => None,
+            });
+            assert!(frame == 0 || at.is_some(), "no {button}");
+        }
+    }
+}
+
+/// A take saved by hand, with no watch open, takes the seconds heard since,
+/// at a new session as at a quit: it is there whole, and nothing is offered
+/// back (#3897).
+#[test]
+fn a_take_saved_by_hand_takes_its_last_seconds() {
+    for quit in [false, true] {
+        let (mut app, base, take, _tx) = recording_into_its_take(&format!("hand-{quit}"), |_| {});
+        app.bench.recording.quick_listen = false;
+        assert!(!app.kept_take() && app.bench.session.saved_to().is_some());
+        let r = app.bench.session.recorder.as_mut().unwrap();
+        r.write(&silence(2, 3)).unwrap();
+        app.pause();
+        match quit {
+            true => eframe::App::on_exit(&mut app, None),
+            false => app.new_session(),
+        }
+        assert!(
+            unsaved::kept_sounds(&base.join("unsaved")).is_empty(),
+            "{quit}"
+        );
+        let there = unsaved::kept_sounds(take.parent().unwrap());
+        let whole: Vec<_> = there.iter().map(|k| k.duration_s).collect();
+        assert_eq!(whole, [Some(5.0)], "{quit}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// A take deleted in the Watches view whose last save had failed: the sound
+/// it lacks goes with it (#3897).
+#[test]
+fn a_take_deleted_after_its_last_save_failed_leaves_nothing() {
+    let (mut app, base, take, _tx) = recording_into_its_take("deleted-lacking", |_| {});
+    let r = app.bench.session.recorder.as_mut().unwrap();
+    r.write(&silence(2, 3)).unwrap();
+    // Its session file can't be put in place.
+    std::fs::remove_file(take.join(MANIFEST)).unwrap();
+    std::fs::create_dir_all(take.join(MANIFEST).join("in its place")).unwrap();
+    app.stop_listening();
+    app.wait_for_save();
+    assert_eq!(app.unsaved_s(), 2.0);
+    app.answer_take_ask(watches::Ask::Delete {
+        take: take.clone(),
+        bytes: 0,
+    });
+    assert!(app.bench.session.recorder.is_none());
+    let found = unsaved::kept_sounds(&base.join("unsaved"));
+    assert!(found.is_empty(), "{} left", found.len());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Seconds heard for a watch and never saved, too few to ask about, make no
+/// take in it as a new session begins (#3897).
+#[test]
+fn a_new_session_saves_no_take_of_a_few_seconds_never_saved() {
+    let (mut app, base, _take, _tx) = recording_into_its_take("few-never-saved", |_| {});
+    let Ok(Some(lib)) = &mut app.library else {
+        panic!("no library")
+    };
+    lib.add(&library::Watch::new("Pepsi")).unwrap();
+    app.stop_listening();
+    app.wait_for_save();
+    app.new_session();
+    let pepsi = match &app.library {
+        Ok(Some(l)) => l.watches[0].watch.id.clone(),
+        _ => panic!(),
+    };
+    app.pick_watch(&pepsi);
+    app.bench.recording.quick_listen = false;
+    app.bench.session.listen();
+    let mut r = Recorder::start(&base.join("unsaved"), app.info("", 48000, 16)).unwrap();
+    r.write(&silence(3, 50)).unwrap();
+    app.bench.session.recorder = Some(r);
+    app.bench.session.pause(3.0).unwrap().unwrap();
+    assert!(app.kept_take() && app.bench.session.saved_to().is_none());
+    app.new_session();
+    let takes = base
+        .join("Timegrapher Data")
+        .join("Pepsi")
+        .join(library::TAKES);
+    let made = std::fs::read_dir(&takes).map_or(0, |d| d.count());
+    assert_eq!(made, 0);
+    assert!(unsaved::kept_sounds(&base.join("unsaved")).is_empty());
+    let _ = std::fs::remove_dir_all(&base);
+}

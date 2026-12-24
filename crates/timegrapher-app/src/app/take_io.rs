@@ -2098,17 +2098,21 @@ impl TimegrapherApp {
     pub(super) fn stop_to_let_go(&mut self) -> Option<(String, bool)> {
         self.message = None;
         self.stop();
-        if self.unsaved_s() > 0.0
-            && self.bench.session.saved_to().is_some()
-            && !self.saved_copy_gone()
-            && !self.said_may_go()
-            && self.kept_take()
-        {
-            self.save_again();
-            self.wait_for_save();
+        if !self.said_may_go() {
+            self.save_last_seconds();
         }
         let failed = self.bench.session.recording_fault().is_some();
         self.message.clone().filter(|_| failed)
+    }
+
+    /// Add the seconds a stopped take lacks to where it was saved, by hand
+    /// too, and wait: never to one known gone, nor a first save (#3897).
+    pub(super) fn save_last_seconds(&mut self) {
+        let saved = self.bench.session.saved_to().is_some();
+        if saved && self.unsaved_s() > 0.0 && !self.saved_copy_gone() {
+            self.save_again();
+            self.wait_for_save();
+        }
     }
 
     /// Cancel the opening under way: nothing is opened, and the window no
