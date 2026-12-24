@@ -159,17 +159,11 @@ impl TimegrapherApp {
 
     /// The stand couldn't turn the watch back after Set Up: nothing heard
     /// from here is in the position named, so what listens stops, a test
-    /// by its own rule for a stand that fails, and a plan with its step
-    /// (#3625).
+    /// by its own rule for a stand that fails (#3625).
     fn not_turned_back(&mut self, why: String) {
         let said = reserve_cycle::couldnt_turn(&why);
         if self.guided_running() {
             return self.stand_failed(why);
-        }
-        if self.reserve_running() && self.plan_running() {
-            // The plan stops on it, saying why.
-            self.bench.test.reserve_fault = Some(said);
-            return self.plan_ends_reserve();
         }
         let said = match self.reserve_running() {
             true => format!("The Power Reserve Test stopped\n{said}"),
@@ -277,7 +271,7 @@ impl TimegrapherApp {
         let now = self.heard_now().map(|n| n + late);
         if let (Some(from), Some(at)) = (self.now_known(now), now) {
             self.bench.session.settle_after_turn(from, at);
-            self.bench.take.rev.breaks += 1;
+            self.settles_changed();
         }
     }
 
@@ -442,7 +436,7 @@ impl TimegrapherApp {
     fn never_moved(&mut self, picked: (f64, f64), at: Position) {
         let written = self.bench.session.take_back_moves(picked, at);
         self.bench.take.position = at;
-        self.bench.take.rev.breaks += 1;
+        self.settles_changed();
         if let Err(e) = written {
             self.session_write_failed(&e);
         }
@@ -464,7 +458,7 @@ impl TimegrapherApp {
                 Some(from) => session.settle_after_turn(from, at),
                 None => session.start_settle(at),
             }
-            self.bench.take.rev.breaks += 1;
+            self.settles_changed();
         }
     }
 
@@ -485,7 +479,7 @@ impl TimegrapherApp {
     pub(super) fn held_settling(&mut self, now: Option<f64>) {
         if let Some(at) = now.filter(|_| self.settles_now()) {
             if self.bench.session.settle_through(at) {
-                self.bench.take.rev.breaks += 1;
+                self.settles_changed();
             }
         }
     }

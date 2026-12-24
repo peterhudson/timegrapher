@@ -575,10 +575,10 @@ fn every_toolbar_keeps_to_one_row_and_folds_only_when_narrow() {
     if !folded_at_narrow.contains(&Pane::Strip) {
         wrong.push(format!("{} at 420 pt: no \"…\" menu", Pane::Strip.title()));
     }
-    // The Positions menu on 10, the wider of the two standard picks,
-    // keeps the row whole at 1000 pt too (Hugh 168). My List is left out
-    // while its folds are open on #3101.
-    app.bench.test.positions_list = crate::guided::List::Ten;
+    // The positions picker on 10, its widest count, keeps the row whole at
+    // 1000 pt too (Hugh 168).
+    use timegrapher_core::plan::picks;
+    app.bench.test.test_positions = picks::kept(&picks::ORDER);
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1000.0, 700.0));
     for _ in 0..4 {
         let input = egui::RawInput {

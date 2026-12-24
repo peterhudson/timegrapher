@@ -5,8 +5,7 @@
 //! ([`plan::next`]); nothing here compares a figure with a number.
 
 use super::*;
-use timegrapher_core::plan::{until, RunDownPositions, Step};
-use timegrapher_core::power_reserve::cycle::Cycle;
+use timegrapher_core::plan::{until, Step};
 use timegrapher_core::session::Position as CorePosition;
 
 /// The Cycle under way's reads: its step, the figures kept of its closed
@@ -20,12 +19,10 @@ pub(super) struct LiveReads {
 /// The Cycle step under way, as its visits are read.
 struct CycleStep {
     i: usize,
-    /// Its Settle and Each Position, seconds.
-    timings: (f64, f64),
+    /// Its Each Position, seconds.
+    each_s: f64,
     /// The positions a round visits.
     positions: Vec<CorePosition>,
-    /// Whether it stays at the position the watch was in as it began.
-    current: bool,
 }
 
 impl TimegrapherApp {
@@ -46,9 +43,8 @@ impl TimegrapherApp {
     fn refresh_live_reads(&mut self, now: f64) {
         let Some(CycleStep {
             i,
-            timings: (settle_s, each_s),
+            each_s,
             positions,
-            current,
         }) = self.cycle_under_way()
         else {
             return;
@@ -56,17 +52,13 @@ impl TimegrapherApp {
         let Some(t) = self.bench.test.reserve.as_ref() else {
             return;
         };
-        // At the current position no stand turns the watch, so the run
-        // keeps no visits: it is one, from where it began (#3423).
-        let whole_run =
-            (current.then(|| Cycle::start(&positions, settle_s, each_s, t.began_s))).flatten();
-        let Some(c) = t.cycle.as_ref().or(whole_run.as_ref()) else {
+        let Some(c) = t.cycle.as_ref() else {
             return;
         };
         let k = positions.len();
-        // A stand's visit is read as far as the stand was last read in
-        // place (#3415); with no stand's visits, to now.
-        let end = (t.cycle.as_ref()).map_or(t.now_s, |c| c.read_to(t.now_s));
+        // A visit is read as far as the stand was last read in place
+        // (#3415).
+        let end = c.read_to(t.now_s);
         let spans = t.heard.spans(c.visits(), k, each_s, end);
         let Some(live) = self.bench.recording.live.as_ref() else {
             return;
@@ -134,18 +126,14 @@ impl TimegrapherApp {
             .iter()
             .position(|s| s.began.is_some() && s.ended.is_none())?;
         let step = r.run.plan.steps.get(i)?;
-        let Step::Cycle {
-            positions, until, ..
-        } = step
-        else {
+        let Step::Cycle { until, .. } = step else {
             return None;
         };
         let read = !step.holds() && *until != until::Until::Stops;
         read.then(|| CycleStep {
             i,
-            timings: step.timings(),
+            each_s: step.timings().1,
             positions: r.run.positions(i),
-            current: *positions == RunDownPositions::Current,
         })
     }
 

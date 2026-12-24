@@ -683,17 +683,17 @@ pub(super) fn chart_key(
 
 /// A chart's key, right to left from its top right corner: each name
 /// after its line's [`paint_swatch`]. Left out where it would reach left
-/// of `clear_of`, so what is painted there stays whole (#1063); whether
-/// it was painted.
+/// of `clear_of`, so what is painted there stays whole (#1063); its plate
+/// where it was painted, for a name to keep off.
 pub fn paint_key(
     painter: &egui::Painter,
     frame: egui::Rect,
     key: &[(&str, Color32, Option<Color32>)],
     (ui, clear_of): (&egui::Ui, f32),
     pal: &theme::Palette,
-) -> bool {
+) -> Option<egui::Rect> {
     if key.is_empty() {
-        return true;
+        return None;
     }
     let font = egui::TextStyle::Small.resolve(ui.style());
     let galleys: Vec<_> = key
@@ -711,20 +711,17 @@ pub fn paint_key(
     let right = frame.right() - 6.0;
     let left = right - width - 4.0;
     if left < clear_of {
-        return false;
+        return None;
     }
     let top = frame.top() + 3.0;
     let y = top + h / 2.0;
     // On a backing of the card's colour, so the lines under it don't
     // muddle it.
-    painter.rect_filled(
-        egui::Rect::from_min_max(
-            egui::pos2(left, top - 1.0),
-            egui::pos2(right + 2.0, top + h + 1.0),
-        ),
-        3.0,
-        pal.card,
+    let plate = egui::Rect::from_min_max(
+        egui::pos2(left, top - 1.0),
+        egui::pos2(right + 2.0, top + h + 1.0),
     );
+    painter.rect_filled(plate, 3.0, pal.card);
     let mut x = right - width;
     for (&(_, color, under), g) in key.iter().zip(galleys) {
         x += paint_swatch(painter, egui::pos2(x, y), color, under) + gap;
@@ -732,7 +729,7 @@ pub fn paint_key(
         painter.galley(egui::pos2(x, top), g, pal.text_secondary);
         x += w + space;
     }
-    true
+    Some(plate)
 }
 
 /// How wide a line's [`paint_swatch`] is.

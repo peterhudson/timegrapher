@@ -310,6 +310,106 @@ fn the_step_panel_keeps_one_height_beside_the_drawing() {
     }
 }
 
+/// The Dynamic Poise step panel keeps its height with the amplitude so
+/// far given at its first stop, the longest words for it included, as the
+/// test settles, measures and is paused (#3604: Pause grew the panel, so
+/// the table under it jumped), and gives it until the stop is paused.
+#[test]
+fn the_amplitude_so_far_never_grows_the_step_panel() {
+    use timegrapher_core::poise::{amplitude_now_text, NULL_AMPLITUDE_DEG};
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let near = amplitude_now_text(NULL_AMPLITUDE_DEG, Some(10.0));
+    let mut test = Test::poise().timed(20.0, 90.0);
+    for names in Names::ALL {
+        test.names = names;
+        for w in (420..=1400).step_by(5) {
+            let panel = |phase, note| {
+                let mut h = 0.0;
+                let mut said = false;
+                for _ in 0..2 {
+                    let input = egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(
+                            Pos2::ZERO,
+                            Vec2::new(w as f32, 400.0),
+                        )),
+                        ..Default::default()
+                    };
+                    let out = ctx.run(input, |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            h = ui
+                                .scope(|ui| super::super::banner(ui, &test, phase, note))
+                                .response
+                                .rect
+                                .height();
+                        });
+                    });
+                    said = out.shapes.iter().any(|c| match &c.shape {
+                        Shape::Text(t) => t.galley.text().contains("Amplitude now"),
+                        _ => false,
+                    });
+                }
+                (h, said)
+            };
+            let plain = panel(Phase::Measuring(30.0), None).0;
+            for (phase, shows) in [
+                (Phase::Settling(12.0), true),
+                (Phase::Measuring(30.0), true),
+                (Phase::Paused, false),
+                (Phase::Held, false),
+                (Phase::Moving, false),
+            ] {
+                let (h, said) = panel(phase, Some(near.as_str()));
+                assert!(
+                    (h - plain).abs() < 0.5,
+                    "{names:?} at {w}: {phase:?} is {h} pt, with no amplitude {plain} pt"
+                );
+                assert_eq!(said, shows, "{phase:?}");
+            }
+        }
+    }
+}
+
+/// The chips are drawn only where they leave the words beside them a
+/// width that reads, 150 points (#3604: at 60, a column a word wide).
+#[test]
+fn the_chips_leave_the_words_beside_them_room() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let test = Test::poise().timed(20.0, 60.0);
+    let (mut with, mut without) = (0, 0);
+    for w in (420..=1000).step_by(10) {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(w as f32, 400.0))),
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                super::super::banner(ui, &test, Phase::Measuring(30.0), None);
+            });
+        });
+        let words = out.shapes.iter().find_map(|c| match &c.shape {
+            Shape::Text(t) if t.galley.text().starts_with("Measuring") => Some(t.pos.x),
+            _ => None,
+        });
+        let chip = out.shapes.iter().find_map(|c| match &c.shape {
+            Shape::Rect(r) if r.rect.height() == 16.0 => Some(r.rect.left()),
+            _ => None,
+        });
+        let Some(chip) = chip else {
+            without += 1;
+            continue;
+        };
+        with += 1;
+        let room = chip - words.expect("the words");
+        assert!(room >= 150.0, "at {w}: {room} points of words");
+    }
+    assert!(
+        with > 0 && without > 0,
+        "{with} with chips, {without} without"
+    );
+}
+
 /// Every position has its chip in every phase and choice of names, its
 /// words inside it and all of them inside the panel, or, in a panel too
 /// narrow for them, none has (#2820, #3058, Walter 299 on #3597).

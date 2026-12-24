@@ -1183,3 +1183,110 @@ fn paint_over_two_entries_shows_as_it_is_saved() {
     }
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A 15 s take with 3 s masked, or 3 s silent, `left` s before its end,
+/// at `average`, stopped and opened: what its cards say in their figures'
+/// place, the same on both, with no figure beside it; none where they
+/// show figures.
+fn cards_near_the_end(
+    dir: &Path,
+    (bph, silent, left): (u32, bool, f64),
+    averages: &[f64],
+) -> Vec<Option<String>> {
+    use super::whole_tests::{opened_take, stopped_listened};
+    let _ = std::fs::remove_dir_all(dir);
+    std::fs::create_dir_all(dir).unwrap();
+    let cfg = SynthConfig {
+        bph,
+        duration_s: 15.0,
+        ..Default::default()
+    };
+    let mut audio = generate(&cfg, |_| 270.0, |_| 5.0);
+    let (from, to) = (12.0 - left, 15.0 - left);
+    if silent {
+        audio.samples[(from * 48e3) as usize..(to * 48e3) as usize].fill(0.0);
+    }
+    let mut stopped = stopped_listened(dir, &audio, |_| {});
+    let mut opened = opened_take(&dir.join("live"));
+    if !silent {
+        stopped.mask(from, to);
+        stopped.poll_stop_read();
+        opened.mask(from, to);
+    }
+    let says = |app: &mut TimegrapherApp, average: f64| {
+        app.bench.take.average_s = average;
+        assert!(app.whole_take().is_some());
+        let r = app.card_reading().expect("a reading");
+        let words = app.cards_unheard().map(|w| w.0);
+        let figures = [r.rate_s_per_day, r.amplitude_deg, r.beat_error_ms];
+        let at = format!("{bph} silent {silent}, {left} s left, over {average} s");
+        assert_eq!(words.is_none(), figures[0].is_some(), "{at}: {r:?}");
+        assert!(words.is_none() || figures == [None; 3], "{at}: {r:?}");
+        words
+    };
+    let mut each = Vec::new();
+    for &average in averages {
+        let words = says(&mut stopped, average);
+        // Opened, a silence can leave the reading at the last beat before
+        // it, with figures (2 s left).
+        let same = says(&mut opened, average);
+        if !(silent && left == 2.0 && average == 10.0) {
+            assert_eq!(same, words, "{bph} {silent} {left} {average}");
+        }
+        each.push(words);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+    each
+}
+
+/// Beats with no run of 10 s between a mask or a break and the take's end
+/// say so on every card, with no figure beside it, never "No Beats
+/// Heard"; where a run is fitted, the figures stand (Norm 262 and Hugh
+/// 215 on #3698). A silence keeps "No Regular Beat" where it said it.
+#[test]
+fn beats_with_no_run_to_fit_say_so_with_no_figure_beside_them() {
+    use timegrapher_core::measure::Wait;
+    let base = std::env::temp_dir().join(format!("tg-no-run-{}", std::process::id()));
+    let few = Some(Wait::NoRun.title());
+    let irregular = Some("No Regular Beat".to_string());
+    for bph in [21_600, 28_800] {
+        let cards = |silent, left| cards_near_the_end(&base, (bph, silent, left), &[10.0, 30.0]);
+        assert_eq!(cards(false, 0.5), [few.clone(), None]);
+        for left in [2.0, 3.5] {
+            assert_eq!(cards(false, left), [few.clone(), few.clone()], "{left}");
+            assert_eq!(cards(true, left), [irregular.clone(), few.clone()]);
+        }
+        for left in [5.0, 9.0] {
+            assert_eq!(cards(false, left), [None, few.clone()], "{left}");
+        }
+        assert_eq!(cards(true, 9.0), [None, few.clone()]);
+        assert_eq!(cards(false, 11.0), [None, None]);
+    }
+}
+
+/// A mask with only silence after it to the take's end is no run cut
+/// short: the cards never say so there (Norm 262 on #3698).
+#[test]
+fn silence_after_a_mask_is_not_too_few_beats_in_a_row() {
+    let base = std::env::temp_dir().join(format!("tg-mask-silence-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let cfg = SynthConfig {
+        bph: 21_600,
+        duration_s: 40.0,
+        ..Default::default()
+    };
+    let mut audio = generate(&cfg, |_| 270.0, |_| 5.0);
+    audio.samples[25 * 48_000..].fill(0.0);
+    let mut app = super::whole_tests::stopped_listened(&base, &audio, |_| {});
+    app.mask(20.0, 25.0);
+    app.poll_stop_read();
+    for average in [10.0, 30.0] {
+        app.bench.take.average_s = average;
+        assert!(app.whole_take().is_some());
+        let words = app.cards_unheard().map(|w| w.0);
+        assert_eq!(words.as_deref(), Some("No Beats Heard"), "{average}");
+        assert_eq!(app.card_reading().and_then(|r| r.amplitude_deg), None);
+    }
+    let _ = std::fs::remove_dir_all(base);
+}

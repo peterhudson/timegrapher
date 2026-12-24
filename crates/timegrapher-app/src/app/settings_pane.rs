@@ -743,7 +743,7 @@ impl TimegrapherApp {
 
     /// How core reads a take opened with session file `m`: at the beat
     /// rate and lift angle on show (the session file's, or what Read Again
-    /// was asked for), whether that lift is known, and the escape teeth
+    /// was asked for, Auto too), whether that lift is known, and the escape teeth
     /// as `take::stream_settings` gives them.
     pub(super) fn entry_settings(&self, m: &Manifest) -> timegrapher_core::take::EntrySettings {
         use timegrapher_core::take;
@@ -759,6 +759,10 @@ impl TimegrapherApp {
             .and_then(|n| take::calibre_named(n, &self.cal.user));
         let mut stream = take::stream_settings(m, cal.as_ref(), given);
         stream.analysis.lift_known = self.lift_known();
+        // Auto picked is a choice of its own, not nothing picked (#3741).
+        if self.bench.take.auto_picked && given.bph.is_none() {
+            (stream.analysis.bph, stream.analysis.bph_from) = (None, None);
+        }
         take::EntrySettings {
             stream,
             card_clock: false,

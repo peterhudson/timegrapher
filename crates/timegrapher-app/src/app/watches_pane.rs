@@ -459,7 +459,6 @@ impl TimegrapherApp {
             plans_open: &self.watches_view.plans_open,
             plans_running: &plans_running,
             now_unix,
-            list_n: self.positions_list_n(),
         };
         let mut act = None;
         watches::title_row(ui, "Takes", Some(e.takes.len()), |ui| {
@@ -968,6 +967,11 @@ impl TimegrapherApp {
                     .into(),
             );
         }
+        if self.stop_reading_under(take) {
+            return ends(
+                "This take is still being analysed. Wait for it to finish, then try again.".into(),
+            );
+        }
         if self.run_down_reading_under(take) {
             return ends(super::run_down_view::RUN_DOWN_READING.into());
         }
@@ -1443,6 +1447,7 @@ impl TimegrapherApp {
     /// with the settings and masks as they are now, since its readings
     /// were worked out at the old one; one opening is read at it anyway.
     pub(super) fn change_bph(&mut self, bph: Option<u32>) {
+        self.bench.take.auto_picked = bph.is_none();
         let shown = (!self.running() && !self.bench.recording.opening)
             .then(|| self.take_on_show())
             .flatten();
