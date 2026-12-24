@@ -382,3 +382,14 @@ fn the_csv_names_positions_as_chosen() {
             .contains("\nCrown Down (9H),")
     );
 }
+
+/// A watch or calibre named as a formula is written as text (#3808).
+#[test]
+fn a_name_that_starts_as_a_formula_is_written_as_text() {
+    let h = Head {
+        watch: "=1+1".into(),
+        calibre: "@SUM(1,2)".into(),
+        ..Default::default()
+    };
+    assert!(head(&h, ',').starts_with("Watch,'=1+1\nCalibre,\"'@SUM(1,2)\"\n"));
+}

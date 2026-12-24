@@ -1288,6 +1288,16 @@ fn readings_carry_their_errors_and_caveats() {
             && early.listening.is_some(),
         "{early:?}"
     );
+    // The ± comes with the take's 30th rate, and stays when the reading
+    // ends off the windows' 5 s grid (#3809).
+    let own = |end_s: f64| {
+        let r = a.reading_at(end_s, 10.0);
+        (r.rate_own_values, r.rate_error_s_per_day.is_some())
+    };
+    assert_eq!(own(299.0), (29, false));
+    for end_s in [303.0, 305.5, 307.0, 309.0] {
+        assert_eq!(own(end_s), (30, true), "{end_s}");
+    }
     let late = a.reading(10.0);
     assert!(
         late.caveats.contains(&Caveat::LiftUnknown),
