@@ -1244,10 +1244,15 @@ fn inside(axis: &Axis, raw: u16) -> Option<f64> {
 
 /// How far a servo set up as `axis` moved from raw count `from` to `to`,
 /// degrees, through the one mapping of a reading to an angle; `None`
-/// when either reads outside its limits.
+/// when either reads outside its limits. The shorter way round: knocked
+/// across the gap, it reads near its other limit, almost a turn away
+/// (#3855). As the gap is over [`READBACK_DEG`], such a move still flags.
 fn moved(axis: &Axis, from: u16, to: u16) -> Option<f64> {
     match (axis.reading(from), axis.reading(to)) {
-        (Reading::Inside { deg: a }, Reading::Inside { deg: b }) => Some((b - a).abs()),
+        (Reading::Inside { deg: a }, Reading::Inside { deg: b }) => {
+            let d = (b - a).abs();
+            Some(d.min(360.0 - d))
+        }
         _ => None,
     }
 }

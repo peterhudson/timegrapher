@@ -7,7 +7,8 @@
 
 use super::*;
 use crate::app::stand_turn::tests::{
-    open_fakes, open_fakes_failing_at, open_fakes_holding, open_fakes_unconfirmed, Log, OPENER,
+    open_fakes, open_fakes_cut_short, open_fakes_failing_at, open_fakes_holding,
+    open_fakes_unconfirmed, Log, OPENER,
 };
 use crate::app::tests::quiet_input;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -3644,6 +3645,89 @@ fn a_plan_started_while_held_begins_at_all_clear() {
     b.app.plan_tick_at(cleared + H - 1.0);
     assert!(b.app.running(), "its whole hour");
     b.until(cleared + H, "the hold ended", step_kept);
+}
+
+/// #3854: the E-STOP stops a plan's turn part way, then Stop Plan, and
+/// Start Plan with the stand still held: the card names no position, as
+/// All Clear says, until All Clear has the stand turn on.
+#[test]
+fn a_plan_started_over_a_stand_held_part_way_names_no_position() {
+    let plan = Plan {
+        steps: vec![Step::positions_test(Wind::FullWind)],
+        ..four_steps()
+    };
+    let mut b = bench("e-stop-part-way", &[plan]);
+    b.app.stands.lister = |ids| {
+        ids.iter()
+            .map(crate::app::card_turn::tests::found)
+            .collect()
+    };
+    b.app.list_stands();
+    let id = b.app.station().stand.clone().unwrap();
+    b.app.stand_motion(&id).set_lost(false);
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_cut_short(&b.log, CorePosition::CH, &release);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the stand turns", |a| {
+        a.guided_running() && a.test_turning().is_some()
+    });
+    while b.turns().is_empty() {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    e_stop_at(&mut b, T0);
+    assert_eq!(b.app.known_position_name(), "Not known");
+    b.app.stop_plan_at(T0);
+    release.store(true, Ordering::Relaxed);
+    b.until(T0, "stopped, its stand let go", |a| {
+        !a.plan_running() && a.bench.test.stand.is_none()
+    });
+    b.input = None;
+    b.app.new_take(NewTake::TestPlan, false);
+    b.app.follow_not_known();
+    assert_eq!(b.app.known_position_name(), "Not known");
+    open_fakes(&b.log);
+    b.app.start_plan_at(T0);
+    b.app.follow_not_known();
+    assert!(b.run().holding(), "opened held");
+    assert_eq!(b.app.known_position_name(), "Not known");
+    all_clear_at(&mut b, T0);
+    b.until(T0, "arrived", |a| {
+        a.guided_running() && a.bench.test.stand.is_some() && a.test_turning().is_none()
+    });
+    b.app.follow_not_known();
+    assert_eq!(b.app.known_position_name(), "Dial Up");
+}
+
+/// The E-STOP on a stand nobody knows the position of, a kept take opened:
+/// the card still names the take's position, which is its history.
+#[test]
+fn a_stand_held_where_nobody_knows_leaves_an_opened_take_its_position() {
+    let steps = vec![
+        Step::positions_test(Wind::FullWind),
+        Step::positions_test(Wind::DayAfter),
+    ];
+    let name = "Opened held".into();
+    let mut b = bench("opened-held", &[Plan { name, steps }]);
+    b.app.stands.lister = |ids| {
+        ids.iter()
+            .map(crate::app::card_turn::tests::found)
+            .collect()
+    };
+    b.app.list_stands();
+    b.app.start_plan_at(T0);
+    b.until(T0, "listening", |a| a.guided_running() && a.running());
+    hear_run(&mut b, 8, 0, T0);
+    b.end_test(0, T0 + 60.0);
+    let take = b.run().steps[0].take.clone().expect("a take kept");
+    let kept = b.watch_dir.join(library::TAKES).join(take);
+    b.app.open_recording(&kept, false);
+    b.until(T0 + 60.0, "opened", |a| a.opened_position());
+    let id = b.app.station().stand.clone().unwrap();
+    b.app.stand_motion(&id).set_lost(true);
+    e_stop_at(&mut b, T0 + 60.0);
+    b.app.follow_not_known();
+    assert_eq!((b.app.held_here(), b.app.stand_lost()), (true, true));
+    assert_eq!(b.app.known_position_name(), "Dial Up");
 }
 
 #[path = "reserve_lost_tests.rs"]
