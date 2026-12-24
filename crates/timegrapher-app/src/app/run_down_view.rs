@@ -13,6 +13,7 @@ use std::sync::mpsc::{channel, Receiver};
 use timegrapher_core::library::Library;
 use timegrapher_core::plan::run_down::{self, RunDown};
 use timegrapher_core::plan::Run;
+use timegrapher_core::position_names::PositionNames;
 
 /// Why a take the run-down is reading can't be moved or deleted.
 pub(super) const RUN_DOWN_READING: &str =
@@ -57,21 +58,20 @@ pub(super) struct Shown {
     plan: String,
     pub(super) read: RunDown,
     pub(super) hours: Vec<timegrapher_core::power_reserve::Hour>,
-    pub(super) placed: reserve::Placed,
 }
 
 impl Shown {
     fn of(plan: String, read: RunDown) -> Shown {
         let hours = read.hours.iter().map(|p| p.hour.clone()).collect();
-        let placed = reserve::Placed {
-            spans: read.hours.iter().map(|p| (p.from_h, p.to_h)).collect(),
-            labels: read.hours.iter().map(run_down::Placed::label).collect(),
-        };
-        Shown {
-            plan,
-            read,
-            hours,
-            placed,
+        Shown { plan, read, hours }
+    }
+
+    /// Its hours' places and words, their positions in `names`.
+    fn placed(&self, names: PositionNames) -> reserve::Placed {
+        let at = &self.read.hours;
+        reserve::Placed {
+            spans: at.iter().map(|p| (p.from_h, p.to_h)).collect(),
+            labels: at.iter().map(|p| p.label(names)).collect(),
         }
     }
 }
@@ -256,11 +256,12 @@ impl TimegrapherApp {
         let Some(caption) = self.run_down_caption().map(str::to_string) else {
             return false;
         };
+        let names = super::position::names(ui.ctx());
         let (unread, hours, placed) = match self.run_down_read() {
-            Some(s) => (&s.read.unread[..], &s.hours[..], Some(&s.placed)),
+            Some(s) => (&s.read.unread[..], &s.hours[..], Some(s.placed(names))),
             None => (&[][..], &[][..], None),
         };
-        reserve::run_down_pane(ui, &caption, unread, hours, placed, shown);
+        reserve::run_down_pane(ui, &caption, unread, hours, placed.as_ref(), shown);
         true
     }
 }

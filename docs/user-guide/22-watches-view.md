@@ -150,6 +150,7 @@ A take kept as its analysis alone takes only the new watch's name.
 | A rate that moves from one take to the next in the same position | A change in the watch, or in the wind, the temperature or the stand. Open both to compare. |
 | A row marked Incomplete | Sound files are missing, often a copy or sync not finished. Nothing is changed or repaired. |
 | A blank row | The take is still being read. |
+| A row of dashes | The take gives no figures. Rest the pointer on the row to see why. |
 
 **Good practice:** compare takes only in the same position, state of
 wind and room temperature. Temperature alone moves the rate:

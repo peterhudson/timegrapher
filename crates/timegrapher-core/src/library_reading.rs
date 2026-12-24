@@ -34,6 +34,20 @@ pub struct Reading {
     pub watch_heard: bool,
 }
 
+impl Reading {
+    /// Why it gives no figures, where no watch was heard, as
+    /// [`crate::measure::no_watch_said`] words it (#3744). The timing
+    /// scatter isn't kept with it, so nothing is said of that.
+    pub fn no_watch_said(&self) -> Option<String> {
+        let said = crate::measure::no_watch_said(&self.caveats, None, None);
+        let unstated = crate::beats::no_regular_beat_text(None, None);
+        (!self.watch_heard).then(|| match said == unstated {
+            true => "No regular beat found".into(),
+            false => said,
+        })
+    }
+}
+
 /// The file the readings are kept in, in the user's settings folder
 /// ([`crate::clockstore::config_dir`]), not in the library, so a library
 /// opened to read only can still keep them.

@@ -502,8 +502,7 @@ impl Wait {
             }
             Wait::OtherRate { heard, read_at } => format!(
                 "The figures are read at {read_at} bph, and the beats here were heard at \
-                 {heard} bph. To read them, set the beat rate to {heard} in the \
-                 opened take."
+                 {heard} bph. To read them, set the beat rate to {heard}."
             ),
             Wait::Masked => "This moment is masked: nothing in a masked stretch is read.".into(),
             Wait::NotUsed { .. } => {
@@ -945,7 +944,7 @@ fn other_rate_text(heard: u32, (from_s, to_s): (f64, f64)) -> String {
     format!(
         "From {} to {} beats were heard at {heard} bph, not at the beat rate the take \
          is read at, so they are left out of the readings. To read them, set the \
-         beat rate to {heard} in the opened take.",
+         beat rate to {heard}.",
         crate::figure_text::duration_text(from_s),
         crate::figure_text::duration_text(to_s)
     )
@@ -2206,7 +2205,7 @@ mod tests {
         assert_eq!(
             w.text(),
             "The figures are read at 18000 bph, and the beats here were heard at 28800 bph. To \
-             read them, set the beat rate to 28800 in the opened take."
+             read them, set the beat rate to 28800."
         );
     }
 
