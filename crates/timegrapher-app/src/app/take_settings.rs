@@ -98,6 +98,9 @@ pub(super) struct TakeSettings {
     /// The settings a take on show is read again with, for a new beat
     /// rate, in place of what the take saved.
     pub(super) reread_with: Option<WatchSetup>,
+    /// Auto was picked for the take on show, so it is read on Auto, not at
+    /// the beat rate its session file or calibre gives (#3741).
+    pub(super) auto_picked: bool,
     /// What the take on show's readings rest on.
     pub(super) rev: Revision,
     /// Masks on the recording on show let go by the answer to the ask
@@ -146,6 +149,7 @@ impl Default for TakeSettings {
             remove_masks_asked: false,
             mic_setup: None,
             reread_with: None,
+            auto_picked: false,
             rev: Revision::default(),
             masks_let_go: false,
             plan_link: None,
@@ -163,6 +167,8 @@ pub(super) struct WatchSetup {
     pub(super) lift_deg: f64,
     pub(super) lift_context: (f64, bool),
     pub(super) bph: Option<u32>,
+    /// [`TakeSettings::auto_picked`].
+    pub(super) auto_picked: bool,
     pub(super) position: Position,
 }
 
@@ -175,6 +181,7 @@ impl Default for WatchSetup {
             lift_deg: DEFAULT_LIFT_DEG,
             lift_context: (DEFAULT_LIFT_DEG, false),
             bph: None,
+            auto_picked: false,
             position: Position::DialUp,
         }
     }

@@ -58,8 +58,7 @@ pub(crate) fn draw(ui: &mut egui::Ui, (p, turn): (Position, Option<Turn>)) -> Re
     // has no H (#1994).
     let names = crate::app::position::names(ui.ctx());
     // Typed angles have no picture: their name over the whole tile,
-    // centred, folding onto as many lines as it needs (Hugh 180; Add
-    // Angles keeps a name to core's `NAME_MAX_CHARS` characters).
+    // centred, folding onto as many lines as it needs (Hugh 180).
     if p.is_typed() {
         let mut job = egui::text::LayoutJob::simple(
             p.name_in(names).to_string(),

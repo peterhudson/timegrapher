@@ -25,9 +25,9 @@ The picture is a saved test of a calibre 3235 (28,800 beats an hour, lift
 angle 53°), part let down, at 156° to 176° amplitude, with **Each
 Position** at 60 s, opened again from its folder and shown in Dial view.
 Its wave is 6.9 ± 0.4 s/d each way, fastest near 12H30 at the top. With
-the amplitude below 219.5°, the heavy spot hangs lowest at about the same
-hour: "12H at the top, 7 ± 3°" (M13). Info adds "Amplitude also changes
-once round, 7 ± 1° each way, so part of the wave may be isochronism."
+the amplitude below 219.5°, the heavy spot hangs lowest at the same
+hour: "12H30 at the top, 8 ± 4°" (M13). Info adds "Amplitude also changes
+once round, 12 ± 2° each way, so part of the wave may be isochronism."
 
 ## The Toolbar
 
@@ -39,6 +39,7 @@ once round, 7 ± 1° each way, so part of the wave may be isochronism."
 | | **Wind** | With a watch picked in Watches: **Full Wind** (Start Test sets the watch's wind to now) or **Let Down** (its wind is left as it is). Kept with the take. | To test the same balance at two amplitudes. |
 | | **Compare With** | With a watch picked: **None**, or one of the watch's Dynamic Poise tests at the other wind, newest first, such as "2026-11-29 10.02 · 8 positions · 258–268°"; or **From a File…**. Kept with the take, so it opens again with the comparison. | To see whether one heavy spot explains both (below). |
 | | **Settle** and **Each Position** | The seconds the watch settles after each turn, and the seconds each position is measured. Every guided test shares these two (chapter 20): changing them here changes them in the Positions Test and the Complication Test too. | Longer gives a smaller ± (M7), which the fit needs. |
+| | **Save as Text…** | A plain-text report, lined up to read: the watch and how it was read, the table, the fit in full and the notes. | To keep, print or send. |
 | | **Copy** | The watch, its calibre, the table, and the fit in words, with tabs between the columns. | To paste into a spreadsheet or a message. |
 | | **Export…** | Saves the pane as a picture, PNG or SVG. | For a service record or a report. |
 | 7 | **Info** (i, at the right) | The fit in full in one paragraph, with its twice-round terms, the heavy spot or why it isn't stated, and any caveat; then a note on the band near 219.5°, and the table's notes. | To read everything the fit found. |
@@ -158,7 +159,7 @@ the rate there too, in the same once-round pattern.
 
 ## The Balance, Seen From the Back
 
-![The Balance view: twelve screws, the heavy spot near screws 5 and 6](images/dynamic-poise-balance.png)
+![The Balance view: sixteen screws, the heavy spot between screws 8 and 9](images/dynamic-poise-balance.png)
 
 The **Balance** view draws the balance as you see it with the case back
 open: inside the case outline, crown at 9H, **12H** marked at the top.
@@ -166,7 +167,8 @@ Where the heavy spot is named, a filled **Heavy** sits on the rim where
 it is, and a hollow **Light** opposite. Seen from the back, left and
 right swap: a heavy spot named "9H at the top" is drawn on the crown's
 side. Where no heavy spot is named, the **Heavy spot** row over the
-pictures says so, and the drawing shows neither.
+pictures says so, and the drawing shows neither. The picture is the same
+test, with the balance set to **Screws** as an example.
 
 In the pane's toolbar, after **View**, while Balance is on, for the watch
 picked in Watches (chapter 22):

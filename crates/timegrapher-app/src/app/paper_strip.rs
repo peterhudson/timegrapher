@@ -765,7 +765,10 @@ impl TimegrapherApp {
         looking_back: bool,
         end: f64,
     ) -> Option<String> {
-        let reading = self.reading();
+        let reading = match looking_back {
+            true => self.reading(),
+            false => self.card_reading(),
+        };
         if !guessing
             && !looking_back
             && reading

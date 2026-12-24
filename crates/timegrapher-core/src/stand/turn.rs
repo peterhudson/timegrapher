@@ -567,17 +567,6 @@ impl Turner {
         e
     }
 
-    /// Whether the limits Set Up gave stand `id` reach `stop`, read from
-    /// the stands' settings without opening its controller: My List
-    /// refuses typed angles as they are entered (#3062, step A1c), in the
-    /// words a turn to them would refuse them with ([`reach`]). Refused
-    /// too when the settings can't be read or Set Up hasn't given both
-    /// servos their limits. A refusal names positions in `names`.
-    pub fn reaches(id: &StandId, stop: &Stop, names: PositionNames) -> Result<(), String> {
-        let (_, store, unreadable) = load_store();
-        reaches_in(&store, unreadable, id, stop, names)
-    }
-
     /// Where stand `id` holds the watch at `stop`, by the stands'
     /// settings, read without opening its controller: the stand as the
     /// app believes it is, which the Stand pane draws (#3286). None until
@@ -931,7 +920,7 @@ impl Turner {
 
 /// Stand `id` as the stands' settings keep it, set up
 /// ([`set_up`]): refused when the settings couldn't be read
-/// (`unreadable`), as [`Turner::open`] and [`Turner::reaches`] refuse.
+/// (`unreadable`), as [`Turner::open`] refuses.
 fn kept_set_up(
     store: &StandStore,
     unreadable: Option<String>,
@@ -941,18 +930,6 @@ fn kept_set_up(
         return Err(format!("the stands' settings can't be read: {e}"));
     }
     Ok(set_up(store, id)?)
-}
-
-/// [`Turner::reaches`] in the stands' settings `store`, as read.
-fn reaches_in(
-    store: &StandStore,
-    unreadable: Option<String>,
-    id: &StandId,
-    stop: &Stop,
-    names: PositionNames,
-) -> Result<(), String> {
-    let (stand, _, _) = kept_set_up(store, unreadable, id)?;
-    reach(&stand, stop).map_err(|e| e.in_names(names).to_string())
 }
 
 /// Stand `id` as `store` keeps it, once Set Up has given both servos

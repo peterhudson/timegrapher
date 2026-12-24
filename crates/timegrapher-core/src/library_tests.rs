@@ -155,6 +155,35 @@ fn a_take_whose_unlock_is_never_found_reads_the_drops_beat_error() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A take with no run of 10 s between its masks gives its row no figure at
+/// all, as its cards show none, though `session` reads an amplitude in it;
+/// with one run long enough, all three (Norm 262 on #3698).
+#[test]
+fn a_take_with_no_run_to_fit_has_no_figure_in_its_row() {
+    let dir = std::env::temp_dir().join(format!("tg-row-no-run-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let cfg = crate::synth::SynthConfig {
+        duration_s: 16.0,
+        ..Default::default()
+    };
+    let sound = crate::synth::generate(&cfg, |_| 270.0, |_| 0.0);
+    crate::audio::write_wav(&dir.join("audio-001.wav"), &sound).unwrap();
+    let row = |masked: &str| {
+        let entry = format!("file = 'audio-001.wav'\nposition = 'DU'\nsettle_s = 0\n{masked}");
+        let text = format!("bph = 28800\n\n[[recording]]\n{entry}");
+        fs::write(dir.join("session.toml"), text).unwrap();
+        let (r, _) = measure_take(&dir).unwrap();
+        assert!(r.watch_heard, "{masked}: {r:?}");
+        let source = r.beat_error_source.is_some();
+        assert_eq!(source, r.beat_error_ms.is_some());
+        [r.rate_s_per_day, r.amplitude_deg, r.beat_error_ms].map(|v| v.is_some())
+    };
+    assert_eq!(row("masked = [[4.0, 7.0]]\n"), [false; 3]);
+    assert_eq!(row("masked = [[1.0, 4.0]]\n"), [true; 3]);
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// A write that another writer's file beside it can't reach: one
 /// still holding the shared `.tmp` name open (as each save once did)
 /// writes into that file, never into the one just put in place, and

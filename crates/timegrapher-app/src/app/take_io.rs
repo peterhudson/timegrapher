@@ -1800,6 +1800,7 @@ impl TimegrapherApp {
             lift_deg: self.bench.take.lift_deg,
             lift_context: self.bench.take.lift_context,
             bph: self.bench.take.bph,
+            auto_picked: self.bench.take.auto_picked,
             position: self.bench.take.position,
         }
     }
@@ -1815,6 +1816,7 @@ impl TimegrapherApp {
         self.put_lift(s.lift_deg);
         self.bench.take.lift_context = s.lift_context;
         self.put_bph(s.bph);
+        self.bench.take.auto_picked = s.auto_picked;
         self.bench.take.position = s.position;
     }
 

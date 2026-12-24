@@ -445,6 +445,12 @@ pub struct Measurement {
     /// the fit leaves out (#2075). Not written out.
     #[serde(skip)]
     pub beats_fitted: usize,
+    /// The other beat rates heard inside the stretch, each with the
+    /// seconds of it they were heard for, less what is masked: left out of
+    /// its readings ([`crate::other_rate`], Norm 263 on #3758). Not
+    /// written out.
+    #[serde(skip)]
+    pub other_rates_s: Vec<(u32, f64)>,
     /// Share of the expected beats found with a clean match, 0..1.
     pub clean_fraction: f64,
     /// Whether rate is corrected for the sound card's clock.
@@ -524,6 +530,15 @@ impl Measurement {
     /// ([`Self::awaiting`]), as [`crate::analysis::Summary::heard_as_watch`].
     pub fn heard_as_watch(&self) -> bool {
         self.watch_heard && !self.awaiting
+    }
+
+    /// Whether a watch is heard with no run of its beats to fit: beats in
+    /// the stretch, but none of [`timing::MIN_PIECE_S`] between its masks
+    /// and breaks, so no rate. A reading shown on its own gives no other
+    /// figure then (Norm 262 on #3698); one read among others, as a
+    /// Cycle's visit or a Power Reserve hour, keeps its amplitude.
+    pub fn no_run(&self) -> bool {
+        self.watch_heard && self.beats > 0 && self.beats_fitted == 0
     }
 
     /// The beat rate heard over this measurement where it is read against
@@ -636,14 +651,18 @@ impl Measurement {
     /// The other watches of its take in this reading, `others`, named; one
     /// that hears no watch at the take's rate gives no figures (Norm on
     /// #3450).
-    fn name_other_rates(&mut self, others: &[crate::other_rate::OtherRate]) {
+    fn name_other_rates(&mut self, others: &[(crate::other_rate::OtherRate, f64)]) {
         let read = self.heard_as_watch() && self.beats_fitted > 0;
         if !others.is_empty() && !read {
             self.no_figures_of_another_rate();
             self.awaiting = false;
         }
-        for o in others {
-            crate::measure::add(&mut self.caveats, (*o).into());
+        for &(o, held_s) in others {
+            crate::measure::add(&mut self.caveats, o.into());
+            match self.other_rates_s.iter_mut().find(|r| r.0 == o.bph) {
+                Some(r) => r.1 += held_s,
+                None => self.other_rates_s.push((o.bph, held_s)),
+            }
         }
     }
 
@@ -1401,6 +1420,7 @@ pub(crate) fn measure_reading_joined(
         masked_s,
         beats: beats.len(),
         beats_fitted: fit.map_or(0, |f| f.beats_used),
+        other_rates_s: Vec::new(),
         clean_fraction: (clean as f64 / expected.max(1.0)).min(1.0),
         calibrated: clock.is_some_and(ClockFit::corrects),
         clock_ppm: None,
