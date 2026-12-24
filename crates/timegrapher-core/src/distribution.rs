@@ -388,6 +388,22 @@ pub struct Input<'a> {
     pub grid: &'a Grid,
 }
 
+/// The first of `g`'s readings at or after `t`, found by position rather
+/// than by going through the grid for every stretch: a computer clock that
+/// jumps a year leaves the take millions of empty steps (#3583).
+fn first_from(g: &Grid, t: f64) -> usize {
+    let (mut lo, mut hi) = (0, g.y.len());
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if g.time(mid) < t {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
+}
+
 /// The distributions of each input over the take, and over stretches of
 /// `stretch_s` from the take's start when the take is at least two
 /// stretches long. A last stretch shorter than half the length joins the
@@ -397,18 +413,8 @@ pub fn distributions(inputs: &[Input], start_s: f64, end_s: f64, stretch_s: f64)
         inputs
             .iter()
             .filter_map(|i| {
-                let v: Vec<f64> = i
-                    .grid
-                    .y
-                    .iter()
-                    .enumerate()
-                    .filter(|&(k, _)| {
-                        let t = i.grid.time(k);
-                        t >= a && t < b
-                    })
-                    .map(|(_, &y)| y)
-                    .collect();
-                distribution(&v, i.kind, i.label, i.grid.step)
+                let v = &i.grid.y[first_from(i.grid, a)..first_from(i.grid, b)];
+                distribution(v, i.kind, i.label, i.grid.step)
             })
             .collect()
     };
@@ -564,6 +570,45 @@ mod tests {
         assert!(d.stretches.is_empty() && d.stretch_s == 0.0);
         let d = distributions(&input, 0.0, n as f64 * 10.0, 0.0);
         assert!(d.stretches.is_empty());
+    }
+
+    /// A computer clock that jumps 100 days partway through a take leaves
+    /// the grid most of a million steps with nothing heard (#3583): each
+    /// reading counts once, in its own stretch, and the 2,400 stretches
+    /// together take about as long as the whole take. Going through the
+    /// whole grid for each took 2,400 times as long.
+    #[test]
+    fn a_clock_jump_of_100_days_costs_each_stretch_only_its_own_steps() {
+        let jump = 100 * 8640;
+        let mut y = vec![f64::NAN; jump + 12];
+        y[..6].copy_from_slice(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+        y[jump + 6..].copy_from_slice(&[7.0, 8.0, 9.0, 10.0, 11.0, 12.0]);
+        let grid = Grid {
+            t0: 0.0,
+            step: 10.0,
+            y,
+        };
+        let input = [Input {
+            kind: RATE,
+            label: "readings",
+            grid: &grid,
+        }];
+        let timed = |stretch_s: f64| {
+            let from = std::time::Instant::now();
+            let d = distributions(&input, 0.0, grid.span(), stretch_s);
+            (d, from.elapsed())
+        };
+        let (_, whole) = timed(0.0);
+        let (d, split) = timed(3600.0);
+        let read: Vec<(usize, usize, f64)> = d
+            .stretches
+            .iter()
+            .enumerate()
+            .flat_map(|(i, s)| s.distributions.iter().map(move |d| (i, d.n, d.median)))
+            .collect();
+        assert_eq!(read, [(0, 6, 3.5), (2399, 6, 9.5)]);
+        assert_eq!(d.overall[0].n, 12);
+        assert!(split < 100 * whole, "{split:?} split, {whole:?} whole");
     }
 
     #[test]

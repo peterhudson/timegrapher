@@ -1977,41 +1977,28 @@ fn stop_with_no_beat_leaves_the_tests_to_their_own_rules() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// The Positions menu's choice is kept in the settings (#3062, step A1b),
-/// Six where they keep none, and the next Positions Test measures it.
+/// The Positions Test's positions are kept in the settings, the six where
+/// they keep none or this build can't read them, every other setting
+/// kept (#3705; Felix 45 on #3091).
 #[test]
-fn the_positions_list_is_kept_in_the_settings() {
+fn the_tests_positions_are_kept_in_the_settings() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    assert_eq!(app.bench.test.positions_list, guided::List::Six);
-    app.bench.test.positions_list = guided::List::Ten;
-    let json = serde_json::to_string(&app.settings()).unwrap();
-    assert!(json.contains("\"positions_list\":\"ten\""), "{json}");
-    let mut back = TimegrapherApp::with_devices(Vec::new(), None);
-    back.apply_settings(serde_json::from_str(&json).unwrap());
-    assert_eq!(back.bench.test.positions_list, guided::List::Ten);
-    let older = json.replace(",\"positions_list\":\"ten\"", "");
-    assert!(!older.contains("positions_list"));
-    back.apply_settings(serde_json::from_str(&older).unwrap());
-    assert_eq!(back.bench.test.positions_list, guided::List::Six);
-}
-
-/// A list this build can't read, as a later build's My List, reads as
-/// Six and keeps every other setting (Felix 45 on #3091).
-#[test]
-fn a_later_builds_positions_list_keeps_the_other_settings() {
-    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    app.bench.test.positions_list = guided::List::Ten;
+    assert_eq!(app.bench.test.test_positions, RunDownPositions::CycleSix);
+    let two = RunDownPositions::Chosen(vec!["CB".into(), "10H30".into()]);
+    app.bench.test.test_positions = two.clone();
     app.bench.test.ten_positions = true;
-    let json = serde_json::to_string(&app.settings()).unwrap();
-    let later = json.replace(
-        "\"positions_list\":\"ten\"",
-        "\"positions_list\":\"my_list\"",
-    );
-    assert!(later.contains("\"my_list\""), "{later}");
+    let mut json = serde_json::to_value(app.settings()).unwrap();
     let mut back = TimegrapherApp::with_devices(Vec::new(), None);
-    back.apply_settings(serde_json::from_str(&later).unwrap());
-    assert_eq!(back.bench.test.positions_list, guided::List::Six);
-    assert!(back.bench.test.ten_positions);
+    back.apply_settings(serde_json::from_value(json.clone()).unwrap());
+    assert_eq!(back.bench.test.test_positions, two);
+    json["test_positions"] = serde_json::json!({"from-a-later-build": 3});
+    back.apply_settings(serde_json::from_value(json.clone()).unwrap());
+    assert_eq!(back.bench.test.test_positions, RunDownPositions::CycleSix);
+    assert!(back.bench.test.ten_positions, "the rest kept");
+    json.as_object_mut().unwrap().remove("test_positions");
+    back.bench.test.test_positions = two;
+    back.apply_settings(serde_json::from_value(json).unwrap());
+    assert_eq!(back.bench.test.test_positions, RunDownPositions::CycleSix);
 }
 
 /// Settings at Calibres is wide, the calibre beside the table and a

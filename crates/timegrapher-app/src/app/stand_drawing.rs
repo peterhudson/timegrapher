@@ -856,6 +856,15 @@ pub(crate) struct Pose {
 }
 
 impl Pose {
+    /// Whether a picture of `self` can stand for `of`.
+    fn near(self, of: Pose) -> bool {
+        let core = |p: Pose| timegrapher_core::stand::setup::Pose {
+            tilt_deg: p.tilt_deg,
+            rotation_deg: p.rotation_deg,
+        };
+        timegrapher_core::stand::turn::pictures(core(self), core(of))
+    }
+
     /// Where the level-`lv` point `p` (built at 3 Down) lies at this pose.
     pub(crate) fn place(self, p: V3, lv: usize) -> V3 {
         let h = dims::h();
@@ -1413,11 +1422,13 @@ impl StandDrawing {
             }
         }
         match &self.shown {
-            Some((_, tex)) => {
+            Some((made, tex)) if made.pose.near(pose) => {
                 let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
                 ui.painter().image(tex.id(), rect, uv, Color32::WHITE);
             }
-            None => {
+            // None yet, or the last is of somewhere else, as when the stand
+            // turned while nothing drew it: the next comes in a moment.
+            _ => {
                 ui.painter().rect_filled(rect, 6.0, pal.card);
             }
         }
