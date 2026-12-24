@@ -238,7 +238,7 @@ fn record_checks_as_session_reads(root: &Path, t: &EdgeTake, wrong: &mut Vec<Str
     }
 }
 
-/// `doctor --file` finishes on every sound file of the take `t`, and reads
+/// `doctor --file` finishes on every sound file of the take `t` and exits 0, and reads
 /// the watch either side of the digital silence (#782): it used to run for
 /// ever there.
 fn doctor_finishes(root: &Path, t: &EdgeTake) {
@@ -269,6 +269,7 @@ fn doctor_finishes(root: &Path, t: &EdgeTake) {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{}: {}", wav.display(), out.status);
         let doc: Value = serde_json::from_slice(&out.stdout)
             .unwrap_or_else(|e| panic!("{}: {e}", wav.display()));
         if t.id == "edge_digital_silence" {

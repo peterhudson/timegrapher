@@ -599,6 +599,9 @@ pub struct LiveAnalyzer {
     /// whole file's reading tells them. Readings that name a side are left
     /// out until it has, and in a stretch it never could.
     sides: beats::SideCheck,
+    /// Whether the beats are another engine's, put in once stopped
+    /// ([`Self::put_read`]): let go as listening goes on.
+    beats_put: bool,
     /// How the beats already given were renumbered
     /// ([`LiveAnalyzer::follow_numbering`]).
     numbering: numbering::Numbering,
@@ -683,6 +686,7 @@ impl LiveAnalyzer {
             snippets: VecDeque::new(),
             sample: Default::default(),
             sides: beats::SideCheck::default(),
+            beats_put: false,
             numbering: Default::default(),
             snr: None,
             quiet_passes: 0,
@@ -982,6 +986,7 @@ impl LiveAnalyzer {
         self.breaks.clear();
         self.skipped_at = None;
         self.sides = beats::SideCheck::default();
+        self.beats_put = false;
     }
 
     /// Start a new stretch now, for a new position: the beats so far are
@@ -1194,9 +1199,13 @@ impl LiveAnalyzer {
     /// Move the audio clock on by `seconds` with no audio, for a pause in
     /// listening: the beat log, template and readings are kept, the audio
     /// buffer starts afresh, and the beats after the pause carry on in time
-    /// after a gap (which the readings don't fit across).
+    /// after a gap (which the readings don't fit across). Beats put in once
+    /// stopped ([`Self::put_read`]) are let go: no lock here heard them.
     pub fn skip(&mut self, seconds: f64) {
         self.newest = Default::default();
+        if self.beats_put {
+            self.start_again();
+        }
         let n = (seconds.max(0.0) * self.fs).round() as u64;
         self.let_go_held_at(self.total + n);
         self.in_held(|l| l.skip(seconds));
@@ -1251,11 +1260,15 @@ impl LiveAnalyzer {
             self.cfg.analysis.bph_from = crate::set_rate::BphFrom::of(bph, None, None);
             // The rate the beats are already read at, or Auto where Auto
             // found that rate: the beats so far stand. Auto after a rate
-            // set by hand listens for the rate afresh.
-            if !self.stands_at(bph) {
+            // set by hand listens for the rate afresh. Beats put in at a
+            // stop give way to those heard at it ([`Self::put_read`]).
+            let stands = self.stands_at(bph);
+            if self.beats_put || !stands {
                 if let Some(heard) = self.back_to_held(bph) {
                     return heard;
                 }
+            }
+            if !stands {
                 self.hold(was);
                 self.start_again();
                 return false;
@@ -2815,6 +2828,7 @@ mod numbering;
 pub use numbering::NumberingSeen;
 mod by_timing;
 mod heard;
+mod read_again;
 mod rebuild;
 mod refused;
 pub(crate) use by_timing::{held_guess, number_peaks, pass_span, timing_heard_rate, HeldGuess};

@@ -1199,3 +1199,54 @@ fn a_meter_with_no_peak_paints_no_bar() {
     };
     assert_eq!(rects(None) + 1, rects(Some(-20.0)));
 }
+
+/// A long station name wraps in the headline and on its tile, before Find
+/// and once heard: every word stays in the window, and Not Now where it
+/// is with a short name (#3315).
+#[test]
+fn a_long_station_name_keeps_the_screen_in_the_window() {
+    fn unsure(kept: &[StandId]) -> Listed {
+        Listed {
+            ports: vec!["/dev/ttyACM0".into()],
+            unkept: false,
+            kept: vec![Kept::Unsure; kept.len()],
+        }
+    }
+    let mut app = app_with(Some(&on(1)), Some(sim_stand(1)), unsure, |_| Ok(None));
+    app.stands.find = Finds::with(never);
+    tick(&mut app);
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(800.0, 900.0));
+    let mut not_now = |name: &str, heard: bool| {
+        app.stations[0].name = name.into();
+        app.stands_found(found(1));
+        if heard {
+            app.pairing_heard(&sim_stand(1), Heard::On(Mic::Station(0)));
+        }
+        let ctx = themed();
+        let mut out = None;
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(window),
+                ..Default::default()
+            };
+            out = Some(ctx.run(input, |ctx| app.pairing_screen(ctx)));
+        }
+        let mut at = None;
+        for c in &out.unwrap().shapes {
+            let egui::Shape::Text(t) = &c.shape else {
+                continue;
+            };
+            let r = t.galley.rect.translate(t.pos.to_vec2());
+            let words = t.galley.text();
+            assert!(window.contains_rect(r), "{name}: {words} at {r:?}");
+            if words == "Not Now" {
+                at = Some(r);
+            }
+        }
+        at.expect("Not Now")
+    };
+    let long = "Weishi QC bench, left end of the second shelf by the window";
+    for heard in [false, true] {
+        assert_eq!(not_now(long, heard), not_now("Bench", heard), "{heard}");
+    }
+}
