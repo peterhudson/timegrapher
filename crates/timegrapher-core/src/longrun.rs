@@ -98,8 +98,8 @@ pub struct LongReport {
     pub caveats: Vec<crate::measure::Caveat>,
     /// The whole run fitted stretch by stretch (calibrated when `clock` is
     /// set), its rate (and period) the time gained over the time heard
-    /// ([`timing::rate_over_run`], #2093) and its jitter the median over
-    /// the slices.
+    /// ([`timing::rate_over_run`], #2093) and its jitter the take's whole
+    /// reading's, the median within 10 s windows (#3643).
     pub overall: Option<TimingFit>,
     /// Signed beat error from the unlock, median of the amplitude windows, ms.
     pub beat_error_unlock_ms: Option<f64>,
@@ -210,6 +210,12 @@ fn analyse_read(
         r.no_watch_jitter_us = whole.jitter_us;
     } else if whole.awaiting {
         r.read_awaiting(&whole.caveats);
+    }
+    // About one line through the run, a rate that drifts counts as scatter
+    // (Norm 263 on #3638), so the jitter is the whole reading's, where it
+    // has one.
+    if let (Some(f), Some(jitter_us)) = (r.overall.as_mut(), whole.jitter_us) {
+        f.jitter_us = jitter_us;
     }
     // No beats of a watch where none is heard, or none yet: the verdict
     // still waits (#2333), as `analyze` counts them; and the beat rate
@@ -373,7 +379,6 @@ fn analyse_figures(
     // without beats) holds part of its span only and reads nothing.
     let slice_s = timing::slice_s(duration);
     let mut slices = Vec::new();
-    let mut jitters = Vec::new();
     let mut s = 0.0;
     let (mut bi, mut ai, mut ui) = (0, 0, 0);
     while s + slice_s <= duration + 1e-9 {
@@ -388,9 +393,6 @@ fn analyse_figures(
         } else {
             None
         };
-        if let Some(f) = w {
-            jitters.push(f.jitter_us);
-        }
         let mut amps = Vec::new();
         while ai < at.len() && at[ai] < e {
             if at[ai] >= s && whole {
@@ -417,12 +419,7 @@ fn analyse_figures(
         });
         s = e;
     }
-    // Jitter is beat-to-beat scatter: over a whole run the fit's residuals
-    // are dominated by the rate wandering, so take the median over slices.
     if let Some(f) = overall.as_mut() {
-        if !jitters.is_empty() {
-            f.jitter_us = median(&mut jitters);
-        }
         // The rate over the run is the time gained over the time heard,
         // from the phase at each stretch's ends, a slice long (Norm on
         // #2093): one line through the run weights its middle most and
