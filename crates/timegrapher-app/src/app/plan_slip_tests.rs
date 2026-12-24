@@ -1337,7 +1337,8 @@ fn a_station_removed_while_its_plan_listens_notes_the_take() {
 }
 
 /// #3862, Vernon 412: with a change to the last take not saved, the
-/// question offers Save and says the plan ends; saved, it asks no more.
+/// question offers Save and says the plan ends; saved, it asks before it ends
+/// the plan, which may have moved on by then.
 #[test]
 fn remove_station_still_offers_to_save_in_a_plan() {
     let mut b = waiting("remove-unsaved");
@@ -1348,9 +1349,9 @@ fn remove_station_still_offers_to_save_in_a_plan() {
     let said = answered(&mut b, "Save…");
     assert!(said.contains("Its test plan ends"), "{said}");
     b.until(T0 + 660.0, "saved", |a| a.bench.keeping.saving.is_none());
-    if b.app.confirm.is_some() {
-        answered(&mut b, "Stop and Remove");
-    }
+    assert!(!b.app.line_pick_asks(), "saved");
+    let said = answered(&mut b, "Stop and Remove");
+    assert!(said.contains("is running a test plan"), "{said}");
     assert_eq!(b.app.stations.len(), 1);
     assert!(store::load_run(&run).unwrap().stopped.is_some());
 }

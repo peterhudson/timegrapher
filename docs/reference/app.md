@@ -3132,7 +3132,8 @@ colour, for 1.5 s of sound, so tapping a microphone shows which station
 it is. **Remove
 Station**, at the bottom right while there are two stations or more,
 forgets its name and microphone choice, closes its tab (asking first, as
-above, where the tab is listening or holds sound not saved) and touches
+above, where the tab is listening, runs a test plan or holds sound not
+saved) and touches
 nothing saved. The **Add Station** tile adds a station named "Station N" by the first
 number no station is shown as, on the first microphone listed that no station
 has, none when every one is taken or none are listed yet. Under it,

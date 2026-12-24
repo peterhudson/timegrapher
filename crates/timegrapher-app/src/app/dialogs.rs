@@ -91,7 +91,7 @@ impl TimegrapherApp {
         match choice {
             Some(0) if masks => {
                 self.save_marks();
-                if self.still_unsaved(&what) {
+                if self.confirm_asks(&what) {
                     return; // saving failed
                 }
             }
@@ -103,7 +103,7 @@ impl TimegrapherApp {
                 }
                 // The same question as above: a Quick Listen's sound waits
                 // for the folder picked, rather than going before it shows.
-                if self.still_unsaved(&what) {
+                if self.confirm_asks(&what) {
                     return; // the folder dialog is open or was cancelled, or saving failed
                 }
             }
@@ -131,15 +131,6 @@ impl TimegrapherApp {
             Confirm::CloseToListen(_) => self.listen_closes_opened(),
             Confirm::CloseBench => self.close_asks(),
             _ => self.needs_save_confirmation(),
-        }
-    }
-
-    /// Whether `what` has something to lose after its question's Save…. The
-    /// plan Remove Station ends was named in that question already (#3862).
-    fn still_unsaved(&self, what: &Confirm) -> bool {
-        match what {
-            Confirm::CloseBench => self.running() || self.line_pick_asks(),
-            _ => self.confirm_asks(what),
         }
     }
 
@@ -291,11 +282,11 @@ impl TimegrapherApp {
             String::new()
         };
         let plan = self.remove_ends_plan();
-        match self.running() {
-            true => {
+        match self.plan_running() && !self.running() {
+            true => format!("{name} is running a test plan.{plan}"),
+            false => {
                 format!("{name} is listening. Removing it stops it and closes its tab.{kept}{plan}")
             }
-            false => format!("{name} is running a test plan.{plan}"),
         }
     }
 
