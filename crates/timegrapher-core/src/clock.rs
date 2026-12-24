@@ -223,6 +223,19 @@ impl Withheld {
     }
 }
 
+/// A sound card's clock timed against the computer's, as it was measured,
+/// whether it corrects the rates or not: a take's clock log's, or a live
+/// input's ([`ClockTracker`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Timing {
+    /// ppm fast, its standard error, and the entries and span it was
+    /// measured from.
+    pub ppm: f64,
+    pub ppm_sd: f64,
+    pub points: usize,
+    pub span_s: f64,
+}
+
 /// The USB lines and another measure of the sound card, a clock log that
 /// would correct on its own or a correction known for the input, more
 /// than [`DISAGREE_PPM`] apart ([`ClockFit::sources_disagree`]). The lines
@@ -625,6 +638,26 @@ impl ClockFit {
                 against: Against::ClockLog,
             },
         )
+    }
+
+    /// What the entries fitted measured of the card, also where the fit
+    /// corrects by something else; `None` for a clock given
+    /// ([`ClockFit::fixed`]), which has none.
+    pub fn timing(&self) -> Option<Timing> {
+        if let Some(w) = self.withheld {
+            return Some(Timing {
+                ppm: w.ppm,
+                ppm_sd: w.ppm_sd,
+                points: w.points,
+                span_s: w.span_s,
+            });
+        }
+        (!self.entries.is_empty()).then_some(Timing {
+            ppm: self.ppm,
+            ppm_sd: self.ppm_sd,
+            points: self.points,
+            span_s: self.span_s,
+        })
     }
 
     /// What [`ClockFit::for_rates`] would withhold from this fit, and why;

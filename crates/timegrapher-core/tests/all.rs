@@ -55,6 +55,7 @@ mod short_stretch_regularity;
 mod skipped_places;
 mod synthetic;
 mod take;
+mod usb_lines_checked;
 mod usb_lines_not_used;
 mod usb_parts;
 mod usb_whine;

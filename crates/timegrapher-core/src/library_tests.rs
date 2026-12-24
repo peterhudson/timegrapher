@@ -721,16 +721,16 @@ fn a_takes_row_reads_the_usb_lines_of_every_part() {
     .unwrap();
     let files = [dir.join("audio-001.wav"), dir.join("audio-002.wav")];
     assert_eq!(crate::clock::usb_lines(&files[..1]).unwrap(), None);
-    let ppm = usb_ppm(&files).expect("the lines of both parts");
-    assert!((ppm + 20.0).abs() < 0.5, "{ppm}");
-    assert_eq!(usb_ppm_seen(&files), Some(Some(ppm)));
+    let usb = usb_read(&files).expect("the lines of both parts");
+    assert!((usb.ppm + 20.0).abs() < 0.5, "{}", usb.ppm);
+    assert_eq!(usb_seen(&files), Some(Some(usb)));
     let key: Vec<PathBuf> = usb_key(&files).unwrap().into_iter().map(|k| k.0).collect();
     assert_eq!(
         key,
         [files[0].clone(), files[1].clone(), dir.join("session.json")]
     );
     // The first part alone is another read, with no lines.
-    assert_eq!(usb_ppm(&files[..1]), None);
+    assert_eq!(usb_read(&files[..1]), None);
 }
 
 /// The end rate a take's USB lines correct, as [`usb_take`] makes it.

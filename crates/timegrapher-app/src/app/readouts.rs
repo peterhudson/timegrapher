@@ -799,11 +799,13 @@ impl TimegrapherApp {
     pub(super) fn clock_read_note(&self, rate: Option<f64>) -> Option<String> {
         rate.and_then(|_| {
             if let Some(s) = self.stopped_take() {
-                return s.usb_not_used.as_ref()?.not_used_text();
+                let timing = s.clock.as_ref().and_then(|c| c.timing());
+                return s.usb_not_used.as_ref()?.not_used_text(timing.as_ref());
             }
             self.live_usb_read_note().or_else(|| {
                 let lines = self.bench.take.take_usb_not_used.as_ref()?;
-                lines.not_used_text()
+                let clock = self.bench.take.take_clock.as_ref();
+                lines.not_used_text(clock.and_then(|c| c.timing()).as_ref())
             })
         })
     }

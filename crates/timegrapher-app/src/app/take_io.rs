@@ -2242,7 +2242,10 @@ impl TimegrapherApp {
         };
         kept_analysis::keep_block(&mut self.bench.session, &self.bench.recording.kept_live, &b)?;
         if let Some(t) = self.bench.recording.clock_track.as_mut() {
-            t.push(b.samples.len(), b.at);
+            let timing = t.push(b.samples.len(), b.at);
+            if let (Some(u), Some(timing)) = (self.bench.recording.live_usb.as_mut(), timing) {
+                u.timed(timing);
+            }
         }
         self.bench.recording.meter.hear(&b.samples);
         self.scopes.hear(card, cap.sample_rate, &b.samples);

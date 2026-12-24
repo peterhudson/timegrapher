@@ -689,7 +689,7 @@ fn analyze_read(
         clipping: heard.clipping,
         usb_clock: heard.usb_clock,
         rate_s_per_day: fits.overall.map(|f| f.rate_s_per_day),
-        rate_corrected_s_per_day: heard.usb_clock.and_then(UsbClock::applied).and_then(|c| {
+        rate_corrected_s_per_day: heard.usb_clock.and_then(|c| c.applied(None)).and_then(|c| {
             fits.overall
                 .map(|f| crate::clockstore::correct_rate(f.rate_s_per_day, c.ppm))
         }),
@@ -861,7 +861,7 @@ fn set_rate_heard(
     let rate = fits.overall.map(|f| {
         heard
             .usb_clock
-            .and_then(UsbClock::applied)
+            .and_then(|c| c.applied(None))
             .map_or(f.rate_s_per_day, |c| {
                 crate::clockstore::correct_rate(f.rate_s_per_day, c.ppm)
             })
@@ -900,7 +900,7 @@ fn assess_take(
         no_watch_reason: heard.no_watch.unwrap_or_default(),
         bph_heard,
         lift_known: cfg.lift_known,
-        clock_known: heard.usb_clock.and_then(UsbClock::applied).is_some(),
+        clock_known: heard.usb_clock.is_some_and(|c| c.applies(None)),
         beats: beats.len(),
         expected: heard.expected,
         clipped_fraction: heard.clipping.beat_fraction,
@@ -922,10 +922,13 @@ fn assess_take(
             crate::measure::Caveat::LeadLeftOut { seconds },
         );
     }
-    if let Some(c) = heard.usb_clock.filter(|c| !c.applies()) {
+    if let Some(c) = heard.usb_clock.filter(|c| !c.applies(None)) {
         crate::measure::add(
             &mut assessment.caveats,
-            crate::measure::Caveat::UsbLinesNotUsed { ppm: c.ppm },
+            crate::measure::Caveat::UsbLinesNotUsed {
+                ppm: c.ppm,
+                clock_disagrees: false,
+            },
         );
     }
     // Why its amplitude is withheld, where the sides read out of range,

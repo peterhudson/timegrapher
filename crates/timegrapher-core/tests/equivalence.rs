@@ -2867,7 +2867,7 @@ fn a_live_read_withholds_the_lines_a_saved_take_withholds() {
         assert_eq!(read.usb_not_used, Some(live), "{t} s");
         assert_eq!(
             heard.read_note(None),
-            live.not_used_text(),
+            live.not_used_text(None),
             "{t} s: the hint said"
         );
         seen.push(t);

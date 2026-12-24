@@ -296,7 +296,7 @@ impl TimegrapherApp {
             id: c.device_id.clone(),
             shown: label.clone(),
             tracker: timegrapher_core::clock::ClockTracker::new(c.sample_rate),
-            next_s: CLOCK_MEASURE_S,
+            next_s: timegrapher_core::usbclock::TIMED_FROM_S,
             fit: None,
         });
         self.take_starts();

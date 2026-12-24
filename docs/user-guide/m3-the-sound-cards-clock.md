@@ -100,12 +100,17 @@ has, in this order:
 - **The computer's clock, through a hub, dock or Thunderbolt device.**
   The lines are timed by whichever USB controller sends the frames, so
   behind one with its own controller they time the card against its
-  crystal. A reading more than 100 ppm off, past an ordinary sound
-  card's crystal, is kept but not used. A chip says the lines are not
-  used, and the Rate hover says: "The USB lines read
-  the card 151 ppm off, more than a sound card's clock should be, so
+  crystal. So a reading more than 100 ppm off, past most sound cards'
+  crystals, is checked against the computer's clock, which takes about
+  4 minutes of listening, or the same length of a take's clock log.
+  Within 5 ppm of each other, the lines correct the rate, and the hover
+  says that the computer's clock agrees. Further apart, a chip says the
+  lines are not used, and the Rate hover says: "The USB lines read
+  the card 151 ppm off, and the computer's clock doesn't agree, so
   they are not used. If the mic is plugged into a hub, dock or
-  Thunderbolt device, plug it straight into the computer."
+  Thunderbolt device, plug it straight into the computer." A recording
+  with no clock log has nothing to check them against, so there they are
+  not used either. An error under 100 ppm is not checked this way.
 - **A busy computer** delivers sound less evenly, so Quartz Correction's
   offer can come later.
 - **The computer's own error.** On the stored takes, the USB lines and
