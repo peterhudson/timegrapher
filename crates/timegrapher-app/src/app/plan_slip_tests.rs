@@ -1461,26 +1461,81 @@ fn a_step_waits_for_a_test_read_again_as_it_was_saved() {
     assert!(b.run().steps[1].began.is_some());
 }
 
-/// Masks changed on a recording opened while the plan waits are saved to it
-/// before the next step begins (#3915).
-#[test]
-fn masks_not_saved_are_kept_before_the_next_step() {
-    let mut b = waiting_a_day("masks-kept");
-    let old = b.watch_dir.join(library::TAKES).join("old one");
-    drop(crate::app::tests::opened_recording(
-        &old,
-        "take_part01-001.wav",
-        10.0,
-    ));
-    b.app.scan_library();
+/// The recording at `path`, opened while the plan waits and masked.
+fn masked_in_the_wait(b: &mut Bench, path: &Path) {
     b.app
-        .take_action(Some(watches::TakeAction::Open(old.clone())));
+        .take_action(Some(watches::TakeAction::Open(path.to_path_buf())));
     b.until(T0 + H, "opened", |a| a.bench.recording.batch.is_none());
     b.app.put_masked(vec![(2.0, 4.0)]);
     assert!(b.app.marks_unsaved());
+}
+
+/// The second half falls due, and is run.
+fn second_half_runs(b: &mut Bench) {
     let due = T0 + 24.0 * H;
     CLOCK.with(|c| c.set(Some(due)));
-    end_day_after(&mut b, 0, due);
+    end_day_after(b, 0, due);
+}
+
+/// Another take of the watch's, not the plan's: its folder.
+fn another_take(b: &mut Bench) -> PathBuf {
+    let old = b.watch_dir.join(library::TAKES).join("old one");
+    let sound = "take_part01-001.wav";
+    drop(crate::app::tests::opened_recording(&old, sound, 10.0));
+    let listed = format!("[[recording]]\nfile = \"{sound}\"\nposition = \"dial-up\"\n");
+    std::fs::write(old.join(MANIFEST), listed).unwrap();
+    b.app.scan_library();
+    old
+}
+
+/// Masks changed on another take opened while the plan waits are saved to
+/// it before the next step begins (#3915).
+#[test]
+fn masks_not_saved_are_kept_before_the_next_step() {
+    let mut b = waiting_a_day("masks-kept");
+    let old = another_take(&mut b);
+    masked_in_the_wait(&mut b, &old);
+    second_half_runs(&mut b);
     let (m, _) = read_manifest(&old).unwrap().expect("a take");
     assert_eq!(m.recordings[0].masked, [[2.0, 4.0]]);
+}
+
+/// Where they can't be saved the next step runs all the same, as the take
+/// isn't the plan's (Felix 91 on #3966).
+#[test]
+fn masks_that_cant_be_saved_to_another_take_stop_no_plan() {
+    let mut b = waiting_a_day("masks-other-take");
+    let old = another_take(&mut b);
+    masked_in_the_wait(&mut b, &old);
+    std::fs::write(old.join(MANIFEST), "not = [a session file").unwrap();
+    second_half_runs(&mut b);
+    assert!(b
+        .app
+        .bench
+        .test
+        .plan_run
+        .as_ref()
+        .unwrap()
+        .run
+        .stopped
+        .is_none());
+}
+
+/// Masks on a recording outside the Watches folder: nothing is written
+/// beside it, and the next step runs, whatever else its folder holds
+/// (Felix 91 on #3966).
+#[test]
+fn masks_on_a_recording_outside_watches_write_nothing_and_stop_no_plan() {
+    for others in [false, true] {
+        let mut b = waiting_a_day(&format!("masks-outside-{others}"));
+        let own = b.base.join("my own");
+        drop(crate::app::tests::opened_recording(&own, "mine.wav", 10.0));
+        assert!(!own.join(MANIFEST).exists());
+        if others {
+            std::fs::copy(own.join("mine.wav"), own.join("other.wav")).unwrap();
+        }
+        masked_in_the_wait(&mut b, &own.join("mine.wav"));
+        second_half_runs(&mut b);
+        assert!(!own.join(MANIFEST).exists(), "others {others}");
+    }
 }

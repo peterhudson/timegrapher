@@ -1182,10 +1182,12 @@ no watch picked. Each step runs as core's `plan::next` says: a test
 through the bench's guided test, its stand turning the watch; a Cycle, one
 held in a single position among them, as a Power Reserve Test
 (#3525); a 24 Hours After step waiting for its time. A change made during
-the wait and not saved (a lift angle set on the last take, masks on one
-opened) is saved before the next step starts, with no question, as nobody
-may be there; one that can't be saved stops the plan and stays on the
-Bench (#3915). Each step
+the wait and not saved (a lift angle set on the last take, masks on a take
+opened from the Watches folder) is saved before the next step starts, with
+no question, as nobody may be there; one to the plan's own take that can't
+be saved stops the plan and stays on the Bench. Masks on a recording that
+is no take in the Watches folder aren't saved, and nothing is written
+beside it (#3915). Each step
 keeps its own take in the watch the plan was started on, even where
 another watch's take was opened during a wait (#3642), its session file
 naming the run; with that watch not in the Watches folder any more, the

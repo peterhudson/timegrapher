@@ -638,15 +638,21 @@ impl TimegrapherApp {
     /// Whether the next step waits for the take on the bench to be saved,
     /// as Save does: a change made to it since (its lift, its masks) would
     /// go without a word, and nobody may be there to ask (#3915). One that
-    /// can't be saved stops the plan, and stays on the bench. A test saved
-    /// so is read again first ([`Self::read_test_again`]): the next half is
-    /// set against that.
+    /// can't be saved to a take of this plan stops it, and stays on the
+    /// bench. A test saved so is read again first
+    /// ([`Self::read_test_again`]): the next half is set against that.
+    /// Another take in the Watches folder is saved where it can be, and
+    /// nothing is written to a recording that is no take there (Felix 91
+    /// on #3966).
     fn keeps_last_take(&mut self, now: f64) -> bool {
         let r = self.bench.test.plan_run.as_ref();
         let kept = r.is_some_and(|r| r.keeping.is_some());
         if self.plan_saving() || kept && self.bench.results.bg.test_read.is_some() {
             return true;
         }
+        let Some(of_plan) = self.last_take_of_plan() else {
+            return false;
+        };
         if self.marks_unsaved() {
             self.save_marks();
         }
@@ -655,7 +661,12 @@ impl TimegrapherApp {
             return false;
         };
         let tried = std::mem::replace(&mut r.keeping, change.clone());
-        if self.marks_unsaved() || change.is_some() && change == tried {
+        let failed = change.is_some() && change == tried;
+        if failed && !of_plan {
+            r.keeping = None;
+            return false;
+        }
+        if of_plan && (failed || self.marks_unsaved()) {
             self.stop_plan_because(now, format!("{}\n{NOT_KEPT}", plan::words::PLAN_STOPPED));
             return true;
         }
@@ -663,6 +674,25 @@ impl TimegrapherApp {
             self.save_again();
         }
         change.is_some()
+    }
+
+    /// Whether the take on the bench is one this plan's steps made, by its
+    /// folder's name; `None` for a recording that is no take in the Watches
+    /// folder.
+    fn last_take_of_plan(&self) -> Option<bool> {
+        let k = &self.bench.keeping;
+        let dir = match self.bench.session.saved_to() {
+            Some(saved) => saved.to_path_buf(),
+            None => compare_take::folder_of(Path::new(&k.opened_path))?,
+        };
+        let root = library::resolved(&self.watches_root()?);
+        if !library::resolved(&dir).starts_with(root) {
+            return None;
+        }
+        let run = &self.bench.test.plan_run.as_ref()?.run;
+        let name = dir.file_name()?.to_string_lossy();
+        let of_plan = (run.steps.iter()).any(|s| s.take.as_deref() == Some(&*name));
+        (of_plan || library::is_take_folder(&dir)).then_some(of_plan)
     }
 
     /// Step `i` begins at `now`: noted in the run, then run.
