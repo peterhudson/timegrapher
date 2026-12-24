@@ -71,9 +71,9 @@ pub const CACHE_FILE: &str = ".cache.json";
 /// 10: a take a stand turned lists every position it measured, and gained
 /// `by_position` (#3593). 11: a turned run is placed in its sound, and a
 /// stop that was lost sound isn't confirmed (#3735). 12: `stand_notes`
-/// are facts, `session.json`'s too (#3191). 13: USB lines past 100 ppm
+/// are facts, `session.json`'s too (#3191). 14: USB lines past 100 ppm
 /// correct a take whose clock log agrees with them (#3920).
-const CACHE_FORMAT: u32 = 13;
+const CACHE_FORMAT: u32 = 14;
 pub const LOCK_FILE: &str = ".library.lock";
 /// The folder of takes not yet filed under a watch.
 pub const UNSORTED: &str = "Unsorted";
