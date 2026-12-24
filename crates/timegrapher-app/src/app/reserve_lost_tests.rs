@@ -117,16 +117,16 @@ fn a_run_whose_input_fails_after_a_loss_opens_as_it_ended() {
     assert!((moved - 70.0).abs() < 0.01, "moved by {moved} s");
 }
 
-/// At the current position each 20 s is read as one stretch, and the one
+/// In one position each 20 s is read as one stretch, and the one
 /// that lost sound isn't whole, which the plan's rules pass over.
 #[test]
-fn a_plans_stretch_at_the_current_position_that_lost_sound_is_not_whole() {
-    let cycle = Step::cycle(RunDownPositions::Current, plan::Until::ForH { h: 5.0 });
+fn a_plans_stretch_in_one_position_that_lost_sound_is_not_whole() {
+    let cycle = Step::cycle(RunDownPositions::One("CH".into()), plan::Until::Continue);
     let plan = Plan {
         name: "Lost".into(),
         steps: vec![cycle.timed(5.0, 20.0)],
     };
-    let mut b = bench("lost-current", &[plan]);
+    let mut b = bench("lost-one", &[plan]);
     b.app.start_plan_at(T0);
     b.run_held_for(5.0, 20.0);
     b.until(T0, "the run began", |a| a.reserve_running());
