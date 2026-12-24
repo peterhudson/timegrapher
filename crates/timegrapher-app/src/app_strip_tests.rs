@@ -998,6 +998,49 @@ fn the_rates_and_the_centre_line_stand_once_auto_lets_the_rate_go() {
     assert!(app.bench.recording.anchor.is_some(), "no centre line");
 }
 
+/// What is read again once Auto has let the beat rate go still has the
+/// watch heard: the Distributions readings at another Average Over, and
+/// the whole take's figures (#3919).
+#[test]
+fn readings_read_again_once_auto_lets_the_rate_go_stand() {
+    let mut app = heard_on_auto();
+    let rate = |app: &TimegrapherApp| app.whole_take().and_then(|w| w.m.rate_s_per_day);
+    let before = rate(&app).expect("a rate");
+    lift(&mut app);
+    app.bench.take.average_s = 12.0;
+    app.refresh_trend();
+    app.update_dist_readings(None);
+    let read = app.bench.results.dist_readings.as_ref().expect("readings");
+    let rates = &read.got.0[0].y;
+    assert_eq!(rates.len(), 2, "{rates:?}");
+    assert!(rates.iter().all(|r| (r - 5.0).abs() < 0.05), "{rates:?}");
+    let after = rate(&app).expect("a rate once let go");
+    assert!((after - before).abs() < 0.05, "{after} {before}");
+}
+
+/// The Positions Test table keeps the position the watch was heard in, once
+/// it is lifted to turn it over and Auto lets its beat rate go (#3919).
+#[test]
+fn the_positions_table_stands_once_auto_lets_the_rate_go() {
+    let mut app = heard_on_auto();
+    app.bench.session.listen();
+    app.set_position(Position::DialDown);
+    app.bench.session.set_state(session::State::Paused {
+        since: Instant::now(),
+    });
+    lift(&mut app);
+    let t = app.free_table(&egui::Context::default()).expect("a table");
+    let row = t
+        .rows
+        .iter()
+        .find(|r| r.0 == "Dial Up (DU)")
+        .expect("a row");
+    let guided::FreeCell::Read(Some(rate), ..) = row.2 else {
+        panic!("{t:?}");
+    };
+    assert!((rate - 5.0).abs() < 0.05, "{rate}");
+}
+
 /// Time of Day on the microphone after a pause: the take's seconds already
 /// run on through it, so the clock counts it once (#3812).
 #[test]
