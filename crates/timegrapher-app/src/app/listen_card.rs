@@ -1885,12 +1885,12 @@ impl TimegrapherApp {
             l.new_stretch();
             let at = l.duration_s();
             let _ = self.bench.session.move_to(at, old, pos);
-            self.bench.take.rev.breaks += 1;
             // Sound from before the move is still to come: none of it read.
             if late > 0.0 {
                 self.bench.session.settle_after_turn(at, at + late);
                 self.mask_turn(Some(at), Some(at + late));
             }
+            self.settles_changed();
         }
     }
 
