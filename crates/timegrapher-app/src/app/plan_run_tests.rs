@@ -3411,6 +3411,23 @@ fn a_running_plan_locks_the_position_card_and_every_new_test() {
     assert_eq!(b.app.ready_test(), Some(NewTake::Positions));
 }
 
+/// A running plan's steps all count from its one wind, so the Wind menu
+/// is greyed in a Dynamic Poise step too, though not in that test run on
+/// its own: Not Given there would leave the steps after it without one (#3666).
+#[test]
+fn a_running_plan_locks_the_wind_in_every_step() {
+    let steps = vec![Step::positions_test(Wind::FullWind), Step::dynamic_poise()];
+    let name = "Wind".into();
+    let mut b = bench("wind-locked", &[Plan { name, steps }]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "listening", |a| a.guided_running() && a.running());
+    assert!(!b.app.wind_field().settable, "the Positions Test");
+    b.end_test(0, T0 + 600.0);
+    b.until(T0 + 601.0, "poise", |a| a.guided_running() && a.running());
+    let wind = b.app.wind_field();
+    assert!(!wind.settable && wind.given, "the Dynamic Poise Test");
+}
+
 /// While a plan waits, the Position card shows where the plan has the
 /// watch, though the last turn came after the take's last beat (Vernon 407
 /// on #3486); a take opened meanwhile shows its own last position heard.
