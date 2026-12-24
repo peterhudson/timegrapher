@@ -724,6 +724,11 @@ impl TimegrapherApp {
         self.plan_unhold(plan_run::plan_clock(), settle);
         // The hold's open mask goes, the hold itself now masked (#3298).
         self.mask_engine();
+        // Set Up left the stand who knows where: masked on, with no gap
+        // (#3657).
+        if let Some(now) = now {
+            self.not_known_from(now);
+        }
     }
 
     /// Set Up changed the held stand's set-up (Norm 258 on #3348): the
@@ -776,7 +781,7 @@ impl TimegrapherApp {
 
     /// Take in the read-backs that have come, and read each stand that
     /// nothing has open and that hasn't been read since the E-STOP.
-    fn e_stop_follow(&mut self) {
+    pub(super) fn e_stop_follow(&mut self) {
         let set_up = self.stands.setup.is_some();
         let Some(e) = self.e_stop.as_mut() else {
             return;
@@ -912,7 +917,9 @@ impl TimegrapherApp {
                 let was = (a.bench.test.card_turn.as_ref())
                     .map_or_else(|| a.shown_position(), |t| t.at());
                 let card = was.name_in(names);
-                let here = match a.stand_lost() {
+                // As the card says it: left by Set Up who knows where, it
+                // names none either (#3657).
+                let here = match a.stand_lost() || a.position_not_known() {
                     true => NOT_KNOWN.to_string(),
                     false => card.to_string(),
                 };
