@@ -456,11 +456,13 @@ first half hour of the take with the half hour that starts 24 h after
 full wind, or with the take's last half hour when it ends sooner (it
 needs at least two hours). `--wind-h H` says how many hours after full
 wind the take started. Left out, it is the `wind_h` of the take's
-session file, where every entry gives the same, plus the time from the
-take's start to where the reading starts. Hours are counted along the
-sound read, so a take joined from more than one stretch, or one file that
-isn't the take's first, takes none. With
-neither, the wind is not given and is never
+session file, where every entry gives the same; one file that isn't the
+take's first takes none. Every hour, and the walk's `t_s`, counts from the
+take's first sound, time not read included (settling, a stretch left out,
+the time between positions). Where 24 h falls in time not read, the next
+sound read stands for it, if its half hour ends by 25 h. The seconds of
+the level changes and of the distributions' stretches run along the sound
+read instead, as they divide up what was read. With neither, the wind is not given and is never
 taken as full wind (#1665): the end is always the last half hour, and
 hours are given from the take's start, "1.0–3.5 h into the take (wind
 not given)", which stand in for no state of wind (core

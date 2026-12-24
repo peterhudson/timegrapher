@@ -932,6 +932,7 @@ fn the_live_hours_match_a_fresh_read_after_each_refresh() {
         sided: vec![],
         by_count: vec![],
         snippets: vec![],
+        sound_answers: Vec::new(),
     };
     for gap_s in [1800.0, 2700.0] {
         let breaks = vec![Break {
@@ -1007,6 +1008,7 @@ fn long_log(run_s: f64) -> BeatLog {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     }
 }
 

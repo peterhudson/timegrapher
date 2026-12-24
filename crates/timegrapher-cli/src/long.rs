@@ -383,31 +383,41 @@ pub(crate) struct Read {
     /// the stretches joined end to end, already on `clock`. Read heard
     /// only ([`read_heard`]), each from its first heard instant to its last.
     pub stretches: Option<Vec<(f64, f64)>>,
-    /// The hours since full wind where the reading starts ([`wind_of`]).
+    /// The hours since full wind at the take's first sound ([`wind_of`]).
     pub wind_h: Option<f64>,
+    /// What to add to the time read to be the take's, which its hours
+    /// count, and the seconds of `log` not read
+    /// ([`timegrapher_core::heard_read::HeardRead`]).
+    pub time_out: Vec<(f64, f64)>,
+    pub unread_s: f64,
 }
 
-/// The hours since full wind where the reading of a take starts: those its
-/// session file gives the take's start ([`full_wind::take_wind_h`]) and the
-/// time from there to the one stretch read, `at` true seconds. The take
-/// starts at its first sound, so a gap listed at second 0 is not counted; a
-/// later one before the stretch is.
+impl Read {
+    /// What the long-run analysis reads this at: the train's wheels, the
+    /// session file's, then the `extra` ones given, and the time not read.
+    pub fn long_config(&self, extra: Vec<Wheel>) -> LongConfig {
+        let mut wheels = self.train.wheels(self.log.bph);
+        wheels.extend(self.wheels.iter().cloned());
+        wheels.extend(extra);
+        LongConfig {
+            wheels,
+            unread_s: self.unread_s,
+            ..Default::default()
+        }
+    }
+}
+
+/// The hours since full wind at a take's first sound: those its session file
+/// gives ([`full_wind::take_wind_h`]).
 ///
 /// Given only where its entries all give the same and it is one `--wind-h`
 /// would take: read as one recording, entries at two winds have no one
-/// count of hours. Hours are counted along the sound read, so none is given
-/// either where time is left out of it: stretches joined end to end, or
-/// `alone`, one file of the take in `base`, that is not its first (Norm on
+/// count of hours. None is given either for `alone`, one file of the take in
+/// `base`, that is not its first: the time before it is not known (Norm on
 /// #3802).
-fn wind_of(
-    m: &session::Manifest,
-    stretches: Option<&[(f64, f64)]>,
-    at: impl Fn(f64) -> f64,
-    (base, alone): (&Path, Option<&Path>),
-) -> Option<f64> {
+fn wind_of(m: &session::Manifest, base: &Path, alone: Option<&Path>) -> Option<f64> {
     let first = full_wind::take_wind_h(m)?;
     let same = m.recordings.iter().all(|e| e.wind_h == Some(first));
-    let one = stretches.is_none_or(|s| s.len() < 2);
     let from_start = || {
         alone.is_none_or(|file| {
             let of_take = take_path::recordings_in(base).unwrap_or_default();
@@ -415,9 +425,7 @@ fn wind_of(
             of_take.first().and_then(|f| real(f)) == real(file)
         })
     };
-    let from = stretches.and_then(|s| s.first()).map_or(0.0, |s| s.0);
-    let before_h = (at(from) - at(0.0)) / 3600.0;
-    (first >= 0.0 && same && one && from_start()).then_some(first + before_h)
+    (first >= 0.0 && same && from_start()).then_some(first)
 }
 
 /// The watch settings of a take folder with no session file, from the
@@ -486,7 +494,8 @@ fn file_settings(
     Ok((t, cfg))
 }
 
-/// Read `files` for `long` and `series`. A take's folder (one holding a
+/// Read `files` whole, for `bundle`; [`read_heard`] for `long` and
+/// `series`. A take's folder (one holding a
 /// `session.toml`) is opened as every surface opens a take
 /// ([`take::open_entry`] on [`take::whole_take`]): its beat rate, lift
 /// angle, escape teeth, calibre and wheels, `card_ppm_fast`, clock log and
@@ -509,18 +518,47 @@ pub(crate) fn read(
 /// [`read`], then only the stretches a watch is heard in, as the app's
 /// steadiness and distributions panes read them
 /// ([`timegrapher_core::heard_read::heard_read`], Norm on #2480): the
-/// heard flags from the take's readings averaged over `average_s`, built
-/// as the app's opened take builds them ([`trend_of`]). What `series`
-/// reads.
+/// heard flags from the take's readings at `heard`'s Average Over, built
+/// as the app's opened take builds them ([`trend_of`]). What `long` and
+/// `series` read.
 pub(crate) fn read_heard(
     files: &[PathBuf],
     clock_args: ClockArgs,
     cfg: &StreamConfig,
     lift: Option<f64>,
     train: Train,
-    average_s: f64,
+    heard: HeardAt,
 ) -> Result<Read, String> {
-    read_with(files, clock_args, cfg, lift, train, Some(average_s))
+    read_with(files, clock_args, cfg, lift, train, Some(heard))
+}
+
+/// How [`read_heard`] tells where a watch is heard.
+#[derive(Clone, Copy)]
+pub(crate) struct HeardAt {
+    /// The Average Over of the readings that say so, s.
+    average_s: f64,
+    /// Whether stretches no reading hears a watch in are read whole, so
+    /// their reading can say why there are no figures (`long`), or not at
+    /// all.
+    whole_if_none: bool,
+}
+
+impl HeardAt {
+    /// As `series` reads, at its `--reading`.
+    pub fn series(average_s: f64) -> HeardAt {
+        HeardAt {
+            average_s,
+            whole_if_none: false,
+        }
+    }
+
+    /// As `long` reads: at `series`' own Average Over.
+    fn long() -> HeardAt {
+        HeardAt {
+            average_s: timegrapher_core::steadiness::Config::default().rate_reading_s,
+            whole_if_none: true,
+        }
+    }
 }
 
 /// The readings over time of `log`, each averaged over `average_s`, as
@@ -549,7 +587,7 @@ fn read_with(
     cfg: &StreamConfig,
     lift: Option<f64>,
     train: Train,
-    heard_at: Option<f64>,
+    heard_at: Option<HeardAt>,
 ) -> Result<Read, String> {
     if let [path] = files {
         let manifest = path.join(take::MANIFEST);
@@ -607,30 +645,29 @@ fn read_with(
     // Read heard only, the heard flags come from the recording's readings
     // as the app reads a recording it opens: cut at its breaks.
     let fit = clock.as_ref().map(|c| &c.fit);
-    let trend = heard_at.map(|average_s| {
+    let trend = heard_at.map(|at| {
         let cuts = timegrapher_core::heard_read::Cuts {
             breaks: &breaks,
             ..Default::default()
         };
-        (
-            average_s,
-            trend_of(&log, &cfg.analysis, cuts, fit, average_s),
-        )
+        (at, trend_of(&log, &cfg.analysis, cuts, fit, at.average_s))
     });
-    let (log, breaks, masked) = match heard_of(trend.as_ref(), log.duration_s) {
-        Some(heard) => {
-            let r = timegrapher_core::heard_read::heard_read::<()>(
-                log,
-                breaks,
-                Vec::new(),
-                None,
-                Some(heard),
-                fit,
-            );
-            (r.log, r.breaks, r.masked)
-        }
-        None => (log, breaks, Vec::new()),
-    };
+    let whole = [(0.0, log.duration_s)];
+    let (log, breaks, masked, time_out, unread_s) =
+        match heard_of(trend.as_ref(), &whole, log.duration_s) {
+            Some(heard) => {
+                let r = timegrapher_core::heard_read::heard_read::<()>(
+                    log,
+                    breaks,
+                    Vec::new(),
+                    None,
+                    Some(heard),
+                    fit,
+                );
+                (r.log, r.breaks, r.masked, r.time_out, r.unread_s)
+            }
+            None => (log, breaks, Vec::new(), Vec::new(), 0.0),
+        };
     Ok(Read {
         files,
         take: None,
@@ -651,21 +688,28 @@ fn read_with(
         masked,
         stretches: None,
         wind_h: None,
+        time_out,
+        unread_s,
     })
 }
 
 /// What tells which stretches a watch is heard in, from `trend`, the
-/// readings and the Average Over they were read at, for a take ending at
-/// `end_s`.
-fn heard_of(
-    trend: Option<&(f64, Vec<timegrapher_core::live::TrendReading>)>,
+/// readings and what they were read at, for a take ending at `end_s` read
+/// in `spans`; none where they are to be read whole
+/// ([`HeardAt::whole_if_none`]).
+fn heard_of<'a>(
+    trend: Option<&'a (HeardAt, Vec<timegrapher_core::live::TrendReading>)>,
+    spans: &[(f64, f64)],
     end_s: f64,
-) -> Option<timegrapher_core::heard_read::Heard<'_>> {
-    trend.map(|(average_s, trend)| timegrapher_core::heard_read::Heard {
+) -> Option<timegrapher_core::heard_read::Heard<'a>> {
+    let (at, trend) = trend?;
+    let heard = timegrapher_core::heard_read::Heard {
         trend,
-        average_s: *average_s,
+        average_s: at.average_s,
         end_s,
-    })
+    };
+    let none = || heard.within(spans).is_empty();
+    (!(at.whole_if_none && none())).then_some(heard)
 }
 
 /// The wheels the session file `m` names, to name components after.
@@ -710,7 +754,7 @@ fn read_take(
     cfg: &StreamConfig,
     lift: Option<f64>,
     train: Train,
-    heard_at: Option<f64>,
+    heard_at: Option<HeardAt>,
 ) -> Result<Read, String> {
     let (m, base, _) = crate::session_cmd::load_manifest_file(manifest)?;
     let resolved_train = train.resolve_for_take(&m)?;
@@ -763,14 +807,16 @@ fn read_take(
     let stretches = ctx.spans(&m);
     let files: Vec<PathBuf> = ctx.files.iter().map(|f| f.path.clone()).collect();
     note_join_order(&files);
-    let trend = heard_at.map(|average_s| (average_s, take_trend(&ctx, &m, &log, &cfg, average_s)));
+    let trend = heard_at.map(|at| (at, take_trend(&ctx, &m, &log, &cfg, at.average_s)));
     let clock = crate::clock_cmd::AppliedClock::of(ctx.clock, ctx.clock_ppm, ctx.clock_source);
     let fit = clock.as_ref().map(|c| &c.fit);
     // Every stretch left out, masked by hand, a hole, or (read heard only)
     // heard no watch in, is cut at both ends, as `session` cuts a mask
     // (#1185): no reading spans one. Read in stretches, they are then
     // joined end to end on the clock.
-    let heard = heard_of(trend.as_ref(), log.duration_s);
+    let whole = [(0.0, log.duration_s)];
+    let spans = stretches.as_ref().map_or(&whole[..], |s| &s.read);
+    let heard = heard_of(trend.as_ref(), spans, log.duration_s);
     let length_s = log.duration_s;
     let read = timegrapher_core::heard_read::heard_read(
         log,
@@ -788,8 +834,7 @@ fn read_take(
     let name = files.first().cloned().unwrap_or_else(|| base.clone());
     let wheels = wheels_of(&m);
     let alone = files.first().filter(|_| alone).map(PathBuf::as_path);
-    let at = longrun::true_time(fit, &read.on_take);
-    let wind_h = wind_of(&m, stretches.as_deref(), at, (&base, alone));
+    let wind_h = wind_of(&m, &base, alone);
     Ok(Read {
         files,
         take: Some(manifest.to_path_buf()),
@@ -810,6 +855,8 @@ fn read_take(
         masked,
         stretches,
         wind_h,
+        time_out: read.time_out,
+        unread_s: read.unread_s,
     })
 }
 
@@ -871,6 +918,9 @@ pub fn run(
         .iter()
         .map(|w| parse_wheel(w))
         .collect::<Result<_, _>>()?;
+    // Only where a watch is heard, as `series` reads (Norm on #3493).
+    let read = read_heard(files, clock_args, cfg, lift, train, HeardAt::long())?;
+    let lc = read.long_config(extra);
     let Read {
         files,
         take: take_file,
@@ -880,7 +930,6 @@ pub fn run(
         calibre,
         escape_teeth,
         clock_log,
-        wheels: take_wheels,
         log,
         length_s,
         clock: applied,
@@ -891,7 +940,7 @@ pub fn run(
         masked,
         stretches,
         ..
-    } = read(files, clock_args, cfg, lift, train)?;
+    } = read;
     let cfg = &cfg;
     // Said beside the readings, except a clock log's own (the report
     // gives its fit).
@@ -906,12 +955,6 @@ pub fn run(
     });
 
     let meshes = resolved_train.meshes();
-    let mut lc = LongConfig {
-        wheels: resolved_train.wheels(log.bph),
-        ..Default::default()
-    };
-    lc.wheels.extend(take_wheels);
-    lc.wheels.extend(extra);
     let mut rep = longrun::read_take(
         &log,
         clock.as_ref(),
@@ -929,6 +972,7 @@ pub fn run(
     // Held to the last file, so two runs into one folder never mix (#2744).
     let _held = timegrapher_core::temp_lock::out_folder(&out)?;
     write_tables(&out, &log, clock.as_ref(), &breaks, &rep)?;
+    let length = take_length::length_read_text(length_s, &masked);
     let settings = serde_json::json!({
         "take": take_file.map(|p| p.display().to_string()),
         "clock_log": clock_log.map(|p| p.display().to_string()),
@@ -959,11 +1003,11 @@ pub fn run(
     let no_rate = rep.no_rate_text(cfg.analysis.bph);
     let filter = cfg.analysis.usb_whine.said();
     let said = (clock_note, no_rate.as_deref(), filter);
-    write_html(&out, &file, &files, (&rep, length_s), &lc.wheels, said)?;
+    write_html(&out, &file, &files, (&rep, &length), &lc.wheels, said)?;
     if json {
         println!("{summary}");
     } else {
-        print_summary(&rep, length_s, &lc.wheels, said);
+        print_summary(&rep, &length, &lc.wheels, said);
         println!("Report       {}", out.join("report.html").display());
     }
     Ok(())
@@ -1023,13 +1067,14 @@ fn write_tables(
 }
 
 /// The one-page HTML report written to `out`, titled by the first file:
-/// `rep` with the take's length beside it ([`Read::length_s`]), and what
-/// is `said` of its clock, rate and filter ([`crate::report::html`]).
+/// `rep` with the take's length and what was left out of it beside it
+/// ([`take_length::length_read_text`]), and what is `said` of its clock,
+/// rate and filter ([`crate::report::html`]).
 fn write_html(
     out: &Path,
     file: &Path,
     files: &[PathBuf],
-    (rep, length_s): (&LongReport, f64),
+    (rep, length): (&LongReport, &str),
     wheels: &[Wheel],
     said: (Option<&str>, Option<&str>, Option<&str>),
 ) -> Result<(), String> {
@@ -1047,7 +1092,7 @@ fn write_html(
         out.join("report.html"),
         fs::write(
             out.join("report.html"),
-            crate::report::html(&title, (rep, length_s), wheels, said),
+            crate::report::html(&title, (rep, length), wheels, said),
         ),
     )?;
     Ok(())
@@ -1250,20 +1295,20 @@ pub(crate) fn at_bph_words(bph: Option<u32>) -> String {
     bph.map_or_else(String::new, |b| format!(" at {b} bph"))
 }
 
-/// `length_s`: the take's length ([`Read::length_s`]), its sound, not
-/// the report's span on true time (#2351). `no_rate`: what the report
-/// says in its rate's place where it gives no rate in s/d
-/// ([`LongReport::no_rate_text`]). `filter`: the USB whine filter's words
+/// `length`: the take's length ([`Read::length_s`]), its sound, not the
+/// report's span on true time (#2351), and what was left out of it.
+/// `no_rate`: what the report says in its rate's place where it gives no
+/// rate in s/d ([`LongReport::no_rate_text`]). `filter`: the USB whine filter's words
 /// where the take was read through it (`UsbWhine::said`).
 fn print_summary(
     r: &LongReport,
-    length_s: f64,
+    length: &str,
     wheels: &[Wheel],
     (clock_note, no_rate, filter): (Option<&str>, Option<&str>, Option<&str>),
 ) {
     println!(
         "Recording    {} at {} Hz{}, {} beats ({}% clean)",
-        take_length::length_text(length_s),
+        length,
         r.sample_rate,
         bph_words(r.bph),
         r.beats_found,
@@ -2101,8 +2146,9 @@ mod take_tests {
         let summary: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(out.join("summary.json")).unwrap()).unwrap();
         let breaks = summary["breaks"].as_array().expect("breaks given");
-        assert_eq!(breaks.len(), 1, "{breaks:?}");
-        assert_eq!(breaks[0]["gap_s"], 30.0, "{breaks:?}");
+        // The bump, where no watch is heard, is cut at both ends (#3493).
+        let gaps: Vec<_> = breaks.iter().map(|b| b["gap_s"].as_f64()).collect();
+        assert_eq!(gaps, [Some(0.0), Some(30.0), Some(0.0)], "{breaks:?}");
         let _ = fs::remove_dir_all(&dir);
     }
 }
@@ -2139,6 +2185,7 @@ mod csv_time_tests {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         }
     }
 

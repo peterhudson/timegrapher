@@ -61,7 +61,8 @@ const AMPLITUDE_REACH_MARGIN: f64 = 10.0;
 /// the least reach either side of a reading from `from_s` to `to_s` that
 /// gives `enough`: back first, as far as the take's start, then on past
 /// the reading towards `end_s`, the take's end (#1470). Each reach starts
-/// at `first_s` and doubles, up to [`BORROW_LOOK_S`].
+/// at `first_s` and doubles, its last cut short at [`BORROW_LOOK_S`]
+/// (#3937).
 pub fn nearest_windows<T>(
     (from_s, to_s, end_s): (f64, f64, f64),
     first_s: f64,
@@ -76,7 +77,7 @@ pub fn nearest_windows<T>(
             if enough(&w) || done(look) || look >= BORROW_LOOK_S {
                 return (w, look);
             }
-            look *= 2.0;
+            look = (look * 2.0).min(BORROW_LOOK_S);
         }
     };
     let back = |look: f64| ((from_s - look).max(0.0), to_s);

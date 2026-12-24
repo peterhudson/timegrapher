@@ -14,6 +14,8 @@ use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 use serde::Serialize;
 use std::sync::{Arc, LazyLock, Mutex};
 
+#[path = "beats/averaged.rs"]
+mod averaged;
 #[path = "beats/slide.rs"]
 mod slide;
 pub(crate) use slide::Carried;
@@ -114,13 +116,41 @@ pub fn beats_on(dt_s: f64, beat_s: f64) -> i64 {
 /// mean, so a watch fading in as it is set down guesses its own rate
 /// (#2937).
 ///
+/// That is one oscillation's evidence, and noise often outscores a quiet
+/// watch in it. So the evidence averaged over many is asked first
+/// ([`averaged::guess`]), and this only where that tells no rate.
+///
 /// The 10 s looked at start where sound does ([`sound_onset`]), and hold
 /// no digital silence ([`guess_stretch`]): silence before a watch is
 /// placed holds no beat, and a rate with no beat energy behind it (a
 /// score of 0 or below) is never picked (#476). With none scoring above
 /// 0, as in digital silence, the guess is 28,800 bph.
+///
+/// The guess is then asked at twice it ([`beats_at_both_sides`]): a watch
+/// whose one side is much quieter sounds most like half its rate (#3538).
 pub fn guess_bph(env: &[f32], fs: f64) -> u32 {
     let env = guess_stretch(env, fs);
+    let bph = sounds_like(env, fs);
+    if beats_at_both_sides(env, fs, 2 * bph) {
+        2 * bph
+    } else {
+        bph
+    }
+}
+
+/// Whether `env`, read at `bph`, a standard rate, holds a watch's beats at
+/// Tick and at Tock, each judged alone ([`crate::timing::both_sides_beat`]).
+/// Read at twice its rate, a watch leaves only noise at one of them.
+fn beats_at_both_sides(env: &[f32], fs: f64, bph: u32) -> bool {
+    if !STANDARD_BPH.contains(&bph) {
+        return false;
+    }
+    let read = crate::templates::detect_for_first_seconds(env, fs, bph, Default::default());
+    crate::timing::both_sides_beat(&read.beats, bph, env.len() as f64 / fs)
+}
+
+/// The standard rate the autocorrelation of `env` tells ([`guess_bph`]).
+fn sounds_like(env: &[f32], fs: f64) -> u32 {
     let n = env.len();
     if n == 0 {
         return 28800;
@@ -140,6 +170,9 @@ pub fn guess_bph(env: &[f32], fs: f64) -> u32 {
         *c = realfft::num_complex::Complex::new(c.norm_sqr(), 0.0);
     }
     inv.process(&mut spec, &mut buf).expect("ifft");
+    if let Some(bph) = averaged::guess(&buf, n, fs) {
+        return bph;
+    }
     let ac = |lag: f64| -> f64 {
         // Allow a little slack around the nominal lag for a fast or slow
         // watch, and for beat error, which moves the tick-to-toc lag by

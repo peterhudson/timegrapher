@@ -80,6 +80,19 @@ pub struct IsochronismWalk {
     pub rate_only_to_s: Option<f64>,
 }
 
+impl IsochronismWalk {
+    /// The walk with the time left out of a joined take counted
+    /// ([`crate::steadiness::Config::time_out`], #3823).
+    pub(crate) fn on_take(mut self, cfg: &crate::steadiness::Config) -> Self {
+        for p in &mut self.points {
+            p.t_s = cfg.take_s(p.t_s);
+            p.wind_h = crate::steadiness::hours_since_wind(cfg.wind_h, p.t_s / 3600.0);
+        }
+        self.rate_only_to_s = self.rate_only_to_s.map(|t| cfg.take_s(t));
+        self
+    }
+}
+
 /// One base bin of the walk: a point, a rate with no amplitude to place
 /// it at (ending at the given second), or nothing.
 enum Bin {
@@ -321,6 +334,30 @@ fn merge(g: &[&WalkPoint]) -> WalkPoint {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// On the take's time, the time left out before each point is counted,
+    /// and before the end of the rate read past the last (#3823).
+    #[test]
+    fn a_walk_on_the_take_counts_the_time_left_out() {
+        let at = |t_s| WalkPoint {
+            t_s,
+            ..Default::default()
+        };
+        let walk = IsochronismWalk {
+            bin_s: WALK_BIN_S,
+            points: vec![at(150.0), at(750.0)],
+            rate_only_to_s: Some(1200.0),
+        };
+        let cfg = crate::steadiness::Config {
+            wind_h: Some(1.0),
+            time_out: vec![(600.0, 3600.0)],
+            ..Default::default()
+        };
+        let w = walk.on_take(&cfg);
+        assert_eq!([w.points[0].t_s, w.points[1].t_s], [150.0, 4350.0]);
+        assert_eq!(w.points[1].wind_h, Some(1.0 + 4350.0 / 3600.0));
+        assert_eq!(w.rate_only_to_s, Some(4800.0));
+    }
 
     /// A run-down over `hours`: the amplitude falls 300° to 200° and the
     /// rate rises 2 s/d per 10° lost, as rate readings every 10 s and

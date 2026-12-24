@@ -52,6 +52,7 @@ fn steadiness_stops_at_a_takes_breaks_with_their_gaps() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     let cut = |audio_s, gap_s| Break { audio_s, gap_s };

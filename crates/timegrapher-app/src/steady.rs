@@ -353,6 +353,7 @@ fn log_masked_at(live: &LiveAnalyzer, masked: &[(f64, f64)], bph: Option<u32>) -
         // The sound live still keeps, so the whole take judges a stretch
         // in timing's doubt zone by its beat sound as session does.
         snippets: live.snippets(),
+        sound_answers: live.sound_answers().to_vec(),
     };
     // Stretches masked by hand are left out, cut at both ends: no reading
     // reaches across one, and none takes in a ragged edge of beats beside

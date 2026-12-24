@@ -611,7 +611,7 @@ fn analyze_read(
     // mask is, and named (Norm on #3450).
     let others = crate::other_rate::spans(&log.other_rates);
     // Under 10 s the beats' averaged sound says whether a watch is heard.
-    let beat_sound = log.beat_sound(&log.beats, &cfg.amplitude);
+    let beat_sound = log.beat_sound((from_s, audio.duration()), &[], &[], &cfg.amplitude);
     let beats = log.beats;
     let amplitude_windows = log.amplitude_windows;
     let fits = fit_take(

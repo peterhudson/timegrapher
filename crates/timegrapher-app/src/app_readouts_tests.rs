@@ -1810,6 +1810,7 @@ fn an_opened_take_moved_back_into_its_first_ten_seconds_says_under_ten_seconds_h
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     app.bench.recording.live = Some(timegrapher_core::live::LiveAnalyzer::from_log(
         log,
@@ -2376,6 +2377,7 @@ fn an_opened_recording_of_silence_says_no_beats_heard() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     app.bench.recording.live = Some(timegrapher_core::live::LiveAnalyzer::from_log(
         log,
@@ -2487,6 +2489,7 @@ fn silence_gives_the_strip_and_the_cards_one_verdict() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     app.bench.recording.live = Some(timegrapher_core::live::LiveAnalyzer::from_log(
         log,
@@ -2644,6 +2647,7 @@ fn under_ten_seconds_heard_and_over_says_so_on_every_card() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let mut app = synthetic(30.0, 20.0);
     app.bench.recording.live = Some(timegrapher_core::live::LiveAnalyzer::from_log(

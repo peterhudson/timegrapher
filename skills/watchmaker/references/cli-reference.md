@@ -444,7 +444,9 @@ wheels. With no calibre, no wheel is named but `--escape-teeth`'s and
 `--wheel`'s, and `input.settings.reference_lines` gives 1 min and 1 h
 (`label`, `period_s`) as periods to mark, not wheels. The lift angle is
 `--lift`, else the calibre's when `--calibre` is given, else the one in a
-take folder's `session.toml` or `session.json`, else 52°. Output folder (default `<recording>_long/` beside it):
+take folder's `session.toml` or `session.json`, else 52°. Only stretches a
+watch is heard in are read, as for `series`; `input.settings.masked` lists
+those left out, with any masked by hand or settling, in seconds. Output folder (default `<recording>_long/` beside it):
 `report.html`, `summary.json` (the same as `--json`), `beats.csv`
 (`index,time_s,true_time_s,quality`, `quality` as in `analyze --beats`), `amplitude.csv`
 (`start_s,end_s,true_start_s,even_deg,odd_deg,beat_error_ms,beat_error_unlock_ms`),

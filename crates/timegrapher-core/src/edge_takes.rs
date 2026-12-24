@@ -912,7 +912,7 @@ mod tests {
         let first = log.snippets.first().map(|s| s.0).unwrap();
         let last = log.snippets.last().map(|s| s.0).unwrap();
         assert!(first < 60.0 && last > 240.0, "{first} {last}");
-        assert_eq!(log.beat_sound(&log.beats, &cfg), Some(false));
+        assert_eq!(log.sample_sound(&log.beats, &cfg), Some(false));
         let audio = Audio {
             samples,
             sample_rate: FS,

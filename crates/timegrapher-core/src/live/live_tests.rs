@@ -458,6 +458,7 @@ fn one_silence_is_one_break() {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let cuts: Vec<Break> = log
             .jumps
@@ -535,6 +536,7 @@ pub(super) fn viewer_phase_log(before_rate: f64, after_rate: f64) -> BeatLog {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     }
 }
 
@@ -1223,6 +1225,7 @@ fn a_short_tidy_run_after_noise_is_no_watch_live_or_saved() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let a = LiveAnalyzer::from_log(log.clone(), LiveConfig::default());
     let end = 120.0;
@@ -1610,6 +1613,7 @@ fn clipped_beats_are_counted_as_they_settle() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let b = LiveAnalyzer::from_log(log, LiveConfig::default());
     let end = b.duration_s();
@@ -1845,6 +1849,7 @@ fn live_and_saved_read_one_stretch_alike() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let end = a.settled_to;
     // A stretch that starts partway through an amplitude window.
@@ -1894,6 +1899,7 @@ fn a_reading_finds_its_windows_by_halving() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     assert!(log.amplitude_windows.len() > 20);
     let in_order = LiveAnalyzer::from_log(log.clone(), LiveConfig::default());

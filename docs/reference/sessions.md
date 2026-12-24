@@ -508,6 +508,7 @@ adds a **Sound** row saying none was kept and what measured it.
 | `culled.csv.gz` | The window sides the amplitude gate (100° × lift / 70 to 380°) left out at the kept lift, gzipped CSV with the header line `window,even_unlock_ms,even_drop_ms,odd_unlock_ms,odd_drop_ms`: the window's row in `windows.csv.gz` from 0, and each culled side's unlock and drop, ms from the beat time (empty for a side not culled). Only windows with a culled side have a row. When the take is read at another lift, these sides are read again and gated at it (#1333). Optional: a take kept before it has none, and is read without it |
 | `not_apart.csv.gz` | The window sides and Tick Tock profiles whose drop could not be told apart from the sound before it (#2641), gzipped CSV with the header line `kind,index,side,unlock_ms,drop_ms`: `window` rows give the window's row in `windows.csv.gz` from 0, the side (0 Tick, 1 Tock) and its unlock and drop, ms from the beat time; `profile` rows give the stretch's profile from 0 and the side, with no edges. Such a side gives no amplitude at any lift; its edges still count for the unlock beat error. Optional: a take kept before it has none, and is read without it |
 | `sound.bin.gz` | The beats' sound the watch verdict reads where the timing can't say (under 10 s of sound since the start or a break, or a scatter in doubt), gzipped binary, below (#2069). Optional: a take kept before it has none, and one that can't be read is read as none, so its stretches under 10 s give no figures |
+| `sound_answers.txt.gz` | Whether the beats' sound was a watch's at each half second of the take, from 0 s, over the 15 to 20 s before it: gzipped text, one letter each and nothing else, `y` a watch's, `n` not, `?` not known (#3528). The watch verdict reads these first, and `sound.bin.gz` where none can be used. Optional: a take kept before it has none, and one that can't be read is read as none |
 
 `analysis.json` holds `format` (`"timegrapher.analysis/2"`; a later
 version is refused by name, and `/1`, written before #657, is read with
@@ -656,7 +657,7 @@ Each reading is:
   lines and a known correction are more than 5 ppm apart, the caveat
   `clock_sources_disagree` says so. A reading with a mask or a restart in
   listening is cut at both ends of each: each stretch between cuts is
-  fitted on its own, a stretch whose beats span under 10 s is left out,
+  fitted on its own, a stretch under 10 s long is left out,
   and the rest are combined weighted by their beats. A reading that
   hears 35 min or more gives the time the watch gained over the time
   heard instead, from the beats at each stretch's two ends, as `long`

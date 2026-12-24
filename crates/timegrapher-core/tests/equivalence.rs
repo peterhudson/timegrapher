@@ -1157,6 +1157,7 @@ fn a_look_back_with_no_beats_judges_nothing() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let m = session::measure(&log, None, 20.0, 25.0);
     assert!(m.jitter_us.is_none(), "no scatter read in the look back");
@@ -1656,6 +1657,91 @@ fn a_silent_start_take_leaves_its_lead_out_at_a_given_rate_as_on_auto() {
     assert!((75.0..=85.0).contains(&lead), "lead left out {lead} s");
     assert!((rate - 52.54).abs() <= 0.1, "rate {rate} s/d");
     assert!(given == auto, "given {given:?} against Auto {auto:?}");
+}
+
+/// The takes [`a_quiet_clip_is_read_at_its_rate_on_auto`] reads and each
+/// watch's beat rate: a Pepsi whose one side is 2 to 3 dB louder, which
+/// Auto read at half its rate, and three others, one co-axial.
+const QUIET_CLIP_TAKES: [(&str, u32); 4] = [
+    ("pepsi3285_DU_10min_newstand_firsttest", 28_800),
+    ("eta2824_bare_DU_10min_g4", 28_800),
+    ("omega3861_coaxial_DU_10min", 21_600),
+    ("peacock1258_DU_15min_lowwind_newstand", 28_800),
+];
+
+/// Sound over 1.5 kHz of `x`, where a clip's level is taken.
+fn over_1500_hz(x: &[f32], fs: f64) -> Vec<f64> {
+    let k = (-std::f64::consts::TAU * 1500.0 / fs).exp();
+    let mut v: Vec<f64> = x.iter().map(|&a| f64::from(a)).collect();
+    for _ in 0..2 {
+        let mut low = 0.0;
+        for a in &mut v {
+            low = k * low + (1.0 - k) * *a;
+            *a -= low;
+        }
+    }
+    v
+}
+
+/// Auto names no wrong rate on 30 s clips of four recorded watches with an
+/// empty stand's noise mixed in, the watch's typical peak 16, 18 and 30 dB
+/// over the noise's RMS, and hears the watch in most: half the Pepsi's
+/// rate was named in most of its clips at 16 dB (#3538). It hears no watch
+/// in the noise alone. Runs where `TIMEGRAPHER_CORPUS` is set.
+#[test]
+fn a_quiet_clip_is_read_at_its_rate_on_auto() {
+    let Some(stand) = corpus_takes(&["silence_empty_stand"]).pop() else {
+        return;
+    };
+    const CLIP_S: usize = 30;
+    const CLIPS: usize = 6;
+    let stand = load(&stand).unwrap();
+    let auto = |samples: Vec<f32>, sample_rate| {
+        let a = Audio {
+            samples,
+            sample_rate,
+        };
+        analyze(&a, &AnalysisConfig::default()).summary
+    };
+    let n = CLIP_S * stand.sample_rate as usize;
+    for (i, noise) in stand.samples.chunks_exact(n).enumerate() {
+        let s = auto(noise.to_vec(), stand.sample_rate);
+        assert!(!s.watch_heard, "stand clip {i}: {} bph", s.bph);
+    }
+    for (id, bph) in QUIET_CLIP_TAKES {
+        let a = load(&corpus_takes(&[id])[0]).unwrap();
+        assert_eq!(a.sample_rate, stand.sample_rate);
+        let fs = f64::from(a.sample_rate);
+        for snr_db in [16.0, 18.0, 30.0] {
+            let mut heard = 0;
+            let clips = a.samples.chunks_exact(n).zip(stand.samples.chunks_exact(n));
+            for (i, (watch, noise)) in clips.take(CLIPS).enumerate() {
+                let beat = (3600.0 / f64::from(bph) * fs) as usize;
+                let mut peaks: Vec<f64> = over_1500_hz(watch, fs)
+                    .chunks(beat)
+                    .map(|c| c.iter().fold(0.0, |m: f64, v| m.max(v.abs())))
+                    .collect();
+                let hiss = over_1500_hz(noise, fs);
+                let rms = (hiss.iter().map(|v| v * v).sum::<f64>() / n as f64).sqrt();
+                let gain =
+                    timegrapher_core::dsp::median(&mut peaks) / rms / 10f64.powf(snr_db / 20.0);
+                let mixed = watch
+                    .iter()
+                    .zip(noise)
+                    .map(|(w, z)| w + (f64::from(*z) * gain) as f32)
+                    .collect();
+                let s = auto(mixed, a.sample_rate);
+                let named = s.watch_heard.then_some(s.bph);
+                eprintln!("{id} {snr_db} dB clip {i}: {named:?}");
+                assert!(
+                    named.is_none_or(|b| b == bph),
+                    "{id} at {snr_db} dB, clip {i}: {named:?}"
+                );
+                heard += usize::from(named.is_some());
+            }
+            assert!(heard + 1 >= CLIPS, "{id} at {snr_db} dB: {heard} heard");
+        }
+    }
 }
 
 fn corpus_files() -> Vec<PathBuf> {
@@ -2265,7 +2351,8 @@ fn a_mask_by_hand_keeps_the_lead_of_noise_out() {
         sample_rate: stand.sample_rate,
     };
     let path = on_disk(&audio, "t2187masks");
-    let log = stream(&path, 47.0);
+    const PIECE_S: f64 = 47.0;
+    let log = stream(&path, PIECE_S);
     std::fs::remove_file(&path).ok();
     let d = log.duration_s;
     let read = |masked: &[(f64, f64)]| {
@@ -2275,6 +2362,10 @@ fn a_mask_by_hand_keeps_the_lead_of_noise_out() {
     };
     let (lead, rate) = read(&[]);
     let lead = lead.expect("a lead of noise");
+    assert!(
+        lead >= 70.0,
+        "the lead ends before the watch arrives: {lead} s"
+    );
     // In the noise, over the watch going on the stand, just after it, and
     // well into it (Norm 4's and Vernon 4's cases on #2187).
     for mask in [
@@ -2289,10 +2380,13 @@ fn a_mask_by_hand_keeps_the_lead_of_noise_out() {
         if mask.1 < lead {
             assert_eq!(l, lead, "mask {mask:?}");
         } else {
-            // Inside the watch: the lead ends where it did, or at the
-            // mask's end where the mask took the watch's first windows.
+            // Inside the watch: the lead ends where it did, or, where the
+            // mask took the watch's first windows, at the mask's end or at
+            // the first piece read at a rate guessed from the watch alone,
+            // the third (Norm 262 on #3538).
+            let latest = mask.1.max(2.0 * PIECE_S);
             assert!(
-                (lead..=mask.1 + 1.0).contains(&l),
+                (lead..=latest + 1.0).contains(&l),
                 "mask {mask:?}: lead {l} s"
             );
         }

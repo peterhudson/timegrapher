@@ -789,7 +789,8 @@ fn heard_span_s(beats: &[Beat], masked: &[(f64, f64)]) -> f64 {
 }
 
 /// Leave the masked stretches out of a beat log: their beats, the
-/// amplitude windows that reach into them, and their clipped beats.
+/// amplitude windows that reach into them, their clipped beats, and what
+/// was answered of their sound ([`crate::sound_answers`]).
 pub fn mask_log(log: &mut BeatLog, masked: &[(f64, f64)]) {
     if masked.is_empty() {
         return;
@@ -797,6 +798,9 @@ pub fn mask_log(log: &mut BeatLog, masked: &[(f64, f64)]) {
     log.beats.retain(|b| !in_mask(masked, b.time));
     log.amplitude_windows.retain(|w| !window_in_mask(masked, w));
     log.clipped_beats.retain(|&t| !in_mask(masked, t));
+    for &(a, b) in masked {
+        crate::sound_answers::forget(&mut log.sound_answers, a, b);
+    }
 }
 
 /// Whether the amplitude window `w` reaches into one of the masked
@@ -1299,8 +1303,15 @@ pub(crate) fn measure_reading_joined(
     let map = |t: f64| holes.true_time(t);
     let in_range: Vec<Beat> = log.beats[stretch_beats(&log.beats, from_s, to_s)].to_vec();
     let beats = holes.beats(&in_range);
-    let cuts = holes.fit_cuts(&beats);
     let (from_t, to_t) = (map(from_s), map(to_s));
+    // A hole outside the reading, or at its edge, cuts nothing in it
+    // (#3930). Its sound ends just before `to_s`: a pause there adds its
+    // gap to `to_t`.
+    let cuts = if holes.clear(from_t, map(to_s - crate::clean::EDGE_S)) {
+        Cuts::none().fit_cuts(&beats)
+    } else {
+        holes.fit_cuts(&beats)
+    };
     let part = window_part_s(&log.amplitude_windows);
     let windows = scatter_windows(&holes, &beats, log.bph, from_t, to_t, part);
     let rates: Vec<f64> = windows.iter().map(|w| w.fit.rate_s_per_day).collect();
@@ -1372,12 +1383,11 @@ pub(crate) fn measure_reading_joined(
     let jitter_us = judged.jitter_us;
     // Where regularity is not judged, the beats' averaged sound (outside
     // the masks) says whether a watch is heard.
+    let cuts: Vec<f64> = on_time.iter().map(|b| b.audio_s).collect();
     let beat_sound = log.beat_sound(
-        &log.beats[stretch_beats(&log.beats, judged.from_s, to_s)]
-            .iter()
-            .filter(|b| !masked.iter().any(|m| b.time >= m.0 && b.time < m.1))
-            .copied()
-            .collect::<Vec<_>>(),
+        (judged.from_s, to_s),
+        &cuts,
+        masked,
         &crate::amplitude::AmplitudeConfig {
             lift_deg: log.lift_deg,
             ..Default::default()
@@ -3100,6 +3110,40 @@ mod reading_coverage_tests {
         }
         long.duration_s = span * times as f64;
         long
+    }
+
+    /// A short reading borrows for its ± up to an hour back or on, and no
+    /// further (#3937): with everything nearer masked, each figure has its
+    /// ± while the hour's far end still holds the values it lacks, and
+    /// none once it doesn't, though the sound runs on past the hour.
+    #[test]
+    fn a_reading_borrows_from_within_an_hour_and_no_further() {
+        let mut log = long_log(180);
+        for b in &mut log.beats {
+            b.time += 1e-4 * (0.63 * b.time).sin();
+        }
+        // Which of a `span_s` reading's rate, amplitude and beat error
+        // have a ±, the only other sound starting `far` s off, on one side.
+        let given = |span_s: f64, far: f64, back: bool| {
+            let (from, to) = (5400.0, 5400.0 + span_s);
+            let mask = if back {
+                [(from - far, from), (to, log.duration_s)]
+            } else {
+                [(0.0, from), (to, to + far)]
+            };
+            let c = measure_masked(&log, None, &[], &mask, from, to)
+                .confidence
+                .expect("a watch heard");
+            [c.rate.se, c.amplitude.se, c.beat_error.se].map(|se| se.is_some())
+        };
+        for back in [true, false] {
+            // 60 s lacks 24 of the rate's 30 values: about 240 s of sound.
+            assert!(given(60.0, 3350.0, back)[0], "back {back}");
+            assert!(!given(60.0, 3365.0, back)[0], "back {back}");
+            // 20 s lacks 20 of the others' 30: 40 s of sound.
+            assert_eq!(given(20.0, 3555.0, back)[1..], [true; 2], "back {back}");
+            assert_eq!(given(20.0, 3570.0, back)[1..], [false; 2], "back {back}");
+        }
     }
 
     fn amplitude_caveat(m: &Measurement) -> Option<(usize, usize)> {

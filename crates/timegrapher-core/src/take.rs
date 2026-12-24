@@ -1196,6 +1196,9 @@ fn trimmed(log: &BeatLog, holes: &Cuts, from_s: f64, to_s: f64) -> BeatLog {
     for s in &mut l.snippets {
         s.0 -= from_s;
     }
+    // The answers are each half second of the take's own time: moved here
+    // they would tell of its start. The sample above is asked instead.
+    l.sound_answers.clear();
     l.duration_s = to_s.min(log.duration_s) - from_s;
     l
 }
@@ -1694,16 +1697,24 @@ pub fn measure_entry(
 /// again whole.
 const OTHER_RATE_S: f64 = 60.0;
 
+/// The least signal figure ([`crate::live::signal_figure`]) of a watch heard
+/// at a whole fraction of the rate set for that rate to be named: a watch at
+/// the rate set, one side of it lost in noise, read at most 4.68 at half of
+/// it, and a loud one set to twice its rate 71 or more (Norm 262 on #3538).
+const FRACTION_SIGNAL_X: f32 = 5.0;
+
 /// The beat rate heard in the stretch `from_s` to `to_s` of `files`, where
 /// no watch is heard at the rate it was read at and `differs` says this is
 /// another. Listening locks on to some rate in heavy noise too, so the
 /// rate is one heard only where the same sound, read at it, hears a watch
-/// (Norm 262 on #3516 and #3518).
+/// (Norm 262 on #3516 and #3518). A whole fraction of the rate it was read
+/// at (`bph`) is named only at a signal of [`FRACTION_SIGNAL_X`] or more: a
+/// quiet watch at `bph` with one side lost in noise sounds the same.
 fn other_rate_heard(
     files: &[PathBuf],
     (from_s, to_s): (f64, f64),
     masked: &[(f64, f64)],
-    stream: &StreamConfig,
+    (bph, stream): (u32, &StreamConfig),
     differs: impl FnOnce(u32) -> bool,
 ) -> Option<u32> {
     let a = &stream.analysis;
@@ -1723,7 +1734,12 @@ fn other_rate_heard(
         .map(|&(m0, m1)| (m0 - from_s, m1 - from_s))
         .collect();
     let read = session::measure_masked(&log, None, &[], &masked, 0.0, to_s - from_s);
-    read.watch_heard.then_some(other)
+    let clear = || {
+        let env = crate::dsp::envelope(&sound, sample_rate as f64, &a.envelope);
+        crate::live::signal_figure(&env, sample_rate as f64, &log.beats)
+            .is_some_and(|x| x >= FRACTION_SIGNAL_X)
+    };
+    (read.watch_heard && (!bph.is_multiple_of(other) || clear())).then_some(other)
 }
 
 /// The beat rate a take read alone at a rate set, `stream`'s, names where
@@ -1738,12 +1754,14 @@ pub fn heard_at_other_rate(
     masked: &[(f64, f64)],
     stream: &StreamConfig,
 ) -> Option<u32> {
-    let set = Some(stream.analysis.bph?);
+    let bph = stream.analysis.bph?;
     let differs = |n| {
-        crate::set_rate::disagrees_with(set, (true, false), false, Some(n), None, None).is_some()
+        let heard = Some(n);
+        crate::set_rate::disagrees_with(Some(bph), (true, false), false, heard, None, None)
+            .is_some()
     };
     let span = (from_s, to_s.min(from_s + OTHER_RATE_S));
-    other_rate_heard(files, span, masked, stream, differs)
+    other_rate_heard(files, span, masked, (bph, stream), differs)
 }
 
 /// Whether the read of the whole take named in `m` a watch heard at another
@@ -1768,7 +1786,8 @@ pub fn name_rate_heard(
     spans: &[(f64, f64)],
     masked: &[(f64, f64)],
 ) {
-    let other = |&span: &(f64, f64)| other_rate_heard(files, span, masked, stream, |n| n != bph);
+    let other =
+        |&span: &(f64, f64)| other_rate_heard(files, span, masked, (bph, stream), |n| n != bph);
     let locked = || spans.iter().find_map(other);
     let heard = measurement.watch_heard;
     let sound = !names_other_rate(measurement);
@@ -2087,6 +2106,7 @@ mod tests {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let none = Cuts::new(None, &[], &[]);
         let part = trimmed(&log, &none, 10.0, 30.0);
@@ -2099,6 +2119,22 @@ mod tests {
         let part = trimmed(&log, &masked, 10.0, 30.0);
         let starts: Vec<f64> = part.amplitude_windows.iter().map(|w| w.start_s).collect();
         assert_eq!(starts, vec![18.5]);
+    }
+
+    /// A part timed from its own start isn't judged on what the sound of
+    /// the take's start was answered (#3528): a position measured after one
+    /// with no watch found no cycle in its rate.
+    #[test]
+    fn a_measured_part_takes_no_answer_of_the_takes_start() {
+        use crate::sound_answers::Answer;
+        let mut log = bare_log(200.0, &[]);
+        log.sound_answers = vec![Answer::NoWatch; 200];
+        log.sound_answers.resize(401, Answer::Watch);
+        let cfg = crate::amplitude::AmplitudeConfig::default();
+        let heard = |l: &BeatLog, span| l.beat_sound(span, &[], &[], &cfg);
+        assert_eq!(heard(&log, (120.0, 180.0)), Some(true));
+        let part = trimmed(&log, &Cuts::new(None, &[], &[]), 110.0, 200.0);
+        assert_eq!(heard(&part, (10.0, 70.0)), None);
     }
 
     /// A take's clock from a known correction runs over all its sound
@@ -2214,6 +2250,7 @@ mod tests {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         }
     }
 
@@ -2603,6 +2640,7 @@ mod tests {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let read = kept_at_lift(&kept, 45.0, Default::default());
         let at10 = &read.amplitude_windows[10];
@@ -3349,6 +3387,7 @@ mod tests {
                 sided: Vec::new(),
                 by_count: Vec::new(),
                 snippets: Vec::new(),
+                sound_answers: Vec::new(),
             };
             let found = breaks(&mut log, Listed::Session(Ok(Some(&json))), Some(&mut fit));
             let lead = |b: &crate::beats::Beat| {
