@@ -702,7 +702,13 @@ impl TimegrapherApp {
             // Its sound read again at another beat rate (#3692).
             Wait::Analysing
         } else {
-            self.rate_named().unwrap_or(Wait::NoBeatsHeard)
+            let no_run = r.is_some_and(|r| r.no_run);
+            let fact = if no_run {
+                Wait::NoRun
+            } else {
+                Wait::NoBeatsHeard
+            };
+            self.rate_named().unwrap_or(fact)
         };
         if let Some(r) = r {
             // Another watch's beats, heard at another rate (#3450).

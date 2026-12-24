@@ -107,7 +107,7 @@ impl TestMarks {
 
     /// The stop each of `measured` was, where the file keeps them; none
     /// where the session file's positions are the stops.
-    #[cfg_attr(not(test), allow(dead_code))] // My List saves and reads them (#3062 A1)
+    #[cfg(test)]
     pub(crate) fn stops(&self) -> Option<&[crate::stop::Stop]> {
         (!self.stops.is_empty()).then_some(self.stops.as_slice())
     }

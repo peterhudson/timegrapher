@@ -177,9 +177,9 @@ fn a_runs_row_says_how_far_it_got() {
     assert_eq!(
         words::group_hover_utc(&r, now),
         "Test Plan \"Morning Check\"\n\n\
-         Step 1, Positions Test (Full Wind): Done 08:22 · 22:00\n\
-         Step 2, Positions Test (Full Wind): 30:00 so far\n\
-         Step 3, Positions Test (Full Wind): After step 2"
+         Step 1, Positions Test (Full Wind: 6 Positions): Done 08:22 · 22:00\n\
+         Step 2, Positions Test (Full Wind: 6 Positions): 30:00 so far\n\
+         Step 3, Positions Test (Full Wind: 6 Positions): After step 2"
     );
     r.stop("2026-12-11T09:10:00Z", Some("b")).unwrap();
     assert_eq!(
@@ -189,9 +189,9 @@ fn a_runs_row_says_how_far_it_got() {
     assert_eq!(
         words::group_hover_utc(&r, now),
         "Test Plan \"Morning Check\"\n\n\
-         Step 1, Positions Test (Full Wind): Done 08:22 · 22:00\n\
-         Step 2, Positions Test (Full Wind): Stopped 09:10 · 10:00\n\
-         Step 3, Positions Test (Full Wind): Not run"
+         Step 1, Positions Test (Full Wind: 6 Positions): Done 08:22 · 22:00\n\
+         Step 2, Positions Test (Full Wind: 6 Positions): Stopped 09:10 · 10:00\n\
+         Step 3, Positions Test (Full Wind: 6 Positions): Not run"
     );
     let mut one = run(R2, "Quick", 1);
     one.begin(0, "2026-12-11T08:00:00Z", &[]).unwrap();

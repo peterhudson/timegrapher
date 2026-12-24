@@ -159,17 +159,11 @@ impl TimegrapherApp {
 
     /// The stand couldn't turn the watch back after Set Up: nothing heard
     /// from here is in the position named, so what listens stops, a test
-    /// by its own rule for a stand that fails, and a plan with its step
-    /// (#3625).
+    /// by its own rule for a stand that fails (#3625).
     fn not_turned_back(&mut self, why: String) {
         let said = reserve_cycle::couldnt_turn(&why);
         if self.guided_running() {
             return self.stand_failed(why);
-        }
-        if self.reserve_running() && self.plan_running() {
-            // The plan stops on it, saying why.
-            self.bench.test.reserve_fault = Some(said);
-            return self.plan_ends_reserve();
         }
         let said = match self.reserve_running() {
             true => format!("The Power Reserve Test stopped\n{said}"),

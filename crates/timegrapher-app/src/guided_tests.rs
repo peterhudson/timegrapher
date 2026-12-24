@@ -572,10 +572,12 @@ fn six_positions_read_their_own_rates() {
         figures: &full_figs,
         hours: WindHours::measured(24.0),
         lifts,
+        picked: &session::Position::ALL,
     };
+    let later_six = (&later_figs[..], &session::Position::ALL[..]);
     let csv = csv_report::comparison(
         against([full.lift_angle_deg; 2]),
-        (&later_figs, &session::Position::ALL),
+        later_six,
         Default::default(),
         ',',
     )
@@ -617,14 +619,9 @@ fn six_positions_read_their_own_rates() {
         "named as the heads name it: {note}"
     );
     assert!(
-        csv_report::comparison(
-            against(test.lifts()),
-            (&later_figs, &session::Position::ALL),
-            Default::default(),
-            ','
-        )
-        .unwrap()
-        .contains(&format!("\"{note}\"")),
+        csv_report::comparison(against(test.lifts()), later_six, Default::default(), ',')
+            .unwrap()
+            .contains(&format!("\"{note}\"")),
         "{note}"
     );
     // A 24 hour half keeps its own rows, the hours since full wind and
@@ -1528,6 +1525,7 @@ fn an_opened_24_hour_halfs_results_are_saved_as_the_pane_shows_them() {
         figures: &full,
         hours: WindHours::measured(s.wind_h.unwrap()),
         lifts: s.lifts(),
+        picked: &session::Position::ALL,
     };
     assert_eq!(
         csv,
@@ -2801,46 +2799,34 @@ fn measuring_the_last_again_forgets_its_stand_note() {
     assert_eq!(t.stand_notes().collect::<Vec<_>>(), ["CL moved"]);
 }
 
-/// The Positions menu's lists (#3062, step A1b): Six is the app's order;
-/// Ten is every named position once, the horizontals first, then the
-/// eight upright stops in the order the Dynamic Poise test turns them.
+/// The app's six and ten are core's, in its one order (#3705), and a test
+/// of positions picked is Six or Ten only where it is exactly that; a 24
+/// hour half runs the list its full-wind test ran.
 #[test]
-fn the_positions_menu_offers_six_and_ten() {
-    assert_eq!(List::ALL.map(List::name), ["Six", "Ten"]);
-    assert_eq!(List::ALL.map(List::digits), ["6", "10"]);
-    assert_eq!(List::default(), List::Six);
-    assert_eq!(List::Six.order(), ORDER);
-    let ten = List::Ten.order();
-    assert_eq!(ten.len(), Position::TEN.len());
-    assert!(Position::TEN.iter().all(|p| ten.contains(p)));
-    assert_eq!(ten[..2], [Position::DialUp, Position::DialDown]);
-    assert_eq!(ten[2..], POISE_ORDER);
-    // A 24 hour half runs the list its full-wind test ran.
+fn a_test_is_named_for_the_positions_it_holds() {
+    use timegrapher_core::plan::picks;
+    let core = |ps: &[Position]| ps.iter().map(|p| p.core()).collect::<Vec<_>>();
+    assert_eq!(core(&ORDER), picks::Set::Six.positions());
+    assert_eq!(core(&TEN_ORDER), picks::ORDER);
+    assert_eq!(TEN_ORDER[2..], POISE_ORDER);
+    let two = [Position::DialDown, Position::Up10h30];
+    let mut turned = ORDER;
+    turned.reverse();
+    for (ps, list) in [
+        (&ORDER[..], List::Six),
+        (&TEN_ORDER, List::Ten),
+        (&two, List::Picked),
+        (&ORDER[..1], List::Picked),
+        (&turned, List::Picked),
+    ] {
+        let t = Test::of_positions(&core(ps));
+        assert_eq!((t.list, t.order()), (list, ps));
+        assert_eq!(List::of(ps), list);
+    }
     assert_eq!(List::holding(ORDER), List::Six);
     assert_eq!(List::holding([Position::CrownUp]), List::Six);
-    assert_eq!(
-        List::holding([Position::DialUp, Position::Up1h30]),
-        List::Ten
-    ); // Each hover names its stops as the card's buttons do (Hugh 159).
-    use crate::app::position::Names;
-    assert_eq!(
-        List::Six.hint(Names::Crown),
-        "The six positions, in this order: DU, DD, CD, CL, CU, CR"
-    );
-    assert_eq!(
-        List::Six.hint(Names::HourDown),
-        "The six positions, in this order: DU, DD, 3 Down, 12 Down, 9 Down, 6 Down"
-    );
-    assert_eq!(
-        List::Ten.hint(Names::Crown),
-        "The six positions and the four 45° stops between them, in this order: \
-         DU, DD, CD, 7H30, CL, 4H30, CU, 1H30, CR, 10H30"
-    );
-    assert_eq!(
-        List::Ten.hint(Names::HourDown),
-        "The six positions and the four 45° stops between them, in this order: \
-         DU, DD, 3 Down, 1:30 Down, 12 Down, 10:30 Down, 9 Down, 7:30 Down, 6 Down, 4:30 Down"
-    );
+    let half = [Position::DialUp, Position::Up1h30];
+    assert_eq!(List::holding(half), List::Ten);
 }
 
 /// A test of Ten leads the watch through its ten stops, in order, each
@@ -3085,7 +3071,7 @@ fn a_my_list_tests_charts_draw_its_tables_average() {
             note: None,
             card: "",
             ready: false,
-            list: List::Mine,
+            list: List::Picked,
             first: "",
         };
         let lines = body.lines([true; 3]);
@@ -3154,7 +3140,7 @@ fn an_opened_my_list_halfs_charts_draw_its_tables_average() {
         note: None,
         card: "",
         ready: false,
-        list: List::Mine,
+        list: List::Picked,
         first: "",
     };
     let lines = body.lines([true; 3]);

@@ -85,6 +85,26 @@ pub fn needs_full_wind_hover(i: usize) -> String {
     )
 }
 
+/// Start Plan's hover, greyed, for a plan whose step `i` (from 0) has no
+/// positions of its own yet ([`super::needs_positions`]).
+pub fn needs_positions_hover(i: usize) -> String {
+    format!(
+        "Step {} needs its positions: choose them in Settings, Test Plans",
+        i + 1
+    )
+}
+
+/// That step's row in the Test Plan pane.
+const NEEDS_POSITIONS: &str = "Needs its positions: choose them in Settings, Test Plans";
+
+/// A 24 Hours After step `i`'s words where a Full Wind step has its
+/// positions, on its card: those of the step it is set against.
+pub fn positions_of_step(plan: &Plan, i: usize) -> Option<String> {
+    let step = plan.steps.get(i).filter(|s| s.waits_for_wind());
+    let full = step.and_then(|_| super::full_wind_step(plan, i))?;
+    Some(format!("The positions of step {}", full + 1))
+}
+
 /// An error's first line when a plan stops on its own: the outcome,
 /// short, the reason on the line after it (Hugh 160 on #3095).
 pub const PLAN_STOPPED: &str = "The plan stopped";
@@ -115,25 +135,36 @@ pub fn step_name(step: &Step) -> &'static str {
     }
 }
 
+/// A Positions Test step's wind, as its card's menu gives it.
+pub fn wind_name(wind: Wind) -> &'static str {
+    match wind {
+        Wind::FullWind => "Full Wind",
+        Wind::DayAfter => "24 Hours After",
+    }
+}
+
 /// A step's settings, on the small line under its name, positions in
-/// `names`: "Full Wind", "24 Hours After", "8 Stops", "CL for 2 h",
-/// "CL until 24 h after winding", "Cycle DU DD CD CL CU CR until it
-/// stops", "Cycle DU DD CD CL CU CR until the verticals average 190°".
+/// `names`: "Full Wind: 6 Positions" ("Full Wind" alone in a run made
+/// before #3705, which doesn't say them), "24 Hours After", "8 Stops",
+/// "Crown Left for 2 h", "Crown Left until 24 h after winding", "6
+/// Positions until the verticals average 190°".
 pub fn settings_line(step: &Step, names: PositionNames) -> String {
     match step {
         Step::PositionsTest {
-            wind: Wind::FullWind,
-            ..
-        } => "Full Wind".into(),
-        Step::PositionsTest {
-            wind: Wind::DayAfter,
-            ..
-        } => "24 Hours After".into(),
+            wind, positions, ..
+        } => match positions {
+            Some(p) => format!(
+                "{}: {}",
+                wind_name(*wind),
+                super::picks::button(&p.picked(), names)
+            ),
+            None => wind_name(*wind).into(),
+        },
         Step::DynamicPoise { .. } => format!("{} Stops", Position::UPRIGHT.len()),
         Step::Cycle {
             positions, until, ..
         } => {
-            let ps = positions.positions(Position::CH, &[]);
+            let ps = positions.positions(Position::CH);
             format!(
                 "{} {}",
                 positions_line(positions, names),
@@ -270,79 +301,39 @@ fn hold_length(s: f64) -> String {
     }
 }
 
-/// A Cycle's positions, as its settings line and the Power Reserve
-/// pane's Positions menu say them: "CL", "Cycle DU DD CD CL CU CR".
-pub fn positions_line(positions: &RunDownPositions, names: PositionNames) -> String {
-    let cycle = |codes: Vec<String>| format!("Cycle {}", codes.join(" "));
+/// A Cycle's positions, as its settings line says them: the words of its
+/// picker's button, "Dial Down, 4:30 Down" (#3779).
+fn positions_line(positions: &RunDownPositions, names: PositionNames) -> String {
     match positions {
-        RunDownPositions::Current => "Current Position Only".into(),
-        RunDownPositions::One(code) => {
-            Position::parse(code).map_or_else(|| code.clone(), |p| p.short_in(names))
-        }
-        RunDownPositions::CycleSix => {
-            cycle(Position::ALL.iter().map(|p| p.short_in(names)).collect())
-        }
-        RunDownPositions::CycleList => "Cycle the Positions Test's List".into(),
-        RunDownPositions::Chosen(list) => cycle(
-            list.iter()
-                .map(|c| Position::parse(c).map_or_else(|| c.clone(), |p| p.short_in(names)))
-                .collect(),
-        ),
-    }
-}
-
-/// A Cycle row's positions menu item on a plan card, in `names`: the
-/// row's kind already says Cycle, so this doesn't (Hugh 199 on #3287):
-/// "DU DD CD CL CU CR", "The Positions Test's List", "Current Position
-/// Only", one position, or the set chosen.
-pub fn cycle_positions(positions: &RunDownPositions, names: PositionNames) -> String {
-    let line = positions_line(positions, names);
-    match positions {
+        RunDownPositions::Current => CURRENT_ONLY.into(),
+        // In a run made before #3705.
         RunDownPositions::CycleList => "The Positions Test's List".into(),
-        RunDownPositions::CycleSix | RunDownPositions::Chosen(_) => {
-            line.trim_start_matches("Cycle ").to_string()
-        }
-        RunDownPositions::Current | RunDownPositions::One(_) => line,
+        p => super::picks::button(&p.picked(), names),
     }
 }
 
-/// The Power Reserve pane's Positions menu's last item: it opens the
-/// Choose Positions sheet (#3062 spec, pick 2A).
-pub const CHOOSE_POSITIONS: &str = "Choose Positions\u{2026}";
+/// A run that stays in the position held now.
+const CURRENT_ONLY: &str = "Current Position Only";
 
-/// A Positions menu item on the Power Reserve pane, positions in `names`
-/// (#3062 spec, pick 2A): "Current Position Only (CL)", naming `current`,
-/// the position held now; else as a Run Down step's settings line says
-/// it ("Cycle DU DD CD CL CU CR", "Cycle the Positions Test's List").
-pub fn run_down_item(
-    positions: &RunDownPositions,
-    current: Position,
-    names: PositionNames,
-) -> String {
-    match positions {
-        RunDownPositions::Current => format!(
-            "{} ({})",
-            positions_line(positions, names),
-            current.short_in(names)
-        ),
-        _ => positions_line(positions, names),
-    }
+/// The Power Reserve picker's item above its boxes, naming `current`,
+/// the position held now: "Current Position Only (CL)".
+pub fn current_item(current: Position, names: PositionNames) -> String {
+    format!("{CURRENT_ONLY} ({})", current.short_in(names))
 }
 
 /// The Edit Plan sheet's small line under a 24 Hours After step: with no
 /// Full Wind Positions Test before it, [`NEEDS_FULL_WIND`] alone (Hugh
 /// 160 on #3095); else where the steps before it push it past 24 h after
 /// winding (Hugh 155 on #3076, #3429), "Starts 36 h or more after winding:
-/// the steps before it last 36 h". `list_n` is how many stops the
-/// Positions Test's list has. None for every other step.
-pub fn holds_line(plan: &Plan, i: usize, list_n: usize) -> Option<String> {
+/// the steps before it last 36 h". None for every other step.
+pub fn holds_line(plan: &Plan, i: usize) -> Option<String> {
     if plan.never_starts(i) {
         return Some(NEVER_STARTS.into());
     }
     if super::needs_full_wind_before(plan, i) {
         return Some(NEEDS_FULL_WIND.into());
     }
-    super::set_before_h(plan, i, list_n)
+    super::set_before_h(plan, i)
         .map(|h| format!("Starts {h} h or more after winding: the steps before it last {h} h"))
 }
 
@@ -433,6 +424,7 @@ where
             format!("Due {}, 24 h after winding", clock(at_unix, "%H:%M %a", tz))
         }
         RowState::DueAfterWind => "Due 24 h after winding".into(),
+        RowState::NeedsPositions => NEEDS_POSITIONS.into(),
         RowState::NeedsFullWind => NEEDS_FULL_WIND.into(),
         RowState::AfterHolds { step, hours } => {
             format!("After step {step}, {hours} h or more after winding")
@@ -460,8 +452,7 @@ pub fn group_tags(run: &Run, running: bool, now_unix: f64) -> String {
     let done = (0..n)
         .filter(|&i| {
             matches!(
-                // The list only places steps still to come.
-                super::row_state(run, i, now_unix, 0),
+                super::row_state(run, i, now_unix),
                 Some(RowState::Done { .. })
             )
         })
@@ -484,19 +475,12 @@ pub fn group_tags(run: &Run, running: bool, now_unix: f64) -> String {
 /// The Takes list's hover on a plan run's row: the plan, quoted, then
 /// one line per step in the pane's own words ([`settings_line`] in
 /// `names`, [`row_state`] at `now_unix`): "Step 1, Positions Test (Full
-/// Wind): Done 08:52 · 22:00". `list_n` is how many stops the Positions
-/// Test's list has.
-pub fn group_hover(run: &Run, now_unix: f64, names: PositionNames, list_n: usize) -> String {
-    group_hover_in(run, now_unix, names, list_n, &Local)
+/// Wind: 6 Positions): Done 08:52 · 22:00".
+pub fn group_hover(run: &Run, now_unix: f64, names: PositionNames) -> String {
+    group_hover_in(run, now_unix, names, &Local)
 }
 
-fn group_hover_in<Tz: TimeZone>(
-    run: &Run,
-    now_unix: f64,
-    names: PositionNames,
-    list_n: usize,
-    tz: &Tz,
-) -> String
+fn group_hover_in<Tz: TimeZone>(run: &Run, now_unix: f64, names: PositionNames, tz: &Tz) -> String
 where
     Tz::Offset: std::fmt::Display,
 {
@@ -505,7 +489,7 @@ where
         String::new(),
     ];
     for (i, step) in run.plan.steps.iter().enumerate() {
-        let state = super::row_state(run, i, now_unix, list_n).unwrap_or(RowState::NotRun);
+        let state = super::row_state(run, i, now_unix).unwrap_or(RowState::NotRun);
         lines.push(format!(
             "Step {}, {} ({}): {}",
             i + 1,
@@ -549,35 +533,11 @@ pub fn needs_reference(p: Position, names: PositionNames) -> String {
     format!("Needs a visit in {p} within 2 h of the wind: add a step before it that visits {p}.")
 }
 
-/// [`needs_reference`] at the current position, which a plan can't name
-/// before it runs (#3476).
-pub const NEEDS_EARLY_START: &str =
-    "A Cycle at Current Position Only has to start within 2 h of the wind to read its fall: \
-     move it up, or pick its position.";
-
 /// Why step `i` of `plan`, a Cycle until it has fallen, would have no
 /// full-wind reference, if it wouldn't ([`super::needs_reference`]): its
 /// row's caption, and Start Plan's hover.
-pub fn reference_line(
-    plan: &Plan,
-    i: usize,
-    list: &[Position],
-    list_n: usize,
-    names: PositionNames,
-) -> Option<String> {
-    let p = super::needs_reference(plan, i, list, list_n)?;
-    let current = matches!(
-        plan.steps[i],
-        Step::Cycle {
-            positions: RunDownPositions::Current,
-            ..
-        }
-    );
-    Some(if current {
-        NEEDS_EARLY_START.into()
-    } else {
-        needs_reference(p, names)
-    })
+pub fn reference_line(plan: &Plan, i: usize, names: PositionNames) -> Option<String> {
+    super::needs_reference(plan, i).map(|p| needs_reference(p, names))
 }
 
 /// The Continue line while step `i` (from 0) waits for Continue: its
@@ -709,7 +669,7 @@ where
 
 #[cfg(test)]
 pub(super) fn group_hover_utc(run: &Run, now_unix: f64) -> String {
-    group_hover_in(run, now_unix, PositionNames::Crown, 6, &chrono::Utc)
+    group_hover_in(run, now_unix, PositionNames::Crown, &chrono::Utc)
 }
 
 #[cfg(test)]
