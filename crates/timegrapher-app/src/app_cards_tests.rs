@@ -2395,6 +2395,38 @@ fn an_opened_recording_with_no_regular_beat_is_not_read_so_far() {
     assert!(no_watch_below(true).contains("so far"));
 }
 
+/// The note over the strip's faint dots says "yet" only while listening:
+/// once stopped or opened it speaks of the whole take (#2777).
+#[test]
+fn the_faint_dots_note_of_a_take_that_is_over_never_says_yet() {
+    let mut app = synthetic(30.0, 5.0);
+    let live = app.bench.recording.live.as_ref().unwrap();
+    let dots = live.beats()[..3].to_vec();
+    assert!(!app.running());
+    let note = |app: &TimegrapherApp| app.strip_note_shown(true, &dots, false, 30.0);
+    assert_eq!(
+        note(&app).as_deref(),
+        Some(
+            "No regular beat was found anywhere in this take. The faint dots are sounds that \
+             might be beats."
+        )
+    );
+    let beating = app.strip_note_shown(false, &dots, false, 30.0);
+    assert_eq!(beating, None, "nothing over a strip with a regular beat");
+    let base = std::env::temp_dir().join(format!("tg-faint-dots-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&base);
+    let heard = app.bench.recording.live.take();
+    app.reset_session(48000, "listening".into());
+    let _tx = super::tests::queued_capture(&mut app, &base);
+    app.bench.recording.live = heard;
+    assert!(app.running());
+    assert_eq!(
+        note(&app).as_deref(),
+        Some("No regular beat found yet. The faint dots are sounds that might be beats.")
+    );
+    let _ = std::fs::remove_dir_all(base);
+}
+
 /// Listening, with `secs` of a watch heard: the last beat a little before
 /// the end of the sound.
 fn listening_to_a_watch(
