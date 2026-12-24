@@ -1556,6 +1556,32 @@ fn masks_that_cant_be_saved_to_another_take_stop_no_plan() {
     }
 }
 
+/// Nor does a change to its settings that can't be saved, as when the take
+/// was moved to another watch: tried once, then the next step starts
+/// (Vernon 407 on #3966).
+#[test]
+fn a_change_that_cant_be_saved_to_another_take_stops_no_plan() {
+    let (mut b, take, _) = lift_changed("other-not-kept");
+    let other = b.watch_dir.with_file_name("another-watch");
+    let moved = other.join(library::TAKES).join(take.file_name().unwrap());
+    std::fs::create_dir_all(&moved).unwrap();
+    for f in std::fs::read_dir(&take).unwrap().flatten() {
+        std::fs::copy(f.path(), moved.join(f.file_name())).unwrap();
+    }
+    b.app.take_moved(&take, &moved);
+    assert!(b.app.metadata_unsaved());
+    // Its session file can't be written: a folder is in its place.
+    std::fs::remove_file(moved.join(MANIFEST)).unwrap();
+    std::fs::create_dir(moved.join(MANIFEST)).unwrap();
+    let due = T0 + 24.5 * H;
+    b.until(due, "the save failed", |a| {
+        let m = a.message.as_ref();
+        m.is_some_and(|m| m.0.starts_with("Saving the recording failed"))
+    });
+    b.until(due, "the second half began", |a| a.guided_running());
+    assert!(b.run().stopped.is_none());
+}
+
 /// Masks on a recording that is no take in the Watches folder: nothing is
 /// written beside it, and the next step runs, whatever its folder holds
 /// (Felix 91 on #3966).
