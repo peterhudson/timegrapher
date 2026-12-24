@@ -458,6 +458,7 @@ impl TimegrapherApp {
         }
         // A plan stopped by this notes its take while it is still held.
         self.finish_stop();
+        self.write_stop_again();
         // Sound the user hasn't been asked about is kept for the next start to
         // offer back: on macOS, Cmd+Q and Quit in the app menu or the Dock
         // quit without the window's close being asked first, uncancellable.

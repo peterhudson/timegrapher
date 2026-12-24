@@ -58,6 +58,9 @@ pub(super) struct Running {
     stop_why: Option<String>,
     /// That reason once the stop is noted, for the pane to keep showing.
     stopped_why: Option<String>,
+    /// When the stop was last tried in the run's file, where it couldn't be
+    /// written: stopped here alone, and tried again a minute on (#3867).
+    stop_unwritten: Option<Instant>,
     /// The app's own Settle and Each Position while a step runs with the
     /// step's ([`Step::timings`]): put back when it ends, and what the
     /// settings keep meanwhile (#3272).
@@ -218,6 +221,7 @@ impl TimegrapherApp {
             stopping: None,
             stop_why: None,
             stopped_why: None,
+            stop_unwritten: None,
             app_timings: None,
             reads: Vec::new(),
             live_reads: None,
@@ -360,6 +364,14 @@ impl TimegrapherApp {
         if r.stopping.is_some() {
             return self.finish_stop();
         }
+        if r.stop_unwritten
+            .is_some_and(|t| t.elapsed() >= STREAM_RETRY)
+        {
+            self.write_stop_again();
+        }
+        let Some(r) = self.bench.test.plan_run.as_mut() else {
+            return;
+        };
         match r.doing.take() {
             Some(Doing::Test { i }) => self.follow_plan_test(i, now),
             Some(Doing::RunDown { i }) => self.follow_plan_run_down(i, now),
@@ -490,7 +502,7 @@ impl TimegrapherApp {
         if r.run.stopped.is_some() {
             return None;
         }
-        (r.run.steps.iter()).position(|s| s.began.is_some() && s.ended.is_none())
+        r.run.under_way()
     }
 
     /// Whether the plan stops once its stand can turn its Cycle no more:
@@ -847,7 +859,10 @@ impl TimegrapherApp {
     }
 
     fn note_plan_held(&mut self, change: impl FnOnce(&mut Run)) {
-        let Some(r) = self.bench.test.plan_run.as_mut() else {
+        // A run that has stopped is held no more: its file may not know of
+        // the stop yet, and read here it would run on (#3867).
+        let Some(r) = (self.bench.test.plan_run.as_mut()).filter(|r| r.run.stopped.is_none())
+        else {
             return;
         };
         match store::update_run(&r.path, |run| {
@@ -940,31 +955,23 @@ impl TimegrapherApp {
         if self.running() || self.plan_saving() || moving {
             return;
         }
-        let take = self.plan_take_name();
-        let link = self.bench.take.plan_link.clone();
-        let Some(r) = self.bench.test.plan_run.as_mut() else {
-            return;
-        };
-        let Some(now) = r.stopping.take() else {
+        let Some(now) = (self.bench.test.plan_run.as_mut()).and_then(|r| r.stopping.take()) else {
             return;
         };
         self.step_timings_off();
+        let take = self.stopped_steps_take();
         let Some(r) = self.bench.test.plan_run.as_mut() else {
             return;
         };
         let at = utc_of(now);
-        // Only a take the step under way made is its: one stopped before
-        // its take began (its stand turning, or no pair) keeps none, not
-        // the step before's.
-        let begun = (r.run.steps.iter()).position(|s| s.began.is_some() && s.ended.is_none());
-        let take = take.filter(|_| begun.is_some_and(|i| link == Some(r.run.link(i))));
-        let stopped = store::update_run(&r.path, |run| run.stop(&at, take.as_deref()));
-        match stopped {
+        match store::update_run(&r.path, |run| run.stop(&at, take.as_deref())) {
             Ok(run) => r.run = run,
             Err(e) => {
                 // Stopped here all the same, so no step starts and Quit
-                // closes (#3664); the next launch ends the run in its file.
+                // closes (#3664); its file is written once it can be, or
+                // the next launch ends the run in it.
                 let _ = r.run.stop(&at, take.as_deref());
+                r.stop_unwritten = Some(Instant::now());
                 return self.error(format!("Couldn't note that the plan stopped: {e}"));
             }
         }
@@ -977,6 +984,57 @@ impl TimegrapherApp {
         if let Some(why) = why {
             self.error(why);
         }
+    }
+
+    /// The take of the step under way as its plan stops. Only one the step
+    /// made is its: a step stopped before its take began (its stand
+    /// turning, or no pair) keeps none, not the step before's.
+    fn stopped_steps_take(&self) -> Option<String> {
+        let run = &self.bench.test.plan_run.as_ref()?.run;
+        let i = run.under_way()?;
+        let link = self.bench.take.plan_link.as_ref();
+        self.plan_take_name().filter(|_| link == Some(&run.link(i)))
+    }
+
+    /// The stop a run's file couldn't take, written now if it can be:
+    /// where it stopped, naming the step's take, saved since or not
+    /// (#3867). Nothing where the file says the run stopped already.
+    pub(super) fn write_stop_again(&mut self) {
+        // Never into a folder being left (Felix 89), as in the tick.
+        if (self.bench.test.plan_run.as_ref()).is_some_and(|r| self.moving_holds(&r.path)) {
+            return;
+        }
+        let take = self.stopped_steps_take();
+        let Some(r) = self.bench.test.plan_run.as_mut() else {
+            return;
+        };
+        let Some(at) = (r.run.stopped.clone()).filter(|_| r.stop_unwritten.is_some()) else {
+            return;
+        };
+        let known = (r.run.under_way()).and_then(|i| r.run.steps[i].take.clone());
+        let take = take.or(known);
+        let written = store::update_run(&r.path, |run| match run.stopped {
+            Some(_) => Ok(()),
+            None => run.stop(&at, take.as_deref()),
+        });
+        match written {
+            Ok(run) => {
+                r.run = run;
+                r.stop_unwritten = None;
+                self.scan_library();
+            }
+            Err(e) => {
+                r.stop_unwritten = Some(Instant::now());
+                applog::info(&format!("the plan's stop still can't be noted: {e}"));
+            }
+        }
+    }
+
+    /// How long until the stop is tried again, for the window to draw then
+    /// on its own.
+    pub(super) fn stop_retry_in(&self) -> Option<Duration> {
+        let at = self.bench.test.plan_run.as_ref()?.stop_unwritten?;
+        Some(STREAM_RETRY.saturating_sub(at.elapsed()))
     }
 
     /// The plan stops on its own at `now`, `why` said once the stop is
@@ -1112,7 +1170,7 @@ impl TimegrapherApp {
     /// whether it waits for Continue.
     pub(super) fn plan_waits(&self) -> Option<(String, bool)> {
         let r = self.bench.test.plan_run.as_ref()?;
-        let i = (r.run.steps.iter()).position(|s| s.began.is_some() && s.ended.is_none())?;
+        let i = r.run.under_way()?;
         let live = r.live_reads.as_ref().map(|l| l.reads.as_slice());
         let reads: Vec<_> = r.reads.iter().chain(live.unwrap_or(&[])).copied().collect();
         let names = self.position_names;
@@ -1127,7 +1185,7 @@ impl TimegrapherApp {
         let Some(r) = self.bench.test.plan_run.as_mut() else {
             return;
         };
-        let i = (r.run.steps.iter()).position(|s| s.began.is_some() && s.ended.is_none());
+        let i = r.run.under_way();
         let waits = i.and_then(|i| r.run.plan.steps[i].until()) == Some(plan::Until::Continue);
         if waits {
             r.continued = i;

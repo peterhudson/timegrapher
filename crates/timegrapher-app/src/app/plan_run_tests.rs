@@ -5166,6 +5166,85 @@ fn a_waiting_plan_keeps_its_watch_when_its_last_take_is_moved() {
     }
 }
 
+/// The run file on `b`'s bench, unreadable as a full disk leaves it
+/// unwritable: what it held, to put back.
+fn run_file_out(b: &Bench) -> (PathBuf, String) {
+    let path = b.app.bench.test.plan_run.as_ref().unwrap().path.clone();
+    let held = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, "{").unwrap();
+    (path, held)
+}
+
+/// A plan stopped while its run file couldn't be written stays stopped
+/// through an E-STOP and All Clear, and the file has the stop, at its own
+/// time, a minute on, as a new plan is set up or as the app quits (#3867).
+#[test]
+fn a_stop_that_couldnt_be_written_stays_and_is_written_later() {
+    for way in ["minute", "new test", "quit"] {
+        let mut b = waiting_a_day(&format!("stop-later-{way}"));
+        let (path, held) = run_file_out(&b);
+        b.app.stop_plan_at(T0 + H);
+        let at = b.run().stopped.clone().expect("stopped here");
+        std::fs::write(&path, held).unwrap();
+        b.app.plan_hold(T0 + 2.0 * H);
+        assert!(b.run().stopped.is_some() && !b.run().holding());
+        b.app.plan_unhold(T0 + 2.0 * H, 10.0);
+        b.app.plan_tick_at(T0 + 25.0 * H);
+        assert!(!b.app.plan_running_at(T0 + 25.0 * H));
+        assert!(!b.app.guided_running() && !b.app.opening_input());
+        assert_eq!(store::load_run(&path).unwrap().stopped, None);
+        let wait = b.app.stop_retry_in().expect("tried again");
+        assert!(wait <= STREAM_RETRY && b.app.repaint_every().is_some());
+
+        match way {
+            "new test" => b.app.new_take(NewTake::TestPlan, false),
+            "quit" => b.app.bench_exit(true),
+            _ => {
+                a_minute_on(&mut b, T0 + 25.0 * H);
+                assert_eq!(b.app.stop_retry_in(), None);
+            }
+        }
+        let run = store::load_run(&path).unwrap();
+        assert_eq!(run.stopped, Some(at), "{way}");
+        assert!(!run.holding());
+    }
+}
+
+/// The next tick at `now`, a minute after the stop was last tried.
+fn a_minute_on(b: &mut Bench, now: f64) {
+    let r = b.app.bench.test.plan_run.as_mut().unwrap();
+    *r.stop_unwritten.as_mut().unwrap() -= STREAM_RETRY;
+    b.app.plan_tick_at(now);
+}
+
+/// The stop written later names the take of the step it stopped, as one
+/// written at once does (#3867).
+#[test]
+fn a_stop_written_later_names_the_steps_take() {
+    let mut b = bench("stop-later-take", &[four_steps()]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the test began", |a| a.guided_running());
+    b.hear_a_second();
+    let (path, held) = run_file_out(&b);
+    b.app.stop_plan_at(T0 + 60.0);
+    b.until(T0 + 60.0, "noted here", |a| a.stop_retry_in().is_some());
+    std::fs::write(&path, held).unwrap();
+    // A new take on the Bench since: the step's is still named.
+    b.app.new_session();
+    // Not into a Watches folder being moved.
+    let (_tx, rx) = std::sync::mpsc::channel();
+    b.app.library_moving = Some((b.base.join("moved"), rx));
+    a_minute_on(&mut b, T0 + 120.0);
+    b.app.write_stop_again();
+    assert_eq!(store::load_run(&path).unwrap().stopped, None);
+    b.app.library_moving = None;
+    a_minute_on(&mut b, T0 + 180.0);
+    let run = store::load_run(&path).unwrap();
+    assert!(run.stopped.is_some());
+    let take = run.steps[0].take.as_ref().expect("the step's take");
+    assert!(b.watch_dir.join(library::TAKES).join(take).is_dir());
+}
+
 /// A test plan stopped before any sound came leaves no take in the watch
 /// and says nothing of one: its first step a Positions Test, or a Cycle
 /// with its sound or its analysis alone kept (#3861).

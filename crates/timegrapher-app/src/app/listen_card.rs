@@ -1380,6 +1380,7 @@ impl TimegrapherApp {
         } else if kind == NewTake::TestPlan {
             // A plan set up anew: the run shown before is let go. Its
             // steps' timings were put back as each ended or it stopped.
+            self.write_stop_again();
             self.bench.test.plan_run = None;
             self.bench.test.run_down = None;
             self.reveal_pane(Pane::TestPlan);
