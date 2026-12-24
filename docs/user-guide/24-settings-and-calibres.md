@@ -48,7 +48,8 @@ installation; the table says which start on.
 | **Choose Another…** | Uses a Watches folder elsewhere, or starts a new one in an empty folder; nothing is moved. **Use the Default** then goes back. | A folder kept in sync with another computer, or a second bench. |
 
 Only one copy of the app at a time can change the watches: a second
-copy opens them to read only and says so here. The folder can't be
+copy opens them to read only and says so here. Close the first, and
+the copy left takes over within a few seconds. The folder can't be
 moved while another copy has it open, and the app stays open until a
 move finishes.
 

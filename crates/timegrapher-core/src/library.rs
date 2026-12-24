@@ -38,7 +38,8 @@
 //! `.library.lock` at its top while it has it open. Another copy opens it
 //! read-only: it lists the watches but changes nothing, not even the
 //! cache. The system lets go of the lock when the app ends, however it
-//! ends. The command line's changes take the same lock, but for adding a
+//! ends, and the copy still open takes it ([`Library::take_over`], #3491).
+//! The command line's changes take the same lock, but for adding a
 //! take ([`Library::open_to_add`]), which needs none.
 
 use crate::session::{Manifest, Position};
@@ -1000,6 +1001,8 @@ pub struct Library {
     pub read_only: Option<String>,
     /// The lock held while the library is open here, shared by clones.
     lock: Option<std::sync::Arc<fs::File>>,
+    /// The last [`Library::take_over`] found the lock free.
+    seen_free: bool,
     /// Opened with [`Library::open_to_add`] without the lock: takes may
     /// be added, nothing else changed.
     adding: bool,
@@ -1163,6 +1166,7 @@ impl Library {
             unreadable: Vec::new(),
             read_only,
             lock,
+            seen_free: false,
             adding: false,
             scanned: 0,
             clocks,
@@ -1180,6 +1184,36 @@ impl Library {
         self.read_only.get_or_insert_with(|| {
             "The Watches folder is being moved, so it can only be read".into()
         });
+    }
+
+    /// Whether this copy of the app can only read the library because
+    /// another copy has it open.
+    pub fn held_elsewhere(&self) -> bool {
+        self.read_only.as_deref() == Some(HELD_ELSEWHERE)
+    }
+
+    /// Where another copy of the app has held the library since this one
+    /// opened it: take its lock once that copy has ended, so this one can
+    /// change it, and scan it again. Whether it did. Asked now and then,
+    /// never waiting. The lock must be found free twice running: a copy
+    /// that goes on lets go of it for a moment as it opens the library
+    /// again or moves it.
+    pub fn take_over(&mut self) -> bool {
+        if !self.held_elsewhere() || !Library::is_library(&self.root) {
+            return false;
+        }
+        let Ok(f) = lock_tried(&self.root, 0) else {
+            self.seen_free = false;
+            return false;
+        };
+        if !std::mem::replace(&mut self.seen_free, true) {
+            return false;
+        }
+        self.lock = Some(std::sync::Arc::new(f));
+        self.read_only = None;
+        self.adding = false;
+        self.scan();
+        true
     }
 
     /// `Err` saying why, where this copy of the app can only read.
@@ -1952,8 +1986,23 @@ pub fn resolved(p: &Path) -> PathBuf {
     }
 }
 
-/// Take the library's lock: `Err` saying why it can only be read.
+/// How often the app asks [`Library::take_over`] while another copy has
+/// its library.
+pub const TAKE_OVER_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Why a library another copy of the app has open can only be read.
+const HELD_ELSEWHERE: &str =
+    "Another copy of Open Timegrapher has these watches open, so this one can only read them";
+
+/// Take the library's lock: `Err` saying why it can only be read. Tried
+/// for a second: a program this app or another just started holds a lock
+/// let go of a moment before, until the program is under way.
 fn lock(root: &Path) -> Result<fs::File, String> {
+    lock_tried(root, 20)
+}
+
+/// [`lock`], tried again `tries` times, 50 ms apart.
+fn lock_tried(root: &Path, mut tries: u32) -> Result<fs::File, String> {
     let f = fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -1965,10 +2014,6 @@ fn lock(root: &Path) -> Result<fs::File, String> {
                 root.display()
             )
         })?;
-    // Tried for a second: a program this app or another just started
-    // holds a lock let go of a moment before, until the program is under
-    // way.
-    let mut tries = 20;
     loop {
         match f.try_lock() {
             Err(fs::TryLockError::WouldBlock) if tries > 0 => {
@@ -1987,10 +2032,7 @@ fn lock_outcome(
 ) -> Result<fs::File, String> {
     match tried {
         Ok(()) => Ok(f),
-        Err(fs::TryLockError::WouldBlock) => Err(
-            "Another copy of Open Timegrapher has these watches open, so this one can only read them"
-                .into(),
-        ),
+        Err(fs::TryLockError::WouldBlock) => Err(HELD_ELSEWHERE.into()),
         Err(fs::TryLockError::Error(e)) => Err(format!(
             "{} can't be locked ({e}), so it can only be read",
             root.display()
@@ -2654,3 +2696,7 @@ pub use reading::*;
 #[cfg(test)]
 #[path = "library_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "library_take_over_tests.rs"]
+mod take_over_tests;
