@@ -1627,6 +1627,32 @@ fn a_new_session_adds_the_last_seconds_to_the_take() {
     }
 }
 
+/// #3957, Walter 299: a take recording into its folder isn't "Saved" once
+/// a write into it failed, until one works.
+#[test]
+fn a_take_that_couldnt_be_added_to_is_not_saved() {
+    let (mut app, base, take, _tx) = recording_into_its_take("stream-lags", |_| {});
+    let manifest = take.join(MANIFEST);
+    let aside = base.join("aside");
+    std::fs::rename(&manifest, &aside).unwrap();
+    std::fs::create_dir_all(manifest.join("in its place")).unwrap();
+    let r = app.bench.session.recorder.as_mut().unwrap();
+    r.write(&silence(6, 300)).unwrap();
+    app.stream_tick();
+    app.wait_for_save();
+    let (text, hover) = status_now(&app);
+    assert_eq!(text, "Not saved", "{:?}", app.message);
+    assert!(hover.starts_with("The last 0:06 isn't in "), "{hover}");
+    std::fs::remove_dir_all(&manifest).unwrap();
+    std::fs::rename(&aside, &manifest).unwrap();
+    let long_ago = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(120));
+    app.bench.keeping.stream_wait = long_ago;
+    app.stream_tick();
+    app.wait_for_save();
+    assert_eq!(status_now(&app).0, "Saved", "{:?}", app.message);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// #3897, Walter 299: the window closed on a take whose folder went a
 /// moment before. Its last save fails, so the quit asks, and no answer is
 /// taken as given: whatever ends the app then, the only copy stays.

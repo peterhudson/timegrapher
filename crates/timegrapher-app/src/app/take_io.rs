@@ -402,6 +402,12 @@ impl TimegrapherApp {
             && !self.kept_running()
     }
 
+    /// Whether a take recording into its folder has sound it couldn't add:
+    /// the folder gone, or the last write failed and waits to be tried again.
+    pub(super) fn take_lags(&self) -> bool {
+        self.saved_copy_gone() || self.bench.keeping.stream_wait.is_some()
+    }
+
     /// A save the user asked for being written: one of a take recording
     /// into its folder as it goes doesn't count, as it is waited for.
     pub(super) fn saving_asked(&self) -> bool {

@@ -155,7 +155,7 @@ fn return_in_the_sheets_microphone_menu_stays_in_the_menu() {
         run(&mut app, vec![]);
     }
     let out = run(&mut app, vec![]);
-    let at = drawn(&out, "Choose a Microphone").expect("the microphone menu") + Vec2::new(4.0, 6.0);
+    let at = drawn(&out, &app.picked_label()).expect("the microphone menu") + Vec2::new(4.0, 6.0);
     let press = |pressed| egui::Event::PointerButton {
         pos: at,
         button: egui::PointerButton::Primary,

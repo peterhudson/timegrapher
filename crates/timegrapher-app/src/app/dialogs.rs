@@ -270,9 +270,10 @@ impl TimegrapherApp {
     pub(super) fn close_bench_text(&self) -> String {
         let name = self.tab_name(self.shown_at);
         let unsaved = length_text(self.unsaved_s());
-        let kept = if self.streams()
-            && (self.saved_copy_gone() || self.bench.keeping.stream_wait.is_some())
-        {
+        let kept = if self.kept_running() {
+            let place = (self.open_watch()).map_or("Unsorted Takes", |e| e.watch.name.as_str());
+            format!(" Its Power Reserve Test ends, and its analysis is kept in {place}.")
+        } else if self.streams() && self.take_lags() {
             TAKE_NOT_SAVING.to_string()
         } else if self.streams() {
             " The take keeps all it has recorded.".to_string()

@@ -1953,6 +1953,75 @@ fn an_analysis_only_test_its_stand_stopped_still_says_why() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// #3896, Felix 89: Remove Station ends an Analysis Only run started by
+/// hand as Stop Test does. Its analysis is kept in the watch, or in Unsorted
+/// Takes with none picked, and the question says so, promising no sound.
+#[test]
+fn remove_station_keeps_an_analysis_only_runs_analysis() {
+    for picked in [true, false] {
+        let (mut app, base, recording, _tx) = analysis_only_heard(&format!("ao-remove-{picked}"));
+        if !picked {
+            app.watches_view.pick(watches_view::Picked::UNSORTED);
+        }
+        let place = if picked { "Pepsi" } else { "Unsorted Takes" };
+        let takes = app.reserve_takes_dir().unwrap();
+        app.add_station();
+        app.station_tabs_settled();
+        app.remove_station_asked(0);
+        assert_eq!(app.confirm.take(), Some(Confirm::CloseBench), "asked");
+        assert_eq!(
+            app.close_bench_text(),
+            format!(
+                "Station 1 is listening. Removing it stops it and closes its tab. Its Power \
+                 Reserve Test ends, and its analysis is kept in {place}."
+            )
+        );
+        app.close_bench_now(false);
+        assert_eq!(app.stations.len(), 1, "{:?}", app.message);
+        let take = the_take_in(&takes);
+        assert!(take.join(analysis_take::DIR).is_dir());
+        assert!(take.join(power_reserve::FILE).is_file());
+        assert!(!recording.exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// The one take in `takes`.
+fn the_take_in(takes: &Path) -> PathBuf {
+    let mut all: Vec<_> = std::fs::read_dir(takes)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.join(MANIFEST).is_file())
+        .collect();
+    assert_eq!(all.len(), 1, "{all:?}");
+    all.remove(0)
+}
+
+/// #3896: an analysis that can't be written is held by the app alone, so
+/// its station stays until it is.
+#[test]
+fn a_station_stays_until_its_analysis_is_written() {
+    let (mut app, base, _, _tx) = analysis_only_heard("ao-remove-fails");
+    let takes = app.reserve_takes_dir().unwrap();
+    let _ = std::fs::remove_dir_all(&takes);
+    std::fs::write(&takes, "in its place").unwrap();
+    app.add_station();
+    app.station_tabs_settled();
+    app.remove_station_asked(0);
+    app.confirm = None;
+    app.close_bench_now(false);
+    assert_eq!(app.stations.len(), 2, "stays");
+    let said = app.message.clone().unwrap().0;
+    assert!(said.contains("written again in a minute"), "{said}");
+    std::fs::remove_file(&takes).unwrap();
+    app.kept_write_now();
+    kept_take(&mut app);
+    app.remove_station_asked(0);
+    assert_eq!((app.confirm.clone(), app.stations.len()), (None, 1));
+    the_take_in(&takes);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A Power Reserve Test kept as its analysis only cuts its USB lines at a
 /// stall, as its saved take would be cut there (#2991): 7.3 ms of sound
 /// dropped 13 s in, before the 30 s the lines need, and the kept analysis

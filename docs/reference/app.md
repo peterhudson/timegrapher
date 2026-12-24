@@ -3120,7 +3120,8 @@ end shows, whole in its hover and in the menu; a microphone another
 station has is greyed, its hover naming that station, so one microphone
 serves one station; a microphone a station keeps that the menu doesn't
 offer is still named: by name and id when it is listed only under Show
-Every Input, else "(not connected)" after it once the inputs are listed;
+Every Input, else "(not connected)" after it once the inputs are listed, kept
+while no other microphone is free (#3456);
 an input that won't open, or stops, says its cause in one line, as
 core words it (`capture::error_cause`: "This microphone isn't
 connected.", "This input is busy or missing.", "The computer fell behind reading this input.", "The sound
@@ -3198,7 +3199,9 @@ Station**, at the bottom right while there are two stations or more,
 forgets its name and microphone choice, closes its tab (asking first, as
 above, where the tab is listening, runs a test plan or holds sound not
 saved) and touches
-nothing saved. The **Add Station** tile adds a station named "Station N" by the first
+nothing saved. A Power Reserve Test there with Analysis Only ends as Stop
+Test ends it, its analysis kept in its watch or in Unsorted Takes, and where
+that can't be written the station stays until it is (#3896). The **Add Station** tile adds a station named "Station N" by the first
 number no station is shown as, on the first microphone listed that no station
 has, none when every one is taken or none are listed yet. Under it,
 **Find Stands** opens the pairing screen (Pairing stands, below). Until a
