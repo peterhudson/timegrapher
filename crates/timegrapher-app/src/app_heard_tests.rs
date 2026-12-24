@@ -439,15 +439,17 @@ fn a_drifting_watchs_line_and_chip_give_one_number() {
     }
 }
 
-/// The hover's advice, followed in the opened take `app`, reads it: its
+/// The hover's advice, followed in the take `app`, reads it: its
 /// beat rate set to the one heard, `bph` (Norm 263 on #3725).
 fn reads_once_set_to(app: &mut TimegrapherApp, bph: u32) {
     app.put_masked(Vec::new());
     app.change_bph(Some(bph));
+    app.poll_stop_read();
     let t = std::time::Instant::now();
-    while app.bench.recording.batch.is_some() {
+    while app.bench.recording.batch.is_some() || app.stop_read_waits().is_some() {
         app.poll();
-        assert!(t.elapsed().as_secs() < 120, "still opening");
+        app.poll_stop_read();
+        assert!(t.elapsed().as_secs() < 120, "still being read");
     }
     assert!(app.whole_take().is_some_and(|w| w.m.watch_heard));
     let r = app.card_reading().expect("a reading");
@@ -525,9 +527,7 @@ fn a_take_set_to_another_rate_names_the_watchs_once_stopped_and_opened() {
         let said = app.cards_unheard().map(|w| w.0);
         let fine = [Wait::Masked.title(), words.0.clone()];
         assert!(said.iter().all(|s| fine.contains(s)), "{what}: {said:?}");
-        if what == "opened" {
-            reads_once_set_to(&mut app, 28_800);
-        }
+        reads_once_set_to(&mut app, 28_800);
     }
     // At 19,800 the whole take reads as a watch at another rate than its
     // own, which the cards don't tell anyone to set.

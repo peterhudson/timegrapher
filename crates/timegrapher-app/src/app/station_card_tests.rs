@@ -28,6 +28,8 @@ fn three() -> TimegrapherApp {
     app.bench.recording.devices_listed = true;
     app.bench.recording.device = Some("coreaudio:a".into());
     app.settings_tab = Some(Tab::Stations);
+    // Each is connected, but opens nothing in a test: "Not listening".
+    app.scopes.opener = |_| crate::away::Away::answered(Err("no sound in tests".into()));
     app
 }
 
@@ -259,6 +261,35 @@ fn the_pencil_selects_the_name_to_type_over() {
         |ctx| app.settings_window(ctx),
     );
     assert_eq!(app.stations[0].name, "Bench");
+}
+
+/// A name too long for its header ends in "…", before the pencil, and is
+/// whole in its hover (#3280); while it is edited nothing is cut.
+#[test]
+fn a_name_too_long_for_its_header_ends_in_an_ellipsis() {
+    let ctx = themed();
+    let mut app = three();
+    app.add_station();
+    let long = "Pepsi Bench One With A Longer Name Than Its Card";
+    app.stations[0].name = long.into();
+    let size = (1000.0, 900.0);
+    let cut = |out: &egui::FullOutput, name: &str| {
+        (out.shapes.iter())
+            .find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == name => Some(t.galley.elided),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{name}: {}", painted_text(out)))
+    };
+    let out = settled(&mut app, &ctx, size.0, size.1);
+    assert!(cut(&out, long) && !cut(&out, "Station 2"));
+    let name = placed(&out, long)[0];
+    let text = painted_text(&hovered(&mut app, name.center(), size));
+    assert!(text.contains(&format!("{long}\n\n{NAME_HINT}")), "{text}");
+    let pencil = egui::pos2(name.right() + 6.0 + 7.0, name.center().y);
+    click(&mut app, &ctx, pencil, size);
+    let out = settled(&mut app, &ctx, size.0, size.1);
+    assert!(!cut(&out, long), "whole to edit");
 }
 
 /// A name typed over Station 1's that another station is shown by, or

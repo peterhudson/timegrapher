@@ -755,6 +755,7 @@ function sessionView(doc, limits, reserve, pm) {
   const readings = doc.readings || [];
   const title = [doc.watch, doc.calibre].filter(Boolean).join(" · ");
   let html = `<h1>Multi-Position Test</h1><p class="sub">${esc(title || "")}${title ? " · " : ""}${Number.isFinite(doc.bph) ? `${esc(doc.bph)} beats per hour` : "Auto"} · lift angle ${esc(doc.lift_deg)}°</p>`;
+  if (rep.test_note) html += `<p>${esc(rep.test_note)}</p>`;
   const state = (rep.states || [])[0];
   const maxPm = ((((pm || {}).states || [])[0]) || {}).beat_error_max;
   if (state) {
