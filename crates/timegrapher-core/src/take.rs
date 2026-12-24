@@ -1664,13 +1664,19 @@ pub fn measure_entry(
 /// again whole.
 const OTHER_RATE_S: f64 = 60.0;
 
+/// The least signal figure ([`crate::live::signal_figure`]) of a watch heard
+/// at a whole fraction of the rate set for that rate to be named: a watch at
+/// the rate set, one side of it lost in noise, read at most 4.68 at half of
+/// it, and a loud one set to twice its rate 71 or more (Norm 262 on #3538).
+const FRACTION_SIGNAL_X: f32 = 5.0;
+
 /// The beat rate heard in the stretch `from_s` to `to_s` of `files`, where
 /// no watch is heard at the rate it was read at and `differs` says this is
 /// another. Listening locks on to some rate in heavy noise too, so the
 /// rate is one heard only where the same sound, read at it, hears a watch
 /// (Norm 262 on #3516 and #3518). A whole fraction of the rate it was read
-/// at (`bph`) is never named: a watch at `bph` with one side lost in noise
-/// sounds the same (Norm 262 on #3538).
+/// at (`bph`) is named only at a signal of [`FRACTION_SIGNAL_X`] or more: a
+/// quiet watch at `bph` with one side lost in noise sounds the same.
 fn other_rate_heard(
     files: &[PathBuf],
     (from_s, to_s): (f64, f64),
@@ -1680,7 +1686,7 @@ fn other_rate_heard(
 ) -> Option<u32> {
     let a = &stream.analysis;
     let locked = crate::stream::rate_locked_in(files, (from_s, to_s), masked, a).ok()?;
-    let other = locked.filter(|&n| !bph.is_multiple_of(n) && differs(n))?;
+    let other = locked.filter(|&n| differs(n))?;
     let sample_rate = crate::audio::info(files.first()?).ok()?.sample_rate;
     let at = |t: f64| (t * f64::from(sample_rate)).round() as usize;
     let paths: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
@@ -1695,7 +1701,12 @@ fn other_rate_heard(
         .map(|&(m0, m1)| (m0 - from_s, m1 - from_s))
         .collect();
     let read = session::measure_masked(&log, None, &[], &masked, 0.0, to_s - from_s);
-    read.watch_heard.then_some(other)
+    let clear = || {
+        let env = crate::dsp::envelope(&sound, sample_rate as f64, &a.envelope);
+        crate::live::signal_figure(&env, sample_rate as f64, &log.beats)
+            .is_some_and(|x| x >= FRACTION_SIGNAL_X)
+    };
+    (read.watch_heard && (!bph.is_multiple_of(other) || clear())).then_some(other)
 }
 
 /// The beat rate a take read alone at a rate set, `stream`'s, names where

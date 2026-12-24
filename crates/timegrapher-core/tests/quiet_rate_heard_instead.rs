@@ -218,9 +218,9 @@ fn a_quiet_stretch_is_named_at_its_rate_or_none() {
 }
 
 /// A watch at the rate set, one side of it lost in noise, sounds like one
-/// at half that rate, so half is never named beside it, nor any whole
-/// fraction (Norm 262 on #3538). Set to a rate it can't be half of, the
-/// same sound is named.
+/// at half that rate, so a quiet one's half is not named beside it, nor any
+/// whole fraction (Norm 262 on #3538). Set to a rate it can't be half of,
+/// the same sound is named.
 #[test]
 fn a_whole_fraction_of_the_rate_set_is_not_named() {
     let mut c = SynthConfig {
@@ -240,4 +240,15 @@ fn a_whole_fraction_of_the_rate_set_is_not_named() {
     let got = [28_800, 25_200].map(named);
     std::fs::remove_file(&p).ok();
     assert_eq!(got, [None, Some(14_400)]);
+}
+
+/// A loud watch set to twice its rate by mistake is told its own.
+#[test]
+fn a_loud_watch_at_half_the_rate_set_is_named() {
+    let p = written(&watch(14_400, 30.0, 1, 40.0), "loud-half");
+    let mut stream = StreamConfig::default();
+    stream.analysis.bph = Some(28_800);
+    let got = heard_at_other_rate(std::slice::from_ref(&p), (0.0, 40.0), &[], &stream);
+    std::fs::remove_file(&p).ok();
+    assert_eq!(got, Some(14_400));
 }
