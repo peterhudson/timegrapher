@@ -558,10 +558,18 @@ pub struct Test {
     /// (#3030, S9b): the test waits, in [`Phase::Moving`]. The app's to
     /// set and clear.
     pub stand_moving: bool,
+    /// When the stand's turn under way was asked for, seconds of the
+    /// session's sound: nothing heard from then to its arrival is read
+    /// (#3749). The app's to set and clear.
+    pub turning_from: Option<f64>,
     /// While [`Self::stand_moving`], the stand waits for the person to
     /// say it matches its drawing, and nothing moves yet (plan #3198
     /// step 3). The app's to set and clear.
     pub stand_checking: bool,
+    /// While [`Self::stand_moving`], the stand is there and the test waits
+    /// only for the sound up to its arrival (#3709). The app's to set and
+    /// clear.
+    pub stand_arrived: bool,
     /// Why the station's stand stopped turning the watch for this test,
     /// in words, under a plan: the plan stops the test, saying why
     /// (Hugh 179 on #3146).
@@ -641,7 +649,9 @@ impl Test {
             names: Default::default(),
             take_carries_on: false,
             stand_moving: false,
+            turning_from: None,
             stand_checking: false,
+            stand_arrived: false,
             stand_fault: None,
             stand_notes: Vec::new(),
             measured: false,
@@ -964,6 +974,11 @@ impl Test {
             self.spans.push((self.position(), from, to));
         }
         Phase::Turn
+    }
+
+    /// The first position settles from `t`, the second Start is heard at.
+    pub fn begins_at(&mut self, t: f64) {
+        self.start = Some(t);
     }
 
     /// Stop settling or measuring this position at `now`, until Resume.
@@ -1645,6 +1660,11 @@ fn moving_words(test: &Test, step: usize) -> (String, String, f32) {
     let detail = match test.stand_checking {
         true => format!(
             "The stand turns the watch to {} once you say it matches its drawing.",
+            test.step_name(to)
+        ),
+        false if test.stand_arrived => format!(
+            "The stand has turned the watch to {}. It settles once listening catches up, then is \
+             measured.",
             test.step_name(to)
         ),
         false => format!(
@@ -2649,7 +2669,8 @@ pub fn pane(
         list: list.0,
         first: list.1,
     };
-    let lines = body.lines(shown);
+    let rows = (body.opened()).unwrap_or_else(|| upper_order(test, saved));
+    let lines = crate::position_lanes::in_rows_order(body.lines(shown), &rows);
     let mut action = None;
     theme::with_info(ui, info, egui::Id::new("positions info"), panel, |ui| {
         saved_read_line(ui, test, phase);
@@ -2869,6 +2890,7 @@ pub(crate) fn row_status(t: &Test, phase: Option<Phase>) -> Option<&'static str>
         Some(Phase::Turn | Phase::Moving) if t.needs_reading() => Some("Reading…"),
         // Nothing moves while the person checks the stand (Hugh 196).
         Some(Phase::Moving) if t.stand_checking => Some("Waiting…"),
+        Some(Phase::Moving) if t.stand_arrived => Some("Catching up…"),
         Some(Phase::Moving) => Some("Turning…"),
         _ => None,
     }
@@ -3224,8 +3246,8 @@ fn order_kept(stops: &[Stop], figures: &[SourcedFigures]) -> Vec<Position> {
     list.into_iter().filter_map(Position::of_core).collect()
 }
 
-/// The positions of the table shown above the Full Wind section, top to
-/// bottom: a running test's in its order, an opened 24 hour half's as
+/// The positions of the table the charts sit beside, above the Full Wind
+/// section, top to bottom: a running test's in its order, an opened 24 hour half's as
 /// saved, else This Take's ([`card_order`]). An opened Positions Test's is
 /// [`Body::opened`].
 fn upper_order(test: Option<&Test>, saved: Option<&FullWind>) -> Vec<session::Position> {

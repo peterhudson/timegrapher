@@ -899,7 +899,7 @@ fn average_arg(t: &ToolSpec, p: &Param, n: &serde_json::Number) -> Result<Vec<St
 }
 
 /// Why `v` is not a value of `p`: a position that is none of them, with
-/// the ones there are, or the wrong type.
+/// the ones there are, a list with nothing in it, or the wrong type.
 fn refused(t: &ToolSpec, p: &Param, v: &Value) -> String {
     match (p.kind, v) {
         (Kind::Position, Value::String(s)) => format!(
@@ -908,6 +908,9 @@ fn refused(t: &ToolSpec, p: &Param, v: &Value) -> String {
             p.name,
             Position::names().join(", ")
         ),
+        (Kind::Paths, Value::Array(a)) if a.is_empty() => {
+            format!("{}: {} is empty", t.name, p.name)
+        }
         _ => format!("{}: {} has the wrong type", t.name, p.name),
     }
 }
@@ -1164,6 +1167,15 @@ mod tests {
         assert!(e.contains(&Position::names().join(", ")), "{e}");
         let e = command_line(t, &args(json!({"folder": full("t"), "position": 3}))).unwrap_err();
         assert!(e.ends_with("position has the wrong type"), "{e}");
+    }
+
+    /// An empty list is refused as empty, not as the wrong type (#3652).
+    #[test]
+    fn an_empty_list_of_paths_is_refused_as_empty() {
+        let t = find("run_session").unwrap();
+        let refusal = |paths| command_line(t, &args(json!({ "paths": paths }))).unwrap_err();
+        assert_eq!(refusal(json!([])), "run_session: paths is empty");
+        assert_eq!(refusal(json!(3)), "run_session: paths has the wrong type");
     }
 
     #[test]

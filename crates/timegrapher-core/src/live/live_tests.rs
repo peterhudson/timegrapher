@@ -982,6 +982,19 @@ fn viewer_latest_piece_is_distinct_from_the_retained_whole_recording() {
     );
 }
 
+/// A boundary named after its sound was heard joins the others in time
+/// order, once, and takes nothing of what was heard away.
+#[test]
+fn a_cut_named_late_joins_the_breaks_in_order() {
+    let mut a = LiveAnalyzer::from_log(viewer_phase_log(0.0, 0.0), LiveConfig::default());
+    let beats = a.beats().len();
+    a.set_breaks(vec![30.0, 90.0]);
+    a.cut_at(75.0);
+    a.cut_at(75.0);
+    assert_eq!(a.breaks(), &[30.0, 60.03, 75.0, 90.0]);
+    assert_eq!(a.beats().len(), beats);
+}
+
 #[test]
 fn viewer_external_cuts_cannot_replace_intrinsic_jumps() {
     let mut log = viewer_phase_log(0.0, 0.0);
@@ -2541,6 +2554,35 @@ fn a_held_reading_comes_back_with_its_rates_source() {
     a.set_bph(Some(28_800));
     assert_eq!(a.beats().len(), beats, "the held reading back");
     assert_eq!(a.cfg.analysis.bph_from, Some(BphFrom::Standard));
+}
+
+/// A cut named while the rate is set to another reaches the reading held
+/// from before the change: once back, no reading of it has a beat from
+/// before the cut (Vernon 405 on #3714).
+#[test]
+fn a_cut_named_late_reaches_the_held_reading() {
+    let watch = generate(
+        &SynthConfig {
+            duration_s: 20.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    let mut cfg = LiveConfig::default();
+    cfg.analysis.bph = Some(28_800);
+    let mut a = LiveAnalyzer::new(48_000, cfg);
+    for c in watch.samples.chunks(4800) {
+        a.push(c);
+    }
+    assert!(a.reading_at(18.0, 10.0).rate_s_per_day.is_some());
+    a.set_bph(Some(17_570));
+    assert!(a.holds_reading());
+    a.cut_at(15.0);
+    a.set_bph(Some(28_800));
+    assert!(a.beats().len() > 100, "the held reading back");
+    assert_eq!(a.breaks(), &[15.0]);
+    assert_eq!(a.reading_at(18.0, 10.0).rate_s_per_day, None);
 }
 
 /// An opened take read on Auto, set to another rate and back to Auto:

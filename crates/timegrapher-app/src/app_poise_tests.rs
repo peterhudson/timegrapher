@@ -1565,6 +1565,8 @@ fn guided_test_on_a_card(
     app.bench.session.set_settle_s(settle);
     app.bench.session.set_state(session::State::Listening);
     let ctx = egui::Context::default();
+    // An hour on, so however slow the machine no sound is late (#3710).
+    let start = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
     let mut frames = 0u64;
     let mut turning: Option<f64> = None;
     for s in audio.samples.chunks(48_000) {
@@ -1576,7 +1578,7 @@ fn guided_test_on_a_card(
                 std::time::Duration::from_nanos(frames * 62_500 / 3).mul_f64(1.0 + slow_ppm * 1e-6);
             tx.send(Event::Audio(timegrapher_core::capture::Block {
                 samples: b.to_vec(),
-                at: std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000) + at,
+                at: start + at,
             }))
             .unwrap_or_else(|_| {
                 panic!(
