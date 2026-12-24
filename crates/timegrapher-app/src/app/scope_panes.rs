@@ -647,11 +647,17 @@ impl TimegrapherApp {
         if self.bench.session.mic() {
             return self.heard_files(lo, hi);
         }
+        let files = self.opened_files();
+        (!files.is_empty()).then_some((files, 0.0))
+    }
+
+    /// The opened recording's files; none where no file is open.
+    pub(super) fn opened_files(&self) -> Vec<PathBuf> {
         if self.bench.recording.input != Input::File {
-            return None;
+            return Vec::new();
         }
-        let files = recordings_in(&PathBuf::from(self.bench.recording.file_path.trim())).ok()?;
-        Some((files, 0.0))
+        let path = PathBuf::from(self.bench.recording.file_path.trim());
+        recordings_in(&path).unwrap_or_default()
     }
 
     /// Start working out the sound at `shown_at` from its recording

@@ -1357,7 +1357,7 @@ fn a_power_reserve_test_whose_recording_fails_keeps_its_run_so_far() {
         &std::fs::read_to_string(take.join(power_reserve::FILE)).unwrap(),
     )
     .unwrap();
-    assert_eq!(t.results.as_ref(), Some(&kept));
+    assert_eq!(in_the_sound(&app, t.results.clone()), Some(kept.clone()));
     assert_eq!(kept.ending, power_reserve::Ending::RecordingFailed);
     assert!(kept.sound_kept, "no keep as its analysis alone follows");
     assert!(kept
@@ -2354,7 +2354,7 @@ fn a_power_reserve_test_whose_input_fails_ends_and_keeps_its_take() {
         &std::fs::read_to_string(take.join(power_reserve::FILE)).unwrap(),
     )
     .unwrap();
-    assert_eq!(kept, results);
+    assert_eq!(Some(kept.clone()), in_the_sound(&app, Some(results)));
     assert_eq!(kept.ending, power_reserve::Ending::InputFailed);
     drop(tx);
     let _ = std::fs::remove_dir_all(&base);
@@ -2894,6 +2894,15 @@ fn a_my_list_with_no_named_position_cant_be_cycled() {
     assert_eq!(app.cycle_list_hover(), None);
 }
 
+/// The pane's results as their take's file keeps them, in the seconds of
+/// its sound (#3735).
+fn in_the_sound(
+    app: &TimegrapherApp,
+    results: Option<power_reserve::Results>,
+) -> Option<power_reserve::Results> {
+    results.map(|r| r.on_sound(|s| app.bench.session.sound_of(s)))
+}
+
 /// Results waiting to be written follow their take into the watch it is
 /// moved to, and are written there: at the move, or, with no room yet, a
 /// minute later (#3508).
@@ -2934,7 +2943,7 @@ fn results_waiting_to_be_written_follow_their_take_to_its_watch() {
         let now = t.saved.clone().expect("where it is now");
         assert_eq!(now.file_name(), take.file_name());
         let kept = power_reserve::read_in(&now).unwrap().expect("its results");
-        assert_eq!(Some(kept), t.results, "{room}");
+        assert_eq!(Some(kept), in_the_sound(&app, t.results.clone()), "{room}");
         // Written, and moved again: the pane still says where they are.
         app.move_take(&now, "");
         let t = app.bench.test.reserve.as_ref().unwrap();
