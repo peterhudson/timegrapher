@@ -142,12 +142,22 @@ pub(super) fn seam_stop_words(role: Role, step_deg: f64) -> String {
 /// Why a tilt jog of `step_deg` after Match goes no further: it is at
 /// its reference limit (Hugh 190 on #3221).
 pub(super) fn tilt_stop_words(step_deg: f64) -> String {
-    let [low, high] = StandLimits::REFERENCE.tilt;
-    let edge = if step_deg > 0.0 { high } else { low };
+    let edge = StandLimits::REFERENCE.tilt[usize::from(step_deg > 0.0)];
+    limit_stop_words(Role::Tilt, edge, step_deg)
+}
+
+/// Why a Set Up jog of `step_deg` on the servo playing `role` goes no
+/// further: it is at its limit, `edge` degrees (#3822).
+pub(super) fn limit_stop_words(role: Role, edge: f64, step_deg: f64) -> String {
+    let does = match role {
+        Role::Rotation => "turns",
+        Role::Tilt => "tilts",
+    };
     format!(
-        "The tilt goes no further this way: {} is as far as it tilts. Press {} to go back.",
+        "The {} goes no further this way: {} is as far as it {does}. Press {} to go back.",
+        role_words(role).to_lowercase(),
         angle_words(edge),
-        back_button(Role::Tilt, step_deg)
+        back_button(role, step_deg)
     )
 }
 

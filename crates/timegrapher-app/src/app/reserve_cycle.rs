@@ -110,6 +110,11 @@ pub(crate) struct ReserveStand {
 type SoFar = (usize, Option<power_reserve::Visit>, Option<f64>, f64);
 
 impl ReserveStand {
+    /// Whether it waits for the person to say it matches its drawing.
+    pub(super) fn asking(&self) -> bool {
+        self.stand.as_ref().is_some_and(|s| s.asking())
+    }
+
     /// A run whose stand failed part way: it turns no more.
     #[cfg(test)]
     pub(super) fn failed() -> ReserveStand {
@@ -204,8 +209,7 @@ impl TimegrapherApp {
     /// the strip say the position isn't known, not that it settles (Norm
     /// 262 on #3749).
     pub(super) fn reserve_first_asks(&self) -> bool {
-        (self.bench.test.reserve_stand.as_ref())
-            .is_some_and(|r| r.first.is_some() && r.stand.as_ref().is_some_and(|s| s.asking()))
+        (self.bench.test.reserve_stand.as_ref()).is_some_and(|r| r.first.is_some() && r.asking())
     }
 
     /// Whether the run's stand has a turn to finish: asked for and not yet
