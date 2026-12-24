@@ -423,7 +423,8 @@ fn the_second_watchs_part_starts_at_its_first_beat() {
 #[test]
 fn the_first_look_misses_no_part_long_enough_to_name() {
     let fs = f64::from(FS);
-    let look = |sound: &[f32]| may_lock_in(sound, fs, &AnalysisConfig::default(), &|_| true);
+    let a = AnalysisConfig::default();
+    let look = |sound: &[f32]| may_lock_in(sound, fs, &a).map(|l| l.0);
     let part = |bph: u32, snr_db: f64, gain: f64, seconds: f64| {
         let mut cfg = SynthConfig {
             sample_rate: FS,
@@ -535,4 +536,88 @@ fn a_watch_heard_after_the_one_found_is_named_too() {
         (21_600, 730.0, 755.0),
     ];
     finds(&found, &expected);
+}
+
+/// `seconds` of a watch at `bph` and 250 degrees, at `snr_db`.
+fn weaker(bph: u32, seconds: f64, snr_db: f64, seed: u64) -> Vec<f32> {
+    let cfg = SynthConfig {
+        sample_rate: FS,
+        bph,
+        duration_s: seconds,
+        snr_db,
+        seed,
+        ..Default::default()
+    };
+    generate(&cfg, |_| 250.0, |_| 0.0).samples
+}
+
+/// A watch put on straight after the one found keeps its own name, though
+/// its beats can be numbered at that one's rate too, and that one ends where
+/// it starts (Norm 262 and Vernon 412 on #3780).
+#[test]
+fn a_watch_put_on_straight_after_the_one_found_keeps_its_name() {
+    for (a, b, c) in [
+        (28_800, 18_000, 17_280),
+        (28_800, 17_280, 18_000),
+        (21_600, 14_400, 28_800),
+    ] {
+        let mut x = watch(a, 330.0, A, 1);
+        x.extend(watch(b, 200.0, B, 2));
+        x.extend(watch(c, 100.0, B, 3));
+        let (found, _) = heard_and_given(&x, 300.0);
+        finds(&found, &[(b, 330.0, 530.0), (c, 530.0, 630.0)]);
+        assert!(found[0].to_s <= found[1].from_s, "{found:?}");
+    }
+}
+
+/// Read on a moment into the next watch, the one before ends where that one
+/// starts, and neither is left out for it.
+#[test]
+fn a_watch_read_on_into_the_next_one_ends_where_that_starts() {
+    let mut x = weaker(19_800, 100.0, 20.0, 11);
+    x.extend(weaker(25_200, 50.0, 12.0, 65));
+    x.extend(weaker(17_280, 114.0, 20.0, 66));
+    x.extend(weaker(18_000, 94.0, 15.0, 90));
+    let (found, _) = heard_and_given(&x, 258.0);
+    let expected = [
+        (25_200, 100.0, 150.0),
+        (17_280, 150.0, 264.0),
+        (18_000, 264.0, 358.0),
+    ];
+    finds(&found, &expected);
+    assert!(found[1].to_s <= found[2].from_s, "{found:?}");
+}
+
+/// Of two rates found over the same seconds the first found is named: a
+/// watch follows another only with 10 s of its own, and so does the other.
+#[test]
+fn two_watches_are_not_named_over_the_same_seconds() {
+    let at = |from_s: f64, to_s: f64| OtherRate {
+        bph: 18_000,
+        from_s,
+        to_s,
+    };
+    let one = at(100.0, 150.0);
+    for (from_s, to_s, own) in [
+        (150.0, 160.0, true),
+        (145.0, 160.0, true),
+        (145.0, 159.0, false),
+        (109.0, 200.0, false),
+        (110.0, 140.0, false),
+    ] {
+        assert_eq!(follows(&one, &at(from_s, to_s)), own, "{from_s} to {to_s}");
+    }
+}
+
+/// A sound locked on to at a rate no watch is then read at is read at it
+/// once, not for each of its minutes (Vernon 412 on #3780).
+#[test]
+fn a_run_no_watch_is_named_in_is_read_once() {
+    let mut x = weaker(25_200, 111.0, 20.0, 1);
+    x.extend(weaker(28_800, 101.0, 16.0, 11));
+    x.extend(stand(58.0));
+    x.extend(weaker(21_600, 35.0, 4.0, 21));
+    let (found, given) = heard_and_given(&x, 194.0);
+    finds(&found, &[(28_800, 111.0, 212.0)]);
+    assert!(given < 3.6, "given {given} times");
 }
