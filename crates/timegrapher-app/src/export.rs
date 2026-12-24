@@ -29,14 +29,16 @@ pub fn dialog(title: &str, dir: Option<&Path>) -> rfd::FileDialog {
     d
 }
 
-/// Where a picture is saved: a name typed without an extension is saved
-/// as a PNG.
+/// Where a picture is saved: a name typed without `.png` or `.svg` at its
+/// end gets `.png`, whatever dots are in it.
 pub fn png_unless_named(p: PathBuf) -> PathBuf {
-    if p.extension().is_none() {
-        p.with_extension("png")
-    } else {
-        p
+    let png = (p.extension()).is_some_and(|e| e.eq_ignore_ascii_case("png"));
+    if png || is_svg(&p) {
+        return p;
     }
+    let mut name = p.into_os_string();
+    name.push(".png");
+    name.into()
 }
 
 /// The part of a screenshot under `rect`, in points at `pixels_per_point`.

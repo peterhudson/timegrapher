@@ -682,8 +682,10 @@ impl TimegrapherApp {
     ///
     /// With a take on show and no test on the Bench, they say how that
     /// take was read, never that the app's settings made it (Hugh, #1733):
-    /// Settle stays live, as it reads the take again; the measuring time
-    /// is the take's own, greyed.
+    /// a guided test's take gives its own Settle and measuring time as
+    /// words, so neither is changed there ([`Self::recorded_settle`],
+    /// #2263); on a plain take Settle stays live, as it reads the take
+    /// again.
     pub(super) fn positions_lengths(
         &mut self,
         ui: &mut egui::Ui,
@@ -698,9 +700,22 @@ impl TimegrapherApp {
              and in every guided test, before its beats are read. They show faint on the \
              strip and are left out of every reading. Every guided test shares it."
         };
+        let words = |ui: &mut egui::Ui, words: String| {
+            let pal = theme::pal(ui);
+            ui.label(RichText::new(words).color(pal.text_secondary));
+        };
+        let settled = self.recorded_settle();
+        let settle_hint = if settled.is_some() {
+            "How long the watch settled after each turn in this take."
+        } else {
+            settle_hint
+        };
         theme::tool_field(ui, "Settle", settle_hint, |ui| {
+            if let Some(settled) = settled {
+                return words(ui, settled);
+            }
             ui.add_enabled_ui(!running, |ui| {
-                let mut v = self.bench.session.settle_len();
+                let mut v = self.bench.session.settle_read();
                 let a = fields::entry(ui, "settle", &mut v, guided::SETTLE_RANGE, &DURATION, 48.0);
                 let b = fields::presets(ui, "settle-presets", &mut v, &SETTLES, fields::duration);
                 if a || b {
@@ -712,11 +727,8 @@ impl TimegrapherApp {
             .response
             .on_disabled_hover_text(FIXED_IN_TEST);
         });
-        if let Some(words) = recorded {
-            theme::tool_field(ui, each, &recorded_hint(each), |ui| {
-                let pal = theme::pal(ui);
-                ui.label(RichText::new(words).color(pal.text_secondary));
-            });
+        if let Some(recorded) = recorded {
+            theme::tool_field(ui, each, &recorded_hint(each), |ui| words(ui, recorded));
             return;
         }
         theme::tool_field(
@@ -780,9 +792,30 @@ impl TimegrapherApp {
                 .map(|r| r.duration_s)
                 .collect()
         };
-        let least = lengths.iter().map(|l| l.round()).reduce(f64::min)?;
-        let most = lengths.iter().map(|l| l.round()).reduce(f64::max)?;
-        Some(fields::duration_range(least, most))
+        lengths_words(&lengths)
+    }
+
+    /// With a guided test's take on show and no test on the Bench, how
+    /// long the watch settled before each stretch the test measured, by
+    /// the marks it kept: a dash where it kept none (a take from before
+    /// #1957). The field is words there, never one to change: a new Settle
+    /// would cut into what the test measured, and Save would keep that
+    /// (#2263). None on a plain take.
+    pub(super) fn recorded_settle(&self) -> Option<String> {
+        let test = &self.bench.test;
+        let tests_take =
+            self.marks_opened() || test.positions_take || test.complication_saved.is_some();
+        if test.guided.is_some() || self.take_on_show().is_none() || !tests_take {
+            return None;
+        }
+        // Each stretch measured, by the last settling before it.
+        let settled = |&(from, _): &(f64, f64)| {
+            (test.guided_unused.iter().rev())
+                .find(|u| u.2 == guided::SETTLING && u.0 < from)
+                .map(|u| u.1 - u.0)
+        };
+        let lengths: Vec<f64> = test.guided_measured.iter().filter_map(settled).collect();
+        Some(lengths_words(&lengths).unwrap_or_else(|| "—".into()))
     }
 
     /// The Positions Test settings' Save as CSV…, Save as Text…, Copy and
@@ -1170,6 +1203,14 @@ impl TimegrapherApp {
         }
         self.put_test_back(test, now);
     }
+}
+
+/// `lengths` in one: to the second, or "1 to 2 min" where they differ.
+/// None with none.
+fn lengths_words(lengths: &[f64]) -> Option<String> {
+    let least = lengths.iter().map(|l| l.round()).reduce(f64::min)?;
+    let most = lengths.iter().map(|l| l.round()).reduce(f64::max)?;
+    Some(fields::duration_range(least, most))
 }
 
 /// The greyed measuring field's hover, in that pane's word: "How long
