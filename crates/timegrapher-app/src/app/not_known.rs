@@ -78,6 +78,15 @@ impl TimegrapherApp {
             && id.is_some_and(|id| self.stands.motions.get(id).is_some_and(|m| m.turning()))
     }
 
+    /// Whether the station's stand is held where nobody knows, as once
+    /// Stop Plan ended the turn the E-STOP had stopped part way: a test or
+    /// plan started since names no position either, until its turn (#3854).
+    fn held_lost(&self) -> bool {
+        !self.opened_position()
+            && self.stand_doing() == Some(position_card::StandDoing::EStopped)
+            && self.stand_lost()
+    }
+
     /// Whether a test's stand was read away from the position it holds the
     /// watch in (#3708), which the test's next turn makes good.
     fn knocked(&self) -> bool {
@@ -102,6 +111,7 @@ impl TimegrapherApp {
     pub(super) fn names_no_position(&self) -> bool {
         self.position_not_known()
             || self.held_part_way()
+            || self.held_lost()
             || self.knocked()
             || self.run_lost()
             || !self.bench.session.mic() && self.bench.session.unplaced()
