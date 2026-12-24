@@ -2016,6 +2016,7 @@ fn a_window_goes_in_the_cell_its_middle_lies_in() {
         sided: vec![],
         by_count: vec![],
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let g = windows_grid(&log, None, &[], &|w| w.mean());
     assert_eq!((g.t0, g.step), (0.0, 2.0));

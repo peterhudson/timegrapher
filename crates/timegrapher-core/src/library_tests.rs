@@ -920,6 +920,7 @@ fn a_take_kept_as_analysis_only_reads_as_such() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let stored = crate::analysis_take::from_log(
         log,

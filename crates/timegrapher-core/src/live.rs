@@ -549,6 +549,9 @@ pub struct LiveAnalyzer {
     /// heard ([`crate::sound_sample`]): each kept beat's time, even side
     /// and window. The watch verdict reads it, as a saved reading does.
     sample: crate::sound_sample::SoundSample<Vec<f32>>,
+    /// Whether the beats' sound was a watch's, answered at each half
+    /// second as the beats settle ([`crate::sound_answers`]).
+    sound_answers: crate::sound_answers::SoundAnswers,
     snr: Option<f32>,
     /// Passes in a row with no signal.
     quiet_passes: u32,
@@ -723,6 +726,7 @@ impl LiveAnalyzer {
             profiles: [None, None],
             snippets: VecDeque::new(),
             sample: Default::default(),
+            sound_answers: Default::default(),
             sides: beats::SideCheck::default(),
             beats_put: false,
             numbering: Default::default(),
@@ -785,6 +789,7 @@ impl LiveAnalyzer {
                 a.snippets.push_back((s.0, even, UnlockWindow::SHORT, s.1));
             }
         }
+        a.sound_answers = crate::sound_answers::SoundAnswers::from_answers(log.sound_answers);
         a.beats = log.beats;
         a.beats_gen = fresh_gen();
         a.past_gen = fresh_gen();
@@ -952,6 +957,11 @@ impl LiveAnalyzer {
             .collect()
     }
 
+    /// The answers a log of this take keeps ([`BeatLog::sound_answers`]).
+    pub fn sound_answers(&self) -> &[crate::sound_answers::Answer] {
+        self.sound_answers.answers()
+    }
+
     /// Where Tick's and Tock's unlock sat, ms from the beat time, in the
     /// latest amplitude window to end by `t` seconds that read that side's
     /// amplitude (or the first after, before any has): the guide for a
@@ -1018,6 +1028,7 @@ impl LiveAnalyzer {
         self.profiles = [None, None];
         self.snippets.clear();
         self.sample.clear();
+        self.sound_answers = Default::default();
         self.settled_to = self.duration_s();
         self.quiet_passes = 0;
         self.silence_to = None;
@@ -2033,6 +2044,7 @@ impl LiveAnalyzer {
                     continue;
                 }
             }
+            self.answer_to(t);
             self.beats.push(Beat { time: t, ..*b });
             self.beats_gen = fresh_gen();
             if any_clipped && Clipping::measure(x_raw, fs, std::slice::from_ref(b)).beats > 0 {
@@ -2045,11 +2057,28 @@ impl LiveAnalyzer {
                 }
                 if let Some(w) = profile::snippet(env, fs, b.time, UnlockWindow::SHORT) {
                     self.sample.push(t, even, w.to_vec());
+                    self.sound_answers.push(t, even, w);
                     self.sides.beat(t, b.index, b.quality, w);
                 }
             }
         }
         self.raw_held = held;
+        self.answer_to(to);
+    }
+
+    /// Answers whether the beats' sound is a watch's up to `to_s`, the
+    /// beats before it all settled ([`crate::sound_answers`]).
+    fn answer_to(&mut self, to_s: f64) {
+        let Some(bph) = self.numbered_bph() else {
+            return;
+        };
+        let how = crate::sound_answers::Asked {
+            fs: self.fs,
+            bph,
+            part_s: self.cfg.analysis.amplitude_window_s,
+            cfg: &self.cfg.analysis.amplitude,
+        };
+        self.sound_answers.settle(to_s, &self.beats, how);
     }
 
     /// Marks the jumps among the latest good beats, and drops the oldest

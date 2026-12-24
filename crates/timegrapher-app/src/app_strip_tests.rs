@@ -56,6 +56,7 @@ fn paused_take() -> (BeatLog, Vec<Break>) {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     (log, breaks)
 }

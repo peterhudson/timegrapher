@@ -901,6 +901,7 @@ mod tests {
             sided: Vec::new(),
             by_count: vec![300.0],
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let lc = timegrapher_core::longterm::LongConfig::default();
         let r = timegrapher_core::longrun::analyse(&log, None, &lc);
@@ -934,6 +935,7 @@ mod tests {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let lc = timegrapher_core::longterm::LongConfig::default();
         let r = timegrapher_core::longrun::analyse(&log, None, &lc);
@@ -976,6 +978,7 @@ mod tests {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         // A card 20 ppm fast: 1 true second in every 1.00002 card seconds.
         let pairs: Vec<(f64, f64)> = (0..=60)
@@ -1199,6 +1202,7 @@ mod tests {
                 sided: Vec::new(),
                 by_count: Vec::new(),
                 snippets: Vec::new(),
+                sound_answers: Vec::new(),
             },
             None,
             &timegrapher_core::longterm::LongConfig::default(),

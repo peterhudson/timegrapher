@@ -577,6 +577,7 @@ fn no_rate_window_takes_in_the_ragged_edge_after_a_mask() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let m = session::measure_masked(&log, None, &[], &[mask], 80.0, 232.0);
     // The 10 s windows that remain lie wholly on one side of the mask.
@@ -636,6 +637,7 @@ fn no_rate_window_takes_in_the_ragged_edge_after_a_break() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let m = session::measure_masked(&log, None, &[brk], &[], 80.0, 129.0);
     let (p05, p95) = (
@@ -725,6 +727,7 @@ fn no_rate_window_takes_in_the_ragged_edge_after_a_pause_in_a_clock_log() {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let m = session::measure_masked(&log, Some(&clock), &breaks, &[], 80.0, 129.0);
         let (p05, p95) = (
@@ -781,6 +784,7 @@ fn a_break_with_no_gap_keeps_its_single_cut() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let inside: Vec<_> = beats
         .iter()
@@ -841,6 +845,7 @@ fn a_pause_at_either_end_of_a_reading_is_no_missing_beat() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     // No clock, a steady correction, and a clock log that holds the pause
     // with its break moved to the listed one, as `session` reads it.
@@ -899,6 +904,7 @@ fn a_reversed_stretch_reads_as_empty_rather_than_panicking() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     for (from, to) in [(0.0, -20.0), (-20.0, -19.0), (30.0, 10.0)] {
         let m = session::measure_masked(&log, None, &[], &[], from, to);
@@ -978,6 +984,7 @@ fn a_clock_step_no_listed_pause_explains_is_cut() {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let m = session::measure_masked(&log, Some(&clock), &listed, &[], 80.0, 150.0);
         let rate = m.rate_s_per_day.expect("rate");
@@ -1016,6 +1023,7 @@ fn a_stretch_of_exactly_ten_seconds_is_heard() {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let m = session::measure(&log, None, 0.0, duration);
         assert!(m.watch_heard, "{duration} s: {:?}", m.caveats);
@@ -1493,6 +1501,7 @@ fn a_listed_pause_the_clock_log_did_not_see_is_said() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let lines: Vec<(f64, f64)> = (0..=24)
         .map(|i| (i as f64 * 10.0, i as f64 * 10.0))
@@ -1586,6 +1595,7 @@ fn a_hole_is_left_out_and_cut_like_a_mask() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let mut breaks = vec![Break {
         audio_s: 90.0,
@@ -2318,6 +2328,7 @@ fn a_saved_stretch_looks_back_past_a_mask() {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let m = session::measure_masked(&log, None, &[], &[(30.0, 32.0)], 22.0, 35.0);
         assert_eq!(m.watch_heard, !noise, "noise {noise}: {:?}", m.caveats);

@@ -2902,6 +2902,7 @@ mod window_grid_tests {
             sided: vec![],
             by_count: vec![],
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         }
     }
 

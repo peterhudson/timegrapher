@@ -1185,6 +1185,7 @@ mod tests {
             sided: vec![],
             by_count: vec![],
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let r = analyse(&log, None, &LongConfig::default());
         assert!(r.no_watch().is_none(), "{:?}", r.caveats);
@@ -1237,6 +1238,7 @@ mod tests {
             sided: vec![],
             by_count: vec![],
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let r = analyse(&log, None, &LongConfig::default());
         let c = r
@@ -1325,6 +1327,7 @@ mod tests {
             sided: vec![],
             by_count: vec![],
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let breaks = [Break {
             audio_s: 201.0,
@@ -1399,6 +1402,7 @@ mod tests {
                 sided: vec![],
                 by_count: if flip { vec![200.0] } else { vec![] },
                 snippets: Vec::new(),
+                sound_answers: Vec::new(),
             }
         };
         let breaks = [Break {

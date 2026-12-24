@@ -737,6 +737,12 @@ impl LiveAnalyzer {
         let sound_beats = crate::session::stretch_beats(&self.beats, scatter_from, end_s);
         let beat_sound = match (bph, &self.beats[sound_beats]) {
             (Some(b), [first, .., last]) if measure::beat_sound_needed(jitter_us, b, assessed) => {
+                let answered = crate::sound_answers::verdict(
+                    self.sound_answers.answers(),
+                    (scatter_from, end_s),
+                    &[heard_since],
+                    &self.masked,
+                );
                 let snips: Vec<(f64, bool, &[f32])> = self
                     .sample
                     .items()
@@ -745,14 +751,16 @@ impl LiveAnalyzer {
                     .filter(|s| !crate::session::in_mask(&self.masked, s.0))
                     .map(|s| (s.0, s.1, s.2.as_slice()))
                     .collect();
-                measure::stretch_beat_sound(
-                    &snips,
-                    first.time,
-                    last.time,
-                    self.fs,
-                    b,
-                    &self.cfg.analysis.amplitude,
-                )
+                answered.or_else(|| {
+                    measure::stretch_beat_sound(
+                        &snips,
+                        first.time,
+                        last.time,
+                        self.fs,
+                        b,
+                        &self.cfg.analysis.amplitude,
+                    )
+                })
             }
             _ => None,
         };

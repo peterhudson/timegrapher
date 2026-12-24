@@ -1157,6 +1157,7 @@ fn a_look_back_with_no_beats_judges_nothing() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let m = session::measure(&log, None, 20.0, 25.0);
     assert!(m.jitter_us.is_none(), "no scatter read in the look back");
