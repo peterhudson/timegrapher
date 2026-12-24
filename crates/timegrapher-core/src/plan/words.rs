@@ -389,6 +389,13 @@ pub fn status_bar(run: &Run, watch: &str, i: usize) -> String {
     )
 }
 
+/// What the plan says while it waits to start step `i` (from 0) and the
+/// stand it turns the watch with, called `stand`, isn't connected, for the
+/// pane and the status bar (Hugh 216 on #3863).
+pub fn stand_gone(stand: &str, i: usize) -> String {
+    format!("{stand} isn't connected. Step {} needs it.", i + 1)
+}
+
 /// A step row's state, at its right: "Done 10:41 · 1:12:30", "12:05 of
 /// 2:00:00", "3:12:05 so far", "Stopped 10:41 · 41:00", "Due 09:12 Fri,
 /// 24 h after winding", "Due 24 h after winding", "After step 3", "Never starts: after a Run

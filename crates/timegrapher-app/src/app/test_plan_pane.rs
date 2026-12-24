@@ -351,6 +351,8 @@ pub(super) struct RunningRows {
     pub(super) rows: Vec<StepRow>,
     /// What the step under way waits for, and whether Continue ends it.
     pub(super) waits: Option<(String, bool)>,
+    /// Whether that is a warning: the next step's stand isn't connected.
+    pub(super) warns: bool,
 }
 
 /// A step done, and the step running now.
@@ -409,6 +411,7 @@ impl TimegrapherApp {
             title: words::running_title(&r.run, self.plan_watch_name(r)),
             stopped_why: r.stopped_why().map(str::to_string),
             waits: self.plan_waits(),
+            warns: self.plan_stand_gone().is_some(),
             rows,
         })
     }
@@ -435,7 +438,11 @@ fn running_body(ui: &mut egui::Ui, rows: &RunningRows, window_w: f32) -> bool {
     if let Some((waits, continues)) = &rows.waits {
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(waits).color(pal.text));
+            if rows.warns {
+                theme::alert_label(ui, theme::Alert::Warning, waits, false);
+            } else {
+                ui.label(RichText::new(waits).color(pal.text));
+            }
             if *continues {
                 pressed = ui
                     .add(theme::primary(ui, CONTINUE))
@@ -591,4 +598,4 @@ fn progress_bar(ui: &mut egui::Ui, progress: Option<f32>, w: f32) {
 
 #[cfg(test)]
 #[path = "test_plan_tests.rs"]
-mod tests;
+pub(super) mod tests;

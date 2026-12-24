@@ -94,7 +94,9 @@ row saying when: "Stopped at 41.2 h, before the verticals averaged
    turn until you do
    ([chapter 20](20-positions-test.md#on-a-motorised-stand)).
 5. Leave it to run. The stand turns the watch for each step. A 24 Hours
-   After step waits for its time, with no take being made. A Cycle until
+   After step waits for its time, with no take being made. If the stand is
+   unplugged meanwhile, the pane and the status bar say so: plug it in
+   again before the step is due, or the plan stops there. A Cycle until
    Continue waits for **Continue**, on the pane or the status bar.
 
 **Start Plan** is greyed when something is missing, and the line under

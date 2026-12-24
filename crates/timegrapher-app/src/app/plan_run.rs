@@ -329,6 +329,13 @@ impl TimegrapherApp {
         plan::next(&r.run, plan_clock(), &r.reads).step()
     }
 
+    /// Whether the plan running on this bench waits for its next step's
+    /// time, with none under way.
+    pub(super) fn plan_awaits_step(&self) -> bool {
+        let r = self.bench.test.plan_run.as_ref();
+        r.is_some_and(|r| r.doing.is_none() && r.runs_at(plan_clock()))
+    }
+
     /// Follow the plan running on this bench, shown or not: each frame,
     /// and from the listening thread, so a step due while the window
     /// isn't drawn still starts (#3424).
@@ -1177,10 +1184,26 @@ impl TimegrapherApp {
         })
     }
 
+    /// That the stand the plan's next step turns the watch with isn't
+    /// connected, while the plan waits to start it (#3863). Every step a
+    /// plan can start with turns the station's stand.
+    pub(super) fn plan_stand_gone(&self) -> Option<String> {
+        let id = self.station().stand.as_ref()?;
+        if !self.plan_awaits_step() || !self.stands_known() || self.found_stand(id).is_some() {
+            return None;
+        }
+        let stand = self.stand_called(self.bench.station);
+        Some(plan::words::stand_gone(&stand, self.plan_step()?))
+    }
+
     /// What the Cycle step under way waits for, in core's words ("Step 2
     /// waits: the verticals average 196°, Poise starts at 190°"), and
-    /// whether it waits for Continue.
+    /// whether it waits for Continue; between steps, that the next one's
+    /// stand isn't connected.
     pub(super) fn plan_waits(&self) -> Option<(String, bool)> {
+        if let Some(gone) = self.plan_stand_gone() {
+            return Some((gone, false));
+        }
         let r = self.bench.test.plan_run.as_ref()?;
         let i = r.run.under_way()?;
         let live = r.live_reads.as_ref().map(|l| l.reads.as_slice());
