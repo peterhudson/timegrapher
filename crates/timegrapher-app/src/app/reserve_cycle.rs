@@ -248,6 +248,14 @@ impl TimegrapherApp {
         out
     }
 
+    /// [`Self::cycle_settles`] of the take just stopped, in its sound's own
+    /// time, as its saved take has them (#3865).
+    pub(super) fn cycle_settles_kept(&self) -> Vec<(f64, f64)> {
+        let at = |t: f64| self.bench.session.sound_of(t);
+        let settles = self.cycle_settles(f64::MAX).into_iter();
+        settles.map(|(a, b)| (at(a), at(b))).collect()
+    }
+
     /// The turn that failed in a cycled run, and the Settle after it
     /// ([`cycle::Cycled::lost_s`]).
     pub(super) fn cycle_lost(&self) -> Option<(f64, f64)> {
