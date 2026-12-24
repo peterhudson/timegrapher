@@ -157,10 +157,12 @@ impl TimegrapherApp {
     }
 
     /// The Unsorted Takes row clicked in the Watches list: picked, or,
-    /// while the bench on show listens, its page only shown, as a watch's
-    /// is in [`Self::list_pick`].
+    /// while the bench on show listens or is a take's own tab, its page
+    /// only shown, as a watch's is in [`Self::list_pick`]. A take from
+    /// outside the Watches folder only looks here too: with a watch picked
+    /// for it, [`Self::pick_unsorted`] would put it away (#3454).
     pub(super) fn unsorted_clicked(&mut self) {
-        if self.running() || self.holds_watchs() {
+        if self.running() || self.bench.take_only || self.holds_watchs() {
             return self.watches_view.look_at(watches_view::Picked::UNSORTED);
         }
         self.pick_unsorted();

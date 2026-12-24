@@ -21,6 +21,7 @@ fn a_takes_hover_names_the_engine_that_read_it() {
         duration_s: None,
         positions: Vec::new(),
         by_position: false,
+        complication_test: None,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -84,6 +85,7 @@ fn a_takes_hover_names_the_position_its_figures_are_of() {
         duration_s: Some(120.0),
         positions: vec!["DU".into(), "CU".into()],
         by_position: false,
+        complication_test: None,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -197,6 +199,7 @@ fn a_take_line_says_what_it_measured_with_beat_error_as_a_size() {
         duration_s: Some(120.0),
         positions: vec!["DU".into(), "CL".into()],
         by_position: false,
+        complication_test: None,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -308,6 +311,7 @@ fn positions_take_hover_explains_the_actual_beat_error_mean() {
             duration_s: None,
             positions: vec!["DU".into(), "DD".into(), "CU".into()],
             by_position: false,
+            complication_test: None,
             at_end: None,
             power_reserve: None,
             wind_h: None,
@@ -402,6 +406,7 @@ fn positions_take_hover_has_no_beat_error_lines_when_none_was_read() {
             duration_s: None,
             positions: vec!["DU".into(), "DD".into(), "CU".into()],
             by_position: false,
+            complication_test: None,
             at_end: None,
             power_reserve: None,
             wind_h: None,
@@ -436,6 +441,7 @@ fn the_take_on_the_bench_is_tagged_on_show_while_its_session_writes_it() {
         duration_s: Some(60.0),
         positions: vec!["DU".into()],
         by_position: false,
+        complication_test: None,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -491,6 +497,7 @@ fn a_take_still_being_recorded_shows_no_first_write_figures() {
         duration_s: Some(5.0),
         positions: vec!["DU".into()],
         by_position: false,
+        complication_test: None,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -564,6 +571,7 @@ fn a_watchs_size_waits_while_a_take_records_into_it() {
         duration_s: Some(5.0),
         positions: vec!["DU".into()],
         by_position: false,
+        complication_test: None,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -634,6 +642,7 @@ fn open_greyed_out_gives_the_real_reason() {
         duration_s: None,
         positions: Vec::new(),
         by_position: false,
+        complication_test: None,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -661,6 +670,7 @@ fn a_positions_test_with_nothing_measured_shows_a_dash() {
         duration_s: Some(20.0),
         positions: vec!["DU".into()],
         by_position: false,
+        complication_test: None,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -698,6 +708,7 @@ fn poise_take(name: &str) -> (PathBuf, Take) {
         duration_s: Some(500.0),
         positions: ["9H", "7H30", "6H"].map(String::from).to_vec(),
         by_position: false,
+        complication_test: None,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -1081,6 +1092,7 @@ fn the_take_being_recorded_offers_no_change_that_is_then_refused() {
         duration_s: Some(5.0),
         positions: vec!["DU".into()],
         by_position: false,
+        complication_test: None,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -1386,6 +1398,7 @@ fn a_turned_takes_hover_says_its_figures_are_by_position_too() {
         duration_s: Some(111.0),
         positions: vec!["DU".into(), "DD".into()],
         by_position: true,
+        complication_test: None,
         at_end: None,
         power_reserve: Some(timegrapher_core::power_reserve::Summary {
             run_s: 110.0,
@@ -1445,6 +1458,7 @@ fn a_run_that_cant_be_read_has_dashes_and_its_hover_says_why() {
         duration_s: Some(140.0),
         positions: Vec::new(),
         by_position: true,
+        complication_test: None,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -1487,4 +1501,75 @@ fn a_run_that_cant_be_read_has_dashes_and_its_hover_says_why() {
     );
     assert!(!hover.contains("41.8"), "{hover}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A Complication Test's take names its test, with dashes for its
+/// figures: never its Off and On stretches read as one (#3652). Its hover
+/// says where they are, or that a test stopped early has none, and its row
+/// waits for no reading.
+#[test]
+fn a_complication_tests_row_names_the_test_with_no_averaged_figures() {
+    let dir = PathBuf::from("watch/complication");
+    let mut take = Take {
+        name: "2026-12-23 11.00 Dial Up".into(),
+        bytes: 0,
+        audio: true,
+        incomplete: false,
+        started_utc: None,
+        named_start: None,
+        duration_s: Some(180.0),
+        positions: vec!["DU".into()],
+        by_position: false,
+        complication_test: Some(timegrapher_core::complication::Saved::Whole),
+        at_end: None,
+        power_reserve: None,
+        wind_h: None,
+        notes: None,
+        plan_run: None,
+        stand_notes: Vec::new(),
+    };
+    assert!(!TakeReadings::read_for(&take, &dir), "never read as one");
+    let readings = TakeReadings::default();
+    let cx = TakesContext {
+        others: &[],
+        writable: true,
+        keeping: None,
+        unsorted: false,
+        picked: None,
+        on_show: None,
+        held: None,
+        writing: &[],
+        readings: &readings,
+        plans_open: &crate::watches::NO_PLANS_OPEN,
+        plans_running: &[],
+        now_unix: 0.0,
+    };
+    let (cells, dim) = row_cells(&take, &dir, &cx, Names::Crown);
+    assert_eq!(cells[1..6], ["Complication Test", "3:00", "—", "—", "—"]);
+    assert!(dim, "the dashes are dim, as a Power Reserve Test's");
+    assert!(take_menu_words(&take, &dir, Names::Crown).ends_with(" · Complication Test"));
+    let hover = take_hover(&take, &cx, &dir, None, None);
+    assert!(
+        hover.starts_with("Complication Test · Dial Up · 3:00\n"),
+        "{hover}"
+    );
+    assert!(
+        hover.contains(
+            "\n\nRate, Amplitude and Beat Error are given with the complication off and on in \
+             the take: open it to see them."
+        ),
+        "{hover}"
+    );
+
+    take.complication_test = Some(timegrapher_core::complication::Saved::Part);
+    assert!(!TakeReadings::read_for(&take, &dir), "nor a part of one");
+    let (cells, dim) = row_cells(&take, &dir, &cx, Names::Crown);
+    assert_eq!(cells[1..6], ["Complication Test", "3:00", "—", "—", "—"]);
+    assert!(dim);
+    let hover = take_hover(&take, &cx, &dir, None, None);
+    assert!(
+        hover.contains("\n\nThe test was stopped before all three"),
+        "{hover}"
+    );
+    assert!(!hover.contains("open it to see them"), "{hover}");
 }

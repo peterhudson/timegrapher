@@ -32,6 +32,7 @@ use crate::figure_text::figure_with_pm;
 use crate::poise::Term;
 use crate::session::{Manifest, Measurement, Position};
 use crate::steadiness::{unit_after, SeriesKind};
+use serde::{Deserialize, Serialize};
 
 /// One stretch of the test: the complication off or on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +87,27 @@ pub fn saved_stretches(m: &Manifest) -> Option<(Position, Vec<(f64, f64)>)> {
         .map(|e| Some((e.start_s?, e.end_s?)))
         .collect::<Option<Vec<_>>>()?;
     Some((Position::parse(code)?, spans))
+}
+
+/// A take's Complication Test as its session file lists it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Saved {
+    /// All of [`ORDER`]'s stretches ([`saved_stretches`]): it has results.
+    Whole,
+    /// Only some of them, the test stopped early: it has none, and its Off
+    /// and On are still never one reading (#3652).
+    Part,
+}
+
+/// The Complication Test the take with the session file `m` was made by:
+/// one whose entries have a `complication` value. None for any other take.
+pub fn saved(m: &Manifest) -> Option<Saved> {
+    let marked = m.recordings.iter().any(|e| e.complication.is_some());
+    marked.then(|| match saved_stretches(m) {
+        Some(_) => Saved::Whole,
+        None => Saved::Part,
+    })
 }
 
 /// The table's last row: the On stretch less the two Offs joined at its
