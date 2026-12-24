@@ -1071,7 +1071,12 @@ fn a_stopped_takes_rate_hover_names_its_clock_as_its_file_does() {
         measured_utc: "2026-10-20T10:00:00Z".into(),
         source: "measure".into(),
     };
-    let rate_hover = |app: &mut TimegrapherApp| whole_hovers(app).remove(0);
+    // The window reads the whole take in the background, and a slow
+    // machine can draw every frame before it comes: read it first.
+    let rate_hover = |app: &mut TimegrapherApp| {
+        app.whole_take().expect("a whole take");
+        whole_hovers(app).remove(0)
+    };
     // The hover stopped, saved and opened, the same words each time.
     let hover = |base: &Path, audio: &Audio, clock: Option<DeviceClock>| {
         std::fs::create_dir_all(base).unwrap();
