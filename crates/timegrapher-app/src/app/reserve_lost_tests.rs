@@ -230,10 +230,8 @@ fn a_run_that_lost_sound_opens_with_each_visit_where_it_was_heard() {
     let rec = b.app.bench.session.recorder.as_mut().unwrap();
     rec.flush().unwrap();
     let kept = rec.dir().to_path_buf();
-    right(
-        read(&opened_after_a_crash(&kept, &b.base.join("crashed"))),
-        "crashed",
-    );
+    let crashed = opened_after_a_crash(&kept, &b.base.join("crashed"));
+    right(read(&crashed), "crashed");
 
     b.app.stop_plan_at(T0 + 900.0);
     b.until_within(T0 + 900.0, "the cycle kept its take", 120, |a| {
