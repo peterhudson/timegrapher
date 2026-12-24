@@ -67,7 +67,11 @@ in a tab of its own, named for the take. That tab belongs to no station
 and never listens: Listen, the tests' New Take and Quick Listen are
 greyed or say so there, and the microphone setup waits for a station's
 tab. Opening a take some tab already shows, or records into, goes to
-that tab. A take's tab shows **×** on hover; closing it keeps nothing
+that tab, however it is opened: from **+**, Watches or the File menu, or
+dropped on the window. So does opening a recording in that take, or the
+folder of a recording a tab shows; the status line then says which the
+tab has. A take can't be open twice, so no tab saves its masks and
+positions over another's. A take's tab shows **×** on hover; closing it keeps nothing
 for a station. Take tabs are not reopened at the next start.
 
 A station's tab has no **×**: it goes only with its station, by Remove
@@ -155,7 +159,7 @@ ring, crown on the left. The picture sits at the card's left, centred
 between the title row and the picker; beside it is the position's name
 ("Crown Down") and, with a servo stand, a line under it: "Held by the
 stand", or "Turning" while the card's stand turns it (Hugh 200's card B,
-#3286). The picture's hover gives the position's label ("Crown Down (CD,
+#3286), not while the app asks whether it matches its drawing (#3459). The picture's hover gives the position's label ("Crown Down (CD,
 9H)"), its other names and how long each change of position settles
 (the Positions Test pane's Settle). Across the controls row is the
 picker, **‹ name ▾ ›**: the menu lists the six (or ten) by their labels
@@ -770,8 +774,10 @@ can't be measured again without its sound, and the Scope doesn't
 work on it, while the readings, charts, Steadiness and the Positions Test
 still do. It then reads the sound once more in the background, with
 progress and **Cancel** under the table, writes the analysis beside the
-take, checks it reads back, and only then puts it in the take's place
-and deletes the sound; `session.toml` gains `audio = false` and keeps
+take, checks it reads back and opens as a take does, and only then puts it in the take's place
+and deletes the sound; a take whose session file holds a value no reader
+accepts, such as a lift of 95°, is refused before anything is written, the
+status bar naming it (#3934); `session.toml` gains `audio = false` and keeps
 everything else it says. It works on a take whose `session.toml` names
 the whole folder in each recording entry, as the app's own takes do; a
 take that lists its sound file by file has the item greyed out, its
@@ -1036,8 +1042,9 @@ were named by the beat count across them, says so, as `session` does.
 Where the whole take has no amplitude because its sides read out of
 range, the Amplitude hover says so, with the lift angle and the range
 (#2875). No reading is graded. That the input's clock hasn't been measured is
-said in the Rate card's **?** rather than on the card, with how to
-measure it. When the beats found don't come at regular intervals (their
+said while listening in a chip on the Rate card, **Measuring Quartz
+Correction** (see True Clock), and in the Rate's hover on a stopped or
+opened take. When the beats found don't come at regular intervals (their
 timing scatter is 2% of a beat or more, `beats::watch_heard`, as
 `analyze` uses), the cards show no figures, only **No regular beat found
 (timing scatter 8.6 ms, 5.2% of a beat)**, or, where the scatter is half a beat
@@ -1246,7 +1253,9 @@ says its own instead, "20.3–21.3 h · DU" or "20.3–21.3 h · 6 positions"
 view, its row grown to show its plot as an opened run's take grows it; until then it says
 the same reading line. It shows the run's own caption, which counts the takes read,
 then, as the Power Reserve pane does, any step not read: its take no longer in
-the watch's folder, or a Cycle through several positions cut before its results
+the watch's folder, a take with its folder's name whose session file doesn't
+name this run and this step (`plan_run`), such as another watch's begun in the
+same minute and moved here since (#3932), or a Cycle through several positions cut before its results
 were written, whose session file names only the first (`RunDown::unread`); then
 any step at another beat rate (`RunDown::other_rate`); then each position's
 curve over the takes joined, each on its own clock with every seam a cut
@@ -1523,7 +1532,8 @@ the same watch, kept in its folder or named for it; a take of another
 watch keeps its own lift, core `library::beside_settings`, #2879): the
 pane shows those results as
 a Full Wind table with when that test began, the watch and the calibre,
-and **Remove** sets them aside. Start Test then runs the six again
+its rows in the order the next test runs them (under another table, in
+that table's order), and **Remove** sets them aside. Start Test then runs the six again
 against them, and the banner names the hours since the full-wind test
 began. As it goes, the pane adds a Full Wind Against N Hours table: each
 position's rate and amplitude at full wind and now, and the change, then
@@ -1535,9 +1545,9 @@ since and that table, its text report adds the table under "Against the
 Full-Wind Test", and the session file marks its stretches with
 `wind_h`, the hours since full wind. Saving the session keeps this
 test's results as `positions-test.json` too, with `wind_h` and `against`
-(below), so the take opens on This Test, N h After Full Wind and the
-Full Wind Against N Hours table again, built from the saved figures
-alone, and Watches lists it as a Positions Test (#1347). Moved to a watch
+(below), so the take opens on This Test, N h After Full Wind, the
+Full Wind Against N Hours table and the Full Wind table again (with no
+Remove, as nothing is loaded), built from the saved figures alone, and Watches lists it as a Positions Test (#1347). Moved to a watch
 with another lift angle or beat rate, its own figures are worked out again
 from the take first, the pane saying "Reading the take…" (#3696); the
 full-wind test's stay as they were. Compare With
@@ -1793,7 +1803,9 @@ turn is never a trial), and
 **Record** writes `poise-trial.json` into the take (below). The next
 Dynamic Poise test of that watch, kept or on the Bench, is set against the
 newest trial kept with an older Dynamic Poise take (core
-`poise_balance::trial_tests`): core's `poise_correction::correct` on the
+`poise_balance::trial_tests`), from the stops measured so far while it runs,
+but for "Stop here", which waits for its end (core
+`Outcome::said_part_way`, #3903): core's `poise_correction::correct` on the
 test the trial followed, the first test after it, and the test on show
 where it is later still, each kept test read at its own beat rate, never
 the Bench's, and at the lift of the test on show, so both tests' amplitudes
@@ -2225,7 +2237,18 @@ are and the day the kept one was measured, since an input reached by a
 shared name (the system default, say) may be another sound card. A busy
 computer delivers sound less evenly, so the offer can come later. The
 timing is only right when the computer's clock is kept by internet time
-(NTP). When the microphone's own clock error has been kept (by **Keep**,
+(NTP). With no error kept for the input, and once the first 30 s of sound
+gave no USB lines that correct the clock, a chip beside the Rate card's
+title says **Measuring Quartz Correction**, with or without a watch
+(#3916). Its click gives how much of the 20 minutes has been heard, and
+why USB lines that were read are not used. Once timed it says **Quartz
+Correction Ready**, and its click gives the error, what it does to every
+rate and a **Keep** button, the same Keep as the station's card. In less
+room the chip says the share heard (**30%**), then **Keep**. On the
+narrowest card it is at the end of the trend row, a bare warning mark while
+timing and **Keep** in the trend's place after. Beside another limit it is
+counted with it. It never shows with an error kept, or on a stopped or
+opened take. When the microphone's own clock error has been kept (by **Keep**,
 `timegrapher clock measure --save`, or `clock from-log --save` after a
 take with a clock log; see `clock` in [the agent
 interface](agent-interface.md#clock)), the station's card shows it, with
@@ -2240,7 +2263,8 @@ log (every take the app keeps has `clock.csv`) is read on that log
 instead, fitted as `timegrapher session` fits it: the Positions Test
 tables, the readings worked out over the whole take, the Rate figure and
 the Charts are all corrected for that take's own sound card, so one take
-has one rate and it is what the command line reads. The Rate's hover
+has one rate and it is what the command line reads. A take just stopped
+is read on its log the same way (#2151, #3895). The Rate's hover
 says first that the figure is on the take's clock log, and by how many ppm. A log
 of under 10 entries, or one measuring the clock to a standard error over
 20 ppm, corrects nothing: the take is read on the correction its session
@@ -3757,7 +3781,10 @@ the app quits without asking (on a Mac, Cmd+Q and Quit in the app menu or
 the Dock, which can't be held back; on any system, a logout or a
 shutdown) with more than 5 s of unsaved sound other than a Quick Listen
 take's, or is stopped by a crash,
-the sound stays there, and the next start says so in the status bar,
+the sound stays there, and so does any its take's last save couldn't add,
+all of it where the take's folder is gone (Remove Station keeps it the same
+way, its question saying so, and so does whatever starts a new session with
+no question about that sound, a test plan's next step too, #3897), and the next start says so in the status bar,
 **Unsaved Take Found…** (with more than one, their number, "3 Unsaved
 Takes Found…"), on every station's tab (#3685), which opens the message with when it started (in this computer's time), its length and
 size, and **Open** (analysed here with the calibre, escapement, lift angle, beat rate and position it was heard with, from its `session.json`, as the watch it was heard with, or as No Watch when none in Watches has that name, or more than one; sound kept by a version before #2396 has no calibre there, so opens with Calibre Not Set; offered again next time, #2376),
@@ -3840,9 +3867,9 @@ watch at the rate set and names another in the status bar: its first 60 s are li
 which takes some seconds, "Analysing" meanwhile, and not where it keeps no
 sound (#3566); and "Masked" where
 the moment shown is in a masked stretch, the E-STOP's hold or a turn
-included, on a stopped take, an opened recording or with the strip moved
-back, as the Tick Tock Profile says it; while listening at the newest
-moment the settle's count shows instead (#3300); "Position Not
+included, as the Tick Tock Profile says it; while listening at the newest
+moment too, the settle's count showing once the stand is there or let go
+(#3821); "Position Not
 Known" where it was heard before the station's stand had turned the watch
 to a position (#3449); and "21600 bph Heard"
 where it is in another watch's part of the take, at that beat rate (#3450),
@@ -3963,18 +3990,12 @@ is `Open Timegrapher.exe` on Windows, `Open Timegrapher.AppImage` on Linux and
 
 ```sh
 timegrapher-app --devices          # sound input devices and their formats, as JSON
-timegrapher-app --headless rec.flac --every 10 --average 10
 ```
 
-`--headless` runs a recording through the live engine as fast as it can and
-prints a JSON line of readings every `--every` seconds of audio (also
-`--bph`, `--lift`). The same calls are in the core library
-(`timegrapher_core::capture` for devices, capture and levels,
-`timegrapher_core::live` for the live readings,
-`timegrapher_core::recorder` for saving), so the command-line tool can
-offer them too. On Windows the app opens without a console window, so
-these two print only when their output is redirected to a file or piped
-to another program (`timegrapher-app --devices > devices.json`).
+On Windows the app opens without a console window, so this prints only
+when its output is redirected to a file or piped to another program
+(`timegrapher-app --devices > devices.json`). To read a recording, use the
+command line, `timegrapher analyze` ([agent-interface.md](agent-interface.md)).
 
 ## How the live readings are made
 

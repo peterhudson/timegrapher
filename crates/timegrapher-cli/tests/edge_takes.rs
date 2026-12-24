@@ -14,8 +14,9 @@ use std::path::Path;
 use std::process::Command;
 use timegrapher_core::edge_takes::{self, EdgeTake};
 
+/// Main only (Norm 263 on #3215).
 #[test]
-fn session_and_doctor_on_each_edge_take() {
+fn session_and_doctor_on_each_edge_take_on_main() {
     let root = std::env::temp_dir().join(format!("tg-cli-edge-takes-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let takes = edge_takes::write_all(&root).unwrap();

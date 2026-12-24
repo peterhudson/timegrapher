@@ -2213,9 +2213,9 @@ fn the_misfit_culls_bands_and_bins_by_its_rules() {
 /// mix. Levelled by the white draws' own mean, 2,000 takes of 30 min
 /// passed p 0.001 21 times (Norm's ruling (i): means and shapes read by
 /// fitted mix). 1,000 fresh takes a length, each levelled as a take is,
-/// must stay within the 99% bound of 1 expected (4).
+/// must stay within the 99% bound of 1 expected (4). Main only (Norm 263 on #3215).
 #[test]
-fn a_walk_read_as_white_holds_its_false_alarms() {
+fn a_walk_read_as_white_holds_its_false_alarms_on_main() {
     let step = 0.25;
     // Each take length's scale and window, made once; then every draw of
     // every length over the machine's cores, the longest first.

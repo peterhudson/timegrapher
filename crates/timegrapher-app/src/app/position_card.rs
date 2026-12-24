@@ -236,9 +236,12 @@ impl TimegrapherApp {
         let set_up = found.is_some_and(|s| s.set_up);
         Some(if self.held_still() {
             StandDoing::EStopped
-        } else if self.bench.test.card_turn.is_some() || motion.is_some_and(|m| m.moving()) {
+        } else if !self.stand_asks()
+            && (self.bench.test.card_turn.is_some() || motion.is_some_and(|m| m.moving()))
+        {
             // The card's turn until its end is taken in: the stand's own
-            // thread ends the move a moment before that (#3511).
+            // thread ends the move a moment before that (#3511). Not while
+            // the app asks whether the stand matches (#3459).
             StandDoing::Turning
         } else if found.is_none() && self.stands_known() {
             StandDoing::NotConnected

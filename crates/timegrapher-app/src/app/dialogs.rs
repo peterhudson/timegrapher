@@ -107,7 +107,7 @@ impl TimegrapherApp {
                     return; // the folder dialog is open or was cancelled, or saving failed
                 }
             }
-            Some(1) => {}
+            Some(1) => self.may_let_go(),
             Some(_) => {
                 self.confirm = None;
                 self.station_removing = None;
@@ -270,7 +270,11 @@ impl TimegrapherApp {
     pub(super) fn close_bench_text(&self) -> String {
         let name = self.tab_name(self.shown_at);
         let unsaved = length_text(self.unsaved_s());
-        let kept = if self.streams() {
+        let kept = if self.streams()
+            && (self.saved_copy_gone() || self.bench.keeping.stream_wait.is_some())
+        {
+            TAKE_NOT_SAVING.to_string()
+        } else if self.streams() {
             " The take keeps all it has recorded.".to_string()
         } else if self.quick_unsaved() {
             " The Quick Listen sound hasn't been saved and will be thrown away.".to_string()
@@ -668,6 +672,7 @@ impl TimegrapherApp {
             }
             Some(None) => {
                 self.bench.test.test_keep = None;
+                self.may_let_go();
                 self.new_session();
             }
             None => {}
@@ -1239,6 +1244,10 @@ const LATER_HINT: &str = "Leave it where it is: it is offered again at the next 
 pub(super) const CLOSE_BENCH_TITLE: &str = "Stop listening and remove this station?";
 /// Its title for a station whose test plan runs, listening to nothing now.
 const REMOVE_PLAN_TITLE: &str = "Stop the test plan and remove this station?";
+/// What it says of a take whose folder is gone or whose last save failed
+/// (#3897).
+pub(super) const TAKE_NOT_SAVING: &str = " The take's folder doesn't hold all its sound. If it \
+     can't be saved there now, it is offered again at the next start.";
 /// What the question says a running plan loses.
 const REMOVE_ENDS_PLAN: &str =
     " Its test plan ends: no more steps start, and every take made so far is kept.";

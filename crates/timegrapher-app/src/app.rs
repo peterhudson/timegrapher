@@ -57,6 +57,8 @@ use charts::chart_key;
 pub use charts::{lane_text, lane_width, paint_key, LANE_AFTER_TITLE, LANE_GAP};
 pub use poise_pane::POISE_VIEWS;
 pub use position::Position;
+mod clock_note;
+use clock_note::{CardChip, ClockNote};
 mod compare_take;
 mod complication_pane;
 use new_take::{NewTake, NEW_TAKES};
@@ -165,6 +167,8 @@ struct Readouts {
     listen_compact: bool,
     /// The Calibre card's limits, for its chip beside the Watch line.
     calibre_limits: Vec<(String, String)>,
+    /// Keep was pressed in the Rate card's clock note.
+    keep_clock: bool,
 }
 
 /// The controls the readings' cards carry, each in a strip at its card's foot.
@@ -2935,8 +2939,7 @@ fn fill_take(take: &Path, watch: &library::Watch, fill: &Fill) -> Result<(), Str
         doc["bph"] = toml_edit::value(i64::from(b));
     }
     if let Some((l, known)) = fill.lift {
-        doc["lift"] = toml_edit::value(l);
-        doc["lift_known"] = toml_edit::value(known);
+        library::set_lift(&mut doc, l, known);
     }
     if let Some(p) = fill.position {
         let set = |t: &mut dyn toml_edit::TableLike| {
@@ -3166,7 +3169,8 @@ impl TimegrapherApp {
         }
         // Closing the window on a take recording into its folder: Stop,
         // which saves the last seconds, then close once that is written.
-        // Nothing is unsaved, so nothing is asked.
+        // Nothing is unsaved then, so nothing is asked, unless that save
+        // failed (#3897).
         if ctx.input(|i| i.viewport().close_requested())
             && self.library_moving.is_none()
             && self.streams()
@@ -3177,7 +3181,6 @@ impl TimegrapherApp {
         }
         if self.closes_after_save() {
             self.bench.keeping.close_after_save = false;
-            self.may_close = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         // Closing the window while a save is written waits for it: the

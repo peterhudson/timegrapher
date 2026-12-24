@@ -3687,6 +3687,8 @@ fn an_unsaved_take_opens_on_the_station_that_recorded_it() {
     app.show_bench(0);
     app.bench.recording.capture = None;
     app.show_bench(1);
+    // Let go here, or it would show on this tab, which has it (#3943).
+    app.new_session();
     app.last_run.kept = offered;
     press_kept(&mut app, "Open");
     assert_eq!(shown(&app), 0);

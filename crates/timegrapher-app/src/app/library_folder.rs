@@ -309,8 +309,8 @@ impl TimegrapherApp {
             self.scan_library();
         }
         // Nor "Saved" for a take deleted meanwhile (#2052).
-        if let (true, Some(r)) = (back, self.bench.session.recorder.as_mut()) {
-            r.look_at_saved_copy();
+        if back {
+            self.look_at_saved_copy();
         }
         self.read_clocks_later(ctx);
     }

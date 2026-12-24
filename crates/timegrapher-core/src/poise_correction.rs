@@ -271,6 +271,16 @@ pub enum Outcome {
     },
 }
 
+impl Outcome {
+    /// Whether it can be said while the latest test still has stops to
+    /// measure. "Stop here" can't: with a whole trial still needed and a
+    /// rate ± of 1 s/d it came up at 5 of 8 stops in one test of ten
+    /// (Norm 268 on #3903). A share holds from its first.
+    pub fn said_part_way(&self) -> bool {
+        !matches!(self, Outcome::Done)
+    }
+}
+
 /// Words that limit a share; never stops.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

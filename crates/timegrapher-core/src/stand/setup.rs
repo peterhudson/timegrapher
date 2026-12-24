@@ -523,6 +523,7 @@ impl SetUp {
     /// A jog button pressed: one step of `step_deg`, then while it is held
     /// past [`HOLD_DELAY`], on [`HOLD_TICK_DEG`] a tick at a time until `stop` is
     /// set, the servo stops at a limit, or a move is refused (then why).
+    /// Pressed with the servo at its limit already, that is why (#3822).
     pub fn hold(&mut self, role: Role, step_deg: f64, stop: &AtomicBool) -> Result<(), String> {
         self.hold_seen(role, step_deg, stop, |_| {})
     }
@@ -557,6 +558,11 @@ impl SetUp {
             _ => 0.0,
         };
         let (moved, deg) = self.jog_owed(role, step_deg, owed, HOLD_OWED_DEG)?;
+        if !moved {
+            if let Some(edge) = self.at_kept_limit(role, step_deg)? {
+                return Err(check::limit_stop_words(role, edge, step_deg));
+            }
+        }
         self.tap_owed = Some(TapOwed {
             role,
             step_deg,
@@ -590,6 +596,24 @@ impl SetUp {
             }
         }
         Ok(())
+    }
+
+    /// The kept limit, in degrees, that stops a jog of `step_deg` of the
+    /// servo playing `role` where it is now; None where it could go on, or
+    /// isn't set up.
+    fn at_kept_limit(&mut self, role: Role, step_deg: f64) -> Result<Option<f64>, String> {
+        let s = self.roles_kept()?;
+        let servo = match role {
+            Role::Rotation => &s.rotation,
+            Role::Tilt => &s.tilt,
+        };
+        let raw = self.bench.raw(servo.bus_id)?;
+        let axis = servo.axis(role);
+        let stopped = axis.filter(|a| a.jog(raw, step_deg).travel_counts == 0);
+        Ok(stopped.map(|a| match step_deg > 0.0 {
+            true => a.limits().high_deg(),
+            false => a.limits().low_deg(),
+        }))
     }
 
     /// Jog `role` by `step_deg` and `owed` more the same way: whether it

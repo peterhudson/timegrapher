@@ -938,6 +938,7 @@ impl TimegrapherApp {
         // this minute is given it (#1862).
         if let Some(r) = self.bench.session.recorder.as_mut() {
             if let Err(e) = r.claim_first_copy(&takes, &name) {
+                self.look_at_saved_copy();
                 return self.error(format!("The test's take couldn't be kept: {e}"));
             }
         }
@@ -956,6 +957,7 @@ impl TimegrapherApp {
         let takes = match self.reserve_takes_dir() {
             Ok(d) => d,
             Err(e) => {
+                self.look_at_saved_copy();
                 self.error(format!("The test's take couldn't be kept: {e}"));
                 return None;
             }

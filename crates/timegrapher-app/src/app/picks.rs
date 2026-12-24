@@ -61,8 +61,12 @@ impl TimegrapherApp {
         self.pick(picker);
     }
 
-    /// Open the recording or folder picked in Open's dialog, or ask first.
+    /// Open the recording or folder picked in Open's dialog, or ask first;
+    /// a take another tab has shows that tab.
     pub(super) fn open_picked(&mut self, p: PathBuf) {
+        if self.goes_to_its_tab(&p) {
+            return;
+        }
         match self.open_ask_for(&p) {
             Some(a) => self.bench.keeping.open_ask = Some(a),
             None => self.open_recording(&p, true),

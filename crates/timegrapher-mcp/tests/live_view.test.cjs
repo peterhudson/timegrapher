@@ -86,3 +86,21 @@ test("the Beats tile takes its words from the result's own key (#3011)", () => {
     _meta: { "timegrapher/beats_not_counted": "not counted yet" } });
   assert.match(h.root.innerHTML, /Beats<[\s\S]*–[\s\S]*not counted yet/);
 });
+
+test("a recording's card says where its beat error was read, as its check does (#3939)", () => {
+  const card = (check) => {
+    const h = host();
+    h.result({ structuredContent: { schema: "timegrapher.record/3", position: "DU", seconds: 10,
+      check: { watch_heard: true, rate_s_per_day: 1, amplitude_deg: 270, ...check } } });
+    return h.root.innerHTML;
+  };
+  const drop = card({ beat_error_ms: 0.159, beat_error_source: "drop" });
+  assert.ok(drop.includes("from the drop") && !drop.includes("from the unlock"), drop);
+  const unlock = card({ beat_error_ms: -0.3, beat_error_source: "unlock" });
+  assert.ok(unlock.includes("from the unlock") && !unlock.includes("from the drop"), unlock);
+  const none = card({ beat_error_ms: null, beat_error_source: null });
+  assert.doesNotMatch(none, /from the (unlock|drop)/);
+  const old = card({ beat_error_ms: 0.159 });
+  assert.ok(old.includes(">0.16<"), old);
+  assert.doesNotMatch(old, /from the (unlock|drop)/);
+});

@@ -258,8 +258,9 @@ pub struct KeepPlan {
 
 /// Plan keeping the saved take in `take` as its analysis alone, its
 /// calibre found in the catalogue and `user`'s; or why it can't be: its
-/// sound already removed, its session file listing files by name, sound in
-/// a subfolder, or a file that can't be read. Reads no sound but its
+/// sound already removed, its session file listing files by name or holding
+/// a value no reader accepts (#3934), sound in a subfolder, or a file that
+/// can't be read. Reads no sound but its
 /// headers. The app's Keep Analysis Only and the CLI's both start here.
 pub fn plan_keep(
     take: &Path,
@@ -276,6 +277,8 @@ pub fn plan_keep(
     if let Some(why) = sound_kept_by_name(&m) {
         return Err(why);
     }
+    m.validate_analysis_inputs()
+        .map_err(|e| format!("its {MANIFEST} can't be read: {e}"))?;
     let files = take::sound_files(&[take.to_path_buf()])?;
     let mut total_s = 0.0;
     for f in &files {
@@ -321,7 +324,10 @@ pub fn kept_beside(take: &Path) -> PathBuf {
 /// a new folder beside it ([`kept_beside`], any left from an earlier try
 /// cleared first, [`save`] writing it whole). Nothing of the take itself
 /// is touched: [`crate::library::Library::put_kept`] then puts the
-/// returned folder in its place, and only that deletes the sound.
+/// returned folder in its place, and only that deletes the sound. The new
+/// folder is opened first as every surface opens a take
+/// ([`crate::plan::run_down::whole_take`]); where it can't be, it is
+/// removed and the sound stays (#3934).
 pub fn write_kept(
     take: &Path,
     plan: &KeepPlan,
@@ -333,7 +339,12 @@ pub fn write_kept(
     let paths: Vec<&Path> = plan.files.iter().map(PathBuf::as_path).collect();
     let stored =
         measure(&paths, &plan.cfg, &plan.shapes, software, progress).map_err(|e| e.to_string())?;
-    save(&dest, &plan.companions, &stored).map_err(|e| e.to_string())
+    save(&dest, &plan.companions, &stored).map_err(|e| e.to_string())?;
+    if let Err(e) = crate::plan::run_down::whole_take(&dest) {
+        let _ = fs::remove_dir_all(&dest);
+        return Err(format!("its analysis alone couldn't be opened: {e}"));
+    }
+    Ok(dest)
 }
 
 /// How a take kept as its analysis is read: its session file's own

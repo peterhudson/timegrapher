@@ -9,12 +9,6 @@
      "constants": 16,
      "defaults": 0
     },
-    "crates/timegrapher-app/src/app/bench.rs": {
-     "bounds": 0,
-     "comparisons": 1,
-     "constants": 0,
-     "defaults": 0
-    },
     "crates/timegrapher-app/src/app/card_scope.rs": {
      "bounds": 1,
      "comparisons": 0,
@@ -354,7 +348,7 @@
    },
    "total": {
     "bounds": 112,
-    "comparisons": 87,
+    "comparisons": 86,
     "constants": 123,
     "defaults": 1
    }

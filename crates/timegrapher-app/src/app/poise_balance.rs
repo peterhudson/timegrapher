@@ -93,6 +93,11 @@ fn stamp(file: &Path) -> Stamp {
     Some((m.modified().ok()?, m.len()))
 }
 
+/// Whether none of `files` was written since it was looked at.
+fn as_they_were(files: &Files) -> bool {
+    files.iter().all(|(file, was)| stamp(file) == *was)
+}
+
 /// The files the trial found among the takes of `e` rests on, each as it
 /// is now: every Dynamic Poise take's trial, there or not, so one put back
 /// or mended is found (#3495); each kept test's session file (its wind,
@@ -874,7 +879,11 @@ impl TimegrapherApp {
             },
             None => (None, None),
         };
-        let (correction, trial) = self.trial_answer(ctx, readings).unzip();
+        // A test ends as its last stop is read.
+        let part_way = (self.poise_test()).is_some_and(|t| t.readings.is_none());
+        let (correction, trial) = (self.trial_answer(ctx, readings))
+            .filter(|(c, _)| !part_way || c.outcome.said_part_way())
+            .unzip();
         let read_only = match &self.library {
             Ok(Some(l)) => l.read_only.clone(),
             _ => None,
@@ -908,11 +917,16 @@ impl TimegrapherApp {
         readings: &[Reading],
     ) -> Option<(Correction, KeptTrial)> {
         let take = self.poise_take();
+        // The Bench's test isn't kept as one, newer than every take, until
+        // its end marks its take: the trial is looked for again then
+        // (#3903).
+        let test = self.poise_test().is_some();
+        let kept = (take.clone()).filter(|d| !test || library::is_poise_test(d));
         let (key, takes) = {
             let e = self.poise_watch()?;
             let key = TrialKey {
                 watch: e.watch.id.clone(),
-                take: take.clone(),
+                take: kept.clone(),
                 takes: e.takes.iter().map(|t| t.name.clone()).collect(),
                 rev: self.bench.test.poise_trial.rev,
                 lift: (self.bench.take.lift_deg, self.lift_known()),
@@ -921,21 +935,32 @@ impl TimegrapherApp {
             let found = st
                 .found
                 .as_ref()
-                .is_some_and(|f| f.0 == key && f.2.iter().all(|(file, was)| stamp(file) == *was));
+                .is_some_and(|f| f.0 == key && as_they_were(&f.2));
             (key, (!found).then(|| e.clone()))
         };
         if let Some(e) = takes {
             // The newest trial unread: no answer, and why (Felix 121 on
             // #2690), said once each time it is looked for.
-            let tests = balance_core::trial_tests(&e, take.as_deref()).unwrap_or_else(|why| {
+            let tests = balance_core::trial_tests(&e, kept.as_deref()).unwrap_or_else(|why| {
                 self.error(why);
                 None
             });
             let files = trial_files(&e, tests.as_ref());
             let st = &mut self.bench.test.poise_trial;
-            (st.rx, st.read, st.answer) = (None, None, None);
+            // The same tests, their files as they were: what was read of
+            // them stands, so the answer stays as a test's take is marked
+            // at its end (Walter 297 on #3903). One unread is tried again.
+            let stands = !matches!(st.read, Some(Err(_)))
+                && (st.found.as_ref()).is_some_and(|(was, had, on)| {
+                    was.lift == key.lift && *had == tests && as_they_were(on)
+                });
+            st.answer = None;
             st.found = Some((key, tests.clone(), files));
-            if let Some(Err(why)) = tests.map(|t| self.read_trial_tests(ctx, &e, &t)) {
+            if !stands {
+                (st.rx, st.read) = (None, None);
+            }
+            let read = tests.filter(|_| !stands);
+            if let Some(Err(why)) = read.map(|t| self.read_trial_tests(ctx, &e, &t)) {
                 let why = balance_core::tests_unread(&why);
                 self.bench.test.poise_trial.read = Some(Err(why.clone()));
                 self.error(why);

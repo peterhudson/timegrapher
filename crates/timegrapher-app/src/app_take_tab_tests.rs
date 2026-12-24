@@ -657,3 +657,197 @@ fn a_take_tab_has_no_station_icon_or_tint() {
     assert!(fills.contains(&raised), "the take's tab isn't raised");
     assert!(!fills.iter().any(|f| tints.contains(f)), "a tab is tinted");
 }
+
+/// The masks and positions saved in the session file of the take in `dir`.
+fn saved_marks(dir: &Path) -> (Vec<[f64; 2]>, Vec<Option<String>>) {
+    let (m, _) = read_manifest(dir).unwrap().unwrap();
+    let masks = m.recordings.iter().flat_map(|e| e.masked.clone()).collect();
+    let positions = m.recordings.iter().map(|e| e.position.clone()).collect();
+    (masks, positions)
+}
+
+/// The ways a take is opened, but "+" and Open in a New Tab.
+const OPENS: [fn(&mut TimegrapherApp, PathBuf); 3] = [
+    // File › Open Folder… and Open Recording….
+    TimegrapherApp::open_picked,
+    // Dropped on the window.
+    |app, p| app.open_recording(&p, true),
+    // Open in Watches.
+    |app, p| {
+        app.watches_view.view = View::Watches;
+        app.take_action(Some(watches::TakeAction::Open(p)));
+    },
+];
+
+/// A take can't be open in two tabs, or each would save its marks over the
+/// other's (#3943): every way to open one goes to the tab that has it, and
+/// a mask saved there stays when a position is painted and saved after. A
+/// mask taken out there on purpose goes from the file.
+#[test]
+fn a_take_another_tab_has_is_not_opened_twice() {
+    for (n, open) in OPENS.iter().enumerate() {
+        let mut app = two();
+        let take = a_take(&format!("twice-{n}"), "Twice");
+        app.open_take_tab(take.clone());
+        read_whole(&mut app);
+        app.mask(5.0, 12.0);
+        app.save_marks();
+        app.tab_pressed(tabs::TabPress::Bench(0));
+        open(&mut app, take.clone());
+        assert_eq!((app.bench_count(), app.shown_at), (2, 1), "way {n}");
+        assert_eq!(app.watches_view.view, View::Bench);
+        assert_eq!(app.bench_at(0).take_on_show(), None, "way {n}");
+        app.bench.take.brush = Some(Position::CrownLeft);
+        app.paint_position(14.0, 18.0);
+        app.save_marks();
+        let (masks, positions) = saved_marks(&take);
+        assert!(!masks.is_empty(), "way {n}: the mask went");
+        assert!(positions.contains(&Some("CL".into())), "{positions:?}");
+        app.put_masked(Vec::new());
+        app.save_marks();
+        assert!(saved_marks(&take).0.is_empty(), "way {n}");
+    }
+}
+
+/// The other way about: a take open on a station's tab goes to it from "+"
+/// and from another station's tab, its unsaved mask kept.
+#[test]
+fn a_take_a_station_shows_is_not_opened_on_another() {
+    let mut app = two();
+    let take = a_take("station", "Station");
+    app.open_picked(take.clone());
+    read_whole(&mut app);
+    app.mask(5.0, 12.0);
+    app.station_tabs_settled();
+    for open in OPENS
+        .iter()
+        .chain(&[TimegrapherApp::open_take_tab as fn(&mut _, _)])
+    {
+        app.tab_pressed(tabs::TabPress::Bench(1));
+        open(&mut app, take.clone());
+        assert_eq!((app.bench_count(), app.shown_at), (2, 0));
+        assert_eq!(app.bench_at(1).take_on_show(), None);
+        assert!(app.marks_unsaved());
+    }
+}
+
+/// A recording in a take and the take's folder save the same entries, so
+/// one goes to the tab of the other, which says which it has. Another take
+/// opens as ever, and so does the take a tab shows, there again.
+#[test]
+fn a_recording_in_a_take_goes_to_the_tab_of_the_take() {
+    let take = a_take("file", "Folder");
+    let file = take.join("du.wav");
+    for (first, then, says) in [
+        (
+            &take,
+            &file,
+            "\"du.wav\" is part of \"Folder\", which is already open.",
+        ),
+        (
+            &file,
+            &take,
+            "\"du.wav\", a recording in \"Folder\", is already open.",
+        ),
+    ] {
+        let mut app = two();
+        app.open_take_tab(first.clone());
+        read_whole(&mut app);
+        app.tab_pressed(tabs::TabPress::Bench(0));
+        app.open_picked(then.clone());
+        assert_eq!((app.bench_count(), app.shown_at), (2, 1));
+        assert_eq!(app.bench_at(0).take_on_show(), None);
+        assert_eq!(app.message.as_ref().map(|m| m.0.as_str()), Some(says));
+    }
+    let mut app = two();
+    app.open_take_tab(take.clone());
+    read_whole(&mut app);
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    let other = a_take("other", "Other");
+    for _ in 0..2 {
+        app.open_picked(other.clone());
+        assert!(app.bench.recording.batch.is_some(), "{:?}", app.message);
+        read_whole(&mut app);
+        assert_eq!((app.shown_at, app.take_on_show()), (0, Some(other.clone())));
+    }
+}
+
+/// An open that waited on a save, its tab no longer on show, opens nothing
+/// when another tab has the take by then, and turns no tab: so too when it
+/// was asked for by the folder above the take, which put each tab in
+/// another's place (Vernon 412).
+#[test]
+fn an_open_after_a_save_leaves_a_take_another_tab_has() {
+    for above in [false, true] {
+        let mut app = two();
+        app.station_tabs_settled();
+        let take = a_take(&format!("waits-{above}"), "Waits");
+        let asked = match above {
+            true => take.parent().unwrap().to_path_buf(),
+            false => take.clone(),
+        };
+        app.bench.keeping.after_save.push(Box::new(|_| {}));
+        app.open_recording(&asked, true);
+        let mut waiting = std::mem::take(&mut app.bench.keeping.after_save);
+        let then = waiting.pop().unwrap();
+        app.open_take_tab(take.clone());
+        read_whole(&mut app);
+        assert_eq!((app.bench_count(), app.shown_at), (3, 2));
+        let stations = [0, 1].map(|i| app.bench_at(i).station);
+        app.with_bench(0, then);
+        assert_eq!((app.bench_count(), app.shown_at), (3, 2), "{above}");
+        assert_eq!(app.take_on_show(), Some(take));
+        let says = format!("\"{}\" is already open.", capture_label(&asked));
+        assert_eq!(app.message, Some((says, false)));
+        assert_eq!([0, 1].map(|i| app.bench_at(i).station), stations);
+        assert!([0, 1]
+            .iter()
+            .all(|&i| app.bench_at(i).take_on_show().is_none()));
+    }
+}
+
+/// The folder a take is alone in opens the take, so it goes to its tab.
+#[test]
+fn the_folder_above_a_take_goes_to_its_tab() {
+    let mut app = two();
+    let take = a_take("above", "Above");
+    app.open_take_tab(take.clone());
+    read_whole(&mut app);
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    app.open_picked(take.parent().unwrap().to_path_buf());
+    assert_eq!((app.bench_count(), app.shown_at), (2, 1));
+    assert_eq!(app.bench_at(0).take_on_show(), None);
+}
+
+/// Open in Watches on a take another tab has leaves the tab it was pressed
+/// on with the watch it had picked, not the one whose page was looked at:
+/// its next take is that watch's.
+#[test]
+fn open_in_watches_leaves_the_watch_picked_on_the_tab_left() {
+    let (mut app, take) = take_in_watches("picked");
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    app.watches_view.pick(watches_view::Picked::NOTHING);
+    app.watches_view.look_at(watches_view::Picked::UNSORTED);
+    app.take_action(Some(watches::TakeAction::Open(take)));
+    assert_eq!(app.shown_at, 1);
+    let left = &app.bench_at(0).picked;
+    assert!(!left.unsorted && left.watch.is_none(), "it picked the page");
+}
+
+/// A recording outside the watches, open in a tab by Just Open It, goes to
+/// that tab with no question about adding it to a watch.
+#[test]
+fn a_recording_a_tab_has_is_not_asked_about_again() {
+    let (mut app, _) = take_in_watches("asked");
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    let outside = a_take("asked-outside", "Outside");
+    app.open_recording_as(&outside, true, true);
+    read_whole(&mut app);
+    app.station_tabs_settled();
+    app.tab_pressed(tabs::TabPress::Bench(1));
+    assert!(app.open_ask_for(&outside).is_some(), "it would be asked");
+    app.open_picked(outside.clone());
+    assert_eq!(app.shown_at, 0);
+    assert_eq!(app.take_on_show(), Some(outside));
+    assert!((0..app.bench_count()).all(|i| app.bench_at(i).keeping.open_ask.is_none()));
+}

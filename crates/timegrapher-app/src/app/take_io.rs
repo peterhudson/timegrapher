@@ -100,7 +100,7 @@ impl TimegrapherApp {
         // Never throw away the sound a save is still copying.
         self.wait_for_save();
         self.take_thrown_away();
-        self.bench.session.discard_recording();
+        self.let_go_of_sound();
         self.bench.session.clear();
         self.bench.recording.due.clear();
         self.bench.recording.crashes = None;
@@ -489,7 +489,7 @@ impl TimegrapherApp {
         let listening = (self.running() && self.bench.session.mic()) || self.opening_input();
         let close_error = self.stop_to_let_go();
         self.take_thrown_away();
-        self.bench.session.discard_recording();
+        self.let_go_of_sound();
         self.bench.session.clear();
         self.bench.recording.live = None;
         self.bench.recording.take_no += 1;
@@ -825,6 +825,7 @@ impl TimegrapherApp {
         // The take's folder is made as it is named, so no other take
         // started this minute is given it (#1862).
         if let Err(e) = r.claim_first_copy(takes, &name) {
+            self.look_at_saved_copy();
             return self.error(format!(
                 "Saving the recording failed\nThe take's folder couldn't be made: {e}"
             ));
@@ -920,6 +921,7 @@ impl TimegrapherApp {
             Ok(p) => p,
             Err(e) => {
                 self.keep_cycle_results();
+                self.look_at_saved_copy();
                 return self.error(format!("Saving the recording failed: {e}"));
             }
         };
@@ -1114,6 +1116,7 @@ impl TimegrapherApp {
             ));
         }
         self.bench.keeping.close_after_save = false;
+        self.look_at_saved_copy();
         // A move waiting for it is off, or its message would hide this one.
         (self.watches_view.moves_waiting).retain(|(take, _)| !dest.starts_with(take));
         if streamed == Streamed::Yes {
@@ -1560,7 +1563,8 @@ impl TimegrapherApp {
     }
 
     /// Open a recording as `open_recording` does; with `no_watch`, no
-    /// watch stays picked once it opens (Just Open It).
+    /// watch stays picked once it opens (Just Open It). Asked for by the
+    /// user (`ask`), a take another tab has shows that tab instead.
     pub(super) fn open_recording_as(&mut self, path: &Path, ask: bool, no_watch: bool) {
         let p = match &self.library {
             Ok(Some(l)) => library::named_in(&l.root, path),
@@ -1568,7 +1572,17 @@ impl TimegrapherApp {
         };
         let path = p.clone();
         let path = path.as_path();
-        if self.behind_save(move |a| a.open_recording_as(&p, ask, no_watch)) {
+        if ask && self.goes_to_its_tab(path) {
+            return;
+        }
+        // Once the save is written, this may be a tab not on show, and the
+        // take opened in another meanwhile: then no tab turns (#3943).
+        let after_save = move |a: &mut Self| match a.hidden.iter().any(|b| b.has_take(&p).is_some())
+        {
+            true => a.info_msg(format!("\"{}\" is already open.", capture_label(&p))),
+            false => a.open_recording_as(&p, ask, no_watch),
+        };
+        if self.behind_save(after_save) {
             return;
         }
         if self.analysis_save_busy() || self.saving_busy() {
@@ -2102,12 +2116,27 @@ impl TimegrapherApp {
     /// [`Self::stop`] what is about to be let go. A failed close leaves
     /// files behind: what it says is given back, to be shown once what
     /// comes next is in place (#3522); none where the recording had failed
-    /// before, and said so then.
+    /// before, and said so then. A take in its folder takes its last
+    /// seconds first, as at a quit, unless the user said they may go
+    /// (Vernon 416 on #3956).
     pub(super) fn stop_to_let_go(&mut self) -> Option<(String, bool)> {
         self.message = None;
         self.stop();
+        if !self.said_may_go() {
+            self.save_last_seconds();
+        }
         let failed = self.bench.session.recording_fault().is_some();
         self.message.clone().filter(|_| failed)
+    }
+
+    /// Add the seconds a stopped take lacks to where it was saved, by hand
+    /// too, and wait: never to one known gone, nor a first save (#3897).
+    pub(super) fn save_last_seconds(&mut self) {
+        let saved = self.bench.session.saved_to().is_some();
+        if saved && self.unsaved_s() > 0.0 && !self.saved_copy_gone() {
+            self.save_again();
+            self.wait_for_save();
+        }
     }
 
     /// Cancel the opening under way: nothing is opened, and the window no

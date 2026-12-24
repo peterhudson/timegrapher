@@ -387,6 +387,22 @@ pub(crate) fn card_title(
     caption: &str,
     help: &[&str],
     limits: &[(String, String)],
+    facts: (Option<&(String, String)>, bool),
+) -> bool {
+    let chip = CardChip {
+        limits,
+        clock: None,
+    };
+    card_title_with(ui, rect, (caption, help), chip, facts)
+}
+
+/// [`card_title`], its chip `chip`: a card's limits, and the clock's note
+/// on the Rate card.
+fn card_title_with(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    (caption, help): (&str, &[&str]),
+    chip: CardChip<'_>,
     (note, bare): (Option<&(String, String)>, bool),
 ) -> bool {
     let pal = theme::pal(ui);
@@ -420,15 +436,13 @@ pub(crate) fn card_title(
         // Where not even its shortest words fit there, it goes to the
         // trend row's end, as on a bare card, rather than a chip with no
         // words beside the caption (#2332).
-        if !limits.is_empty() && !bare {
+        if !chip.is_empty() && !bare {
             let room = ui.available_width();
-            let words =
-                limits_chip_words(limits, |w| theme::chip_w(ui, w) + 4.0 + caption_w <= room);
+            let words = chip.words(false, |w| theme::chip_w(ui, w) + 4.0 + caption_w <= room);
             if words.is_empty() {
                 moved = true;
             } else {
-                let sentences: Vec<String> = limits.iter().map(|l| l.1.clone()).collect();
-                theme::chip(ui, &words, caption, &sentences, ui.available_width());
+                chip.draw(ui, &words, caption, room);
             }
         }
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -469,10 +483,25 @@ pub(crate) fn trend_chip(
     limits: &[(String, String)],
     bare: bool,
 ) -> egui::Rect {
-    if !bare || limits.is_empty() {
+    let chip = CardChip {
+        limits,
+        clock: None,
+    };
+    trend_chip_with(ui, spark, caption, chip, bare)
+}
+
+/// [`trend_chip`] for the chip `chip`, as [`card_title_with`].
+fn trend_chip_with(
+    ui: &mut egui::Ui,
+    spark: egui::Rect,
+    caption: &str,
+    chip: CardChip<'_>,
+    bare: bool,
+) -> egui::Rect {
+    if !bare || chip.is_empty() {
         return spark;
     }
-    let words = limits_chip_words(limits, |w| {
+    let words = chip.words(true, |w| {
         theme::chip_w(ui, w) <= spark.width() * TREND_CHIP_SHARE
     });
     let w = if words.is_empty() {
@@ -486,8 +515,7 @@ pub(crate) fn trend_chip(
             .max_rect(at)
             .layout(egui::Layout::right_to_left(egui::Align::Center)),
     );
-    let sentences: Vec<String> = limits.iter().map(|l| l.1.clone()).collect();
-    theme::chip(&mut child, &words, caption, &sentences, w);
+    chip.draw(&mut child, &words, caption, w);
     egui::Rect::from_min_max(
         spark.min,
         egui::pos2(spark.right() - w - title_gap(), spark.bottom()),
@@ -629,10 +657,10 @@ impl TimegrapherApp {
     pub(super) fn listening(&self, r: Option<&LiveReading>) -> Option<(String, String)> {
         // With no beat at all, once over, the cards' "No Beats Heard".
         let none = r.is_some_and(no_beat) && self.sound_over();
-        // Looking back into a masked stretch, it says Masked (#3329).
+        // In a masked stretch, it says Masked (#3329).
         r.and_then(|r| r.listening)
             .filter(|_| !none && heard(r) && self.settling_left().is_none())
-            .filter(|_| !self.masked_looked_back() && !self.cards_not_known())
+            .filter(|_| !self.cards_masked() && !self.cards_not_known())
             .map(|since| match self.sound_over() {
                 // The sound over, under 10 s heard is a fact, not a wait:
                 // no more will come (Hugh on #2066).
@@ -717,10 +745,9 @@ impl TimegrapherApp {
             let other = r.other_rate().filter(|_| !self.cards_masked());
             return no_beat(r).then(|| wait_words(other.unwrap_or(quiet)));
         }
-        // A masked moment on a stopped take or the strip moved back says
-        // so, not a settle counted inside it; live, still held, the
-        // settle counts on (Walter 260 on #3302).
-        if self.masked_looked_back() {
+        // A masked moment says so, not a settle counted inside it (Walter
+        // 260 on #3302), live and still held too (#3821).
+        if self.cards_masked() {
             return Some(wait_words(Wait::Masked));
         }
         // A stretch the test didn't use, on its take opened: the strip's
@@ -762,15 +789,6 @@ impl TimegrapherApp {
             _ => None,
         });
         named.or_else(|| self.other_rate_wanted().map(|_| measure::Wait::Analysing))
-    }
-
-    /// Whether the cards look back, on a stopped take or the strip moved
-    /// back, at a masked moment: they say Masked, not a settle counted
-    /// or a wait inside it (Walter 260 on #3302, Walter 272 on #3329).
-    /// Live, still held, at the newest moment, the settle counts on.
-    fn masked_looked_back(&self) -> bool {
-        let looked_back = !self.running() || self.bench.panes_view.strip_end.is_some();
-        looked_back && self.cards_masked()
     }
 
     /// Whether the moment the cards show is masked: the strip's newest
@@ -1022,31 +1040,11 @@ impl TimegrapherApp {
                 ],
             ),
         };
-        match self.stop_read_waits() {
-            // Just stopped: the open's own wait across the reading cards
-            // until the take is read as its saved take opens (Hugh on
-            // #2151), with no Cancel.
-            Some(s) => {
-                let inner = cards[2].inner.union(cards[4].inner);
-                let outer = inner.expand(f32::from(theme::CARD_PADDING));
-                ui.painter().rect_filled(
-                    outer,
-                    egui::CornerRadius::same(theme::CARD_RADIUS),
-                    pal.card,
-                );
-                let done = f64::from_bits(s.progress.load(std::sync::atomic::Ordering::Relaxed));
-                ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
-                    ui.spacing_mut().item_spacing.y = 6.0;
-                    analysing_lines(ui, pal, &s.label, done, Some(s.duration_s), s.started);
-                });
-                ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_millis(250));
-            }
-            None => {
-                self.rate_card(ui, &cards[2], &c);
-                self.amplitude_card(ui, &cards[3], &c);
-                self.beat_error_card(ui, &cards[4], &c);
-            }
+        let waits = self.stop_wait(ui, cards[2].inner.union(cards[4].inner));
+        let keep_clock = !waits && self.rate_card(ui, &cards[2], &c);
+        if !waits {
+            self.amplitude_card(ui, &cards[3], &c);
+            self.beat_error_card(ui, &cards[4], &c);
         }
         // Calibre: what the readings are worked out for. The calibre on
         // the figure row, the beat rate and the lift angle under it; a
@@ -1061,11 +1059,37 @@ impl TimegrapherApp {
             position_compact,
             listen_compact,
             calibre_limits,
+            keep_clock,
         }
     }
 
+    /// Just stopped: the open's own wait across the reading cards' `inner`
+    /// until the take is read as its saved take opens (Hugh on #2151), with
+    /// no Cancel. False with no read under way, and nothing drawn.
+    fn stop_wait(&self, ui: &mut egui::Ui, inner: egui::Rect) -> bool {
+        let Some(s) = self.stop_read_waits() else {
+            return false;
+        };
+        let pal = theme::pal(ui);
+        let outer = inner.expand(f32::from(theme::CARD_PADDING));
+        ui.painter().rect_filled(
+            outer,
+            egui::CornerRadius::same(theme::CARD_RADIUS),
+            pal.card,
+        );
+        let done = f64::from_bits(s.progress.load(std::sync::atomic::Ordering::Relaxed));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            analysing_lines(ui, pal, &s.label, done, Some(s.duration_s), s.started);
+        });
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(250));
+        true
+    }
+
     /// The Rate card's title and figure: the reading, its ±, what it waits on, and the beats and whole take behind it.
-    fn rate_card(&self, ui: &mut egui::Ui, rows: &CardRows, c: &CardCtx<'_>) {
+    /// True when Keep was pressed in its clock's note.
+    fn rate_card(&self, ui: &mut egui::Ui, rows: &CardRows, c: &CardCtx<'_>) -> bool {
         let r = c.r;
         let caveats = c.caveats;
         let lift_now = c.lift_now;
@@ -1076,14 +1100,13 @@ impl TimegrapherApp {
         let compact = c.compact;
         let rate = r.and_then(|r| r.rate_s_per_day);
         let rate_facts = reading_limits("Rate", caveats, lift_now, beats, false);
-        let low = card_title(
-            ui,
-            rows.title,
-            "Rate",
-            &help::RATE,
-            &rate_facts,
-            (None, c.short),
-        );
+        let clock = self.clock_note();
+        let chip = CardChip {
+            limits: &rate_facts,
+            clock: clock.as_ref(),
+        };
+        let title = ("Rate", &help::RATE[..]);
+        let low = card_title_with(ui, rows.title, title, chip, (None, c.short));
         let unit = match pm.and_then(|e| pm_text(e, base::RATE)) {
             Some(t) => format!("± {t} s/d"),
             None => "s/d".to_string(),
@@ -1126,25 +1149,7 @@ impl TimegrapherApp {
                 )
             })
         });
-        // While a clock is kept, the rate on it in the figure's hover:
-        // first when the figure itself is corrected, as it says what
-        // the figure is.
-        if let Some(t) = rate.and_then(|rate| self.true_clock_words(rate)) {
-            behind = if self.take_rate_ppm().is_some() {
-                format!("{t}\n\n{}", behind.trim_start())
-            } else {
-                behind + &format!("\n\n{t}")
-            };
-        }
-        // Live, before the recording's own clock is read: first, so the
-        // figure isn't taken for the one the take will read (#1721); once
-        // read, what it did to the figure (#2283).
-        if let Some(n) = self
-            .clock_not_yet(rate)
-            .or_else(|| self.clock_read_note(rate))
-        {
-            behind = format!("{n}\n\n{}", behind.trim_start());
-        }
+        behind = self.with_clock_words(rate, caveats, behind);
         // The beat rate heard where a rate is set, under the figure where
         // it has room, else in the figure's hover (Hugh 124 on #2223).
         let line = r.filter(|_| heard && rate.is_some()).and_then(heard_texts);
@@ -1161,7 +1166,8 @@ impl TimegrapherApp {
             behind += &whole_caveats_text(&w.m.caveats, &said, Scope::Rate, lift_now);
         }
         let (fig, spark, place) = sparkline::lay(rows.inner, rows.figure, rows.controls);
-        let chipped = trend_chip(ui, spark, "Rate", &rate_facts, c.short || low);
+        let on_trend = c.short || low;
+        let chipped = trend_chip_with(ui, spark, "Rate", chip, on_trend);
         let (spark, moved) = match line {
             Some(texts) => {
                 let (band, spark) = heard_band(fig, rows.controls, chipped, (place, spark));
@@ -1173,7 +1179,10 @@ impl TimegrapherApp {
             behind = format!("{t}\n\n{}", behind.trim_start());
         }
         let colour = theme::pal(ui).trace_rate;
-        sparkline::draw(ui, spark, place, &c.spark, &sparkline::RATE, colour);
+        // Keep takes the trend's place there, too narrow for both.
+        if !(on_trend && clock.as_ref().is_some_and(ClockNote::ready)) {
+            sparkline::draw(ui, spark, place, &c.spark, &sparkline::RATE, colour);
+        }
         figure_row(
             ui,
             fig,
@@ -1183,6 +1192,49 @@ impl TimegrapherApp {
             &with_moment(c.moment.as_deref(), behind.trim_start()),
             (compact, Some(0)),
         );
+        clock.is_some_and(|c| c.keep.get())
+    }
+
+    /// The Rate figure's hover `behind` with what it says of the clock the
+    /// figure is on.
+    pub(super) fn with_clock_words(
+        &self,
+        rate: Option<f64>,
+        caveats: &[Caveat],
+        mut behind: String,
+    ) -> String {
+        // While a clock is kept, the rate on it in the figure's hover:
+        // first when the figure itself is corrected, as it says what
+        // the figure is.
+        if let Some(t) = rate.and_then(|rate| self.true_clock_words(rate)) {
+            behind = if self.take_rate_ppm().is_some() {
+                format!("{t}\n\n{}", behind.trim_start())
+            } else {
+                behind + &format!("\n\n{t}")
+            };
+        } else if let Some(t) = self.clock_unknown_words(rate, caveats) {
+            behind += &format!("\n\n{t}");
+        }
+        // Live, before the recording's own clock is read: first, so the
+        // figure isn't taken for the one the take will read (#1721); once
+        // read, what it did to the figure (#2283).
+        if let Some(n) = self
+            .clock_not_yet(rate)
+            .or_else(|| self.clock_read_note(rate))
+        {
+            behind = format!("{n}\n\n{}", behind.trim_start());
+        }
+        behind
+    }
+
+    /// That the rate `rate`, stopped or opened, is on the sound card's own
+    /// clock, for its hover, in core's words (`caveats` its reading's).
+    /// While listening the card's clock note says it ([`ClockNote`]), and
+    /// stopped but not read yet, [`Self::clock_not_yet`] does.
+    fn clock_unknown_words(&self, rate: Option<f64>, caveats: &[Caveat]) -> Option<String> {
+        rate.filter(|_| !self.running() && self.clock_not_yet(rate).is_none())?;
+        let c = caveats.iter().find(|c| **c == Caveat::ClockUnknown)?;
+        c.long(None)
     }
 
     /// The reading the cards show: the newest, or where the strip is
@@ -3043,8 +3095,9 @@ fn card_scope(title: &str) -> Option<Scope> {
 }
 
 /// Caveats said elsewhere, never in a chip: no regular beat (the status
-/// bar), the clocks disagreeing and the input clock (Rate controls row),
-/// and the lift angle (Calibre card).
+/// bar), the clocks disagreeing (the status bar), the input clock (the Rate
+/// card's clock note while listening, its hover after) and the lift angle
+/// (Calibre card).
 fn said_elsewhere(c: &Caveat) -> bool {
     matches!(
         c,

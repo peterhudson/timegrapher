@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::recording_order::as_kept;
 use crate::session::{Manifest, RecordingEntry};
 use crate::take::MANIFEST;
 
@@ -65,14 +66,28 @@ pub fn recordings_in(path: &Path) -> Result<Vec<PathBuf>, String> {
     crate::recording_order::recordings_in(path, &listed)
 }
 
+/// Whether `a` and `b`, each a sound file or a take's folder, are of one
+/// take whose marks are saved over each other: the same file or folder by
+/// any name, or a folder and a recording in it (#3943). Two recordings in
+/// one folder are not: each saves its own entries.
+pub fn shares_marks(a: &Path, b: &Path) -> bool {
+    // A WAV since kept as FLAC is its FLAC.
+    let (a, b) = (&as_kept(a), &as_kept(b));
+    let holds = |dir: &Path, file: &Path| {
+        dir.is_dir() && recordings_in(dir).is_ok_and(|f| f.iter().any(|f| same(f, file)))
+    };
+    a == b || same(a, b) || holds(a, b) || holds(b, a)
+}
+
+/// Whether `a` and `b` are one file or folder on disk.
+fn same(a: &Path, b: &Path) -> bool {
+    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
 /// Whether a session file in `dir` whose entry names `file` lists `path`:
 /// the same file or folder, or the whole folder when `path` is the only
 /// recording in it, as a take saved for a lone file lists it.
 pub fn lists(dir: &Path, file: &str, path: &Path) -> bool {
-    let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => false,
-    };
     let named = dir.join(file);
     same(&named, path)
         || (path.is_dir()
@@ -81,4 +96,39 @@ pub fn lists(dir: &Path, file: &str, path: &Path) -> bool {
             && named.is_dir()
             && path.parent().is_some_and(|p| same(p, &named))
             && recordings_in(&named).is_ok_and(|f| f.len() == 1 && same(&f[0], path)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A take is one by any name, a folder and a recording in it are one,
+    /// and two recordings in a folder, or two folders, are not (#3943).
+    #[test]
+    fn a_folder_and_a_recording_in_it_share_their_marks() {
+        let base = std::env::temp_dir().join(format!("otg-shares-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (one, two) = (base.join("one"), base.join("two"));
+        for f in [one.join("a.wav"), one.join("b.wav"), two.join("a.wav")] {
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, "").unwrap();
+        }
+        let shares = |a: &Path, b: &Path| {
+            assert_eq!(shares_marks(a, b), shares_marks(b, a));
+            shares_marks(a, b)
+        };
+        assert!(shares(&one, &two.join("..").join("one")));
+        assert!(shares(&one, &one.join("a.wav")));
+        assert!(shares(&one, &one.join("b.wav")));
+        assert!(!shares(&one.join("a.wav"), &one.join("b.wav")));
+        assert!(!shares(&one, &two));
+        assert!(!shares(&one, &two.join("a.wav")));
+        // Opened as a WAV, kept as FLAC since.
+        std::fs::rename(two.join("a.wav"), two.join("a.flac")).unwrap();
+        assert!(shares(&two, &two.join("a.wav")));
+        assert!(shares(&two.join("a.flac"), &two.join("a.wav")));
+        // One gone from the disk is still the one it was.
+        assert!(shares(&base.join("gone"), &base.join("gone")));
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
