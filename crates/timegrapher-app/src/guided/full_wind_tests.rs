@@ -23,6 +23,16 @@ fn kept(ps: &[Position], began: &str) -> FullWind {
 /// The pane's texts, top to bottom then left to right, with `earlier`
 /// loaded and `saved` opened, over an empty This Take table or none.
 fn drawn(earlier: Option<&FullWind>, saved: Option<&FullWind>, take: bool) -> Vec<String> {
+    drawn_in(None, earlier, saved, take)
+}
+
+/// [`drawn`], with a test on the Bench in its phase.
+fn drawn_in(
+    run: Option<(&Test, Phase)>,
+    earlier: Option<&FullWind>,
+    saved: Option<&FullWind>,
+    take: bool,
+) -> Vec<String> {
     let ctx = egui::Context::default();
     theme::install(&ctx);
     let (free, marks) = (FreeTable::default(), FreeMarks::default());
@@ -40,8 +50,8 @@ fn drawn(earlier: Option<&FullWind>, saved: Option<&FullWind>, take: bool) -> Ve
                 let list = (List::Six, "Dial Up");
                 pane(
                     ui,
-                    None,
-                    None,
+                    run.map(|r| r.0),
+                    run.map(|r| r.1),
                     earlier,
                     saved,
                     take.then_some((&free, &marks)),
@@ -132,4 +142,16 @@ fn an_opened_half_shows_its_full_wind_table() {
     // A saved test of positions picked, set against nothing: none.
     let alone = kept(&ORDER, "2026-12-01T08:00:00.000Z");
     assert_eq!(count(&drawn(None, Some(&alone), false), "Full Wind"), 0);
+}
+
+/// While the half runs, the results it is set against can't be removed.
+#[test]
+fn a_running_halfs_full_wind_table_has_no_remove() {
+    let full = kept(&ORDER, "2026-12-01T08:00:00.000Z");
+    let half = Test::after(full.clone());
+    for (phase, buttons) in [(Phase::Turn, 0), (Phase::Finished, 1)] {
+        let texts = drawn_in(Some((&half, phase)), Some(&full), None, false);
+        assert_eq!(count(&texts, "Full Wind"), 1, "{texts:?}");
+        assert_eq!(count(&texts, "Remove"), buttons, "{texts:?}");
+    }
 }
