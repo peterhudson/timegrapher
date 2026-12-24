@@ -17,6 +17,13 @@ use super::*;
 /// uneven watches, wrong locks fall from 152 with no wait to 9 with 6 s.
 const OTHER_RATE_NAMED_S: f64 = 6.0;
 
+/// The share of a guessed rate's beats a pass must find for its guess to
+/// count against the rate the passes before it named
+/// ([`LiveAnalyzer::may_lock`], Norm on #3912). Over a made-up limping
+/// 18,000 watch, stray guesses found 4 to 8 of 22 or 24 beats, and guesses
+/// of its own rate 17 to 20 of 20.
+const STRAY_GUESS_SHARE: f64 = 0.4;
+
 /// One lock Auto found: from when its beats count, its rate, the
 /// template it heard them with, and how the Tick and Tock stood before
 /// it.
@@ -379,9 +386,19 @@ impl LiveAnalyzer {
     /// scattering less than noise can ([`beats::NOISE_DOUBT_FRACTION`]), and
     /// not every other beat of the same watch; or until passes have named it
     /// alone for [`OTHER_RATE_NAMED_S`]. The earlier rate only asks for
-    /// more; it is never named by itself (Norm on #3846).
+    /// more; it is never named by itself (Norm on #3846). While one rate is
+    /// so named, a pass that guesses another, the earlier one too, and finds
+    /// under [`STRAY_GUESS_SHARE`] of its beats is passed over (#3912).
+    /// One stray guess over it becomes the rate named, and then passes that
+    /// find fewer beats than that can't end its turn.
     pub(super) fn may_lock(&mut self, bph: u32, beats: &[Beat], window_s: f64) -> bool {
         let auto = self.cfg.analysis.bph.is_none();
+        let good = beats.iter().filter(|b| b.is_good()).count() as f64;
+        let slots = beats::expected_beats(window_s, bph).floor();
+        let another_named = self.guessed_since.is_some_and(|g| g.0 != bph);
+        if auto && another_named && good < STRAY_GUESS_SHARE * slots {
+            return false;
+        }
         let Some(last) = self.last_heard.filter(|&h| auto && h != bph) else {
             self.guessed_since = None;
             return true;
@@ -397,10 +414,8 @@ impl LiveAnalyzer {
         if last.is_multiple_of(bph) {
             return false;
         }
-        let good = beats.iter().filter(|b| b.is_good()).count();
-        let slots = beats::expected_beats(window_s, bph).floor();
         let fit = crate::timing::window_fit(beats, bph, window_s / 2.0);
-        good as f64 >= LOCK_GOOD_SHARE * slots
+        good >= LOCK_GOOD_SHARE * slots
             && beats::timing_scatter_fraction(fit.map(|f| f.jitter_us), bph)
                 .is_some_and(|f| f < beats::NOISE_DOUBT_FRACTION)
     }
