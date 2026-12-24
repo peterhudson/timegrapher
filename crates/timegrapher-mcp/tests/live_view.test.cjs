@@ -104,3 +104,15 @@ test("a recording's card says where its beat error was read, as its check does (
   assert.ok(old.includes(">0.16<"), old);
   assert.doesNotMatch(old, /from the (unlock|drop)/);
 });
+
+test("a take with no amplitude shows a dash alone (#3951)", () => {
+  const card = (amplitude_deg) => {
+    const h = host();
+    h.result({ structuredContent: { schema: "timegrapher.record/3", position: "DU", seconds: 10,
+      check: { watch_heard: true, rate_s_per_day: 1, amplitude_deg, beat_error_ms: 0.2, beat_error_source: "drop" } } });
+    return h.root.innerHTML;
+  };
+  const none = card(null);
+  assert.ok(none.includes('<div class="value">–</div>') && !none.includes("–°"), none);
+  assert.ok(card(270).includes('<div class="value">270°</div>'));
+});

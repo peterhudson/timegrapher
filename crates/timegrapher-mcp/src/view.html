@@ -278,7 +278,7 @@ function css(name) { return getComputedStyle(document.documentElement).getProper
 // `note` is HTML: callers build it from numbers or escape it.
 function tile(label, color, value, unit, note, suffix) {
   return `<div class="tile"><div class="label">${color ? `<span class="swatch" style="background:var(${color})"></span>` : ""}${esc(label)}</div>
-    <div class="value">${value}${suffix ? esc(suffix) : ""}${unit && unit.length <= 4 ? `<span class="unit">${unit.startsWith("°") ? "" : " "}${esc(unit)}</span>` : ""}</div>${unit && unit.length > 4 ? `<div class="unit">${esc(unit)}</div>` : ""}${note ? `<div class="note">${note}</div>` : ""}</div>`;
+    <div class="value">${value}${suffix && value !== "–" ? esc(suffix) : ""}${unit && unit.length <= 4 ? `<span class="unit">${unit.startsWith("°") ? "" : " "}${esc(unit)}</span>` : ""}</div>${unit && unit.length > 4 ? `<div class="unit">${esc(unit)}</div>` : ""}${note ? `<div class="note">${note}</div>` : ""}</div>`;
 }
 
 // ---- Charts (inline SVG), drawn as the app's plots ------------------------
@@ -290,8 +290,9 @@ function tile(label, color, value, unit, note, suffix) {
 
 // Room for one character of the 11px axis text.
 const CHAR_W = 6.6;
-// The app's time steps (theme::TIME_STEPS), seconds.
-const TIME_STEPS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800,
+// The app's time steps (theme::TIME_STEPS) of a second or more: the labels
+// are whole seconds, so a finer step would write one time twice.
+const TIME_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800,
   3600, 7200, 10800, 21600, 43200, 86400, 172800];
 // The app's line styles.
 // "dense" and "sparse" are egui's dotted_dense and dotted_loose: round dots
