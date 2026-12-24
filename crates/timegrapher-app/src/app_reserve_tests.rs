@@ -1,7 +1,7 @@
 //! The Power Reserve test, headless: where it runs, what it keeps and
 //! how its take is filed.
 
-use super::tests::{painted_text, queued_capture, screen};
+use super::tests::{painted_text, queued_capture, screen, synthetic};
 use super::*;
 use timegrapher_core::synth::{generate, SynthConfig};
 
@@ -2811,6 +2811,28 @@ fn an_opened_cycled_run_begins_in_its_first_visits_position() {
     // its last visit (Walter 203).
     assert_eq!(app.bench.take.position, Position::DialUp);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The app tells core what sound a long take heard here lost: six hours
+/// of it are no stop of the watch on the way (#3753).
+#[test]
+fn a_long_take_heard_here_lists_no_lost_sound_as_a_stop() {
+    let mut app = synthetic(30.0, 0.0);
+    let cfg = SynthConfig {
+        duration_s: 30.0,
+        ..Default::default()
+    };
+    let ticks = generate(&cfg, |_| 280.0, |_| 0.0);
+    let live = app.bench.recording.live.as_mut().unwrap();
+    live.skip(power_reserve::LONG_TAKE_S);
+    for block in ticks.samples.chunks(4800) {
+        live.push(block);
+    }
+    assert_eq!(live.lost().len(), 1);
+    app.reserve_from_long_take();
+    let run = app.bench.test.reserve.and_then(|t| t.results).unwrap();
+    assert!(run.run_s > power_reserve::LONG_TAKE_S, "{}", run.run_s);
+    assert!(run.pauses.is_empty(), "{:?}", run.pauses);
 }
 
 /// Opens in `app` a take of 30 s kept at `dir` as Dial Up's, with
