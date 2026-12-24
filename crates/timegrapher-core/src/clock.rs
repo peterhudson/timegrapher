@@ -111,6 +111,7 @@ pub enum ClockError {
 impl std::fmt::Display for ClockError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            ClockError::TooFewPoints(1) => write!(f, "clock log has 1 usable entry; need 3"),
             ClockError::TooFewPoints(n) => write!(f, "clock log has {n} usable entries; need 3"),
             ClockError::NotIncreasing => write!(f, "clock log times do not increase"),
             ClockError::TooLong(s) => write!(

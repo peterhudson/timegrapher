@@ -29,7 +29,10 @@ fn one_line() -> String {
 /// with no fault. Over a longer take, they are a fault.
 #[test]
 fn a_take_too_short_for_its_clock_log_reads_on_the_card_clock() {
-    for (lines, log) in [(1, one_line()), (2, two_lines())] {
+    for (lines, has, log) in [
+        (1, "1 usable entry", one_line()),
+        (2, "2 usable entries", two_lines()),
+    ] {
         let pairs = clock::parse_log(&log, 48_000, 2).unwrap();
         assert!(matches!(
             ClockFit::for_rates(&pairs),
@@ -46,7 +49,7 @@ fn a_take_too_short_for_its_clock_log_reads_on_the_card_clock() {
             let long = clock(Some(&log), 48_000, 2, usb, None, CLOCK_EARLY_S + 0.5);
             assert_eq!(
                 long.unwrap_err(),
-                format!("clock log has {lines} usable entries; need 3"),
+                format!("clock log has {has}; need 3"),
                 "{usb:?}"
             );
         }
