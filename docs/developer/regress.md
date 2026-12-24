@@ -212,7 +212,10 @@ beat-time equivalence remain separate; the three ignored legacy cases stay ignor
 `a_replayed_real_take_matches_session` among them. Live is checked against a
 file's reading over the same interval by the active
 `live_matches_analyze_on_real_takes` (#1327, see
-[validation](../research/validation.md)).
+[validation](../research/validation.md)), and over the first 200 s of every
+scored take by
+`live_readings_of_the_corpus_are_within_tolerance_of_the_reopened_take`
+([math standards, section 16](math-standards.md#16-live-against-the-reopened-take)).
 
 CI sets `TIMEGRAPHER_REQUIRE_CORPUS=1` and `TIMEGRAPHER_CORPUS` to the pinned
 checkout. The test rejects an unset or invalid root, missing/ambiguous manifest

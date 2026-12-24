@@ -420,9 +420,10 @@ enum Command {
         #[arg(long, default_value_t = 10.0, value_parser = parse_positive)]
         reading: f64,
         /// Hours since the watch was last fully wound when the take
-        /// started (for the 0 h / 24 h comparison). Left out, the wind is
-        /// not given: hours are from the take's start, never taken as
-        /// hours since full wind.
+        /// started (for the 0 h / 24 h comparison). Left out, it is
+        /// the take's session file's; with neither, the wind is not given
+        /// and hours are from the take's start, never taken as hours since
+        /// full wind.
         #[arg(long, value_parser = parse_non_negative)]
         wind_h: Option<f64>,
         /// Count the distributions over stretches of this many minutes as

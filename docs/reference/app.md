@@ -182,7 +182,17 @@ to that position, the status bar saying so until it is there. The card
 takes the position at the pick; while listening, the turn is masked
 (hatched on the Paper Strip as it goes) and the watch settles from the
 stand's arrival, so nothing heard while it turns counts for either
-position (#3265). A turn the stand can't make says "The stand couldn't
+position (#3265). A Positions or Dynamic Poise Test whose stand turns the
+watch does the same from each turn's start to its arrival, the first with
+"Position not known" where the stand's isn't known, and the take keeps
+those masks (#3749). Where listening runs behind the microphone, a turn
+ends for the app, here and in every test, only once the sound up to the
+stand's arrival is taken in, so none from before it is filed under the
+new position (#3709), and the card and the Stand pane say **Arrived,
+catching up** meanwhile, a test's row **Catching up…**, and its cards
+**Masked** with no figure. A watch moved by hand while listening runs
+behind has the sound still to come masked, and settles after it. A turn
+the stand can't make says "The stand couldn't
 turn the watch" on the status bar, with why in the whole message, and
 stops listening, and the take keeps no visit to the position picked
 (#3515). While a test or a plan uses the stand, or with no stand,
@@ -205,7 +215,8 @@ is masked, "Position not known" on the strip, and the reading cards say
 "Position Not Known". A take saved before any pick names no position; one
 saved after names those picked. The Stand pane says "Not known" too, and so do the card and All Clear
 while the E-STOP holds the stand part way through a first turn; part way
-through a later one, the card does until All Clear. A
+through a later one, the card does until All Clear. A Power Reserve run
+whose stand fails listens on, the card saying "Not known" (#3761). A
 test or plan that turns the stand to its first position starts as usual;
 a Complication Test, a Power Reserve Test in the current position and a
 plan beginning with one can't start until a position is picked. Set Up
@@ -270,6 +281,13 @@ thread (`TestStand::ask_details`), so its port is never opened twice; one
 nobody holds is opened, read and closed on a thread of its own, and a
 turn that starts meanwhile waits for that read; while Set Up holds it,
 nothing reads it. A read that fails says why where the values would be.
+Values read before the stand's last turn are never shown once it is
+still, nor a drawing of another pose: the pane waits for the next
+(#3707). While a test, a run or a plan sets the position, a read
+(made only with **Details** open) more
+than 2° from it (core's `stand::turn::rests_at`) makes it not known, in
+the pane and on the Current Position card, until the next turn arrives,
+and the stand is drawn where it reads (#3708).
 **Copy Details** copies core's `Details::text` (the software line, the
 read as `stand read` prints it, the stand's Set Up settings) for a bug
 report, and reads **Copied** for 1 s.
@@ -611,7 +629,9 @@ under it its calibre, beat rate, lift angle and added fields, with
   entry in it read together, as the Bench reads the whole take there
   (core's `library::reading`, #2121); worked out from the take's sound the first
   time the list shows it (about a minute for a 9 hour take, the row
-  blank until then, its hover saying it is being read), then kept. The
+  blank until then, its hover saying it is being read), then kept. A take
+  read with no figure to give shows a dim "—" in each of the three, its hover
+  saying why ("Heard at 21600 bph, not at the beat rate set", #3744). The
   take opened shows the same reading on its cards at its end, to the last
   bit, where the Average Over holds the whole stretch it reads and a
   watch is heard there (core's `LiveReading::at_whole_end`, #2073).
@@ -714,7 +734,8 @@ and Delete… are greyed out on the take the Bench is
 recording into. On one another station is recording, the status bar
 names the station to press Stop on, and on one being played says to
 press Stop first, with no question asked (#2870). On one still being
-saved, Move To waits, saying "… moves to … once it is saved.", and Delete…
+saved, Move To waits, saying "… moves to … once it is saved.", as does each
+other take asked for meanwhile (#3678), and Delete…
 changes nothing and says to wait (#3663).
 **Note…** opens **Take Note**:
 one box of several lines, filled with the take's note, Return making a
@@ -1190,10 +1211,14 @@ ends. The pane then shows the caption (`run_down::caption`: the true seconds
 from the wind, `run_down::run_s`, the last Cycle's own power reserve where it
 has one, worded by `power_reserve::run_text`) and each Cycle's hours placed at
 their hours since the wind (`placed_hours`, by `hours_since_wind`; a take with
-no wind given is left out), the caption there adding what those hours are the
-mean of (`run_down::hours_caption`: "· Mean of 6 positions"), rows named
-"20.3–21.3 h" and gaps between takes left as gaps. Once the run is read the Isochronism pane comes into view, its
-row grown to show its plot as an opened run's take grows it; until then it says
+no wind given is left out), the exact time from the wind in the
+take's results used before the session file's tenth of an hour (#3747); the
+caption there adding what those hours are the mean of
+(`run_down::hours_caption`: "· Mean of 6 positions"), rows named "20.3–21.3 h"
+and gaps between takes left as gaps. Where the Cycles differ in it, each row
+says its own instead, "20.3–21.3 h · DU" or "20.3–21.3 h · 6 positions"
+(`Placed::label`, #3748). Once the run is read the Isochronism pane comes into
+view, its row grown to show its plot as an opened run's take grows it; until then it says
 the same reading line. It shows the run's own caption, which counts the takes read,
 then, as the Power Reserve pane does, any step not read: its take no longer in
 the watch's folder, or a Cycle through several positions cut before its results
@@ -1216,7 +1241,7 @@ Up, where the test begins (with a stand on the station it goes on saying
 where the stand is, which Start Test turns, #3446), and the status bar says "Positions Test ·
 … · Ready" (the Listen card says Ready beside Start Test; New Test in any test pane shows the readings if View has them hidden, so Start Test is in view). **Start Test** on the Listen card then starts it;
 **Cancel Test**, in New Test's place, leaves the Bench as it was, the
-Position card back where it was; so does Throw Away on the test's take (with a stand, the card stays where the stand has the watch, #3447). Beside New Test, a **Positions** menu (showing 6, 10 or My List with its count) picks the six or ten positions, ten adding the four 45° stops in the Dynamic Poise turn order, or **My List**; kept in the settings, greyed while a test runs and for a 24-hour half, which runs its full-wind test's list. Its **Edit My List…** opens a sheet that lists My List's stops in order, each with its name and under it "Position" or "Typed: tilt <t>°, rotation <r>°", with ↑, ↓ and Remove; **Add a Position** adds a named position not yet in the list, and **Add Angles…** (with a stand on the station) adds tilt and rotation angles under a name, refused with the stand's limit when its servos can't reach them. Save List keeps the list in the settings. A test of a list holding typed angles needs a stand on the station, which turns the watch to them; without one, My List is greyed in the menu with the hover "Typed angles need a stand: set one up on this station first". Each typed stop is a row of its own, never one of the named positions even on one's angles, and in no horizontal or vertical figure; its row and steps give its name, and where the watch goes, its angles ("at Wrist Out (tilt 30°, rotation 90°)"). The charts draw each typed stop a lane of its own, under Typed after Horizontal and Vertical, in the order read. Add Angles takes a name of at most 24 characters. A kept My List holding typed angles opens on Six where the station has no stand, saying so in the status bar. The take's session file and results keep it by its name and angles, `Wrist Out (tilt 30°, rotation 90°)`, so the table, the 24-hour half, the reports and a reopened take all have its row. A take of a My List test opens on its own table as the test kept it, as a 24-hour half does. For a
+Position card back where it was; so does Throw Away on the test's take (with a stand, the card stays where the stand has the watch, #3447). Beside New Test, a **Positions** menu (showing 6, 10 or My List with its count) picks the six or ten positions, ten adding the four 45° stops in the Dynamic Poise turn order, or **My List**; kept in the settings, greyed while a test runs and for a 24-hour half, which runs its full-wind test's list. Its **Edit My List…** opens a sheet that lists My List's stops in order, each with its name and under it "Position" or "Typed: tilt <t>°, rotation <r>°", with ↑, ↓ and Remove; **Add a Position** adds a named position not yet in the list, and **Add Angles…** (with a stand on the station) adds tilt and rotation angles under a name, refused with the stand's limit when its servos can't reach them. Save List keeps the list in the settings. A test of a list holding typed angles needs a stand on the station, which turns the watch to them; without one, My List is greyed in the menu with the hover "Typed angles need a stand: set one up on this station first". Each typed stop is a row of its own, never one of the named positions even on one's angles, and in no horizontal or vertical figure; its row and steps give its name, and where the watch goes, its angles ("at Wrist Out (tilt 30°, rotation 90°)"). The charts list each group's positions in the order of the table beside them: the test's own, or the card's for This Take. The charts draw each typed stop a lane of its own, under Typed after Horizontal and Vertical, in the order read. Add Angles takes a name of at most 24 characters. A kept My List holding typed angles opens on Six where the station has no stand, saying so in the status bar. The take's session file and results keep it by its name and angles, `Wrist Out (tilt 30°, rotation 90°)`, so the table, the 24-hour half, the reports and a reopened take all have its row. A take of a My List test opens on its own table as the test kept it, as a 24-hour half does. For a
 watch, **Wind** picks **Full Wind** (just after winding) or **24 Hours
 After**, set against a full-wind test picked each time in **Compare
 With**: it lists the watch's own full-wind tests from 12 to 36 hours ago,
@@ -1320,6 +1345,17 @@ positions test:
   figures; only its Duration counts down. A 45° stop is listed from its
   mark. Stopped or opened there is no countdown, and a guided test's row
   keeps its own "Settling…" (#2966).
+- **A run turned through positions on a stand** settles after each turn as
+  a move does, the first turn from Start Test too (#3484, #3720): from the
+  turn's start to the end of the Settle the
+  cards say "Settling, 5 s", the strip has its Settling band, and no
+  reading or trend point uses those beats or reaches back across them
+  (core `power_reserve::cycle::settlings`). After a turn that failed they
+  settle once more, then read on. The take keeps that stretch, or that of
+  a turn the run was stopped in, as `cycle.lost_s` in `power-reserve.json`;
+  its end can lie past the end of the take.
+  While the stand asks, before that first turn, whether it matches its
+  drawing, the cards and the strip say "Position Not Known" instead.
 - **Info**, pinned at the toolbar's right, opens a panel with those two
   rules, what Duration leaves out and when a position shows readings
   (#1528). It stays open or shut across launches.
@@ -2956,7 +2992,8 @@ station's colour: its icon (a mic stand with servos once a servo stand
 is paired, else a cradle mic; not a button, its hover says which), its
 name to edit ("Station 1" until changed; empty, the station is called by
 its number) with a pencil 6 points after its text, which selects the
-whole name to type over and hides while the name is edited, "Listening"
+whole name to type over and hides while the name is edited (a name too
+long for the header ends in "…", whole in its hover), "Listening"
 (its tab listens), "● Listening for Settings" (below) or "Not listening"
 (the reason its microphone didn't open in the hover), its seven colour
 dots (under the name on a card below 540 points wide), and a **headphones
@@ -2984,8 +3021,8 @@ serves one station; a microphone a station keeps that the menu doesn't
 offer is still named: by name and id when it is listed only under Show
 Every Input, else "(not connected)" after it once the inputs are listed;
 an input that won't open, or stops, says its cause in one line, as
-core words it (`capture::error_cause`: "This input is busy or
-missing.", "The computer fell behind reading this input.", "The sound
+core words it (`capture::error_cause`: "This microphone isn't
+connected.", "This input is busy or missing.", "The computer fell behind reading this input.", "The sound
 card refused this input.", …; else "Can't open the input." or "Input
 stopped."), the whole message in its hover),
 **Level** (below), **Stand** (a paired stand is
@@ -3889,7 +3926,8 @@ A sound file on its own is read at the rate Auto finds in it. A part of 10 s or 
 heard at another beat rate is left out of the readings, as a mask is, and
 named with its times. A card there says that beat rate where a figure would
 be ("21600 bph Heard"). To read the other watch, set the beat rate to its
-own in the opened take: then the first one's part is left out and named. A watch at twice or
+own, in the take just stopped or opened: its sound is read again at that rate
+(#3692), and the first one's part is left out and named. A watch at twice or
 half the take's beat rate can't be told apart. A take kept as its analysis
 only while it was recorded names none.
 

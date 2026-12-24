@@ -279,9 +279,7 @@ impl TimegrapherApp {
             c.sample_rate,
             format!("{label} at {} Hz, {}-bit", c.sample_rate, c.bits),
         );
-        self.bench.recording.opened_at = Instant::now();
-        self.bench.recording.audio_at = None;
-        self.bench.recording.gaps = None;
+        self.bench.recording.input_opened();
         self.bench.session.listen();
         let input = clockstore::InputId {
             id: c.device_id.clone(),
@@ -340,14 +338,19 @@ impl TimegrapherApp {
             Err(e) => return self.error(e.to_string()),
         };
         if let Some(l) = self.bench.recording.live.as_mut() {
+            let had = !l.beats().is_empty();
             l.skip(paused);
+            let let_go = had && l.beats().is_empty();
             self.bench.session.resumed_at(l.duration_s());
+            if let_go {
+                // They were the stopped sound's, read again (#3692).
+                self.bench.recording.anchor = None;
+                self.clear_trends();
+            }
         }
         // A settling begun at Resume is left out, too.
         self.mask_engine();
-        self.bench.recording.opened_at = Instant::now();
-        self.bench.recording.audio_at = None;
-        self.bench.recording.gaps = None;
+        self.bench.recording.input_opened();
         self.bench.panes_view.strip_end = None;
         self.message = None;
         applog::info(&format!("microphone resumed at {} Hz", c.sample_rate));

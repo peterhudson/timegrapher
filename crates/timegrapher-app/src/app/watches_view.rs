@@ -43,9 +43,10 @@ pub(super) struct WatchesView {
     pub(super) take_ask: Option<watches::Ask>,
     /// The Take Note window on a take, while it is open (#2222).
     pub(super) take_note: Option<crate::take_note::NoteForm>,
-    /// A take asked to move to another watch (by its id) while it was
-    /// read for the Watches list: moved once that read ends (#3311).
-    pub(super) move_waiting: Option<(std::path::PathBuf, String)>,
+    /// The takes asked to move while they were saved or read, each with
+    /// the last watch asked for (by its id): moved once that ends (#3311,
+    /// #3678).
+    pub(super) moves_waiting: Vec<(std::path::PathBuf, String)>,
     /// The takes' own readings the Watches list shows, worked out on a
     /// thread of their own.
     pub(super) take_readings: watches::TakeReadings,
@@ -76,7 +77,7 @@ impl Default for WatchesView {
             watch_form: None,
             take_ask: None,
             take_note: None,
-            move_waiting: None,
+            moves_waiting: Vec::new(),
             take_readings: watches::TakeReadings::default(),
             thumbs: Default::default(),
             folded: Default::default(),
