@@ -95,9 +95,10 @@ impl TimegrapherApp {
 
     pub(super) fn reset_session(&mut self, sample_rate: u32, label: String) {
         // Never throw away the sound a save is still copying.
+        let knew = self.saved_copy_gone();
         self.wait_for_save();
         self.take_thrown_away();
-        self.bench.session.discard_recording();
+        self.let_go_of_sound(knew);
         self.bench.session.clear();
         self.bench.recording.due.clear();
         self.bench.recording.crashes = None;
@@ -474,9 +475,10 @@ impl TimegrapherApp {
         }
         // An input still opening counts: its session is the one cleared.
         let listening = (self.running() && self.bench.session.mic()) || self.opening_input();
+        let knew = self.saved_copy_gone();
         let close_error = self.stop_to_let_go();
         self.take_thrown_away();
-        self.bench.session.discard_recording();
+        self.let_go_of_sound(knew);
         self.bench.session.clear();
         self.bench.recording.live = None;
         self.bench.recording.take_no += 1;
@@ -812,6 +814,7 @@ impl TimegrapherApp {
         // The take's folder is made as it is named, so no other take
         // started this minute is given it (#1862).
         if let Err(e) = r.claim_first_copy(takes, &name) {
+            self.look_at_saved_copy();
             return self.error(format!(
                 "Saving the recording failed\nThe take's folder couldn't be made: {e}"
             ));
@@ -907,6 +910,7 @@ impl TimegrapherApp {
             Ok(p) => p,
             Err(e) => {
                 self.keep_cycle_results();
+                self.look_at_saved_copy();
                 return self.error(format!("Saving the recording failed: {e}"));
             }
         };
@@ -1101,6 +1105,7 @@ impl TimegrapherApp {
             ));
         }
         self.bench.keeping.close_after_save = false;
+        self.look_at_saved_copy();
         // A move waiting for it is off, or its message would hide this one.
         (self.watches_view.moves_waiting).retain(|(take, _)| !dest.starts_with(take));
         if streamed == Streamed::Yes {

@@ -1505,6 +1505,158 @@ fn a_take_deleted_while_recorded_into_is_put_back_by_its_next_write() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// #3897, Felix 89: the folder a take records into goes and can't be made
+/// again. Its station removed, or the app quit, listening or stopped first,
+/// the recording's own copy is the only one, and the next start offers all
+/// of it. The question says so.
+#[test]
+fn the_only_copy_of_a_take_is_offered_again() {
+    type End = fn(&mut TimegrapherApp);
+    let quit: End = |a| eframe::App::on_exit(a, None);
+    let remove: End = |a| {
+        a.add_station();
+        a.station_tabs_settled();
+        a.remove_station_asked(0);
+        assert_eq!(a.confirm.take(), Some(Confirm::CloseBench), "asked");
+        if a.running() {
+            let said = a.close_bench_text();
+            assert!(said.ends_with(dialogs::TAKE_NOT_SAVING), "{said}");
+        } else {
+            assert!(a.confirm_text(None, false, false).contains("0:06"));
+        }
+        a.close_bench_now(false);
+        assert_eq!(a.stations.len(), 1, "removed");
+    };
+    let ends = [
+        ("remove", remove, false),
+        ("stop-remove", remove, true),
+        ("quit", quit, false),
+        ("stop-quit", quit, true),
+    ];
+    for (tag, end, stopped) in ends {
+        let name = format!("only-copy-{tag}");
+        let (mut app, base, take, _tx) = recording_into_its_take(&name, |_| {});
+        let r = app.bench.session.recorder.as_mut().unwrap();
+        r.write(&silence(3, 3)).unwrap();
+        let takes = take.parent().unwrap();
+        std::fs::remove_dir_all(takes).unwrap();
+        std::fs::write(takes, "in its place").unwrap();
+        if stopped {
+            app.stop_listening();
+            app.wait_for_save();
+            assert!(app.line_pick_asks(), "{tag}: a new Listen asks first");
+        }
+        end(&mut app);
+        let said = app.message.as_ref().map(|m| m.0.clone());
+        assert!(said.is_some_and(|m| m.contains("failed")), "{tag}: said");
+        let kept = unsaved::kept_sounds(&base.join("unsaved"));
+        let lengths: Vec<_> = kept.iter().map(|k| k.duration_s).collect();
+        assert_eq!(lengths, [Some(6.0)], "{tag}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// #3897: so is a take deleted since it was saved whole and nobody has
+/// looked, and one whose folder is there but whose last save failed, for
+/// however little it lacks. One saved whole leaves nothing behind.
+#[test]
+fn a_quit_keeps_what_the_take_lacks() {
+    for (tag, kept) in [("whole", 0), ("deleted", 1), ("last-save", 1)] {
+        let name = format!("quit-lacks-{tag}");
+        let (mut app, base, take, _tx) = recording_into_its_take(&name, |_| {});
+        let r = app.bench.session.recorder.as_mut().unwrap();
+        r.write(&silence(2, 3)).unwrap();
+        if tag == "last-save" {
+            // Its session file can't be put in place.
+            std::fs::remove_file(take.join(MANIFEST)).unwrap();
+            std::fs::create_dir_all(take.join(MANIFEST).join("in its place")).unwrap();
+        }
+        app.stop_listening();
+        app.wait_for_save();
+        let failed = app.message.as_ref().is_some_and(|m| m.0.contains("failed"));
+        assert_eq!(failed, tag == "last-save", "{tag}: {:?}", app.message);
+        if tag == "deleted" {
+            std::fs::remove_dir_all(&take).unwrap();
+        }
+        eframe::App::on_exit(&mut app, None);
+        let found = unsaved::kept_sounds(&base.join("unsaved"));
+        assert_eq!(found.len(), kept, "{tag}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// #3897, Walter 299: the window closed on a take whose folder went a
+/// moment before. Its last save fails, so the quit asks, and no answer is
+/// taken as given: whatever ends the app then, the only copy stays.
+#[test]
+fn closing_on_a_take_whose_folder_went_asks_and_keeps_it() {
+    for (more_s, asks) in [(1, false), (4, true)] {
+        let name = format!("close-gone-{more_s}");
+        let (mut app, base, take, _tx) = recording_into_its_take(&name, |_| {});
+        let r = app.bench.session.recorder.as_mut().unwrap();
+        r.write(&silence(more_s, 3)).unwrap();
+        let takes = take.parent().unwrap();
+        std::fs::remove_dir_all(takes).unwrap();
+        std::fs::write(takes, "in its place").unwrap();
+        let ctx = egui::Context::default();
+        for _ in 0..2 {
+            let mut input = egui::RawInput::default();
+            let root = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+            root.events.push(egui::ViewportEvent::Close);
+            let _ = ctx.run(input, |ctx| app.close_requests(ctx));
+        }
+        assert!(!app.running(), "{name}: stopped");
+        let asked = (app.confirm == Some(Confirm::Quit), app.may_close);
+        assert_eq!(asked, (asks, false), "{name}");
+        eframe::App::on_exit(&mut app, None);
+        let found = unsaved::kept_sounds(&base.join("unsaved"));
+        let lengths: Vec<_> = found.iter().map(|k| k.duration_s).collect();
+        assert_eq!(lengths, [Some((3 + more_s) as f64)], "{name}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// #3897: a take gone since anyone looked is found gone only as its session
+/// ends: by New Session, by another take opened or listened to, or by an
+/// answer given while the take was there. Nobody was asked about the only
+/// copy, so it stays. A take still there, or known gone and answered,
+/// leaves nothing.
+#[test]
+fn a_take_found_gone_as_its_session_ends_is_kept() {
+    type End = fn(&mut TimegrapherApp);
+    let new: End = |a| a.new_session();
+    let another: End = |a| a.reset_session(48000, "another".into());
+    let answered: End = |a| a.bench_exit(true);
+    let ends = [
+        ("new", new),
+        ("new-listening", new),
+        ("another", another),
+        ("answered", answered),
+    ];
+    for (tag, end) in ends {
+        for (deleted, known, kept) in [(false, false, 0), (true, false, 1), (true, true, 0)] {
+            let name = format!("found-gone-{tag}-{deleted}-{known}");
+            let (mut app, base, take, _tx) = recording_into_its_take(&name, |_| {});
+            if tag != "new-listening" {
+                app.stop_listening();
+                app.wait_for_save();
+            }
+            if deleted {
+                std::fs::remove_dir_all(&take).unwrap();
+            }
+            if known {
+                window_back(&mut app);
+                assert_eq!(app.unsaved_s(), 3.0, "{name}");
+            }
+            end(&mut app);
+            let found = unsaved::kept_sounds(&base.join("unsaved"));
+            let lengths: Vec<_> = found.iter().map(|k| k.duration_s).collect();
+            assert_eq!(lengths, vec![Some(3.0); kept], "{name}");
+            let _ = std::fs::remove_dir_all(&base);
+        }
+    }
+}
+
 /// The same with an hour the take held alone: its next write is refused
 /// rather than putting back part of it, the status bar says it can't be
 /// saved, and the refusal isn't tried again every frame (#2060).

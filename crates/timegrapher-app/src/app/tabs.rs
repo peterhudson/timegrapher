@@ -778,10 +778,11 @@ impl TimegrapherApp {
             return self.remove_station(i);
         };
         self.show_bench(tab);
+        self.look_at_saved_copy();
         self.station_removing = Some(i);
         match self.close_asks() {
             true => self.confirm = Some(Confirm::CloseBench),
-            false => self.close_bench_now(true),
+            false => self.close_bench_now(false),
         }
     }
 
@@ -804,7 +805,7 @@ impl TimegrapherApp {
         self.station_removing = None;
         match self.close_asks() {
             true => self.confirm = Some(Confirm::CloseBench),
-            false => self.close_bench_now(true),
+            false => self.close_bench_now(false),
         }
     }
 

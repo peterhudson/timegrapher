@@ -165,6 +165,35 @@ impl TimegrapherApp {
         }
     }
 
+    /// Look again at whether the session's take still holds its sound, as
+    /// [`Recorder::look_at_saved_copy`] does: when a save fails, and before
+    /// the session's own copy is let go (#3897).
+    pub(super) fn look_at_saved_copy(&mut self) {
+        if let Some(r) = self.bench.session.recorder.as_mut() {
+            r.look_at_saved_copy();
+        }
+    }
+
+    /// Whether the session's take was found, when last looked at, no longer
+    /// to hold its sound.
+    pub(super) fn saved_copy_gone(&self) -> bool {
+        (self.bench.session.recorder.as_ref()).is_some_and(Recorder::saved_copy_gone)
+    }
+
+    /// Let go of the session's own copy of its sound, for a new session.
+    /// Its take is looked at first: `knew` says whether it was known gone
+    /// when the user could be asked, and one found gone since leaves the
+    /// only copy, which nobody was asked about, for the next start to offer
+    /// back (#3897).
+    pub(super) fn let_go_of_sound(&mut self, knew: bool) {
+        self.look_at_saved_copy();
+        if self.saved_copy_gone() && !knew {
+            applog::warn("the take is gone from its folder: its sound is kept for the next start");
+            self.bench.session.keep_recording();
+        }
+        self.bench.session.discard_recording();
+    }
+
     /// Refuse a save, saying why, when hours the session kept in its take
     /// alone are gone with it (Desmond on #2046): it can't be saved whole
     /// anywhere, and a save would fail part way. The first line is short
@@ -174,9 +203,7 @@ impl TimegrapherApp {
             return false;
         }
         // The status bar says so too, not "Saved" beside it (#2052).
-        if let Some(r) = self.bench.session.recorder.as_mut() {
-            r.look_at_saved_copy();
-        }
+        self.look_at_saved_copy();
         self.error(format!("This sound can't be saved\n{HOURS_GONE}"));
         true
     }
@@ -199,12 +226,7 @@ impl TimegrapherApp {
             if t.elapsed() < STREAM_RETRY {
                 return;
             }
-            let gone = self
-                .bench
-                .session
-                .recorder
-                .as_ref()
-                .is_some_and(Recorder::saved_copy_gone);
+            let gone = self.saved_copy_gone();
             // Felix on #2063: only a write that would be refused waits on;
             // one the take's deletion alone stopped puts the take back.
             if gone && !self.saved_hours_reachable() {

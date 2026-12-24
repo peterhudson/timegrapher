@@ -3166,7 +3166,8 @@ impl TimegrapherApp {
         }
         // Closing the window on a take recording into its folder: Stop,
         // which saves the last seconds, then close once that is written.
-        // Nothing is unsaved, so nothing is asked.
+        // Nothing is unsaved then, so nothing is asked, unless that save
+        // failed (#3897).
         if ctx.input(|i| i.viewport().close_requested())
             && self.library_moving.is_none()
             && self.streams()
@@ -3177,7 +3178,6 @@ impl TimegrapherApp {
         }
         if self.closes_after_save() {
             self.bench.keeping.close_after_save = false;
-            self.may_close = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         // Closing the window while a save is written waits for it: the
