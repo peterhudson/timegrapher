@@ -671,10 +671,7 @@ impl TimegrapherApp {
         });
         match begun {
             Ok(run) => r.run = run,
-            Err(e) => {
-                self.error(format!("Couldn't note the plan's step {}: {e}", i + 1));
-                return self.stop_plan_at(now);
-            }
+            Err(e) => return self.stop_plan_unnoted(i, now, &e),
         }
         let step = r.run.plan.steps[i].clone();
         let over = r.run.steps[i].ended.is_some();
@@ -742,10 +739,7 @@ impl TimegrapherApp {
         let at = utc_of(now);
         match store::update_run(&r.path, |run| run.skip(i, &at, mean_deg)) {
             Ok(run) => r.run = run,
-            Err(e) => {
-                self.error(format!("Couldn't note the plan's step {}: {e}", i + 1));
-                return self.stop_plan_at(now);
-            }
+            Err(e) => return self.stop_plan_unnoted(i, now, &e),
         }
         self.scan_library();
     }
@@ -900,10 +894,7 @@ impl TimegrapherApp {
                 // The Takes list's copy of the run keeps up (Vernon 273).
                 self.scan_library();
             }
-            Err(e) => {
-                self.error(format!("Couldn't note the plan's step {}: {e}", i + 1));
-                self.stop_plan_at(now);
-            }
+            Err(e) => self.stop_plan_unnoted(i, now, &e),
         }
     }
 
@@ -964,6 +955,8 @@ impl TimegrapherApp {
             return;
         };
         let at = utc_of(now);
+        let why = r.stop_why.take();
+        r.stopped_why.clone_from(&why);
         match store::update_run(&r.path, |run| run.stop(&at, take.as_deref())) {
             Ok(run) => r.run = run,
             Err(e) => {
@@ -972,12 +965,12 @@ impl TimegrapherApp {
                 // the next launch ends the run in it.
                 let _ = r.run.stop(&at, take.as_deref());
                 r.stop_unwritten = Some(Instant::now());
-                return self.error(format!("Couldn't note that the plan stopped: {e}"));
+                let unnoted = format!("Couldn't note that the plan stopped: {e}");
+                return self.error(match why {
+                    Some(why) => format!("{why}\n{unnoted}"),
+                    None => unnoted,
+                });
             }
-        }
-        let why = r.stop_why.take();
-        if let Some(why) = &why {
-            r.stopped_why = Some(why.clone());
         }
         // The Takes list's copy of the run keeps up (Vernon 273).
         self.scan_library();
@@ -1044,6 +1037,15 @@ impl TimegrapherApp {
             r.stop_why.get_or_insert(why);
         }
         self.stop_plan_at(now);
+    }
+
+    /// The plan stops as its file couldn't be told of step `i`, `e` why.
+    fn stop_plan_unnoted(&mut self, i: usize, now: f64, e: &str) {
+        // Why alone: the pane has no room for the file's whole path.
+        let file = (self.bench.test.plan_run.as_ref()).map(|r| format!("{}: ", r.path.display()));
+        let e = file.and_then(|f| e.strip_prefix(&f)).unwrap_or(e);
+        let why = format!("Couldn't note the plan's step {}: {e}", i + 1);
+        self.stop_plan_because(now, format!("{}\n{why}", plan::words::PLAN_STOPPED));
     }
 
     /// Whether a step's take is being made now: a guided test under way,

@@ -139,6 +139,7 @@ Every take made so far is kept, whatever ends a plan.
 | The stand moved during a Cycle's visit | Leaves that visit out and goes on to the next position. The step's row says so: "Left out a Dial Down visit: the stand moved during it". |
 | It moved in two visits in a row, or can't be read | The stand turns no more. A Cycle **until it stops** goes on without it; any other ends the plan. |
 | The stand can't turn the watch, the input or the recording fails, a Cycle reaches 80 h before its Until is met, a Positions Test or Dynamic Poise hears no regular beat in any position, or a 24 Hours After step has no Full Wind test from this run to compare with | Stops, saying why. |
+| A step's end can't be noted because the disk is full | Stops, saying why in the pane. Its stop is written once there is room. |
 | The computer lost power, or the app crashed | The plan can't be taken up again. The next launch ends it where it got to, and its row in the Watches view says how far that was: "Stopped · 2 of 5 steps done". |
 
 ## Reading the Whole Run

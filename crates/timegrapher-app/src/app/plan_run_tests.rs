@@ -5245,6 +5245,50 @@ fn a_stop_written_later_names_the_steps_take() {
     assert!(b.watch_dir.join(library::TAKES).join(take).is_dir());
 }
 
+/// The pane says why a plan stopped though its stop couldn't be written
+/// either: the recording failing on a full disk, and a step's end that
+/// couldn't be noted (#3868).
+#[test]
+fn the_pane_says_why_a_plan_stopped_with_the_disk_full() {
+    let why = |b: &Bench| {
+        let rows = b.app.running_rows_at(T0 + H).unwrap();
+        rows.stopped_why.expect("the pane says why")
+    };
+    let mut b = bench("why-recording", &[four_steps()]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the test began", |a| a.guided_running());
+    run_file_out(&b);
+    b.app.recording_failed("no space left on device".into());
+    b.until(T0 + 60.0, "the plan stopped", |a| !a.plan_running_at(T0));
+    b.until(T0 + 60.0, "noted here", |a| a.stop_retry_in().is_some());
+    let said = why(&b);
+    assert!(said.starts_with("The plan stopped\n"), "{said}");
+    assert!(said.contains("no space left on device"), "{said}");
+    let message = b.app.message.clone().unwrap().0;
+    assert!(message.starts_with(&said), "{message}");
+    let unnoted = "\nCouldn't note that the plan stopped: ";
+    assert!(message.contains(unnoted), "{message}");
+
+    let mut b = bench("why-note", &[four_steps()]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the test began", |a| a.guided_running());
+    run_file_out(&b);
+    b.app.stop_test();
+    b.until(T0 + 60.0, "noted here", |a| a.stop_retry_in().is_some());
+    let said = why(&b);
+    let first = "The plan stopped\nCouldn't note the plan's step 1: ";
+    assert!(said.starts_with(first), "{said}");
+    assert!(!said.contains("plan-runs"), "why, not the file: {said}");
+
+    // A step's beginning that couldn't be noted.
+    let mut b = waiting_a_day("why-begin");
+    run_file_out(&b);
+    b.app.plan_tick_at(T0 + 25.0 * H);
+    let said = why(&b);
+    let second = "The plan stopped\nCouldn't note the plan's step 2: ";
+    assert!(said.starts_with(second), "{said}");
+}
+
 /// A test plan stopped before any sound came leaves no take in the watch
 /// and says nothing of one: its first step a Positions Test, or a Cycle
 /// with its sound or its analysis alone kept (#3861).
