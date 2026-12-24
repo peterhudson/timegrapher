@@ -1824,6 +1824,20 @@ mod catalogue_tests {
         .unwrap();
         assert!(train.calibre.as_ref().unwrap().bph.is_none());
         assert!(train.wheels(28800).is_empty(), "no escape wheel is guessed");
+        // The row's own teeth name it, even with no wheel or beat rate given.
+        partial.custom.push(
+            serde_json::from_value(json!({"name":"Teeth","escape_teeth":20,"wheels":[]})).unwrap(),
+        );
+        let train = Train {
+            calibre: Some("Teeth"),
+            escape_teeth: None,
+        }
+        .resolve_with(&partial)
+        .unwrap();
+        assert_eq!(
+            pairs(train.wheels(28800)),
+            [("escape wheel".to_string(), 5.0)]
+        );
     }
 }
 
