@@ -764,12 +764,14 @@ jobs:
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
               summary.write(report)
           PY
-      # The audio is about 10 GB. The runner image's Android SDK, .NET and
-      # CodeQL bundle, which these jobs never use, make room.
+      # The audio is about 10 GB. On a runner short of room, the image's
+      # Android SDK, .NET and CodeQL bundle go, which these jobs never use.
+      # That took 1.5 to 4 minutes a job on runners with 85 GB free (#3790).
       - name: Make disk room for the corpus audio
         if: steps.changes.outputs.full != 'false' && runner.environment == 'github-hosted'
         run: |
           df -h / | tail -1
+          [ "$(df --output=avail -BG / | tail -1 | tr -dc 0-9)" -lt 40 ] || exit 0
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache/CodeQL
           df -h / | tail -1
       # Fetched from the corpus's releases in each job (about 3 minutes), not
@@ -812,13 +814,6 @@ jobs:
         run: |
           set -o pipefail
           ./target/release/timegrapher regress corpus --fetch --smoke --baseline regress/baseline.json --quiet | tee regress.txt
-      # The engine check fetches the audio as it reads. The app and MCP checks
-      # fetch the same files and check each one's SHA-256, reading no take
-      # (--fetch-only): the engine check's full read took about 9 min on the
-      # workstation (agents#47).
-      - name: Fetch the corpus audio
-        if: matrix.check != 'engine' && steps.changes.outputs.full != 'false'
-        run: ./target/release/timegrapher regress corpus --fetch-only --smoke --baseline regress/baseline.json --quiet
       # On a pull request the app and MCP checks read a cut of the corpus:
       # each take's first three sound files and its last (about 8 h of
       # audio in all, not 31). Every push to main reads every file, and the CI
@@ -829,6 +824,13 @@ jobs:
         run: |
           python3 .github/ci/cut_corpus.py corpus "$RUNNER_TEMP/corpus-cut" --files 3
           echo "TIMEGRAPHER_CORPUS=$RUNNER_TEMP/corpus-cut" >> "$GITHUB_ENV"
+      # The engine check fetches the audio as it reads. The app and MCP checks
+      # fetch the files they read, only the cut's on a pull request, and check
+      # each one's SHA-256, reading no take (--fetch-only): the engine check's
+      # full read took about 9 min on the workstation (agents#47).
+      - name: Fetch the corpus audio
+        if: matrix.check != 'engine' && steps.changes.outputs.full != 'false'
+        run: ./target/release/timegrapher regress "$TIMEGRAPHER_CORPUS" --fetch-only --smoke --baseline regress/baseline.json --quiet
       # take_context's a_corpus_take_read_at_once_reads_as_each_entry_alone
       # (#1958) reads the example take datejust41_3235_multipos_105min,
       # which regress neither fetches nor reads: its audio, its poise30.toml

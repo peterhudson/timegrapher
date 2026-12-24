@@ -8,7 +8,7 @@ import shlex
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-READS = 'var_os("TIMEGRAPHER_CORPUS")'
+READS = r'\bvar(_os)?\("TIMEGRAPHER_CORPUS"\)'
 
 
 def commands(workflow):
@@ -39,7 +39,7 @@ def corpus_tests(crate):
     for path in sorted(crate.rglob("*.rs")):
         text = path.read_text(encoding="utf-8")
         parts = path.relative_to(crate).with_suffix("").parts
-        for at in [m.start() for m in re.finditer(re.escape(READS), text)]:
+        for at in [m.start() for m in re.finditer(READS, text)]:
             function = re.findall(r"\bfn (\w+)", text[:at])[-1]
             if parts[0] == "src":
                 found.append(("src", "::".join([*parts[1:], function])))
