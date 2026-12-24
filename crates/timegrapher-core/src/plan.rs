@@ -24,6 +24,7 @@
 //! wind, since a run is one wind (#3272, Norm 246, Hugh 199). They are
 //! different quantities (Norm 175 on #3062, Q5).
 
+pub mod picks;
 pub mod run_down;
 pub mod store;
 pub mod takes;
@@ -76,31 +77,41 @@ pub enum RunDownPositions {
     One(String),
     /// DU DD CD CL CU CR, one visit each, round and round.
     CycleSix,
-    /// The Positions Test's own list, round and round.
+    /// The Positions Test's own list, round and round: kept before #3705,
+    /// which gives a step its own positions ([`Plan::fill_positions`]); a
+    /// run already made still says it.
     CycleList,
-    /// The positions the user chose, in their order, round and round:
-    /// Witschi's codes ([`Position::code`]).
+    /// The positions picked ([`picks::kept`]), in their order, round and
+    /// round: Witschi's codes ([`Position::code`]).
     Chosen(Vec<String>),
 }
 
 impl RunDownPositions {
     /// The positions a run goes through, in order, round and round:
     /// `current` alone for [`RunDownPositions::Current`], the one named,
-    /// the six for [`RunDownPositions::CycleSix`], `list` (the Positions
-    /// Test's own list) for [`RunDownPositions::CycleList`], and the
-    /// chosen ones in their order. The one place a choice becomes
-    /// positions, for the Power Reserve pane's Positions menu and a
-    /// plan's Cycle step alike; a code that names no position is left
-    /// out.
-    pub fn positions(&self, current: Position, list: &[Position]) -> Vec<Position> {
+    /// the six for [`RunDownPositions::CycleSix`], and the chosen ones in
+    /// their order. The one place a choice becomes positions, for the
+    /// Positions Test's and the Power Reserve Test's pick and a plan's
+    /// steps alike; a code that names no position is left out, and
+    /// [`RunDownPositions::CycleList`] names none by itself.
+    pub fn positions(&self, current: Position) -> Vec<Position> {
         match self {
             RunDownPositions::Current => vec![current],
             RunDownPositions::One(code) => Position::parse(code).into_iter().collect(),
             RunDownPositions::CycleSix => Position::ALL.to_vec(),
-            RunDownPositions::CycleList => list.to_vec(),
+            RunDownPositions::CycleList => Vec::new(),
             RunDownPositions::Chosen(codes) => {
                 codes.iter().filter_map(|c| Position::parse(c)).collect()
             }
+        }
+    }
+
+    /// The positions picked: as [`RunDownPositions::positions`], none for
+    /// the current position, which names none.
+    pub fn picked(&self) -> Vec<Position> {
+        match self {
+            RunDownPositions::Current => Vec::new(),
+            p => p.positions(Position::CH),
         }
     }
 
@@ -127,7 +138,7 @@ impl RunDownPositions {
 pub const EACH_POSITION_S: f64 = 60.0;
 
 /// Seconds to a stretch of a Cycle held in one position, which its row
-/// doesn't show ([`Step::run_timings`]). "Under" and "has fallen" are read
+/// doesn't show ([`Step::as_run`]). "Under" and "has fallen" are read
 /// on the last three stretches' mean, with no turns between them to space
 /// them out: three of 60 s dip up to 6° under the hour's own mean by
 /// chance, which ends a step falling 5° an hour over an hour early; three
@@ -160,9 +171,14 @@ fn each_default() -> f64 {
     from = "StepFile"
 )]
 pub enum Step {
-    /// A Positions Test at full wind or 24 hours after.
+    /// A Positions Test at full wind, through `positions`, or 24 hours
+    /// after, through its Full Wind step's ([`full_wind_step`]), with none
+    /// of its own. A Full Wind step kept before #3705 has none either:
+    /// [`Plan::fill_positions`] gives a plan's its own.
     PositionsTest {
         wind: Wind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        positions: Option<RunDownPositions>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         settle_s: Option<f64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -198,6 +214,8 @@ pub enum Step {
 enum StepFile {
     PositionsTest {
         wind: Wind,
+        #[serde(default)]
+        positions: Option<RunDownPositions>,
         #[serde(default)]
         settle_s: Option<f64>,
         #[serde(default)]
@@ -239,10 +257,12 @@ impl From<StepFile> for Step {
         match f {
             StepFile::PositionsTest {
                 wind,
+                positions,
                 settle_s,
                 each_s,
             } => Step::PositionsTest {
                 wind,
+                positions,
                 settle_s,
                 each_s,
             },
@@ -273,10 +293,12 @@ impl From<StepFile> for Step {
 }
 
 impl Step {
-    /// A Positions Test at `wind`, with the default timings.
+    /// A Positions Test at `wind`, through the six at full wind, with the
+    /// default timings.
     pub fn positions_test(wind: Wind) -> Step {
         Step::PositionsTest {
             wind,
+            positions: (wind == Wind::FullWind).then_some(RunDownPositions::CycleSix),
             settle_s: Some(settle_default()),
             each_s: Some(each_default()),
         }
@@ -334,9 +356,45 @@ impl Step {
         }
     }
 
+    /// The positions the step keeps of its own: a Cycle's, a Full Wind
+    /// Positions Test's.
+    pub fn own_positions(&self) -> Option<&RunDownPositions> {
+        match self {
+            Step::Cycle { positions, .. } => Some(positions),
+            Step::PositionsTest {
+                wind: Wind::FullWind,
+                positions,
+                ..
+            } => positions.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// The step going through `to`, where it keeps positions of its own.
+    pub fn set_positions(&mut self, to: RunDownPositions) {
+        match self {
+            Step::Cycle { positions, .. } => *positions = to,
+            Step::PositionsTest {
+                wind: Wind::FullWind,
+                positions,
+                ..
+            } => *positions = Some(to),
+            _ => {}
+        }
+    }
+
+    fn is_full_wind_test(&self) -> bool {
+        matches!(
+            self,
+            Step::PositionsTest {
+                wind: Wind::FullWind,
+                ..
+            }
+        )
+    }
+
     /// Whether the step is a Cycle held in one position throughout: its
-    /// row shows no Settle or Each Position (#3706). The Positions Test's
-    /// list isn't one, however few it names.
+    /// row shows no Settle or Each Position (#3706).
     pub fn one_position(&self) -> bool {
         let Step::Cycle { positions, .. } = self else {
             return false;
@@ -509,7 +567,10 @@ impl Step {
             ));
         }
         match self {
-            Step::PositionsTest { .. } | Step::DynamicPoise { .. } => Ok(()),
+            Step::PositionsTest { positions, .. } => {
+                positions.as_ref().map_or(Ok(()), RunDownPositions::check)
+            }
+            Step::DynamicPoise { .. } => Ok(()),
             Step::Cycle {
                 positions, until, ..
             } => {
@@ -538,6 +599,23 @@ impl Plan {
         for s in &mut self.steps {
             s.fill_timings(settle_s, each_s);
         }
+    }
+
+    /// The plan with `list`, the positions the Positions Test held when
+    /// the plans were first opened by a build with #3705, on each step
+    /// that went through that list; whether any did. A step then has its
+    /// own positions, so a second time changes nothing. Typed angles,
+    /// which no step goes to, are left out; the six where none is left.
+    pub fn fill_positions(&mut self, list: &[Position]) -> bool {
+        let named: Vec<Position> = (list.iter().copied()).filter(|p| !p.is_typed()).collect();
+        let mut filled = false;
+        for s in &mut self.steps {
+            if goes_through_list(s) {
+                s.set_positions(picks::kept(&named));
+                filled = true;
+            }
+        }
+        filled
     }
 
     /// Whether step `i` comes after a Cycle until it stops, so never
@@ -1145,6 +1223,9 @@ pub enum RowState {
     /// time: it starts after step `step` (numbered from 1), `hours` or
     /// more after winding ([`set_before_h`]; Hugh 155 on #3076).
     AfterHolds { step: usize, hours: u32 },
+    /// A step with no positions of its own ([`needs_positions`]): the plan
+    /// can't start.
+    NeedsPositions,
     /// A 24 Hours After step with no Full Wind Positions Test before it
     /// to pair with ([`needs_full_wind_before`]): the plan can't start.
     NeedsFullWind,
@@ -1161,9 +1242,8 @@ pub enum RowState {
 /// not yet begun (the runner starts it at once). After Stop Plan nothing
 /// counts on: the running step reads stopped, the rest not run (Hugh 152
 /// on #3068). A due time already past reads as after the step before,
-/// which is when it starts. `list_n` is how many stops the Positions
-/// Test's list has.
-pub fn row_state(run: &Run, i: usize, now_unix: f64, list_n: usize) -> Option<RowState> {
+/// which is when it starts.
+pub fn row_state(run: &Run, i: usize, now_unix: f64) -> Option<RowState> {
     let (step, rec) = (run.plan.steps.get(i)?, run.steps.get(i)?);
     let began = rec.began.as_deref().and_then(unix_of_utc);
     let ended = rec.ended.as_deref().and_then(unix_of_utc);
@@ -1196,7 +1276,7 @@ pub fn row_state(run: &Run, i: usize, now_unix: f64, list_n: usize) -> Option<Ro
         (None, _, Some(_)) => Some(RowState::NotRun),
         _ if after_stop || run.plan.never_starts(i) => Some(RowState::NeverStarts),
         _ if needs_full_wind_before(&run.plan, i) => Some(RowState::NeedsFullWind),
-        _ if set_before_h(&run.plan, i, list_n).is_some() => after_holds(&run.plan, i, list_n),
+        _ if set_before_h(&run.plan, i).is_some() => after_holds(&run.plan, i),
         _ => match step.due_unix(wound) {
             Some(at_unix) if at_unix > now_unix => Some(RowState::Due { at_unix }),
             _ => i.checked_sub(1).map(|_| RowState::After(i)),
@@ -1205,18 +1285,19 @@ pub fn row_state(run: &Run, i: usize, now_unix: f64, list_n: usize) -> Option<Ro
 }
 
 /// Step `i`'s [`RowState`] in `plan` before it starts, as the Test Plan
-/// pane lists it: none for the first step; a 24 Hours After step due
-/// after the wind; a step after a Run Down never starts; any other after
-/// the step before it. `list_n` is how many stops the Positions Test's
-/// list has.
-pub fn row_before_start(plan: &Plan, i: usize, list_n: usize) -> Option<RowState> {
+/// pane lists it: none for the first step; a step with no positions yet
+/// says so; a 24 Hours After step due after the wind; a step after a Run
+/// Down never starts; any other after the step before it.
+pub fn row_before_start(plan: &Plan, i: usize) -> Option<RowState> {
     let step = plan.steps.get(i)?;
-    if plan.never_starts(i) {
+    if no_positions(step) {
+        Some(RowState::NeedsPositions)
+    } else if plan.never_starts(i) {
         Some(RowState::NeverStarts)
     } else if needs_full_wind_before(plan, i) {
         Some(RowState::NeedsFullWind)
-    } else if set_before_h(plan, i, list_n).is_some() {
-        after_holds(plan, i, list_n)
+    } else if set_before_h(plan, i).is_some() {
+        after_holds(plan, i)
     } else if step.waits_for_wind() {
         Some(RowState::DueAfterWind)
     } else {
@@ -1224,43 +1305,55 @@ pub fn row_before_start(plan: &Plan, i: usize, list_n: usize) -> Option<RowState
     }
 }
 
-/// When step `s`, begun `at` seconds after the wind, ends as planned, on
-/// the same clock: a test after its stops (`list_n` for a Positions Test,
-/// whose list has that many) times its Settle and Each Position, a Cycle
-/// after its hours or at its hours after the wind. The stand's turns
-/// aren't counted. None for a Cycle that its visits, the watch or the
-/// user ends.
-fn planned_end_s(s: &Step, at: f64, list_n: usize) -> Option<f64> {
+/// When step `i` of `plan`, begun `at` seconds after the wind, ends as
+/// planned, on the same clock: a test after its stops times its Settle and
+/// Each Position, a Cycle after its hours or at its hours after the wind.
+/// The stand's turns aren't counted. None for a Cycle that its visits, the
+/// watch or the user ends.
+fn planned_end_s(plan: &Plan, i: usize, at: f64) -> Option<f64> {
+    let s = &plan.steps[i];
     let (settle, each) = s.timings();
     let stops = |n: usize| n as f64 * (settle + each);
     match s {
-        Step::PositionsTest { .. } => Some(at.max(s.due_unix(0.0).unwrap_or(0.0)) + stops(list_n)),
+        Step::PositionsTest { .. } => {
+            let from = at.max(s.due_unix(0.0).unwrap_or(0.0));
+            Some(from + stops(test_positions(plan, i).len()))
+        }
         Step::DynamicPoise { .. } => Some(at + stops(Position::UPRIGHT.len())),
         Step::Cycle { .. } => s.ends_unix(at, 0.0),
     }
+}
+
+/// The positions step `i` of `plan`, a Positions Test, goes through: its
+/// own, or its Full Wind step's 24 hours after. The six where a run made
+/// before #3705 doesn't say.
+fn test_positions(plan: &Plan, i: usize) -> Vec<Position> {
+    let own = if plan.steps[i].waits_for_wind() {
+        full_wind_step(plan, i)
+    } else {
+        Some(i)
+    };
+    own.and_then(|j| plan.steps[j].own_positions())
+        .map_or_else(|| Position::ALL.to_vec(), RunDownPositions::picked)
 }
 
 /// Seconds after the wind at which the steps before step `i` have ended
 /// at the soonest, by their set lengths ([`planned_end_s`]): a Cycle of no
 /// set length adds nothing (Hugh 155 on #3076, with Norm 184; the tests'
 /// lengths, #3429).
-fn set_before_s(plan: &Plan, i: usize, list_n: usize) -> f64 {
-    plan.steps
-        .iter()
-        .take(i)
-        .fold(0.0, |at, s| planned_end_s(s, at, list_n).unwrap_or(at))
+fn set_before_s(plan: &Plan, i: usize) -> f64 {
+    (0..i.min(plan.steps.len())).fold(0.0, |at, j| planned_end_s(plan, j, at).unwrap_or(at))
 }
 
 /// For a 24 Hours After step `i` that the steps before it push past
 /// [`DUE_AFTER_WIND_H`] by their set lengths, the hours they end after
 /// winding, whole and rounded down: the step can start that many hours or
 /// more after winding, since the steps of no set length and the stand's
-/// turns only add to it (Hugh 155 on #3076, #3429). `list_n` is how many
-/// stops the Positions Test's list has. None for any other step, and at
-/// 24 h or less.
-pub fn set_before_h(plan: &Plan, i: usize, list_n: usize) -> Option<u32> {
+/// turns only add to it (Hugh 155 on #3076, #3429). None for any other
+/// step, and at 24 h or less.
+pub fn set_before_h(plan: &Plan, i: usize) -> Option<u32> {
     let waits = plan.steps.get(i).is_some_and(Step::waits_for_wind);
-    let s = set_before_s(plan, i, list_n);
+    let s = set_before_s(plan, i);
     (waits && s > DUE_AFTER_WIND_H * 3600.0).then(|| (s / 3600.0).floor() as u32)
 }
 
@@ -1270,72 +1363,65 @@ pub fn set_before_h(plan: &Plan, i: usize, list_n: usize) -> Option<u32> {
 /// Norm 190 and Hugh 160 on #3095). Such a plan may be saved, never
 /// started.
 pub fn needs_full_wind_before(plan: &Plan, i: usize) -> bool {
-    let full = |s: &Step| {
-        matches!(
-            s,
-            Step::PositionsTest {
-                wind: Wind::FullWind,
-                ..
-            }
-        )
-    };
-    plan.steps.get(i).is_some_and(Step::waits_for_wind) && !plan.steps[..i].iter().any(full)
+    plan.steps.get(i).is_some_and(Step::waits_for_wind) && full_wind_step(plan, i).is_none()
+}
+
+/// The Full Wind Positions Test a 24 Hours After step `i` of `plan` is
+/// set against, from 0: the last before it.
+pub fn full_wind_step(plan: &Plan, i: usize) -> Option<usize> {
+    plan.steps.iter().take(i).rposition(Step::is_full_wind_test)
+}
+
+/// Whether `s`, kept before #3705, goes through the Positions Test's list,
+/// which [`Plan::fill_positions`] gives it.
+fn goes_through_list(s: &Step) -> bool {
+    match s.own_positions() {
+        None => s.is_full_wind_test(),
+        Some(p) => *p == RunDownPositions::CycleList,
+    }
+}
+
+/// Whether `s` has no positions of its own to go through: a Cycle kept
+/// at Current Position Only before #3705, since a plan names its own, or a
+/// step still at the Positions Test's list.
+fn no_positions(s: &Step) -> bool {
+    s.own_positions() == Some(&RunDownPositions::Current) || goes_through_list(s)
+}
+
+/// The first step of `plan`, from 0, with no positions of its own yet:
+/// the plan can't start until they are picked.
+pub fn needs_positions(plan: &Plan) -> Option<usize> {
+    plan.steps.iter().position(no_positions)
 }
 
 /// For a Cycle `i` of `plan` until it has fallen from full wind, the
 /// first of its positions that no step up to it is sure to visit within
 /// [`FULL_WIND_REF_H`] of the wind, so that would have no full-wind
-/// reference (Norm 242 and Hugh 199 on #3272); `list` is the named
-/// positions of the Positions Test's list and `list_n` how many stops it
-/// has, unnamed ones too. A visit is sure when every step before it has a known
-/// length: a test's positions or stops times its Settle and Each
-/// Position, a Cycle's hours, or its hours after the wind. A visit counts
-/// from its start, before its Settle, as [`until::fall`] times it. At the
-/// current position, not known here, Dial Up stands in for it: words never
-/// name it ([`words::reference_line`]). None for every other step.
-pub fn needs_reference(
-    plan: &Plan,
-    i: usize,
-    list: &[Position],
-    list_n: usize,
-) -> Option<Position> {
+/// reference (Norm 242 and Hugh 199 on #3272). A visit is sure when every
+/// step before it has a known length: a test's positions or stops times
+/// its Settle and Each Position, a Cycle's hours, or its hours after the
+/// wind. A visit counts from its start, before its Settle, as
+/// [`until::fall`] times it. None for every other step, and for one with
+/// no positions yet.
+pub fn needs_reference(plan: &Plan, i: usize) -> Option<Position> {
     let step = plan.steps.get(i)?;
     if !matches!(step.until(), Some(Until::FallenBy { .. })) {
         return None;
     }
-    let Step::Cycle { positions, .. } = step else {
-        return None;
-    };
     let limit = FULL_WIND_REF_H * 3600.0;
     let mut sure: Vec<Position> = Vec::new();
     let mut at = 0.0;
     for (j, s) in plan.steps[..=i].iter().enumerate() {
         let (settle, each) = s.timings();
-        let visits: Vec<Position> = match s {
-            Step::PositionsTest {
-                wind: Wind::FullWind,
-                ..
-            } => list.to_vec(),
-            // The position held then isn't known here, but the step's own
-            // first visit is in it, whichever it is (#3423).
-            Step::Cycle {
-                positions: RunDownPositions::Current,
-                ..
-            } if j != i => Vec::new(),
-            Step::Cycle { positions, .. } => positions.positions(Position::CH, list),
-            _ => Vec::new(),
-        };
+        let visits = s.own_positions().map_or_else(Vec::new, |p| p.picked());
         for (q, p) in until::distinct(&visits).into_iter().enumerate() {
             if at + q as f64 * (settle + each) <= limit {
                 sure.push(p);
             }
         }
-        at = planned_end_s(s, at, list_n).unwrap_or(f64::INFINITY);
+        at = planned_end_s(plan, j, at).unwrap_or(f64::INFINITY);
     }
-    positions
-        .positions(Position::CH, list)
-        .into_iter()
-        .find(|p| !sure.contains(p))
+    (step.own_positions()?.picked().into_iter()).find(|p| !sure.contains(p))
 }
 
 /// The first step of `plan` that [`needs_full_wind_before`], from 0; none
@@ -1346,10 +1432,10 @@ pub fn first_unpaired(plan: &Plan) -> Option<usize> {
 
 /// [`RowState::AfterHolds`] for step `i` of `plan`, where
 /// [`set_before_h`] gives its hours.
-fn after_holds(plan: &Plan, i: usize, list_n: usize) -> Option<RowState> {
+fn after_holds(plan: &Plan, i: usize) -> Option<RowState> {
     Some(RowState::AfterHolds {
         step: i,
-        hours: set_before_h(plan, i, list_n)?,
+        hours: set_before_h(plan, i)?,
     })
 }
 

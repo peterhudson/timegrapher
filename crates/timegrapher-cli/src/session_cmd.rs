@@ -1431,6 +1431,8 @@ fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) 
         hours: timegrapher_core::reading_text::WindHours::given(0.0, *hours),
         // Both states are of one session, read at its one lift.
         lifts: [Some(s.lift_deg); 2],
+        // Recordings given by hand pick nothing: over those of the six.
+        picked: (s.report.test_positions.as_deref()).unwrap_or(&Position::ALL),
     });
     let header = text_report::Header {
         watch: s.watch.map(str::to_string),
@@ -1457,7 +1459,7 @@ fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) 
     let (mut text, mut csv) = (Vec::new(), Vec::new());
     // A take holding typed angles (#3062, step A1d2) is reported as a
     // list of its stops in the order read, each its own row, as the app
-    // reports a test of My List; a test not of the six, over the
+    // reports a test of positions picked; a test not of the six, over the
     // positions it was of (#3727); any other, over the six.
     let tested = s.report.test_positions.as_ref();
     let listed = tested.is_some() || readings.iter().any(|r| r.position.is_typed());

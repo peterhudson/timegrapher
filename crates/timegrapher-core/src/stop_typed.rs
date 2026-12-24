@@ -47,11 +47,6 @@ fn written_deg(deg: f64) -> String {
     format!("{}", deg + 0.0)
 }
 
-/// The most characters a name for typed angles takes where it is typed
-/// (the app's Add Angles), so every place that shows one has a known
-/// longest name to fit (Hugh 180 on #3152).
-pub const NAME_MAX_CHARS: usize = 24;
-
 /// The written form of typed angles: "Wrist Out (tilt 30°, rotation 90°)".
 fn written(name: &str, tilt_deg: f64, rotation_deg: f64) -> String {
     format!("{name} ({})", angle_words(tilt_deg, rotation_deg))
