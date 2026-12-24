@@ -26,6 +26,32 @@ name = "take_context"
 [[test]]
 name = "wheel_lines"
 
+# These set environment variables, which every test of a program shares
+# when `cargo test` runs them.
+[[test]]
+name = "every_reader_stale_files"
+
+[[test]]
+name = "library_reading_inputs"
+
+[[test]]
+name = "settings_folder"
+
+[[test]]
+name = "stand_find_stop"
+
+[[test]]
+name = "stand_pairing"
+
+[[test]]
+name = "stand_still_at"
+
+[[test]]
+name = "stored_clock"
+
+[[test]]
+name = "take_note"
+
 [dependencies]
 claxon = "0.4"
 hound = "3.5"

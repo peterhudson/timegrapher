@@ -21,6 +21,11 @@ name = "all"
 [[test]]
 name = "record_reserve_corpus"
 
+# These set environment variables, which every test of a program shares
+# when `cargo test` runs them.
+[[test]]
+name = "session_cycled"
+
 [dependencies]
 timegrapher-core.workspace = true
 clap = { version = "4", features = ["derive"] }

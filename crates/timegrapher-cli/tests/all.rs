@@ -1,6 +1,7 @@
 //! Every test file of this folder in one program, so that a change links one
 //! and not one for each file (#3774). A new file needs its line here:
-//! `.github/ci/test_one_test_program.py` fails without it.
+//! `.github/ci/test_one_test_program.py` fails without it. One that sets an
+//! environment variable is a `[[test]]` in Cargo.toml instead.
 
 mod analyze_outputs;
 mod analyze_take_files;
@@ -47,7 +48,6 @@ mod series_no_curve;
 mod series_wind;
 mod session_auto_header;
 mod session_catalogue;
-mod session_cycled;
 mod session_cycles_off;
 mod session_guessed_rate;
 mod session_poise_trial;

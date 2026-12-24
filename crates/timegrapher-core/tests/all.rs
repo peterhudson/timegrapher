@@ -1,6 +1,7 @@
 //! Every test file of this folder in one program, so that a change links one
 //! and not one for each file (#3774). A new file needs its line here:
-//! `.github/ci/test_one_test_program.py` fails without it.
+//! `.github/ci/test_one_test_program.py` fails without it. One that sets an
+//! environment variable is a `[[test]]` in Cargo.toml instead.
 
 mod amplitude_out_of_range;
 mod amplitude_under_reach;
@@ -12,7 +13,6 @@ mod drift_jitter;
 mod drop_look_back;
 mod dropout_every_reader;
 mod edge_takes;
-mod every_reader_stale_files;
 mod fitted_period;
 mod flac_real_sound;
 mod guess_bph_sweep;
@@ -21,7 +21,6 @@ mod leading_silence;
 mod library_add_recording;
 mod library_add_take;
 mod library_file_take;
-mod library_reading_inputs;
 mod lift_change;
 mod live_blocks;
 mod live_places;
@@ -45,7 +44,6 @@ mod session_borrow;
 mod session_gaps;
 mod session_twice;
 mod set_rate_disagrees;
-mod settings_folder;
 mod shape;
 mod shape_report;
 mod short_clock_log;
@@ -54,13 +52,8 @@ mod short_return;
 mod short_stop;
 mod short_stretch_regularity;
 mod skipped_places;
-mod stand_find_stop;
-mod stand_pairing;
-mod stand_still_at;
-mod stored_clock;
 mod synthetic;
 mod take;
-mod take_note;
 mod usb_lines_not_used;
 mod usb_parts;
 mod usb_whine;

@@ -18,7 +18,7 @@ path = "junit.xml"
 [profile.pr]
 default-filter = "not test(/_on_main$/)"
 
-# Pull requests on macOS and Windows (ci.yml) also leave out the 19 heaviest
+# Pull requests on macOS and Windows (ci.yml) also leave out the 18 heaviest
 # pure-maths tests: each builds a synthetic watch's sound in memory and
 # checks core's numbers, with no files, devices, threads of the app or
 # drawing, so on a pull request Linux runs them for every platform. Every

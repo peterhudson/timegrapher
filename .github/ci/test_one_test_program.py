@@ -27,6 +27,15 @@ class OneTestProgram(unittest.TestCase):
         for crate in crates:
             self.assertEqual(not_run(crate), [], f"{crate.name}: add `mod <name>;` to tests/all.rs")
 
+    def test_a_file_that_sets_the_environment_has_a_program_of_its_own(self):
+        # `cargo test` runs a program's tests as threads of one process, which
+        # share the environment. nextest gives each test its own process.
+        for every in sorted(CRATES.glob("*/tests/all.rs")):
+            for name in re.findall(r"(?m)^mod (\w+);$", every.read_text(encoding="utf-8")):
+                text = (every.parent / f"{name}.rs").read_text(encoding="utf-8")
+                self.assertNotRegex(text, r"\b(set_var|remove_var|set_current_dir)\(",
+                                    f"{name}.rs: give it a [[test]] in Cargo.toml instead of a line in all.rs")
+
 
 if __name__ == "__main__":
     unittest.main()
