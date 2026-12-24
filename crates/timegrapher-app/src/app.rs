@@ -2152,7 +2152,7 @@ impl TimegrapherApp {
     fn centre(&mut self) {
         let end = self.strip_end_s();
         if let Some(l) = &self.bench.recording.live {
-            if let Some(bph) = l.bph() {
+            if let Some(bph) = l.bph_at(end) {
                 let beats = l.beats();
                 let breaks = self.bench.take.take_breaks.as_deref().unwrap_or_default();
                 let hi = beats.partition_point(|b| b.time <= end);
