@@ -36,9 +36,6 @@ pub(in crate::app) struct StopRead {
     pub(in crate::app) label: String,
     /// The beat rate set it is read at, or Auto.
     bph: Option<u32>,
-    /// Whether another was set since the Stop: the live engine then takes
-    /// what it reads ([`TimegrapherApp::put_stop_read_in_live`]).
-    rate_set: bool,
     /// The take read, once it is.
     read: Option<Box<StoppedTake>>,
 }
@@ -144,7 +141,6 @@ impl TimegrapherApp {
             started: Instant::now(),
             label,
             bph,
-            rate_set: false,
             read: None,
         });
     }
@@ -189,13 +185,9 @@ impl TimegrapherApp {
         if s.bph != now.bph {
             // Another beat rate set while stopped: the sound is read again
             // at it, unless its beats stand under it.
-            (s.bph, s.rate_set) = (now.bph, true);
+            s.bph = now.bph;
             if !(s.read.as_mut()).is_some_and(|t| t.live.set_bph(now.bph)) {
-                self.start_stop_read();
-                if let Some(s) = self.bench.results.bg.stop_read.as_mut() {
-                    s.rate_set = true;
-                }
-                return;
+                return self.start_stop_read();
             }
         }
         if let Some(t) = s.read.as_mut() {
@@ -225,17 +217,16 @@ impl TimegrapherApp {
     }
 
     /// The live engine lost its beats to a beat rate set while stopped:
-    /// those the take was read at it with, on the live engine's clock. A
-    /// listen that heard none keeps the faint peaks it shows (Vernon on
+    /// those the take was read at it with, on the live engine's clock. One
+    /// that heard no watch keeps the faint peaks it shows (Vernon on
     /// #3764).
     fn put_stop_read_in_live(&mut self) {
-        let read = (self.bench.results.bg.stop_read.as_ref())
-            .filter(|s| s.rate_set)
-            .and_then(|s| s.read.as_deref());
+        let read = (self.bench.results.bg.stop_read.as_ref()).and_then(|s| s.read.as_deref());
         let (Some(read), Some(live)) = (read, self.bench.recording.live.as_mut()) else {
             return;
         };
-        if !live.beats().is_empty() || read.live.beats().is_empty() {
+        let shows = !live.beats().is_empty() || !live.candidates().is_empty();
+        if shows || read.live.beats().is_empty() {
             return;
         }
         let session = &self.bench.session;

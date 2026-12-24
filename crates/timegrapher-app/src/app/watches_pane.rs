@@ -690,7 +690,7 @@ impl TimegrapherApp {
     /// new watch (#3663). One holding what the take lacks, its new settings
     /// too where they couldn't be `filed` in it, keeps that and takes the
     /// settings itself, so every later save writes them (#3669).
-    fn read_moved_again(&mut self, to: &Path, w: &library::Watch, filed: bool) {
+    pub(super) fn read_moved_again(&mut self, to: &Path, w: &library::Watch, filed: bool) {
         let opened = self.take_on_show().as_deref() == Some(to);
         let session = !self.running() && self.bench.session.saved_to() == Some(to);
         if opened && filed && self.marks_unsaved() {

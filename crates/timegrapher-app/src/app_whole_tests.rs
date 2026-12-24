@@ -1235,6 +1235,26 @@ fn a_beat_rate_set_after_the_stop_reads_the_sound_again() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A stopped take moved to a watch with another beat rate is read again
+/// at it, on the cards and the strip (Vernon on #3764).
+#[test]
+fn a_stopped_take_moved_to_a_watch_at_another_rate_is_read_at_it() {
+    let base = std::env::temp_dir().join(format!("otg-stop-moved-{}", std::process::id()));
+    let mut app = two_watches_stopped(&base);
+    stopped_at(&mut app, 28_800, 40.0);
+    app.save_into(&base.join("saved"));
+    app.wait_for_save();
+    let to = app.bench.session.saved_to().expect("saved").to_path_buf();
+    let mut second = library::Watch::new("Second");
+    second.bph = Some(21_600);
+    app.read_moved_again(&to, &second, false);
+    assert!(app.stop_read_waits().is_some());
+    let span = stopped_at(&mut app, 21_600, 4.0);
+    assert!((51.0..53.0).contains(&span.1), "{span:?}");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Listening on after a beat rate set once stopped starts afresh, and the
 /// whole is read again at the next Stop (#3692, Norm on #3764).
 #[test]
@@ -1263,7 +1283,8 @@ fn listening_on_after_a_beat_rate_set_starts_afresh() {
 }
 
 /// A listen that heard no watch keeps its faint peaks on the strip once
-/// its sound is read whole after the Stop (Vernon on #3764).
+/// its sound is read whole after the Stop, and once a beat rate tried is
+/// set back (Vernon on #3764).
 #[test]
 fn a_stop_with_no_watch_heard_keeps_its_faint_peaks() {
     use timegrapher_core::synth::{generate, SynthConfig};
@@ -1276,7 +1297,8 @@ fn a_stop_with_no_watch_heard_keeps_its_faint_peaks() {
     };
     cfg.sounds.iter_mut().for_each(|s| s.gain = 0.0);
     let noise = generate(&cfg, |_| 270.0, |_| 0.0);
-    for (name, bph) in [("auto", None), ("set", Some(28_800))] {
+    let set = Some(28_800);
+    for (name, bph, tried) in [("auto", None, set), ("set", set, None)] {
         let dir = base.join(name);
         std::fs::create_dir_all(&dir).unwrap();
         let mut app = stopped_listened(&dir, &noise, |a| a.put_bph(bph));
@@ -1290,6 +1312,16 @@ fn a_stop_with_no_watch_heard_keeps_its_faint_peaks() {
         assert!(before > 50, "{name}: {before}");
         app.poll_stop_read();
         assert_eq!(peaks(&app), before, "{name}");
+        for rate in [tried, bph] {
+            app.change_bph(rate);
+            app.poll_stop_read();
+            while app.stop_read_waits().is_some() {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                app.poll_stop_read();
+            }
+            app.poll_stop_read();
+        }
+        assert_eq!(peaks(&app), before, "{name}, set back");
     }
     let _ = std::fs::remove_dir_all(&base);
 }
