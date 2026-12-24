@@ -49,10 +49,15 @@ a rate at which every beat found still looks good. So the lock also goes
 when the timing of the last 10 s hears no watch at the locked rate but
 hears one at the rate those 10 s name, with at least 3 in 4 of its beats
 there and within 1,000 s/d of a standard rate, all of them after the
-lock and clear of breaks, masks and silence. Half the locked rate, or another whole fraction of it, never
-counts: it can be one side of the same watch gone quiet. After a pause,
-the lock that read the watch is put back. A rate set by hand is never
-let go.
+lock and clear of breaks, masks and silence. Half the locked rate, or
+another whole fraction of it, never counts: it can be one side of the
+same watch gone quiet. Once a watch has been heard, 4 s of its beats
+turning uneven can name a neighbouring rate, 19,800 for 21,600 say. So
+Auto locks on again at the watch's rate at once, and at another only
+where its beats are even (at least 3 in 4 of them there, scattering by
+less than 0.6% of a beat, and not at a whole fraction of the watch's
+rate) or where every guess names it for 6 s. After a pause, the lock
+that read the watch is put back. A rate set by hand is never let go.
 
 **A rate is shown only once it is heard.** On Auto, the Calibre card
 gives a beat rate where listening locked on to it, or where a watch is
