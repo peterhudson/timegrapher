@@ -1092,9 +1092,9 @@ impl TimegrapherApp {
         }
     }
 
-    /// After the app closed unexpectedly: an offer to report it. The report
-    /// is a GitHub issue the user opens with the crash record pasted in;
-    /// nothing is sent from the app.
+    /// After a crash, whether it closed the app or not (#3755): an offer to
+    /// report it. The report is a GitHub issue the user opens with the crash
+    /// record pasted in; nothing is sent from the app.
     pub(super) fn crash_notice(&mut self, ui: &mut egui::Ui) {
         let Some(path) = self.last_run.crash.clone() else {
             return;
@@ -1105,7 +1105,7 @@ impl TimegrapherApp {
         let notice = notice(
             ui,
             Some(theme::Alert::Warning),
-            "The timegrapher closed unexpectedly last time. Make a report?",
+            "Part of the app crashed last time. Make a report?",
             |ui| {
                 dismiss = ui
                     .add(egui::Button::new("Dismiss").frame_when_inactive(false))
@@ -1117,7 +1117,7 @@ impl TimegrapherApp {
                     } else {
                         "Show the Record"
                     }))
-                    .on_hover_text("What the app wrote down as it closed")
+                    .on_hover_text("What the app wrote down as it crashed")
                     .clicked();
                 report = ui
                     .add(theme::primary(ui, "Make a Report…"))
