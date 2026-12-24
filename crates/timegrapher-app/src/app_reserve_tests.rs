@@ -1925,6 +1925,23 @@ fn a_power_reserve_test_kept_as_analysis_only_never_writes_its_sound() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// #3742: one its stand couldn't turn back, kept as its analysis only,
+/// still says why it stopped, over where it is kept.
+#[test]
+fn an_analysis_only_test_its_stand_stopped_still_says_why() {
+    let (mut app, base, _, _tx) = analysis_only_heard("ao-stand");
+    app.not_turned_back("unplugged".into());
+    let why = app.message.clone().unwrap().0;
+    kept_take(&mut app);
+    let (all, error) = app.message.clone().unwrap();
+    let kept = all.strip_prefix(&format!("{why}\n"));
+    assert!(
+        error && kept.is_some_and(|k| k.starts_with("Kept ")),
+        "{all}"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A Power Reserve Test kept as its analysis only cuts its USB lines at a
 /// stall, as its saved take would be cut there (#2991): 7.3 ms of sound
 /// dropped 13 s in, before the 30 s the lines need, and the kept analysis

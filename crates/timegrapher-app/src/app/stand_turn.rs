@@ -1467,7 +1467,7 @@ impl TimegrapherApp {
             return self.stopped_before_begun(name, &why, measured);
         }
         self.stop_test();
-        self.error(format!(
+        self.stand_error(format!(
             "The {name} stopped\n{}",
             reserve_cycle::couldnt_turn(&why)
         ));

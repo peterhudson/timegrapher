@@ -292,6 +292,17 @@ fn the_save_after_a_failed_turn_doesnt_cover_why_it_stopped() {
     assert!(error, "still red: {all}");
     let saved = all.strip_prefix(&format!("{}\n", why.0));
     assert!(saved.is_some_and(|s| s.starts_with("Saved ")), "{all}");
+    // Saved again, it is said once, not a line more each time.
+    app.save_into(&kept.join("saved"));
+    app.wait_for_save();
+    assert_eq!(said(&app), (all, true));
+    // A save that failed is put right by the next: nothing of it stays.
+    app.save_failed(Streamed::No, &kept, "No space left".into());
+    assert!(said(&app).1);
+    app.save_into(&kept.join("saved"));
+    app.wait_for_save();
+    let (all, error) = said(&app);
+    assert!(!error && all.starts_with("Saved "), "{all}");
     app.bench.session.discard_recording();
     let _ = std::fs::remove_dir_all(&kept);
 }

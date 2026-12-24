@@ -467,7 +467,7 @@ impl TimegrapherApp {
         if self.reserve_running() || self.guided_running() {
             self.stop_listening();
         }
-        self.error(not_begun(name, why, measured));
+        self.stand_error(not_begun(name, why, measured));
     }
 
     /// The stand turning this bench's Power Reserve run, if one is.
