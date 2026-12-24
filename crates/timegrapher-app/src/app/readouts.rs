@@ -649,16 +649,14 @@ impl TimegrapherApp {
     /// stands under that name (Walter 299 on #3710). The turn is masked
     /// from its ask (#3749).
     fn turned_from(&self) -> Option<(String, String)> {
-        use measure::Wait;
-        let live = self.bench.panes_view.strip_end.is_none() && self.running();
-        if !live {
+        if self.bench.panes_view.strip_end.is_some() {
             return None;
         }
         if self.test_turning().is_some() {
-            let known = !self.cards_not_known();
-            return Some(wait_words(match known {
-                true => Wait::Masked,
-                false => Wait::PositionNotKnown,
+            return Some(wait_words(if self.cards_not_known() {
+                measure::Wait::PositionNotKnown
+            } else {
+                measure::Wait::Masked
             }));
         }
         self.test_turns_to().map(|_| {
@@ -908,25 +906,22 @@ impl TimegrapherApp {
                 r.as_ref().map_or_else(String::new, no_watch_hover),
             )
         };
-        let turned = self.turned_from();
-        let r = r.filter(|_| turned.is_none());
-        let unheard = turned
-            .or_else(|| {
-                (!heard)
-                    .then(|| (unheard_line.clone(), unheard_hover.clone()))
-                    .filter(|_| !self.cards_not_known())
-            })
+        let unheard = (!heard)
+            .then(|| (unheard_line.clone(), unheard_hover.clone()))
+            .filter(|_| !self.cards_not_known());
+        let unheard = (self.turned_from().or(unheard))
             .or_else(|| self.listening(r.as_ref()))
             .or_else(|| self.waiting(r.as_ref()));
         (r, heard, unheard)
     }
 
     /// The reading the cards show their figures from: none while the
-    /// take just stopped is read whole, as they wait for it (#2151). The
-    /// strip and the panes keep [`Self::card_reading`] meanwhile.
+    /// take just stopped is read whole, as they wait for it (#2151), or a
+    /// test's stand turns the watch ([`Self::turned_from`]). The strip and
+    /// the panes keep [`Self::card_reading`] meanwhile.
     pub(super) fn shown_on_cards(&self) -> Option<LiveReading> {
         self.card_reading()
-            .filter(|_| self.stop_read_waits().is_none())
+            .filter(|_| self.stop_read_waits().is_none() && self.turned_from().is_none())
     }
 
     /// What every reading card says in its figure's place at the moment

@@ -1563,6 +1563,8 @@ fn a_test_thrown_away_at_once_leaves_the_card_where_a_pick_turned_the_stand() {
 /// Held by the E-STOP it still waits; let go, for no sound.
 #[test]
 fn a_test_settles_from_the_sound_of_the_arrival() {
+    // Before the stand starts to turn.
+    let long_ago = Instant::now();
     let log = Log::default();
     let test = guided::Test::new().timed(0.5, 2.0);
     let (app, _gone) = bench_with(test, fake(&log), "behind");
@@ -1573,8 +1575,27 @@ fn a_test_settles_from_the_sound_of_the_arrival() {
     let heard_to = |app: &mut TimegrapherApp, to: Option<Instant>| {
         app.bench.test.stand.as_mut().unwrap().hears(to);
     };
-    let long_ago = Instant::now();
     heard_to(&mut app, Some(long_ago));
+    // The cards, pinned open, and the strip that stands for them.
+    let cards = |app: &mut TimegrapherApp| {
+        [true, false].map(|pinned| {
+            app.bench.panes_view.readings_pinned = pinned;
+            let ctx = crate::app::tests::themed();
+            let out = ctx.run(crate::app::tests::screen(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.readings(ui));
+            });
+            crate::app::tests::painted_text(&out)
+        })
+    };
+    // Read before the turn: from its ask on the engine has none (#3749).
+    let figures = |app: &TimegrapherApp| {
+        let live = app.bench.recording.live.as_ref().unwrap();
+        let r = live.reading_at(15.0, app.bench.take.average_s);
+        [
+            readouts::amplitude_figure(&r).expect("an amplitude"),
+            readouts::beat_error_figure(&r).expect("a beat error"),
+        ]
+    };
     let landed = |a: &TimegrapherApp| {
         !a.bench
             .test
@@ -1607,6 +1628,25 @@ fn a_test_settles_from_the_sound_of_the_arrival() {
         // No figure of the one before under its name.
         let word = app.cards_unheard().map(|w| w.0);
         assert_eq!(word.as_deref(), Some("Masked"));
+        let old = figures(&app);
+        let painted = cards(&mut app);
+        assert!(painted[0].contains("Masked"), "{painted:?}");
+        let [to, from] = [there, Position::CrownLeft].map(|p| p.name_in(app.position_names));
+        // The Stand pane, and what All Clear would resume.
+        assert_eq!(app.known_position_name(), to);
+        let resumes = app.resumes_words(None, None);
+        assert!(resumes.contains(&format!("settles at {to}")), "{resumes}");
+        for p in painted {
+            assert!(p.contains(to) && !p.contains(from), "{to}: {p}");
+            for f in &old {
+                assert!(!p.contains(f), "{f} in {p}");
+            }
+        }
+        // Looking back, the cards show that moment's figures.
+        app.bench.panes_view.strip_end = Some(15.0);
+        assert!(app.shown_on_cards().is_some());
+        assert_eq!(app.cards_unheard(), None);
+        app.bench.panes_view.strip_end = None;
         app.bench.take.position = there;
     }
     heard_to(&mut app, Some(Instant::now()));
@@ -1614,14 +1654,87 @@ fn a_test_settles_from_the_sound_of_the_arrival() {
     assert_eq!(test_of(&app).began_s(), Some(100.0));
     let word = app.cards_unheard().unwrap().0;
     assert!(word.starts_with("Settling"), "{word}");
-    let stand = app.bench.test.stand.as_mut().unwrap();
+    held_and_let_go(app.bench.test.stand.as_mut().unwrap(), long_ago);
+}
+
+/// `stand`, there with the sound up to then unheard since `long_ago`: held it
+/// still waits, and let go it doesn't.
+fn held_and_let_go(stand: &mut TestStand, long_ago: Instant) {
     stand.hears(Some(long_ago));
     assert!(stand.motion.moving());
     stand.hold();
     stand.hears(Some(long_ago));
     assert!(stand.motion.moving() && !stand.motion.turning(), "held");
+    // Its thread ends while it waits: it is there, not lost.
+    stand.asks = None;
+    while !stand.ended() {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(stand.motion.unheard() && !stand.motion.lost());
     stand.let_go();
     assert!(!stand.motion.moving(), "let go");
+}
+
+/// The answers of a stand whose arrivals wait for their sound: each comes
+/// once, what the E-STOP read before them, and a turn back after Set Up
+/// that failed gives only why.
+#[test]
+fn a_stand_answers_each_arrival_once_its_sound_is_in() {
+    let long_ago = Instant::now();
+    let motion = Arc::new(Motion::default());
+    let open = || Err("no stand".to_string());
+    let mut stand = TestStand::with(Arc::default(), Arc::clone(&motion), open);
+    while !stand.ended() {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    stand.answers = rx;
+    let arrives = || {
+        motion.starts(None);
+        motion.ended(true);
+        motion.hears(Some(long_ago));
+        tx.send(Answer::Arrived).unwrap();
+    };
+    let empty = Err(TryRecvError::Empty);
+    arrives();
+    arrives();
+    let held = HeldAt {
+        read: Ok(()),
+        to: None,
+        from: None,
+        began: false,
+    };
+    tx.send(Answer::Held(held.clone())).unwrap();
+    stand.held_asked = 1;
+    assert_eq!(stand.next_answer(), Ok(Answer::Held(held)));
+    stand.held_asked = 0;
+    assert_eq!(stand.next_answer(), empty);
+    motion.hears(Some(Instant::now()));
+    assert_eq!(stand.next_answer(), Ok(Answer::Arrived));
+    assert_eq!(stand.next_answer(), Ok(Answer::Arrived));
+    assert_eq!(stand.next_answer(), empty);
+
+    // Turning back, it gives none; there, the one it owes.
+    let turns_back = |s: &mut TestStand| {
+        arrives();
+        assert_eq!(s.next_answer(), empty);
+        s.back = true;
+        motion.starts(None);
+        assert_eq!(s.next_answer(), empty, "turning back");
+    };
+    turns_back(&mut stand);
+    motion.ended(true);
+    motion.hears(Some(Instant::now()));
+    assert_eq!(stand.next_answer(), Ok(Answer::Arrived));
+    // A later turn waits for no turn back.
+    arrives();
+    motion.starts(None);
+    assert_eq!(stand.next_answer(), Ok(Answer::Arrived));
+
+    turns_back(&mut stand);
+    motion.ended(false);
+    tx.send(Answer::Failed("stuck".into())).unwrap();
+    assert_eq!(stand.next_answer(), Ok(Answer::Failed("stuck".into())));
 }
 
 /// Only an arrival waits for the sound: not a turn that failed, nor one

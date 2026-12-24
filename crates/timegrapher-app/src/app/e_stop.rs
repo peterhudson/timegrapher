@@ -678,11 +678,9 @@ impl TimegrapherApp {
     }
 
     /// Whether a held stand of this bench's was stopped part way through
-    /// a turn, which it finishes as it resumes, or is there with the sound
-    /// up to then still to come: either way the watch settles at its arrival.
+    /// a turn, which it finishes as it resumes.
     pub(super) fn bench_turning(&mut self) -> bool {
         self.bench_held_at().is_some_and(|h| h.to.is_some())
-            || self.bench_stands().iter().any(|s| s.catching_up())
     }
 
     /// Let this bench's held stands go on: a turn stopped part way
@@ -723,7 +721,7 @@ impl TimegrapherApp {
             }
         }
         // Sound from while it was held is still to come: masked with it.
-        let late = if turning { 0.0 } else { self.late_s() };
+        let late = self.late_s();
         let now = now.map(|n| n + late);
         let mut settle = now.map_or(0.0, |n| self.owed_settle(n));
         self.mask_turn(from, now.map(|n| n + settle));
@@ -866,7 +864,7 @@ impl TimegrapherApp {
 
     /// What resumes on this bench at All Clear: the turn it finishes `to`,
     /// or, Set Up having had its stand, the one `back` (#3625).
-    fn resumes_words(&self, to: Option<&str>, back: Option<&str>) -> String {
+    pub(super) fn resumes_words(&self, to: Option<&str>, back: Option<&str>) -> String {
         let names = self.position_names;
         let finishes = |name: &str| match (to, back) {
             (Some(to), _) => format!("{name}: finishes the turn to {to}, then settles"),

@@ -1323,13 +1323,23 @@ fn no_late_sound_is_read_in_a_new_position() {
     // By hand, or held and let go at rest: what's still to come is masked
     // or settles at once.
     type Way = fn(&mut TimegrapherApp);
-    let by_hand: [(&str, bool, Way); 10] = [
+    let by_hand: [(&str, bool, Way); 11] = [
         ("a pick, no stand", false, |a| {
             a.pick_position(Position::CrownDown)
         }),
         ("a pick, its stand not connected", true, |a| {
             a.stands.lister = |_| Vec::new();
             a.pick_position(Position::CrownDown);
+        }),
+        ("its stand not known, said by hand", true, |a| {
+            let id = a.station().stand.clone().unwrap();
+            a.stand_motion(&id).set_lost(true);
+            a.list_stands();
+            a.not_known_from(5.0);
+            assert_eq!(a.not_known_open(), Some(5.0));
+            a.stands.lister = |_| Vec::new();
+            a.pick_position(a.bench.take.position);
+            assert_eq!(a.not_known_open(), None);
         }),
         ("Resume, the stand at rest", true, |a| {
             a.e_stop();
@@ -1401,7 +1411,8 @@ fn no_late_sound_is_read_where_the_stand_turned_the_watch() {
         .enumerate()
     {
         let log = Log::default();
-        open_fakes(&log);
+        let release = Arc::new(AtomicBool::new(true));
+        open_fakes_holding(&log, CorePosition::H9, &release);
         let (mut app, _gone) = listening(&format!("late-stand-{k}"));
         app.pick_position(Position::CrownDown);
         let behind = Instant::now() - Duration::from_secs(50);
@@ -1431,8 +1442,16 @@ fn no_late_sound_is_read_where_the_stand_turned_the_watch() {
                     assert!(began.elapsed() < Duration::from_secs(5), "never lent");
                     std::thread::sleep(Duration::from_millis(1));
                 }
+                release.store(false, Ordering::Relaxed);
             }
+            let held = Instant::now();
             app.all_clear();
+            // Nor is sound from while it was held read, and the arrival
+            // from before is no answer to the turn back.
+            app.bench_stands()[0].hears(Some(held));
+            app.follow_card_turn_at(Some(HEARD));
+            assert!(app.bench.test.card_turn.is_some(), "{way}: let go");
+            release.store(true, Ordering::Relaxed);
             there(&mut app);
         }
         for s in [21.0, 45.0, 69.0] {
@@ -1459,24 +1478,51 @@ fn covers(mut spans: Vec<(f64, f64)>, from: f64, to: f64) -> bool {
 }
 
 /// How late the listening is, from the blocks taken in: none once the
-/// queue is empty.
+/// queue is empty, unless the gap rule holds some of them; none for a
+/// recording replayed, heard long ago; none once stopped or opened anew.
 #[test]
 fn listening_is_late_only_while_sound_waits() {
+    use timegrapher_core::capture::{Block, Event};
     let (mut app, _gone) = listening("late-s");
-    let (tx, rx) = std::sync::mpsc::channel();
-    app.bench.recording.capture.as_mut().unwrap().rx = rx;
     let ago = std::time::SystemTime::now() - Duration::from_secs(60);
-    for k in 0..10 {
-        let block = timegrapher_core::capture::Block {
-            samples: vec![0.0; 48_000],
-            at: ago + Duration::from_secs(k),
-        };
-        tx.send(timegrapher_core::capture::Event::Audio(block))
-            .unwrap();
-    }
+    let send = |a: &mut TimegrapherApp, at: &[u64]| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        a.bench.recording.capture.as_mut().unwrap().rx = rx;
+        for &k in at {
+            let block = Block {
+                samples: vec![0.0; 48_000],
+                at: ago + Duration::from_secs(k),
+            };
+            tx.send(Event::Audio(block)).unwrap();
+        }
+        tx
+    };
+    let all = Duration::from_secs(20);
+    let tx = send(&mut app, &[0, 1, 2, 3]);
     assert_eq!(app.late_s(), 0.0);
     app.poll_for(Duration::ZERO);
     assert!(app.late_s() > 45.0, "{}", app.late_s());
-    app.poll_for(Duration::from_secs(20));
+    app.poll_for(all);
     assert_eq!(app.late_s(), 0.0);
+    drop(tx);
+    // Held, as 5 s are missing before it: late from when it came.
+    let tx = send(&mut app, &[9]);
+    app.poll_for(all);
+    assert!(app.bench.recording.behind.is_some(), "held");
+    drop(tx);
+    // Late already, a held block changes nothing.
+    app.bench.recording.behind = Instant::now().checked_sub(Duration::from_secs(50));
+    let tx = send(&mut app, &[10, 11]);
+    app.poll_for(Duration::ZERO);
+    assert!(app.late_s() > 45.0, "{}", app.late_s());
+    drop(tx);
+    app.bench.recording.input_opened();
+    assert_eq!(app.late_s(), 0.0);
+    app.bench.recording.capture.as_mut().unwrap().is_file = true;
+    let _tx = send(&mut app, &[0, 1, 2, 3]);
+    app.poll_for(Duration::ZERO);
+    assert_eq!(app.late_s(), 0.0, "a recording");
+    app.bench.recording.behind = Instant::now().checked_sub(Duration::from_secs(50));
+    app.stop_listening();
+    assert_eq!(app.late_s(), 0.0, "stopped");
 }

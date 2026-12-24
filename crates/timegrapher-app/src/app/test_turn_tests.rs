@@ -124,8 +124,8 @@ fn nothing_heard_while_a_tests_stand_turns_is_read() {
         // From the ask itself: the last reading before it, still the newest
         // until the engine has heard more, shows no figure.
         assert!(last.is_some());
-        let (read, _, word) = b.app().cards_state(last);
-        assert!(read.is_none());
+        assert!(b.app().shown_on_cards().is_none());
+        let word = b.app().cards_state(last).2;
         assert_eq!(word.unwrap().0, "Masked");
         assert!(!first.is_empty());
         for (t, r) in first {
