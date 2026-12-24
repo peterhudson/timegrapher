@@ -22,10 +22,6 @@ pub enum Times {
     Sound,
 }
 
-/// The least a pause is once moved, seconds: [`PAUSE_S`], less what the
-/// sums that move it lose.
-const PAUSE_KEPT_S: f64 = PAUSE_S - 1e-6;
-
 impl Results {
     /// These results with every time moved by `to_sound`, from the clock
     /// they were heard on to the seconds of the take's sound, as its file
@@ -106,7 +102,7 @@ impl Results {
         let mut positions = std::mem::take(&mut c.pause_positions).into_iter();
         r.pauses.retain(|p| {
             let position = positions.next();
-            let heard = p.to_s - p.from_s >= PAUSE_KEPT_S;
+            let heard = p.to_s - p.from_s >= PAUSE_S;
             c.pause_positions.extend(position.filter(|_| heard));
             heard
         });
