@@ -1180,11 +1180,14 @@ naming the run; with that watch not in the Watches folder any more, the
 plan stops, saying so. The
 listening thread follows the plan too, so a step starts and ends when
 due with the window hidden (#3424). A plan stops, saying why, when a
-step's input or recording fails or a Cycle ends at the Power Reserve
-Test's time limit with its Until not met (#3421), its takes kept. The
+step's input or recording fails, a Cycle ends at the Power Reserve
+Test's time limit with its Until not met (#3421), or a Positions Test or
+Dynamic Poise heard no regular beat in any position (#3870), its takes
+kept. The
 run file in the watch's folder notes when each step began and ended
 and which take it kept. A Cycle's Power Reserve Test keeps the true time
-from the run's wind to its first beat (`power_reserve::Results::wind_s`,
+from the run's wind to its first beat, the stand's first turn and any
+E-STOP in it included (#3853; `power_reserve::Results::wind_s`,
 left out of the file at 0), and its power reserve, title and library line
 count from the wind (`Results::reserve_s`), the pane saying so
 (`Results::measured`; #3272). **Stop Plan…** asks "Stop the Test Plan?", Keep

@@ -528,7 +528,7 @@ fn the_run_line_moves_into_its_homes() {
     assert_eq!(run_title(&t), "Ran 31 s \u{b7} Stopped by hand");
     if let Some(r) = t.results.as_mut() {
         r.source = power_reserve::Source::LongTake;
-        r.hours[1].beat_error_source = Some(BeatErrorSource::Drop);
+        r.hours[1].beat_error_source = Some(timegrapher_core::session::BeatErrorSource::Drop);
     }
     t.heard.pauses.push(power_reserve::Pause {
         from_s: 10.0,

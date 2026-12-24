@@ -1170,6 +1170,14 @@ impl Test {
         self.readings.is_some() && self.step >= n && self.spans.len() == n
     }
 
+    /// Whether it ended whole with no regular beat heard in any position:
+    /// none gave a rate, a beat rate off every standard one, or an
+    /// amplitude.
+    pub fn heard_nothing(&self) -> bool {
+        let heard = |r: &Reading| r.measured().is_some() || r.measurement.amplitude_deg.is_some();
+        self.ended_whole() && !self.readings.iter().flatten().any(heard)
+    }
+
     /// The step a finished Positions Test or Dynamic Poise test can
     /// measure again (#3012): its last, once it ended whole and its take
     /// can carry on listening.
@@ -1345,6 +1353,14 @@ impl Test {
     pub fn saved_read_note(&self) -> Option<String> {
         if let Some(n) = self.stopped_unmeasured() {
             return Some(n.to_string());
+        }
+        // With readings, each says why it has no figure.
+        if self.heard_nothing() && self.readings_so_far().is_empty() {
+            let why = match self.kind {
+                Kind::Positions | Kind::Poise => timegrapher_core::test_marks::NOTHING_HEARD,
+                Kind::Complication => "No regular beat was heard.",
+            };
+            return Some(why.to_string());
         }
         match &self.saved_read {
             SavedRead::Reading => {
@@ -3115,8 +3131,9 @@ pub struct Table {
     /// duration, shown in its slot as the Positions table shows it.
     pub short: Vec<(String, f64)>,
     pub beat_error_hovers: Vec<String>,
-    /// Each position's beat error dimmed: not from the unlock (from the
-    /// drop, or its source not recorded), as in the Power Reserve table.
+    /// Each position's beat error dimmed: one not from the unlock (from
+    /// the drop, or its source not recorded), as in the Power Reserve
+    /// table; never where it has none (#3773).
     pub beat_error_dimmed: Vec<bool>,
     /// The Beat Error lines where there are no hovers, as a take's hover
     /// gives them (core [`session::StateIndices::beat_error_lines`]).
@@ -3319,7 +3336,7 @@ fn table_of_over(
             .collect(),
         beat_error_dimmed: figures
             .iter()
-            .map(|f| crate::reserve::beat_error_dimmed(f.4))
+            .map(|f| session::BeatErrorSource::greyed(f.3, f.4))
             .collect(),
         beat_error_lines: ix.beat_error_lines(|p| kind.row_label(p)),
         beat_error_mean_hover: session::beat_error_source_label(ix.beat_error_source).into(),
@@ -3973,4 +3990,4 @@ mod mine_tests;
 
 #[cfg(test)]
 #[path = "guided_tests.rs"]
-mod tests;
+pub(crate) mod tests;

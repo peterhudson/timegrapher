@@ -1146,6 +1146,16 @@ fn a_position_from_the_drop_is_drawn_grey_under_its_key() {
     );
 }
 
+/// A table with no beat errors has none grey, so the line about them isn't
+/// over it (#3773).
+#[test]
+fn a_table_with_no_beat_errors_has_none_grey() {
+    use session::Position as P;
+    let figures = [P::CH, P::CB].map(|p| (p, None, None, None, None, FigureSes::NONE));
+    let t = table_of(&figures, Vec::new(), Kind::Positions);
+    assert_eq!(t.beat_error_dimmed, [false; 2]);
+}
+
 /// The Dynamic Poise test's banner names each stop by the hour at the
 /// top, says to turn the watch 45°, and its unused time is its own.
 #[test]
@@ -1395,6 +1405,50 @@ fn an_opened_24_hour_half_shows_no_empty_table_line() {
         "{texts:?}"
     );
     assert!(!texts.iter().any(|t| t == start), "{texts:?}");
+}
+
+/// A test like `t` ended whole, every stop read with a rate or none and
+/// an amplitude or none.
+pub(crate) fn whole(t: Test, rate: Option<f64>, amplitude: Option<f64>) -> Test {
+    let mut t = unread(t);
+    let mut m = six_readings().remove(0).measurement;
+    m.rate_s_per_day = rate;
+    m.amplitude_deg = amplitude;
+    let n = t.order().len();
+    assert!(t.finish_saved(vec![(2.0, 28_800, m); n]));
+    t
+}
+
+/// A test like `t` ended whole, with no beat to read its stops by.
+fn unread(t: Test) -> Test {
+    let mut t = t.timed(1.0, 2.0);
+    for i in 0..t.order().len() {
+        t.tick(4.0 * i as f64);
+        assert_eq!(t.tick(4.0 * i as f64 + 3.5), Phase::Turn);
+        t.advance(4.0 * i as f64 + 4.0);
+    }
+    t.end_unread();
+    t
+}
+
+/// A test ended whole heard nothing only with neither a rate nor an
+/// amplitude in any position (#3870). With no reading at all it says so
+/// over its table, in its own kind's words; readings each say why they
+/// have no figure.
+#[test]
+fn a_test_heard_nothing_only_with_no_rate_and_no_amplitude() {
+    assert!(whole(Test::new(), None, None).heard_nothing());
+    assert!(!whole(Test::new(), Some(3.0), None).heard_nothing());
+    assert!(!whole(Test::new(), None, Some(280.0)).heard_nothing());
+    assert_eq!(whole(Test::new(), None, None).saved_read_note(), None);
+    let on = Test::complication(Position::DialUp);
+    for (t, line) in [
+        (Test::new(), "No regular beat was heard in any position."),
+        (Test::poise(), "No regular beat was heard in any position."),
+        (on, "No regular beat was heard."),
+    ] {
+        assert_eq!(unread(t).saved_read_note().as_deref(), Some(line));
+    }
 }
 
 /// Six positions, 10 s each, read from one synthetic watch.
