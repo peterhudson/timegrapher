@@ -6,6 +6,7 @@
 
 use timegrapher_core::analysis::{analyze, AnalysisConfig};
 use timegrapher_core::audio::Audio;
+use timegrapher_core::beats::Beat;
 use timegrapher_core::breaks::Break;
 use timegrapher_core::cores::on_every_core;
 use timegrapher_core::live::{LiveAnalyzer, LiveConfig, LiveReading, ARRIVING_PAUSE_S, AVERAGES};
@@ -791,5 +792,111 @@ fn a_stopped_card_reads_a_short_return_after_a_long_run() {
                 "{here}"
             );
         }
+    });
+}
+
+/// One tick of another watch on the first one's beat grid, a little over
+/// [`clean::COUNT_GAP_S`] after its last beat, leaves the stopped card at
+/// that last beat with its figures, as one a little sooner does (#3859:
+/// "No Beats Heard", read from that tick alone).
+///
+/// [`clean::COUNT_GAP_S`]: timegrapher_core::clean::COUNT_GAP_S
+#[test]
+fn a_stray_tick_after_the_watch_keeps_its_figures() {
+    let log = saved_log(&lifted_into_clicks(40.0, 20.0, (5.0, 0.0)), Some(28_800));
+    let last = *(log.beats.iter().rfind(|b| b.is_good())).expect("the watch");
+    let read = |gap: f64| {
+        let mut log = log.clone();
+        log.beats.retain(|b| b.time <= last.time);
+        log.beats.push(Beat {
+            index: last.index + 8,
+            time: last.time + gap,
+            quality: 1.0,
+        });
+        opened(&log, Some(28_800))
+            .stopped_reading_at(10.0)
+            .expect("a reading")
+    };
+    for (gap, end) in [(0.998, last.time + 0.998), (1.002, last.time)] {
+        let (at, r) = read(gap);
+        assert_eq!(at, end, "{gap}");
+        let rate = r.rate_s_per_day.unwrap_or(f64::NAN);
+        assert!(
+            (rate - 5.0).abs() < 1.0,
+            "the synthetic's rate, {gap}: {r:?}"
+        );
+        assert!(r.amplitude_deg.is_some(), "{gap}: {r:?}");
+    }
+}
+
+/// A stopped card with no rate at its end reads back a piece at most
+/// (Norm 263 on #3859): bunches of 4 beats at no steady rate, each after
+/// a gap over [`clean::COUNT_GAP_S`], leave the figures from before them
+/// while the last ends within 10 s of the watch, and none past that.
+///
+/// [`clean::COUNT_GAP_S`]: timegrapher_core::clean::COUNT_GAP_S
+#[test]
+fn a_stopped_card_reads_back_a_piece_at_most() {
+    let mut log = saved_log(&lifted_into_clicks(40.0, 20.0, (5.0, 0.0)), Some(28_800));
+    let last = *(log.beats.iter().rfind(|b| b.is_good())).expect("the watch");
+    log.beats.retain(|b| b.time <= last.time);
+    for back in [9.9, 10.1] {
+        let mut log = log.clone();
+        for bunch in 0..5 {
+            let from = 1.5 + f64::from(bunch) * (back - 2.1) / 4.0;
+            for beat in [0.0, 0.17, 0.39, 0.6] {
+                log.beats.push(Beat {
+                    index: last.index + ((from + beat) / 0.125).round() as i64,
+                    time: last.time + from + beat,
+                    quality: 1.0,
+                });
+            }
+        }
+        let end = last.time + back;
+        let (at, r) = (opened(&log, Some(28_800)).stopped_reading_at(10.0)).expect("a reading");
+        if back < 10.0 {
+            assert_eq!(at, last.time, "{back}");
+            let rate = r.rate_s_per_day.unwrap_or(f64::NAN);
+            assert!((rate - 5.0).abs() < 1.0, "{back}: {r:?}");
+        } else {
+            assert!((at - end).abs() < 1e-6, "{back}: {at}");
+            assert_eq!(r.rate_s_per_day, None, "{back}: {r:?}");
+        }
+    }
+}
+
+/// More beats after such a gap, still too few to read (Norm 263 on #3859):
+/// 4 or 5 leave the card at the watch's last beat before the gap; 16, a
+/// watch heard on its own, say no regular beat, too short; 8 say so after
+/// 1.2 s, and after 1.7 s aren't heard as a watch, so leave the card before
+/// the gap; and 40 are read as they are.
+/// None says it is finding the beat: the take has stopped.
+#[test]
+fn a_few_beats_after_a_short_gap_never_empty_the_card() {
+    let cases: Vec<(f64, u32)> = [1.2, 1.7]
+        .into_iter()
+        .flat_map(|gap| [4, 5, 8, 16, 40].map(|beats| (gap, beats)))
+        .collect();
+    on_every_core(&cases, |&(gap, beats)| {
+        let here = format!("{beats} beats after {gap} s");
+        let mut audio = put_back_after(30.0, gap, f64::from(beats) * 0.125);
+        let quiet = stand_noise(gap, None).samples;
+        let from = 30 * audio.sample_rate as usize;
+        audio.samples[from..from + quiet.len()].copy_from_slice(&quiet);
+        audio.samples.extend(stand_noise(7.0, None).samples);
+        let l = opened(&saved_log(&audio, Some(28_800)), Some(28_800));
+        let (at, r) = l.stopped_reading_at(10.0).expect("a reading");
+        assert!(!r.finding_beat, "{here}: {r:?}");
+        let before = at < 30.1;
+        let few = beats < 8 || (beats == 8 && gap > 1.5);
+        assert_eq!(before, few, "{here}: {at}");
+        if !before && beats < 40 {
+            assert_eq!(r.rate_s_per_day, None, "{here}: {r:?}");
+            let why = no_watch_reason_in(&r.caveats);
+            assert_eq!(why, Some(NoWatchReason::TooShort), "{here}");
+            return;
+        }
+        let rate = r.rate_s_per_day.unwrap_or(f64::NAN);
+        assert!((rate - 5.0).abs() < 1.0, "{here}: {r:?}");
     });
 }
