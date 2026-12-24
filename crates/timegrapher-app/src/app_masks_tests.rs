@@ -824,7 +824,8 @@ fn readings_resume_a_whole_average_after_a_mask() {
         .collect();
     let parts = segments(&points);
     assert_eq!(parts.len(), 2, "one line each side of the mask");
-    assert!(parts[0].last().unwrap()[0] < 20.0);
+    // A reading that ends just as the mask begins holds none of it (#3970).
+    assert!(parts[0].last().unwrap()[0] <= 20.0);
 }
 
 /// On a slow beat (12,000 bph) and a short average the beats' span falls up to a
