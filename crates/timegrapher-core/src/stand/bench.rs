@@ -1580,7 +1580,7 @@ impl Bench {
         &self,
         id: Option<u8>,
         ready: fn(&StandSettings) -> bool,
-    ) -> Result<&StandSettings, String> {
+    ) -> Result<StandSettings, String> {
         let set_up: Vec<&StandSettings> = self
             .stands
             .iter()
@@ -1588,7 +1588,7 @@ impl Bench {
             .filter(|s| id.is_none_or(|i| s.rotation.bus_id == i || s.tilt.bus_id == i))
             .collect();
         match set_up.as_slice() {
-            [one] => Ok(one),
+            [one] => Ok((*one).clone()),
             [] => Err(format!(
                 "no stand on {} is set up{}: match it in Set Up in the app first \
                  (`jog` moves a servo that isn't set up)",
@@ -1613,13 +1613,6 @@ impl Bench {
         self.move_to(target, Some(id))
     }
 
-    /// Move the stand matched on this controller (the one with a servo on
-    /// `id`, when several are) to `target`, one servo after the other, and
-    /// switch the torque off. A move of one angle keeps the other servo at
-    /// the angle it reads. The moves are [`turn::ordered_move`]'s, as a
-    /// test's turns are: the rotation turns only with the tilt at 0, and
-    /// every move is planned before any is made, so a refusal moves
-    /// nothing.
     /// [`turn::ordered_move`], with both servos limp where they stand
     /// after a missed arrival (Norm 200 on #3182), one this move never
     /// drove included: another command may have left it holding.
@@ -1636,12 +1629,17 @@ impl Bench {
         legs
     }
 
+    /// Move the stand matched on this controller (the one with a servo on
+    /// `id`, when several are) to `target`, one servo after the other, and
+    /// switch the torque off. A move of one angle keeps the other servo at
+    /// the angle it reads. The moves are [`turn::ordered_move`]'s, as a
+    /// test's turns are: the rotation turns only with the tilt at 0, and
+    /// every move is planned before any is made, so a refusal moves
+    /// nothing.
     pub(super) fn move_to(&mut self, target: Target<'_>, id: Option<u8>) -> Result<Moved, String> {
         self.need_store()?;
-        let s = self.stand_for(id, |s| s.stand().is_some())?.clone();
-        let stand = s
-            .stand()
-            .expect("stand_for gives a stand with its geometry");
+        let s = self.stand_for(id, |s| s.stand().is_some())?;
+        let stand = s.stand().expect("stand_for gives a matched stand");
         let ids = Ids {
             tilt: s.tilt.bus_id,
             rotation: s.rotation.bus_id,
