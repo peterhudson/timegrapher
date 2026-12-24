@@ -61,6 +61,12 @@ fn heard(app: &TimegrapherApp) -> f64 {
     app.bench.recording.live.as_ref().unwrap().duration_s()
 }
 
+/// The engine leaves out every settling there is now (#3740).
+pub(in crate::app) fn settles_left_out(app: &TimegrapherApp) {
+    let live = app.bench.recording.live.as_ref().unwrap();
+    assert_eq!(live.masked(), app.engine_masked());
+}
+
 /// Follow the card's stand at `now`, as frames would, until it is let go.
 pub(in crate::app) fn follow_until_let_go(app: &mut TimegrapherApp, now: Option<f64>) {
     let began = Instant::now();
@@ -91,6 +97,7 @@ fn a_pick_ends_the_stretch_at_the_click_and_settles_from_arrival() {
     assert_eq!(app.bench.take.position, Position::CrownDown, "at the click");
     let moves = app.bench.session.stretches();
     assert_eq!(moves.last().map(|s| s.0), Some(click), "{moves:?}");
+    settles_left_out(&app);
     let turning = "The stand is turning the watch to Crown Down".to_string();
     for _ in 0..20 {
         app.follow_card_turn_at(Some(click + 5.0));
@@ -114,6 +121,7 @@ fn a_pick_ends_the_stretch_at_the_click_and_settles_from_arrival() {
     let last = settles.last().copied().unwrap();
     assert_eq!(last.0, arrived, "settles from arrival");
     assert!(last.1 > arrived);
+    settles_left_out(&app);
     assert_eq!(app.message, None, "gone once there");
     assert_eq!(*log.lock().unwrap(), ["turn 9H"]);
 }
@@ -557,6 +565,7 @@ fn a_turn_longer_than_the_settle_is_settled_throughout() {
         app.follow_card_turn_at(Some(t));
         let open = app.bench.session.settles().last().copied().unwrap();
         assert!(open.0 == click && open.1 > t, "settling at {t}: {open:?}");
+        settles_left_out(&app);
     }
     let arrived = click + 15.0;
     release.store(true, Ordering::Relaxed);
@@ -1201,6 +1210,25 @@ fn set_up_finished_puts_the_card_at_6_down() {
     assert_eq!(app.shown_position(), Position::DialUp);
 }
 
+/// Stopped while the stand turns, which then fails: the settling it began
+/// goes with its visit, for the engine too (#3740).
+#[test]
+fn a_turn_failed_after_stop_leaves_no_settling_behind() {
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_failing_once(&Log::default(), CorePosition::H9, &release);
+    let (mut app, _gone) = listening("stopped-turning");
+    let click = heard(&app);
+    app.pick_position(Position::CrownDown);
+    let live = app.bench.recording.live.as_mut().unwrap();
+    live.push(&[0.0; 48000]);
+    app.stop_listening();
+    assert!(app.bench.test.card_turn.is_some(), "still turning");
+    release.store(true, Ordering::Relaxed);
+    follow_until_let_go(&mut app, Some(click + 1.0));
+    assert!(app.bench.session.settles().iter().all(|s| s.0 < click));
+    settles_left_out(&app);
+}
+
 /// #3515: a stand that can't get to a pick leaves the take no visit to
 /// it, live or in its file: only the visits the stand made stay. The
 /// seconds it tried in are masked.
@@ -1247,6 +1275,7 @@ fn a_take_keeps_no_visit_to_a_position_the_stand_never_reached() {
     );
     let settles = app.bench.session.settles();
     assert!(settles.iter().all(|s| s.0 < later), "{settles:?}");
+    settles_left_out(&app);
     assert_eq!(app.bench.take.position, Position::CrownUp);
     assert_eq!(app.shown_position(), Position::CrownUp);
     assert_eq!(app.bench.take.masked, [(click, later + 3.0)]);

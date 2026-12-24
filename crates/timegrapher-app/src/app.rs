@@ -2041,24 +2041,22 @@ impl TimegrapherApp {
         };
         live.follow_numbering(&mut rec.anchor, &mut rec.numbering_seen);
         let now = recording::RebuildSeen::of(live);
+        let seen = std::mem::replace(&mut rec.rebuild_seen, now);
         // A template only dropped (the beat lost) leaves the points as they were read.
-        if now.switch_s.is_some() && now.switch_s != rec.rebuild_seen.switch_s {
-            // The points before the sound read again stand, but where the whole run was being read.
-            let from_s = match self.bench.results.bg.trend.take() {
-                Some(_) => 0.0,
-                None => live.past_since().2,
-            };
+        if now.switch_s.is_some() && now.switch_s != seen.switch_s {
+            // The points before the sound read again stand. A whole run being read is read again
+            // in the background: read here, a long take's held the window for seconds (#3820).
+            let from_s = live.past_since().2;
             let trend = &mut self.bench.results.trend;
             trend.retain(|p| p.t < from_s);
             trend.extend(live.trend_from(from_s, self.bench.take.average_s));
+            if self.bench.results.bg.trend.is_some() {
+                self.read_run_again();
+            }
         }
-        if let Some(why) = now
-            .given_up
-            .filter(|_| now.given_up != rec.rebuild_seen.given_up)
-        {
+        if let Some(why) = now.given_up.filter(|_| now.given_up != seen.given_up) {
             applog::info(&format!("Live kept its first beat template: {why}"));
         }
-        rec.rebuild_seen = now;
     }
 
     fn latest_s(&self) -> f64 {
