@@ -1613,3 +1613,51 @@ fn a_first_minutes_lines_are_the_newest_reads_own() {
     assert!(shown.iter().any(|p| p.amplitude_deg.is_some()), "{shown:?}");
     let _ = std::fs::remove_dir_all(base);
 }
+
+/// Another position picked while listening, its Settle longer than Average
+/// Over: the lines over the strip have no figures in the Settle (#3740),
+/// and start again once Average Over is heard after it.
+#[test]
+fn a_position_picked_while_listening_has_no_line_in_its_settle() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let base = std::env::temp_dir().join(format!("tg-strip-settle-{}", std::process::id()));
+    let mut app = synthetic(30.0, 5.0);
+    app.bench.session.listen();
+    app.bench.session.set_settle_s(20.0);
+    let tx = super::tests::queued_capture(&mut app, &base);
+    let cfg = SynthConfig {
+        duration_s: 35.0,
+        ..Default::default()
+    };
+    let sound = generate(&cfg, |_| 280.0, |_| 0.0).samples;
+    let picked = app.bench.recording.live.as_ref().unwrap().duration_s();
+    app.set_position(Position::DialDown);
+    let settle = app.bench.session.settles()[0];
+    assert_eq!(settle, (picked, picked + 20.0));
+    for upto in [19, 35] {
+        let from = if upto == 19 { 0 } else { 19 * 48_000 };
+        hear(
+            &mut app,
+            &tx,
+            &sound[from..upto * 48_000],
+            3000 + from as u64 / 48,
+        );
+        // Not on how far the read in the background has got.
+        let live = app.bench.recording.live.as_mut().unwrap();
+        live.read_as_file_now();
+        let to = live.duration_s();
+        app.rebuild_trend();
+        let run = app.bench.results.trend.clone();
+        app.bench.results.trend.clear();
+        let (own, _) = app.strip_trend(0.0, to, 10.0);
+        for (what, line) in [("the run", run), ("the window's own", own)] {
+            let figures = |a: f64, b: f64| {
+                (line.iter()).any(|p| p.t > a && p.t <= b && p.amplitude_deg.is_some())
+            };
+            assert!(figures(0.0, picked), "{what} before the pick");
+            assert!(!figures(settle.0, settle.1), "{what} in the Settle");
+            assert_eq!(figures(settle.1, to), upto == 35, "{what} after it");
+        }
+    }
+    let _ = std::fs::remove_dir_all(base);
+}

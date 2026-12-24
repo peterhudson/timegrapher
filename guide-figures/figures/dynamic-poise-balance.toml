@@ -1,0 +1,30 @@
+# Chapter 20b, Dynamic Poise Test, the Balance view: the take of
+# dynamic-poise.toml, opened the same way and shown in Balance view, its
+# balance set to Screws, whose count starts at 16.
+output = "dynamic-poise-balance.png"
+actions = [["sleep", 3], ["click", 283, 19], ["sleep", 2], ["click", 90, 150], ["sleep", 3], ["click", 440, 343], ["sleep", 1], ["click", 1275, 256], ["sleep", 30], ["click", 324, 476], ["sleep", 1], ["click", 315, 537], ["sleep", 2]]
+crop = [66, 498, 1788, 530]
+
+layout = ["column", [0.3, "Strip"], [0.7, "DynamicPoise"]]
+
+[[watch]]
+name = "Rolex Submariner 41mm"
+calibre = "Rolex 3235 (53°)"
+bph = 28800
+lift = 53
+
+[[watch.take]]
+path = "~/takes/2026-11-13 19.17 Dynamic Poise"
+source = "not in timegrapher-corpus; ask the maintainer for the take"
+folder = "2026-11-13 19.17 Dynamic Poise"
+
+[settings]
+poise_views = [false, false]
+poise_balance_view = true
+
+[wait]
+at_least = 10
+at_most = 120
+
+[window]
+size = [1800, 1000]
