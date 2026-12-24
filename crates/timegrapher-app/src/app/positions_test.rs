@@ -1074,20 +1074,19 @@ impl TimegrapherApp {
     /// the step it asks for, then the strip's not-used and measured
     /// stretches and the mask follow the test.
     pub(super) fn apply_guided_action(&mut self, action: guided::Action, now: f64) {
-        let (late, by_hand) = (self.late_s(), self.late_by_hand_s());
+        let late = self.late_s();
         let Some(mut test) = self.bench.test.guided.take() else {
             return;
         };
-        // The sound from before this press is still to come. A stand's
-        // arrival has waited for its own, but it turns for Next alone
-        // (Norm 262 on #3710).
+        // The sound from before this press is still to come. Where a stand
+        // turns, its arrival says when instead.
         let pressed = now + late;
         match action {
             // Noted in the take like a position picked by hand, so its
             // session.json follows the test. After the last stop there is
             // no Next: the test ends by itself.
             guided::Action::Next => {
-                if let Some(p) = test.advance(now + by_hand) {
+                if let Some(p) = test.advance(pressed) {
                     self.change_position(p);
                 }
             }

@@ -91,6 +91,14 @@ pub(super) struct Recording {
     pub(super) counts: crate::soak::InputCounts,
 }
 
+impl Recording {
+    /// An input just opened: nothing of it heard yet.
+    pub(super) fn input_opened(&mut self) {
+        self.opened_at = Instant::now();
+        (self.behind, self.audio_at, self.gaps) = (None, None, None);
+    }
+}
+
 impl Default for Recording {
     fn default() -> Self {
         Self {

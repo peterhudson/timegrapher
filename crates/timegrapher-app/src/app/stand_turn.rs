@@ -806,6 +806,14 @@ impl Motion {
         matches!(*self.sound(), (Some(arrived), Some(to)) if to < arrived)
     }
 
+    /// The E-STOP lets go of it: an arrival still unheard is from now, as
+    /// a hand could have moved the watch while it was held.
+    fn let_go_of(&self) {
+        if self.unheard() {
+            self.sound().0 = Some(Instant::now());
+        }
+    }
+
     /// The last stop asked of it.
     pub(super) fn last_stop(&self) -> Option<Stop> {
         self.to.lock().unwrap_or_else(|e| e.into_inner()).clone()
@@ -1038,6 +1046,8 @@ impl TestStand {
         if self.flags.lent.load(Ordering::SeqCst) && !self.ended() {
             self.motion.starts(None);
             self.back = true;
+        } else {
+            self.motion.let_go_of();
         }
         self.flags.held.store(false, Ordering::SeqCst);
         self.ask(Ask::Release);
@@ -1115,11 +1125,16 @@ impl TestStand {
     /// in the position before ([`Motion::unheard`]), nor while the stand
     /// turns back after Set Up.
     fn next_answer(&mut self) -> Result<Answer, TryRecvError> {
+        if self.back && !self.motion.turning() {
+            self.back = false;
+            // It never got back: it is not there, but says why.
+            if self.motion.lost() {
+                self.arrived = 0;
+            }
+        }
         loop {
-            let waits = self.motion.unheard() || self.back && self.motion.turning();
-            if self.arrived > 0 && !waits {
+            if self.arrived > 0 && !self.back && !self.motion.unheard() {
                 self.arrived -= 1;
-                self.back = false;
                 return Ok(Answer::Arrived);
             }
             // Where the E-STOP left it doesn't wait for the sound, or All

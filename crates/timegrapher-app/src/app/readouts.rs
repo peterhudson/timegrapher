@@ -648,8 +648,7 @@ impl TimegrapherApp {
     /// up, the cards name where it goes: no figure of the position before
     /// stands under that name (Walter 299 on #3710).
     fn turned_from(&self) -> Option<(String, String)> {
-        let live = self.bench.panes_view.strip_end.is_none() && self.running();
-        let live = live && !self.cards_not_known();
+        let live = self.bench.panes_view.strip_end.is_none();
         self.test_turns_to().filter(|_| live).map(|_| {
             (
                 measure::LISTENING_TITLE.to_string(),
