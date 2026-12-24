@@ -1467,6 +1467,7 @@ mod tests {
     #[test]
     fn the_watches_leads_count_takes_and_say_what_is_missing() {
         let list = json!({"schema": "timegrapher.watches/1",
+            "library": "/home/me/Timegrapher Data",
             "watches": [{"takes": 3}, {"takes": 1}], "unsorted": 1, "unreadable": ["x"]});
         assert_eq!(
             lead(&list).unwrap(),

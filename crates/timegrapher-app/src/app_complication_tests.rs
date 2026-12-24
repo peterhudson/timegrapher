@@ -735,6 +735,10 @@ fn a_saved_complication_take_opened_again_shows_its_results() {
     app.bench.test.guided = Some(test);
     app.guided_tick(&egui::Context::default());
     let before = app.complication_test().expect("finished");
+    // Copy on the test itself keeps the test's own start.
+    let copied = app.complication_export(&egui::Context::default(), '\t');
+    let began = format!("\nTest Began (UTC)\t{}\n", before.began_utc());
+    assert!(copied.is_some_and(|t| t.contains(&began)), "{began:?}");
     let first: Vec<_> = before
         .readings
         .as_ref()
@@ -834,6 +838,15 @@ fn copy_gives_the_takes_own_times(again: &mut TimegrapherApp, take: &std::path::
     ] {
         assert!(text.contains(&line), "{line:?} in {text}");
     }
+    // Settlings of different lengths have no one length to give.
+    let settling = |u: &&mut (f64, f64, &str)| u.2 == guided::SETTLING;
+    let unused = &mut again.bench.test.guided_unused;
+    unused.iter_mut().find(settling).unwrap().1 += 3.0;
+    let text = again.complication_export(&ctx, '\t').unwrap();
+    assert!(!text.contains("Settling"), "{text}");
+    assert!(text.contains("\nMeasured (s)\t"), "{text}");
+    let unused = &mut again.bench.test.guided_unused;
+    unused.iter_mut().find(settling).unwrap().1 -= 3.0;
     let test = &mut again.bench.test;
     let unused = std::mem::take(&mut test.guided_unused);
     let measured = std::mem::take(&mut test.guided_measured);
