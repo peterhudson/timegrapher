@@ -160,7 +160,7 @@ pub(super) fn reading_clock(
 #[cfg(test)]
 impl LiveUsb {
     /// A measurement's answer, as the background read gives it.
-    fn measured(&mut self, c: LiveClock) {
+    pub(super) fn measured(&mut self, c: LiveClock) {
         self.live.set(c);
     }
 }

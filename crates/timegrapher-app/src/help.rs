@@ -141,8 +141,9 @@ pub static RATE: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
         "- That moves every rate read on it by 1 to 4 seconds a day. The app times the \
      card's clock against the computer's while it listens."
             .into(),
-        "- After 20 minutes, once the timing is known to half a part per million, the station's \
-     card in Settings > Stations offers the result with a Keep button."
+        "- After 20 minutes, once the timing is known to half a part per million, a chip on \
+     this card and the station's card in Settings > Stations offer the result with a Keep \
+     button."
             .into(),
         "- A busy computer delivers sound less evenly, so the offer can come later. The \
      result is only right if the computer's clock is kept by internet time."

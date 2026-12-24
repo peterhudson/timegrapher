@@ -1028,8 +1028,9 @@ were named by the beat count across them, says so, as `session` does.
 Where the whole take has no amplitude because its sides read out of
 range, the Amplitude hover says so, with the lift angle and the range
 (#2875). No reading is graded. That the input's clock hasn't been measured is
-said in the Rate card's **?** rather than on the card, with how to
-measure it. When the beats found don't come at regular intervals (their
+said while listening in a chip on the Rate card, **Measuring Quartz
+Correction** (see True Clock), and in the Rate's hover on a stopped or
+opened take. When the beats found don't come at regular intervals (their
 timing scatter is 2% of a beat or more, `beats::watch_heard`, as
 `analyze` uses), the cards show no figures, only **No regular beat found
 (timing scatter 8.6 ms, 5.2% of a beat)**, or, where the scatter is half a beat
@@ -2206,7 +2207,18 @@ are and the day the kept one was measured, since an input reached by a
 shared name (the system default, say) may be another sound card. A busy
 computer delivers sound less evenly, so the offer can come later. The
 timing is only right when the computer's clock is kept by internet time
-(NTP). When the microphone's own clock error has been kept (by **Keep**,
+(NTP). With no error kept for the input, and once the first 30 s of sound
+gave no USB lines that correct the clock, a chip beside the Rate card's
+title says **Measuring Quartz Correction**, with or without a watch
+(#3916). Its click gives how much of the 20 minutes has been heard, and
+why USB lines that were read are not used. Once timed it says **Quartz
+Correction Ready**, and its click gives the error, what it does to every
+rate and a **Keep** button, the same Keep as the station's card. In less
+room the chip says the share heard (**30%**), then **Keep**. On the
+narrowest card it is at the end of the trend row, a bare warning mark while
+timing and **Keep** in the trend's place after. Beside another limit it is
+counted with it. It never shows with an error kept, or on a stopped or
+opened take. When the microphone's own clock error has been kept (by **Keep**,
 `timegrapher clock measure --save`, or `clock from-log --save` after a
 take with a clock log; see `clock` in [the agent
 interface](agent-interface.md#clock)), the station's card shows it, with
