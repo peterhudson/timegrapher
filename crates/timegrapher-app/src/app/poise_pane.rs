@@ -451,7 +451,12 @@ impl TimegrapherApp {
                     r.amplitude_error_deg,
                 ))
             });
-        let kept = self.poise_kept(ui.ctx());
+        let mut kept = self.poise_kept(ui.ctx());
+        // Opened, a test stopped with nothing measured shows its table
+        // empty, as after Stop (#3762).
+        if self.opened_unmeasured() == Some(guided::Kind::Poise) {
+            kept = Some(Vec::new());
+        }
         let short = self.poise_short(ui.ctx());
         let marks = self.poise_marks(ui.ctx());
         // The test set against the one on show, read as needed (#2672).
@@ -637,6 +642,7 @@ fn poise_body_marked(
             about: about_text_in(settle_s, measure_s, ready, names),
             table: compared.map(|_| &two_table as &dyn Fn(&mut egui::Ui)),
             kept: shown.then_some(&kept_table as &dyn Fn(&mut egui::Ui)),
+            none_measured: test.is_none() && kept.is_some_and(<[_]>::is_empty),
             result: &picture,
             info: &info_part,
         },
