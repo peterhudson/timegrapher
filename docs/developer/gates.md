@@ -33,13 +33,14 @@ A carry that names no old head carries nothing, and a carry never overrides a ga
 ## What it does
 
 - Posts a commit status, **gates**, on the head: green when every needed gate is CLEAR there, red when one is HOLD, pending otherwise. Its description lists each gate and the next step.
-- **Mark ready:** a draft with the `slot` label whose gates are all CLEAR is marked ready, which starts full CI. The `slot` label is the coordinator's pacing: it decides how many pull requests run full CI at once. Taking the label off stops both steps.
+- **Mark ready:** a draft with the `slot` label whose gates are all CLEAR is marked ready, which starts full CI. If main's changes would stop its merge (behind main, below), Gates merges main in first and marks the new head ready, so full CI doesn't run on a head that can't merge. The `slot` label is the coordinator's pacing: it decides how many pull requests run full CI at once. Taking the label off stops both steps.
 - **Merge:** a ready pull request with the `slot` label is merged at its head (a merge commit) when all of these hold at that moment:
   - every needed gate is CLEAR at the head;
   - every check main's ruleset requires has concluded `success` at the head (skipped is not success);
   - GitHub says it is mergeable and `clean`;
   - **behind main:** main has changed none of the pull request's files, and no `.github/ci` baseline, since their merge base. Otherwise main goes into the pull request first (next step). `docs/reference/app.md` and the Markdown in `docs/developer/` (`PLAIN_DOCS` in `gates.py`) don't count when both changed them, because no test or link check reads them and a conflict already fails `clean`. Every other file counts, the user guide included.
-- **Merge main in:** when every other condition holds and only main's changes stop the merge, Gates merges main into the pull request's branch itself and comments with the new head. CI runs again there, on everything but macOS's tests: those stand from the head before, where they passed (`.github/ci/tested_at.py`). If main changes the same files again meanwhile, Gates merges it in again, and that time macOS's tests run too. On a conflict the status says so, and the builder merges main by hand. Fetch the branch before pushing to it.
+- **Merge main in:** when every other condition holds and only main's changes stop the merge, Gates merges main into the pull request's branch itself and comments with the new head. CI runs again there, on everything but macOS's tests: those stand from the head before, where they passed (`.github/ci/tested_at.py`). If main changes the same files again meanwhile, Gates merges it in again, and that time macOS's tests run too. Fetch the branch before pushing to it.
+- **Conflict:** when a pull request whose gates are all CLEAR conflicts with main, draft or ready, the status says "conflict: merge main by hand". GitHub starts no CI run until the builder has done it.
 - After a merge, it comments on the pull request and on the merge log issue.
 
 It does none of this for a pull request from a fork; those are merged by hand.
@@ -64,4 +65,4 @@ It runs on each pull request comment, each finished CI run, and every 10 minutes
 
 The behind-main rule here compares files. A change on main to code that the pull request's code calls, in a file it does not touch, is not caught until main's own CI run after the merge.
 
-When Gates has merged main in, a clash between the two that shows only on a Mac is not caught there either. Main's own CI runs macOS's tests at most every four hours, and a release needs a run that ran them.
+When Gates has merged main into a ready pull request, a clash between the two that shows only on a Mac is not caught there either. Main's own CI runs macOS's tests at most every four hours, and a release needs a run that ran them.
