@@ -57,6 +57,8 @@ use charts::chart_key;
 pub use charts::{lane_text, lane_width, paint_key, LANE_AFTER_TITLE, LANE_GAP};
 pub use poise_pane::POISE_VIEWS;
 pub use position::Position;
+mod clock_note;
+use clock_note::{CardChip, ClockNote};
 mod compare_take;
 mod complication_pane;
 use new_take::{NewTake, NEW_TAKES};
@@ -165,6 +167,8 @@ struct Readouts {
     listen_compact: bool,
     /// The Calibre card's limits, for its chip beside the Watch line.
     calibre_limits: Vec<(String, String)>,
+    /// Keep was pressed in the Rate card's clock note.
+    keep_clock: bool,
 }
 
 /// The controls the readings' cards carry, each in a strip at its card's foot.

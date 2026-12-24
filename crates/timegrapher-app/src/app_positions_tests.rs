@@ -1986,9 +1986,9 @@ fn a_positions_test_stopped_before_the_beat_is_found_stays_ended() {
 /// Take lists the 45° stop as a row of its own after the six, outside
 /// their Average and Largest Difference, which stay over the six (Peter,
 /// 2026-11-18, #1941: "We should keep them out of the averages, but we
-/// should at least show them").
+/// should at least show them"). Main only (Norm 263 on #3215).
 #[test]
-fn a_45_degree_stop_gets_its_own_row_outside_the_average() {
+fn a_45_degree_stop_gets_its_own_row_outside_the_average_on_main() {
     let mut stops = guided::Kind::Positions.order().to_vec();
     // Read 7H30 before 1H30: listed in hour order all the same, as
     // their lanes (Hugh on #1964).

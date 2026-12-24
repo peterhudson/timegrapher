@@ -4,6 +4,7 @@
 
 use super::*;
 use std::sync::mpsc::Receiver;
+use timegrapher_core::clock::ClockFit;
 use timegrapher_core::usbclock::{self, LiveClock};
 
 /// The USB lines of the sound heard, measured off the window's thread.
@@ -14,8 +15,10 @@ pub(super) struct LiveUsb {
     job: Option<(f64, Receiver<LiveClock>)>,
     /// The recording's breaks already cut at.
     cut: usize,
-    /// The clock and kept correction the readings were last put on.
-    applied: Option<(LiveClock, Option<f64>)>,
+    /// What the readings' clock was last put together from: the lines, the
+    /// kept correction and, stopped with no read of the take whole, the
+    /// seconds of sound its clock log is of.
+    applied: Option<(LiveClock, Option<f64>, Option<f64>)>,
 }
 
 impl LiveUsb {
@@ -93,6 +96,7 @@ impl TimegrapherApp {
             .live
             .as_ref()
             .map_or(0.0, |l| l.duration_s());
+        let stopped_s = self.stopped_unread_s();
         let Some(u) = self.bench.recording.live_usb.as_mut() else {
             return;
         };
@@ -100,17 +104,23 @@ impl TimegrapherApp {
             u.cut_at_breaks(r.breaks());
         }
         u.follow();
-        let now = (u.clock(), ppm);
+        let now = (u.clock(), ppm, stopped_s);
         // Not measured yet changes every second it is heard; only a
         // change of state matters to the clock.
-        let same = |a: &(LiveClock, Option<f64>)| match (a.0, now.0) {
-            (LiveClock::NotMeasured { .. }, LiveClock::NotMeasured { .. }) => a.1 == now.1,
+        let same = |a: &(LiveClock, Option<f64>, Option<f64>)| match (a.0, now.0) {
+            (LiveClock::NotMeasured { .. }, LiveClock::NotMeasured { .. }) => {
+                (a.1, a.2) == (now.1, now.2)
+            }
             _ => *a == now,
         };
         if u.applied.as_ref().is_some_and(same) {
             return;
         }
         u.applied = Some(now);
+        if let Some((fit, source)) = stopped_s.and_then(|s| self.heard_clock(now.0, s)) {
+            self.put_take_clock(Some(fit), source);
+            return self.reread_ended_test();
+        }
         let fit = timegrapher_core::take::live_clock(&now.0, ppm, duration_s);
         let source = match now.0 {
             LiveClock::Measured { clock, .. } => Some(clock.correction().1),
@@ -118,6 +128,49 @@ impl TimegrapherApp {
         };
         let source = source.filter(|_| fit.is_some());
         self.put_take_clock(fit, source);
+    }
+
+    /// The seconds of sound in the take just stopped, where it isn't read
+    /// whole ([`Self::start_stop_read`]): none while listening, or with that
+    /// read under way or done.
+    fn stopped_unread_s(&self) -> Option<f64> {
+        let unread = self.bench.session.paused() && self.bench.results.bg.stop_read.is_none();
+        let r = self.bench.session.recorder.as_ref().filter(|_| unread)?;
+        Some(r.duration_s())
+    }
+
+    /// The clock the take just stopped, `length_s` of sound, opens on once
+    /// saved, and where it came from: its clock log's, which corrects a card
+    /// with no kept correction or lines `usb`, so the figures heard need no
+    /// second read of a long take's sound (#3895, #3888). None where no clock
+    /// log can be read, or none corrects a take that paused: live's then.
+    fn heard_clock(&self, usb: LiveClock, length_s: f64) -> Option<(ClockFit, Option<String>)> {
+        let r = self.bench.session.recorder.as_ref()?;
+        let lines = match usb {
+            LiveClock::Measured { clock, .. } => Some(clock),
+            _ => None,
+        };
+        let kept = self.bench.recording.clock.as_ref();
+        let read = timegrapher_core::take::heard_clock(
+            r.dir(),
+            (r.info().sample_rate, r.bytes_per_frame()),
+            length_s,
+            lines,
+            kept.map(|c| (c.ppm, c.source_text())),
+        );
+        let read = read.map_err(|e| applog::warn(&format!("The clock at Stop: {e}")));
+        let fit = read.as_ref().ok()?.fit.clone()?;
+        // After a pause or lost sound the session's times hold the gap, and
+        // the clock's own map would add it again: its rate alone, where it
+        // corrects, as `put_in_session` puts it.
+        let end_s = self.bench.session.elapsed_of(length_s)?;
+        let fit = if end_s == length_s {
+            fit
+        } else {
+            let ppm = Some(fit).filter(ClockFit::corrects)?.ppm;
+            reading_clock(None, false, Some(ppm), end_s)?
+        };
+        Some((fit, read.ok()?.source))
     }
 
     /// What the Rate must say while the recording's own clock is still to
@@ -160,7 +213,7 @@ pub(super) fn reading_clock(
 #[cfg(test)]
 impl LiveUsb {
     /// A measurement's answer, as the background read gives it.
-    fn measured(&mut self, c: LiveClock) {
+    pub(super) fn measured(&mut self, c: LiveClock) {
         self.live.set(c);
     }
 }

@@ -2586,9 +2586,9 @@ fn a_cycle_stopped_with_its_plan_keeps_its_wind() {
 
 /// The watch stopping in a Cycle until its 12 h are up ends the plan: the
 /// row says when, to the last beat, and the next step never starts
-/// (Vernon 356, ask 8b; Walter 250 on #3281).
+/// (Vernon 356, ask 8b; Walter 250 on #3281). Main only (Norm 263 on #3215).
 #[test]
-fn a_watch_stopping_in_a_cycle_for_hours_ends_the_plan_at_its_last_beat() {
+fn a_watch_stopping_in_a_cycle_for_hours_ends_the_plan_at_its_last_beat_on_main() {
     let mut b = bench("six-stops", &[six_for(12.0)]);
     b.app.start_plan_at(T0);
     b.until(T0, "the cycle began", |a| a.reserve_running());
@@ -2763,8 +2763,9 @@ fn hear_until_at(
 /// A Cycle until the verticals average a line ends on its own visits,
 /// read from its run's beats: once Crown Left's last three are at or
 /// under it, the next step starts; above it, it keeps cycling (#3272).
+/// Main only (Norm 263 on #3215).
 #[test]
-fn a_cycle_ends_when_its_visits_meet_its_until() {
+fn a_cycle_ends_when_its_visits_meet_its_until_on_main() {
     let plan = |deg: f64| Plan {
         name: format!("Under {deg}"),
         steps: vec![
@@ -3181,9 +3182,9 @@ fn two_cycles_run(tag: &str) -> Bench {
 /// Cycles has ended (here by Stop Plan), its row offers the button, and
 /// their takes are read as one run-down: core's caption, their hours each
 /// placed after the wind, and one joined isochronism.
-/// Opened from Watches in a new launch, it is the same.
+/// Opened from Watches in a new launch, it is the same. Main only (Norm 263 on #3215).
 #[test]
-fn an_ended_run_opens_its_takes_as_one_run_down() {
+fn an_ended_run_opens_its_takes_as_one_run_down_on_main() {
     let mut b = two_cycles_run("run-down-view");
     assert!(b.app.run_down_offered(), "an ended run of two Cycles");
     for pane in [Pane::PowerReserve, Pane::Isochronism] {
@@ -3586,9 +3587,9 @@ fn a_changed_set_up_masks_a_timed_hold_back_to_where_its_step_began() {
 }
 
 /// Norm 258's test 5 on #3348: the watch stops while Set Up holds the
-/// stand. The run-down ends at the stop heard, and the plan ends.
+/// stand. The run-down ends at the stop heard, and the plan ends. Main only (Norm 263 on #3215).
 #[test]
-fn a_run_down_ends_when_the_watch_stops_during_set_up() {
+fn a_run_down_ends_when_the_watch_stops_during_set_up_on_main() {
     let mut b = bench("set-up-run-down", &[run_down_only()]);
     b.timings(5.0, 20.0);
     b.app.start_plan_at(T0);
@@ -3614,9 +3615,9 @@ fn a_run_down_ends_when_the_watch_stops_during_set_up() {
 
 /// Norm 245's test 3 on #3285: the watch stops while the stand is held.
 /// The run-down ends at the stop heard, the plan ends, and the stand
-/// stays held, turned no more.
+/// stays held, turned no more. Main only (Norm 263 on #3215).
 #[test]
-fn a_run_down_ends_when_the_watch_stops_while_held() {
+fn a_run_down_ends_when_the_watch_stops_while_held_on_main() {
     let mut b = bench("e-stop-run-down", &[run_down_only()]);
     b.timings(5.0, 20.0);
     b.app.start_plan_at(T0);
@@ -3644,9 +3645,9 @@ fn a_run_down_ends_when_the_watch_stops_while_held() {
 /// Norm 245's test 5 on #3285: a Cycle until the verticals are at or
 /// under 300°, heard at 320°. A drop to 280° heard only while the stand
 /// is held doesn't end it; the same drop heard after All Clear's settle
-/// does.
+/// does. Main only (Norm 263 on #3215).
 #[test]
-fn a_drop_heard_while_held_meets_no_until() {
+fn a_drop_heard_while_held_meets_no_until_on_main() {
     let plan = Plan {
         name: "Under 300".into(),
         steps: vec![Step::cycle(
@@ -4935,9 +4936,9 @@ fn a_cycle_whose_hours_have_passed_makes_no_take() {
 /// tab on show or its own, and nothing but the listening thread's turns,
 /// as with the screen locked: the stand
 /// turns the watch on, the test ends by itself, and the save of each take
-/// is seen to end (#3512).
+/// is seen to end (#3512). Main only (Norm 263 on #3215).
 #[test]
-fn a_test_and_a_take_with_no_frames_end_and_are_kept() {
+fn a_test_and_a_take_with_no_frames_end_and_are_kept_on_main() {
     for behind in [true, false] {
         a_test_and_a_take_with_no_frames(behind);
     }

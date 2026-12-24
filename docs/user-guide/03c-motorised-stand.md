@@ -394,7 +394,7 @@ is never wound round more than once. A jog that would cross a seam
 moves nothing, and the sheet says so: "The rotation goes no further this
 way: past here the stand can't tell its angle. Press Anticlockwise to go
 back." After Match the tilt also jogs no further than 95° either way,
-and the sheet says that too.
+and the sheet says that too, as it does at any limit a servo keeps.
 
 ---
 

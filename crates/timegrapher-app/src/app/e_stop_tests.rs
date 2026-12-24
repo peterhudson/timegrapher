@@ -1109,18 +1109,56 @@ fn stopped_while_held_the_cards_say_masked() {
     OPENER.with(|o| *o.borrow_mut() = None);
 }
 
-/// Hugh 203 on #3302: live and still held, at the newest moment, the
-/// cards count the settle; Masked only looking back (Vernon 367 ask 1).
+/// #3460, #3821: live and held, the cards say Masked, as the strip does,
+/// for as long as it is held: no settle counted down again and again.
+/// After All Clear they count it once.
 #[test]
-fn live_and_held_the_cards_count_the_settle() {
+fn live_and_held_the_cards_say_masked_then_count_one_settle() {
+    use timegrapher_core::measure::Wait;
     open_reads(None);
     let (mut app, _gone) = listening("liveheld");
     hear(&mut app, 28);
     press_esc(&mut app);
-    hear(&mut app, 30);
-    let r = app.card_reading();
-    let (title, _) = app.waiting(r.as_ref()).expect("a wait");
-    assert!(title.starts_with("Settling, "), "{title}");
+    let title = |a: &TimegrapherApp| a.cards_unheard().expect("a wait").0;
+    let table = app.free_table(&egui::Context::default()).expect("a table");
+    for _ in 0..30 {
+        hear(&mut app, 1);
+        assert_eq!(title(&app), Wait::Masked.title());
+        let row = app.free_marks(&table).settling;
+        assert_eq!(row.map(|r| r.1), Some(app.bench.session.settle_len()));
+    }
+    app.all_clear();
+    hear(&mut app, 1);
+    let mut left = f64::INFINITY;
+    while let Some(now) = app.settle_count() {
+        assert!(now < left, "{now} s after {left} s");
+        assert!(title(&app).starts_with("Settling, "), "{}", title(&app));
+        left = now;
+        hear(&mut app, 1);
+    }
+    assert!(left <= 1.5, "to its end: {left} s");
+    OPENER.with(|o| *o.borrow_mut() = None);
+}
+
+/// #3609: one Esc stops all twice, as it is read and at the frame's end,
+/// and is logged once; the next, after All Clear, again.
+#[test]
+fn one_esc_is_logged_once() {
+    let logged = || {
+        crate::applog::SAID.with(|s| {
+            (s.borrow().iter())
+                .filter(|l| l.contains("E-STOP:"))
+                .count()
+        })
+    };
+    open_reads(None);
+    let (mut app, _gone) = listening("loggedonce");
+    for presses in 1..3 {
+        press_esc(&mut app);
+        app.e_stop_over_the_frame(true);
+        assert_eq!(logged(), presses);
+        app.all_clear();
+    }
     OPENER.with(|o| *o.borrow_mut() = None);
 }
 
