@@ -15,7 +15,8 @@
 use crate::csv;
 use crate::figure_text::{base_digits, fixed_text, pm_text};
 use crate::poise;
-use crate::session::{self, Position, PositionValue, Reading, SourcedFigures, StateIndices};
+use crate::session::{self, Position, PositionValue, Reading, SourcedFigures};
+use crate::stop::table::PositionsFigures;
 use crate::text_report::{self, Earlier};
 
 /// The file names `timegrapher session` writes the tables to, beside the
@@ -148,9 +149,9 @@ pub fn positions_listed(
     let mut out = head(h, readings, sep);
     out.push('\n');
     let pf = crate::stop::table::positions_figures(figures, order, list);
-    let ix = pf.ix;
     let label = |p: Position| p.label_in(h.names);
-    out += &table(&ix, &label, sep);
+    out += &table(&pf, &label, sep);
+    let ix = pf.ix;
     let blank = String::new;
     out += &line(
         &[
@@ -203,7 +204,8 @@ pub fn poise(h: &Head, readings: &[Reading], order: &[Position], sep: char) -> S
     out.push('\n');
     let figures = text_report::figures(readings);
     let ix = session::sourced_indices_over(None, &figures, order);
-    out += &table(&ix, &|p| p.poise_label_in(h.names), sep);
+    let pf = PositionsFigures::of(ix);
+    out += &table(&pf, &|p| p.poise_label_in(h.names), sep);
     if let Some(f) = poise::shown_fit(readings.iter().map(|r| (r.position, &r.measurement))) {
         out.push('\n');
         out += &line(&[h.names.poise_text(&f.text)], sep);
@@ -214,9 +216,9 @@ pub fn poise(h: &Head, readings: &[Reading], order: &[Position], sep: char) -> S
     out
 }
 
-/// The table's head, a row for each position and the Average row, which
-/// comes with the second position read ([`session::has_mean`], #1959).
-fn table(ix: &StateIndices, name: &dyn Fn(Position) -> String, sep: char) -> String {
+/// The table's head, a row for each position and the Average row
+/// ([`crate::stop::table::average_row`], #3598).
+fn table(pf: &PositionsFigures, name: &dyn Fn(Position) -> String, sep: char) -> String {
     let mut out = line(
         &[
             "Position",
@@ -231,23 +233,23 @@ fn table(ix: &StateIndices, name: &dyn Fn(Position) -> String, sep: char) -> Str
         .map(String::from),
         sep,
     );
-    let averaged = session::has_mean(ix.positions.iter().map(|v| v.rate_s_per_day));
-    for v in &ix.positions {
-        out += &line(&row(v, ix.x.filter(|_| averaged), name), sep);
+    let averages = pf.average_row();
+    for v in &pf.ix.positions {
+        out += &line(&row(v, averages.and_then(|a| a[0]), name), sep);
     }
-    if !averaged {
+    let Some([rate, amplitude, beat_error]) = averages else {
         return out;
-    }
+    };
     let blank = String::new;
     out += &line(
         &[
             crate::poise_picture::AVERAGE.into(),
-            num(ix.x, base_digits::RATE),
+            num(rate, base_digits::RATE),
             blank(),
             blank(),
-            num(ix.amplitude_mean, base_digits::AMPLITUDE),
+            num(amplitude, base_digits::AMPLITUDE),
             blank(),
-            num(ix.beat_error_mean, base_digits::BEAT_ERROR),
+            num(beat_error, base_digits::BEAT_ERROR),
             blank(),
         ],
         sep,

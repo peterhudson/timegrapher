@@ -440,3 +440,52 @@ fn a_poise_report_under_five_angles_says_how_a_test_fits() {
     );
     assert!(!flat.contains("Needs "), "{text}");
 }
+
+/// One position's own figures are no average, in either report: no Average
+/// row and a dash From Average (#3598). With two positions both are there;
+/// with their rates withheld, the row keeps the amplitude alone.
+#[test]
+fn an_average_row_comes_with_the_second_position() {
+    let h = Header::default();
+    let one = at_rate(Position::H9, 4.0);
+    let two = [one.clone(), at_rate(Position::H3, 6.0)];
+    let average = |text: &str| -> Option<Vec<String>> {
+        let row = text.lines().find(|l| l.starts_with("Average"))?;
+        Some(row.split_whitespace().map(String::from).collect())
+    };
+    let reports: [fn(&Header, &[Reading]) -> String; 2] =
+        [|h, r| positions(h, r, None), |h, r| poise(h, r)];
+    for report in reports {
+        let text = report(&h, std::slice::from_ref(&one));
+        assert_eq!(average(&text), None, "{text}");
+        let row = text.lines().find(|l| l.starts_with("Crown Down")).unwrap();
+        assert!(!row.contains("0.0 "), "no From Average: {row}");
+        let text = report(&h, &two);
+        assert_eq!(average(&text).expect("a row")[1], "+5.0", "{text}");
+        let mut withheld = two.clone();
+        for r in &mut withheld {
+            r.measurement.rate_s_per_day = None;
+        }
+        let text = report(&h, &withheld);
+        let row = average(&text).expect("the amplitudes' row");
+        assert_eq!(row[1], MISSING, "{text}");
+        assert_ne!(row[2], MISSING, "{text}");
+    }
+}
+
+/// A position read at a set rate its watch does not beat at says so in
+/// core's sentence (#2906); with no watch heard, its one line says it.
+#[test]
+fn a_position_says_its_set_rate_disagrees() {
+    let mut m = Measurement {
+        watch_heard: true,
+        caveats: vec![Caveat::SetRateDisagrees { heard: 17_571 }],
+        ..at_rate(Position::CH, 0.0).measurement
+    };
+    let said = |m: &Measurement| conditions("Dial Up", Some(18_000), m);
+    let differs = "Dial Up: The beat rate set differs from the 17571 bph heard.";
+    assert_eq!(said(&m), [differs]);
+    m.watch_heard = false;
+    assert_eq!(said(&m).len(), 1);
+    assert_ne!(said(&m), [differs]);
+}

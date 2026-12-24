@@ -1928,6 +1928,9 @@ fn run_analyze(
                 }
             );
         }
+        if let Some(said) = cfg.usb_whine.said() {
+            println!("Filter       {said}");
+        }
         // A listed file leads with what `session` reads of it, as the MCP
         // lead does (#695, #826); the whole file read alone follows.
         if let Some(t) = &take {
