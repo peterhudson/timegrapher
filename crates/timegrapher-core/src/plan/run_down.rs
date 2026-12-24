@@ -16,7 +16,7 @@
 //!   and named. The walk is never read over joined takes: their time
 //!   between is taken out.
 
-use super::{Plan, Run, RunDownPositions, Step};
+use super::{Plan, PlanLink, Run, RunDownPositions, Step};
 use crate::breaks::Break;
 use crate::clock::ClockFit;
 use crate::figure_text::fixed_text;
@@ -261,6 +261,16 @@ fn gone_words(steps: &[usize]) -> Option<String> {
     )
 }
 
+/// The steps whose take's folder holds a take that doesn't name the run and
+/// the step (#3932), in words.
+fn not_its_own_words(steps: &[usize]) -> Option<String> {
+    steps_words(
+        steps,
+        "left out: the take with its name isn't marked as its own.",
+        "left out: the takes with their names aren't marked as their own.",
+    )
+}
+
 /// The steps cut short before the positions they turned through were kept
 /// ([`turns`]), in words.
 fn unplaced_words(steps: &[usize]) -> Option<String> {
@@ -357,8 +367,8 @@ pub struct RunDown {
     /// The caption over its hours, saying what they are the mean of
     /// ([`hours_caption`]).
     pub hours_caption: String,
-    /// The steps not read at all, in words: a take that is gone, one cut
-    /// before its positions were kept.
+    /// The steps not read at all, in words: a take that is gone, one that
+    /// isn't the step's own, one cut before its positions were kept.
     pub unread: Vec<String>,
     /// The steps left out of the isochronism alone ([`left_out_words`]).
     pub other_rate: Option<String>,
@@ -367,12 +377,18 @@ pub struct RunDown {
 }
 
 /// Read the run `run` of `plan`, its takes in the watch's folder
-/// `watch_dir`, as one run-down.
+/// `watch_dir`, as one run-down. A take is a step's only where its session
+/// file names the run and the step ([`Run::link`]): its folder's name alone
+/// may be another watch's take, begun in the same minute and filed here
+/// since (#3932).
 pub fn read(watch_dir: &Path, plan: &Plan, run: &Run) -> Result<RunDown, String> {
-    let (mut takes, mut gone, mut unplaced) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut takes, mut gone) = (Vec::new(), Vec::new());
+    let (mut not_its_own, mut unplaced) = (Vec::new(), Vec::new());
     for (i, dir) in steps_read(watch_dir, plan, run) {
         if matches!(dir.try_exists(), Ok(false)) {
             gone.push(i);
+        } else if link_of(&dir)? != Some(run.link(i)) {
+            not_its_own.push(i);
         } else if turns(plan, i) && power_reserve::read_in(&dir)?.is_none() {
             unplaced.push(i);
         } else {
@@ -390,14 +406,23 @@ pub fn read(watch_dir: &Path, plan: &Plan, run: &Run) -> Result<RunDown, String>
     Ok(RunDown {
         hours_caption: hours_caption(&caption, &takes),
         caption,
-        unread: [gone_words(&gone), unplaced_words(&unplaced)]
-            .into_iter()
-            .flatten()
-            .collect(),
+        unread: [
+            gone_words(&gone),
+            not_its_own_words(&not_its_own),
+            unplaced_words(&unplaced),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
         other_rate: left_out_words(&left_out),
         hours: placed_hours(&takes),
         by_position,
     })
+}
+
+/// The run and step the take in the folder `dir` names, if any.
+fn link_of(dir: &Path) -> Result<Option<PlanLink>, String> {
+    Ok(crate::take_path::take_of(dir)?.and_then(|(m, _)| m.plan_run))
 }
 
 /// The take folders [`read`] opens, each with its step: what it holds

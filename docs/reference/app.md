@@ -1237,7 +1237,9 @@ says its own instead, "20.3–21.3 h · DU" or "20.3–21.3 h · 6 positions"
 view, its row grown to show its plot as an opened run's take grows it; until then it says
 the same reading line. It shows the run's own caption, which counts the takes read,
 then, as the Power Reserve pane does, any step not read: its take no longer in
-the watch's folder, or a Cycle through several positions cut before its results
+the watch's folder, a take with its folder's name whose session file doesn't
+name this run and this step (`plan_run`), such as another watch's begun in the
+same minute and moved here since (#3932), or a Cycle through several positions cut before its results
 were written, whose session file names only the first (`RunDown::unread`); then
 any step at another beat rate (`RunDown::other_rate`); then each position's
 curve over the takes joined, each on its own clock with every seam a cut
