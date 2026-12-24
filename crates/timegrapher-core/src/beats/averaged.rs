@@ -202,22 +202,23 @@ mod tests {
         }
     }
 
-    /// A watch whose one side is much quieter guesses its own rate, not
-    /// half of it, though what falls half way between the louder side's
-    /// beats scores under half as much as they do (#2897).
+    /// A quiet watch whose one side is half as loud guesses its own rate,
+    /// not half of it, though what falls half way between the louder side's
+    /// beats scores under half as much as they do ([`DOUBLE_SHARE`],
+    /// #2897). In each of these the quieter side is lost to the check at
+    /// twice the rate, so only that score tells it.
     #[test]
     fn a_watch_with_one_much_quieter_side_is_not_halved() {
-        for bph in [28_800, 36_000] {
-            for seed in 1..=6 {
-                let mut c = SynthConfig {
-                    bph,
-                    snr_db: 20.0,
-                    seed,
-                    ..Default::default()
-                };
-                c.odd_gains = Some(c.sounds.map(|s| s.gain * 0.45));
-                assert_eq!(guess_of(c), bph, "{bph} bph, seed {seed}");
-            }
+        let quiet = [(28_800, 2), (28_800, 10), (28_800, 13), (36_000, 9)];
+        for (bph, seed) in quiet {
+            let mut c = SynthConfig {
+                bph,
+                snr_db: 12.0,
+                seed,
+                ..Default::default()
+            };
+            c.odd_gains = Some(c.sounds.map(|s| s.gain * 0.5));
+            assert_eq!(guess_of(c), bph, "{bph} bph, seed {seed}");
         }
     }
 
