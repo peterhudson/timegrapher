@@ -174,6 +174,8 @@ fn check(what: &str, freezes: &[Freeze], want: &[(f64, f64)]) {
         let fit = h.reopened();
         assert!(fit.withheld.is_none(), "{what}: {:?}", fit.withheld);
         assert!((fit.ppm - CARD_PPM).abs() < 3.0, "{what}: {} ppm", fit.ppm);
+        // A line left out as late is counted as left out.
+        assert_eq!(fit.points + fit.rejected, h.log.len(), "{what}");
     }
 }
 
@@ -237,6 +239,59 @@ fn sound_lost_just_after_or_before_a_freeze_is_still_found() {
         ..freeze(12.0, 12.0)
     };
     check("lost before", &[lost(AT_S), later], &[(AT_S, 5.0)]);
+}
+
+#[test]
+fn two_losses_close_together_are_two_breaks_of_their_own_length() {
+    let first = freeze(6.0, 0.0);
+    // 2 s of sound after the first, while it is still being judged.
+    let second = Freeze {
+        at: AT_S + 8.0,
+        ..freeze(3.0, 0.0)
+    };
+    check(
+        "lost twice",
+        &[first, second],
+        &[(AT_S, 6.0), (AT_S + 2.0, 3.0)],
+    );
+}
+
+#[test]
+fn a_delay_that_only_drifts_after_a_sleep_is_not_waited_for() {
+    // 0.05 s less delay in each second of sound: under what late sound
+    // that is still coming makes.
+    let mut w = GapWatch::new(FS as u32);
+    let mut given = None;
+    for k in 0..400 {
+        let t = 0.1 * (k + 1) as f64;
+        let late = if t > 20.0 {
+            600.0 - 0.05 * (t - 20.0)
+        } else {
+            1.0
+        };
+        let out = w.push(Block {
+            samples: vec![0.0; FS / 10],
+            at: UNIX_EPOCH + Duration::from_secs_f64(1.8e9 + t + late),
+        });
+        if out.iter().any(|l| matches!(l, Live::Break(_))) {
+            given.get_or_insert(t);
+        }
+    }
+    let t = given.expect("a break");
+    assert!(t < 26.0, "judged only after {:.1} s of sound", t - 20.0);
+}
+
+#[test]
+fn a_glitch_after_a_late_line_stays_where_it_was() {
+    let a = arrivals(0.1, &[freeze(12.0, 12.0)]);
+    // 3 s after waking, before the log's next line.
+    let k = a.iter().position(|b| b.0 > AT_S + 15.0).unwrap();
+    let h = hear(0.1, &a, Some((k, |w| w.glitch())));
+    let late = |l: &&(f64, f64)| l.0 > AT_S && l.0 < h.breaks[0].audio_s;
+    assert_eq!(h.log.iter().filter(late).count(), 1, "the late line");
+    let fit = h.reopened();
+    assert_eq!(fit.breaks.len(), 1, "{:?}", fit.breaks);
+    assert_eq!(fit.breaks[0].audio_s, h.breaks[0].audio_s);
 }
 
 #[test]
