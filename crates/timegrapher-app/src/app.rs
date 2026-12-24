@@ -2152,7 +2152,7 @@ impl TimegrapherApp {
                 let beats = l.beats();
                 let breaks = self.bench.take.take_breaks.as_deref().unwrap_or_default();
                 let hi = beats.partition_point(|b| b.time <= end);
-                let clock = Self::rate_clock(&self.bench.take.take_clock);
+                let clock = self.take_rate_clock();
                 if let Some(a) =
                     Anchor::centre_on_true(&beats[..hi], 3600.0 / bph as f64, 8, breaks, clock)
                 {
@@ -3543,6 +3543,10 @@ mod listen_tests;
 #[cfg(test)]
 #[path = "app_readouts_tests.rs"]
 mod readouts_tests;
+
+#[cfg(test)]
+#[path = "app_after_stop_tests.rs"]
+mod after_stop_tests;
 
 #[cfg(test)]
 #[path = "app_heard_tests.rs"]

@@ -288,7 +288,7 @@ impl TimegrapherApp {
         // only more of them reads them again, so silence or the stand's
         // noise never does (#2451).
         let heard: f64 = self.steady_heard().iter().map(|(a, b)| b - a).sum();
-        let clock = Self::rate_clock(&self.bench.take.take_clock).cloned();
+        let clock = self.take_rate_clock().cloned();
         let joined = !self.bench.session.stretches().is_empty();
         let need = self.steady_need(ctx.cumulative_pass_nr());
         // A run-down's visits, read again whenever they change: an answer
@@ -364,7 +364,7 @@ impl TimegrapherApp {
     /// The stretches heard at another beat rate than the one held,
     /// another watch's (core `LiveAnalyzer::other_rate_spans`, #3450).
     pub(super) fn other_rate(&self) -> Vec<(f64, f64)> {
-        (self.bench.recording.live.as_ref()).map_or_else(Vec::new, |l| l.other_rate_spans())
+        (self.engine_shown()).map_or_else(Vec::new, |l| l.other_rate_spans())
     }
 
     /// The stretches left out where no watch is heard at the beat rate
@@ -401,7 +401,7 @@ impl TimegrapherApp {
         runs: &timegrapher_core::take_context::Stretches<Position>,
         clock: Option<&timegrapher_core::clock::ClockFit>,
     ) -> Option<(BeatLog, Vec<timegrapher_core::breaks::Break>)> {
-        let log = steady::log_of(self.bench.recording.live.as_ref()?)?;
+        let log = steady::log_of(self.engine_shown()?)?;
         Some(self.read_cut(log, runs, Some(self.heard()), clock))
     }
 
@@ -432,7 +432,7 @@ impl TimegrapherApp {
         visits: Vec<timegrapher_core::power_reserve::Visit>,
         clock: Option<timegrapher_core::clock::ClockFit>,
     ) -> Option<steady::PositionsRead> {
-        let live = self.bench.recording.live.as_ref()?;
+        let live = self.engine_shown()?;
         let unread = cycle::left_out(&visits, live.duration_s());
         let masked = timegrapher_core::session::with_holes(live.masked(), &unread);
         let log = steady::log_masked(live, &masked)?;

@@ -396,7 +396,9 @@ Watch, the **Calibre** pop-up is on its figure row
 foot; see Calibre, below), and under it **Lift**, the lift angle, one
 field typed in or picked from the common ones with its ▾ (52° by
 default), then the beat rate's pop-up (**Auto**, found from the beats and
-given beside it, "Auto 28800", or a standard rate, "21600 bph"). A calibre picked in Quick
+given beside it, "Auto 28800", or a standard rate, "21600 bph"; at the end
+of a stopped or opened take whose last beats are too few to read, the
+rate the whole take was read at, #2889). A calibre picked in Quick
 Listen sets the beat rate, and the lift angle where the table has one,
 which then show as text; Not Set puts back Auto and 52°. A calibre
 picked that beats at another rate than the one heard says so in a chip
@@ -3794,7 +3796,9 @@ Row" ("Too Few Beats" where that doesn't fit) in its place where the
 stretch holds the watch's beats but no run of 10 s between masks and
 breaks to fit, as with 3 s left after a mask, and no card then shows a
 figure, nor does the take's row in Watches (core
-`session::Measurement::no_run`, #3698); "28800 bph Heard"
+`session::Measurement::no_run`, #3698); "Ended in Settle" in its place at
+the end of a take that stopped in the Settle after a move, where the
+position before ended in its own (#2977); "28800 bph Heard"
 in place of either on a stopped take or an opened recording that hears no
 watch at the rate set and names another in the status bar: its first 60 s are listened to for it as `session` does,
 which takes some seconds, "Analysing" meanwhile, and not where it keeps no
@@ -3813,7 +3817,7 @@ a moment the test didn't use reads as the strip names it, "Not Used for
 Positions Test" ("Not Used" where that doesn't fit) or "Before Test",
 never a settle (#3392, #3684); with the strip not moved back, the cards
 read the last figures measured. A card that says "No
-Beats", "No Beats Heard", "Too Few Beats in a Row", "Masked" or "Position Not Known" draws no sparkline. The settle's
+Beats", "No Beats Heard", "Too Few Beats in a Row", "Ended in Settle", "Masked" or "Position Not Known" draws no sparkline. The settle's
 seconds are core's `measure::settle_seconds`, rounded up, so the
 cards and the Positions pane's "Letting the watch settle, N s" count
 alike; with no beat at all, the strip's place says the cards' wait in

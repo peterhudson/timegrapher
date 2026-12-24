@@ -196,7 +196,7 @@ impl TimegrapherApp {
     /// readings do. Only where a watch is heard, as `series` reads them:
     /// none reaches into a stretch no reading hears one in (#2480).
     pub(super) fn position_windows(&self) -> Vec<&timegrapher_core::amplitude::AmplitudeWindow> {
-        let Some(live) = self.bench.recording.live.as_ref() else {
+        let Some(live) = self.engine_shown() else {
             return Vec::new();
         };
         let cuts = live.cuts();
@@ -238,10 +238,12 @@ impl TimegrapherApp {
     /// heard no watch in (#2480).
     pub(super) fn refresh_rate_2s(&mut self) {
         let left_out = core_session::with_holes(&self.bench.take.masked, &self.unheard());
-        match self.bench.recording.live.as_ref() {
-            Some(live) => self.bench.panes_view.dist.rate_2s.refresh(live, &left_out),
-            None => self.bench.panes_view.dist.rate_2s = RateTwoS::default(),
+        let mut read = std::mem::take(&mut self.bench.panes_view.dist.rate_2s);
+        match self.engine_shown() {
+            Some(live) => read.refresh(live, &left_out),
+            None => read = RateTwoS::default(),
         }
+        self.bench.panes_view.dist.rate_2s = read;
     }
 
     /// A reading's distribution, with what the pane leaves out for want
@@ -338,7 +340,7 @@ impl TimegrapherApp {
 
     /// What `reading`'s plot is worked out from ([`PlotKey`]).
     pub(super) fn plot_key(&self, reading: SeriesKind, short: bool) -> PlotKey {
-        let live = self.bench.recording.live.as_ref();
+        let live = self.engine_shown();
         PlotKey {
             reading,
             short,
@@ -519,11 +521,11 @@ impl TimegrapherApp {
             }
         }
         let runs = self.heard_runs();
-        let clock = Self::rate_clock(&self.bench.take.take_clock).cloned();
+        let clock = self.take_rate_clock().cloned();
         // A position's runs joined end to end are on the take's clock; a
         // run turned through positions is read on the take's own time.
         let joined = self.counted_position().is_some();
-        let Some(live) = self.bench.recording.live.as_ref() else {
+        let Some(live) = self.engine_shown() else {
             return;
         };
         let dur = steady::joined_duration(

@@ -2667,7 +2667,7 @@ impl TimegrapherApp {
                             3600.0 / bph as f64,
                             16,
                             self.bench.take.take_breaks.as_deref().unwrap_or_default(),
-                            Self::rate_clock(&self.bench.take.take_clock),
+                            self.take_rate_clock(),
                         );
                     }
                 }
