@@ -686,9 +686,13 @@ fn db_grid(input: GridInput) -> Vec<GridMark> {
         .collect()
 }
 
-/// Grid lines for a time axis, about 80 points apart at round times.
+/// Grid lines for a time axis, about 80 points apart at round times, none
+/// before the time starts: in a plot's margin left of 0 a mark would read
+/// "0:00" a second time (#3493).
 pub fn time_grid(input: GridInput) -> Vec<GridMark> {
-    theme::even_grid(input, 80.0, &theme::TIME_STEPS)
+    let mut marks = theme::even_grid(input, 80.0, &theme::TIME_STEPS);
+    marks.retain(|m| m.value >= 0.0);
+    marks
 }
 
 /// Grid lines for a value axis, about 24 points apart.
@@ -1037,19 +1041,28 @@ fn state_levels(t: Option<&timegrapher_core::twostate::TwoState>) -> Option<[f64
 }
 
 /// Names Readings Over Time's two dashed levels, on the upper one, across
-/// the plot (#2789).
+/// the plot (#2789), off the plot's `key` (#3493).
 fn name_state_levels(
     ui: &egui::Ui,
     t: &egui_plot::PlotTransform,
     c: &SeriesCheck,
     (i, view): (usize, View),
+    key: Option<egui::Rect>,
 ) {
     let span = (t.bounds().min()[0], t.bounds().max()[0]);
     let Some((upper, lines)) = state_level_lines(c, span) else {
         return;
     };
     let id = ui.id().with(("state levels", i, view));
-    name_threshold(ui, t, upper, STATE_LEVELS, lines, Vec::new(), id);
+    name_threshold(
+        ui,
+        t,
+        upper,
+        STATE_LEVELS,
+        lines,
+        key.into_iter().collect(),
+        id,
+    );
 }
 
 /// A line to name (from, to) and the lines its name keeps off.
@@ -1262,15 +1275,15 @@ fn readings_plot(
         }
         p.pointer_coordinate().map(|at| at.x)
     });
-    name_state_levels(ui, &resp.transform, c, (i, r.view));
     let frame = *resp.transform.frame();
-    crate::app::paint_key(
+    let key = crate::app::paint_key(
         ui.painter(),
         frame,
         &[(key.as_str(), colour, None)],
         (ui, f32::NEG_INFINITY),
         pal,
     );
+    name_state_levels(ui, &resp.transform, c, (i, r.view), key);
     let hover = resp.inner.filter(|_| resp.response.hovered());
     if let Some(x) = hover.or(over) {
         let painter = ui.painter_at(*resp.transform.frame());
@@ -1909,7 +1922,11 @@ fn allan_plot(ui: &mut egui::Ui, r: Row<'_>) {
     let least = match (a.best_tau_s, a.best_deviation) {
         (Some(t), Some(d)) if t > 0.0 && d > 0.0 => Some((
             [t.log10(), d.log10()],
-            format!("least scatter at {}: {}", secs(t), k.fmt_pm(d)),
+            format!(
+                "least scatter at {}: {}",
+                steady_views::averaging_words(t),
+                k.fmt_pm(d)
+            ),
         )),
         _ => None,
     };
