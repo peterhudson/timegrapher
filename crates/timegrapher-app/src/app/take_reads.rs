@@ -235,8 +235,9 @@ impl TimegrapherApp {
     /// hears the watch over a quiet stand's hiss, or at a short return
     /// after it that is still finding the beat (core's
     /// `LiveAnalyzer::stopped_reading_at`, #2081, #2330); with no run of
-    /// beats long enough for that, at the last beat with a watch heard, as
-    /// before. One still finding the beat
+    /// beats long enough for that, just stopped at its end, and opened at the
+    /// last beat with a watch heard, or, where that has no run to fit
+    /// either, at its end too, so both say one thing (#3698). One still finding the beat
     /// there reads as the saved read of its own span (core's
     /// `LiveReading::read_as_saved`, Norm on #2311).
     pub(super) fn stopped_reading(&self, live: &LiveAnalyzer, average: f64) -> LiveReading {
@@ -250,11 +251,16 @@ impl TimegrapherApp {
             }
         }
         let (at, r) = live.stopped_reading_at(average).unwrap_or_else(|| {
-            let at = match stopped {
-                Some(_) => live.duration_s(),
-                None => self.latest_s().min(self.last_heard_s()),
-            };
-            (at, live.reading_at(at, average))
+            let read = |at: f64| (at, live.reading_at(at, average));
+            let end = read(live.duration_s());
+            if stopped.is_some() {
+                return end;
+            }
+            let (at, r) = read(self.latest_s().min(self.last_heard_s()));
+            match self.found_as_saved(r.clone(), at, average).no_run {
+                true => end,
+                false => (at, r),
+            }
         });
         // Never in the sound after an opened take stops being read.
         let (at, r) = match self.opened_end_s() {

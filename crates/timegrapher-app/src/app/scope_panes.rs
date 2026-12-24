@@ -236,9 +236,13 @@ impl TimegrapherApp {
     /// cards' figures are, by the cards' one verdict
     /// ([`Self::cards_unheard`]; #1965, #2123). The empty plots are left,
     /// as before any beat, their facts boxes saying the cards' wait in the
-    /// cards' words; a masked moment still says so.
+    /// cards' words; a masked moment still says so. Beats with no run long
+    /// enough to fit a rate still draw: lining up their sounds needs no
+    /// rate (Norm 262 on #3690).
     pub(super) fn profiles_at(&mut self, end: f64) -> ShownSound {
-        let Some((wait, _)) = self.cards_unheard() else {
+        let r = self.card_reading();
+        let no_run = r.as_ref().is_some_and(|r| r.no_run);
+        let Some((wait, _)) = self.cards_state(r).2.filter(|_| !no_run) else {
             return self.sound_shown_at(end);
         };
         // Core's mask rule alone: no sound kept is asked for.

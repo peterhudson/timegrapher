@@ -2269,7 +2269,7 @@ fn a_watch_that_stops_reads_no_regular_beat_on_the_cards() {
 #[test]
 fn the_strip_no_watch_card_explains_its_own_reason() {
     use super::readouts::no_watch_below;
-    use timegrapher_core::measure::NoWatchReason;
+    use timegrapher_core::measure::{Caveat, NoWatchReason};
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     let card = |app: &TimegrapherApp, reason| app.no_watch_words(Some(&no_watch_reading(reason)));
     let (line, below, hover) = card(&app, NoWatchReason::NoBeatSound);
@@ -2295,6 +2295,15 @@ fn the_strip_no_watch_card_explains_its_own_reason() {
     assert!(app.bench.session.paused() && !app.running());
     let (_, below, _) = card(&app, NoWatchReason::NoBeatSound);
     assert_eq!(below, no_watch_below(false));
+    // Heard at another rate than the one set: the Calibre card's rate
+    // doesn't read a stopped take, so nothing says to set it (#3743).
+    let mut other = no_watch_reading(NoWatchReason::Scatter);
+    other
+        .caveats
+        .push(Caveat::SetRateDisagrees { heard: 28_800 });
+    let (line, below, _) = app.no_watch_words(Some(&other));
+    assert_eq!(line, "Heard at 28800 bph, not at the beat rate set");
+    assert_eq!(below, no_watch_below(false));
     // Listening: the sound so far, as more can come.
     let base = std::env::temp_dir().join(format!("tg-no-watch-card-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&base);
@@ -2304,6 +2313,15 @@ fn the_strip_no_watch_card_explains_its_own_reason() {
     assert!(app.running());
     let (_, below, _) = card(&app, NoWatchReason::NoBeatSound);
     assert_eq!(below, no_watch_below(true));
+    // Heard at another rate than the one set, it says what to do, as
+    // waiting won't help (#3743).
+    let (line, below, _) = app.no_watch_words(Some(&other));
+    assert_eq!(line, "Heard at 28800 bph, not at the beat rate set");
+    assert_eq!(
+        below,
+        "To read it, set the beat rate to 28800 on the Calibre card, or check that the \
+         right watch is picked there."
+    );
     let _ = std::fs::remove_dir_all(base);
 }
 

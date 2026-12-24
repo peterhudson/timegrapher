@@ -30,17 +30,15 @@ View menu.
 
 ## On a Motorised Stand
 
-With a stand on the station, mark 2 is a **Positions** menu instead of
+With a stand on the station, mark 2 is a **Positions** button instead of
 the line naming the card's position:
 
 - **Current Position Only (DU)**: the run in the one position on the
   card, as without a stand. The default.
-- **Cycle DU DD CD CL CU CR** and **Cycle the Positions Test's List**:
-  the stand turns the watch through those positions in turn, round and
-  round, until it stops.
-- **Choose Positions…**: pick your own positions and their order. Rows
-  have **↑**, **↓** and **Remove**; **Add a Position** adds one at the
-  end; **Use Positions** keeps the list, and it joins the menu.
+- **Dial Up/Down**, **4 Verticals**, **6 Positions**, **10 Positions**,
+  or any of the ten boxes you tick: the stand turns the watch through
+  those positions in turn, round and round, until it stops. The line
+  under the boxes gives the order, which is always the same.
 
 A cycled run starts once the stand has turned the watch to the first
 position. Each visit is the Positions Test's one Settle and Each
