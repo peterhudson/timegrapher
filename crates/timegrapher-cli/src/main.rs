@@ -212,7 +212,7 @@ enum Command {
         #[arg(long, default_value_t = timegrapher_core::dsp::DEFAULT_HIGHPASS_HZ, value_parser = parse_positive)]
         highpass: f64,
         /// Escape wheel teeth, used to name periodic components (default:
-        /// the calibre's, or 15).
+        /// the calibre's; with neither, no escape wheel is named).
         #[arg(long, value_parser = parse_escape_teeth)]
         escape_teeth: Option<u32>,
         /// Write one row per beat to this CSV file.
