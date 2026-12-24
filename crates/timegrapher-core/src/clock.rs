@@ -1312,8 +1312,11 @@ pub fn parse_log(
 ) -> Result<Vec<(f64, f64)>, String> {
     let fs = sample_rate as f64;
     let (header, rows) = read_rows(text);
-    if rows.len() < 2 {
-        return Err(format!("{} entries; need at least 2", rows.len()));
+    // One entry is enough where a header names the columns, as a take
+    // stopped after its first block has (#3958); guessing them takes two.
+    let least = if header.is_some() { 1 } else { 2 };
+    if rows.len() < least {
+        return Err(format!("{} entries; need at least {least}", rows.len()));
     }
     let width = rows.iter().map(|r| r.len()).min().unwrap_or(0);
     let (ai, ascale, ti, tscale) = if let Some(h) = &header {
