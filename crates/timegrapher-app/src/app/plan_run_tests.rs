@@ -4180,6 +4180,10 @@ fn a_step_whose_takes_folder_went_keeps_its_only_copy() {
         b.until(T0, "the test began", |a| a.guided_running());
         assert!(!hear_until(&mut b, 6, T0, |a| !a.guided_running()));
         let copy = b.app.recording_dir().unwrap();
+        // Its own copy stays, though the take held it whole (#3981).
+        let held = std::sync::Arc::new(());
+        let r = b.app.bench.session.recorder.as_mut().unwrap();
+        r.hold_hours_for(&held);
         b.app.wait_for_save();
         if gone {
             let takes = b.watch_dir.join("takes");
