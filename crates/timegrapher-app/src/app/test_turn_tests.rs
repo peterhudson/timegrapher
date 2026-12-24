@@ -109,14 +109,24 @@ fn nothing_heard_while_a_tests_stand_turns_is_read() {
         });
         b.arrives();
         b.follows = true;
-        let mut first = Vec::new();
+        let (mut first, mut last) = (Vec::new(), None);
         b.to(TURN + SETTLE + EACH, |app, t| {
+            last = app
+                .card_reading()
+                .filter(|r| r.rate_s_per_day.is_some())
+                .or(last.take());
             first.extend(rate(app).map(|r| (t, r)));
         });
         b.follows = false;
         let asked = b.b.now();
         let test = b.app().bench.test.guided.as_ref().unwrap();
         assert_eq!(test.turning_from, Some(asked), "on to the second");
+        // From the ask itself: the last reading before it, still the newest
+        // until the engine has heard more, shows no figure.
+        assert!(last.is_some());
+        let (read, _, word) = b.app().cards_state(last);
+        assert!(read.is_none());
+        assert_eq!(word.unwrap().0, "Masked");
         assert!(!first.is_empty());
         for (t, r) in first {
             assert!(t > TURN + SETTLE && (r - 60.0).abs() < 3.0, "{t}: {r}");

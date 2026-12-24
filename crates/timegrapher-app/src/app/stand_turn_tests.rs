@@ -1606,7 +1606,7 @@ fn a_test_settles_from_the_sound_of_the_arrival() {
         assert_eq!(app.watch_at(), there);
         // No figure of the one before under its name.
         let word = app.cards_unheard().map(|w| w.0);
-        assert_eq!(word.as_deref(), Some("Listening"));
+        assert_eq!(word.as_deref(), Some("Masked"));
         app.bench.take.position = there;
     }
     heard_to(&mut app, Some(Instant::now()));

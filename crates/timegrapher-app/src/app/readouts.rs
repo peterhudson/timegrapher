@@ -646,10 +646,22 @@ impl TimegrapherApp {
 
     /// While a test's stand turns the watch, or has and listening catches
     /// up, the cards name where it goes: no figure of the position before
-    /// stands under that name (Walter 299 on #3710).
+    /// stands under that name (Walter 299 on #3710). The turn is masked
+    /// from its ask (#3749).
     fn turned_from(&self) -> Option<(String, String)> {
+        use measure::Wait;
         let live = self.bench.panes_view.strip_end.is_none() && self.running();
-        self.test_turns_to().filter(|_| live).map(|_| {
+        if !live {
+            return None;
+        }
+        if self.test_turning().is_some() {
+            let known = !self.cards_not_known();
+            return Some(wait_words(match known {
+                true => Wait::Masked,
+                false => Wait::PositionNotKnown,
+            }));
+        }
+        self.test_turns_to().map(|_| {
             (
                 measure::LISTENING_TITLE.to_string(),
                 measure::listening_text(measure::HeardSince::Break),
@@ -754,11 +766,10 @@ impl TimegrapherApp {
     /// Whether the cards look back, on a stopped take or the strip moved
     /// back, at a masked moment: they say Masked, not a settle counted
     /// or a wait inside it (Walter 260 on #3302, Walter 272 on #3329).
-    /// Live, still held, at the newest moment, the settle counts on. So too
-    /// while a test's stand turns: its settle starts at the arrival (#3749).
+    /// Live, still held, at the newest moment, the settle counts on.
     fn masked_looked_back(&self) -> bool {
         let looked_back = !self.running() || self.bench.panes_view.strip_end.is_some();
-        (looked_back || self.test_turning().is_some()) && self.cards_masked()
+        looked_back && self.cards_masked()
     }
 
     /// Whether the moment the cards show is masked: the strip's newest
@@ -897,12 +908,16 @@ impl TimegrapherApp {
                 r.as_ref().map_or_else(String::new, no_watch_hover),
             )
         };
-        let unheard = (!heard)
-            .then(|| (unheard_line.clone(), unheard_hover.clone()))
-            .filter(|_| !self.cards_not_known())
+        let turned = self.turned_from();
+        let r = r.filter(|_| turned.is_none());
+        let unheard = turned
+            .or_else(|| {
+                (!heard)
+                    .then(|| (unheard_line.clone(), unheard_hover.clone()))
+                    .filter(|_| !self.cards_not_known())
+            })
             .or_else(|| self.listening(r.as_ref()))
-            .or_else(|| self.waiting(r.as_ref()))
-            .or_else(|| self.turned_from());
+            .or_else(|| self.waiting(r.as_ref()));
         (r, heard, unheard)
     }
 
