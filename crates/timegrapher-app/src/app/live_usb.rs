@@ -118,7 +118,8 @@ impl TimegrapherApp {
         }
         u.applied = Some(now);
         if let Some((fit, source)) = stopped_s.and_then(|s| self.heard_clock(now.0, s)) {
-            return self.put_take_clock(Some(fit), source);
+            self.put_take_clock(Some(fit), source);
+            return self.reread_ended_test();
         }
         let fit = timegrapher_core::take::live_clock(&now.0, ppm, duration_s);
         let source = match now.0 {

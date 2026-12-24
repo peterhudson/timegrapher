@@ -94,6 +94,15 @@ impl TimegrapherApp {
         }
     }
 
+    /// A test ended at Stop, not yet read from its saved take: read again on
+    /// the clock the stopped take is now on, as its Rate card is (#3885).
+    pub(super) fn reread_ended_test(&mut self) {
+        let ended = self.bench.test.guided.as_ref();
+        if ended.is_some_and(|t| t.saved_read == guided::SavedRead::Pending) {
+            self.reread_guided();
+        }
+    }
+
     /// Add the stretch from `a` to `b` to those masked; one under half a
     /// second, a slip of the mouse, is left alone.
     pub(super) fn mask(&mut self, a: f64, b: f64) {

@@ -262,11 +262,7 @@ impl TimegrapherApp {
                 self.bench.take.rev.clock += 1;
                 self.put_in_session();
                 self.read_run_again();
-                // A test ended at Stop: on its clock too (#3885).
-                let ended = self.bench.test.guided.as_ref();
-                if ended.is_some_and(|t| t.saved_read == guided::SavedRead::Pending) {
-                    self.reread_guided();
-                }
+                self.reread_ended_test();
             }
             Ok(None) => self.bench.results.bg.stop_read = None,
             Err(e) => {
