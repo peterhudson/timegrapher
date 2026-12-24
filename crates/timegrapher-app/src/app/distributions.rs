@@ -221,9 +221,11 @@ impl TimegrapherApp {
         }
         let shown = self.bench.panes_view.dist_series;
         self.note_need(ui, Pane::Distributions, DIST_MIN_H);
+        let mut boxes = Vec::new();
         stacked(ui, shown, (DIST_MIN_H, true), |ui, k, no_room| {
-            self.histogram_with(ui, k, no_room)
+            boxes.extend(self.histogram_with(ui, k, no_room));
         });
+        crate::fact_box::share_corner(ui.ctx(), &boxes);
     }
 
     /// How often each value of a reading came up, over the session or the
@@ -246,12 +248,13 @@ impl TimegrapherApp {
 
     /// A reading's distribution, with what the pane leaves out for want
     /// of room and what to do (`no_room`) in a grey chip under its title.
+    /// Its facts box, and the plot as drawn.
     fn histogram_with(
         &mut self,
         ui: &mut egui::Ui,
         reading: SeriesKind,
         no_room: Option<&(String, String)>,
-    ) {
+    ) -> Option<(FactBox, egui_plot::PlotTransform)> {
         let pal = theme::pal(ui);
         let short = !self.bench.panes_view.hist_readings;
         if reading == SeriesKind::Rate && short {
@@ -289,7 +292,7 @@ impl TimegrapherApp {
                     .small()
                     .color(pal.text_secondary),
             );
-            return;
+            return None;
         };
         let rows = d.fact_rows(worked.kind);
         let shed = timegrapher_core::distribution::Distribution::fact_shed(&rows);
@@ -316,10 +319,11 @@ impl TimegrapherApp {
             })
             .y_axis_min_width(SIDE_AXIS_W)
             .default_x_bounds(x_lo, x_hi);
-        if worked.key.cumulative {
-            return cumulative_plot(ui, plot, (&worked.pts, [x_lo, x_hi]), color, facts);
-        }
-        probability_paper(ui, plot, (&worked, [x_lo, x_hi]), color, facts);
+        Some(if worked.key.cumulative {
+            cumulative_plot(ui, plot, (&worked.pts, [x_lo, x_hi]), color, facts)
+        } else {
+            probability_paper(ui, plot, (&worked, [x_lo, x_hi]), color, facts)
+        })
     }
 
     /// The title line: the series, and the one position counted when the
@@ -690,7 +694,7 @@ fn cumulative_plot(
     (pts, x): (&[[f64; 2]], [f64; 2]),
     color: Color32,
     mut facts: FactBox,
-) {
+) -> (FactBox, egui_plot::PlotTransform) {
     let pal = theme::pal(ui);
     let grid = Grid::new(value_grid, |g| theme::even_grid(g, 30.0, &[]));
     let r = grid
@@ -716,6 +720,7 @@ fn cumulative_plot(
             );
         });
     shed_hover(&r, &facts);
+    (facts, r.transform)
 }
 
 /// A distribution on probability paper: the share at or below each value
@@ -727,7 +732,7 @@ fn probability_paper(
     (worked, x): (&DistPlot, [f64; 2]),
     color: Color32,
     mut facts: FactBox,
-) {
+) -> (FactBox, egui_plot::PlotTransform) {
     use timegrapher_core::histogram as hist;
     let pal = theme::pal(ui);
     let normal_line = worked.d.as_ref().and_then(|d| d.normal_line);
@@ -774,12 +779,13 @@ fn probability_paper(
             );
         });
     shed_hover(&r, &facts);
+    (facts, r.transform)
 }
 
 /// The rows a short plot's facts box leaves out, in a hover over the
 /// box: every row, so nothing it sheds is lost (Hugh, #1528).
 fn shed_hover(r: &egui_plot::PlotResponse<()>, facts: &FactBox) {
-    let (shown, rect) = facts.layout(&r.transform);
+    let (shown, rect) = facts.layout_shared(&r.response.ctx, &r.transform);
     if shown.len() == facts.rows.len() || shown.is_empty() {
         return;
     }
@@ -1082,6 +1088,136 @@ mod source_tests {
                 }
             });
         });
+    }
+
+    /// Two boxes that would each take a corner of their own go together to
+    /// the first both their traces leave clear; with no such corner, each
+    /// keeps its own (Walter on #3819).
+    #[test]
+    fn two_boxes_share_a_corner_both_leave_clear() {
+        use crate::fact_box::share_corner;
+        let frame = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1200.0, 90.0));
+        // A point across and a point down to one unit.
+        let t = egui_plot::PlotTransform::new(
+            frame,
+            egui_plot::PlotBounds::from_min_max([0.0, -90.0], [1200.0, 0.0]),
+            egui::Vec2b::new(false, false),
+        );
+        let run = |from: u32, to: u32, down: f64| -> Vec<[f64; 2]> {
+            (from..=to).map(|x| [f64::from(x), -down]).collect()
+        };
+        // High all along; up the right; through the left and the bottom.
+        let high = run(0, 1200, 5.0);
+        let right = run(900, 1200, 5.0);
+        let bottom = [run(0, 300, 5.0), run(0, 1200, 85.0)].concat();
+        let centres = |a: &[[f64; 2]], b: &[[f64; 2]]| {
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx);
+            let mut at = Vec::new();
+            for _ in 0..3 {
+                let _ = ctx.run(Default::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let boxes = [("Rate", a), ("Amplitude", b)].map(|(name, tops)| {
+                            let rows = ["Median", "Off the scale"]
+                                .map(|n| (n.to_string(), "1.0".to_string()));
+                            let mut f = facts_box(ui, name, rows.to_vec(), Vec::new());
+                            f.tops = tops.to_vec();
+                            (f, t)
+                        });
+                        share_corner(ctx, &boxes);
+                        at = boxes
+                            .iter()
+                            .map(|(f, t)| {
+                                let c = f.layout_shared(ctx, t).1.center();
+                                (c.x < 600.0, c.y < 45.0)
+                            })
+                            .collect();
+                    });
+                });
+            }
+            at
+        };
+        let (top_left, top_right) = ((true, true), (false, true));
+        let bottom_right = (false, false);
+        assert_eq!(centres(&right, &right), [top_left; 2]);
+        assert_eq!(centres(&high, &right), [bottom_right; 2]);
+        assert_eq!(centres(&right, &high), [bottom_right; 2]);
+        assert_eq!(centres(&bottom, &[]), [top_right; 2]);
+        assert_eq!(centres(&high, &bottom), [bottom_right, top_right]);
+    }
+
+    /// Drawn in the pane, the boxes of every plot are in one corner, though
+    /// the rates run under both of their plot's top corners and the
+    /// amplitudes under neither (Walter on #3819).
+    #[test]
+    fn the_panes_boxes_are_in_one_corner() {
+        /// Which plates in `out` with "Median" on them are at their plot's
+        /// left, and at its top.
+        fn plates(out: &egui::FullOutput) -> Vec<(bool, bool)> {
+            let medians = out.shapes.iter().filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == "Median" => Some((c.clip_rect, t.pos)),
+                _ => None,
+            });
+            medians
+                .filter_map(|(plot, at)| {
+                    let plate = out.shapes.iter().find_map(|c| match &c.shape {
+                        egui::Shape::Rect(r)
+                            if r.corner_radius == crate::fact_box::FACT_RADIUS.into()
+                                && c.clip_rect == plot
+                                && r.rect.contains(at) =>
+                        {
+                            Some(r.rect)
+                        }
+                        _ => None,
+                    })?;
+                    let from = plate.left_top() - plot.left_top();
+                    let to = plot.right_bottom() - plate.right_bottom();
+                    Some((from.x < to.x, from.y < to.y))
+                })
+                .collect()
+        }
+        let mut app = super::super::tests::synthetic(122.0, 5.0);
+        app.bench.panes_view.hist_readings = false;
+        app.refresh_rate_2s();
+        // Rates piled up at the low end, with a long tail above.
+        let tail = (0..4000).map(|i| {
+            let u = (f64::from(i) + 0.5) / 4000.0;
+            (
+                200.0 + 2.0 * f64::from(i),
+                5.0 + 0.002 * (1.0 - u).ln().powi(6),
+            )
+        });
+        app.bench.panes_view.dist.rate_2s.values.extend(tail);
+        for cumulative in [true, false] {
+            app.bench.panes_view.hist_cumulative = cumulative;
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx);
+            let mut corners = |shown: [bool; 3]| {
+                app.bench.panes_view.dist_series = shown;
+                let mut at = Vec::new();
+                for _ in 0..4 {
+                    let input = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1280.0, 330.0),
+                        )),
+                        ..Default::default()
+                    };
+                    let out = ctx.run(input, |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| app.distributions_pane(ui));
+                    });
+                    at = plates(&out);
+                }
+                at
+            };
+            let (top_left, bottom_right) = ((true, true), (false, false));
+            assert_eq!(corners([false, true, false]), [top_left], "{cumulative}");
+            assert_eq!(
+                corners([true, true, false]),
+                [bottom_right; 2],
+                "{cumulative}"
+            );
+        }
     }
 
     /// Three plots stacked keep the last one's axis inside the pane: each

@@ -2624,6 +2624,8 @@ when the take has positions; a facts box in the plot's top left gives
 the count, the median, the middle 80%, the values off the scale when
 there are any and the peaks when there is more than one; where the values
 run under both top corners, it goes to a bottom corner they leave clear.
+When one plot's box leaves the top left, every plot's box goes with it to
+a corner they all leave clear; if there is none, that box moves alone.
 The beat error's source is a grey chip under its title, with its caveats
 in the chip's hover. The
 statistics are in `timegrapher_core::histogram`, so the CLI and reports can

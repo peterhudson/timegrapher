@@ -113,7 +113,7 @@ and a low amplitude, or a rate that jumps between two values.
 
 | Mark | Part | What it shows |
 | --- | --- | --- |
-| 5 | The facts box, at the top left of each plot | How many values, the median, the middle 80%, the values left off the scale (only when there are any), and the peaks (only when there is more than one). Where the values run under both top corners, the box goes to a clear bottom corner. The plot's title names the reading, and the one position counted when the take has positions. On a short plot the rows flow into two columns; shorter still, the peaks go first, then the middle 80%, then the count, and hovering the box gives them all. The median and the count off the scale always stay. |
+| 5 | The facts box, at the top left of each plot | How many values, the median, the middle 80%, the values left off the scale (only when there are any), and the peaks (only when there is more than one). Where the values run under both top corners, the box goes to a clear bottom corner, and the other plots' boxes go with it if that corner is clear on them all. The plot's title names the reading, and the one position counted when the take has positions. On a short plot the rows flow into two columns; shorter still, the peaks go first, then the middle 80%, then the count, and hovering the box gives them all. The median and the count off the scale always stay. |
 | 6 | The dashed line | Where the values would fall if they came from one steady state. It goes through the median, with a slope from the middle half of the values. |
 | 7 | The percent scale | Each value's rank, spaced in standard deviations and labelled in percent. 50% is the median. |
 | 8 | A value | One reading. In the picture, the fastest readings bend away to the right of the line. |
