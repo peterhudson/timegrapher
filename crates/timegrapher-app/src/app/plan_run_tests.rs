@@ -1969,13 +1969,27 @@ fn a_cycle_whose_stand_asks_first_says_its_position_is_not_known() {
         let now = a.latest_s();
         assert_eq!(a.strip_tracks().0, [], "in no position yet");
         assert_eq!(a.settlings(now), [(0.0, now)]);
-        assert_eq!(a.engine_masked(), [(0.0, f64::MAX)]);
+        let live = a.bench.recording.live.as_ref().unwrap();
+        assert_eq!(live.masked(), [(0.0, f64::MAX)], "the engine's own");
     };
     let words = timegrapher_core::measure::Wait::PositionNotKnown.title();
     assert_eq!(said(&b.app), Some(words));
     let now = b.app.heard_now().unwrap();
     assert_eq!(b.app.not_known_shown(), Some((0.0, now)));
     assert_eq!(b.app.masked_drawn(), [], "words alone, in no file");
+    let ctx = crate::app::tests::themed();
+    let strip = |a: &mut TimegrapherApp| {
+        let out = ctx.run(crate::app::tests::screen(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| a.strip_pane(ui));
+        });
+        let drawn = crate::app::tests::painted_text(&out);
+        [
+            "Settling",
+            timegrapher_core::stand::position_not_known::STRIP,
+        ]
+        .map(|w| drawn.contains(w))
+    };
+    assert_eq!(strip(&mut b.app), [false, true], "hatched and named");
     assert!(b.turns().is_empty(), "nothing turned yet");
     all_left_out(&b.app);
     b.app.asking_stand().unwrap().confirm(true);
@@ -1983,6 +1997,7 @@ fn a_cycle_whose_stand_asks_first_says_its_position_is_not_known() {
     let settles = said(&b.app).is_some_and(|w| w.starts_with("Settling, "));
     assert!(settles, "{:?}", said(&b.app));
     all_left_out(&b.app);
+    assert_eq!(strip(&mut b.app), [true, false]);
     let began = |a: &TimegrapherApp| a.reserve_visits().is_some_and(|v| !v.is_empty());
     let heard = b.app.heard_s() as usize;
     hear_run_on(&mut b, heard, 3, 0, T0);
