@@ -13,7 +13,8 @@
 //! what it reads is put in the live engine too, whose beats at the old
 //! rate went (#3692): the strip shows them until listening goes on.
 //! While it reads, the session keeps its own copy of every hour it reads,
-//! none let go to the take kept in a watch until it is done (#2779).
+//! none let go to the take kept in a watch until it is done (#2779). Once
+//! they have gone there, a later read is of that take (#3799).
 
 use super::*;
 use crate::app::take_io::{
@@ -34,6 +35,8 @@ pub(in crate::app) struct StopRead {
     pub(in crate::app) started: Instant,
     /// What the wait calls the take.
     pub(in crate::app) label: String,
+    /// The folder its sound is read from.
+    dir: PathBuf,
     /// The beat rate set it is read at, or Auto.
     bph: Option<u32>,
     /// The take read, once it is.
@@ -84,19 +87,26 @@ impl TimegrapherApp {
         else {
             return;
         };
-        // An hour already kept in its take alone (#2040) is no longer in
-        // the session's folder, so the folder can't be read whole: a kept
-        // take listened to again after a save, as a guided test's last
-        // position measured again is (#3012). The cards read the live
-        // engine then, as before.
-        if r.segment_paths().iter().any(|p| !p.starts_with(r.dir())) {
-            return;
-        }
         // Read from the session's folder, so none of its hours goes from
-        // there until this read is done (#2779).
+        // there until this read is done (#2779). An hour kept in the saved
+        // take alone (#2040) is no longer there: the saved take is read
+        // where it holds all the sound (#3799). A kept take listened to
+        // again since, as a guided test's last position measured again is
+        // (#3012), is whole in neither: the cards read the live engine
+        // then.
+        let duration_s = r.duration_s();
+        let files = r.segment_paths();
+        let here = files.iter().all(|p| p.starts_with(r.dir()));
         let hold = Arc::new(());
-        r.hold_hours_for(&hold);
-        let (dir, duration_s) = (r.dir().to_path_buf(), r.duration_s());
+        let dir = if here {
+            r.hold_hours_for(&hold);
+            r.dir().to_path_buf()
+        } else {
+            match self.bench.session.saved_copy() {
+                Some((through_s, take)) if through_s == duration_s => take.to_path_buf(),
+                _ => return,
+            }
+        };
         let m = self.take_manifest();
         let entries = m.recordings.clone();
         let opening = match take_entry(&dir, Some(&(m, entries))) {
@@ -140,6 +150,7 @@ impl TimegrapherApp {
             duration_s,
             started: Instant::now(),
             label,
+            dir,
             bph,
             read: None,
         });
@@ -288,6 +299,13 @@ impl TimegrapherApp {
         if let Some(s) = self.bench.results.bg.stop_read.as_mut() {
             s.rx = std::sync::mpsc::channel().1;
         }
+    }
+
+    /// Whether the take just stopped is being read from the saved take
+    /// `take` (#3799): its sound is open.
+    pub(in crate::app) fn stop_reading_under(&self, take: &Path) -> bool {
+        self.stop_read_waits()
+            .is_some_and(|s| s.dir.starts_with(take))
     }
 
     /// The take just stopped, still being read: the cards wait for it.

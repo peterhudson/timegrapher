@@ -1260,6 +1260,55 @@ fn a_stopped_take_moved_to_a_watch_at_another_rate_is_read_at_it() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A stopped take kept, whose sound is in its saved take alone since
+/// (#2040), is read again from there: at a beat rate set by hand, and once
+/// moved to a watch at another rate with a change unsaved (#3799).
+#[test]
+fn a_stopped_take_kept_is_read_again_from_its_saved_take() {
+    let base = std::env::temp_dir().join(format!("otg-stop-kept-{}", std::process::id()));
+    let mut app = two_watches_stopped(&base);
+    let recorder = app.bench.session.recorder.as_mut().unwrap();
+    recorder.keep_saved_hours_in_copy();
+    stopped_at(&mut app, 28_800, 40.0);
+    app.save_into(&base.join("saved"));
+    app.wait_for_save();
+    let from = app.bench.session.saved_to().expect("saved").to_path_buf();
+    let t = std::time::Instant::now();
+    let in_take = |app: &TimegrapherApp, take: &Path| {
+        let files = app.bench.session.recorder.as_ref().unwrap().segment_paths();
+        files.iter().all(|p| p.starts_with(take))
+    };
+    while !in_take(&app, &from) {
+        assert!(t.elapsed().as_secs() < 120, "let go in time");
+        app.tidy_recording();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+
+    assert_eq!(app.take_busy(&from, false), None);
+    app.change_bph(Some(21_600));
+    app.poll_stop_read();
+    let busy = app.take_refusal(&from, false);
+    assert!(busy.is_some_and(|b| b.ends), "a move waits for the read");
+    stopped_at(&mut app, 21_600, 4.0);
+    app.change_bph(None);
+    stopped_at(&mut app, 28_800, 40.0);
+
+    assert_eq!(app.take_busy(&from, false), None);
+    let to = base.join("moved");
+    std::fs::rename(&from, &to).unwrap();
+    app.take_moved(&from, &to);
+    assert!(in_take(&app, &to));
+    let mut second = library::Watch::new("Second");
+    second.bph = Some(21_600);
+    app.read_moved_again(&to, &second, false);
+    stopped_at(&mut app, 21_600, 4.0);
+    app.change_bph(None);
+    stopped_at(&mut app, 28_800, 40.0);
+    assert!(!app.message.as_ref().is_some_and(|m| m.1), "a fault said");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Listening on after a beat rate set once stopped starts afresh, and the
 /// whole is read again at the next Stop (#3692, Norm on #3764).
 #[test]

@@ -968,6 +968,11 @@ impl TimegrapherApp {
                     .into(),
             );
         }
+        if self.stop_reading_under(take) {
+            return ends(
+                "This take is still being analysed. Wait for it to finish, then try again.".into(),
+            );
+        }
         if self.run_down_reading_under(take) {
             return ends(super::run_down_view::RUN_DOWN_READING.into());
         }
