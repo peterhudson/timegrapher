@@ -5,6 +5,7 @@ use super::recording::opening::OpenFor;
 use super::to_open::{to_open, Kept, ToOpen};
 use super::*;
 pub(super) use timegrapher_core::recording_order::order_warning;
+use timegrapher_core::stand::note::{self, StandNote};
 use timegrapher_core::take_context::{EntryWindow, FilePart};
 
 /// An ask that goes ahead once the save being written is done
@@ -883,6 +884,7 @@ impl TimegrapherApp {
         };
         // The watch's name as it is now, for session.json and the folder.
         self.note_settings();
+        self.keep_stand_notes();
         let Some(r) = self.bench.session.recorder.as_mut() else {
             return;
         };
@@ -1036,7 +1038,7 @@ impl TimegrapherApp {
                     }
                 }
                 if s.streamed == Streamed::No {
-                    self.info_msg(format!(
+                    self.done_msg(format!(
                         "Saved {} of sound in {}",
                         length_text(s.secs),
                         copy.dir.display()
@@ -1284,12 +1286,6 @@ impl TimegrapherApp {
                 .and_then(|_| timegrapher_core::complication::ORDER.get(i))
                 .map(|s| s.saved_name().to_string())
         };
-        // The stand's note on each step's reading it flagged (#3053).
-        let note = |i: usize| {
-            (self.bench.test.guided.as_ref())
-                .and_then(|t| t.stand_note(i))
-                .map(String::from)
-        };
         let test: Vec<RecordingEntry> = self
             .bench
             .test
@@ -1305,9 +1301,6 @@ impl TimegrapherApp {
                 );
                 Some(RecordingEntry {
                     complication: step(i),
-                    // A reading the stand flagged stays flagged once kept
-                    // (#3053).
-                    stand_note: note(i),
                     file: ".".into(),
                     position: Some(pos.code().to_string()),
                     wind_h,
@@ -1340,6 +1333,28 @@ impl TimegrapherApp {
             m.recordings = test;
         }
         m
+    }
+
+    /// Give the recorder the readings the test's stand flagged, so the
+    /// copy about to be saved keeps them in its `session.json` (#3053), in
+    /// seconds into its sound as [`Self::take_manifest`]'s entries.
+    pub(super) fn keep_stand_notes(&mut self) {
+        let Some(test) = &self.bench.test.guided else {
+            return;
+        };
+        let stretches = test.stretches().iter().enumerate();
+        let notes = stretches
+            .filter_map(|(i, &(_, from, to))| {
+                Some(StandNote {
+                    start_s: Some(self.bench.session.audio_of(from)?),
+                    end_s: Some(self.bench.session.audio_of(to)?),
+                    ..test.stand_flag(i)?
+                })
+            })
+            .collect();
+        if let Some(r) = &mut self.bench.session.recorder {
+            r.set_stand_notes(notes);
+        }
     }
 
     /// What a take's session file says about the watch: its name, calibre
@@ -1439,6 +1454,9 @@ impl TimegrapherApp {
     ) -> (Stretches, Vec<(f64, f64)>) {
         let out = self.apply_manifest_placed(m, entries, duration_s, layout);
         let dir = timegrapher_core::take_path::folder(path);
+        // Under the take's table again (#3053).
+        let notes = dir.map(note::in_folder).unwrap_or_default();
+        self.bench.take.stand_notes.extend(notes);
         if dir.is_some_and(timegrapher_core::set_rate::recorded_on_auto) {
             self.put_bph(None);
         }
@@ -1462,11 +1480,9 @@ impl TimegrapherApp {
         }
         // Saved again, a plan's take still names its run.
         self.bench.take.plan_link = m.plan_run.clone();
-        // The stand's notes on the readings it flagged, kept with their
-        // entries (#3053), under the take's table again.
-        self.bench.take.stand_notes = timegrapher_core::session::distinct_notes(
-            entries.iter().filter_map(|e| e.stand_note.as_deref()),
-        );
+        // The readings a stand flagged, as takes kept them before #3191;
+        // `apply_take_manifest` adds those kept now.
+        self.bench.take.stand_notes = note::in_entries(entries);
         if let Some(c) = &m.calibre {
             let wheels: Vec<(String, f64)> =
                 m.wheels.iter().map(|(n, &p)| (n.clone(), p)).collect();
@@ -2094,6 +2110,27 @@ impl TimegrapherApp {
     pub(super) fn info_msg(&mut self, m: String) {
         applog::info(&m);
         self.message = Some((m, false));
+    }
+
+    /// Say that a stand's failure stopped what listened, and why.
+    pub(super) fn stand_error(&mut self, m: String) {
+        self.error(m);
+        self.stand_said = self.message.as_ref().map(|(m, _)| m.clone());
+    }
+
+    /// Say that the take is saved, or its test read again. Why a stand
+    /// stopped it stays while it is on the status bar, `m` under it in
+    /// place of any such line before (#3742). Any other message goes: a
+    /// save that works puts right the one that failed.
+    pub(super) fn done_msg(&mut self, m: String) {
+        let shown = self.message.as_ref().filter(|(_, error)| *error);
+        let why = (self.stand_said.clone())
+            .filter(|why| shown.is_some_and(|(all, _)| all.starts_with(why.as_str())));
+        self.info_msg(m);
+        if let (Some(why), Some((m, error))) = (why, self.message.as_mut()) {
+            *m = format!("{why}\n{m}");
+            *error = true;
+        }
     }
 
     pub(super) fn refuse_faulted_recording(&mut self) -> bool {

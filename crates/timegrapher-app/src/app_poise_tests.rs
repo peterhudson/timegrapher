@@ -2134,6 +2134,29 @@ fn a_finished_tests_note_is_at_the_top_of_its_pane() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// #3742: a test its stand stopped, its saved take read again after: the
+/// status bar still says why, that line under it in the place of the save's.
+#[test]
+fn a_test_read_again_keeps_why_its_stand_stopped() {
+    let base = std::env::temp_dir().join(format!("tg-app-3742-{}", std::process::id()));
+    let mut app = poise_test_saved(&base, 4093, (5.0, 30.0, 0.0), false);
+    let why = "The Dynamic Poise Test stopped\nThe stand couldn't turn the watch: unplugged.";
+    app.stand_error(why.into());
+    app.done_msg("Saved 0:30 of sound in a folder".into());
+    app.bench.test.guided.as_mut().unwrap().saved_read = guided::SavedRead::Pending;
+    let dir = app.bench.session.saved_to().unwrap().to_path_buf();
+    app.read_test_again(&dir, Streamed::No);
+    let began = std::time::Instant::now();
+    while app.bench.results.bg.test_read.is_some() {
+        assert!(began.elapsed().as_secs() < 120, "never read");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        app.poll_test_read();
+    }
+    let done = super::test_read::SAVED_READ_DONE;
+    assert_eq!(app.message, Some((format!("{why}\n{done}"), true)));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A Positions Test that ends by itself and is kept, with nothing touched
 /// after: once its saved take is read again and its results written into
 /// it again, the take is still saved, and nothing asks before New Test

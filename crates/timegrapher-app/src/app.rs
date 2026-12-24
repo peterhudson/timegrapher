@@ -1693,6 +1693,9 @@ pub struct TimegrapherApp {
     theme: egui::ThemePreference,
 
     message: Option<(String, bool)>,
+    /// The last message saying a stand stopped what listened
+    /// ([`Self::stand_error`]).
+    stand_said: Option<String>,
     /// The Watches view's own state.
     watches_view: watches_view::WatchesView,
     /// The bench: the take on show, recorded, read, tested, drawn and kept.
@@ -1965,6 +1968,7 @@ impl TimegrapherApp {
             agc_on: Vec::new(),
             usb_whine_on: Vec::new(),
             message: None,
+            stand_said: None,
         };
         if let Some(f) = file {
             app.start_batch(&f);

@@ -905,8 +905,8 @@ pub fn rate_value_count(windows: usize) -> usize {
 
 /// The fewest rate windows that hold `values` independent values
 /// ([`rate_value_count`]): `(values − 1)·2 + 1`.
-pub fn rate_windows_for(values: usize) -> usize {
-    (values.max(1) - 1) * RATE_WINDOW_STRIDE + 1
+pub const fn rate_windows_for(values: usize) -> usize {
+    values.saturating_sub(1) * RATE_WINDOW_STRIDE + 1
 }
 
 /// The shortest stretch, s, that holds `windows` rate windows wherever it
@@ -915,7 +915,7 @@ pub fn rate_windows_for(values: usize) -> usize {
 /// that, and the last window's own length (#1960). The one rule for how
 /// long a stretch must be: for `values` independent values, of
 /// [`rate_windows_for`] them.
-pub fn rate_span_of(windows: usize) -> f64 {
+pub const fn rate_span_of(windows: usize) -> f64 {
     crate::measure::RATE_WINDOW_S + windows as f64 * crate::measure::RATE_WINDOW_STEP_S
 }
 
