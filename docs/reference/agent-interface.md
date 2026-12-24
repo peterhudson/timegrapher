@@ -552,7 +552,12 @@ timegrapher doctor [--device NAME] [--card N] [--seconds 10] [--file WAV]
 ```
 
 Records a few seconds from the default input (or `--device`, matched against
-the id or name from `devices`), or reads `--file`, and reports in `check`:
+the id or name from `devices`), or reads `--file`, and reports in `check`.
+A file is read with the beat rate, escapement and other settings `analyze`
+reads it with: a sound file its folder's `session.toml` lists, with that
+take's; `--bph` comes first. `input.settings.bph` is the beat rate used, null
+where it was guessed. A `session.toml` that can't be read is named on stderr,
+and the sound is read without it.
 
 | Field | Meaning |
 |---|---|
@@ -566,7 +571,7 @@ the id or name from `devices`), or reads `--file`, and reports in `check`:
 | `gap_rise_db` | background late in the gap over early in it, dB |
 | `watch_heard` | whether a watch is heard, as `analyze` decides it; false where no regular beat is found, as on an empty stand |
 | `rate_s_per_day`, `rate_corrected_s_per_day` | `analyze`'s rate on the sound card's clock, and corrected for it where the recording's USB lines apply (else null); both null where `analyze` gives no rate |
-| `beat_error_ms`, `beat_error_source` | `analyze`'s headline beat error, unsigned, and where it is from (`unlock`, else `drop`); null where `analyze` gives none: no regular beat found, or under 10 s of sound not yet judged |
+| `beat_error_ms`, `beat_error_source` | `analyze`'s headline beat error, unsigned, and where it is from (`unlock`, else `drop`); null where `analyze` gives none: no regular beat found, under 10 s of sound not yet judged, or a co-axial's unlock not found (a co-axial has none from the drop) |
 | `not_assessed` | why `analyze` gives no figures though it hears a watch ("Beat regularity not assessed: 5.0 s of sound, 10 s needed"); null otherwise |
 | `suggested_gain_change_db` | the change `--apply` makes: it sets the peak to about −10 dBFS (a −6 dB step when clipped) |
 | `issues[]` | the conditions detected, each `code`, `title` (the condition with its figure) and `evidence` (the measurements) |
