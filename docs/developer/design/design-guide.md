@@ -346,7 +346,7 @@ In this mock-up the Appearance tiles are shrunk screenshots, as a stand-in. The 
 Every card in Settings follows one set of rules: Stations' and Test Plans' today, and Reports' templates after v1.3 (#3340). The grid, the frame and the name field are one piece of code each (`settings_cards.rs`).
 
 - **One grid.** As many columns as fit at the kind's least card width (stations 440 pt, plans 700 pt), one to three. Cards stretch to fill the room edge to edge, never centred. 20 pt between cards, across and down.
-- **Masonry.** Cards go in list order, each to the foot of the shortest column (the leftmost, where two are as short), so a short card never waits under a tall one's row. The New tile is placed last by the same rule.
+- **Masonry.** Cards go in list order, each to the foot of the shortest column (the leftmost, where two are as short), so a short card never waits under a tall one's row. The New tile is placed last by the same rule. Once placed, a card keeps its column while the page is open: one that grows only pushes down what is under it (#3455).
 - **The header:** the thing's icon at 32 pt in the text colour, its name at 19 pt with a pencil after it, and one state line under it. A click on the name or the pencil selects the whole name to type over.
 - **Colour only where it shows elsewhere.** Colour dots and a header tinted in the colour only when the thing's colour is shown somewhere else in the app. Stations have them (their tabs). Plans have no colour, so their header is the control grey.
 - **Card-wide actions** at the bottom right, the one that removes last ("Duplicate", "Delete Plan…").

@@ -7,7 +7,7 @@
 
 use super::*;
 use crate::app::stand_turn::tests::{
-    open_fakes, open_fakes_failing_at, open_fakes_holding, Log, OPENER,
+    open_fakes, open_fakes_failing_at, open_fakes_holding, open_fakes_unconfirmed, Log, OPENER,
 };
 use crate::app::tests::quiet_input;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -57,6 +57,10 @@ pub(in crate::app) struct Bench {
     opened: usize,
     /// The Power Reserve pane's title as the last run heard fell silent.
     running_title: Option<String>,
+    /// The time its input's first second is stamped with: an hour on, so
+    /// however slow the machine, no sound taken in is behind a stand's
+    /// arrival (#3709).
+    clock: std::time::SystemTime,
 }
 
 impl Drop for Bench {
@@ -102,6 +106,7 @@ pub(in crate::app) fn bench(tag: &str, plans: &[Plan]) -> Bench {
         input: None,
         opened: 0,
         running_title: None,
+        clock: std::time::SystemTime::now() + std::time::Duration::from_secs(3_600),
     }
 }
 
@@ -1016,10 +1021,23 @@ fn hear_run(b: &mut Bench, ticks_s: usize, silent_s: usize, now: f64) -> usize {
 /// [`hear_run`] in a take that has heard `from_s` seconds already, its
 /// blocks' clock carrying on from there.
 fn hear_run_on(b: &mut Bench, from_s: usize, ticks_s: usize, silent_s: usize, now: f64) -> usize {
+    hear_run_at(b, 0.0, from_s, ticks_s, silent_s, now)
+}
+
+/// [`hear_run_on`] with the watch at `rate` s/d.
+fn hear_run_at(
+    b: &mut Bench,
+    rate: f64,
+    from_s: usize,
+    ticks_s: usize,
+    silent_s: usize,
+    now: f64,
+) -> usize {
     let tx = b.input.clone().expect("the run-down's input");
     let cfg = SynthConfig {
         duration_s: ticks_s as f64,
         bph: 21_600,
+        rate_s_per_day: rate,
         ..Default::default()
     };
     let ticks = generate(&cfg, |_| 280.0, |_| 0.0).samples;
@@ -1037,8 +1055,7 @@ fn hear_run_on(b: &mut Bench, from_s: usize, ticks_s: usize, silent_s: usize, no
                 .map(crate::reserve::run_title);
         }
         let samples = ticks.chunks(48_000).nth(k).unwrap_or(&silence).to_vec();
-        let at =
-            std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + (from_s + k) as u64);
+        let at = b.clock + std::time::Duration::from_secs((from_s + k) as u64);
         tx.send(Event::Audio(timegrapher_core::capture::Block {
             samples,
             at,
@@ -1786,6 +1803,347 @@ fn a_cycle_steps_row_held_settling_keeps_its_count() {
     }
 }
 
+/// #3484: each position of a Cycle step settles as a Positions Test's do.
+/// After a turn the cards say Settling and give no figure, the strip has
+/// its band, and no reading of the take falls in the turn or the Settle;
+/// the figures after it are the new position's alone. The same opened.
+#[test]
+fn each_position_of_a_cycle_step_settles() {
+    let mut b = bench("cycle-settles", &[run_down_only()]);
+    b.timings(10.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    let second = |a: &TimegrapherApp| a.reserve_visits().is_some_and(|v| v.len() == 2);
+    assert!(hear_until(&mut b, 60, T0, second), "turned to DD");
+    let heard = b.app.heard_s() as usize;
+    hear_run_on(&mut b, heard, 2, 0, T0);
+    let visits = b.app.reserve_visits().unwrap().to_vec();
+    let (left, settled) = (visits[0].to_s.unwrap(), visits[1].measure_from_s);
+    assert!(b.app.heard_s() < settled, "still settling");
+    let r = b.app.card_reading();
+    let said = b.app.waiting(r.as_ref()).map(|w| w.0);
+    assert!(
+        said.as_ref().is_some_and(|w| w.starts_with("Settling, ")),
+        "{said:?}, {:?}",
+        r.and_then(|r| r.rate_s_per_day)
+    );
+    let band = |a: &TimegrapherApp| {
+        let s = a.strip_settles();
+        s.iter()
+            .any(|s| s.0 <= left && (s.1 - settled).abs() < 1e-6)
+    };
+    assert!(band(&b.app), "{:?}", b.app.strip_settles());
+    hear_run_on(&mut b, heard + 2, 16, 0, T0);
+    let none_read = |a: &TimegrapherApp, when: &str| {
+        let live = a.bench.recording.live.as_ref().unwrap();
+        let read = (live.trend(a.bench.take.average_s).into_iter())
+            .filter(|p| p.t > left + 1.0 && p.t < settled)
+            .filter(|p| p.rate_s_per_day.is_some() || p.amplitude_deg.is_some())
+            .count();
+        assert_eq!(read, 0, "{when}: read in the turn or its Settle");
+    };
+    none_read(&b.app, "live");
+    b.app.stop_plan_at(T0 + 600.0);
+    b.until_within(T0 + 600.0, "the run-down kept its take", 120, step_kept);
+    let (opened, _) = opened_again(&b);
+    assert!(band(&opened), "{:?}", opened.strip_settles());
+    none_read(&opened, "opened");
+}
+
+/// Walter 299 on #3714: while the stand still turns the watch to Dial Down,
+/// the strip says Settling from the turn's start and names no position
+/// there, and the cards give no figure.
+#[test]
+fn a_cycles_turn_under_way_is_settling_from_its_start() {
+    let mut b = bench("cycle-turn-band", &[run_down_only()]);
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_holding(&b.log, CorePosition::CB, &release);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    hear_run(&mut b, 40, 0, T0);
+    assert_eq!(b.turns().len(), 2, "turning to DD");
+    let from = b.app.cycle_turning().expect("the turn under way");
+    let now = b.app.latest_s();
+    assert!(now > from + 10.0, "{from}, now {now}");
+    let track = b.app.strip_tracks().0;
+    assert_eq!(track.len(), 1, "Dial Up alone: {track:?}");
+    assert_eq!(track[0].1, from, "to the turn's start: {track:?}");
+    let settling = b.app.strip_settles();
+    assert!(
+        settling.iter().any(|s| s.0 == from && s.1 >= now),
+        "from {from}, now {now}: {settling:?}"
+    );
+    let r = b.app.card_reading();
+    let said = b.app.waiting(r.as_ref()).map(|w| w.0);
+    assert!(
+        said.as_ref().is_some_and(|w| w.starts_with("Settling, ")),
+        "{said:?}"
+    );
+    on_show(&mut b.app);
+    assert!(b.app.test_turns_to().is_some(), "the stand on show turns");
+    assert_eq!(b.app.cards_unheard().map(|w| w.0), said);
+    let t = b.app.free_table(&egui::Context::default()).unwrap();
+    assert_eq!(b.app.free_marks(&t).settling, None, "no row's position");
+    // A crash now opens with the turn settling still.
+    b.app.wait_for_so_far();
+    let rec = b.app.bench.session.recorder.as_mut().unwrap();
+    rec.flush().unwrap();
+    let kept = rec.dir().to_path_buf();
+    let crashed = opened_after_a_crash(&kept, &b.base.join("crashed"));
+    let settling = crashed.strip_settles();
+    assert!(
+        settling.iter().any(|s| s.0 == from && s.1 >= from + 5.0),
+        "from {from}: {settling:?}"
+    );
+    release.store(true, Ordering::Relaxed);
+    // Stopped during the turn, the figures are those from before it.
+    b.app.stop_plan_at(T0 + 600.0);
+    b.until_within(T0 + 600.0, "the run-down kept its take", 120, step_kept);
+    assert_eq!(b.app.stopped_in_settle(), Some(from));
+    let r = b.app.card_reading().and_then(|r| r.rate_s_per_day);
+    assert!(r.is_some(), "Dial Up's own figures");
+}
+
+/// Until the stand has turned the watch to the first position and it has
+/// settled there, the cards give no figure, the strip names no position
+/// and no reading uses those beats (#3720, #3731); so too opened again.
+#[test]
+fn a_cycles_first_turn_is_settling_too() {
+    let mut b = bench("cycle-first-turn", &[run_down_only()]);
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_holding(&b.log, CorePosition::CH, &release);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down's input opened", |a| a.reserve_running());
+    hear_run(&mut b, 15, 0, T0);
+    (b.app.bench.recording.live.as_mut().unwrap()).read_as_file_now();
+    assert_eq!(b.app.strip_tracks().0, [], "in no position yet");
+    let now = b.app.latest_s();
+    assert_eq!(b.app.settlings(now), [(0.0, now)]);
+    let r = b.app.card_reading();
+    let said = b.app.waiting(r.as_ref()).map(|w| w.0);
+    assert!(
+        said.as_ref().is_some_and(|w| w.starts_with("Settling, ")),
+        "{said:?}"
+    );
+    release.store(true, Ordering::Relaxed);
+    let began = |a: &TimegrapherApp| a.reserve_visits().is_some_and(|v| !v.is_empty());
+    assert!(hear_until(&mut b, 30, T0, began), "the stand arrived");
+    let heard = b.app.heard_s() as usize;
+    hear_run_on(&mut b, heard, 18, 0, T0);
+    (b.app.bench.recording.live.as_mut().unwrap()).read_as_file_now();
+    let settled = b.app.reserve_visits().unwrap()[0].measure_from_s;
+    let none_read = |a: &TimegrapherApp, when: &str| {
+        assert_eq!(a.settlings(settled), [(0.0, settled)], "{when}");
+        let live = a.bench.recording.live.as_ref().unwrap();
+        let first = (live.trend(a.bench.take.average_s).into_iter())
+            .filter(|p| p.rate_s_per_day.is_some() || p.amplitude_deg.is_some())
+            .map(|p| p.t)
+            .fold(f64::MAX, f64::min);
+        assert!(
+            (settled..f64::MAX).contains(&first),
+            "{when}: {settled}, {first:e}"
+        );
+    };
+    none_read(&b.app, "live");
+    b.app.stop_plan_at(T0 + 600.0);
+    b.until_within(T0 + 600.0, "the run-down kept its take", 120, step_kept);
+    let (opened, _) = opened_again(&b);
+    none_read(&opened, "opened");
+}
+
+/// A plan's test begins with the stand where nobody knows: until its first
+/// turn arrives the cards say so, and that stretch is masked (#3749).
+#[test]
+fn a_plans_test_says_its_position_is_not_known_until_its_first_turn_arrives() {
+    let plan = Plan {
+        steps: vec![Step::positions_test(Wind::FullWind)],
+        ..four_steps()
+    };
+    let mut b = bench("test-first-turn", &[plan]);
+    b.app.stands.lister = |ids| {
+        ids.iter()
+            .map(crate::app::card_turn::tests::found)
+            .collect()
+    };
+    b.app.list_stands();
+    assert!(b.app.stand_lost());
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_holding(&b.log, CorePosition::CH, &release);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the test began", |a| a.guided_running());
+    hear_run(&mut b, 8, 0, T0);
+    let words = timegrapher_core::measure::Wait::PositionNotKnown.title();
+    assert_eq!(b.app.cards_unheard().map(|w| w.0), Some(words));
+    let now = b.app.heard_now();
+    assert_eq!(b.app.not_known_span(now), now.map(|t| (0.0, t)));
+    release.store(true, Ordering::Relaxed);
+    b.until(T0, "arrived", |a| a.test_turning().is_none());
+    assert_eq!(b.app.not_known_open(), None);
+    assert_eq!(b.app.bench.take.masked.len(), 1);
+}
+
+/// The run's stand is the station's, as the cards and the Stand pane
+/// have it.
+fn on_show(app: &mut TimegrapherApp) {
+    let motion = Arc::clone(&app.reserve_test_stand().unwrap().motion);
+    let id = app.station().stand.clone().unwrap();
+    app.stands.motions.insert(id, motion);
+}
+
+/// Norm 263 on #3714: while a Cycle's stand asks whether it matches its
+/// drawing, the cards and the strip say the position isn't known; after
+/// Yes, Settling, the same seconds left out from Start Test throughout.
+#[test]
+fn a_cycle_whose_stand_asks_first_says_its_position_is_not_known() {
+    let mut b = bench("cycle-asks", &[run_down_only()]);
+    open_fakes_unconfirmed(&b.log);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down's input opened", |a| a.reserve_running());
+    hear_run(&mut b, 15, 0, T0);
+    assert!(b.app.reserve_first_asks(), "the stand asks");
+    let said = |a: &TimegrapherApp| a.waiting(a.card_reading().as_ref()).map(|w| w.0);
+    let all_left_out = |a: &TimegrapherApp| {
+        let now = a.latest_s();
+        assert_eq!(a.strip_tracks().0, [], "in no position yet");
+        assert_eq!(a.settlings(now), [(0.0, now)]);
+        let live = a.bench.recording.live.as_ref().unwrap();
+        assert_eq!(live.masked(), [(0.0, f64::MAX)], "the engine's own");
+    };
+    let words = timegrapher_core::measure::Wait::PositionNotKnown.title();
+    assert_eq!(said(&b.app).as_ref(), Some(&words));
+    on_show(&mut b.app);
+    assert_eq!(b.app.cards_unheard().map(|w| w.0), Some(words));
+    let now = b.app.heard_now().unwrap();
+    assert_eq!(b.app.not_known_shown(), Some((0.0, now)));
+    assert_eq!(b.app.masked_drawn(), [], "words alone, in no file");
+    let ctx = crate::app::tests::themed();
+    let strip = |a: &mut TimegrapherApp| {
+        let out = ctx.run(crate::app::tests::screen(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| a.strip_pane(ui));
+        });
+        let drawn = crate::app::tests::painted_text(&out);
+        [
+            "Settling",
+            timegrapher_core::stand::position_not_known::STRIP,
+        ]
+        .map(|w| drawn.contains(w))
+    };
+    assert_eq!(strip(&mut b.app), [false, true], "hatched and named");
+    assert!(b.turns().is_empty(), "nothing turned yet");
+    all_left_out(&b.app);
+    b.app.asking_stand().unwrap().confirm(true);
+    assert_eq!(b.app.not_known_shown(), None);
+    let settles = said(&b.app).is_some_and(|w| w.starts_with("Settling, "));
+    assert!(settles, "{:?}", said(&b.app));
+    all_left_out(&b.app);
+    assert_eq!(strip(&mut b.app), [true, false]);
+    let began = |a: &TimegrapherApp| a.reserve_visits().is_some_and(|v| !v.is_empty());
+    let heard = b.app.heard_s() as usize;
+    hear_run_on(&mut b, heard, 3, 0, T0);
+    assert!(began(&b.app), "the stand arrived");
+    let settled = b.app.reserve_visits().unwrap()[0].measure_from_s;
+    assert_eq!(b.app.settlings(settled), [(0.0, settled)]);
+}
+
+/// Norm 263 on #3484: with Average Over longer than a visit, no figure
+/// after a turn is of the position before it. The watch gains a minute a
+/// day more from the turn on, and each reading there says the new rate.
+#[test]
+fn a_long_average_reads_no_beat_of_the_visit_before() {
+    let mut b = bench("cycle-average", &[run_down_only()]);
+    b.timings(5.0, 20.0);
+    b.app.bench.take.average_s = 60.0;
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    let second = |a: &TimegrapherApp| a.reserve_visits().is_some_and(|v| v.len() == 2);
+    assert!(hear_until(&mut b, 60, T0, second), "turned to DD");
+    let visits = b.app.reserve_visits().unwrap().to_vec();
+    let (left, settled) = (visits[0].to_s.unwrap(), visits[1].measure_from_s);
+    let heard = b.app.heard_s() as usize;
+    hear_run_at(&mut b, 60.0, heard, 22, 0, T0);
+    assert_eq!(b.app.reserve_visits().unwrap().len(), 2, "still in DD");
+    // All the way through the visit, up to where a turn is nearly due.
+    let new_rate = |live: &timegrapher_core::live::LiveAnalyzer, when: &str| {
+        // Cut, not only masked: the watch verdict looks back through a mask.
+        for t in [left, settled] {
+            assert!(live.breaks().contains(&t), "{when}: {:?}", live.breaks());
+        }
+        for s in [12.0, 14.0, 16.0] {
+            let r = live.reading_at(settled + s, 60.0).rate_s_per_day;
+            assert!(
+                r.is_some_and(|r| (r - 60.0).abs() < 10.0),
+                "{when}, {s} s in: {r:?}"
+            );
+        }
+    };
+    // The figures read as a file catch up with what was heard first.
+    (b.app.bench.recording.live.as_mut().unwrap()).read_as_file_now();
+    let card = b.app.card_reading().and_then(|r| r.rate_s_per_day);
+    assert!(
+        card.is_some_and(|r| (r - 60.0).abs() < 10.0),
+        "the card: {card:?}"
+    );
+    new_rate(b.app.bench.recording.live.as_ref().unwrap(), "live");
+    b.app.stop_plan_at(T0 + 600.0);
+    b.until_within(T0 + 600.0, "the run-down kept its take", 120, step_kept);
+    b.until_within(T0 + 600.0, "the take stopped was read", 120, |a| {
+        a.stopped_take().is_some()
+    });
+    new_rate(&b.app.stopped_take().unwrap().live, "stopped");
+    let (mut opened, _) = opened_again(&b);
+    new_rate(opened.bench.recording.live.as_ref().unwrap(), "opened");
+    // A position moved by hand there works the cuts out afresh.
+    opened.positions_moved(opened.bench.take.position);
+    new_rate(opened.bench.recording.live.as_ref().unwrap(), "moved");
+}
+
+/// Norm 263 on #3484: after a turn that failed the cards settle once, as
+/// the watch moved there too, and then read on; opened again, that turn
+/// and its Settle are shaded still.
+#[test]
+fn a_run_whose_stand_failed_reads_on_after_one_settle() {
+    let mut b = bench("cycle-lost", &[run_down_only()]);
+    open_fakes_failing_at(&b.log, CorePosition::H9);
+    b.timings(10.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    let lost = |a: &TimegrapherApp| {
+        (a.reserve_visits()).is_some_and(|v| v.len() == 2 && v[1].to_s.is_some())
+    };
+    assert!(hear_until(&mut b, 100, T0, lost), "the turn to CD failed");
+    let heard = b.app.heard_s() as usize;
+    hear_run_on(&mut b, heard, 4, 0, T0);
+    let r = b.app.card_reading();
+    let said = b.app.waiting(r.as_ref()).map(|w| w.0);
+    assert!(
+        said.as_ref().is_some_and(|w| w.starts_with("Settling, ")),
+        "{said:?}"
+    );
+    let t = b.app.free_table(&egui::Context::default()).unwrap();
+    assert_eq!(b.app.free_marks(&t).settling, None, "no row's position");
+    hear_run_on(&mut b, heard + 4, 30, 0, T0);
+    let r = b.app.card_reading().and_then(|r| r.rate_s_per_day);
+    assert!(r.is_some(), "the cards read on");
+    b.app.stop_plan_at(T0 + 600.0);
+    b.until_within(T0 + 600.0, "the run-down kept its take", 120, step_kept);
+    let r = run_down_results(&b, 0);
+    let c = r.cycle.as_ref().unwrap();
+    let (from, to) = c.lost_s.expect("the failed turn kept");
+    assert_eq!(Some(from), c.visits[1].to_s);
+    assert!((10.0..14.0).contains(&(to - from)), "{from} to {to}");
+    let (opened, _) = opened_again(&b);
+    let settling = opened.strip_settles();
+    assert!(
+        settling
+            .iter()
+            .any(|s| s.0 <= from && (s.1 - to).abs() < 1e-6),
+        "{settling:?}"
+    );
+}
+
 /// Vernon 411 on #3467: a later position's Settle just over, its row keeps
 /// saying the last second until a table read after it comes, never "Not
 /// marked".
@@ -2339,7 +2697,7 @@ fn hear_until_at(
         if done(&b.app) {
             return true;
         }
-        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + k as u64);
+        let at = b.clock + std::time::Duration::from_secs(k as u64);
         if tx
             .send(Event::Audio(timegrapher_core::capture::Block {
                 samples: chunk.to_vec(),
@@ -2511,7 +2869,7 @@ fn hear_steps(
         }
         let audio = if testing { &full } else { &fallen };
         if let (Some(tx), Some(chunk)) = (b.input.clone(), audio.chunks(48_000).nth(k)) {
-            let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + k as u64);
+            let at = b.clock + std::time::Duration::from_secs(k as u64);
             let sent = tx.send(Event::Audio(timegrapher_core::capture::Block {
                 samples: chunk.to_vec(),
                 at,
@@ -4210,7 +4568,7 @@ fn hear_no_frames(b: &mut Bench, secs: usize, done: impl Fn(&mut Bench) -> bool)
         }
         let block = timegrapher_core::capture::Block {
             samples: chunk.to_vec(),
-            at: std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + k as u64),
+            at: b.clock + std::time::Duration::from_secs(k as u64),
         };
         if tx.send(Event::Audio(block)).is_err() {
             break;

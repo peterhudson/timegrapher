@@ -16,7 +16,9 @@ const POSITION_NAME_PT: f32 = 17.0;
 /// Typed angles' name, which runs long (Hugh 180).
 const TYPED_NAME_PT: f32 = 13.0;
 /// The line under the name.
-pub(super) const TURNING_LINE: &str = "Turning";
+const TURNING_LINE: &str = "Turning";
+/// While the sound from before it arrived is still to be taken in.
+const ARRIVED_LINE: &str = "Arrived, catching up";
 pub(super) const HELD_LINE: &str = "Held by the stand";
 /// The E-STOP's button while the stand turns (Hugh 200's card B).
 pub(super) const STOP_BUTTON: &str = "Stop  Esc";
@@ -202,7 +204,7 @@ impl TimegrapherApp {
         if let Some(doing) = doing.filter(|_| !elsewhere) {
             match doing {
                 StandDoing::EStopped => Some(e_stop::HELD_LINE.into()),
-                StandDoing::Turning => Some(TURNING_LINE.into()),
+                StandDoing::Turning => Some(self.turning_line().into()),
                 StandDoing::Held => Some(HELD_LINE.into()),
                 StandDoing::NotKnown | StandDoing::NotConnected => None,
             }
@@ -247,6 +249,16 @@ impl TimegrapherApp {
         })
     }
 
+    /// The line for [`StandDoing::Turning`]: whether the stand still turns,
+    /// or is there and its turn waits only for the sound up to then.
+    pub(super) fn turning_line(&self) -> &'static str {
+        let id = self.station().stand.as_ref();
+        match id.and_then(|id| self.stands.motions.get(id)) {
+            Some(m) if m.unheard() => ARRIVED_LINE,
+            _ => TURNING_LINE,
+        }
+    }
+
     /// The Current Position card, in `ui`'s rect inside its padding: the
     /// title row with its 6 | 10, the watch as it lies at the left with
     /// the name beside it (and the line under it, where there is one),
@@ -278,12 +290,13 @@ impl TimegrapherApp {
         let doing = self.stand_doing();
         let not_known = self.names_no_position();
         let held = doing == Some(StandDoing::EStopped);
+        let here = self.watch_at();
         let name = match not_known {
             true => held.then_some(Name::NotKnown),
-            false => Some(Name::Of(self.shown_position(), self.position_names)),
+            false => Some(Name::Of(here, self.position_names)),
         };
         if !not_known {
-            self.position_picture(ui, pic, &settle);
+            self.position_picture(ui, (pic, here), &settle);
         }
         if compact {
             compact_caption(ui, rows.title, self.bench.test.position_card_title);
@@ -307,9 +320,13 @@ impl TimegrapherApp {
 
     /// The watch as it lies, in `pic`, saying on hover where it is and
     /// how a change settles.
-    fn position_picture(&self, ui: &mut egui::Ui, pic: egui::Rect, settle: &str) {
+    fn position_picture(
+        &self,
+        ui: &mut egui::Ui,
+        (pic, here): (egui::Rect, Position),
+        settle: &str,
+    ) {
         let pal = theme::pal(ui);
-        let here = self.shown_position();
         // Typed angles have no such picture: the hover names them.
         if let Some(lying) = here.lying() {
             crate::icons::watch(ui.painter(), pic, lying, pal.positions, pal.text, pal.card);

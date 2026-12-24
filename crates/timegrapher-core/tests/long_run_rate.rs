@@ -121,6 +121,35 @@ fn reading_rate(log: &BeatLog, breaks: &[Break]) -> f64 {
     m.rate_s_per_day.expect("a rate")
 }
 
+/// The run's jitter is how far single beats stray, the median within 10 s
+/// windows as every reading gives it: within `long`'s slices, 90 s on 10 h,
+/// a rate that swings counts as scatter (#3643, Norm 263 on #3638).
+#[test]
+fn a_long_runs_jitter_leaves_out_the_rates_drift() {
+    let run_s = 10.0 * 3600.0;
+    let run = |swing: f64| {
+        let r = Run {
+            run_s,
+            rate: |t: f64| swing * (t * std::f64::consts::TAU / 3600.0).sin(),
+            wobble: |_| 0.0,
+            jitter_s: 50e-6,
+            hole: None,
+        };
+        let log = log_of(r.beats().0, run_s);
+        let long = longrun::analyse(&log, None, &LongConfig::default());
+        assert_eq!(long.slice_s, 90.0);
+        let jitter = long.overall.expect("a fit").jitter_us;
+        let reading = session::measure_with_breaks(&log, None, &[], 0.0, run_s);
+        assert_eq!(Some(jitter), reading.jitter_us);
+        jitter
+    };
+    let (steady, swinging) = (run(0.0), run(20.0));
+    assert!(
+        swinging < 1.1 * steady,
+        "{swinging:.0} µs with the rate swinging, {steady:.0} µs steady"
+    );
+}
+
 /// Acceptance A (Norm 116 on #2093): one line through the run read
 /// about +10.0 for a true +12.5.
 #[test]

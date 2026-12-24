@@ -597,6 +597,14 @@ impl TimegrapherApp {
         }
         let p = self.shown_position().core();
         let visits = self.reserve_visits();
+        // While a stand turns a run's watch, or after a turn that failed,
+        // it is in no position: no row settles (#3484).
+        let open = |v: &[timegrapher_core::power_reserve::Visit]| {
+            v.last().is_some_and(|v| v.to_s.is_none())
+        };
+        if visits.is_some_and(|v| !open(v)) || self.cycle_turning().is_some() {
+            return None;
+        }
         // A visit the E-STOP holds stands as the press left it: the cards
         // count a Settle over and over until All Clear (Walter 294).
         let held = visits.and(self.bench.test.e_stop_from);

@@ -182,7 +182,17 @@ to that position, the status bar saying so until it is there. The card
 takes the position at the pick; while listening, the turn is masked
 (hatched on the Paper Strip as it goes) and the watch settles from the
 stand's arrival, so nothing heard while it turns counts for either
-position (#3265). A turn the stand can't make says "The stand couldn't
+position (#3265). A Positions or Dynamic Poise Test whose stand turns the
+watch does the same from each turn's start to its arrival, the first with
+"Position not known" where the stand's isn't known, and the take keeps
+those masks (#3749). Where listening runs behind the microphone, a turn
+ends for the app, here and in every test, only once the sound up to the
+stand's arrival is taken in, so none from before it is filed under the
+new position (#3709), and the card and the Stand pane say **Arrived,
+catching up** meanwhile, a test's row **Catching up…**, and its cards
+**Masked** with no figure. A watch moved by hand while listening runs
+behind has the sound still to come masked, and settles after it. A turn
+the stand can't make says "The stand couldn't
 turn the watch" on the status bar, with why in the whole message, and
 stops listening, and the take keeps no visit to the position picked
 (#3515). While a test or a plan uses the stand, or with no stand,
@@ -205,7 +215,8 @@ is masked, "Position not known" on the strip, and the reading cards say
 "Position Not Known". A take saved before any pick names no position; one
 saved after names those picked. The Stand pane says "Not known" too, and so do the card and All Clear
 while the E-STOP holds the stand part way through a first turn; part way
-through a later one, the card does until All Clear. A
+through a later one, the card does until All Clear. A Power Reserve run
+whose stand fails listens on, the card saying "Not known" (#3761). A
 test or plan that turns the stand to its first position starts as usual;
 a Complication Test, a Power Reserve Test in the current position and a
 plan beginning with one can't start until a position is picked. Set Up
@@ -270,6 +281,13 @@ thread (`TestStand::ask_details`), so its port is never opened twice; one
 nobody holds is opened, read and closed on a thread of its own, and a
 turn that starts meanwhile waits for that read; while Set Up holds it,
 nothing reads it. A read that fails says why where the values would be.
+Values read before the stand's last turn are never shown once it is
+still, nor a drawing of another pose: the pane waits for the next
+(#3707). While a test, a run or a plan sets the position, a read
+(made only with **Details** open) more
+than 2° from it (core's `stand::turn::rests_at`) makes it not known, in
+the pane and on the Current Position card, until the next turn arrives,
+and the stand is drawn where it reads (#3708).
 **Copy Details** copies core's `Details::text` (the software line, the
 read as `stand read` prints it, the stand's Set Up settings) for a bug
 report, and reads **Copied** for 1 s.
@@ -1359,6 +1377,17 @@ positions test:
   figures; only its Duration counts down. A 45° stop is listed from its
   mark. Stopped or opened there is no countdown, and a guided test's row
   keeps its own "Settling…" (#2966).
+- **A run turned through positions on a stand** settles after each turn as
+  a move does, the first turn from Start Test too (#3484, #3720): from the
+  turn's start to the end of the Settle the
+  cards say "Settling, 5 s", the strip has its Settling band, and no
+  reading or trend point uses those beats or reaches back across them
+  (core `power_reserve::cycle::settlings`). After a turn that failed they
+  settle once more, then read on. The take keeps that stretch, or that of
+  a turn the run was stopped in, as `cycle.lost_s` in `power-reserve.json`;
+  its end can lie past the end of the take.
+  While the stand asks, before that first turn, whether it matches its
+  drawing, the cards and the strip say "Position Not Known" instead.
 - **Info**, pinned at the toolbar's right, opens a panel with those two
   rules, what Duration leaves out and when a position shows readings
   (#1528). It stays open or shut across launches.
@@ -2995,7 +3024,8 @@ station's colour: its icon (a mic stand with servos once a servo stand
 is paired, else a cradle mic; not a button, its hover says which), its
 name to edit ("Station 1" until changed; empty, the station is called by
 its number) with a pencil 6 points after its text, which selects the
-whole name to type over and hides while the name is edited, "Listening"
+whole name to type over and hides while the name is edited (a name too
+long for the header ends in "…", whole in its hover), "Listening"
 (its tab listens), "● Listening for Settings" (below) or "Not listening"
 (the reason its microphone didn't open in the hover), its seven colour
 dots (under the name on a card below 540 points wide), and a **headphones
@@ -3023,8 +3053,8 @@ serves one station; a microphone a station keeps that the menu doesn't
 offer is still named: by name and id when it is listed only under Show
 Every Input, else "(not connected)" after it once the inputs are listed;
 an input that won't open, or stops, says its cause in one line, as
-core words it (`capture::error_cause`: "This input is busy or
-missing.", "The computer fell behind reading this input.", "The sound
+core words it (`capture::error_cause`: "This microphone isn't
+connected.", "This input is busy or missing.", "The computer fell behind reading this input.", "The sound
 card refused this input.", …; else "Can't open the input." or "Input
 stopped."), the whole message in its hover),
 **Level** (below), **Stand** (a paired stand is
