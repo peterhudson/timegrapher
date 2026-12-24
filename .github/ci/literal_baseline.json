@@ -348,7 +348,7 @@
    },
    "total": {
     "bounds": 112,
-    "comparisons": 86,
+    "comparisons": 87,
     "constants": 123,
     "defaults": 2
    }
@@ -404,7 +404,7 @@
      "defaults": 0
     },
     "crates/timegrapher-cli/src/report.rs": {
-     "bounds": 3,
+     "bounds": 1,
      "comparisons": 4,
      "constants": 6,
      "defaults": 0
@@ -429,7 +429,7 @@
     }
    },
    "total": {
-    "bounds": 9,
+    "bounds": 7,
     "comparisons": 14,
     "constants": 20,
     "defaults": 17

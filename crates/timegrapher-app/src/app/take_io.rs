@@ -27,12 +27,14 @@ impl TimegrapherApp {
     }
 
     /// What a take opening now rests on, its positions beginning at
-    /// `stretches` with `settles` before their readings.
+    /// `stretches` with `settles` before their readings, a cycled run's
+    /// own settling with them.
     pub(super) fn open_inputs(
         &self,
         stretches: &[(f64, Position)],
         settles: &[(f64, f64)],
     ) -> OpenInputs {
+        let cycled = self.cycle_settles(f64::MAX);
         OpenInputs {
             bph: self.bench.take.bph,
             lift_deg: self.bench.take.lift_deg,
@@ -41,8 +43,10 @@ impl TimegrapherApp {
             usb_whine: self.bench.take.usb_whine,
             average_s: self.bench.take.average_s,
             masked: self.bench.take.masked.clone(),
-            changes: stretches.iter().map(|s| s.0).collect(),
-            settles: settles.to_vec(),
+            changes: (stretches.iter().map(|s| s.0))
+                .chain(cycled.iter().map(|s| s.0))
+                .collect(),
+            settles: [settles, &cycled].concat(),
         }
     }
 
@@ -95,6 +99,8 @@ impl TimegrapherApp {
         self.take_thrown_away();
         self.bench.session.discard_recording();
         self.bench.session.clear();
+        self.bench.recording.due.clear();
+        self.bench.recording.crashes = None;
         self.put_input_clock(None);
         self.bench.recording.live = Some(
             LiveAnalyzer::new(sample_rate, self.live_config())
@@ -223,7 +229,7 @@ impl TimegrapherApp {
     /// Let go of the input. Done on a thread of its own with a short
     /// wait: an input whose sound server died can hang as it closes, and
     /// the window must not hang with it.
-    fn release_capture(&mut self) {
+    pub(super) fn release_capture(&mut self) {
         if let Some(c) = self.bench.recording.capture.take() {
             if !drop_within(c, RELEASE_WAIT) {
                 applog::warn("the input didn't close in time; carrying on without it");
@@ -233,10 +239,9 @@ impl TimegrapherApp {
 
     /// The events a live input has already sent and the window hasn't
     /// taken yet, as listening takes them: what core's gap rule lets
-    /// through, and why the input failed, if it did. A replayed file is
-    /// left as it was.
-    fn queued_blocks(&mut self) -> (Vec<Live>, Option<CaptureFailure>) {
-        let mut lives = Vec::new();
+    /// through is due ([`Self::take_due`]). Returns why the input failed, if
+    /// it did. A replayed file is left as it was.
+    fn queued_blocks(&mut self) -> Option<CaptureFailure> {
         let mut failure = None;
         // Taken faster than a live input sends, so this ends.
         while let Some(cap) = self.bench.recording.capture.as_ref().filter(|c| !c.is_file) {
@@ -245,7 +250,7 @@ impl TimegrapherApp {
                 event => event,
             };
             let (came, ended, fail) = self.input_event(event, false);
-            lives.extend(came);
+            self.bench.recording.due.extend(came);
             if fail.is_some() {
                 failure = fail;
             }
@@ -253,7 +258,7 @@ impl TimegrapherApp {
                 break;
             }
         }
-        (lives, failure)
+        failure
     }
 
     /// Stop listening for now, keeping everything.
@@ -270,9 +275,10 @@ impl TimegrapherApp {
             }
         };
         reads(self, true);
-        let (queued, failure) = self.queued_blocks();
+        let failure = self.queued_blocks();
         let held = self.finish_gaps();
-        let taken = (queued.into_iter().chain(held)).try_for_each(|l| self.take_live(l));
+        self.bench.recording.due.extend(held);
+        let taken = self.take_due();
         reads(self, false);
         if let Err(CaptureFailure::Recording(e)) = taken {
             return self.recording_failed(e);
@@ -1094,7 +1100,7 @@ impl TimegrapherApp {
         }
         self.bench.keeping.close_after_save = false;
         // A move waiting for it is off, or its message would hide this one.
-        (self.watches_view.move_waiting).take_if(|(take, _)| dest.starts_with(take));
+        (self.watches_view.moves_waiting).retain(|(take, _)| !dest.starts_with(take));
         if streamed == Streamed::Yes {
             // The promise holds only while the take records: once its
             // recording has failed, nothing is tried again (#1380).
@@ -1778,6 +1784,7 @@ impl TimegrapherApp {
             lift_deg: self.bench.take.lift_deg,
             lift_context: self.bench.take.lift_context,
             bph: self.bench.take.bph,
+            auto_picked: self.bench.take.auto_picked,
             position: self.bench.take.position,
         }
     }
@@ -1793,6 +1800,7 @@ impl TimegrapherApp {
         self.put_lift(s.lift_deg);
         self.bench.take.lift_context = s.lift_context;
         self.put_bph(s.bph);
+        self.bench.take.auto_picked = s.auto_picked;
         self.bench.take.position = s.position;
     }
 
@@ -2154,7 +2162,7 @@ impl TimegrapherApp {
 
     /// One block of a capture, or a break core's gap rule found before the
     /// next: saved and read.
-    fn take_live(&mut self, l: Live) -> Result<(), CaptureFailure> {
+    pub(super) fn take_live(&mut self, l: Live) -> Result<(), CaptureFailure> {
         let counts = &mut self.bench.recording.counts;
         match &l {
             Live::Block(b) => counts.arrived(b.at),
@@ -2201,15 +2209,11 @@ impl TimegrapherApp {
                     self.bench.recording.kept_live.cut();
                     live.skip(gap);
                     self.bench.session.resumed_at(live.duration_s());
-                    live.set_masked(&super::masks::engine_masks(
-                        &self.bench.take.masked,
-                        &self.bench.session,
-                        &self.bench.test.guided_unused,
-                    ));
                 }
                 if let Some(t) = self.bench.recording.clock_track.as_mut() {
                     t.restart(live.sample_rate());
                 }
+                self.mask_engine();
                 if let Some(m) = said {
                     applog::warn(&m);
                     self.message = Some((m, false));
@@ -2227,6 +2231,8 @@ impl TimegrapherApp {
         cap.set_usb_whine_ratio(live.whine_ratio());
         // Never stalled for the figures read as a file (#1987): a sped-up
         // replay's catch up when the template is built again, or on Stop.
+        #[cfg(test)]
+        super::crash::crash_if_asked();
         if live.push_without_waiting(&b.samples) {
             // A jump the beats' timing shows is found a second
             // or two after it: the points read since reached
@@ -2428,6 +2434,16 @@ impl TimegrapherApp {
             .unwrap_or_default()
     }
 
+    /// Take in what core's gap rule let through, each off the list as it is
+    /// taken: a crash in one leaves the rest for the next block's turn, or for
+    /// the stop (#3755).
+    fn take_due(&mut self) -> Result<(), CaptureFailure> {
+        while let Some(l) = self.bench.recording.due.pop_front() {
+            self.take_live(l)?;
+        }
+        Ok(())
+    }
+
     /// Take the blocks the input has sent, for up to `budget` once one is
     /// taken, through core's gap rule for a live input. Returns how many were
     /// taken, whether the input ended and why it failed, if it did.
@@ -2483,7 +2499,8 @@ impl TimegrapherApp {
                     last = heard_to.filter(|_| !is_file);
                 }
             }
-            if let Err(e) = came.into_iter().try_for_each(|l| self.take_live(l)) {
+            self.bench.recording.due.extend(came);
+            if let Err(e) = self.take_due() {
                 failure = Some(e);
                 break;
             }

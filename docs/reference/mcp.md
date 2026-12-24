@@ -317,10 +317,12 @@ the timegrapher app draws them:
   rate, amplitude and beat error over time stay the whole file's, each
   point the reading over the seconds before it as the app's charts over
   time read it, averaged over `average_s` (the app's Average Over: 2, 4,
-  8, 10, 12, 20, 30 or 60 s; 10 if left out), which each chart states. As in the
-  app, no reading reaches across the take's breaks, moves, settling ends
-  or masks, and the rates are on the take's clock where it corrects them,
-  which the rate chart states.
+  8, 10, 12, 20, 30 or 60 s; 10 if left out), which each chart states.
+  Under 10 s the amplitude and the unlock beat error are read over the
+  last 10 s, and their charts say so; the rate and the drop beat error
+  keep the average chosen. As in the app, no reading reaches across the
+  take's breaks, moves, settling ends or masks, and the rates are on the
+  take's clock where it corrects them, which the rate chart states.
 - `run_session`: the characteristic values (with the largest beat error
   and its position, `beat_error_max`, where core gives one), then a Positions Test pane
   for each state of wind, headed in core's words ("Full wind", "24 h

@@ -163,6 +163,32 @@ fn a_turn_that_misses_goes_on_to_the_next_position() {
     assert!(b.app.reserve_running());
 }
 
+/// From a turn that missed to the end of the Settle after the next one, the
+/// watch is settling, and nothing there is read (#3484): the stand left the
+/// position before and is in none yet.
+#[test]
+fn a_turn_that_misses_settles_until_the_next_position_has() {
+    let mut b = run("miss-settles", cycle(HOURS), &[Fault::Slip("turn CB")], 20);
+    let missed = |b: &Bench| {
+        let v = b.app.reserve_visits().unwrap();
+        (v.len() == 2).then(|| (v[0].to_s.unwrap(), v[1].to_s))
+    };
+    let mut from = None;
+    for _ in 0..30 {
+        hear(&mut b, 1);
+        if let Some((left, ended)) = missed(&b) {
+            assert_eq!(ended, Some(left), "the visit it missed");
+            let masked = b.app.bench.recording.live.as_ref().unwrap().masked();
+            assert!(masked.contains(&(left, f64::MAX)), "{left}: {masked:?}");
+            from = Some(left);
+        }
+    }
+    let from = from.expect("seen between the turns");
+    let to = b.app.reserve_visits().unwrap()[2].measure_from_s;
+    let masked = b.app.bench.recording.live.as_ref().unwrap().masked();
+    assert!(masked.contains(&(from, to)), "{from} to {to}: {masked:?}");
+}
+
 /// Two slips in a row stop a Cycle that runs for a time, and its plan: a
 /// visit, then the turn after it. The row keeps both visits left out.
 #[test]
@@ -238,6 +264,28 @@ fn a_run_down_that_slips_twice_goes_on_unturned() {
     assert!(message(&b).starts_with("The stand stopped turning the watch\n"));
     assert_eq!(b.turns().len(), 3);
     assert_eq!(row_lines(&b), [DD_MOVED]);
+}
+
+/// A turn fails and the run listens on: the card names no position over
+/// what is heard since, not the one the turn left (#3761).
+#[test]
+fn a_run_whose_turn_failed_names_no_position() {
+    let mut b = bench("unnamed", &[cycle(plan::Until::Stops)]);
+    open_fakes_failing_at(&b.log, CorePosition::CB);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run began", |a| a.reserve_running());
+    hear(&mut b, 15);
+    assert!(!b.app.names_no_position(), "held in Dial Up");
+    hear(&mut b, 30);
+    assert!(message(&b).starts_with("The stand stopped turning the watch\n"));
+    assert!(b.app.reserve_running(), "goes on unturned");
+    let words = timegrapher_core::stand::position_not_known::PICKER;
+    assert_eq!(b.app.known_position_name(), words);
+    // The run over, the card's position is the person's to say again.
+    b.app.stop_plan_at(T0 + 600.0);
+    b.until(T0 + 600.0, "the run ended", |a| !a.reserve_running());
+    assert!(!b.app.names_no_position());
 }
 
 /// The input lost once the stand has stopped turning still stops the

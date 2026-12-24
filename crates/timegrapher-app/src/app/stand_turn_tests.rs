@@ -1587,8 +1587,10 @@ fn a_test_settles_from_the_sound_of_the_arrival() {
             crate::app::tests::painted_text(&out)
         })
     };
+    // Read before the turn: from its ask on the engine has none (#3749).
     let figures = |app: &TimegrapherApp| {
-        let r = app.card_reading().expect("a reading");
+        let live = app.bench.recording.live.as_ref().unwrap();
+        let r = live.reading_at(15.0, app.bench.take.average_s);
         [
             readouts::amplitude_figure(&r).expect("an amplitude"),
             readouts::beat_error_figure(&r).expect("a beat error"),
@@ -1625,10 +1627,10 @@ fn a_test_settles_from_the_sound_of_the_arrival() {
         assert_eq!(app.watch_at(), there);
         // No figure of the one before under its name.
         let word = app.cards_unheard().map(|w| w.0);
-        assert_eq!(word.as_deref(), Some("Listening"));
+        assert_eq!(word.as_deref(), Some("Masked"));
         let old = figures(&app);
         let painted = cards(&mut app);
-        assert!(painted[0].contains("Listening"), "{painted:?}");
+        assert!(painted[0].contains("Masked"), "{painted:?}");
         let [to, from] = [there, Position::CrownLeft].map(|p| p.name_in(app.position_names));
         // The Stand pane, and what All Clear would resume.
         assert_eq!(app.known_position_name(), to);

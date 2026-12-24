@@ -45,6 +45,38 @@ fn a_visit_that_loses_sound_is_still_measured_whole() {
     assert!(t.running() && t.heard.pauses.is_empty(), "{:?}", t.heard);
 }
 
+/// Sound lost before a turn that failed (#3714, Felix 88): the run on the
+/// bench leaves that turn out where it was heard, and its take, 40 s
+/// shorter, leaves out the same sound.
+#[test]
+fn a_turn_that_failed_after_sound_was_lost_is_left_out_where_it_was() {
+    let mut b = bench("lost-turn-failed", &[run_down_only()]);
+    open_fakes_failing_at(&b.log, CorePosition::H9);
+    b.timings(10.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    hear_run(&mut b, 15, 0, T0);
+    let tx = b.input.as_ref().unwrap();
+    tx.send(Event::Lost(48_000 * 40)).unwrap();
+    // Two visits of 10 s of Settle and 20 s measured, and the Settle after.
+    hear_run_on(&mut b, 15, 70, 0, T0 + 100.0);
+    let (from, to) = b.app.cycle_lost().expect("the turn to CD failed");
+    assert!(from > 100.0 && b.app.heard_s() > to, "{from} to {to}");
+    b.app.stop_plan_at(T0 + 600.0);
+    b.until_within(T0 + 600.0, "the run-down kept its take", 120, step_kept);
+    assert_eq!(b.app.cycle_lost(), Some((from, to)), "still on the bench");
+    let kept = run_down_results(&b, 0).cycle.unwrap();
+    let (a, z) = kept.lost_s.unwrap();
+    assert_eq!(Some(a), kept.visits[1].to_s);
+    for (kept_s, heard_s) in [(a, from), (z, to)] {
+        assert!((heard_s - kept_s - 40.0).abs() < 1e-3, "{kept_s} {heard_s}");
+    }
+    let (opened, _) = opened_again(&b);
+    let settling = opened.strip_settles();
+    let shaded = |s: &(f64, f64, &str)| s.0 <= a && (s.1 - z).abs() < 1e-6;
+    assert!(settling.iter().any(shaded), "{settling:?}");
+}
+
 /// An input that fails just after sound was lost, before the run is read
 /// again: the loss is no pause and no stop of the watch. The run waits for
 /// where to keep it, and a crash then opens it with its visits where they
@@ -85,16 +117,16 @@ fn a_run_whose_input_fails_after_a_loss_opens_as_it_ended() {
     assert!((moved - 70.0).abs() < 0.01, "moved by {moved} s");
 }
 
-/// At the current position each 20 s is read as one stretch, and the one
+/// In one position each 20 s is read as one stretch, and the one
 /// that lost sound isn't whole, which the plan's rules pass over.
 #[test]
-fn a_plans_stretch_at_the_current_position_that_lost_sound_is_not_whole() {
-    let cycle = Step::cycle(RunDownPositions::Current, plan::Until::ForH { h: 5.0 });
+fn a_plans_stretch_in_one_position_that_lost_sound_is_not_whole() {
+    let cycle = Step::cycle(RunDownPositions::One("CH".into()), plan::Until::Continue);
     let plan = Plan {
         name: "Lost".into(),
         steps: vec![cycle.timed(5.0, 20.0)],
     };
-    let mut b = bench("lost-current", &[plan]);
+    let mut b = bench("lost-one", &[plan]);
     b.app.start_plan_at(T0);
     b.run_held_for(5.0, 20.0);
     b.until(T0, "the run began", |a| a.reserve_running());

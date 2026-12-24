@@ -64,6 +64,8 @@ pub struct Earlier<'a> {
     /// The lift angles the two were read at, full wind first, as
     /// [`session::comparison`] takes them.
     pub lifts: [Option<f64>; 2],
+    /// The positions it was of, read or not.
+    pub picked: &'a [Position],
 }
 
 /// When a take began, as its folder's name records it (the app and
@@ -368,14 +370,15 @@ fn table(rows: &[Vec<String>], head: usize, summary: usize) -> String {
 /// The 24 hour half set against the full-wind test
 /// ([`session::comparison`], as the app's pane reads it): each position's
 /// rate and amplitude at full wind and now, and the change, then Im and
-/// Ie. Positions read in only one of the two are left out, and Im and Ie
-/// where the later test's `list` doesn't hold the six.
+/// Ie. Positions read in only one of the two are left out.
+/// Im and Ie only where both were of the six.
 fn comparison(
     e: Earlier,
     (later, list): (&[SourcedFigures], &[Position]),
     name: &dyn Fn(Position) -> String,
 ) -> String {
-    let Some(c) = session::comparison(e.figures, e.hours.hours, later, e.lifts) else {
+    let picked = [e.picked, list];
+    let Some(c) = session::comparison(e.figures, e.hours.hours, later, e.lifts, picked) else {
         return String::new();
     };
     // The hours at the precision of their source, as the pane and the CSV
@@ -427,7 +430,7 @@ fn comparison(
     }
     let mut out = format!("\nAgainst the Full-Wind Test, {now}\n\n");
     out += &table(&rows, 3, 0);
-    if crate::stop::table::holds_the_six(list) {
+    if c.six {
         out.push('\n');
         out += &facts(&[
             (session::IM_NAME, unit(signed(c.im, r), " s/d")),

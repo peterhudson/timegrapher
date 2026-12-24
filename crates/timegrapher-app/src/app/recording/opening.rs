@@ -338,8 +338,15 @@ impl TimegrapherApp {
             Err(e) => return self.error(e.to_string()),
         };
         if let Some(l) = self.bench.recording.live.as_mut() {
+            let had = !l.beats().is_empty();
             l.skip(paused);
+            let let_go = had && l.beats().is_empty();
             self.bench.session.resumed_at(l.duration_s());
+            if let_go {
+                // They were the stopped sound's, read again (#3692).
+                self.bench.recording.anchor = None;
+                self.clear_trends();
+            }
         }
         // A settling begun at Resume is left out, too.
         self.mask_engine();

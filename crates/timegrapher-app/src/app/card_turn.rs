@@ -159,17 +159,11 @@ impl TimegrapherApp {
 
     /// The stand couldn't turn the watch back after Set Up: nothing heard
     /// from here is in the position named, so what listens stops, a test
-    /// by its own rule for a stand that fails, and a plan with its step
-    /// (#3625).
+    /// by its own rule for a stand that fails (#3625).
     pub(super) fn not_turned_back(&mut self, why: String) {
         let said = reserve_cycle::couldnt_turn(&why);
         if self.guided_running() {
             return self.stand_failed(why);
-        }
-        if self.reserve_running() && self.plan_running() {
-            // The plan stops on it, saying why.
-            self.bench.test.reserve_fault = Some(said);
-            return self.plan_ends_reserve();
         }
         if self.reserve_running() {
             self.stand_ends_reserve();
@@ -344,8 +338,8 @@ impl TimegrapherApp {
     }
 
     /// The stretches the strip hatches as masked: the take's, and the
-    /// card's stand's turn under way, from its start to what is heard
-    /// now (#3265), and an E-STOP's hold, joined where they meet: one
+    /// card's or a test's stand's turn under way, from its start to what is
+    /// heard now (#3265, #3749), and an E-STOP's hold, joined where they meet: one
     /// hatch, one "Masked" (#3296).
     pub(super) fn masked_drawn(&self) -> Vec<(f64, f64)> {
         self.masked_drawn_at(self.heard_now())
@@ -358,6 +352,8 @@ impl TimegrapherApp {
         if let (Some(from), Some(now)) = (turning, now) {
             v.extend((now > from).then_some((from, now)));
         }
+        let test = self.test_turning().zip(now);
+        v.extend(test.filter(|(from, now)| now > from));
         v.extend(self.e_stop_masked());
         v.extend(self.not_known_span(now));
         let spans: Vec<[f64; 2]> = v.iter().map(|&(a, b)| [a, b]).collect();

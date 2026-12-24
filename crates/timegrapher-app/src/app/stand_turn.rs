@@ -902,7 +902,7 @@ pub(crate) struct TestStand {
     /// answer says where the stand is (#3419).
     held_asked: usize,
     /// What the stand is doing, shared with its thread and the app.
-    motion: Arc<Motion>,
+    pub(super) motion: Arc<Motion>,
     /// How often its thread said it arrived, the sound up to then still to
     /// be taken in ([`Self::next_answer`]).
     arrived: usize,
@@ -1297,6 +1297,7 @@ impl TimegrapherApp {
         test.stand_moving = true;
         stand.ask(Ask::Turn(test.this_stop().clone()));
         self.bench.test.stand = Some(stand);
+        self.test_turns(self.heard_now());
     }
 
     /// The test's stand let go as the test ends (Stop Test, or its last
@@ -1375,6 +1376,7 @@ impl TimegrapherApp {
             if let Some(next) = test.next_stop().cloned() {
                 test.stand_moving = true;
                 stand.ask(Ask::Turn(next));
+                self.test_turns(Some(now));
             }
         }
     }
@@ -1429,9 +1431,63 @@ impl TimegrapherApp {
             return;
         }
         let measured = test.stretches().len() > test.step;
+        self.test_turned(now);
         if let (true, Some(now)) = (measured, now) {
             self.apply_guided_action(guided::Action::Next, now);
         }
+    }
+
+    /// The test's stand is asked to turn the watch at `now` in the take's
+    /// sound: nothing heard is read until it arrives (Norm 262 on #3749).
+    /// The first turn's settling is the test's own, from the arrival.
+    fn test_turns(&mut self, now: Option<f64>) {
+        let (Some(now), Some(test)) = (now, self.bench.test.guided.as_mut()) else {
+            return;
+        };
+        test.turning_from = Some(now);
+        // Where the first turn starts isn't known, in a plan too.
+        if self.stand_lost() && self.not_known_open().is_none() {
+            self.bench.take.not_known = Some(not_known::NotKnown {
+                from: now,
+                to: now,
+                open: true,
+                named: true,
+            });
+        }
+        self.bench.session.unsettle(now, f64::INFINITY);
+        if let Some(l) = self.bench.recording.live.as_mut() {
+            l.cut_at(now);
+        }
+    }
+
+    /// The test's stand has got there at `now`: its turn is masked, as a
+    /// pick's is (#3265), and the watch's position is known from here.
+    fn test_turned(&mut self, now: Option<f64>) {
+        let from = (self.bench.test.guided.as_mut()).and_then(|t| t.turning_from.take());
+        self.mask_turn(from, now);
+        self.now_known(now);
+    }
+
+    /// Cut the engine's readings where a test's stand's Settle ended, heard
+    /// up to `now`: a mask alone is a watch not moved, which a long average
+    /// reads back through.
+    pub(super) fn cut_test_settle(&mut self, now: f64) {
+        let Some(test) =
+            (self.bench.test.guided.as_ref()).filter(|_| self.bench.test.stand.is_some())
+        else {
+            return;
+        };
+        let last = (self.bench.test.guided_unused.iter()).rfind(|s| s.2 == guided::SETTLING);
+        // Held, its Settling goes on, though none is left to count.
+        let over = last.filter(|_| test.settling_left(now).is_none() && !test.is_held());
+        if let (Some(s), Some(l)) = (over, self.bench.recording.live.as_mut()) {
+            l.cut_at(s.1);
+        }
+    }
+
+    /// Where the turn under way of this bench's guided test was asked for.
+    pub(super) fn test_turning(&self) -> Option<f64> {
+        self.bench.test.guided.as_ref()?.turning_from
     }
 
     /// The stand couldn't be opened or failed to turn the watch: its torque
@@ -1610,3 +1666,7 @@ fn follow_reading(stand: &mut TestStand, test: &guided::Test, phase: guided::Pha
 #[cfg(test)]
 #[path = "stand_turn_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "test_turn_tests.rs"]
+mod turn_tests;

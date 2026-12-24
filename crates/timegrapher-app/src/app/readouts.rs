@@ -646,14 +646,16 @@ impl TimegrapherApp {
 
     /// While a test's stand turns the watch, or has and listening catches
     /// up, the cards name where it goes: no figure of the position before
-    /// stands under that name (Walter 299 on #3710).
+    /// stands under that name (Walter 299 on #3710). The turn is masked
+    /// from its ask (#3749). A run's turn is its own Settling (#3484).
     fn turned_from(&self) -> Option<(String, String)> {
         let live = self.bench.panes_view.strip_end.is_none();
-        self.test_turns_to().filter(|_| live).map(|_| {
-            (
-                measure::LISTENING_TITLE.to_string(),
-                measure::listening_text(measure::HeardSince::Break),
-            )
+        self.test_turning().filter(|_| live).map(|_| {
+            wait_words(if self.cards_not_known() {
+                measure::Wait::PositionNotKnown
+            } else {
+                measure::Wait::Masked
+            })
         })
     }
 
@@ -696,8 +698,17 @@ impl TimegrapherApp {
             Wait::Masked
         } else if self.running() {
             Wait::NoBeats
+        } else if self.stop_read_waits().is_some() {
+            // Its sound read again at another beat rate (#3692).
+            Wait::Analysing
         } else {
-            self.rate_named().unwrap_or(Wait::NoBeatsHeard)
+            let no_run = r.is_some_and(|r| r.no_run);
+            let fact = if no_run {
+                Wait::NoRun
+            } else {
+                Wait::NoBeatsHeard
+            };
+            self.rate_named().unwrap_or(fact)
         };
         if let Some(r) = r {
             // Another watch's beats, heard at another rate (#3450).
@@ -805,9 +816,10 @@ impl TimegrapherApp {
     }
 
     /// Seconds of settling still to come at `at`: after a move, as the
-    /// session keeps them, or a guided test's opening settle in its first
-    /// position, which no move starts (Walter on #2036). On a test's take
-    /// opened, to the end of the strip's own Settling band (#3392).
+    /// session keeps them, a guided test's opening settle in its first
+    /// position, which no move starts (Walter on #2036), or a cycled run's.
+    /// On a test's take opened, to the end of the strip's own Settling band
+    /// (#3392).
     pub(super) fn settle_left_at(&self, at: f64) -> Option<f64> {
         if self.marks_opened() {
             return (self.settlings_marked().iter())
@@ -818,6 +830,7 @@ impl TimegrapherApp {
             .session
             .settling_left(at)
             .or_else(|| self.test_settle_left(at))
+            .or_else(|| self.cycle_settle_left(at))
     }
 
     /// Seconds of settling still to come now, as every countdown says
@@ -1373,6 +1386,8 @@ impl TimegrapherApp {
         }
         if whole_amplitude.is_some() {
             behind += &c.whole_caveats[1];
+        } else if let Some(w) = whole.as_ref().filter(|_| out.is_none()) {
+            behind += &whole_out_text(w, lift_now);
         }
         let amplitude = r.and_then(amplitude_figure);
         // Faint sides, or sides out of range, say why it is empty, in the
@@ -1857,10 +1872,10 @@ impl TimegrapherApp {
     }
 
     /// The status bar's notices, right to left: a word each for what used
-    /// to push the window down from the top (an error, the app having
-    /// closed unexpectedly, sound kept from an earlier session, a newer
-    /// release) and the take's USB lines and clock log disagreeing, each
-    /// opening its whole message and buttons over the window. The bar keeps its height whatever it shows.
+    /// to push the window down from the top (an error, a crash, sound kept
+    /// from an earlier session, a newer release) and the take's USB lines and
+    /// clock log disagreeing, each opening its whole message and buttons over
+    /// the window. The bar keeps its height whatever it shows.
     pub(super) fn status_notices(&mut self, ui: &mut egui::Ui) {
         // Rightmost, while the E-STOP holds a stand (#3285).
         self.e_stop_chip(ui);
@@ -1903,9 +1918,9 @@ impl TimegrapherApp {
         if self.last_run.crash.is_some() {
             let resp = status_item(
                 ui,
-                "Closed Unexpectedly…",
+                "Crashed Last Time…",
                 Some(theme::Alert::Warning),
-                "The timegrapher closed unexpectedly last time: click to make a report",
+                "Part of the app crashed last time: click to make a report",
             );
             popover(&resp, &mut |ui| self.crash_notice(ui));
         }
@@ -2881,6 +2896,20 @@ pub(super) fn amplitude_out_words(
         w.title(),
         c.long(Some(lift_deg)).unwrap_or_else(|| w.text()),
     ))
+}
+
+/// The Amplitude hover's paragraph for a whole take with no amplitude
+/// because its sides read out of range at the lift angle `lift_deg`, in
+/// core's sentence, where the stretch shown doesn't say so itself (#2875).
+/// Empty for any other whole take.
+pub(super) fn whole_out_text(w: &WholeTake, lift_deg: f64) -> String {
+    amplitude_out_words(&w.m.caveats, w.m.amplitude_deg.is_none(), lift_deg).map_or_else(
+        String::new,
+        |(_, why)| {
+            let why = why.replacen("No amplitude", "no amplitude", 1);
+            format!("\n\nWhole take over {}, {why}", length_text(w.span))
+        },
+    )
 }
 
 /// The card a caveat leaves without a figure, said there though it bears

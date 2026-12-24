@@ -47,6 +47,11 @@ impl Results {
                 place(b);
             }
         }
+        // The turn that failed is on the same clock (#3714, Felix 88).
+        if let Some((a, b)) = self.cycle.as_mut().and_then(|c| c.lost_s.as_mut()) {
+            place(a);
+            place(b);
+        }
         self
     }
 

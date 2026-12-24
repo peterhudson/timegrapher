@@ -22,6 +22,8 @@ pub(super) struct NotKnown {
     pub(super) to: f64,
     /// Still so: no pick's turn has arrived since.
     pub(super) open: bool,
+    /// A test's first turn ends it: its files name the first stop already.
+    pub(super) named: bool,
 }
 
 impl TimegrapherApp {
@@ -86,6 +88,14 @@ impl TimegrapherApp {
             && to == Some(self.shown_position().core().into())
     }
 
+    /// Whether the stand of the Power Reserve run under way failed: the run
+    /// listens on, the watch where the stand stopped, wherever that is, as
+    /// the strip has it (#3761).
+    fn run_lost(&self) -> bool {
+        let run = self.bench.test.reserve.as_ref().filter(|t| t.running());
+        run.and_then(|t| t.cycle.as_ref()?.lost_s()).is_some()
+    }
+
     /// Whether the card names none: its stand's isn't known or was knocked
     /// from it in a test, the E-STOP stopped it part way, or the take opened never was in one
     /// ([`Self::opened_not_known`]).
@@ -93,6 +103,7 @@ impl TimegrapherApp {
         self.position_not_known()
             || self.held_part_way()
             || self.knocked()
+            || self.run_lost()
             || !self.bench.session.mic() && self.bench.session.unplaced()
     }
 
@@ -174,6 +185,7 @@ impl TimegrapherApp {
             from,
             to: from,
             open: true,
+            named: false,
         });
         // Its own file says so at once, for a take a crash cuts off.
         let at = self.bench.session.audio_of(from);
@@ -193,7 +205,7 @@ impl TimegrapherApp {
     /// Whether the take on show has been in no position anybody knows, so
     /// it names none.
     pub(super) fn never_placed(&self) -> bool {
-        self.not_known_open() == Some(0.0)
+        (self.bench.take.not_known).is_some_and(|n| n.open && n.from == 0.0 && !n.named)
     }
 
     /// The take's position as its files name it: none while never placed.
@@ -267,10 +279,20 @@ impl TimegrapherApp {
         (to > n.from).then_some((n.from, to))
     }
 
+    /// [`Self::not_known_span`], or a run's so far while its stand asks
+    /// before its first turn ([`Self::reserve_first_asks`]): words alone,
+    /// so no file has it (Norm 263 on #3714).
+    pub(super) fn not_known_shown(&self) -> Option<(f64, f64)> {
+        let now = self.heard_now();
+        let asks = || now.filter(|_| self.reserve_first_asks());
+        self.not_known_span(now)
+            .or_else(|| asks().map(|now| (0.0, now)))
+    }
+
     /// Whether the moment the cards show was heard before the stand's
     /// position was known.
     pub(super) fn cards_not_known(&self) -> bool {
-        self.not_known_span(self.heard_now())
+        self.not_known_shown()
             .is_some_and(|s| timegrapher_core::session::in_mask(&[s], self.strip_end_s()))
     }
 

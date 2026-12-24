@@ -9,6 +9,7 @@ use timegrapher_core::calibre_store::{self, UserCalibres};
 use timegrapher_core::calibres::{self, Calibre};
 use timegrapher_core::clock::{self, ClockFit};
 use timegrapher_core::escapement::Escapement;
+use timegrapher_core::full_wind;
 use timegrapher_core::library::{base_digits, fixed_text};
 use timegrapher_core::longrun::{self, LongReport};
 use timegrapher_core::longterm::{self, false_alarm_text, Component, LongConfig};
@@ -387,6 +388,107 @@ pub(crate) struct Read {
     /// the stretches joined end to end, already on `clock`. Read heard
     /// only ([`read_heard`]), each from its first heard instant to its last.
     pub stretches: Option<Vec<(f64, f64)>>,
+    /// The hours since full wind where the reading starts ([`wind_of`]).
+    pub wind_h: Option<f64>,
+}
+
+/// The hours since full wind where the reading of a take starts: those its
+/// session file gives the take's start ([`full_wind::take_wind_h`]) and the
+/// time from there to the one stretch read, `at` true seconds. The take
+/// starts at its first sound, so a gap listed at second 0 is not counted; a
+/// later one before the stretch is.
+///
+/// Given only where its entries all give the same and it is one `--wind-h`
+/// would take: read as one recording, entries at two winds have no one
+/// count of hours. Hours are counted along the sound read, so none is given
+/// either where time is left out of it: stretches joined end to end, or
+/// `alone`, one file of the take in `base`, that is not its first (Norm on
+/// #3802).
+fn wind_of(
+    m: &session::Manifest,
+    stretches: Option<&[(f64, f64)]>,
+    at: impl Fn(f64) -> f64,
+    (base, alone): (&Path, Option<&Path>),
+) -> Option<f64> {
+    let first = full_wind::take_wind_h(m)?;
+    let same = m.recordings.iter().all(|e| e.wind_h == Some(first));
+    let one = stretches.is_none_or(|s| s.len() < 2);
+    let from_start = || {
+        alone.is_none_or(|file| {
+            let of_take = take_path::recordings_in(base).unwrap_or_default();
+            let real = |p: &Path| p.canonicalize().ok();
+            of_take.first().and_then(|f| real(f)) == real(file)
+        })
+    };
+    let from = stretches.and_then(|s| s.first()).map_or(0.0, |s| s.0);
+    let before_h = (at(from) - at(0.0)) / 3600.0;
+    (first >= 0.0 && same && one && from_start()).then_some(first + before_h)
+}
+
+/// The watch settings of a take folder with no session file, from the
+/// `session.json` its sound was recorded with
+/// ([`timegrapher_core::recorder::recorded_setup`]), as the app opens sound
+/// never saved; `None` for anything else.
+fn recorded(files: &[PathBuf]) -> Option<session::Manifest> {
+    let [dir] = files else { return None };
+    let r = timegrapher_core::recorder::recorded_setup(dir)?;
+    Some(session::Manifest {
+        calibre: r.calibre,
+        escapement: r.escapement,
+        bph: r.bph,
+        lift: r.lift_deg,
+        ..Default::default()
+    })
+}
+
+/// `cfg` with the settings of the take `m` in the folder `base`: those
+/// given, else the take's own ([`take::stream_settings`]).
+fn take_settings(
+    m: &session::Manifest,
+    base: &Path,
+    train: &ResolvedTrain,
+    cfg: &StreamConfig,
+    lift: Option<f64>,
+) -> StreamConfig {
+    let given = take::Given {
+        bph: cfg.analysis.bph,
+        lift_deg: lift,
+    };
+    let set = take::stream_settings(m, train.calibre.as_ref(), given);
+    let mut cfg = cfg.clone();
+    cfg.analysis.bph = set.analysis.bph;
+    cfg.analysis.bph_from = set.analysis.bph_from;
+    // A take recorded on Auto is read on Auto, as `session` reads it.
+    set_rate::read_as_recorded(base, &mut cfg.analysis);
+    cfg.analysis.amplitude.lift_deg = set.analysis.amplitude.lift_deg;
+    cfg.analysis.lift_known = set.analysis.lift_known;
+    cfg.analysis.escape_teeth = set.analysis.escape_teeth;
+    cfg.analysis.amplitude.escapement = set.analysis.amplitude.escapement;
+    // Read through the filter its session file keeps (#3015).
+    cfg.analysis.usb_whine = set.analysis.usb_whine;
+    cfg
+}
+
+/// The train and settings sound files are read at: a folder's `recorded`
+/// ones ([`recorded`]) as a take's are, else the flags' alone.
+fn file_settings(
+    recorded: Option<&session::Manifest>,
+    files: &[PathBuf],
+    train: &Train,
+    cfg: &StreamConfig,
+    lift: Option<f64>,
+) -> Result<(ResolvedTrain, StreamConfig), String> {
+    if let (Some(m), [dir]) = (recorded, files) {
+        let t = train.resolve_for_take(m)?;
+        let cfg = take_settings(m, dir, &t, cfg, lift);
+        return Ok((t, cfg));
+    }
+    let t = train.resolve()?;
+    let mut cfg = cfg.clone();
+    cfg.analysis.amplitude.lift_deg = t.lift_deg(lift);
+    cfg.analysis.amplitude.escapement = t.escapement();
+    cfg.analysis.lift_known = t.lift_given(lift).is_some();
+    Ok((t, cfg))
 }
 
 /// Read `files` for `long` and `series`. A take's folder (one holding a
@@ -396,7 +498,9 @@ pub(crate) struct Read {
 /// masks, with the flags given first. One sound file its folder's
 /// session file lists is read the same way, as that take's entries for it
 /// ([`take_path::take_of`], as the app opens it). Anything else is read as
-/// sound files, one continuous recording.
+/// sound files, one continuous recording; a folder of them with no session
+/// file is read at the watch settings its `session.json` was recorded with
+/// ([`recorded`]).
 pub(crate) fn read(
     files: &[PathBuf],
     clock_args: ClockArgs,
@@ -473,17 +577,15 @@ fn read_with(
             }
         }
     }
-    let resolved_train = train.resolve()?;
-    let mut cfg = cfg.clone();
-    cfg.analysis.amplitude.lift_deg = resolved_train.lift_deg(lift);
-    cfg.analysis.amplitude.escapement = resolved_train.escapement();
-    cfg.analysis.lift_known = resolved_train.lift_given(lift).is_some();
+    let recorded = recorded(files);
+    let (resolved_train, cfg) = file_settings(recorded.as_ref(), files, &train, cfg, lift)?;
+    let recorded = recorded.unwrap_or_default();
     let files = expand_dirs(files)?;
     note_join_order(&files);
     let file = files.first().ok_or("no recording given")?.clone();
     audio::info(&file).map_err(|e| format!("{}: {e}", file.display()))?;
     // Once the recordings open, so a run that fails on them says only why.
-    if let Some(note) = resolved_train.lift_default_note(lift) {
+    if let Some(note) = resolved_train.lift_default_note(lift.or(recorded.lift)) {
         eprintln!("{note}");
     }
     // Opened as core opens a take (`take::open_files`): its beats, its
@@ -540,7 +642,7 @@ fn read_with(
         name: file,
         cfg,
         train: resolved_train,
-        calibre: train.calibre.map(Into::into),
+        calibre: train.calibre.map(Into::into).or(recorded.calibre),
         escape_teeth: train.escape_teeth,
         clock_log: clock_args.log.map(Path::to_path_buf),
         wheels: Vec::new(),
@@ -553,6 +655,7 @@ fn read_with(
         pauses_unseen: None,
         masked,
         stretches: None,
+        wind_h: None,
     })
 }
 
@@ -616,22 +719,7 @@ fn read_take(
 ) -> Result<Read, String> {
     let (m, base, _) = crate::session_cmd::load_manifest_file(manifest)?;
     let resolved_train = train.resolve_for_take(&m)?;
-    let given = take::Given {
-        bph: cfg.analysis.bph,
-        lift_deg: lift,
-    };
-    let set = take::stream_settings(&m, resolved_train.calibre.as_ref(), given);
-    let mut cfg = cfg.clone();
-    cfg.analysis.bph = set.analysis.bph;
-    cfg.analysis.bph_from = set.analysis.bph_from;
-    // A take recorded on Auto is read on Auto, as `session` reads it.
-    timegrapher_core::set_rate::read_as_recorded(&base, &mut cfg.analysis);
-    cfg.analysis.amplitude.lift_deg = set.analysis.amplitude.lift_deg;
-    cfg.analysis.lift_known = set.analysis.lift_known;
-    cfg.analysis.escape_teeth = set.analysis.escape_teeth;
-    cfg.analysis.amplitude.escapement = set.analysis.amplitude.escapement;
-    // Read through the filter its session file keeps (#3015).
-    cfg.analysis.usb_whine = set.analysis.usb_whine;
+    let cfg = take_settings(&m, &base, &resolved_train, cfg, lift);
     if lift.is_none() && m.lift.is_none() {
         if let Some(note) = resolved_train.lift_default_note(None) {
             eprintln!("{note}");
@@ -640,6 +728,7 @@ fn read_take(
     // A clock log given names the take's clock for every entry, as the
     // one clock log the whole take is read on.
     let mut m = m;
+    let alone = only.is_some();
     if let Some(entries) = only {
         m.recordings = entries;
     }
@@ -703,6 +792,9 @@ fn read_take(
     let (log, breaks, masked, stretches) = (read.log, read.breaks, read.masked, read.runs);
     let name = files.first().cloned().unwrap_or_else(|| base.clone());
     let wheels = wheels_of(&m);
+    let alone = files.first().filter(|_| alone).map(PathBuf::as_path);
+    let at = longrun::true_time(fit, &read.on_take);
+    let wind_h = wind_of(&m, stretches.as_deref(), at, (&base, alone));
     Ok(Read {
         files,
         take: Some(manifest.to_path_buf()),
@@ -722,6 +814,7 @@ fn read_take(
         pauses_unseen,
         masked,
         stretches,
+        wind_h,
     })
 }
 
@@ -802,6 +895,7 @@ pub fn run(
         pauses_unseen,
         masked,
         stretches,
+        ..
     } = read(files, clock_args, cfg, lift, train)?;
     let cfg = &cfg;
     // Said beside the readings, except a clock log's own (the report
@@ -840,7 +934,6 @@ pub fn run(
     // Held to the last file, so two runs into one folder never mix (#2744).
     let _held = timegrapher_core::temp_lock::out_folder(&out)?;
     write_tables(&out, &log, clock.as_ref(), &breaks, &rep)?;
-    let io = |p: PathBuf, r: std::io::Result<()>| r.map_err(|e| format!("{}: {e}", p.display()));
     let settings = serde_json::json!({
         "take": take_file.map(|p| p.display().to_string()),
         "clock_log": clock_log.map(|p| p.display().to_string()),
@@ -866,10 +959,8 @@ pub fn run(
         crate::output::input_read(&files, settings, cfg.analysis.usb_whine),
         &Summary::from(&rep),
     )?;
-    io(
-        out.join("summary.json"),
-        fs::write(out.join("summary.json"), &summary),
-    )?;
+    let to = out.join("summary.json");
+    fs::write(&to, &summary).map_err(|e| format!("{}: {e}", to.display()))?;
     let no_rate = rep.no_rate_text(cfg.analysis.bph);
     write_html(
         &out,

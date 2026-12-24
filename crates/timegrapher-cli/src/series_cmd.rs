@@ -54,6 +54,7 @@ pub fn run(o: Options) -> Result<(), String> {
         pauses_unseen,
         masked,
         stretches,
+        wind_h,
         ..
     } = crate::long::read_heard(
         o.files,
@@ -67,6 +68,11 @@ pub fn run(o: Options) -> Result<(), String> {
         o.train,
         o.check.rate_reading_s,
     )?;
+    // `--wind-h`, else the take's own.
+    let check = Config {
+        wind_h: o.check.wind_h.or(wind_h),
+        ..o.check
+    };
     // Read only where a watch is heard, as the app's panes read it
     // (#2480): each stretch heard no watch in is in `masked`, its heard
     // flags from readings over `reading_s`.
@@ -89,7 +95,7 @@ pub fn run(o: Options) -> Result<(), String> {
     );
     // A take read in stretches is on its clock already.
     let clock = clock.filter(|_| stretches.is_none());
-    let rep = steadiness::check(&log, clock, &long, &lc, &o.check);
+    let rep = steadiness::check(&log, clock, &long, &lc, &check);
 
     if o.json {
         let settings = serde_json::json!({
@@ -109,9 +115,9 @@ pub fn run(o: Options) -> Result<(), String> {
             "mesh_marks": timegrapher_core::steady_views::mesh_marks(&meshes),
             "reference_lines": crate::long::reference_lines(&lc.wheels),
             "wheels": o.wheels,
-            "reading_s": o.check.rate_reading_s,
-            "wind_h": o.check.wind_h,
-            "stretch_s": o.check.stretch_s,
+            "reading_s": check.rate_reading_s,
+            "wind_h": check.wind_h,
+            "stretch_s": check.stretch_s,
         });
         let settings = crate::output::with_usb_whine(settings, stream_cfg.analysis.usb_whine);
         let mut doc = report_document(&rep, applied_clock.as_ref())?;
@@ -124,11 +130,11 @@ pub fn run(o: Options) -> Result<(), String> {
         let lines = timegrapher_core::wheel_lines::lines_for_take(&log, clock, &long, &lc, o.maps);
         doc["wheel_lines"] = serde_json::to_value(lines).map_err(|e| e.to_string())?;
         if o.views {
-            let views = steady_views::views(&log, clock, &rep, &long, &lc, o.check.rate_reading_s);
+            let views = steady_views::views(&log, clock, &rep, &long, &lc, check.rate_reading_s);
             add_views(&mut doc, &views)?;
         }
         if o.maps {
-            add_maps(&mut doc, &log, clock, &long, &lc, o.check.rate_reading_s)?;
+            add_maps(&mut doc, &log, clock, &long, &lc, check.rate_reading_s)?;
         }
         crate::output::print("series", crate::output::input(&files, settings), &doc)
     } else {

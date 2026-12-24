@@ -358,7 +358,7 @@ fn let_go(stands: impl Iterator<Item = StandId>) -> Option<Weak<AtomicBool>> {
 }
 
 /// Now, local time, as the sheet says when it stopped.
-fn local_now() -> String {
+pub(super) fn local_now() -> String {
     chrono::Local::now().format("%H:%M").to_string()
 }
 
@@ -429,6 +429,9 @@ impl TimegrapherApp {
         self.close_not_known();
         let from = self.bench.test.e_stop_from.take();
         let now = self.bench.recording.live.as_ref().map(|l| l.duration_s());
+        // A test's turn under way ends with it, masked too (#3749).
+        let turn = (self.bench.test.guided.as_mut()).and_then(|t| t.turning_from.take());
+        self.mask_turn(turn, now);
         self.mask_turn(from, now);
         // The hold's own settle goes with it: masked, it settles nothing,
         // and the time read before it stays the position's (#3305). Not

@@ -7,7 +7,7 @@
 
 use super::*;
 use crate::app::stand_turn::tests::{
-    open_fakes, open_fakes_failing_at, open_fakes_holding, Log, OPENER,
+    open_fakes, open_fakes_failing_at, open_fakes_holding, open_fakes_unconfirmed, Log, OPENER,
 };
 use crate::app::tests::quiet_input;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -89,7 +89,7 @@ pub(in crate::app) fn bench(tag: &str, plans: &[Plan]) -> Bench {
     for p in plans {
         store::PlanStore::update_at(&plans_at, |s| s.save(p.clone(), None)).unwrap();
     }
-    app.plans = test_plan_pane::Plans::at(Some(plans_at), app.plan_timings());
+    app.plans = test_plan_pane::Plans::at(Some(plans_at), app.plan_timings(), app.test_positions());
     let stand: StandId =
         serde_json::from_str(r#"{"controller":{"sim":1},"bus_ids":[1,2]}"#).unwrap();
     app.station_mut().stand = Some(stand);
@@ -127,7 +127,11 @@ impl Bench {
             Ok(())
         })
         .unwrap();
-        self.app.plans = test_plan_pane::Plans::at(Some(plans_at), (settle_s, each_s));
+        self.app.plans = test_plan_pane::Plans::at(
+            Some(plans_at),
+            (settle_s, each_s),
+            self.app.test_positions(),
+        );
     }
 
     /// The run's steps held in one position read in stretches of `each_s`
@@ -581,34 +585,21 @@ fn start_plan_says_why_it_cant_start() {
     assert!(b.app.bench.test.plan_run.is_none());
 }
 
-/// Start Plan is greyed while nobody knows where the stand is, for a plan
-/// whose first step stays where the card says (#3449); one that turns the
-/// stand first starts.
+/// Start Plan needs no pick while nobody knows where the stand is (#3449):
+/// every step has positions of its own, which its stand turns the watch to
+/// first (#3705).
 #[test]
-fn start_plan_waits_for_a_pick_when_its_first_step_stays_put() {
-    let stays = Plan {
-        steps: vec![Step::cycle(RunDownPositions::Current, plan::Until::Stops)],
-        ..four_steps()
-    };
-    for (plan, why) in [
-        (
-            stays,
-            Some(timegrapher_core::stand::position_not_known::PICKER_HOVER),
-        ),
-        (four_steps(), None),
-    ] {
-        let mut b = bench("not-known", &[plan]);
-        assert_eq!(b.app.start_plan_why_not().as_deref(), None);
-        b.app.bench.test.not_known = true;
-        assert_eq!(b.app.start_plan_why_not().as_deref(), why);
-    }
+fn start_plan_needs_no_pick_where_the_stand_is_not_known() {
+    let mut b = bench("not-known", &[four_steps()]);
+    b.app.bench.test.not_known = true;
+    assert_eq!(b.app.start_plan_why_not(), None);
 }
 
 /// Start Plan is greyed for a stand picked but not set up, its hover
 /// saying so in core's words; greyed, it starts nothing; set up, it starts
-/// (#3107). A fault in the plan's own content comes first: a Run Down
-/// cycling My List with no named position on a stand not set up says My
-/// List's (Hugh 175 on #3129).
+/// (#3107). A fault in the plan's own content comes first: a step with no
+/// positions, on a stand not set up, says it needs its positions (Hugh
+/// 175 on #3129).
 #[test]
 fn start_plan_is_greyed_for_a_stand_that_cant_turn_the_watch() {
     use crate::app::stand_turn::tests::UNREADY;
@@ -625,20 +616,27 @@ fn start_plan_is_greyed_for_a_stand_that_cant_turn_the_watch() {
     assert_eq!(b.app.start_plan_why_not().as_deref(), None);
     b.app.start_plan_at(T0);
     assert!(b.app.bench.test.plan_run.is_some());
-    let plan = Plan {
-        name: "Dial Run".into(),
-        steps: vec![Step::cycle(RunDownPositions::CycleList, plan::Until::Stops)],
-    };
-    let mut b = bench("unready-list", &[plan]);
-    b.app.bench.test.positions_list = guided::List::Mine;
-    b.app.my_list.stops =
-        vec![timegrapher_core::stop::Stop::typed("Wrist Out", 30.0, 90.0).unwrap()];
+    // A step with no positions says so first: the stand is no use to it.
+    let mut b = bench("unready-current", &[at_current()]);
     UNREADY.with(|u| u.set(true));
     assert_eq!(
-        b.app.start_plan_why_not().as_deref(),
-        Some("My List has no named position for the stand to turn the watch to")
+        b.app.start_plan_why_not(),
+        Some(words::needs_positions_hover(1))
     );
+    b.app.start_plan_at(T0);
+    assert!(b.app.bench.test.plan_run.is_none());
     UNREADY.with(|u| u.set(false));
+}
+
+/// A plan kept before #3705, its second step at Current Position Only.
+fn at_current() -> Plan {
+    Plan {
+        name: "Kept Before".into(),
+        steps: vec![
+            Step::cycle(RunDownPositions::CycleSix, plan::Until::ForH { h: 1.0 }),
+            Step::cycle(RunDownPositions::Current, plan::Until::Stops),
+        ],
+    }
 }
 
 /// Through core's own check of the stands' settings: a stand that isn't
@@ -773,7 +771,7 @@ fn start_plan_names_a_24_h_step_with_no_full_wind_before_it() {
         steps: vec![
             Step::hold("DU", Some(24.0 * H)),
             Step::positions_test(Wind::DayAfter),
-            Step::cycle(RunDownPositions::Current, plan::Until::Stops),
+            Step::cycle(RunDownPositions::CycleSix, plan::Until::Stops),
         ],
     };
     let mut b = bench("unpaired", &[lone]);
@@ -1023,10 +1021,23 @@ fn hear_run(b: &mut Bench, ticks_s: usize, silent_s: usize, now: f64) -> usize {
 /// [`hear_run`] in a take that has heard `from_s` seconds already, its
 /// blocks' clock carrying on from there.
 fn hear_run_on(b: &mut Bench, from_s: usize, ticks_s: usize, silent_s: usize, now: f64) -> usize {
+    hear_run_at(b, 0.0, from_s, ticks_s, silent_s, now)
+}
+
+/// [`hear_run_on`] with the watch at `rate` s/d.
+fn hear_run_at(
+    b: &mut Bench,
+    rate: f64,
+    from_s: usize,
+    ticks_s: usize,
+    silent_s: usize,
+    now: f64,
+) -> usize {
     let tx = b.input.clone().expect("the run-down's input");
     let cfg = SynthConfig {
         duration_s: ticks_s as f64,
         bph: 21_600,
+        rate_s_per_day: rate,
         ..Default::default()
     };
     let ticks = generate(&cfg, |_| 280.0, |_| 0.0).samples;
@@ -1792,6 +1803,347 @@ fn a_cycle_steps_row_held_settling_keeps_its_count() {
     }
 }
 
+/// #3484: each position of a Cycle step settles as a Positions Test's do.
+/// After a turn the cards say Settling and give no figure, the strip has
+/// its band, and no reading of the take falls in the turn or the Settle;
+/// the figures after it are the new position's alone. The same opened.
+#[test]
+fn each_position_of_a_cycle_step_settles() {
+    let mut b = bench("cycle-settles", &[run_down_only()]);
+    b.timings(10.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    let second = |a: &TimegrapherApp| a.reserve_visits().is_some_and(|v| v.len() == 2);
+    assert!(hear_until(&mut b, 60, T0, second), "turned to DD");
+    let heard = b.app.heard_s() as usize;
+    hear_run_on(&mut b, heard, 2, 0, T0);
+    let visits = b.app.reserve_visits().unwrap().to_vec();
+    let (left, settled) = (visits[0].to_s.unwrap(), visits[1].measure_from_s);
+    assert!(b.app.heard_s() < settled, "still settling");
+    let r = b.app.card_reading();
+    let said = b.app.waiting(r.as_ref()).map(|w| w.0);
+    assert!(
+        said.as_ref().is_some_and(|w| w.starts_with("Settling, ")),
+        "{said:?}, {:?}",
+        r.and_then(|r| r.rate_s_per_day)
+    );
+    let band = |a: &TimegrapherApp| {
+        let s = a.strip_settles();
+        s.iter()
+            .any(|s| s.0 <= left && (s.1 - settled).abs() < 1e-6)
+    };
+    assert!(band(&b.app), "{:?}", b.app.strip_settles());
+    hear_run_on(&mut b, heard + 2, 16, 0, T0);
+    let none_read = |a: &TimegrapherApp, when: &str| {
+        let live = a.bench.recording.live.as_ref().unwrap();
+        let read = (live.trend(a.bench.take.average_s).into_iter())
+            .filter(|p| p.t > left + 1.0 && p.t < settled)
+            .filter(|p| p.rate_s_per_day.is_some() || p.amplitude_deg.is_some())
+            .count();
+        assert_eq!(read, 0, "{when}: read in the turn or its Settle");
+    };
+    none_read(&b.app, "live");
+    b.app.stop_plan_at(T0 + 600.0);
+    b.until_within(T0 + 600.0, "the run-down kept its take", 120, step_kept);
+    let (opened, _) = opened_again(&b);
+    assert!(band(&opened), "{:?}", opened.strip_settles());
+    none_read(&opened, "opened");
+}
+
+/// Walter 299 on #3714: while the stand still turns the watch to Dial Down,
+/// the strip says Settling from the turn's start and names no position
+/// there, and the cards give no figure.
+#[test]
+fn a_cycles_turn_under_way_is_settling_from_its_start() {
+    let mut b = bench("cycle-turn-band", &[run_down_only()]);
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_holding(&b.log, CorePosition::CB, &release);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    hear_run(&mut b, 40, 0, T0);
+    assert_eq!(b.turns().len(), 2, "turning to DD");
+    let from = b.app.cycle_turning().expect("the turn under way");
+    let now = b.app.latest_s();
+    assert!(now > from + 10.0, "{from}, now {now}");
+    let track = b.app.strip_tracks().0;
+    assert_eq!(track.len(), 1, "Dial Up alone: {track:?}");
+    assert_eq!(track[0].1, from, "to the turn's start: {track:?}");
+    let settling = b.app.strip_settles();
+    assert!(
+        settling.iter().any(|s| s.0 == from && s.1 >= now),
+        "from {from}, now {now}: {settling:?}"
+    );
+    let r = b.app.card_reading();
+    let said = b.app.waiting(r.as_ref()).map(|w| w.0);
+    assert!(
+        said.as_ref().is_some_and(|w| w.starts_with("Settling, ")),
+        "{said:?}"
+    );
+    on_show(&mut b.app);
+    assert!(b.app.test_turns_to().is_some(), "the stand on show turns");
+    assert_eq!(b.app.cards_unheard().map(|w| w.0), said);
+    let t = b.app.free_table(&egui::Context::default()).unwrap();
+    assert_eq!(b.app.free_marks(&t).settling, None, "no row's position");
+    // A crash now opens with the turn settling still.
+    b.app.wait_for_so_far();
+    let rec = b.app.bench.session.recorder.as_mut().unwrap();
+    rec.flush().unwrap();
+    let kept = rec.dir().to_path_buf();
+    let crashed = opened_after_a_crash(&kept, &b.base.join("crashed"));
+    let settling = crashed.strip_settles();
+    assert!(
+        settling.iter().any(|s| s.0 == from && s.1 >= from + 5.0),
+        "from {from}: {settling:?}"
+    );
+    release.store(true, Ordering::Relaxed);
+    // Stopped during the turn, the figures are those from before it.
+    b.app.stop_plan_at(T0 + 600.0);
+    b.until_within(T0 + 600.0, "the run-down kept its take", 120, step_kept);
+    assert_eq!(b.app.stopped_in_settle(), Some(from));
+    let r = b.app.card_reading().and_then(|r| r.rate_s_per_day);
+    assert!(r.is_some(), "Dial Up's own figures");
+}
+
+/// Until the stand has turned the watch to the first position and it has
+/// settled there, the cards give no figure, the strip names no position
+/// and no reading uses those beats (#3720, #3731); so too opened again.
+#[test]
+fn a_cycles_first_turn_is_settling_too() {
+    let mut b = bench("cycle-first-turn", &[run_down_only()]);
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_holding(&b.log, CorePosition::CH, &release);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down's input opened", |a| a.reserve_running());
+    hear_run(&mut b, 15, 0, T0);
+    (b.app.bench.recording.live.as_mut().unwrap()).read_as_file_now();
+    assert_eq!(b.app.strip_tracks().0, [], "in no position yet");
+    let now = b.app.latest_s();
+    assert_eq!(b.app.settlings(now), [(0.0, now)]);
+    let r = b.app.card_reading();
+    let said = b.app.waiting(r.as_ref()).map(|w| w.0);
+    assert!(
+        said.as_ref().is_some_and(|w| w.starts_with("Settling, ")),
+        "{said:?}"
+    );
+    release.store(true, Ordering::Relaxed);
+    let began = |a: &TimegrapherApp| a.reserve_visits().is_some_and(|v| !v.is_empty());
+    assert!(hear_until(&mut b, 30, T0, began), "the stand arrived");
+    let heard = b.app.heard_s() as usize;
+    hear_run_on(&mut b, heard, 18, 0, T0);
+    (b.app.bench.recording.live.as_mut().unwrap()).read_as_file_now();
+    let settled = b.app.reserve_visits().unwrap()[0].measure_from_s;
+    let none_read = |a: &TimegrapherApp, when: &str| {
+        assert_eq!(a.settlings(settled), [(0.0, settled)], "{when}");
+        let live = a.bench.recording.live.as_ref().unwrap();
+        let first = (live.trend(a.bench.take.average_s).into_iter())
+            .filter(|p| p.rate_s_per_day.is_some() || p.amplitude_deg.is_some())
+            .map(|p| p.t)
+            .fold(f64::MAX, f64::min);
+        assert!(
+            (settled..f64::MAX).contains(&first),
+            "{when}: {settled}, {first:e}"
+        );
+    };
+    none_read(&b.app, "live");
+    b.app.stop_plan_at(T0 + 600.0);
+    b.until_within(T0 + 600.0, "the run-down kept its take", 120, step_kept);
+    let (opened, _) = opened_again(&b);
+    none_read(&opened, "opened");
+}
+
+/// A plan's test begins with the stand where nobody knows: until its first
+/// turn arrives the cards say so, and that stretch is masked (#3749).
+#[test]
+fn a_plans_test_says_its_position_is_not_known_until_its_first_turn_arrives() {
+    let plan = Plan {
+        steps: vec![Step::positions_test(Wind::FullWind)],
+        ..four_steps()
+    };
+    let mut b = bench("test-first-turn", &[plan]);
+    b.app.stands.lister = |ids| {
+        ids.iter()
+            .map(crate::app::card_turn::tests::found)
+            .collect()
+    };
+    b.app.list_stands();
+    assert!(b.app.stand_lost());
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_holding(&b.log, CorePosition::CH, &release);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the test began", |a| a.guided_running());
+    hear_run(&mut b, 8, 0, T0);
+    let words = timegrapher_core::measure::Wait::PositionNotKnown.title();
+    assert_eq!(b.app.cards_unheard().map(|w| w.0), Some(words));
+    let now = b.app.heard_now();
+    assert_eq!(b.app.not_known_span(now), now.map(|t| (0.0, t)));
+    release.store(true, Ordering::Relaxed);
+    b.until(T0, "arrived", |a| a.test_turning().is_none());
+    assert_eq!(b.app.not_known_open(), None);
+    assert_eq!(b.app.bench.take.masked.len(), 1);
+}
+
+/// The run's stand is the station's, as the cards and the Stand pane
+/// have it.
+fn on_show(app: &mut TimegrapherApp) {
+    let motion = Arc::clone(&app.reserve_test_stand().unwrap().motion);
+    let id = app.station().stand.clone().unwrap();
+    app.stands.motions.insert(id, motion);
+}
+
+/// Norm 263 on #3714: while a Cycle's stand asks whether it matches its
+/// drawing, the cards and the strip say the position isn't known; after
+/// Yes, Settling, the same seconds left out from Start Test throughout.
+#[test]
+fn a_cycle_whose_stand_asks_first_says_its_position_is_not_known() {
+    let mut b = bench("cycle-asks", &[run_down_only()]);
+    open_fakes_unconfirmed(&b.log);
+    b.timings(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down's input opened", |a| a.reserve_running());
+    hear_run(&mut b, 15, 0, T0);
+    assert!(b.app.reserve_first_asks(), "the stand asks");
+    let said = |a: &TimegrapherApp| a.waiting(a.card_reading().as_ref()).map(|w| w.0);
+    let all_left_out = |a: &TimegrapherApp| {
+        let now = a.latest_s();
+        assert_eq!(a.strip_tracks().0, [], "in no position yet");
+        assert_eq!(a.settlings(now), [(0.0, now)]);
+        let live = a.bench.recording.live.as_ref().unwrap();
+        assert_eq!(live.masked(), [(0.0, f64::MAX)], "the engine's own");
+    };
+    let words = timegrapher_core::measure::Wait::PositionNotKnown.title();
+    assert_eq!(said(&b.app).as_ref(), Some(&words));
+    on_show(&mut b.app);
+    assert_eq!(b.app.cards_unheard().map(|w| w.0), Some(words));
+    let now = b.app.heard_now().unwrap();
+    assert_eq!(b.app.not_known_shown(), Some((0.0, now)));
+    assert_eq!(b.app.masked_drawn(), [], "words alone, in no file");
+    let ctx = crate::app::tests::themed();
+    let strip = |a: &mut TimegrapherApp| {
+        let out = ctx.run(crate::app::tests::screen(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| a.strip_pane(ui));
+        });
+        let drawn = crate::app::tests::painted_text(&out);
+        [
+            "Settling",
+            timegrapher_core::stand::position_not_known::STRIP,
+        ]
+        .map(|w| drawn.contains(w))
+    };
+    assert_eq!(strip(&mut b.app), [false, true], "hatched and named");
+    assert!(b.turns().is_empty(), "nothing turned yet");
+    all_left_out(&b.app);
+    b.app.asking_stand().unwrap().confirm(true);
+    assert_eq!(b.app.not_known_shown(), None);
+    let settles = said(&b.app).is_some_and(|w| w.starts_with("Settling, "));
+    assert!(settles, "{:?}", said(&b.app));
+    all_left_out(&b.app);
+    assert_eq!(strip(&mut b.app), [true, false]);
+    let began = |a: &TimegrapherApp| a.reserve_visits().is_some_and(|v| !v.is_empty());
+    let heard = b.app.heard_s() as usize;
+    hear_run_on(&mut b, heard, 3, 0, T0);
+    assert!(began(&b.app), "the stand arrived");
+    let settled = b.app.reserve_visits().unwrap()[0].measure_from_s;
+    assert_eq!(b.app.settlings(settled), [(0.0, settled)]);
+}
+
+/// Norm 263 on #3484: with Average Over longer than a visit, no figure
+/// after a turn is of the position before it. The watch gains a minute a
+/// day more from the turn on, and each reading there says the new rate.
+#[test]
+fn a_long_average_reads_no_beat_of_the_visit_before() {
+    let mut b = bench("cycle-average", &[run_down_only()]);
+    b.timings(5.0, 20.0);
+    b.app.bench.take.average_s = 60.0;
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    let second = |a: &TimegrapherApp| a.reserve_visits().is_some_and(|v| v.len() == 2);
+    assert!(hear_until(&mut b, 60, T0, second), "turned to DD");
+    let visits = b.app.reserve_visits().unwrap().to_vec();
+    let (left, settled) = (visits[0].to_s.unwrap(), visits[1].measure_from_s);
+    let heard = b.app.heard_s() as usize;
+    hear_run_at(&mut b, 60.0, heard, 22, 0, T0);
+    assert_eq!(b.app.reserve_visits().unwrap().len(), 2, "still in DD");
+    // All the way through the visit, up to where a turn is nearly due.
+    let new_rate = |live: &timegrapher_core::live::LiveAnalyzer, when: &str| {
+        // Cut, not only masked: the watch verdict looks back through a mask.
+        for t in [left, settled] {
+            assert!(live.breaks().contains(&t), "{when}: {:?}", live.breaks());
+        }
+        for s in [12.0, 14.0, 16.0] {
+            let r = live.reading_at(settled + s, 60.0).rate_s_per_day;
+            assert!(
+                r.is_some_and(|r| (r - 60.0).abs() < 10.0),
+                "{when}, {s} s in: {r:?}"
+            );
+        }
+    };
+    // The figures read as a file catch up with what was heard first.
+    (b.app.bench.recording.live.as_mut().unwrap()).read_as_file_now();
+    let card = b.app.card_reading().and_then(|r| r.rate_s_per_day);
+    assert!(
+        card.is_some_and(|r| (r - 60.0).abs() < 10.0),
+        "the card: {card:?}"
+    );
+    new_rate(b.app.bench.recording.live.as_ref().unwrap(), "live");
+    b.app.stop_plan_at(T0 + 600.0);
+    b.until_within(T0 + 600.0, "the run-down kept its take", 120, step_kept);
+    b.until_within(T0 + 600.0, "the take stopped was read", 120, |a| {
+        a.stopped_take().is_some()
+    });
+    new_rate(&b.app.stopped_take().unwrap().live, "stopped");
+    let (mut opened, _) = opened_again(&b);
+    new_rate(opened.bench.recording.live.as_ref().unwrap(), "opened");
+    // A position moved by hand there works the cuts out afresh.
+    opened.positions_moved(opened.bench.take.position);
+    new_rate(opened.bench.recording.live.as_ref().unwrap(), "moved");
+}
+
+/// Norm 263 on #3484: after a turn that failed the cards settle once, as
+/// the watch moved there too, and then read on; opened again, that turn
+/// and its Settle are shaded still.
+#[test]
+fn a_run_whose_stand_failed_reads_on_after_one_settle() {
+    let mut b = bench("cycle-lost", &[run_down_only()]);
+    open_fakes_failing_at(&b.log, CorePosition::H9);
+    b.timings(10.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    let lost = |a: &TimegrapherApp| {
+        (a.reserve_visits()).is_some_and(|v| v.len() == 2 && v[1].to_s.is_some())
+    };
+    assert!(hear_until(&mut b, 100, T0, lost), "the turn to CD failed");
+    let heard = b.app.heard_s() as usize;
+    hear_run_on(&mut b, heard, 4, 0, T0);
+    let r = b.app.card_reading();
+    let said = b.app.waiting(r.as_ref()).map(|w| w.0);
+    assert!(
+        said.as_ref().is_some_and(|w| w.starts_with("Settling, ")),
+        "{said:?}"
+    );
+    let t = b.app.free_table(&egui::Context::default()).unwrap();
+    assert_eq!(b.app.free_marks(&t).settling, None, "no row's position");
+    hear_run_on(&mut b, heard + 4, 30, 0, T0);
+    let r = b.app.card_reading().and_then(|r| r.rate_s_per_day);
+    assert!(r.is_some(), "the cards read on");
+    b.app.stop_plan_at(T0 + 600.0);
+    b.until_within(T0 + 600.0, "the run-down kept its take", 120, step_kept);
+    let r = run_down_results(&b, 0);
+    let c = r.cycle.as_ref().unwrap();
+    let (from, to) = c.lost_s.expect("the failed turn kept");
+    assert_eq!(Some(from), c.visits[1].to_s);
+    assert!((10.0..14.0).contains(&(to - from)), "{from} to {to}");
+    let (opened, _) = opened_again(&b);
+    let settling = opened.strip_settles();
+    assert!(
+        settling
+            .iter()
+            .any(|s| s.0 <= from && (s.1 - to).abs() < 1e-6),
+        "{settling:?}"
+    );
+}
+
 /// Vernon 411 on #3467: a later position's Settle just over, its row keeps
 /// saying the last second until a table read after it comes, never "Not
 /// marked".
@@ -1835,23 +2187,22 @@ fn a_cycles_turn_under_way_adds_nothing_to_the_position_it_left() {
     release.store(true, Ordering::Relaxed);
 }
 
-/// A plan's Run Down cycling the Positions Test's List, My List picked
-/// with no named position: Start Plan is greyed, saying why (Hugh 167 on
-/// #3114).
+/// A Cycle kept at Current Position Only has no positions of its own, so
+/// Start Plan is greyed saying which step until they are picked (#3705).
 #[test]
-fn start_plan_is_greyed_for_a_run_down_through_a_my_list_with_no_named_position() {
-    let plan = Plan {
-        name: "Dial Run".into(),
-        steps: vec![Step::cycle(RunDownPositions::CycleList, plan::Until::Stops)],
-    };
-    let mut b = bench("dial-list", &[plan]);
-    b.app.bench.test.positions_list = guided::List::Mine;
-    b.app.my_list.stops =
-        vec![timegrapher_core::stop::Stop::typed("Wrist Out", 30.0, 90.0).unwrap()];
+fn start_plan_waits_for_the_positions_of_a_step_with_none() {
+    let mut b = bench("needs-positions", &[at_current()]);
     assert_eq!(
         b.app.start_plan_why_not().as_deref(),
-        Some("My List has no named position for the stand to turn the watch to")
+        Some("Step 2 needs its positions: choose them in Settings, Test Plans")
     );
+    b.app.start_plan_at(T0);
+    assert!(b.app.bench.test.plan_run.is_none());
+    let mut plan = at_current();
+    plan.steps[1].set_positions(RunDownPositions::One("CB".into()));
+    b.app
+        .card_asked("Kept Before", plan_cards::CardAsk::Changed(plan));
+    assert_eq!(b.app.start_plan_why_not(), None);
 }
 
 /// The stand failing part way through a run-down: the run goes on where
@@ -1917,21 +2268,21 @@ fn a_run_down_whose_stand_fails_part_way_goes_on_unturned() {
     assert_eq!(b.app.shown_position(), Position::DialDown);
 }
 
-/// A plan's Full Wind step runs the list the Bench's 6 | 10 switch sets,
-/// and its 24 Hours After step the list that full-wind test ran, even
-/// where the switch was turned back to six between them (#3062 A1b,
-/// Vernon 265 on #3091).
+/// A plan's Full Wind step runs its own positions, whatever the Positions
+/// Test pane holds, and its 24 Hours After step those of that full-wind
+/// test, changed on the pane or not between them; the pane keeps its own
+/// (#3705; Vernon 265 on #3091).
 #[test]
-fn a_plans_full_wind_step_runs_the_benchs_list_and_its_24_h_step_the_same() {
+fn a_plans_full_wind_step_runs_its_own_positions_and_its_24_h_step_the_same() {
+    let mut full_wind_step = Step::positions_test(Wind::FullWind);
+    full_wind_step.set_positions(plan::picks::kept(&plan::picks::ORDER));
     let plan = Plan {
         name: "Ten Check".into(),
-        steps: vec![
-            Step::positions_test(Wind::FullWind),
-            Step::positions_test(Wind::DayAfter),
-        ],
+        steps: vec![full_wind_step, Step::positions_test(Wind::DayAfter)],
     };
     let mut b = bench("ten", &[plan]);
-    b.app.bench.test.positions_list = guided::List::Ten;
+    let pane = RunDownPositions::One("CB".into());
+    b.app.bench.test.test_positions = pane.clone();
     b.app.start_plan_at(T0);
     b.until(T0, "the full-wind test began", |a| a.guided_running());
     let test = b.app.bench.test.guided.as_ref().unwrap();
@@ -1939,9 +2290,10 @@ fn a_plans_full_wind_step_runs_the_benchs_list_and_its_24_h_step_the_same() {
     assert!(b.app.bench.test.ten_positions, "the card at 10");
     b.end_test(0, T0 + 600.0);
 
-    // The switch back at six before the 24 h step: the step still runs
+    // Another pick on the pane before the 24 h step: the step still runs
     // the ten its full-wind test ran.
-    b.app.bench.test.positions_list = guided::List::Six;
+    assert_eq!(b.app.bench.test.test_positions, pane);
+    b.app.bench.test.test_positions = RunDownPositions::CycleSix;
     let first = b.run().steps[0].take.clone().unwrap();
     let mut full = full_wind(T0);
     full.positions = guided::TEN_ORDER
@@ -1966,25 +2318,55 @@ fn a_plans_full_wind_step_runs_the_benchs_list_and_its_24_h_step_the_same() {
     assert_eq!(test.order(), guided::TEN_ORDER);
 }
 
-/// A plan's Full Wind step with My List picked runs My List's stops in
-/// its order, the card at its first stop and on ten for its 45° stop, and
-/// its 24 h step runs the same stops after the list was changed (#3062,
-/// step A1c).
+/// Peter's run: a Cycle through Dial Down and 4:30 Down for 36 h. The
+/// run's file holds those two, and the stand turns the watch to them in
+/// turn and to no other (#3705).
 #[test]
-fn a_plans_full_wind_step_runs_my_list_and_its_24_h_step_the_same() {
-    use timegrapher_core::stop::Stop;
+fn a_cycle_of_two_positions_turns_the_watch_to_those_two_alone() {
+    let two = [CorePosition::CB, CorePosition::H10h30];
+    let until = plan::Until::ForH { h: 36.0 };
     let plan = Plan {
-        name: "Mine".into(),
-        steps: vec![
-            Step::positions_test(Wind::FullWind),
-            Step::positions_test(Wind::DayAfter),
-        ],
+        name: "Two Down".into(),
+        steps: vec![Step::cycle(plan::picks::kept(&two), until).timed(5.0, 20.0)],
     };
+    let mut b = bench("two-down", &[plan]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    hear_run(&mut b, 100, 0, T0);
+    let turns = b.turns();
+    assert!(turns.len() >= 3, "{turns:?}");
+    let round = two.map(|p| format!("turn {}", p.code()));
+    for (i, t) in turns.iter().enumerate() {
+        assert_eq!(*t, round[i % 2], "{turns:?}");
+    }
+    let file = std::fs::read_dir(b.watch_dir.join(store::RUNS))
+        .unwrap()
+        .flatten()
+        .next()
+        .expect("the run's file");
+    let run: plan::Run =
+        serde_json::from_str(&std::fs::read_to_string(file.path()).unwrap()).unwrap();
+    assert_eq!(run.positions(0), two);
+    let kept = RunDownPositions::Chosen(vec!["CB".into(), "10H30".into()]);
+    assert_eq!(run.plan.steps[0].own_positions(), Some(&kept));
+}
+
+/// A plan's Full Wind step with positions of its own, as a My List put
+/// into it before #3705 may be in, runs them in their order, the card at
+/// the first and on ten for its 45° stop, and its 24 h step runs the same
+/// (#3062, step A1c).
+#[test]
+fn a_plans_full_wind_step_keeps_its_order_and_its_24_h_step_the_same() {
+    use timegrapher_core::stop::Stop;
     let order = [Position::CrownUp, Position::Up7h30, Position::DialUp];
     let stops: Vec<Stop> = order.iter().map(|p| p.core().into()).collect();
+    let mut full_wind_step = Step::positions_test(Wind::FullWind);
+    full_wind_step.set_positions(plan::picks::kept(&order.map(|p| p.core())));
+    let plan = Plan {
+        name: "Mine".into(),
+        steps: vec![full_wind_step, Step::positions_test(Wind::DayAfter)],
+    };
     let mut b = bench("mine", &[plan]);
-    b.app.my_list.stops = stops.clone();
-    b.app.bench.test.positions_list = guided::List::Mine;
     b.app.start_plan_at(T0);
     b.until(T0, "the full-wind test began", |a| a.guided_running());
     let test = b.app.bench.test.guided.as_ref().unwrap();
@@ -1993,9 +2375,6 @@ fn a_plans_full_wind_step_runs_my_list_and_its_24_h_step_the_same() {
     assert!(b.app.bench.test.ten_positions, "the card at 10");
     b.end_test(0, T0 + 600.0);
 
-    // My List changed before the 24 h step: the step still runs the
-    // stops its full-wind test ran.
-    b.app.my_list.stops = vec![Position::DialDown.core().into()];
     let first = b.run().steps[0].take.clone().unwrap();
     let mut full = full_wind(T0);
     full.positions = order
@@ -2188,7 +2567,7 @@ fn a_watch_stopping_in_a_cycle_for_hours_ends_the_plan_at_its_last_beat() {
     assert!(!b.app.plan_running_at(end), "the plan is done");
     let run = b.run();
     assert!(run.steps[0].watch_stopped);
-    let row = |i| plan::words::row_state(plan::row_state(run, i, end, 6).unwrap());
+    let row = |i| plan::words::row_state(plan::row_state(run, i, end).unwrap());
     assert_eq!(row(0), "Stopped at 3.0 h, before its 12 h were up");
     assert_eq!(row(1), "Never starts: the plan ends when the watch stops");
 }
@@ -2284,26 +2663,6 @@ fn start_plan_is_greyed_for_a_fall_with_no_full_wind_visit() {
     assert_eq!(
         b.app.start_plan_why_not().as_deref(),
         Some("Needs a visit in DU within 2 h of the wind: add a step before it that visits DU.")
-    );
-}
-
-/// At the current position, not known before the plan runs, Start Plan's
-/// hover names none (#3476).
-#[test]
-fn start_plan_names_no_position_for_a_late_fall_at_the_current_one() {
-    let held = plan::Until::ForH { h: 30.0 };
-    let fallen = plan::Until::FallenBy { deg: 70.0 };
-    let late = Plan {
-        name: "Late Fall Here".into(),
-        steps: vec![
-            Step::cycle(RunDownPositions::One("CL".into()), held),
-            Step::cycle(RunDownPositions::Current, fallen),
-        ],
-    };
-    let b = bench("late-fall-here", &[late]);
-    assert_eq!(
-        b.app.start_plan_why_not().as_deref(),
-        Some(plan::words::NEEDS_EARLY_START)
     );
 }
 
@@ -3149,66 +3508,6 @@ fn a_hold_set_up_held_gets_its_time_back_or_all_of_it_when_changed() {
     }
 }
 
-/// A plan of two Cycles that stay where the card says, an hour each, on a
-/// stand set up and connected.
-fn two_that_stay(tag: &str) -> Bench {
-    let hour = || Step::cycle(RunDownPositions::Current, plan::Until::ForH { h: 1.0 });
-    let two = Plan {
-        name: "Stays".into(),
-        steps: vec![hour(), hour()],
-    };
-    let mut b = bench(tag, &[two]);
-    crate::app::set_up_hold::tests::connected(&mut b.app);
-    b
-}
-
-/// Vernon 415 on #3646: a Cycle that stays where the card says opens no
-/// stand, so after Set Up the card's turns the watch back; one that can't
-/// stops the plan, saying why, and the next step never begins.
-#[test]
-fn a_plan_whose_stand_cant_turn_back_after_set_up_stops() {
-    use crate::app::stand_turn::tests::OPENER;
-    let mut b = two_that_stay("stays-back");
-    b.app.start_plan_at(T0);
-    b.until(T0, "listening", |a| a.reserve_running());
-    let ctx = set_up_at(&mut b, T0 + 60.0);
-    let gone = || Err("the port is gone".into());
-    OPENER.with(|o| *o.borrow_mut() = Some(std::sync::Arc::new(gone)));
-    set_up_closed_at(&mut b, &ctx, T0 + 120.0);
-    assert!(!b.app.running(), "listening on where Set Up left it");
-    let why = reserve_cycle::couldnt_turn("the port is gone");
-    b.until(T0 + 120.0, "said why", |a| {
-        (a.message.as_ref()).is_some_and(|(m, _)| m.contains(&why))
-    });
-    assert!(b.run().stopped.is_some() && !b.app.plan_running_at(T0 + 120.0));
-    assert_eq!(b.run().steps[1].began, None, "the next step");
-    let ending = b.app.bench.test.reserve.as_ref().and_then(|t| t.ending);
-    assert_eq!(ending, Some(Ending::PlanEnded), "no hand stopped it");
-}
-
-/// Vernon 415 on #3646: Start Plan waits for the card's turn when its first
-/// step opens no stand, which would cut it short (#3629); a plan whose
-/// first step turns the watch itself doesn't.
-#[test]
-fn start_plan_waits_for_the_cards_turn_when_its_first_step_stays_put() {
-    use crate::app::stand_turn::tests::open_fakes_holding;
-    let mut b = two_that_stay("stays-start");
-    let there = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    open_fakes_holding(&b.log, CorePosition::H9, &there);
-    b.app.pick_position(Position::CrownDown);
-    assert!(b.app.bench.test.card_turn.is_some());
-    let wait = "Wait for Station 1's stand to stop turning the watch";
-    assert_eq!(b.app.start_plan_why_not().as_deref(), Some(wait));
-    b.app.start_plan_at(T0);
-    assert!(b.app.bench.test.plan_run.is_none(), "started all the same");
-    there.store(true, std::sync::atomic::Ordering::SeqCst);
-    crate::app::e_stop::tests::wait("never arrived", || {
-        b.app.follow_card_turn();
-        b.app.bench.test.card_turn.is_none()
-    });
-    assert_eq!(b.app.start_plan_why_not(), None);
-}
-
 /// Vernon 388 on #3351: Set Up that changed the stand masks a timed Hold
 /// back to where its step began, in the take's seconds: `now` heard less
 /// the time since the step began, not where Set Up was clicked.
@@ -3335,7 +3634,7 @@ fn a_plan_started_while_held_begins_at_all_clear() {
     b.until(cleared, "listening in CL", |a| a.running());
     assert_eq!(b.run().began_unix(0), Some(cleared));
     assert_eq!(
-        plan::row_state(b.run(), 0, cleared, 6),
+        plan::row_state(b.run(), 0, cleared),
         Some(plan::RowState::Now {
             elapsed_s: 0.0,
             length_s: Some(H)
@@ -3682,31 +3981,24 @@ fn an_input_lost_part_way_through_a_test_stops_the_plan() {
     assert!(said.contains("microphone unplugged"), "{said}");
 }
 
-/// A plan of a Cycle at the current position until the verticals are at
-/// or under `deg`, then a Positions Test.
-fn current_until(deg: f64) -> Plan {
-    Plan {
+/// A Cycle in one position, a vertical, counts each stretch there as a
+/// visit: it ends once its last three are at or under its line and the
+/// next step starts; above the line it goes on (#3423).
+#[test]
+fn a_cycle_in_one_position_meets_its_until() {
+    let until = |deg: f64| Plan {
         name: format!("Here Until {deg}"),
         steps: vec![
             Step::cycle(
-                RunDownPositions::Current,
+                RunDownPositions::One("6H".into()),
                 plan::Until::VerticalsAtOrUnder { deg },
             )
             .timed(5.0, 20.0),
             Step::positions_test(Wind::FullWind),
         ],
-    }
-}
-
-/// A Cycle at the current position, in a vertical, counts each stretch
-/// there as a visit, as one at a named position does: it ends once its
-/// last three are at or under its line and the next step starts; above
-/// the line it goes on. No stand turns the watch for it (#3423).
-#[test]
-fn a_cycle_at_the_current_position_meets_its_until() {
+    };
     let ended = |a: &TimegrapherApp| !a.reserve_running();
-    let mut b = bench("current-met", &[current_until(300.0)]);
-    b.app.set_position(Position::CrownLeft);
+    let mut b = bench("one-met", &[until(300.0)]);
     b.app.start_plan_at(T0);
     b.run_held_for(5.0, 20.0);
     b.until(T0, "the cycle began", |a| a.reserve_running());
@@ -3715,28 +4007,23 @@ fn a_cycle_at_the_current_position_meets_its_until() {
         "ended before three whole visits"
     );
     assert!(hear_until(&mut b, 60, T0 + 62.0, ended), "never ended");
-    assert!(b.turns().is_empty(), "{:?}", b.turns());
+    assert_eq!(b.turns(), [turn(Position::CrownLeft)]);
     b.until_within(T0 + 130.0, "the next step began", 120, |a| {
         a.guided_running()
     });
     assert_eq!(b.app.plan_step(), Some(1));
-    assert_eq!(
-        run_down_results(&b, 0).cycle,
-        None,
-        "one position, as today"
-    );
 
-    let mut b = bench("current-not-met", &[current_until(200.0)]);
-    b.app.set_position(Position::CrownLeft);
+    let mut b = bench("one-not-met", &[until(200.0)]);
     b.app.start_plan_at(T0);
     b.run_held_for(5.0, 20.0);
     b.until(T0, "the cycle began", |a| a.reserve_running());
     assert!(!hear_until(&mut b, 130, T0, ended), "280° is over 200°");
 }
 
-/// A Cycle until the watch stops reads no visit, at the current position
+/// A Cycle until the watch stops reads no visit, in one position
 /// or through several: its Until needs none and no step follows it. The
-/// same Cycle for a time reads them (Norm 263 on #3469).
+/// same Cycle until Continue, or for a time, reads them (Norm 263 on
+/// #3469).
 #[test]
 fn a_cycle_until_it_stops_reads_no_visits() {
     let heard = |tag: &str, positions: RunDownPositions, until: plan::Until| {
@@ -3753,10 +4040,10 @@ fn a_cycle_until_it_stops_reads_no_visits() {
         r.live_reads.as_ref().map_or(0, |l| l.reads.len())
     };
     let two = || RunDownPositions::Chosen(vec!["CH".into(), "6H".into()]);
-    let here = || RunDownPositions::Current;
+    let here = || RunDownPositions::One("CH".into());
     assert_eq!(heard("stops-here", here(), plan::Until::Stops), 0);
     assert_eq!(heard("stops-two", two(), plan::Until::Stops), 0);
-    assert!(heard("for-here", here(), plan::Until::ForH { h: 1.0 }) > 0);
+    assert!(heard("on-here", here(), plan::Until::Continue) > 0);
     assert!(heard("for-two", two(), plan::Until::ForH { h: 1.0 }) > 0);
 }
 

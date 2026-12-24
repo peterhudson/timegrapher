@@ -526,6 +526,15 @@ impl Measurement {
         self.watch_heard && !self.awaiting
     }
 
+    /// Whether a watch is heard with no run of its beats to fit: beats in
+    /// the stretch, but none of [`timing::MIN_PIECE_S`] between its masks
+    /// and breaks, so no rate. A reading shown on its own gives no other
+    /// figure then (Norm 262 on #3698); one read among others, as a
+    /// Cycle's visit or a Power Reserve hour, keeps its amplitude.
+    pub fn no_run(&self) -> bool {
+        self.watch_heard && self.beats > 0 && self.beats_fitted == 0
+    }
+
     /// The beat rate heard over this measurement where it is read against
     /// `bph` (#2223): from its rate, on its clock, and the rate's ±. None
     /// when no rate is read.
@@ -1859,6 +1868,11 @@ pub struct SessionReport {
     /// and for any other take.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_note: Option<&'static str>,
+    /// For the take of a test stopped before any position was measured,
+    /// that its figures are not a test's
+    /// ([`crate::test_marks::TEST_NOTE`]); left out for any other.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub test_note: Option<&'static str>,
     /// The positions the test was of, read or not, where they are not the
     /// six: each state's values are over these ([`evaluate_test`]). Left
     /// out for the six and for recordings not of a test.
@@ -2149,6 +2163,7 @@ pub fn evaluate_states(states: Vec<StateIndices>, findings: Vec<Finding>) -> Ses
         ie,
         findings,
         run_note: None,
+        test_note: None,
         test_positions: None,
     }
 }
