@@ -4,14 +4,8 @@
 use super::*;
 use std::time::Duration;
 
-/// A folder being recorded into reads as in use, to this process and
-/// any other; once finished, or its recorder gone without finishing,
-/// it doesn't.
-#[test]
-fn a_recording_folder_is_in_use_only_while_recorded() {
-    let parent = std::env::temp_dir().join(format!("tg-rec-lock-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&parent);
-    let info = || SessionInfo {
+fn lock_info() -> SessionInfo {
+    SessionInfo {
         watch: "Lock".into(),
         position: "DU".into(),
         lift_deg: 52.0,
@@ -22,8 +16,17 @@ fn a_recording_folder_is_in_use_only_while_recorded() {
         software: "test".into(),
         calibre: String::new(),
         escapement: None,
-    };
-    let r = Recorder::start(&parent, info()).unwrap();
+    }
+}
+
+/// A folder being recorded into reads as in use, to this process and
+/// any other; once finished, or its recorder gone without finishing,
+/// it doesn't.
+#[test]
+fn a_recording_folder_is_in_use_only_while_recorded() {
+    let parent = std::env::temp_dir().join(format!("tg-rec-lock-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&parent);
+    let r = Recorder::start(&parent, lock_info()).unwrap();
     let dir = r.dir().to_path_buf();
     assert!(in_use(&dir));
     let done = r.finish(None).unwrap();
@@ -37,12 +40,33 @@ fn a_recording_folder_is_in_use_only_while_recorded() {
         .ends_with(".lock")));
     let _ = fs::remove_dir_all(&done);
     // Dropped without finishing (a crash, a recording fault): let go.
-    let r = Recorder::start(&parent.join("again"), info()).unwrap();
+    let r = Recorder::start(&parent.join("again"), lock_info()).unwrap();
     let dir = r.dir().to_path_buf();
     drop(r);
     assert!(!in_use(&dir));
     remove_stale_lock(&dir);
     assert!(!lock_path(&dir).exists());
+    let _ = fs::remove_dir_all(&parent);
+}
+
+/// A recorder unlocks its folder itself, finished or dropped, rather than
+/// leave it to the file's close, after which Windows can hold the lock a
+/// moment longer: a second handle on the lock's file stands in for that.
+#[test]
+fn a_recording_folder_is_unlocked_before_its_lock_is_closed() {
+    let parent = std::env::temp_dir().join(format!("tg-rec-unlock-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&parent);
+    for finished in [true, false] {
+        let r = Recorder::start(&parent.join(finished.to_string()), lock_info()).unwrap();
+        let _lingers = r.lock.as_ref().unwrap().try_clone().unwrap();
+        let other = File::open(lock_path(r.dir())).unwrap();
+        assert!(other.try_lock().is_err(), "held while recorded");
+        match finished {
+            true => drop(r.finish(None).unwrap()),
+            false => drop(r),
+        }
+        assert!(other.try_lock().is_ok(), "finished: {finished}");
+    }
     let _ = fs::remove_dir_all(&parent);
 }
 

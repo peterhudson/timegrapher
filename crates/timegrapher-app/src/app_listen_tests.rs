@@ -1400,7 +1400,9 @@ fn the_command_set_runs_once_listening_stops_not_on_saves_as_it_goes() {
 }
 
 /// A kept Quick Listen recording into its take, 3 s heard, `before`
-/// done to its recording first; and its take.
+/// done to its recording first; and its take. The recording's own copy of
+/// an hour the take holds goes once it is FLAC, at any moment: a test that
+/// then deletes the take, and wants that copy, has `before` hold it (#3981).
 fn recording_into_its_take(
     name: &str,
     before: impl FnOnce(&mut Recorder),
@@ -1535,7 +1537,9 @@ fn the_only_copy_of_a_take_is_offered_again() {
     ];
     for (tag, end, stopped) in ends {
         let name = format!("only-copy-{tag}");
-        let (mut app, base, take, _tx) = recording_into_its_take(&name, |_| {});
+        let held = std::sync::Arc::new(());
+        let hold = |r: &mut Recorder| r.hold_hours_for(&held);
+        let (mut app, base, take, _tx) = recording_into_its_take(&name, hold);
         let r = app.bench.session.recorder.as_mut().unwrap();
         r.write(&silence(3, 3)).unwrap();
         let takes = take.parent().unwrap();
@@ -1565,7 +1569,9 @@ fn a_quit_keeps_what_the_take_lacks() {
     let cases = [("whole", 0), ("deleted", 1), ("last-save", 1)];
     for (n, (tag, kept)) in cases.into_iter().chain(cases).enumerate() {
         let name = format!("quit-lacks-{n}-{tag}");
-        let (mut app, base, take, _tx) = recording_into_its_take(&name, |_| {});
+        let held = std::sync::Arc::new(());
+        let hold = |r: &mut Recorder| r.hold_hours_for(&held);
+        let (mut app, base, take, _tx) = recording_into_its_take(&name, hold);
         let r = app.bench.session.recorder.as_mut().unwrap();
         r.write(&silence(2, 3)).unwrap();
         if tag == "last-save" {
@@ -1628,7 +1634,9 @@ fn a_new_session_adds_the_last_seconds_to_the_take() {
 fn closing_on_a_take_whose_folder_went_asks_and_keeps_it() {
     for (more_s, asks) in [(1, false), (4, true)] {
         let name = format!("close-gone-{more_s}");
-        let (mut app, base, take, _tx) = recording_into_its_take(&name, |_| {});
+        let held = std::sync::Arc::new(());
+        let hold = |r: &mut Recorder| r.hold_hours_for(&held);
+        let (mut app, base, take, _tx) = recording_into_its_take(&name, hold);
         let r = app.bench.session.recorder.as_mut().unwrap();
         r.write(&silence(more_s, 3)).unwrap();
         let takes = take.parent().unwrap();
@@ -1684,7 +1692,9 @@ fn a_take_found_gone_as_its_session_ends_is_kept() {
             (true, true, known_kept),
         ] {
             let name = format!("found-gone-{tag}-{deleted}-{known}");
-            let (mut app, base, take, _tx) = recording_into_its_take(&name, |_| {});
+            let held = std::sync::Arc::new(());
+            let hold = |r: &mut Recorder| r.hold_hours_for(&held);
+            let (mut app, base, take, _tx) = recording_into_its_take(&name, hold);
             if tag != "new-listening" {
                 app.stop_listening();
                 app.wait_for_save();
