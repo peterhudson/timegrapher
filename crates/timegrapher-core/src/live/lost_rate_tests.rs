@@ -1,6 +1,6 @@
 //! Live on Auto once a watch's rate was heard and its lock lost (#3846).
 
-use super::put_back_tests::{heard, names, noise, watch, FS};
+use super::put_back_tests::{handling, heard, names, noise, watch, FS};
 use super::*;
 
 /// `seconds` of a watch at `bph` whose beats come `scatter_s` off their
@@ -50,46 +50,74 @@ fn an_uneven_watch_is_locked_on_to_at_its_own_rate_only() {
     }
 }
 
-/// When each rate in turn is locked on to, seconds after the second watch,
-/// `next`, is put on: 25 s of a 21,600 watch, 12 s of a quiet stand, then it.
-fn put_on(next: &[f32], seed: u64) -> Vec<(u32, f64)> {
+/// Live once a second watch, `next`, is put on, and when each rate in turn is
+/// locked on to, seconds after it is: 25 s of a 21,600 watch, 12 s of a quiet
+/// stand, then it.
+fn put_on(next: &[f32], seed: u64) -> (LiveAnalyzer, Vec<(u32, f64)>) {
     let mut n = noise(seed);
     let stand: Vec<f32> = (0..12 * FS).map(|_| n() * 0.02).collect();
     let y = [&watch(21_600, seed)[..25 * FS], &stand, next].concat();
-    let rates = heard(&y, None).1;
-    rates.into_iter().map(|(r, t)| (r, t - 37.0)).collect()
+    let (live, rates) = heard(&y, None);
+    (
+        live,
+        rates.into_iter().map(|(r, t)| (r, t - 37.0)).collect(),
+    )
 }
 
 /// Another watch put on is named as soon as its window is heard where it
-/// beats evenly, and within 20 s where its beats scatter by 6 ms.
+/// beats evenly, and within 20 s where its beats scatter by 6 ms. The
+/// rate the timing hears it at is then the one locked on to again at once.
 #[test]
 fn another_watch_put_on_is_named() {
     for seed in 1..=2 {
-        for (next, within) in [
-            (watch(28_800, seed + 9)[..40 * FS].to_vec(), 5.0),
-            (uneven((28_800, seed, 40), (0.006, 0.005), (0.0, 0.0)), 20.0),
-        ] {
-            let rates = put_on(&next, seed);
+        let even = watch(28_800, seed + 9)[..40 * FS].to_vec();
+        let odd = uneven((28_800, seed, 40), (0.006, 0.005), (0.0, 0.0));
+        // The timing doesn't hear a watch in the uneven one.
+        for (next, within, last) in [(even, 5.0, 28_800), (odd, 20.0, 21_600)] {
+            let (live, rates) = put_on(&next, seed);
             assert_eq!(names(&rates), [21_600, 28_800], "{seed}");
             assert!(rates[1].1 < within, "{seed}: {} s", rates[1].1);
+            assert_eq!(live.last_heard, Some(last), "{seed}");
         }
     }
 }
 
-/// Even beats lock on at another rate at once, but not at half the
-/// watch's own: every other beat of the same watch is as even, and 14,400
-/// was locked on to as a 28,800 watch was put back.
+/// A lock knocks name before any watch is heard is no watch's rate: the
+/// timing doesn't hear one at it.
 #[test]
-fn even_beats_lock_at_once_but_not_at_half_the_rate() {
+fn a_lock_on_knocks_is_no_watch_heard() {
+    for seed in 1..=4 {
+        let y = [&handling(seed), &watch(28_800, seed)[..8 * FS]].concat();
+        let live = heard(&y, None).0;
+        assert_eq!(
+            (live.bph(), live.last_heard),
+            (Some(14_400), None),
+            "{seed}"
+        );
+    }
+}
+
+/// Even beats lock on at another rate at once, but neither beats that
+/// scatter nor even ones with a third of them missing do, nor half the
+/// watch's own rate: every other beat of the same watch is as even, and
+/// 14,400 was locked on to as a 28,800 watch was put back.
+#[test]
+fn only_even_beats_lock_at_once_and_not_at_half_the_rate() {
     let mut live = heard(&watch(28_800, 1)[..20 * FS], None).0;
-    let mut may = |of: u32, at: u32| {
-        let env = envelope(&watch(of, 2)[..4 * FS], live.fs, &Default::default());
+    let mut may = |sound: &[f32], at: u32| {
+        let env = envelope(&sound[..4 * FS], live.fs, &Default::default());
         let beats = beats::detect(&env, live.fs, at).0;
         live.may_lock(at, &beats, 4.0)
     };
-    assert!(may(21_600, 21_600));
-    assert!(may(36_000, 36_000));
-    assert!(!may(28_800, 14_400));
+    assert!(may(&watch(21_600, 2), 21_600));
+    assert!(may(&watch(36_000, 2), 36_000));
+    assert!(!may(&watch(28_800, 2), 14_400));
+    for seed in 1..=3 {
+        let scattered = uneven((36_000, seed, 5), (0.002, 0.0), (0.0, 0.0));
+        assert!(!may(&scattered, 36_000), "scattered, {seed}");
+        let missing = uneven((36_000, seed, 5), (0.0, 0.0), (0.35, 0.0));
+        assert!(!may(&missing, 36_000), "missing, {seed}");
+    }
 }
 
 /// Another rate than the watch's waits until passes name it alone for 6 s;
@@ -105,9 +133,10 @@ fn another_rate_waits_only_after_a_watch_on_auto() {
             .find(|_| l.may_lock(bph, &[], 4.0))
             .map(|n| f64::from(n) * l.cfg.update_s)
     };
-    assert_eq!(passes(&mut live, 19_800), Some(6.0));
     let mut set = live.clone();
     set.cfg.analysis.bph = Some(19_800);
+    assert!(set.may_lock(19_800, &[], 4.0));
+    assert_eq!(passes(&mut live, 19_800), Some(6.0));
     // One other guess between starts the wait again.
     live.let_go_of_lock();
     for _ in 0..11 {
@@ -116,7 +145,6 @@ fn another_rate_waits_only_after_a_watch_on_auto() {
     assert!(!live.may_lock(18_000, &[], 4.0));
     assert_eq!(passes(&mut live, 19_800), Some(6.0));
     assert!(live.may_lock(21_600, &[], 4.0));
-    assert!(set.may_lock(19_800, &[], 4.0));
     live.restart();
     assert!(live.may_lock(19_800, &[], 4.0));
 }

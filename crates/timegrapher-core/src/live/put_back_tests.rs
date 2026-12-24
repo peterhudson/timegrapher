@@ -50,6 +50,14 @@ fn knocked(x: &[f32], seed: u64) -> Vec<f32> {
     y
 }
 
+/// 8 s of a quiet stand, the last of them handling as a watch is set down.
+pub(super) fn handling(seed: u64) -> Vec<f32> {
+    let mut n = noise(seed);
+    (0..8 * FS)
+        .map(|i| n() * if i > 7 * FS { 0.17 } else { 0.02 })
+        .collect()
+}
+
 /// Live after `sound`, with the rate set or on Auto, and each rate it was
 /// locked on to in turn, with when, seconds.
 pub(super) fn heard(sound: &[f32], set: Option<u32>) -> (LiveAnalyzer, Vec<(u32, f64)>) {
@@ -79,11 +87,7 @@ pub(super) fn names(rates: &[(u32, f64)]) -> Vec<u32> {
 fn a_watch_put_back_with_knocks_is_read_again_at_its_own_rate() {
     for seed in 1..=4 {
         let x = watch(28_800, seed);
-        let mut n = noise(seed);
-        // A quiet stand, and a second of handling as the watch is set down.
-        let handled: Vec<f32> = (0..8 * FS)
-            .map(|i| n() * if i > 7 * FS { 0.17 } else { 0.02 })
-            .collect();
+        let handled = handling(seed);
         for (before, locks) in [(0, &[14_400, 28_800][..]), (20, &[28_800])] {
             let y = [&x[..before * FS], &handled[..], &x[..30 * FS]].concat();
             let (live, rates) = heard(&y, None);
