@@ -455,7 +455,10 @@ impl TimegrapherApp {
             cut.extend(every.iter().filter(|s| s.1 <= from || s.0 >= to));
         }
         // A cycled run is one stretch, its turns and settlings inside it.
-        let turns = self.cycle_settles(f64::MAX);
+        let turns = match self.stopped_take() {
+            Some(_) => self.cycle_settles_kept(),
+            None => self.cycle_settles(f64::MAX),
+        };
         let heard =
             |live: &LiveAnalyzer, masked: &[(f64, f64)]| log_over(live, masked, &turns, cut);
         let ppm = self.bench.recording.clock.as_ref().map(|c| c.ppm);

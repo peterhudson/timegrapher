@@ -1927,7 +1927,12 @@ impl TimegrapherApp {
     /// The stretches in the position the watch is in now, which the
     /// profile, the distributions and the steadiness tests are made over.
     pub(super) fn current_spans(&self) -> Vec<(f64, f64)> {
-        self.bench.session.current_spans(self.bench.take.position)
+        // A cycled run is one stretch, named where it began, wherever the
+        // stand left the watch (#3872).
+        let first = self.bench.session.stretches().first().map(|s| s.1);
+        let first = first.filter(|_| self.reserve_visits().is_some());
+        let at = first.unwrap_or(self.bench.take.position);
+        self.bench.session.current_spans(at)
     }
 
     /// Whether a reading ending at `t` comes from the position the watch is
