@@ -621,3 +621,25 @@ fn a_run_no_watch_is_named_in_is_read_once() {
     finds(&found, &[(28_800, 111.0, 212.0)]);
     assert!(given < 3.6, "given {given} times");
 }
+
+/// A take read alone at a set rate is listened to for another over its
+/// first 60 s alone, so a long one is not read again whole: a watch put on
+/// after them is not named (Vernon 407 on #3725).
+#[test]
+fn a_watch_first_heard_after_60_s_is_not_the_rate_named() {
+    let mut sound = stand(60.0);
+    sound.extend(watch(28_800, 60.0, B, 2));
+    let file = std::env::temp_dir().join(format!("tg-after-60-{}.wav", std::process::id()));
+    let audio = crate::audio::Audio {
+        sample_rate: FS,
+        samples: sound,
+    };
+    crate::audio::write_wav(&file, &audio).unwrap();
+    let mut stream = StreamConfig::default();
+    stream.analysis.bph = Some(18_000);
+    let files = [file.clone()];
+    let named = |from| crate::take::heard_at_other_rate(&files, (from, 120.0), &[], &stream);
+    assert_eq!(named(60.0), Some(28_800), "from where it is put on");
+    assert_eq!(named(0.0), None, "from the take's start");
+    let _ = std::fs::remove_file(file);
+}

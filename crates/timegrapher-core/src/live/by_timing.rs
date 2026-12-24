@@ -30,7 +30,7 @@ impl LiveAnalyzer {
         for (b, c) in new.iter_mut().zip(&chain[first..]) {
             b.index = c.index;
         }
-        let holes = self.heard_cuts(to);
+        let holes = self.pass_cuts(to);
         let since = (to - measure::SHORT_SPAN_S).max(holes.look_back_from(to));
         let mut peaks = self.heard_peaks(since, to, bph);
         // The peaks before the new beats, settled or not: those a quiet
@@ -60,7 +60,7 @@ impl LiveAnalyzer {
     /// where they were judged. `buf` is the sound held, from `buf0`.
     pub(super) fn lock_by_timing(&mut self, buf: &[f32], bph: u32, to: f64) {
         let fs = self.fs;
-        let since = self.heard_cuts(to).look_back_from(to).max(0.0);
+        let since = self.pass_cuts(to).look_back_from(to).max(0.0);
         let judged_from = (to - measure::SHORT_SPAN_S).max(since);
         // From a little before it, while the filters settle, as a pass
         // skips its window's start.
@@ -95,7 +95,7 @@ impl LiveAnalyzer {
         if !self.take_heard(x, &env, &d.beats, (off, None), (from, to), (bph, true)) {
             // No beats were taken at it: no lock.
             self.locks.truncate(locks);
-            self.let_go_of_guess();
+            self.let_go_of_lock();
             self.settled_to = to;
             return;
         }
