@@ -816,17 +816,19 @@ the recording goes (when there are watches and it isn't in them already):
 **New Watch…** named there, as a take of its own, and opens it there; **Just
 Open It** opens it where it is, not in your watches (to add it later, open
 it again). Adding asks only for what neither its files nor the watch say:
-**Beat Rate** and **Lift Angle** (none when the watch, or its calibre, sets
-them), **Position** (none when its session file or its file name gives it)
-and **Started**, the minute it started in this computer's time (none when
-its session.json says; offered from when its file was last written, less its
-length). They are written into its session files, keeping the rest of a
-session.toml as it was, comments too; a recording with no session file gets
-one, as a take recorded here would have, named by when it started. A
-**New Watch…** made there starts with the recording's calibre, and with its
-beat rate and lift angle, from its files or as given in the question (a
-lift angle left at the default is not given), except where the calibre
-sets them: then the watch's are the calibre's, as Edit… shows them.
+**Beat Rate**, typed (12000 to 72000 bph) or picked, and **Lift Angle**
+(none when the watch, or its calibre, sets them), **Position** (none
+when its session file or its file name gives it) and **Started**, the
+minute it started in this computer's time (none when its session.json
+says; offered from when its file was last written, less its length).
+They are written into its session files, keeping the rest of a
+session.toml as it was, comments too; a recording with no session file
+gets one, as a take recorded here would have, named by when it started.
+A **New Watch…** made there starts with the recording's calibre, and
+with its beat rate and lift angle, from its files or as given in the
+question (a lift angle left at the default is not given), except where
+the calibre sets them: then the watch's are the calibre's, as Edit…
+shows them.
 
 Opening a recording, by **Open Recording…** or **Open Folder…** in the File menu,
 a take's **Open** in the Watches view, or the command line, analyses it whole,
