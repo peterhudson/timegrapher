@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+#[allow(clippy::duplicate_mod)] // #3784 puts these files in one program.
 #[path = "shared/double.rs"]
 mod double;
 

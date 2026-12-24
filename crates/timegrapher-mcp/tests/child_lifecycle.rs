@@ -6,6 +6,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
+#[allow(clippy::duplicate_mod)] // #3784 puts these files in one program.
 #[path = "shared/double.rs"]
 mod double;
 
