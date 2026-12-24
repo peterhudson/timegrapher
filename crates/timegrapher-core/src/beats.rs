@@ -1635,15 +1635,21 @@ pub fn jumps_among_good(beats: &[Beat], before: &[Beat]) -> Vec<usize> {
 /// ([`crate::timing::spans_piece`]), with no pause between them
 /// ([`crate::clean::paused`]). Good beats only, so a quiet stand's hiss,
 /// whose beats are poor, can't bridge a pause, and a stray good beat in
-/// it is a run too short to count. `None` when no run is that long. The
-/// one rule for where a stopped take's readings end (Norm on #2081).
+/// it is a run too short to count. Nor do a run's last good beats after a
+/// gap no reading fits across ([`crate::clean::count_unsure`]) end it when
+/// they are fewer than [`RETURN_MIN_BEATS`], as a tick of another watch
+/// put on is: a reading ending there would hold them alone (#3859).
+/// `None` when no run is that long. The one rule for where a stopped
+/// take's readings end (Norm on #2081).
 pub fn last_watch_beat_s(beats: &[Beat]) -> Option<f64> {
     let mut good = beats.iter().rev().filter(|b| b.is_good());
     let mut end = good.next()?;
-    let mut start = end;
+    let (mut start, mut count) = (end, 0);
     for b in good {
-        if crate::clean::paused(b, start) {
-            end = b;
+        count += 1;
+        let stray = count < RETURN_MIN_BEATS && crate::clean::count_unsure(b, start);
+        if stray || crate::clean::paused(b, start) {
+            (end, count) = (b, 0);
         } else if crate::timing::spans_piece(b, end) {
             return Some(end.time);
         }
@@ -1909,6 +1915,28 @@ mod tests {
         let mut joined: Vec<f64> = run(0.0, 6.0, 0.125).collect();
         joined.extend(run(8.0, 12.0, 0.125));
         assert_eq!(last_watch_beat_s(&at(joined)), Some(12.0));
+        // After a gap over COUNT_GAP_S, too short for a pause, fewer than
+        // RETURN_MIN_BEATS beats are strays; that many end the run (#3859).
+        let after = |gap: f64, beats: usize| {
+            let mut times = watch.clone();
+            times.extend((0..beats).map(|k| 30.0 + gap + k as f64 * 0.125));
+            last_watch_beat_s(&at(times))
+        };
+        assert_eq!(after(1.0, 1), Some(31.0), "a gap of exactly COUNT_GAP_S");
+        assert_eq!(after(1.001, 1), Some(30.0));
+        assert_eq!(after(2.0, 3), Some(30.0));
+        assert_eq!(after(2.0, 4), Some(32.375));
+        // Strays each a gap after the last, and a run left too short.
+        let mut strays = watch.clone();
+        strays.extend([31.5, 33.0, 34.5]);
+        assert_eq!(last_watch_beat_s(&at(strays)), Some(30.0));
+        // Each bunch of strays is counted on its own: one, then three.
+        let mut bunches = watch.clone();
+        bunches.extend([31.5, 33.0, 33.125, 33.25]);
+        assert_eq!(last_watch_beat_s(&at(bunches)), Some(30.0));
+        let mut left: Vec<f64> = run(0.0, 9.0, 0.125).collect();
+        left.push(10.5);
+        assert_eq!(last_watch_beat_s(&at(left)), None);
         // No run long enough, or no beats.
         assert_eq!(last_watch_beat_s(&at(run(0.0, 9.0, 0.125).collect())), None);
         assert_eq!(last_watch_beat_s(&[]), None);

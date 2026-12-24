@@ -42,19 +42,6 @@ pub fn default_wheels(_bph: u32) -> Vec<Wheel> {
     Vec::new()
 }
 
-/// The escape wheel's two common turn periods, for a calibre whose table
-/// gives no escape wheel. Escape wheels have 15 teeth in many movements
-/// and 20 in others (the ETA 2824 family and Rolex's), so both are named
-/// "escape wheel" and the line the recording shows picks one: at 28,800
-/// vph they are 3.75 s and 5 s, and neither is a whole multiple of the
-/// other.
-pub fn common_escape_wheels(bph: u32) -> Vec<Wheel> {
-    [15, 20]
-        .into_iter()
-        .map(|t| standard_wheels(bph, t).remove(0))
-        .collect()
-}
-
 /// A period marked on a chart for reference, not a wheel.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ReferenceLine {
@@ -300,18 +287,6 @@ pub fn peaks(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn common_escape_wheels_are_both_escape_wheels() {
-        let escape: Vec<(String, f64)> = common_escape_wheels(28800)
-            .into_iter()
-            .map(|w| (w.name, w.period_s))
-            .collect();
-        assert_eq!(
-            escape,
-            vec![("escape wheel".into(), 3.75), ("escape wheel".into(), 5.0)]
-        );
-    }
 
     #[test]
     fn with_no_calibre_no_wheel_is_named_and_reference_lines_are_plain() {

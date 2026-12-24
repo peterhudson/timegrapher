@@ -42,6 +42,10 @@ pub fn file_text(text: &str) -> String {
 pub struct Head {
     pub watch: String,
     pub calibre: String,
+    /// The beat rate set or found. On Auto off every standard rate the
+    /// Beat Rate line gives the first reading's rate heard instead, in
+    /// the text report's words
+    /// ([`crate::set_rate::test_off_standard_text`]).
     pub bph: Option<u32>,
     pub lift_angle_deg: Option<f64>,
     /// When the test began, `2026-10-08T21:04:05.123Z`.
@@ -56,14 +60,17 @@ pub struct Head {
 }
 
 /// The lines about the watch and the test, one `name sep value` each.
-pub fn head(h: &Head, sep: char) -> String {
+/// The beat rate heard is read from `readings`.
+pub fn head(h: &Head, readings: &[Reading], sep: char) -> String {
     let mut out = String::new();
     let mut add = |k: &str, v: String| out += &line(&[k.into(), v], sep);
     add("Watch", h.watch.trim().to_string());
     add("Calibre", h.calibre.clone());
     add(
         "Beat Rate (bph)",
-        h.bph.map_or_else(String::new, |b| b.to_string()),
+        crate::set_rate::test_off_standard_text(readings)
+            .or_else(|| h.bph.map(|b| b.to_string()))
+            .unwrap_or_default(),
     );
     add(
         "Lift Angle (°)",
@@ -139,7 +146,7 @@ pub fn positions_listed(
     (order, list): (&[Position], &[Position]),
     sep: char,
 ) -> String {
-    let mut out = head(h, sep);
+    let mut out = head(h, readings, sep);
     out.push('\n');
     let pf = crate::stop::table::positions_figures(figures, order, list);
     let label = |p: Position| p.label_in(h.names);
@@ -193,7 +200,7 @@ pub fn positions_listed(
 /// ([`poise::shown_fit`]) once there is one, its hours named as `h.names`
 /// names them (#2940).
 pub fn poise(h: &Head, readings: &[Reading], order: &[Position], sep: char) -> String {
-    let mut out = head(h, sep);
+    let mut out = head(h, readings, sep);
     out.push('\n');
     let figures = text_report::figures(readings);
     let ix = session::sourced_indices_over(None, &figures, order);

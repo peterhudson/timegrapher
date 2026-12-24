@@ -1,0 +1,436 @@
+//! What the panes say after Stop, against the take's saved copy opened:
+//! the clock and the beats the strip, Distributions, Steadiness and the
+//! Positions Test table read (#3728, #3781), the words of a take stopped
+//! in a Settle (#2977) and the picker's beat rate (#2889).
+use super::whole_tests::opened_take;
+use super::*;
+use timegrapher_core::audio::Audio;
+use timegrapher_core::synth::{generate, SynthConfig};
+
+/// Seconds the takes here are paused for.
+const PAUSE_S: f64 = 60.0;
+
+/// `audio` listened to with a Settle of 20 s on a card `ppm` fast, moved
+/// to each of `moves` at its second of sound, paused at `pause`, if any,
+/// then stopped and read whole.
+fn stopped(
+    base: &Path,
+    audio: &Audio,
+    moves: &[(f64, Position)],
+    ppm: f64,
+    pause: Option<f64>,
+) -> TimegrapherApp {
+    use timegrapher_core::capture::{Block, Event};
+    let _ = std::fs::remove_dir_all(base);
+    std::fs::create_dir_all(base).unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "after stop".into());
+    app.bench.session.set_settle_s(20.0);
+    app.bench.session.listen();
+    let info = app.info("after stop", 48000, 16);
+    app.bench.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
+    let tx = super::tests::queued_capture(&mut app, base);
+    let caught_up =
+        |app: &mut TimegrapherApp| while app.poll_for(std::time::Duration::from_secs(60)) > 0 {};
+    let mut moves = moves.iter().peekable();
+    let mut pause = pause;
+    let mut paused_s = 0.0;
+    for (k, samples) in audio.samples.chunks(960).enumerate() {
+        let t = (k * 960) as f64 / 48_000.0;
+        if pause.take_if(|p| *p <= t).is_some() {
+            caught_up(&mut app);
+            let now = app.bench.recording.live.as_ref().unwrap().duration_s();
+            app.bench.session.pause(now).unwrap().unwrap();
+            app.bench.session.resume("test").unwrap();
+            let live = app.bench.recording.live.as_mut().unwrap();
+            live.skip(PAUSE_S);
+            let now = live.duration_s();
+            app.bench.session.resumed_at(now);
+            paused_s = PAUSE_S;
+        }
+        if let Some((_, p)) = moves.next_if(|m| m.0 <= t) {
+            caught_up(&mut app);
+            app.change_position(*p);
+        }
+        let us = 3e6 + ((t + 0.02) * (1.0 - ppm * 1e-6) + paused_s) * 1e6;
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_micros(us as u64);
+        let samples = samples.to_vec();
+        tx.send(Event::Audio(Block { samples, at })).unwrap();
+    }
+    caught_up(&mut app);
+    // Read and kept while listening: read again once the take is.
+    app.rebuild_trend();
+    dist_rates(&mut app);
+    dist_rates_2s(&mut app);
+    assert!(app.bench.results.dist_readings.is_some());
+    app.stop();
+    let t = std::time::Instant::now();
+    while app.stop_read_waits().is_some() {
+        app.poll_stop_read();
+        assert!(t.elapsed().as_secs() < 120, "the Stop read");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    app.poll_stop_read();
+    assert!(app.stopped_take().is_some(), "read whole");
+    app.refresh_trend();
+    app
+}
+
+/// `app`'s take saved, and that saved copy opened.
+fn saved_and_opened(app: &mut TimegrapherApp, base: &Path) -> TimegrapherApp {
+    app.save_into(&base.join("saved"));
+    app.wait_for_save();
+    let dir = app.bench.session.saved_to().expect("saved").to_path_buf();
+    let mut opened = opened_take(&dir);
+    opened.refresh_trend();
+    opened
+}
+
+fn watch(bph: u32, duration_s: f64) -> Audio {
+    let cfg = SynthConfig {
+        bph,
+        duration_s,
+        rate_s_per_day: 5.0,
+        ..Default::default()
+    };
+    generate(&cfg, |_| 280.0, |_| 0.0)
+}
+
+fn base(what: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("tg-after-stop-{what}-{}", std::process::id()))
+}
+
+/// The rates Distributions shows, s/d.
+fn dist_rates(app: &mut TimegrapherApp) -> Vec<f64> {
+    app.bench.panes_view.hist_readings = true;
+    app.update_dist_readings(None);
+    app.hist_values(SeriesKind::Rate, false, crate::theme::palette(false))
+        .0
+}
+
+/// The 2 s rates Distributions shows, s/d.
+fn dist_rates_2s(app: &mut TimegrapherApp) -> Vec<f64> {
+    app.refresh_rate_2s();
+    app.hist_values(SeriesKind::Rate, true, crate::theme::palette(false))
+        .0
+}
+
+/// The rates of the Positions Test table's rows read, s/d.
+fn table_rates(app: &TimegrapherApp) -> Vec<f64> {
+    let t = app.free_table(&egui::Context::default()).expect("a table");
+    let readings = t.six.0.iter();
+    readings
+        .filter_map(|r| r.measurement.rate_s_per_day)
+        .collect()
+}
+
+/// How many beats Steadiness reads, and in how many windows.
+fn steady(app: &TimegrapherApp) -> (usize, usize) {
+    let runs = app.heard_runs();
+    let (log, ..) = app.steady_read(&runs, None).expect("beats");
+    (log.beats.len(), app.position_windows().len())
+}
+
+fn assert_near(a: &[f64], b: &[f64], what: &str) {
+    assert_eq!(a.len(), b.len(), "{what}: {a:?}, {b:?}");
+    for (a, b) in a.iter().zip(b) {
+        assert!((a - b).abs() < 1e-3, "{what}: {a} and {b}");
+    }
+}
+
+/// A watch at +5 s/d on a card 100 ppm fast, stopped: the strip's clock,
+/// Distributions' rates and the Positions Test table's are the card's,
+/// 13.6 s/d, and those of its saved copy opened (#3781), also after a
+/// pause, which the session's times hold and the sound's don't.
+#[test]
+fn after_stop_every_pane_is_on_the_cards_clock() {
+    let audio = watch(28_800, 200.0);
+    for (what, pause) in [("no pause", None), ("a pause", Some(60.0))] {
+        let base = base("clock");
+        let moves = [(100.0, Position::DialDown)];
+        let mut app = stopped(&base, &audio, &moves, 100.0, pause);
+        let mut opened = saved_and_opened(&mut app, &base);
+        let _ = std::fs::remove_dir_all(&base);
+        let card = |a: &TimegrapherApp| a.card_reading().unwrap().rate_s_per_day.unwrap();
+        assert!((card(&app) - 13.65).abs() < 0.05, "{what}: {}", card(&app));
+        assert_near(&[card(&app)], &[card(&opened)], what);
+        for a in [&app, &opened] {
+            let ppm = a.take_rate_clock().map_or(0.0, |c| c.ppm);
+            assert!((ppm - 100.0).abs() < 0.01, "{what}: the strip's {ppm} ppm");
+        }
+        // Its times are the session's, which already hold the pause.
+        let clock = app.take_rate_clock().unwrap();
+        let spanned = clock.map(app.latest_s()) - clock.map(10.0);
+        assert!(
+            (spanned - (app.latest_s() - 10.0)).abs() < 0.1,
+            "{what}: {spanned} s"
+        );
+        let (dist, table) = (dist_rates(&mut app), table_rates(&app));
+        assert!(!dist.is_empty() && table.len() == 2, "{what}");
+        for r in dist.iter().chain(&table) {
+            assert!((r - card(&app)).abs() < 0.1, "{what}: {dist:?}, {table:?}");
+        }
+        assert_near(&dist, &dist_rates(&mut opened), what);
+        let twos = dist_rates_2s(&mut app);
+        let mean = twos.iter().sum::<f64>() / twos.len() as f64;
+        assert!((mean - card(&app)).abs() < 0.2, "{what}: 2 s, {mean}");
+        assert_near(&twos, &dist_rates_2s(&mut opened), what);
+        // Values kept from the live engine are never carried on from.
+        let kept = &mut app.bench.panes_view.dist.rate_2s;
+        assert!(kept.stopped, "{what}");
+        (kept.stopped, kept.values[0].1) = (false, 999.0);
+        assert_eq!(dist_rates_2s(&mut app), twos, "{what}");
+        assert_near(&table, &table_rates(&opened), what);
+        assert_eq!(steady(&app), steady(&opened), "{what}");
+    }
+}
+
+/// A watch taken off for another at a second beat rate, then stopped:
+/// Steadiness and Distributions read as many beats, in as many windows,
+/// as its saved copy opened (#3728), also after a pause.
+#[test]
+fn after_stop_steadiness_reads_the_beats_the_opened_take_does() {
+    let mut audio = watch(28_800, 45.0);
+    audio.samples.extend(vec![0.0; 3 * 48_000]);
+    audio.samples.extend(watch(21_600, 40.0).samples);
+    for (what, pause) in [("no pause", None), ("a pause", Some(20.0))] {
+        let base = base("beats");
+        let mut app = stopped(&base, &audio, &[], 0.0, pause);
+        let mut opened = saved_and_opened(&mut app, &base);
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(steady(&app), steady(&opened), "{what}");
+        assert_near(&dist_rates(&mut app), &dist_rates(&mut opened), what);
+        assert_near(&dist_rates_2s(&mut app), &dist_rates_2s(&mut opened), what);
+    }
+}
+
+/// Stopped in a Settle after a position that ended in its own: the cards
+/// and the strip say the Settle, as the table does, never that no beats
+/// were heard (#2977), and so does its saved copy opened.
+#[test]
+fn stopped_in_a_second_settle_says_ended_in_settle() {
+    use Position::*;
+    let base = base("settle");
+    let moves = [(50.0, DialDown), (90.0, CrownUp), (100.0, CrownLeft)];
+    let mut audio = watch(28_800, 104.0);
+    audio.samples[25 * 48_000..45 * 48_000].fill(0.0);
+    let mut app = stopped(&base, &audio, &moves, 0.0, None);
+    let mut opened = saved_and_opened(&mut app, &base);
+    let _ = std::fs::remove_dir_all(&base);
+    for (what, a) in [("stopped", &mut app), ("opened", &mut opened)] {
+        let title = |a: &TimegrapherApp| a.waiting(a.card_reading().as_ref()).map(|w| w.0);
+        assert_eq!(title(a).as_deref(), Some("Ended in Settle"), "{what}");
+        let end = a.strip_end_s();
+        let note = a.strip_note_shown(false, &[], false, end);
+        assert_eq!(note.as_deref(), Some("Ended in Settle."), "{what}");
+        // Moved back, that moment's own: its figures, or its silence.
+        a.bench.panes_view.strip_end = Some(24.0);
+        assert_eq!(title(a), None, "{what}, moved back");
+        a.bench.panes_view.strip_end = Some(43.0);
+        assert_eq!(title(a).as_deref(), Some("No Beats Heard"), "{what}");
+    }
+}
+
+/// A take with a long run of beats, then too few after a silence: its
+/// cards have no figures at its end, and the beat rate picker names the
+/// rate its whole reading is at (#2889), stopped and opened. Moved back
+/// into the silence it says "Auto" alone.
+#[test]
+fn the_picker_names_the_whole_takes_rate_after_a_quiet_end() {
+    let base = base("picker");
+    let mut audio = watch(28_800, 30.0);
+    audio.samples.extend(vec![0.0; 20 * 48_000]);
+    audio.samples.extend(watch(28_800, 9.0).samples);
+    let mut app = stopped(&base, &audio, &[], 0.0, None);
+    let mut opened = saved_and_opened(&mut app, &base);
+    let _ = std::fs::remove_dir_all(&base);
+    for (what, a) in [("stopped", &mut app), ("opened", &mut opened)] {
+        assert!(!a.card_reading().is_some_and(|r| r.watch_heard), "{what}");
+        a.whole_take().expect("the whole take");
+        assert_eq!(a.bph_shown(a.auto_rate()), "Auto 28800", "{what}");
+        a.bench.panes_view.strip_end = Some(45.0);
+        assert_eq!(a.bph_shown(a.auto_rate()), "Auto", "{what}, moved back");
+    }
+}
+
+/// Listening on from Stop, the panes go back to the engine's own beats
+/// and clock, and what was kept of the stopped take's is read again.
+#[test]
+fn listening_on_after_stop_lets_the_stopped_takes_clock_go() {
+    let base = base("on");
+    let mut app = stopped(&base, &watch(28_800, 200.0), &[], 100.0, None);
+    assert!(app.take_rate_clock().is_some());
+    let kept = app.bench.take.rev;
+    app.bench.session.resume("test").unwrap();
+    app.poll_stop_read();
+    let _ = std::fs::remove_dir_all(&base);
+    assert!(app.stopped_take().is_none());
+    assert!(app.take_rate_clock().is_none());
+    assert_ne!(app.bench.take.rev, kept);
+}
+
+/// `test` run on a card 100 ppm fast, two stretches measured, then
+/// Stop, and the Stop read in.
+fn guided_stopped(base: &Path, test: guided::Test) -> TimegrapherApp {
+    use timegrapher_core::capture::{Block, Event};
+    let _ = std::fs::remove_dir_all(base);
+    std::fs::create_dir_all(base).unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "after stop".into());
+    app.bench.session.listen();
+    let info = app.info("after stop", 48000, 16);
+    app.bench.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
+    let tx = super::tests::queued_capture(&mut app, base);
+    app.bench.test.guided = Some(test.timed(5.0, 40.0));
+    app.bench.session.set_settle_s(5.0);
+    let ctx = egui::Context::default();
+    for (k, samples) in watch(28_800, 200.0).samples.chunks(960).enumerate() {
+        let t = (k + 1) as f64 * 0.02;
+        let us = 3e6 + t * (1.0 - 1e-4) * 1e6;
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_micros(us as u64);
+        tx.send(Event::Audio(Block {
+            samples: samples.to_vec(),
+            at,
+        }))
+        .unwrap();
+        if k % 50 != 49 {
+            continue;
+        }
+        while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+        let now = app.bench.recording.live.as_ref().unwrap().duration_s();
+        app.guided_tick(&ctx);
+        let t = app.bench.test.guided.as_mut().unwrap();
+        if t.tick(now) == guided::Phase::Turn && !t.needs_reading() {
+            if t.readings_so_far().len() == 2 {
+                break;
+            }
+            app.apply_guided_action(guided::Action::Next, now);
+        }
+    }
+    app.stop_test();
+    while app.stop_read_waits().is_some() {
+        app.poll_stop_read();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    app.poll_stop_read();
+    assert!(app.stopped_take().is_some(), "read whole");
+    app
+}
+
+/// The rates of the guided test's stretches read, s/d.
+fn guided_rates(app: &TimegrapherApp) -> Vec<f64> {
+    let test = app.bench.test.guided.as_ref().expect("a test");
+    let readings = test.readings_so_far().iter();
+    readings
+        .filter_map(|r| r.measurement.rate_s_per_day)
+        .collect()
+}
+
+/// A guided test stopped part way on a card 100 ppm fast: from Stop on its
+/// table is on the card's clock, as the Rate card is, before its take is
+/// saved, once read again from it, and after a mask changed since (#3885).
+#[test]
+fn after_stop_a_guided_tests_table_is_on_the_cards_clock() {
+    let kinds = [
+        ("positions", guided::Test::new()),
+        ("poise", guided::Test::poise()),
+        ("complication", guided::Test::complication(Position::DialUp)),
+    ];
+    for (what, test) in kinds {
+        let base = base(what);
+        let mut app = guided_stopped(&base, test);
+        let ended = |a: &TimegrapherApp| a.bench.test.guided.as_ref().unwrap().saved_read.clone();
+        assert_eq!(ended(&app), guided::SavedRead::Pending, "{what}");
+        let stopped = guided_rates(&app);
+        assert_eq!(stopped.len(), 2, "{what}");
+        app.save_into(&base.join("saved"));
+        app.wait_for_save();
+        let t = std::time::Instant::now();
+        while app.bench.results.bg.test_read.is_some() {
+            app.poll();
+            assert!(t.elapsed().as_secs() < 120, "{what}: still reading");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(ended(&app), guided::SavedRead::Read, "{what}");
+        assert_near(&stopped, &guided_rates(&app), what);
+        // The take read whole again leaves the figures read from its save.
+        let saved = guided_rates(&app);
+        app.start_stop_read();
+        while app.stop_read_waits().is_some() {
+            app.poll_stop_read();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(app.stopped_take().is_some(), "{what}: read whole again");
+        assert_eq!(ended(&app), guided::SavedRead::Read, "{what}");
+        assert_eq!(guided_rates(&app), saved, "{what}");
+        app.set_masked(vec![(20.0, 20.6)]);
+        assert_eq!(ended(&app), guided::SavedRead::Pending, "{what}");
+        for r in stopped.iter().chain(&guided_rates(&app)) {
+            assert!((r - 13.65).abs() < 0.05, "{what}: {r}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// A long take stopped on a card 100 ppm fast: the Power Reserve pane's
+/// hours are on the card's clock, 8.64 s/d from the engine's own (#3885).
+#[test]
+fn after_stop_a_long_takes_hours_are_on_the_cards_clock() {
+    use timegrapher_core::live::{LiveAnalyzer, LiveConfig};
+    let base = base("long");
+    let mut app = stopped(&base, &watch(28_800, 200.0), &[], 100.0, None);
+    let _ = std::fs::remove_dir_all(&base);
+    let log = super::masks_tests::long_log(6.5);
+    app.long_engine(LiveAnalyzer::from_log(log, LiveConfig::default()));
+    let run = app.long_take_reader().expect("a take")().expect("a run");
+    let hours = run.results.expect("read").hours;
+    assert!(hours.len() > 5, "{}", hours.len());
+    for h in hours {
+        let rate = h.rate_s_per_day.expect("a rate");
+        assert!((rate - 4.32 - 8.64).abs() < 0.01, "{rate}");
+    }
+}
+
+/// The amplitudes of the 2 s windows Distributions shows, degrees.
+fn dist_amplitudes(app: &TimegrapherApp) -> Vec<f64> {
+    app.position_windows()
+        .iter()
+        .filter_map(|w| w.mean())
+        .collect()
+}
+
+/// A mask, a lift angle and a position changed after a stop, the take
+/// paused before it: Steadiness and Distributions follow each, as the
+/// saved copy opened does.
+#[test]
+fn after_stop_a_paused_takes_panes_follow_each_change() {
+    let base = base("changed");
+    let audio = watch(28_800, 200.0);
+    let moves = [(140.0, Position::DialDown)];
+    let mut app = stopped(&base, &audio, &moves, 0.0, Some(60.0));
+    let frame = |app: &mut TimegrapherApp| {
+        app.poll_stop_read();
+        app.refresh_trend();
+        (steady(app), dist_amplitudes(app))
+    };
+    let mut was = frame(&mut app);
+    type Change = fn(&mut TimegrapherApp);
+    let changes: [(&str, Change); 3] = [
+        ("a mask", |a| a.set_masked(vec![(300.0, 306.0)])),
+        ("a lift angle", |a| a.set_lift(46.0)),
+        ("a position", |a| {
+            let at = a.bench.session.stretches()[1].0;
+            a.move_position_change(at, at + 10.0);
+        }),
+    ];
+    for (what, change) in changes {
+        change(&mut app);
+        let now = frame(&mut app);
+        assert_ne!(was, now, "{what}");
+        let opened = saved_and_opened(&mut app, &base);
+        assert_eq!(now.0, steady(&opened), "{what}");
+        assert_near(&now.1, &dist_amplitudes(&opened), what);
+        was = now;
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}

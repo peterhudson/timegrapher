@@ -137,6 +137,8 @@ impl TimegrapherApp {
             Some("Not during a Power Reserve Test: it runs in one position.")
         } else if test || self.bench.test.positions_take {
             Some(POSITIONS_TAKE_PAINT)
+        } else if self.bench.test.reserve_unread {
+            Some(UNREAD_PAINT)
         } else {
             None
         };

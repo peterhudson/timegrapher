@@ -196,7 +196,7 @@ impl TimegrapherApp {
     /// readings do. Only where a watch is heard, as `series` reads them:
     /// none reaches into a stretch no reading hears one in (#2480).
     pub(super) fn position_windows(&self) -> Vec<&timegrapher_core::amplitude::AmplitudeWindow> {
-        let Some(live) = self.bench.recording.live.as_ref() else {
+        let Some(live) = self.engine_shown() else {
             return Vec::new();
         };
         let cuts = live.cuts();
@@ -240,10 +240,19 @@ impl TimegrapherApp {
     /// heard no watch in (#2480).
     pub(super) fn refresh_rate_2s(&mut self) {
         let left_out = core_session::with_holes(&self.bench.take.masked, &self.unheard());
-        match self.bench.recording.live.as_ref() {
-            Some(live) => self.bench.panes_view.dist.rate_2s.refresh(live, &left_out),
-            None => self.bench.panes_view.dist.rate_2s = RateTwoS::default(),
+        let mut read = std::mem::take(&mut self.bench.panes_view.dist.rate_2s);
+        let stopped = self.stopped_take().is_some();
+        if read.stopped != stopped {
+            read = RateTwoS {
+                stopped,
+                ..Default::default()
+            };
         }
+        match self.engine_shown() {
+            Some(live) => read.refresh(live, &left_out),
+            None => read = RateTwoS::default(),
+        }
+        self.bench.panes_view.dist.rate_2s = read;
     }
 
     /// A reading's distribution, with what the pane leaves out for want
@@ -342,7 +351,7 @@ impl TimegrapherApp {
 
     /// What `reading`'s plot is worked out from ([`PlotKey`]).
     pub(super) fn plot_key(&self, reading: SeriesKind, short: bool) -> PlotKey {
-        let live = self.bench.recording.live.as_ref();
+        let live = self.engine_shown();
         PlotKey {
             reading,
             short,
@@ -523,11 +532,11 @@ impl TimegrapherApp {
             }
         }
         let runs = self.heard_runs();
-        let clock = Self::rate_clock(&self.bench.take.take_clock).cloned();
+        let clock = self.take_rate_clock().cloned();
         // A position's runs joined end to end are on the take's clock; a
         // run turned through positions is read on the take's own time.
         let joined = self.counted_position().is_some();
-        let Some(live) = self.bench.recording.live.as_ref() else {
+        let Some(live) = self.engine_shown() else {
             return;
         };
         let dur = steady::joined_duration(
@@ -619,6 +628,7 @@ impl TimegrapherApp {
             })
         };
         use timegrapher_core::distribution::{AMPLITUDE, BEAT_ERROR, RATE};
+        let clock = self.take_rate_clock();
         match reading {
             SeriesKind::Rate if short => (
                 self.bench
@@ -628,7 +638,7 @@ impl TimegrapherApp {
                     .values
                     .iter()
                     .filter(|&&(a, _)| inside(a + RateTwoS::STEP_S) && inside(a + 1e-6))
-                    .map(|&(_, v)| v)
+                    .map(|&(a, v)| clock.map_or(v, |c| c.correct_rate(v, a, a + RateTwoS::STEP_S)))
                     .collect(),
                 RATE,
                 color,
@@ -859,10 +869,14 @@ fn value_grid(g: egui_plot::GridInput) -> Vec<GridMark> {
 }
 
 /// The rate over each 2 seconds of beats, on a grid from the first beat,
-/// worked out on as beats arrive: (start, s/d). Whatever it was worked
+/// worked out on as beats arrive: (start, s/d), on the card's clock as it
+/// runs ([`TimegrapherApp::hist_values`] corrects it). Whatever it was worked
 /// out from is kept, so it starts again when that changes.
 #[derive(Debug, Default)]
 pub(super) struct RateTwoS {
+    /// Read of the take just stopped, not of the live engine, whose beats
+    /// differ a little.
+    pub(super) stopped: bool,
     first: Option<f64>,
     beats: usize,
     bph: Option<u32>,
@@ -883,15 +897,18 @@ impl RateTwoS {
     pub(super) fn refresh(&mut self, live: &LiveAnalyzer, masked: &[(f64, f64)]) {
         let beats = live.beats();
         let first = beats.first().map(|b| b.time);
+        // The watch heard last's, also once Auto has let it go (#3836).
+        let bph = live.bph_at(live.duration_s());
         if self.first != first
             || self.beats > beats.len()
-            || self.bph != live.bph()
+            || self.bph != bph
             || self.breaks != live.breaks()
             || self.masked != masked
         {
             *self = RateTwoS {
+                stopped: self.stopped,
                 first,
-                bph: live.bph(),
+                bph,
                 breaks: live.breaks().to_vec(),
                 masked: masked.to_vec(),
                 ..Default::default()
