@@ -283,13 +283,15 @@ and ignored: the report judges nothing against a tolerance.
 A recording's `masked` list leaves stretches out of its reading: each an
 `[start, end]` pair in seconds into the file or folder (the sound's own
 seconds, which leave out any pause), such as `masked = [[600.0, 612.5]]`
-for a bump of the stand. The app writes it when stretches were masked on
-its Paper Strip. A masked stretch is cut at both ends, as the gap of a
-restart in listening is: its beats and the amplitude windows reaching
-into it are left out, and no fit, 10 s window or two-state sample reaches
-into it from either side, so the few beats at its edge that fill no
-whole 10 s window are left out of the 10 s rates rather than averaged
-across it. The beats expected and the time listened to leave out its
+for a bump of the stand. The app writes it when stretches were masked by
+hand on its Paper Strip, and for what it masks itself: while a motorised
+stand turned the watch, was held by the E-STOP, or wasn't known to be in
+position. The list doesn't say which. A masked stretch is cut at both
+ends, as the gap of a restart in listening is: its beats and the
+amplitude windows reaching into it are left out, and no fit, 10 s window
+or two-state sample reaches into it from either side, so the few beats at
+its edge that fill no whole 10 s window are left out of the 10 s rates
+rather than averaged across it. The beats expected and the time listened to leave out its
 seconds, and the reading's `measurement` gives `masked_s` (the masked
 seconds inside the measured stretch) and the caveat `masked`
 (`seconds`). The seconds measured (`measured_s` in `readings.csv`, the
@@ -379,7 +381,7 @@ start_s = 600
 | 3H | CU | PU | crown up |
 | 12H | CR | PR | crown right |
 
-Angles typed for a stand (a My List stop in the app) are written by
+Angles typed for a stand (in takes the app made before #3705) are written by
 their name with the tilt and rotation, `position = "Wrist Out (tilt 30°,
 rotation 90°)"`, and a reading's `position` in the JSON is that text.
 Each is a row of its own, never taken for a named position even on one's

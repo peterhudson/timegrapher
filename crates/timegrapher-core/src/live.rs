@@ -269,6 +269,12 @@ pub struct LiveReading {
     /// each side of a break fitted apart. Not saved.
     #[serde(skip)]
     pub whole_take: bool,
+    /// Whether this is a saved read of a watch with no run of beats long
+    /// enough to fit ([`crate::session::Measurement::no_run`]): it gives
+    /// no figures, the amplitude its windows read included, and has no
+    /// `beats_used`. Not saved.
+    #[serde(skip)]
+    pub no_run: bool,
 }
 
 /// Whether a stretch holds no beat at all: no beat rate found, or none
@@ -353,10 +359,11 @@ impl LiveReading {
     /// hears no watch, so does any reading at its end, over any averaging
     /// time, with the whole's reason (Walter 46 and Norm on #2311). One
     /// still waiting for 10 s heard stays without figures, on the whole's
-    /// beats, span and caveats (#2333). Otherwise,
-    /// with a shorter averaging time, or no watch heard nor being found,
-    /// this reading stands; one still being found is then read as its own
-    /// span's saved read gives it ([`Self::read_as_saved`]).
+    /// beats, span and caveats (#2333). So does one whose whole has no run
+    /// of beats long enough to fit ([`LiveReading::no_run`], Norm 262 on
+    /// #3698). Otherwise, with a shorter averaging time, or no watch heard
+    /// nor being found, this reading stands; one still being found is then
+    /// read as its own span's saved read gives it ([`Self::read_as_saved`]).
     #[must_use]
     pub fn at_whole_end(self, whole: &crate::session::Measurement, average_s: f64) -> Self {
         let ends = whole.end_s == self.time_s;
@@ -416,6 +423,16 @@ impl LiveReading {
             whole_take: true,
             ..self
         };
+        if whole.no_run() {
+            return Self {
+                caveats: whole.caveats.clone(),
+                watch_heard: true,
+                finding_beat: false,
+                whole_take: true,
+                no_run: true,
+                ..as_file::without_figures(r)
+            };
+        }
         // A whole judged off every standard rate already (the app's whole
         // take, #2253) has no rate to read again: its caveat is the
         // verdict, kept as it is (Trevor on #2316). Else the lock's verdict

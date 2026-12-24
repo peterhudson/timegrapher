@@ -134,10 +134,12 @@ impl TimegrapherApp {
     /// Why Start Plan can't start the plan set up, if it can't.
     /// The Test Plan pane says the same under the plan's title (#3530).
     /// In this order (Hugh 160 on #3095, Hugh 175 on #3129, Hugh 211 on
-    /// #3530): no plan picked (#3170); the library only read, its reason as the hover (#3162); no stand; a
-    /// 24 Hours After step with no Full Wind Positions Test before it to
-    /// pair with; a Run Down cycling My List with no named position; the
-    /// stand not set up, as a test begun on it would refuse it (#3107); no watch picked.
+    /// #3530): no plan picked (#3170); the library only read, its reason as
+    /// the hover (#3162); no stand; a step with no positions of its own
+    /// yet (#3705); a 24 Hours After step with no Full Wind Positions Test
+    /// before it to pair with; a fall with no full-wind visit before it;
+    /// the stand not set up, as a test begun on it would refuse it
+    /// (#3107); no watch picked.
     pub(super) fn start_plan_why_not(&self) -> Option<String> {
         let Some(p) = self.plan_picked() else {
             return Some(plan::words::NEEDS_PLAN.into());
@@ -152,53 +154,21 @@ impl TimegrapherApp {
         let Some(stand) = &self.station().stand else {
             return Some(plan::words::NEEDS_STAND.into());
         };
+        if let Some(i) = plan::needs_positions(p) {
+            return Some(plan::words::needs_positions_hover(i));
+        }
         if let Some(i) = plan::first_unpaired(p) {
             return Some(plan::words::needs_full_wind_hover(i));
         }
         // A fall with no full-wind visit before it, as its card says
         // (Hugh 199 on #3272).
-        let list = self.reserve_cycle_positions(&plan::RunDownPositions::CycleList);
-        let list_n = self.positions_list_n();
         let names = self.position_names;
-        let lacking = (0..p.steps.len())
-            .find_map(|i| plan::words::reference_line(p, i, &list, list_n, names));
+        let lacking = (0..p.steps.len()).find_map(|i| plan::words::reference_line(p, i, names));
         if lacking.is_some() {
             return lacking;
         }
-        // A Cycle through My List with no named position to turn to
-        // (Hugh 167 on #3114).
-        let cycles_list = |p: &plan::Plan| {
-            p.steps.iter().any(|s| {
-                matches!(
-                    s,
-                    Step::Cycle {
-                        positions: plan::RunDownPositions::CycleList,
-                        ..
-                    }
-                )
-            })
-        };
-        if cycles_list(p) && self.cycle_list_unnamed() {
-            return Some(reserve_cycle::NO_NAMED_STOP.into());
-        }
         if stand_turn::unready(stand) {
             return Some(plan::words::STAND_NOT_SET_UP.into());
-        }
-        // A first step that stays where the card says (#3449).
-        let first = self.plan_picked().and_then(|p| p.steps.first());
-        let stays = matches!(
-            first,
-            Some(Step::Cycle {
-                positions: plan::RunDownPositions::Current,
-                ..
-            })
-        );
-        if stays && self.position_not_known() {
-            return Some(timegrapher_core::stand::position_not_known::PICKER_HOVER.into());
-        }
-        // It opens no stand, so it would cut the card's turn short (#3629).
-        if stays && self.bench.test.card_turn.is_some() {
-            return Some(self.wait_for_turn(self.bench.station));
         }
         if self.open_watch().is_none() {
             return Some(plan::words::NEEDS_WATCH.into());
@@ -682,9 +652,7 @@ impl TimegrapherApp {
         }
     }
 
-    /// The positions step `i`, a Cycle, goes through if it begins now:
-    /// the one the stand holds, the one named, the six, the Positions
-    /// Test's list, or the ones chosen (core's
+    /// The positions step `i`, a Cycle, goes through: its own (core's
     /// [`plan::RunDownPositions::positions`]); none for the other steps.
     fn plan_cycle_positions(&self, i: usize) -> Vec<timegrapher_core::session::Position> {
         let Some(Step::Cycle { positions, .. }) =
