@@ -358,7 +358,7 @@ fn let_go(stands: impl Iterator<Item = StandId>) -> Option<Weak<AtomicBool>> {
 }
 
 /// Now, local time, as the sheet says when it stopped.
-fn local_now() -> String {
+pub(super) fn local_now() -> String {
     chrono::Local::now().format("%H:%M").to_string()
 }
 
