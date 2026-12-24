@@ -363,7 +363,7 @@ impl Drive for Exclusive {
     fn reading_starts(&mut self) -> Result<(), String> {
         Ok(())
     }
-    fn reading_ends(&mut self, _label: &str) -> Option<String> {
+    fn reading_ends(&mut self) -> Option<timegrapher_core::stand::note::Fault> {
         None
     }
     fn confirmed(&self) -> bool {
@@ -752,6 +752,11 @@ fn a_stand_never_set_up_stops_a_test_only_once_set_up_moved_it() {
             resumes(&mut app, &ctx);
             let stops = moved && kind != InOne::QuickListen;
             assert_eq!(kind.goes_on(&app), !stops, "{kind:?}");
+            // Nobody stopped the run (#3738).
+            let ended = app.bench.test.reserve.as_ref().and_then(|t| t.ending);
+            let by_stand = timegrapher_core::power_reserve::Ending::TurnBackFailed;
+            let is = (stops && kind == InOne::PowerReserve).then_some(by_stand);
+            assert_eq!(ended, is, "{kind:?}");
             let said = app.message.as_ref().map(|m| m.0.clone()).unwrap();
             match stops {
                 true => assert!(said.contains(&format!("{why}.")), "{kind:?}: {said}"),
@@ -1580,7 +1585,7 @@ impl Drive for Turns {
             false => Ok(()),
         }
     }
-    fn reading_ends(&mut self, _label: &str) -> Option<String> {
+    fn reading_ends(&mut self) -> Option<timegrapher_core::stand::note::Fault> {
         None
     }
     fn confirmed(&self) -> bool {
