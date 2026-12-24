@@ -110,6 +110,11 @@ pub(crate) struct ReserveStand {
 type SoFar = (usize, Option<power_reserve::Visit>, Option<f64>, f64);
 
 impl ReserveStand {
+    /// Whether it waits for the person to say it matches its drawing.
+    pub(super) fn asking(&self) -> bool {
+        self.stand.as_ref().is_some_and(|s| s.asking())
+    }
+
     /// A run whose stand failed part way: it turns no more.
     #[cfg(test)]
     pub(super) fn failed() -> ReserveStand {
@@ -204,8 +209,7 @@ impl TimegrapherApp {
     /// the strip say the position isn't known, not that it settles (Norm
     /// 262 on #3749).
     pub(super) fn reserve_first_asks(&self) -> bool {
-        (self.bench.test.reserve_stand.as_ref())
-            .is_some_and(|r| r.first.is_some() && r.stand.as_ref().is_some_and(|s| s.asking()))
+        (self.bench.test.reserve_stand.as_ref()).is_some_and(|r| r.first.is_some() && r.asking())
     }
 
     /// Whether the run's stand has a turn to finish: asked for and not yet
@@ -242,6 +246,14 @@ impl TimegrapherApp {
         out.extend(self.cycle_lost());
         out.extend(self.cycle_turning().map(|from| (from, open_to)));
         out
+    }
+
+    /// [`Self::cycle_settles`] of the take just stopped, in its sound's own
+    /// time, as its saved take has them (#3865).
+    pub(super) fn cycle_settles_kept(&self) -> Vec<(f64, f64)> {
+        let at = |t: f64| self.bench.session.sound_of(t);
+        let settles = self.cycle_settles(f64::MAX).into_iter();
+        settles.map(|(a, b)| (at(a), at(b))).collect()
     }
 
     /// The turn that failed in a cycled run, and the Settle after it

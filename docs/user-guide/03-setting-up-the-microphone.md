@@ -302,8 +302,13 @@ every rate by 1 to 4 s/d.
 1. While a station listens, the app times its sound card's clock against
    the computer's. Its card shows how much of the 20 minutes has been
    heard. Listening for Settings alone times nothing.
+   With no correction kept, and no USB lines that give one, a chip on the
+   **Rate** card says **Measuring Quartz Correction** too. Click it for the
+   time heard so far.
 2. After 20 minutes, once the error is known to half a ppm, the card
-   offers it with a **Keep** button.
+   offers it with a **Keep** button. The chip on the **Rate** card then
+   says **Quartz Correction Ready**, and a click on it offers the same
+   **Keep**.
 3. Keep stores it for that microphone. The card then gives the error, when it was measured and over how long.
 
 **Forget** removes a kept clock, after asking. Clocks kept for

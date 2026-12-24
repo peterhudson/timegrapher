@@ -71,7 +71,19 @@ fn a_turn_that_failed_after_sound_was_lost_is_left_out_where_it_was() {
     for (kept_s, heard_s) in [(a, from), (z, to)] {
         assert!((heard_s - kept_s - 40.0).abs() < 1e-3, "{kept_s} {heard_s}");
     }
+    // Read just stopped, it leaves out what its take does (#3865).
+    let read = |a: &TimegrapherApp| a.stopped_take().is_some();
+    b.until_within(T0 + 600.0, "the stopped run was read", 120, read);
+    let at_stop = b.app.stopped_take().unwrap().live.masked().to_vec();
+    // The whole take too, wherever the stand left the watch (#3872).
+    let whole_at_stop = b.app.whole_take().expect("read whole at Stop").m;
     let (opened, _) = opened_again(&b);
+    let in_take = opened.bench.recording.live.as_ref().unwrap().masked();
+    let near = |(x, y): (&(f64, f64), &(f64, f64))| (x.0 - y.0).abs().max((x.1 - y.1).abs()) < 1e-3;
+    assert!(
+        at_stop.len() == in_take.len() && at_stop.iter().zip(in_take).all(near),
+        "{at_stop:?} {in_take:?}"
+    );
     let settling = opened.strip_settles();
     let shaded = |s: &(f64, f64, &str)| s.0 <= a && (s.1 - z).abs() < 1e-6;
     assert!(settling.iter().any(shaded), "{settling:?}");
@@ -82,6 +94,7 @@ fn a_turn_that_failed_after_sound_was_lost_is_left_out_where_it_was() {
     let outside = live.beats().iter().filter(|b| !inside(b.time)).count();
     let whole = opened.whole_take().expect("the run read whole").m;
     assert_eq!(whole.beats, outside);
+    assert_eq!(whole_at_stop.beats, outside);
 }
 
 /// An input that fails just after sound was lost, before the run is read

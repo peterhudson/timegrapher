@@ -734,6 +734,50 @@ fn the_cards_first_turn_asks_whether_the_stand_matches() {
     }
 }
 
+/// #3459: while the app asks whether the stand matches its drawing,
+/// nothing says it turns: not the card, the Stand pane or the status bar.
+/// Once the person says it matches, all do. The cards count no settle
+/// that can't end before it is there (#3279).
+#[test]
+fn nothing_says_the_stand_turns_while_it_asks() {
+    use position_card::StandDoing;
+    use timegrapher_core::measure::Wait;
+    let log = Log::default();
+    open_fakes_unconfirmed(&log);
+    let (mut app, _gone) = listening("asks");
+    let id = app.station().stand.clone().unwrap();
+    app.stands.connected = Some(vec![found(&id)]);
+    app.stand_motion(&id).set_lost(true);
+    let now = Some(heard(&app));
+    app.pick_position(Position::CrownDown);
+    let began = Instant::now();
+    while app.asking_stand().is_none() {
+        assert!(began.elapsed() < Duration::from_secs(5), "never asked");
+        app.follow_card_turn_at(now);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    crate::app::e_stop::tests::hear(&mut app, 2);
+    let now = Some(heard(&app));
+    app.follow_card_turn_at(now);
+    assert_eq!(app.stand_doing(), Some(StandDoing::NotKnown));
+    assert_eq!(app.position_sub_line(), None);
+    assert_eq!(app.message, None);
+    let waits = |a: &TimegrapherApp| a.cards_unheard().map(|w| w.0);
+    let masked = [Wait::Masked.title(), Wait::PositionNotKnown.title()];
+    assert!(masked.contains(&waits(&app).unwrap()), "{:?}", waits(&app));
+
+    app.stand_matches();
+    assert_eq!(app.stand_doing(), Some(StandDoing::Turning));
+    let said = app.message.clone().unwrap().0;
+    assert_eq!(said, "The stand is turning the watch to Crown Down");
+    assert!(masked.contains(&waits(&app).unwrap()), "{:?}", waits(&app));
+    follow_until_let_go(&mut app, now);
+    assert_eq!(app.message, None);
+    crate::app::e_stop::tests::hear(&mut app, 1);
+    let settling = waits(&app).unwrap();
+    assert!(settling.starts_with("Settling, "), "{settling}");
+}
+
 /// A card turn that fails while not listening puts the card back to where
 /// the watch was last known to be, before the pick or at the last arrival,
 /// and says so in the person's names, so a Listen started next is named

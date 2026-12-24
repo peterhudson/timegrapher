@@ -66,6 +66,11 @@ impl CardTurn {
         self.asked.back().map(|a| a.p)
     }
 
+    /// Whether it waits for the person to say it matches its drawing.
+    pub(super) fn asking(&self) -> bool {
+        self.stand.asking()
+    }
+
     /// Whether it turns the watch back after Set Up.
     pub(super) fn turns_back(&self) -> bool {
         self.back
@@ -376,6 +381,9 @@ impl TimegrapherApp {
                     // There, the sound up to then still to come: turning
                     // no more.
                     let there = t.going_to().filter(|_| t.stand.catching_up());
+                    // Nor yet, while it asks whether it matches its
+                    // drawing (#3459).
+                    let there = there.or(t.going_to().filter(|_| t.asking()));
                     self.held_settling(now);
                     if let Some(p) = there {
                         self.turning_said(p);
@@ -488,6 +496,18 @@ impl TimegrapherApp {
     pub(super) fn settles_now(&self) -> bool {
         let session = &self.bench.session;
         session.allows(Action::Move) && !session.paused()
+    }
+
+    /// The person said the stand matches its drawing: it turns, and the
+    /// status bar says so of the card's (#3459).
+    pub(super) fn stand_matches(&mut self) {
+        if let Some(stand) = self.asking_stand() {
+            stand.confirm(true);
+        }
+        let to = self.bench.test.card_turn.as_ref();
+        if let Some(p) = to.filter(|t| !t.back).and_then(CardTurn::going_to) {
+            self.info_msg(words::card_turning(p.name_in(self.position_names)));
+        }
     }
 
     /// The stand is at `p`, the last asked: its turning line goes from
