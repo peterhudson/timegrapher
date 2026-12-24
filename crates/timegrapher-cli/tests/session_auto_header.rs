@@ -141,17 +141,24 @@ fn with_no_watch_heard_on_auto_the_header_says_auto_alone() {
     assert_eq!(movement_row(&text), want);
 }
 
+/// The Beat Rate cell of a CSV report.
+fn csv_beat_rate(csv: &str) -> Option<&str> {
+    csv.lines().find_map(|l| l.strip_prefix("Beat Rate (bph),"))
+}
+
 /// The text reports' Beat Rate line gives the rate heard in the header's
 /// words where Auto's lock is off every standard rate, never the standard
-/// rate it was read against (#2554); a rate found or set as before.
+/// rate it was read against (#2554); a rate found or set as before. So
+/// does the CSV file beside each (#3882).
 #[test]
 fn the_text_reports_give_the_rate_heard_off_every_standard() {
+    let heard = "Auto, 17570 bph heard";
     let cases = [
-        ("off", 17_570, "null", "Auto, 17570 bph heard"),
-        ("std", 18_000, "null", "18,000 bph"),
-        ("set", 17_570, "17280", "17,280 bph"),
+        ("off", 17_570, "null", heard, "\"Auto, 17570 bph heard\""),
+        ("std", 18_000, "null", "18,000 bph", "18000"),
+        ("set", 17_570, "17280", "17,280 bph", "17280"),
     ];
-    for (name, bph, rec, want) in cases {
+    for (name, bph, rec, want, cell) in cases {
         let dir = Dir::new(&format!("report-{name}"));
         let take = take(&dir.0, Some(bph), rec);
         // A Positions Test's report and, for a 45° stop, a Dynamic
@@ -167,6 +174,8 @@ fn the_text_reports_give_the_rate_heard_off_every_standard() {
             let text = report["text"].as_str().unwrap();
             let line = text.lines().find(|l| l.starts_with("Beat Rate")).unwrap();
             assert_eq!(line, format!("Beat Rate  {want}"), "{name}, {file}");
+            let csv = doc["csv_reports"][0]["text"].as_str().unwrap();
+            assert_eq!(csv_beat_rate(csv), Some(cell), "{name}, {file}");
         }
     }
 }
@@ -191,5 +200,8 @@ fn the_text_reports_give_the_rate_heard_after_an_empty_first_stop() {
         let text = doc["text_reports"][0]["text"].as_str().unwrap();
         let line = text.lines().find(|l| l.starts_with("Beat Rate"));
         assert_eq!(line, Some("Beat Rate  Auto, 17570 bph heard"), "{text}");
+        let csv = doc["csv_reports"][0]["text"].as_str().unwrap();
+        let cell = Some("\"Auto, 17570 bph heard\"");
+        assert_eq!(csv_beat_rate(csv), cell, "{csv}");
     }
 }
