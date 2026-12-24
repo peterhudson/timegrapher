@@ -2295,6 +2295,15 @@ fn the_strip_no_watch_card_explains_its_own_reason() {
     assert!(app.bench.session.paused() && !app.running());
     let (_, below, _) = card(&app, NoWatchReason::NoBeatSound);
     assert_eq!(below, no_watch_below(false));
+    // Heard at another rate than the one set: the Calibre card's rate
+    // doesn't read a stopped take, so nothing says to set it (#3743).
+    let mut other = no_watch_reading(NoWatchReason::Scatter);
+    other
+        .caveats
+        .push(Caveat::SetRateDisagrees { heard: 28_800 });
+    let (line, below, _) = app.no_watch_words(Some(&other));
+    assert_eq!(line, "Heard at 28800 bph, not at the beat rate set");
+    assert_eq!(below, no_watch_below(false));
     // Listening: the sound so far, as more can come.
     let base = std::env::temp_dir().join(format!("tg-no-watch-card-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&base);
@@ -2306,10 +2315,6 @@ fn the_strip_no_watch_card_explains_its_own_reason() {
     assert_eq!(below, no_watch_below(true));
     // Heard at another rate than the one set, it says what to do, as
     // waiting won't help (#3743).
-    let mut other = no_watch_reading(NoWatchReason::Scatter);
-    other
-        .caveats
-        .push(Caveat::SetRateDisagrees { heard: 28_800 });
     let (line, below, _) = app.no_watch_words(Some(&other));
     assert_eq!(line, "Heard at 28800 bph, not at the beat rate set");
     assert_eq!(

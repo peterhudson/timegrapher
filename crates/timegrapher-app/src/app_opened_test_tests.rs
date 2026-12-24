@@ -211,40 +211,6 @@ fn a_rate_heard_instead_is_asked_of_each_visit_that_is_read() {
     heard("7:30", 21_600);
 }
 
-/// A cycled run's table, one entry to `session`, isn't asked for the rate
-/// heard instead (#3440; Vernon 415 on #3606). The other watch beats at half
-/// the run's rate, which the whole take's read doesn't tell apart (#2905):
-/// one it does is named, as in every reading (#3450).
-#[test]
-fn a_cycled_run_is_not_asked_for_the_rate_heard() {
-    use timegrapher_core::power_reserve::cycle::Cycle;
-    let stops = [
-        ("DU", 28_800),
-        ("DU", 28_800),
-        ("DD", 14_400),
-        ("DD", 14_400),
-    ];
-    let dir = take("cycled", &stops, false);
-    std::fs::write(
-        dir.join(MANIFEST),
-        "bph = 28800\nlift = 52.0\nlift_known = true\n\n[[recording]]\nfile = \".\"\nposition = \"DU\"\nsettle_s = 0.0\n",
-    )
-    .unwrap();
-    let mut t = reserve::finished_run(1);
-    let mut c = Cycle::start(&[P::CH, P::CB], 10.0, 40.0, 0.0).unwrap();
-    c.turned(48.0, 50.0);
-    let mut r = t.results.take().unwrap();
-    c.keep(&mut r);
-    timegrapher_core::power_reserve::write(&dir, &r).unwrap();
-    let app = reopened(&dir);
-    assert!(app.reserve_visits().is_some(), "visits");
-    let t = app.free_table(&egui::Context::default()).expect("a table");
-    let _ = std::fs::remove_dir_all(&dir);
-    let said = format!("{t:?}");
-    assert!(t.six.0.len() == 2, "{said}");
-    assert!(!said.contains("14400"), "{said}");
-}
-
 /// A test whose last stop holds only another watch says that watch's rate
 /// at the take's end, on the cards, the Tick Tock Profile and the strip's
 /// note, and with the strip dragged as far as it goes: with a settle, with
@@ -320,33 +286,164 @@ fn a_stop_partly_another_watchs_says_what_was_left_out() {
     assert!(!notes.iter().any(|n| n.contains("Dial Up")), "{notes:?}");
 }
 
-/// Where the other watch is heard across a change of position, each
-/// position says the seconds inside its own measured part: not the other
-/// position's, nor those in its settle (Norm 263 on #3758).
-#[test]
-fn a_watch_heard_over_two_stops_counts_in_each_its_own_part() {
-    let dir = take("across", &[("DU", 28_800), ("DU", 28_800)], true);
-    // One sound of 125 s: the other watch from 50 s to 100 s, the move at
-    // 75 s, and Dial Down's settle of 10 s after it.
-    let all = [28_800, 28_800, 21_600, 21_600, 28_800].map(|bph| ("DU", bph));
-    let sound = take("across-sound", &all, true);
-    std::fs::copy(sound.join("take.wav"), dir.join("take.wav")).unwrap();
-    let _ = std::fs::remove_dir_all(&sound);
-    let toml = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
-    let toml = (toml.replace("end_s = 50.0", "end_s = 125.0"))
-        .replace("end_s = 25.0", "end_s = 75.0")
-        .replace("start_s = 25.0", "start_s = 75.0")
-        .replacen("position = \"DU\"", "position = \"X\"", 1)
-        .replace("position = \"DU\"", "position = \"DD\"")
-        .replace("position = \"X\"", "position = \"DU\"");
+/// Two stops, Dial Up to 75 s and Dial Down after it with a settle of
+/// 10 s, whatever is heard in them: `heard` for 25 s each. The notes under
+/// its table.
+fn notes_of_two_stops(heard: &[u32]) -> Vec<String> {
+    let stops: Vec<_> = heard.iter().map(|&bph| ("DU", bph)).collect();
+    let dir = take("two-stops", &stops, true);
+    let entry = |code: &str, from: f64, to: f64, settle: f64| {
+        format!(
+            "\n[[recording]]\nfile = \"take.wav\"\nposition = \"{code}\"\n\
+             start_s = {from:.1}\nend_s = {to:.1}\nsettle_s = {settle:.1}\n"
+        )
+    };
+    let toml = String::from("bph = 28800\nlift = 52.0\nlift_known = true\n")
+        + &entry("DU", 0.0, 75.0, 0.0)
+        + &entry("DD", 75.0, heard.len() as f64 * EACH_S, 10.0);
     std::fs::write(dir.join(MANIFEST), toml).unwrap();
-    settle(&dir, &[0.0, 10.0]);
     let app = reopened(&dir);
     let t = app.free_table(&egui::Context::default()).expect("a table");
     let _ = std::fs::remove_dir_all(&dir);
-    let notes = guided::opened_test_table(&t, &app.free_marks(&t)).notes;
-    for (stop, s) in [("Dial Up (DU)", 25), ("Dial Down (DD)", 15)] {
-        let note = format!("{stop}: {s} s heard at 21600 bph left out");
-        assert!(notes.contains(&note), "{note}: {notes:?}");
+    guided::opened_test_table(&t, &app.free_marks(&t)).notes
+}
+
+/// Each position says the seconds the other watch was heard inside its own
+/// measured part: not the other position's, nor those in its settle (Norm
+/// 263 on #3758), and two parts at one rate in one position added together
+/// (Vernon 407 there), each from its first beat to its last.
+#[test]
+fn a_watch_heard_over_two_stops_counts_in_each_its_own_part() {
+    let (own, other) = (28_800, 21_600);
+    for (heard, du, dd) in [
+        (&[own, own, other, other, own][..], 25, 15),
+        (&[own, own, other, own, other, own, other], 25, 49),
+    ] {
+        let notes = notes_of_two_stops(heard);
+        for (stop, s) in [("Dial Up (DU)", du), ("Dial Down (DD)", dd)] {
+            let note = format!("{stop}: {s} s heard at 21600 bph left out");
+            assert!(notes.contains(&note), "{note}: {notes:?}");
+        }
     }
+}
+
+/// Beats found in the last stop at the take's own rate that aren't good
+/// ones, as in noise before the other watch, are none of its own: it still
+/// names the other watch (Vernon 407 on #3758).
+#[test]
+fn a_last_stops_poor_beats_are_not_its_own_watch() {
+    use timegrapher_core::beats::Beat;
+    let stops = [("DU", 28_800), ("DD", 28_800), ("CD", 0), ("CD", 21_600)];
+    let dir = take("poor", &stops, true);
+    let toml = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+    let n = toml.match_indices("\n[[recording]]").nth(3).unwrap().0;
+    let one = toml[..n].replace("end_s = 75.0", "end_s = 100.0");
+    std::fs::write(dir.join(MANIFEST), one).unwrap();
+    let mut app = reopened(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    let live = app.bench.recording.live.as_ref().expect("read");
+    let mut log = crate::steady::log_of(live).expect("a log");
+    let cfg = live.config().clone();
+    log.beats.retain(|b| b.time < 50.0);
+    for quality in [0.0, 1.0] {
+        let mut log = log.clone();
+        log.beats.extend((0..160).map(|i| Beat {
+            index: 400 + i,
+            time: 52.0 + i as f64 * 0.125,
+            quality,
+        }));
+        let live = timegrapher_core::live::LiveAnalyzer::from_log(log, cfg.clone());
+        app.bench.recording.live = Some(live);
+        let words = app.cards_state(app.card_reading()).2.map(|w| w.0);
+        let named = words.as_deref() == Some("21600 bph Heard");
+        assert_eq!(named, quality == 0.0, "{quality}: {words:?}");
+    }
+}
+
+/// A take just stopped, with a minute of sound lost before its last stop,
+/// names the other watch in that stop, though the session's time then runs
+/// ahead of the sound's. While listening the cards give the newest moment
+/// (Vernon 407 on #3758).
+#[test]
+fn a_take_stopped_after_lost_sound_names_the_watch_in_its_last_stop() {
+    use timegrapher_core::capture::{Block, Event};
+    use timegrapher_core::recorder::Recorder;
+    let base = std::env::temp_dir().join(format!("tg-lost-other-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "lost".into());
+    app.bench.session.listen();
+    app.bench.session.set_settle_s(0.0);
+    let info = app.info("lost", 48000, 16);
+    app.bench.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
+    let tx = super::tests::queued_capture(&mut app, &base);
+    let mut at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(3);
+    let mut hear = |app: &mut TimegrapherApp, bph: u32, duration_s: f64| {
+        let cfg = SynthConfig {
+            duration_s,
+            bph,
+            ..Default::default()
+        };
+        for samples in generate(&cfg, |_| 280.0, |_| 0.0).samples.chunks(960) {
+            let samples = samples.to_vec();
+            tx.send(Event::Audio(Block { samples, at })).unwrap();
+            at += std::time::Duration::from_millis(20);
+        }
+        at += std::time::Duration::from_secs(60);
+        while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+    };
+    hear(&mut app, 28_800, 40.0);
+    hear(&mut app, 28_800, 20.0);
+    app.change_position(Position::DialDown);
+    hear(&mut app, 21_600, 30.0);
+    let words = |app: &TimegrapherApp| app.cards_state(app.card_reading()).2.map(|w| w.0);
+    let newest = app.cards_state(app.reading()).2.map(|w| w.0);
+    assert_eq!(words(&app), newest, "listening");
+    app.stop();
+    let t = std::time::Instant::now();
+    while app.stopped_take().is_none() {
+        app.poll_stop_read();
+        assert!(t.elapsed().as_secs() < 120, "the Stop read is under way");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let from = app.current_spans().last().expect("a stop").0;
+    let sound = app.bench.session.audio_of(from).expect("a recorder");
+    assert!(from > sound + 50.0, "{from} s, {sound} s of sound");
+    assert_eq!(words(&app).as_deref(), Some("21600 bph Heard"));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A cycled run's table, one entry to `session`, isn't asked for the rate
+/// heard instead (#3440; Vernon 415 on #3606). The other watch beats at half
+/// the run's rate, which the whole take's read doesn't tell apart (#2905):
+/// one it does is named, as in every reading (#3450).
+#[test]
+fn a_cycled_run_is_not_asked_for_the_rate_heard() {
+    use timegrapher_core::power_reserve::cycle::Cycle;
+    let stops = [
+        ("DU", 28_800),
+        ("DU", 28_800),
+        ("DD", 14_400),
+        ("DD", 14_400),
+    ];
+    let dir = take("cycled", &stops, false);
+    std::fs::write(
+        dir.join(MANIFEST),
+        "bph = 28800\nlift = 52.0\nlift_known = true\n\n[[recording]]\nfile = \".\"\nposition = \"DU\"\nsettle_s = 0.0\n",
+    )
+    .unwrap();
+    let mut t = reserve::finished_run(1);
+    let mut c = Cycle::start(&[P::CH, P::CB], 10.0, 40.0, 0.0).unwrap();
+    c.turned(48.0, 50.0);
+    let mut r = t.results.take().unwrap();
+    c.keep(&mut r);
+    timegrapher_core::power_reserve::write(&dir, &r).unwrap();
+    let app = reopened(&dir);
+    assert!(app.reserve_visits().is_some(), "visits");
+    let t = app.free_table(&egui::Context::default()).expect("a table");
+    let _ = std::fs::remove_dir_all(&dir);
+    let said = format!("{t:?}");
+    assert!(t.six.0.len() == 2, "{said}");
+    assert!(!said.contains("14400"), "{said}");
 }

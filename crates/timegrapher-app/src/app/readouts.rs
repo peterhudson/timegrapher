@@ -1153,12 +1153,13 @@ impl TimegrapherApp {
     /// the other watch was last heard, if the position the take ends in
     /// holds that watch alone. The strip ends before that part, at the
     /// take's own last beat. Under [`measure::SHORT_SPAN_S`] of the take's
-    /// own beats there don't count: they give no figures.
+    /// own beats there don't count: they give no figures. While listening,
+    /// the log names no other watch, so there is none.
     fn reading_of_other_watch(&self) -> Option<LiveReading> {
-        if self.running() || self.strip_looking_back(self.strip_end_s()) {
+        if self.strip_looking_back(self.strip_end_s()) {
             return None;
         }
-        let live = (self.stopped_take().map(|s| &s.live)).or(self.bench.recording.live.as_ref())?;
+        let live = self.engine_read()?;
         let o = live.log_other_rates().last()?;
         let from = self.current_spans().last()?.0;
         let from = self.bench.session.audio_of(from).unwrap_or(from);
