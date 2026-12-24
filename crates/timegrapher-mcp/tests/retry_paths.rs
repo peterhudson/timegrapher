@@ -1,14 +1,15 @@
-//! Retry identity and native argv over MCP stdio, using zero-audio shell doubles.
-#![cfg(unix)]
+//! Retry identity and native argv over MCP stdio, using zero-audio doubles.
 
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 use serde_json::{json, Value};
+
+#[path = "shared/double.rs"]
+mod double;
 
 struct Client {
     child: Child,
@@ -102,9 +103,9 @@ fn fixture(label: &str) -> (Scratch, PathBuf) {
     let root =
         Scratch(std::env::temp_dir().join(format!("tg-retry-{label}-{}-{n}", std::process::id())));
     std::fs::create_dir_all(&root.0).unwrap();
-    let cli = root.0.join("cli");
-    std::fs::write(
-        &cli,
+    let cli = double::write(
+        &root.0,
+        "cli",
         r#"#!/bin/sh
 set -eu
 root=$(dirname "$0")
@@ -123,9 +124,23 @@ mkdir -p "$folder"
 count=$(wc -l < "$root/folders" | tr -d ' ')
 printf '{"schema":"timegrapher.test/1","invocation":%s}\n' "$count"
 "#,
-    )
-    .unwrap();
-    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+        r#"@echo off
+setlocal
+if not "%~1"=="record" exit 1
+:arg
+set "previous=%folder%"
+set "folder=%~1"
+shift /1
+if not "%~1"=="" goto arg
+if not "%previous%"=="--" exit 1
+>>"%~dp0folders" echo %folder%
+mkdir "%folder%" 2>nul
+set count=0
+for /f "usebackq delims=" %%f in ("%~dp0folders") do set /a count+=1 >nul
+echo {"schema":"timegrapher.test/1","invocation":%count%}
+exit 0
+"#,
+    );
     (root, cli)
 }
 fn record(client: &mut Client, folder: &str, id: &str, position: &str) -> Value {
@@ -140,6 +155,8 @@ fn invocation(result: &Value) -> u64 {
     result["structuredContent"]["invocation"].as_u64().unwrap()
 }
 
+// Makes symbolic links, which Windows lets only some accounts do.
+#[cfg(unix)]
 #[test]
 fn aliases_retry_after_destination_creation_but_distinct_takes_still_record() {
     use std::os::unix::fs::symlink;
@@ -216,6 +233,8 @@ fn another_name_for_the_same_position_is_a_retry() {
     assert_eq!(invocation(&record(&mut client, folder, "t1", "CB")), 2);
 }
 
+// Makes symbolic links, which Windows lets only some accounts do.
+#[cfg(unix)]
 #[test]
 fn invalid_destination_returns_tool_error_without_spawning_or_creating_output() {
     use std::os::unix::fs::symlink;
