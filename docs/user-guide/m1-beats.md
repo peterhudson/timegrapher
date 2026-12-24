@@ -56,8 +56,11 @@ turning uneven can name a neighbouring rate, 19,800 for 21,600 say. So
 Auto locks on again at the watch's rate at once, and at another only
 where its beats are even (at least 3 in 4 of them there, scattering by
 less than 0.6% of a beat, and not at a whole fraction of the watch's
-rate) or where every guess names it for 6 s. After a pause, the lock
-that read the watch is put back. A rate set by hand is never let go.
+rate) or where every guess names it for 6 s. Another watch put on in the
+same listen can wait up to a minute that way if it beats very unevenly:
+start a new listen, or set the rate, and it needn't. After a pause, the
+lock that read the watch is put back. A rate set by hand is never let
+go.
 
 **A rate is shown only once it is heard.** On Auto, the Calibre card
 gives a beat rate where listening locked on to it, or where a watch is
