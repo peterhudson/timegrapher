@@ -201,6 +201,18 @@ fn a_run_that_cant_be_placed_is_refused_in_words() {
         take.read(&kept).unwrap_err(),
         format!("{said}lists too many short breaks to place its positions")
     );
+    // One said to be shorter than none takes nothing off them.
+    let mut less = glitches(21);
+    less.push((30.0, -1.0));
+    take.lists(811.0, &less);
+    assert!(take.read(&kept).is_err());
+    // Once the last visit is being measured, they move no visit.
+    let late: Vec<_> = (0..21)
+        .map(|i| (803.0 + 0.3 * f64::from(i), 0.25))
+        .collect();
+    take.lists(811.0, &late);
+    let r = take.read(&kept).unwrap();
+    assert_eq!(visits(&r), visits(&kept));
 }
 
 /// Ten minutes of sound lost ended a run as stopped: read again, it says

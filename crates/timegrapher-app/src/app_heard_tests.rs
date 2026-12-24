@@ -649,3 +649,114 @@ fn the_other_rate_is_not_heard_in_what_the_take_leaves_out() {
     assert_eq!(heard(&[(0.0, 15.0), (50.0, 60.0)], &[]), Some(28_800));
     let _ = std::fs::remove_file(file);
 }
+
+/// 60 s of a 28,800 watch.
+fn a_minute_at_28_800() -> timegrapher_core::audio::Audio {
+    let cfg = SynthConfig {
+        bph: 28_800,
+        duration_s: 60.0,
+        ..Default::default()
+    };
+    generate(&cfg, |_| 280.0, |_| 0.0)
+}
+
+/// An empty folder for the test `name`.
+fn folder(name: &str) -> std::path::PathBuf {
+    let base = std::env::temp_dir().join(format!("tg-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    base
+}
+
+/// What is listened for another rate is the take on show's: its stretches,
+/// its masks and its USB whine filter, not the time between or under them
+/// (Vernon 407 on #3725).
+#[test]
+fn the_other_rate_is_listened_for_as_the_take_is_read() {
+    use timegrapher_core::whine::UsbWhine;
+    let base = folder("listened-as-read");
+    let mut app = stopped_listened(&base, &a_minute_at_28_800(), |a| {
+        a.put_bph(Some(18_000));
+        a.bench.take.usb_whine = UsbWhine::V2;
+    });
+    app.mask(5.0, 8.0);
+    app.bench.take.brush = Some(Position::DialDown);
+    app.paint_position(35.0, 45.0);
+    app.poll_stop_read();
+    app.whole_take();
+    // Not yet listened to.
+    *app.bench.results.other_rate.borrow_mut() = None;
+    let (key, _) = app.other_rate_wanted().expect("a rate to listen for");
+    assert_eq!((key.bph, key.usb_whine), (18_000, UsbWhine::V2));
+    let near = |got: &[(f64, f64)], want: &[(f64, f64)]| {
+        let close =
+            |(g, w): (&(f64, f64), &(f64, f64))| (g.0 - w.0).abs() < 1.5 && (g.1 - w.1).abs() < 1.5;
+        assert_eq!(got.len(), want.len(), "{got:?}");
+        assert!(got.iter().zip(want).all(close), "{got:?}");
+    };
+    near(&key.masked, &[(5.0, 8.0)]);
+    near(&key.spans, &[(0.0, 35.0), (45.0, 60.0)]);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// A take whose whole reading names another watch's part already (#3450)
+/// and hears none at the rate set, that one's own watch masked, isn't
+/// listened to for a rate again, and its cards name the other's part
+/// (Vernon 407 on #3725).
+#[test]
+fn a_take_naming_another_watchs_part_is_not_listened_to_again() {
+    use timegrapher_core::measure::Wait;
+    let ctx = themed();
+    let base = folder("part-named");
+    let watch = |bph, duration_s, gain: f64| {
+        let mut cfg = SynthConfig {
+            bph,
+            duration_s,
+            snr_db: 20.0,
+            ..Default::default()
+        };
+        cfg.sounds.iter_mut().for_each(|s| s.gain *= gain);
+        generate(&cfg, |_| 270.0, |_| 0.0)
+    };
+    let mut audio = watch(28_800, 30.0, 1.0);
+    audio.samples.extend(watch(21_600, 20.0, 0.0).samples);
+    audio.samples.extend(watch(21_600, 40.0, 1.0).samples);
+    let mut app = stopped_listened(&base, &audio, |a| a.put_bph(Some(21_600)));
+    app.mask(48.0, 90.0);
+    app.poll_stop_read();
+    app.whole_take();
+    *app.bench.results.other_rate.borrow_mut() = None;
+    let m = app.whole_take_shown(&ctx).expect("the whole take").m;
+    let named = |c: &Caveat| matches!(c, Caveat::OtherRateHeard { heard: 28_800, .. });
+    assert!(!m.watch_heard && m.caveats.iter().any(named), "{m:?}");
+    assert!(app.other_rate_wanted().is_none());
+    assert!(app.bench.results.other_rate_job.borrow().is_none());
+    let part = Wait::OtherRate {
+        heard: 28_800,
+        read_at: 21_600,
+    };
+    for end in [10.0, 25.0] {
+        app.bench.panes_view.strip_end = Some(end);
+        assert_eq!(app.cards_unheard(), Some((part.title(), part.text())));
+    }
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// A take that hears a watch at the rate set, though its lock was on
+/// another (#3703), says no beats were heard in a silence in it, not to set
+/// the other (Vernon 407 on #3725).
+#[test]
+fn a_silence_in_a_take_that_hears_a_watch_names_no_rate() {
+    let base = folder("silence-in-heard");
+    let mut audio = a_minute_at_28_800();
+    audio.samples[..15 * 48_000].fill(0.0);
+    let mut app = stopped_listened(&base, &audio, |a| a.put_bph(Some(19_800)));
+    app.bench.take.average_s = 2.0;
+    let m = app.whole_take().expect("the whole take").m;
+    let named = |c: &Caveat| matches!(c, Caveat::SetRateDisagrees { .. });
+    assert!(m.watch_heard && m.caveats.iter().any(named), "{m:?}");
+    app.bench.panes_view.strip_end = Some(12.0);
+    let said = app.cards_unheard().map(|w| w.0);
+    assert_eq!(said.as_deref(), Some("No Beats Heard"));
+    let _ = std::fs::remove_dir_all(base);
+}
