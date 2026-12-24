@@ -2472,6 +2472,27 @@ fn a_power_reserve_test_waits_out_an_input_stall() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// #3738: a watch that ran down before its stand couldn't turn it back,
+/// its silence not yet read by the test, stopped by itself, and the run
+/// says so; one still ticking then was ended by the stand.
+#[test]
+fn a_watch_that_ran_down_before_its_stand_failed_stopped_by_itself() {
+    use power_reserve::Ending;
+    let silence = power_reserve::STOP_AFTER_S as usize + 5;
+    for (silent_s, ending) in [(0, Ending::TurnBackFailed), (silence, Ending::Stopped)] {
+        let (mut app, base, _tx) = reserve_heard(&format!("ran-down-{silent_s}"));
+        for _ in 0..silent_s {
+            let live = app.bench.recording.live.as_mut().unwrap();
+            live.push(&[0.0; 48_000]);
+        }
+        app.not_turned_back("unplugged".into());
+        let t = app.bench.test.reserve.as_ref().unwrap();
+        assert_eq!(t.ending, Some(ending));
+        assert_eq!(t.results.as_ref().unwrap().ending, ending);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 /// An ordinary live take, no Power Reserve Test running, whose microphone
 /// sends nothing for over 3 s fails there as before: only a reserve waits
 /// a stall out, and nothing else says it does (Trevor on #2018).
