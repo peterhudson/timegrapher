@@ -1563,7 +1563,7 @@ impl TimegrapherApp {
         // take opened in another meanwhile: then no tab turns (#3943).
         let after_save = move |a: &mut Self| match a.hidden.iter().any(|b| b.has_take(&p).is_some())
         {
-            true => a.info_msg(format!("\"{}\" is open in another tab.", capture_label(&p))),
+            true => a.info_msg(format!("\"{}\" is already open.", capture_label(&p))),
             false => a.open_recording_as(&p, ask, no_watch),
         };
         if self.behind_save(after_save) {

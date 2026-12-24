@@ -797,6 +797,8 @@ fn an_open_after_a_save_leaves_a_take_another_tab_has() {
         app.with_bench(0, then);
         assert_eq!((app.bench_count(), app.shown_at), (3, 2), "{above}");
         assert_eq!(app.take_on_show(), Some(take));
+        let says = format!("\"{}\" is already open.", capture_label(&asked));
+        assert_eq!(app.message, Some((says, false)));
         assert_eq!([0, 1].map(|i| app.bench_at(i).station), stations);
         assert!([0, 1]
             .iter()
