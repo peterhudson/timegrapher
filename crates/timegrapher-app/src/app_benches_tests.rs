@@ -1042,6 +1042,74 @@ fn a_watch_lifted_off_leaves_the_charts_points_as_read() {
     let _ = std::fs::remove_dir_all(&b);
 }
 
+/// A watch lifted off and put back while the charts' whole run is being read in the background:
+/// when its template takes over, only the points since it came back are read there and then, and
+/// the run is read again in the background, never under the app's lock (#3820).
+#[test]
+fn a_watch_put_back_while_the_run_is_read_leaves_the_run_to_the_background() {
+    let b = base("put-back");
+    let mut app = two_benches();
+    let tx = listening(&mut app, 0, &b);
+    let c = SynthConfig {
+        // Past the first chunk read again, which takes over about a minute in.
+        duration_s: 70.0,
+        ..Default::default()
+    };
+    let watch = generate(&c, |_| 270.0, |_| 0.0).samples;
+    let mut r = timegrapher_core::synth::Rng::new(9);
+    let empty: Vec<f32> = (0..30 * 48000)
+        .map(|_| (r.normal() * 0.002) as f32)
+        .collect();
+    let mut at = 1.0;
+    let mut hear = |app: &mut TimegrapherApp, sound: &[f32]| {
+        for part in sound.chunks(9600) {
+            at += 0.2;
+            tx.send(Event::Audio(capture::Block {
+                samples: part.to_vec(),
+                at: std::time::UNIX_EPOCH + Duration::from_secs_f64(at),
+            }))
+            .unwrap();
+            app.pump_bench(0);
+        }
+    };
+    let seen = |app: &mut TimegrapherApp| {
+        app.with_bench(0, |a| a.bench.recording.rebuild_seen.switch_s)
+            .unwrap()
+    };
+    hear(&mut app, &watch);
+    hear(&mut app, &empty);
+    assert_eq!(seen(&mut app), None, "the beat was never lost");
+    let (first, rest) = watch.split_at(30 * 48000);
+    hear(&mut app, first);
+    assert_eq!(
+        seen(&mut app),
+        None,
+        "taken over before a run was asked for"
+    );
+    // A whole run asked for, still being read as the template takes over, and a mark on the
+    // first point: a read of the run here would lose it.
+    let ctx = tests::themed();
+    let (done, held) = std::sync::mpsc::channel::<()>();
+    app.with_bench(0, |a| {
+        a.bench.results.trend[0].t = 0.001;
+        a.bench.results.bg.trend = Some(take_reads::Job::start(a.trend_now(), &ctx, move || {
+            let _ = held.recv();
+            (Vec::new(), 0.0)
+        }));
+    });
+    hear(&mut app, rest);
+    assert!(seen(&mut app).is_some(), "no template took over");
+    app.with_bench(0, |a| {
+        assert_eq!(a.bench.results.trend[0].t, 0.001, "read under the lock");
+        assert!(a.bench.results.bg.trend.is_none(), "the old run still read");
+        assert!(!a.trend_current(), "the run is never read again");
+        a.refresh_trend_shown(&ctx);
+        assert!(a.bench.results.bg.trend.is_some(), "not in the background");
+    });
+    drop((done, app));
+    let _ = std::fs::remove_dir_all(&b);
+}
+
 /// Bench `i`'s save under way held until the returned sender is dropped,
 /// as a long take's is.
 fn hold_save(app: &mut TimegrapherApp, i: usize) -> Sender<()> {
