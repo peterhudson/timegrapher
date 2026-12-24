@@ -456,8 +456,14 @@ impl TimegrapherApp {
 
     /// Start Test began a Dynamic Poise Test: its Wind and the test it is
     /// set against are fixed, and at Full Wind the watch's wind is set to
-    /// now, as the Positions Test's full-wind step sets it.
+    /// now, as the Positions Test's full-wind step sets it. A plan's step
+    /// takes neither from the pane: it has no Wind and nothing to compare
+    /// with (#3705).
     pub(crate) fn poise_started(&mut self, fresh: bool) {
+        if self.plan_step_under_way().is_some() {
+            self.bench.test.poise_compare.run = None;
+            return;
+        }
         let watch = self.open_watch().is_some();
         let st = &mut self.bench.test.poise_compare;
         let wind = if st.let_down {

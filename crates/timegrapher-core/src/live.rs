@@ -264,6 +264,12 @@ pub struct LiveReading {
     /// each side of a break fitted apart. Not saved.
     #[serde(skip)]
     pub whole_take: bool,
+    /// Whether this is a saved read of a watch with no run of beats long
+    /// enough to fit ([`crate::session::Measurement::no_run`]): it gives
+    /// no figures, the amplitude its windows read included, and has no
+    /// `beats_used`. Not saved.
+    #[serde(skip)]
+    pub no_run: bool,
 }
 
 /// Whether a stretch holds no beat at all: no beat rate found, or none
@@ -348,10 +354,11 @@ impl LiveReading {
     /// hears no watch, so does any reading at its end, over any averaging
     /// time, with the whole's reason (Walter 46 and Norm on #2311). One
     /// still waiting for 10 s heard stays without figures, on the whole's
-    /// beats, span and caveats (#2333). Otherwise,
-    /// with a shorter averaging time, or no watch heard nor being found,
-    /// this reading stands; one still being found is then read as its own
-    /// span's saved read gives it ([`Self::read_as_saved`]).
+    /// beats, span and caveats (#2333). So does one whose whole has no run
+    /// of beats long enough to fit ([`LiveReading::no_run`], Norm 262 on
+    /// #3698). Otherwise, with a shorter averaging time, or no watch heard
+    /// nor being found, this reading stands; one still being found is then
+    /// read as its own span's saved read gives it ([`Self::read_as_saved`]).
     #[must_use]
     pub fn at_whole_end(self, whole: &crate::session::Measurement, average_s: f64) -> Self {
         let ends = whole.end_s == self.time_s;
@@ -411,6 +418,16 @@ impl LiveReading {
             whole_take: true,
             ..self
         };
+        if whole.no_run() {
+            return Self {
+                caveats: whole.caveats.clone(),
+                watch_heard: true,
+                finding_beat: false,
+                whole_take: true,
+                no_run: true,
+                ..as_file::without_figures(r)
+            };
+        }
         // A whole judged off every standard rate already (the app's whole
         // take, #2253) has no rate to read again: its caveat is the
         // verdict, kept as it is (Trevor on #2316). Else the lock's verdict
@@ -599,6 +616,9 @@ pub struct LiveAnalyzer {
     /// whole file's reading tells them. Readings that name a side are left
     /// out until it has, and in a stretch it never could.
     sides: beats::SideCheck,
+    /// Whether the beats are another engine's, put in once stopped
+    /// ([`Self::put_read`]): let go as listening goes on.
+    beats_put: bool,
     /// How the beats already given were renumbered
     /// ([`LiveAnalyzer::follow_numbering`]).
     numbering: numbering::Numbering,
@@ -683,6 +703,7 @@ impl LiveAnalyzer {
             snippets: VecDeque::new(),
             sample: Default::default(),
             sides: beats::SideCheck::default(),
+            beats_put: false,
             numbering: Default::default(),
             snr: None,
             quiet_passes: 0,
@@ -982,6 +1003,7 @@ impl LiveAnalyzer {
         self.breaks.clear();
         self.skipped_at = None;
         self.sides = beats::SideCheck::default();
+        self.beats_put = false;
     }
 
     /// Start a new stretch now, for a new position: the beats so far are
@@ -1016,6 +1038,20 @@ impl LiveAnalyzer {
             self.breaks.push(t);
             self.breaks.sort_by(f64::total_cmp);
         }
+    }
+
+    /// No reading fits across `t` seconds: a boundary the caller names
+    /// after the sound there was heard, as a stand's turn is. Every copy
+    /// takes it, the sound and the profiles go on, and the figures go on
+    /// being read as a file (#3484).
+    pub fn cut_at(&mut self, t: f64) {
+        if self.breaks.contains(&t) {
+            return;
+        }
+        self.in_held(|l| l.break_at(t));
+        self.in_shadow(|l| l.break_at(t));
+        self.in_view(|l| l.break_at(t));
+        self.break_at(t);
     }
 
     /// Known jumps and stretch boundaries, seconds, oldest first.
@@ -1180,9 +1216,13 @@ impl LiveAnalyzer {
     /// Move the audio clock on by `seconds` with no audio, for a pause in
     /// listening: the beat log, template and readings are kept, the audio
     /// buffer starts afresh, and the beats after the pause carry on in time
-    /// after a gap (which the readings don't fit across).
+    /// after a gap (which the readings don't fit across). Beats put in once
+    /// stopped ([`Self::put_read`]) are let go: no lock here heard them.
     pub fn skip(&mut self, seconds: f64) {
         self.newest = Default::default();
+        if self.beats_put {
+            self.start_again();
+        }
         let n = (seconds.max(0.0) * self.fs).round() as u64;
         self.let_go_held_at(self.total + n);
         self.in_held(|l| l.skip(seconds));
@@ -1237,11 +1277,15 @@ impl LiveAnalyzer {
             self.cfg.analysis.bph_from = crate::set_rate::BphFrom::of(bph, None, None);
             // The rate the beats are already read at, or Auto where Auto
             // found that rate: the beats so far stand. Auto after a rate
-            // set by hand listens for the rate afresh.
-            if !self.stands_at(bph) {
+            // set by hand listens for the rate afresh. Beats put in at a
+            // stop give way to those heard at it ([`Self::put_read`]).
+            let stands = self.stands_at(bph);
+            if self.beats_put || !stands {
                 if let Some(heard) = self.back_to_held(bph) {
                     return heard;
                 }
+            }
+            if !stands {
                 self.hold(was);
                 self.start_again();
                 return false;
@@ -2801,6 +2845,7 @@ mod numbering;
 pub use numbering::NumberingSeen;
 mod by_timing;
 mod heard;
+mod read_again;
 mod rebuild;
 mod refused;
 pub(crate) use by_timing::{held_guess, number_peaks, pass_span, timing_heard_rate, HeldGuess};

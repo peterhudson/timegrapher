@@ -11,11 +11,22 @@ use crate::steady;
 use crate::strip::StripView;
 use eframe::egui::ThemePreference;
 use serde::{Deserialize, Serialize};
-use timegrapher_core::plan::RunDownPositions;
+use timegrapher_core::plan::{picks, RunDownPositions};
 use timegrapher_core::stand::pairing::StandId;
+use timegrapher_core::stop::Stop;
 
-/// Where the settings sit in eframe's storage.
+/// Where every build's settings sit in eframe's storage. v1.2 reads the
+/// layout there strictly, and one pane it doesn't know costs it every
+/// setting (#3800), so [`LAYOUT_KEYS`] are left out.
 const KEY: &str = "timegrapher-settings";
+
+/// Where the settings sit whole, layout included. v1.2 never touches
+/// this entry, so what it doesn't know is still here after it has
+/// written [`KEY`] its own way.
+const WHOLE_KEY: &str = "timegrapher-settings-whole";
+
+/// The layout in [`PaneSettings`]: the tree, and what goes with its tiles.
+const LAYOUT_KEYS: [&str; 3] = ["panes", "panes_dragged", "layout"];
 
 /// The period marks' switches as the settings keep them (#1764).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -62,8 +73,8 @@ pub struct Settings {
     pub stations: Vec<Station>,
     pub average_s: f64,
     /// How the bench listening for the first station lays out and
-    /// shows its panes, in the keys builds before per-bench layouts
-    /// read (#1862, M7). Each other station keeps its own
+    /// shows its panes, its switches in the keys builds before per-bench
+    /// layouts read (#1862, M7). Each other station keeps its own
     /// ([`Station::panes`]).
     #[serde(flatten)]
     pub view: PaneSettings,
@@ -82,16 +93,17 @@ pub struct Settings {
     /// settings.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "kept")]
     pub reserve_positions: Option<RunDownPositions>,
-    /// The Positions Test's Positions menu: which stops it measures,
-    /// "six" or "ten" (#3062). Six where an older app kept none, or a
-    /// later one kept a list this build can't read.
-    #[serde(deserialize_with = "kept_list")]
-    pub positions_list: crate::guided::List,
-    /// My List's stops, in order (#3062, step A1c): named positions and
-    /// typed angles, as core stores a `Stop`. Kept as written: a list
-    /// this build can't read (a later build's stop) is written back as it
-    /// was until a list is saved here (Felix 49), and never stops the
-    /// other settings being read. Empty where an older app kept none.
+    /// The Positions Test's positions (#3705): none for the six, in
+    /// settings kept before, which say them in `positions_list` and
+    /// `my_list`, or where this build can't read them.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "kept")]
+    pub test_positions: Option<RunDownPositions>,
+    /// The Positions Test's menu before #3705, "six", "ten" or "my_list",
+    /// and My List's stops: read once ([`Settings::positions_picked`]),
+    /// never written.
+    #[serde(skip_serializing)]
+    pub positions_list: serde_json::Value,
+    #[serde(skip_serializing)]
     pub my_list: serde_json::Value,
     /// Calibres the watchmaker entered by hand, as earlier versions kept
     /// them: read once and moved to the user calibre file, never written.
@@ -356,10 +368,35 @@ fn kept_panes<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<PaneSetti
     Ok(read.filter(|p| p.panes.is_some() || !tree_kept))
 }
 
-/// The kept Positions menu, Six where this build can't read it (a later
-/// build's list), so the other settings stay (Felix 45).
-fn kept_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<crate::guided::List, D::Error> {
-    Ok(kept(d)?.unwrap_or_default())
+impl Settings {
+    /// The positions the Positions Test's picker opens with: as kept, or
+    /// those its menu held before #3705, My List's typed angles left out;
+    /// the six where that leaves none.
+    pub fn positions_picked(&self) -> RunDownPositions {
+        let kept = (self.test_positions.clone()).filter(|p| !p.picked().is_empty());
+        kept.unwrap_or_else(|| {
+            let stops = || {
+                let kept: Vec<Stop> = serde_json::from_value(self.my_list.clone()).ok()?;
+                Some(kept.iter().filter_map(Stop::position).collect())
+            };
+            picks::kept(&match self.positions_list.as_str() {
+                Some("ten") => picks::ORDER.to_vec(),
+                Some("my_list") => stops().unwrap_or_default(),
+                _ => Vec::new(),
+            })
+        })
+    }
+
+    /// The Power Reserve pane's Positions as it opens with them: the
+    /// Positions Test's list, kept before #3705, is the positions `test`
+    /// it holds.
+    pub fn reserve_picked(&self, test: &RunDownPositions) -> RunDownPositions {
+        match &self.reserve_positions {
+            None => RunDownPositions::Current,
+            Some(RunDownPositions::CycleList) => test.clone(),
+            Some(p) => p.clone(),
+        }
+    }
 }
 
 /// A station's kept stand, `None` where this build can't read it.
@@ -442,8 +479,9 @@ impl Default for Settings {
             positions_measure_s: crate::guided::MEASURE_S,
             ten_positions: false,
             reserve_positions: None,
-            positions_list: crate::guided::List::Six,
-            my_list: serde_json::Value::Array(Vec::new()),
+            test_positions: None,
+            positions_list: serde_json::Value::Null,
+            my_list: serde_json::Value::Null,
             custom_calibres: Vec::new(),
             recent_calibres: Vec::new(),
             short_added: Vec::new(),
@@ -557,15 +595,67 @@ impl From<PoiseViews> for KeptPoiseViews {
     }
 }
 
-/// The settings kept last time, if any could be read.
+/// The settings kept last time, if any could be read: those under
+/// [`KEY`], which the build that ran last wrote, and from [`WHOLE_KEY`]
+/// the layout and whatever that build didn't know. Settings kept before
+/// [`WHOLE_KEY`] are all under [`KEY`], layout included.
 pub fn load(storage: &dyn eframe::Storage) -> Option<Settings> {
-    serde_json::from_str(&storage.get_string(KEY)?).ok()
+    let entry = |key| -> Option<serde_json::Map<String, serde_json::Value>> {
+        serde_json::from_str(&storage.get_string(key)?).ok()
+    };
+    let mut last = entry(KEY)?;
+    let Some(mut all) = entry(WHOLE_KEY) else {
+        return serde_json::from_value(last.into()).ok();
+    };
+    let whole: Settings = serde_json::from_value(all.clone().into()).unwrap_or_default();
+    last.retain(|k, _| !LAYOUT_KEYS.contains(&k.as_str()));
+    all.extend(last);
+    let mut s: Settings = serde_json::from_value(all.into()).ok()?;
+    s.stations_whole(whole.stations);
+    Some(s)
 }
 
+/// Keep the settings: whole for this build, and without the layout for
+/// one that can't read it.
 pub fn store(storage: &mut dyn eframe::Storage, s: &Settings) {
-    if let Ok(json) = serde_json::to_string(s) {
-        storage.set_string(KEY, json);
+    let Ok(serde_json::Value::Object(mut all)) = serde_json::to_value(s) else {
+        return;
+    };
+    storage.set_string(WHOLE_KEY, serde_json::Value::from(all.clone()).to_string());
+    all.retain(|k, _| !LAYOUT_KEYS.contains(&k.as_str()));
+    storage.set_string(KEY, serde_json::Value::from(all).to_string());
+}
+
+impl Settings {
+    /// Give each station back the colour and layout it has in `whole`,
+    /// by its name, and a stand v1.2 can't read ([`by_usb_port`]): v1.2
+    /// keeps none of them, nor a list at all for one station named
+    /// "Station 1" without a stand it can read.
+    fn stations_whole(&mut self, whole: Vec<Station>) {
+        if self.stations.is_empty() && !whole.is_empty() {
+            self.stations.push(Station {
+                mic: self.device.clone(),
+                mic_set_up: self.mic_set_up,
+                setup_declined: self.setup_declined,
+                ..Station::named(1)
+            });
+        }
+        for s in &mut self.stations {
+            if let Some(w) = whole.iter().find(|w| w.name == s.name) {
+                s.colour = s.colour.or(w.colour);
+                s.panes = s.panes.take().or_else(|| w.panes.clone());
+                let unread = || w.stand.clone().filter(by_usb_port);
+                s.stand = s.stand.take().or_else(unread);
+            }
+        }
     }
+}
+
+/// Whether `stand` is kept by its board's USB port path (#3220), which
+/// v1.2 reads as no stand.
+fn by_usb_port(stand: &StandId) -> bool {
+    let kept = serde_json::to_value(stand).unwrap_or_default();
+    kept.pointer("/controller/usb_port").is_some()
 }
 
 #[cfg(test)]
@@ -643,5 +733,159 @@ mod tests {
         let s: Settings = serde_json::from_value(v).unwrap();
         assert_eq!(s.stations.len(), 2);
         assert_eq!(s.stations[1].name, "Bench Left");
+    }
+
+    /// eframe's storage: each entry a string under its key.
+    #[derive(Default)]
+    struct Entries(std::collections::HashMap<String, String>);
+
+    impl eframe::Storage for Entries {
+        fn get_string(&self, key: &str) -> Option<String> {
+            self.0.get(key).cloned()
+        }
+        fn set_string(&mut self, key: &str, value: String) {
+            self.0.insert(key.into(), value);
+        }
+        fn flush(&mut self) {}
+    }
+
+    /// Settings with what v1.2 doesn't know changed from its default, on
+    /// `stations`.
+    fn newer(stations: Vec<Station>) -> Settings {
+        let mut tiles = egui_tiles::Tiles::default();
+        let panes = vec![
+            tiles.insert_pane(Pane::Strip),
+            tiles.insert_pane(Pane::Stand),
+        ];
+        let root = tiles.insert_horizontal_tile(panes);
+        Settings {
+            stations,
+            view: PaneSettings {
+                panes: Some(egui_tiles::Tree::new("panes", root, tiles)),
+                panes_dragged: vec![root],
+                ..Default::default()
+            },
+            reserve_positions: Some(RunDownPositions::Current),
+            stand_details_open: true,
+            library: Some("/watches".into()),
+            ..Default::default()
+        }
+    }
+
+    /// Have v1.2 run on `kept` and quit: it reads its own entry, and
+    /// writes back only what it knows, with a layout of its own and Keep
+    /// Awake switched off.
+    fn run_v1_2(kept: &mut Entries) {
+        let mut v: serde_json::Value = serde_json::from_str(&kept.0[KEY]).unwrap();
+        for k in LAYOUT_KEYS {
+            assert!(v.get(k).is_none(), "v1.2 reads {k} strictly");
+        }
+        let o = v.as_object_mut().unwrap();
+        for k in [
+            "reserve_positions",
+            "positions_list",
+            "my_list",
+            "stand_details_open",
+            "stand_details_on_drawing",
+            "stand_read_every",
+        ] {
+            o.remove(k);
+        }
+        let tree = egui_tiles::Tree::new_horizontal("panes", vec![Pane::Strip]);
+        o.insert("panes".into(), serde_json::to_value(tree).unwrap());
+        o.insert("panes_dragged".into(), serde_json::json!([]));
+        o.insert("layout".into(), crate::app::LAYOUT.into());
+        o.insert("keep_awake".into(), false.into());
+        let stations = o["stations"].as_array_mut().unwrap();
+        for s in stations.iter_mut() {
+            s.as_object_mut().unwrap().remove("colour");
+            s.as_object_mut().unwrap().remove("panes");
+            // It reads a stand kept by its USB port path as none.
+            if s.pointer("/stand/controller/usb_port").is_some() {
+                s.as_object_mut().unwrap().remove("stand");
+            }
+        }
+        // One station by its number, without a stand, is in `device`.
+        let plain = |s: &serde_json::Value| s["name"] == "Station 1" && s.get("stand").is_none();
+        if stations.len() == 1 && plain(&stations[0]) {
+            stations.clear();
+        }
+        kept.0.insert(KEY.into(), v.to_string());
+    }
+
+    /// Going back to v1.2 and up again (#3800): v1.2 finds its settings
+    /// without a layout it can't read, and this build then has what v1.2
+    /// changed and everything v1.2 doesn't know as it was.
+    #[test]
+    fn every_setting_outlives_a_run_of_v1_2() {
+        let usb_port = serde_json::json!({"controller": {"usb_port": "1-2.3"}, "bus_ids": [1, 2]});
+        let stand = StandId::from_kept(usb_port);
+        assert!(stand.is_some());
+        let second = Station {
+            name: "Bench Left".into(),
+            stand: stand.clone(),
+            colour: Some(Tape::Violet),
+            panes: Some(PaneSettings {
+                follow: true,
+                ..Default::default()
+            }),
+            ..Station::named(2)
+        };
+        let first = Station {
+            mic: Some("alsa:default".into()),
+            mic_set_up: true,
+            colour: Some(Tape::Orange),
+            ..Station::named(1)
+        };
+        let on_stand = Station {
+            stand,
+            ..first.clone()
+        };
+        for stations in [vec![first.clone()], vec![on_stand], vec![first, second]] {
+            let mut s = newer(stations);
+            s.device = s.stations[0].mic.clone();
+            s.mic_set_up = true;
+            let mut kept = Entries::default();
+            store(&mut kept, &s);
+            run_v1_2(&mut kept);
+            let back = load(&kept).unwrap();
+            s.keep_awake = false;
+            let json = |s: &Settings| serde_json::to_value(s).unwrap();
+            assert_eq!(json(&back), json(&s));
+        }
+    }
+
+    /// A station removed, or a stand taken off one, in v1.2 stays so
+    /// here: only what v1.2 doesn't know comes back.
+    #[test]
+    fn what_v1_2_took_away_stays_away() {
+        let stand = serde_json::json!({"controller": {"sim": 1}, "bus_ids": [1, 2]});
+        let mut on_stand = Station::named(1);
+        on_stand.name = "Bench".into();
+        on_stand.stand = StandId::from_kept(stand);
+        assert!(on_stand.stand.is_some());
+        let mut kept = Entries::default();
+        store(&mut kept, &newer(vec![on_stand, Station::named(2)]));
+        let mut v: serde_json::Value = serde_json::from_str(&kept.0[KEY]).unwrap();
+        let stations = v["stations"].as_array_mut().unwrap();
+        stations.pop();
+        stations[0].as_object_mut().unwrap().remove("stand");
+        kept.0.insert(KEY.into(), v.to_string());
+        let back = load(&kept).unwrap();
+        assert_eq!(back.stations.len(), 1);
+        assert_eq!(back.stations[0].stand, None);
+    }
+
+    /// Settings v1.2 kept, all under one key, come over with their
+    /// layout.
+    #[test]
+    fn settings_from_v1_2_keep_their_layout() {
+        let s = newer(vec![Station::named(1)]);
+        let mut kept = Entries::default();
+        kept.0
+            .insert(KEY.into(), serde_json::to_string(&s).unwrap());
+        let back = load(&kept).unwrap();
+        assert!(back.view.panes.is_some());
+        assert_eq!(back.view, s.view);
     }
 }

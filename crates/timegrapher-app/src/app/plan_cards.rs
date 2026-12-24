@@ -13,7 +13,7 @@ use super::station_card::dashed_outline;
 use super::test_plan_pane::Plans;
 use super::*;
 use timegrapher_core::plan::{
-    self,
+    self, picks,
     store::{same_name, PlanStore},
     words, Plan, RunDownPositions, Step, Until, Wind,
 };
@@ -27,7 +27,6 @@ const NEW_TILE_H: f32 = 140.0;
 /// A row's menus' and fields' widths, points.
 const KIND_W: f32 = 130.0;
 const SETTING_W: f32 = 120.0;
-const POSITIONS_W: f32 = 150.0;
 /// The gap within line 2's groups, label to field; twice it between groups
 /// (Hugh 199).
 const LINE_2_GAP: f32 = 8.0;
@@ -37,6 +36,8 @@ const NUMBER_W: f32 = 48.0;
 const NOTE_W: f32 = 120.0;
 const TIMING_W: f32 = 48.0;
 
+/// The picker's hover on a step with no positions yet.
+const PICK_HINT: &str = "The positions the stand turns the watch through in this step";
 /// The plan name field's hover, and why an empty one isn't kept.
 const NAME_HINT: &str = "The plan's name, as the Test Plan pane's Plan menu lists it";
 const NEEDS_NAME: &str = "Give the plan a name";
@@ -64,7 +65,7 @@ impl Plans {
             self.error = Some((name.to_string(), NO_SETTINGS_FOLDER.into()));
             return None;
         };
-        match PlanStore::update_at(&path, change) {
+        match PlanStore::update_filled(&path, &self.test_positions, change) {
             Ok((out, store)) => {
                 self.error = None;
                 self.keep(Ok(store));
@@ -95,8 +96,6 @@ impl TimegrapherApp {
         let ctx = CardCtx {
             names: self.position_names,
             timings: self.plan_timings(),
-            list: self.reserve_cycle_positions(&RunDownPositions::CycleList),
-            list_n: self.positions_list_n(),
         };
         let mut asked = None;
         let mut new_plan = false;
@@ -215,14 +214,11 @@ impl TimegrapherApp {
     }
 }
 
-/// What every card reads: position names, the app's timings for a step
-/// added, and the Positions Test's list.
+/// What every card reads: position names, and the app's timings for a step
+/// added.
 pub(super) struct CardCtx {
     pub(super) names: position::Names,
     pub(super) timings: (f64, f64),
-    pub(super) list: Vec<CorePosition>,
-    /// How many stops that list has, unnamed ones too.
-    pub(super) list_n: usize,
 }
 
 /// New Plan's dashed tile; whether it was pressed.
@@ -413,13 +409,13 @@ fn step_row(
                     egui::Label::new(number),
                 );
                 step_kind_menu(ui, (c, i), step, ctx.timings);
-                step_setting_menu(ui, (c, i), step, ctx.names);
+                step_setting_menu(ui, (c, i), step, plan, ctx.names);
             });
         });
     });
     // Line 2, one line under the kind: a Cycle's Until, then Settle and
     // Each Position.
-    let verticals = verticals_of(step, &ctx.list);
+    let verticals = verticals_of(step);
     // Under the kind: line 1's own spacing, taken before line 2's.
     let indent = ROW_NUMBER_W + ui.spacing().item_spacing.x;
     ui.horizontal(|ui| {
@@ -446,20 +442,19 @@ fn step_row(
     asked
 }
 
-/// Whether a Cycle `step`'s Until reads verticals (its menu's words),
-/// its positions read with the Positions Test's `list` (Vernon 357).
-pub(super) fn verticals_of(step: &Step, list: &[CorePosition]) -> bool {
+/// Whether a Cycle `step`'s Until reads verticals (its menu's words).
+pub(super) fn verticals_of(step: &Step) -> bool {
     let Step::Cycle { positions, .. } = step else {
         return false;
     };
-    plan::until::reads_verticals(&positions.positions(CorePosition::CH, list))
+    plan::until::reads_verticals(&positions.positions(CorePosition::CH))
 }
 
 /// The lines core has under step `i`: a 24 Hours After step's, and a
 /// fall's that has no full-wind visit before it.
 fn row_lines(plan: &Plan, i: usize, ctx: &CardCtx) -> Vec<String> {
-    let holds = words::holds_line(plan, i, ctx.list_n);
-    let reference = words::reference_line(plan, i, &ctx.list, ctx.list_n, ctx.names);
+    let holds = words::holds_line(plan, i);
+    let reference = words::reference_line(plan, i, ctx.names);
     holds.into_iter().chain(reference).collect()
 }
 
@@ -534,107 +529,75 @@ pub(super) fn kinds(timings: (f64, f64)) -> [Step; 3] {
     [
         Step::positions_test(Wind::FullWind),
         Step::dynamic_poise(),
-        Step::cycle(RunDownPositions::Current, Until::Stops),
+        Step::cycle(RunDownPositions::CycleSix, Until::Stops),
     ]
     .map(|s| s.timed(settle_s, each_s))
 }
 
-/// The settings a test step of `step`'s kind may take, as its setting
-/// menu offers them, keeping its timings; a Cycle has menus of its own,
-/// and a Dynamic Poise none (#3284).
-fn settings_of(step: &Step) -> Vec<Step> {
-    let (settle_s, each_s) = step.timings();
-    let steps: Vec<Step> = match step {
-        Step::PositionsTest { .. } => [Wind::FullWind, Wind::DayAfter]
-            .map(Step::positions_test)
-            .to_vec(),
-        Step::DynamicPoise { .. } | Step::Cycle { .. } => Vec::new(),
-    };
-    steps
-        .into_iter()
-        .map(|s| s.timed(settle_s, each_s))
-        .collect()
-}
-
-/// Row `(c, i)`'s setting menu: a Positions Test's wind, or a Cycle's
-/// positions. A Dynamic Poise has no choice: its eight stops, as words
-/// (#3284).
+/// Row `(c, i)`'s settings on line 1: a Positions Test's wind, then the
+/// picker of its positions, or for 24 Hours After whose they are; a
+/// Cycle's picker. A Dynamic Poise has no choice: its eight stops, as
+/// words (#3284).
 fn step_setting_menu(
     ui: &mut egui::Ui,
     (c, i): (usize, usize),
     step: &mut Step,
+    plan: &Plan,
     names: position::Names,
 ) {
-    if let Step::Cycle { positions, .. } = step {
-        return positions_menu(ui, (c, i), positions, names);
+    match step {
+        Step::DynamicPoise { .. } => {
+            // At the menus' left, its words where a menu's would start
+            // (Hugh 199 and Walter on #3287).
+            let size = egui::vec2(SETTING_W, ui.spacing().interact_size.y);
+            let layout = egui::Layout::left_to_right(egui::Align::Center);
+            ui.allocate_ui_with_layout(size, layout, |ui| {
+                ui.add_space(ui.spacing().button_padding.x);
+                ui.label(words::settings_line(step, names));
+            });
+            return;
+        }
+        Step::PositionsTest { .. } => wind_menu(ui, (c, i), step),
+        Step::Cycle { .. } => {}
     }
-    if let Step::DynamicPoise { .. } = step {
-        // At the menus' left, its words where a menu's would start
-        // (Hugh 199 and Walter on #3287).
-        let size = egui::vec2(SETTING_W, ui.spacing().interact_size.y);
-        let layout = egui::Layout::left_to_right(egui::Align::Center);
-        ui.allocate_ui_with_layout(size, layout, |ui| {
-            ui.add_space(ui.spacing().button_padding.x);
-            ui.label(words::settings_line(step, names));
-        });
+    if let Some(line) = words::positions_of_step(plan, i) {
+        let pal = theme::pal(ui);
+        ui.label(RichText::new(line).color(pal.text_secondary));
         return;
     }
-    let mut picked = None;
-    egui::ComboBox::from_id_salt(("plan step setting", c, i))
-        .selected_text(words::settings_line(step, names))
-        .width(SETTING_W)
-        .show_ui(ui, |ui| {
-            for s in settings_of(step) {
-                let words = words::settings_line(&s, names);
-                if ui.selectable_label(s == *step, words).clicked() {
-                    picked = Some(s);
-                }
-            }
-        });
-    if let Some(s) = picked {
-        *step = s;
+    let Some(ps) = step.own_positions().map(RunDownPositions::picked) else {
+        return;
+    };
+    let id = egui::Id::new(("plan step positions", c, i));
+    let shown = picks::button(&ps, names);
+    let hover = if ps.is_empty() {
+        PICK_HINT.into()
+    } else {
+        picks::hover(&ps, names)
+    };
+    if let Some(ps) = position_picker::picker(ui, id, (&shown, &hover), (&ps, names), |_| {}) {
+        step.set_positions(picks::kept(&ps));
     }
 }
 
-/// The positions a Cycle's menu offers: the one held when it starts,
-/// each of the six alone, the six in turn, and the Positions Test's list.
-fn position_choices() -> Vec<RunDownPositions> {
-    std::iter::once(RunDownPositions::Current)
-        .chain(
-            CorePosition::ALL
-                .iter()
-                .map(|p| RunDownPositions::One(p.code().to_string())),
-        )
-        .chain([RunDownPositions::CycleSix, RunDownPositions::CycleList])
-        .collect()
-}
-
-/// A Cycle's positions menu, in core's words for a Cycle row, as wide
-/// as its widest item so none is cut (Hugh 199).
-fn positions_menu(
-    ui: &mut egui::Ui,
-    (c, i): (usize, usize),
-    positions: &mut RunDownPositions,
-    names: position::Names,
-) {
-    let choices = position_choices();
-    let widest = (choices.iter().chain([&*positions]))
-        .map(|p| text_width(ui, &words::cycle_positions(p, names)))
-        .fold(POSITIONS_W, f32::max);
-    let mut picked = None;
-    egui::ComboBox::from_id_salt(("plan cycle positions", c, i))
-        .selected_text(words::cycle_positions(positions, names))
-        .width(widest + ui.spacing().icon_width + ui.spacing().item_spacing.x)
+/// Row `(c, i)`'s wind menu, a Positions Test's: picked anew, the step
+/// keeps its timings.
+fn wind_menu(ui: &mut egui::Ui, (c, i): (usize, usize), step: &mut Step) {
+    let Step::PositionsTest { wind, .. } = *step else {
+        return;
+    };
+    let mut picked = wind;
+    egui::ComboBox::from_id_salt(("plan step setting", c, i))
+        .selected_text(words::wind_name(wind))
+        .width(SETTING_W)
         .show_ui(ui, |ui| {
-            for p in choices {
-                let w = words::cycle_positions(&p, names);
-                if ui.selectable_label(p == *positions, w).clicked() {
-                    picked = Some(p);
-                }
+            for w in [Wind::FullWind, Wind::DayAfter] {
+                ui.selectable_value(&mut picked, w, words::wind_name(w));
             }
         });
-    if let Some(p) = picked {
-        *positions = p;
+    if picked != wind {
+        let (settle_s, each_s) = step.timings();
+        *step = Step::positions_test(picked).timed(settle_s, each_s);
     }
 }
 
@@ -750,7 +713,7 @@ pub(super) enum RowAsk {
 }
 
 /// Row `i` of `rows` moved up, down or taken out, as a row's ↑, ↓ and
-/// Remove ask: a plan's steps, My List's stops.
+/// Remove ask: a plan's steps.
 pub(super) fn ask_rows<T>(rows: &mut Vec<T>, i: usize, a: RowAsk) {
     match a {
         RowAsk::Up if i > 0 => rows.swap(i, i - 1),

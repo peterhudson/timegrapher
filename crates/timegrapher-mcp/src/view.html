@@ -562,6 +562,8 @@ function stripCards(strip) {
   // Average Over (core live::LiveAnalyzer::trend).
   const average = Number.isFinite(strip.average_s) ? `${num(strip.average_s, 0)} s average` : "";
   const over = (hint) => average ? `${hint}, ${average}` : hint;
+  // Core's words where a figure is read over longer than that average.
+  const notes = strip.span_notes || {};
   const cards = [];
   if (has("rate")) {
     const clock = Number.isFinite(strip.clock_ppm) ? `${signed(strip.clock_ppm, BASE_DIGITS.clock)} ppm` : "";
@@ -571,7 +573,9 @@ function stripCards(strip) {
     })]);
   }
   if (has("amplitude")) {
-    cards.push(["Amplitude", over("The amplitude over the whole recording, from the ticks and tocks"), lineChart({
+    cards.push(["Amplitude", notes.amplitude
+      ? `The amplitude over the whole recording, from the ticks and tocks. ${esc(notes.amplitude)}`
+      : over("The amplitude over the whole recording, from the ticks and tocks"), lineChart({
       title: "Amplitude", time: true, legend: has("amplitude_tick") || has("amplitude_tock"), yRange: range("amplitude"), unit: "°", decimals: 0,
       series: [
         { name: "Average Amplitude", color: "--amplitude", points: strip.amplitude },
@@ -581,7 +585,11 @@ function stripCards(strip) {
     })]);
   }
   if (has("beat_error_unlock") || has("beat_error_drop") || has("beat_error_unknown")) {
-    cards.push(["Beat Error", over("The beat error over the whole recording"), lineChart({
+    // The average is the drop's alone where the unlock is read over longer.
+    const base = "The beat error over the whole recording";
+    const unlock = has("beat_error_unlock") && notes.unlock;
+    const drop = average && has("beat_error_drop") ? `, ${average} from the drop` : "";
+    cards.push(["Beat Error", unlock ? `${base}${drop}. ${esc(unlock)}` : over(base), lineChart({
       title: "Beat Error", time: true, legend: has("beat_error_unknown") || (has("beat_error_unlock") && has("beat_error_drop")), yRange: range("beat_error"), unit: " ms", decimals: 2,
       series: [
         { name: "Source not recorded", color: "--beat-error", dash: "dotted", points: strip.beat_error_unknown || [] },
@@ -661,7 +669,7 @@ function rateBasis(corrected, from) {
   return `corrected for the sound card's clock${from ? ` (${from})` : ""}`;
 }
 
-function recordingView(doc, extra, limits, noBeat, pm) {
+function recordingView(doc, extra, limits, noBeat, pm, notCounted) {
   pm = pm || {};
   const name = fileName(doc);
   // No beat rate where none was heard or set (analyze/3, #2378).
@@ -685,7 +693,7 @@ function recordingView(doc, extra, limits, noBeat, pm) {
     rate: rate.value, ratePm: pm.rate, beatErrorPm: pm.beat_error, digits: pm.digits, rateNote: rateNote.join("<br>"),
     amplitude: doc.amplitude_deg, amplitudePm: pm.amplitude, even: doc.amplitude_even_deg, odd: doc.amplitude_odd_deg,
     unlock: doc.beat_error_unlock_ms, drop: o.beat_error_ms, source: doc.beat_error_source,
-    beats: doc.beats_found, jitter: Number.isFinite(doc.jitter_us) ? doc.jitter_us : o.jitter_us,
+    beats: doc.beats_found, notCounted, jitter: Number.isFinite(doc.jitter_us) ? doc.jitter_us : o.jitter_us,
   });
   return html + recordingCards(doc, extra, limits, o.beat_error_ms);
 }
@@ -713,7 +721,7 @@ function readingTiles(f) {
     ${tile("Rate", "--rate", signed(f.rate, d.rate), typeof f.ratePm === "string" ? `± ${esc(f.ratePm)} seconds per day` : "seconds per day", f.rateNote)}
     ${tile("Amplitude", "--amplitude", num(f.amplitude, d.amplitude), typeof f.amplitudePm === "string" ? `± ${esc(f.amplitudePm)}°` : "", sides, "°")}
     ${tile("Beat Error", "--beat-error", num(abs(be), d.beat_error), chosen.source === "unlock" && typeof f.beatErrorPm === "string" ? `± ${esc(f.beatErrorPm)} milliseconds` : "milliseconds", beNote)}
-    ${tile("Beats", "", esc(f.beats), "", Number.isFinite(f.jitter) ? `jitter ${num(f.jitter, d.jitter)} µs` : "")}
+    ${f.notCounted ? tile("Beats", "", "–", "", esc(f.notCounted)) : tile("Beats", "", esc(f.beats), "", Number.isFinite(f.jitter) ? `jitter ${num(f.jitter, d.jitter)} µs` : "")}
   </div>`;
 }
 
@@ -894,8 +902,8 @@ function positionLineChart(line, id) {
   const plotW = W - L - R;
   const sx = (v) => L + (v - lo) / (hi - lo) * plotW;
   // The averages' names in a lane of one row above the plot, joined to
-  // their lines (marks::lane_above_one): three names slide along the row,
-  // so no leader passes another name (Walter on #1742).
+  // their lines (marks::lane_above_stack): the names keep their lines'
+  // order, so no two leaders cross (#2999).
   const T = 4 + (line.averages.length ? MARKS.LANE_GAP + MARKS.ROW_H : 0);
   const groups = [...new Set(line.lanes.map((l) => l.group))];
   const plotH = LANE_H * (groups.length + line.lanes.length);
@@ -1784,8 +1792,8 @@ function markText(x, y, name, rank, extra = "") {
 // named in a lane of two rows above it, each name joined to its line by a
 // short stroke of the line's colour, with an angled leader where it had
 // to slide. Each line and its name say its hover. With `one`,
-// marks::lane_above_one: a lane of one row, for a plot that names only a
-// few lines, where a name slides along the row (markPlaceRow).
+// marks::lane_above_stack: a lane of one row, for a plot that names only a
+// few lines, where the names keep their lines' order (markStackNames).
 // chart_scale::NAME_ROW_OUT: the pitch of a lane's second row above a plot.
 function rowOut() { return (WHEEL_WORDS || {}).name_row_out; }
 // How many rows the lane above a plot takes for `lines`: one, or two where
@@ -1800,7 +1808,7 @@ function laneAbove(lines, sx, L, T, plotW, one) {
   const seen = lines.filter((l) => sx(l.x) >= L && sx(l.x) <= L + plotW);
   const names = seen.map((l) => [sx(l.x), markWidth(l.name, l.rank), l.rank]);
   const placed = one
-    ? markPlaceRow(names, L + 2, L + plotW - 2).map((a) => [a, 0])
+    ? markStackNames(names, L + 2, L + plotW - 2).map((a) => [a, 0])
     : markPlace(names, L + 2, L + plotW - 2, []);
   let strokes = "", boxes = "";
   seen.forEach((l, i) => {
@@ -2713,15 +2721,22 @@ function seriesView(doc, extra, limits, seriesLimits) {
 function positionName(p) { return ((POSITIONS || {})[p] || [p, p || ""])[1]; }
 
 let live = null;
+// What the page opens on, before any result.
+const WAITING = document.getElementById("root").innerHTML;
 
 function toolInput(args) {
   // Each call starts afresh: an earlier call's live state never carries on (#1887).
   if (live && live.timer) clearTimeout(live.timer);
+  const framed = live && !last;
   live = null;
   // Only a recording has a live view; the other tools draw their result.
   // It records into a `folder`, or into a new test under a library `watch`.
   const into = typeof args.folder === "string" || typeof args.watch === "string";
-  if (typeof args.position !== "string" || !into) return;
+  if (typeof args.position !== "string" || !into) {
+    // Its result comes later: until then, not the last call's live frame (#1916).
+    if (framed) document.getElementById("root").innerHTML = WAITING;
+    return;
+  }
   live = { position: args.position, seconds: Number.isFinite(args.seconds) ? args.seconds : 120, doc: null, failures: 0, seen: false };
   last = null;
   redraw();
@@ -2901,7 +2916,7 @@ function redraw() {
     const text = (last.content || []).map((c) => c.text || "").join("\n");
     html = `<div class="card notice"><b>No Reading</b>${esc(text || "The tool returned nothing to draw.")}</div>`;
   } else if (doc.schema.startsWith("timegrapher.analyze/")) {
-    html = recordingView(doc, extra, limits, noBeat, last._meta && last._meta["timegrapher/pm"]);
+    html = recordingView(doc, extra, limits, noBeat, last._meta && last._meta["timegrapher/pm"], last._meta && last._meta["timegrapher/beats_not_counted"]);
   } else if (doc.schema.startsWith("timegrapher.session/")) {
     html = sessionView(doc, limits, last._meta && last._meta["timegrapher/reserve"], last._meta && last._meta["timegrapher/pm"]);
   } else if (doc.schema.startsWith("timegrapher.profile/")) {

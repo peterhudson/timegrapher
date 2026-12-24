@@ -346,6 +346,11 @@ pub enum Wait {
     /// A stopped take or an opened recording with no beat in the stretch
     /// read: a fact, not a wait (Hugh on #2036).
     NoBeatsHeard,
+    /// A stopped take or an opened recording whose stretch read holds a
+    /// watch's beats, but no run of them of [`crate::timing::MIN_PIECE_S`]
+    /// between masks and breaks to fit: a fact, never
+    /// [`Wait::NoBeatsHeard`] over beats (Norm 262, Hugh 215 on #3698).
+    NoRun,
     /// The beats at the moment shown were heard at `heard`, another beat
     /// rate than the `read_at` the take is read at: another watch's
     /// ([`Caveat::OtherRateHeard`], #3450), or those of a stopped or opened
@@ -400,14 +405,20 @@ pub const WAITING_FOR_BEATS: &str = "Waiting for Beats";
 /// [`WAITING_FOR_BEATS`] (Hugh on #2036).
 pub const WAITING_FOR_MORE_BEATS: &str = "Waiting for More Beats";
 
+/// The heading of [`Wait::NoRun`] (Hugh 215 on #3698).
+const NO_RUN_TITLE: &str = "Too Few Beats in a Row";
+
 /// A wait's shorter words, where its title is too wide for the figure's
 /// place at its own size: "More Beats" for [`WAITING_FOR_MORE_BEATS`]
 /// (Hugh on #2036), "Under 10 s" for [`Wait::ShortHeard`] (Hugh on
-/// #2066), "Not Used" for a test's time not used ([`Wait::NotUsed`]). None
+/// #2066), "Too Few Beats" for [`Wait::NoRun`], "Not Used" for a test's time not used ([`Wait::NotUsed`]). None
 /// for a title with no shorter form.
 pub fn wait_short_title(title: &str) -> Option<String> {
     if title == WAITING_FOR_MORE_BEATS {
         return Some("More Beats".into());
+    }
+    if title == NO_RUN_TITLE {
+        return Some("Too Few Beats".into());
     }
     if title.starts_with("Not Used for ") {
         return Some("Not Used".into());
@@ -436,6 +447,7 @@ impl Wait {
             Wait::Analysing => "Analysing".into(),
             Wait::NotListening => "Not Listening".into(),
             Wait::NoBeatsHeard => "No Beats Heard".into(),
+            Wait::NoRun => NO_RUN_TITLE.into(),
             Wait::OtherRate { heard, .. } => format!("{heard} bph Heard"),
             Wait::Masked => "Masked".into(),
             Wait::NotUsed { mark } => mark.into(),
@@ -480,10 +492,17 @@ impl Wait {
             Wait::NoBeatsHeard => {
                 "The figures need a watch's beats: none were heard in this stretch.".into()
             }
+            Wait::NoRun => {
+                let run = crate::figure_text::duration_text(crate::timing::MIN_PIECE_S);
+                format!(
+                    "Beats were heard in the stretch these cards read, but no run of them \
+                     lasted {run} without a mask or a break. A run of {run} there gives the \
+                     figures."
+                )
+            }
             Wait::OtherRate { heard, read_at } => format!(
                 "The figures are read at {read_at} bph, and the beats here were heard at \
-                 {heard} bph. To read them, set the beat rate to {heard} in the \
-                 opened take."
+                 {heard} bph. To read them, set the beat rate to {heard}."
             ),
             Wait::Masked => "This moment is masked: nothing in a masked stretch is read.".into(),
             Wait::NotUsed { .. } => {
@@ -925,7 +944,7 @@ fn other_rate_text(heard: u32, (from_s, to_s): (f64, f64)) -> String {
     format!(
         "From {} to {} beats were heard at {heard} bph, not at the beat rate the take \
          is read at, so they are left out of the readings. To read them, set the \
-         beat rate to {heard} in the opened take.",
+         beat rate to {heard}.",
         crate::figure_text::duration_text(from_s),
         crate::figure_text::duration_text(to_s)
     )
@@ -2158,6 +2177,22 @@ mod tests {
         assert_eq!(wait_short_title("Before Test"), None);
     }
 
+    /// Beats with no run long enough to fit say so (Hugh 215 on #3698).
+    #[test]
+    fn beats_with_no_run_to_fit_say_so() {
+        let w = super::Wait::NoRun;
+        assert_eq!(w.title(), "Too Few Beats in a Row");
+        assert_eq!(
+            wait_short_title(&w.title()).as_deref(),
+            Some("Too Few Beats")
+        );
+        assert_eq!(
+            w.text(),
+            "Beats were heard in the stretch these cards read, but no run of them lasted 10 s \
+             without a mask or a break. A run of 10 s there gives the figures."
+        );
+    }
+
     /// Beats heard at another rate than the one read at say both, whichever
     /// caveat they come from (#3450, #3566).
     #[test]
@@ -2170,7 +2205,7 @@ mod tests {
         assert_eq!(
             w.text(),
             "The figures are read at 18000 bph, and the beats here were heard at 28800 bph. To \
-             read them, set the beat rate to 28800 in the opened take."
+             read them, set the beat rate to 28800."
         );
     }
 
