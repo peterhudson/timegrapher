@@ -1023,7 +1023,9 @@ beat is found. With nothing heard at all, one card says so in the
 strip's place. With beats heard but no faint dots to draw, that card
 gives the no-regular-beat sentence, with its reason's hover as on the
 cards: while listening it
-says the readings and charts appear once a regular beat is found; once
+says the readings and charts appear once a regular beat is found, or,
+where the watch is heard at another beat rate than the one set, to set that
+rate on the Calibre card or check that the right watch is picked (#3743); once
 stopped or opened, that no regular beat was found anywhere in the
 take (#2119).
 
@@ -3717,7 +3719,10 @@ back, as the Tick Tock Profile says it; while listening at the newest
 moment the settle's count shows instead (#3300); "Position Not
 Known" where it was heard before the station's stand had turned the watch
 to a position (#3449); and "21600 bph Heard"
-where it is in another watch's part of the take, at that beat rate (#3450). On a test's take opened,
+where it is in another watch's part of the take, at that beat rate (#3450),
+or at the end of a take whose last position holds only that watch, or
+under 10 s of the take's own, though the strip stops short of its part
+(#3723). On a test's take opened,
 a moment the test didn't use reads as the strip names it, "Not Used for
 Positions Test" ("Not Used" where that doesn't fit) or "Before Test",
 never a settle (#3392, #3684); with the strip not moved back, the cards
@@ -3875,7 +3880,8 @@ A stopped, saved or opened take is read at one beat rate, on Auto that of
 the watch heard the longest as you listened, which its `session.json` keeps.
 A sound file on its own is read at the rate Auto finds in it. A part of 10 s or more where another watch is
 heard at another beat rate is left out of the readings, as a mask is, and
-named with its times. A card there says that beat rate where a figure would
+named with its times; a Positions Test's table says how much of a position
+that was, "Dial Down (DD): 40 s heard at 21600 bph left out" (#3723). A card there says that beat rate where a figure would
 be ("21600 bph Heard"). To read the other watch, set the beat rate to its
 own in the opened take: then the first one's part is left out and named. A watch at twice or
 half the take's beat rate can't be told apart. A take kept as its analysis
