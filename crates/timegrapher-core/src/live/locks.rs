@@ -331,7 +331,7 @@ impl LiveAnalyzer {
         let guess = self.guess_held(buf, to);
         // The locked rate or a whole fraction of it is the same watch, one
         // side of it gone quiet, say, not another.
-        if bph % guess == 0 {
+        if bph.is_multiple_of(guess) {
             return false;
         }
         // The beats found at the rate guessed, not the lock's numbered
@@ -362,7 +362,7 @@ impl LiveAnalyzer {
             .and_then(|r| crate::timing::OffStandard::nearest_in_reach(guess, r));
         let another = good as f64 >= LOCK_GOOD_SHARE * slots
             && by_timing::timing_hears_peaks(&peaks, guess, to, &self.pass_cuts(to))
-            && near.is_some_and(|n| bph % n != 0);
+            && near.is_some_and(|n| !bph.is_multiple_of(n));
         if another {
             self.other_rate_due = to + measure::SHORT_SPAN_S;
         }
