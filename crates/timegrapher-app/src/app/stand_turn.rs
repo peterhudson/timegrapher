@@ -38,6 +38,7 @@ use timegrapher_core::position_names::PositionNames;
 use timegrapher_core::power_reserve::LeftOut;
 use timegrapher_core::stand::bench::Details;
 use timegrapher_core::stand::live::Live;
+use timegrapher_core::stand::note::Fault;
 use timegrapher_core::stand::pairing::StandId;
 use timegrapher_core::stand::setup;
 use timegrapher_core::stand::turn::Turner;
@@ -62,9 +63,8 @@ pub(crate) trait Drive: Send {
     fn turn(&mut self, stop: Stop) -> Result<(), String>;
     /// A reading starts: both servos read.
     fn reading_starts(&mut self) -> Result<(), String>;
-    /// The reading of the position labelled `label` ends: core's note
-    /// when the stand moved during it.
-    fn reading_ends(&mut self, label: &str) -> Option<String>;
+    /// The reading ends: core's fault when it is flagged.
+    fn reading_ends(&mut self) -> Option<Fault>;
     /// Whether the person has said the stand matches its drawing since
     /// the app last lost track of it (core's [`Turner::confirmed`]).
     fn confirmed(&self) -> bool;
@@ -108,8 +108,8 @@ impl Drive for Turner {
     fn reading_starts(&mut self) -> Result<(), String> {
         Turner::reading_starts(self)
     }
-    fn reading_ends(&mut self, label: &str) -> Option<String> {
-        Turner::reading_ends(self, label)
+    fn reading_ends(&mut self) -> Option<Fault> {
+        Turner::reading_ends(self)
     }
     fn confirmed(&self) -> bool {
         Turner::confirmed(self)
@@ -145,9 +145,9 @@ impl Drive for Turner {
 enum Ask {
     Turn(Stop),
     Start,
-    /// End the reading open: of step `step`, labelled `label`, to note;
-    /// `None` for one given up (Restart, Pause), whose note isn't kept.
-    End(Option<(usize, String)>),
+    /// End the reading open: of this step, to note; `None` for one given
+    /// up (Restart, Pause), whose fault isn't kept.
+    End(Option<usize>),
     /// A cycled run's visit starts to be measured, its Settle over: read
     /// both servos (#3415).
     VisitStarts,
@@ -181,7 +181,7 @@ enum Answer {
     /// why: its torque is off, and it does nothing more.
     Failed(String),
     /// Step `step`'s reading ended, with core's note when flagged.
-    Ended(usize, Option<String>),
+    Ended(usize, Option<Fault>),
     /// Core refused to start the reading, and why: the stand isn't at the
     /// position (Norm 200 on #3182). Its torque is off, and it does
     /// nothing more.
@@ -320,8 +320,8 @@ impl Drive for Port {
             None => Err(self.why()),
         }
     }
-    fn reading_ends(&mut self, label: &str) -> Option<String> {
-        self.stand.as_mut().and_then(|s| s.reading_ends(label))
+    fn reading_ends(&mut self) -> Option<Fault> {
+        self.stand.as_mut().and_then(|s| s.reading_ends())
     }
     fn confirmed(&self) -> bool {
         self.stand.as_ref().is_some_and(|s| s.confirmed())
@@ -721,10 +721,9 @@ fn run_port(
                 last
             }
             Ask::End(of) => {
-                let label = of.as_ref().map_or("", |(_, l)| l.as_str());
-                let note = stand.reading_ends(label);
+                let fault = stand.reading_ends();
                 match of {
-                    Some((step, _)) => Answer::Ended(step, note),
+                    Some(step) => Answer::Ended(step, fault),
                     None => continue,
                 }
             }
@@ -1389,9 +1388,9 @@ impl TimegrapherApp {
         // that it stopped: the test's doing, not the stand's (Vernon 333).
         let held = (self.bench.test.stand.as_ref()).is_some_and(|s| s.asks.is_some());
         match a {
-            Answer::Ended(step, Some(note)) => {
+            Answer::Ended(step, Some(fault)) => {
                 if let Some(t) = self.bench.test.guided.as_mut() {
-                    t.note_stand(step, note);
+                    t.note_stand(step, fault);
                 }
             }
             Answer::Ended(_, None) => {}
@@ -1525,7 +1524,7 @@ impl TimegrapherApp {
             return self.stopped_before_begun(name, &why, measured);
         }
         self.stop_test();
-        self.error(format!(
+        self.stand_error(format!(
             "The {name} stopped\n{}",
             reserve_cycle::couldnt_turn(&why)
         ));
@@ -1654,7 +1653,7 @@ fn follow_reading(stand: &mut TestStand, test: &guided::Test, phase: guided::Pha
     match stand.reading {
         Some(step) if !measuring || step != test.step => {
             let measured = test.stretches().len() > step;
-            stand.ask(Ask::End(measured.then(|| (step, test.row_label(step)))));
+            stand.ask(Ask::End(measured.then_some(step)));
             stand.reading = None;
         }
         _ => {}
