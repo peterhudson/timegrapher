@@ -15,11 +15,25 @@ impl TimegrapherApp {
             });
             let d = export::dialog(pane.title(), dir.as_deref());
             self.pick(Picker::one(d, Pick::Save, move |a, path| {
-                let path = export::png_unless_named(path);
-                a.bench.panes_view.export_dir = path.parent().map(Path::to_path_buf);
-                a.start_export(pane, path);
+                a.export_to(pane, path);
             }));
         }
+    }
+
+    /// Save `pane`'s picture where the dialog's `typed` says. The dialog
+    /// asked before it replaced that name, not the one `.png` is added
+    /// to: a file there already is left, saying so (#3651).
+    pub(super) fn export_to(&mut self, pane: Pane, typed: PathBuf) {
+        let path = export::png_unless_named(typed.clone());
+        self.bench.panes_view.export_dir = path.parent().map(Path::to_path_buf);
+        if path != typed && path.exists() {
+            let name = (path.file_name().unwrap_or_default()).to_string_lossy();
+            return self.error(format!(
+                "{name} is already there\nNothing was exported. Type another name, or {name} \
+                 whole to replace it."
+            ));
+        }
+        self.start_export(pane, path);
     }
 
     /// Draw `pane` for a picture on the next frames and save it to `path`.
@@ -153,7 +167,7 @@ impl TimegrapherApp {
 /// screenshot of it.
 pub(super) struct PaneExport {
     pub(super) pane: Pane,
-    path: PathBuf,
+    pub(super) path: PathBuf,
     /// Where the pane was drawn, once it has been.
     pub(super) rect: Option<egui::Rect>,
     /// Whether the screenshot has been asked for.

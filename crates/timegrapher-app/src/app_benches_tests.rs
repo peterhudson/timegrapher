@@ -133,6 +133,41 @@ fn a_bench_not_on_show_records_without_frames() {
     assert_eq!(saved[0], 0.0, "the bench on show heard nothing");
 }
 
+/// With no backlog the listening rests between its turns, and the app is
+/// free while it does (#3603): a window that looks at it every 5 ms looks
+/// many times for each turn. A listening that never rested, or kept the
+/// app while it rested, has had a turn at almost every look.
+#[test]
+fn listening_with_no_backlog_rests_and_leaves_the_app_free() {
+    let shell = crate::pump::Shell::new(two_benches());
+    // Whether the listening had a turn since the last look: each turn writes
+    // over the fault put here.
+    let had_a_turn = || {
+        let mut a = shell.app();
+        let had = a.awake_fault.is_none();
+        a.awake_fault = Some("no turn since".into());
+        had
+    };
+    let deadline = Instant::now() + Duration::from_secs(30);
+    // The rest before the first turn holds nothing: counted from there.
+    had_a_turn();
+    while !had_a_turn() {
+        assert!(Instant::now() < deadline, "no turn in 30 s");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let (mut looks, mut turns) = (0, 0);
+    while turns < 5 {
+        assert!(Instant::now() < deadline, "{turns} turns in 30 s");
+        if had_a_turn() {
+            turns += 1;
+        }
+        looks += 1;
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    drop(shell);
+    assert!(looks >= 3 * turns, "{looks} looks at {turns} turns");
+}
+
 /// A take recorded on a bench not on show can't be deleted, moved or kept
 /// as its analysis from the Watches view, and the Watches folder holding
 /// it can't be moved, as for the bench on show (#1862).

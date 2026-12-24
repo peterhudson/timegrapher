@@ -919,6 +919,39 @@ fn a_file_dialog_lets_listening_carry_on_while_it_is_open() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Export adds `.png` to a name without `.png` or `.svg` at its end. A
+/// file already there under the whole name, which the dialog never asked
+/// about, is left, saying so; typed whole, it is replaced (#3651).
+#[test]
+fn an_exported_picture_never_replaces_a_file_not_asked_about() {
+    use crate::export::png_unless_named as named;
+    for (typed, saved) in [
+        ("strip", "strip.png"),
+        ("strip.PNG", "strip.PNG"),
+        ("strip.svg", "strip.svg"),
+        ("strip.jpg", "strip.jpg.png"),
+        ("Müller 23.12.2026", "Müller 23.12.2026.png"),
+    ] {
+        assert_eq!(named(PathBuf::from(typed)), PathBuf::from(saved));
+    }
+    let dir = std::env::temp_dir().join(format!("otg-export-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("there.png"), "kept").unwrap();
+    let mut app = synthetic(2.0, 0.0);
+    let mut to = |typed: &str| {
+        app.message = None;
+        app.export_to(Pane::Scope, dir.join(typed));
+        let to = app.bench.panes_view.export.take().map(|e| e.path);
+        (to, app.message.take().map(|m| m.0))
+    };
+    assert_eq!(to("new"), (Some(dir.join("new.png")), None));
+    let (none, said) = to("there");
+    assert_eq!(none, None);
+    assert!(said.unwrap().starts_with("there.png is already there\n"));
+    assert_eq!(to("there.png"), (Some(dir.join("there.png")), None));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A session file is put in place whole: the new text replaces the old
 /// with nothing left beside it, and a write that can't land says where
 /// and leaves nothing behind either (#1286).
