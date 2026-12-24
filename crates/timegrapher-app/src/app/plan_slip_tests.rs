@@ -752,6 +752,9 @@ fn a_plan_started_after_a_stand_stop_runs() {
         b.until(T0 + H, "the next run began", |a| a.reserve_running());
         hear_run(&mut b, 3, 0, T0 + H);
         assert!(b.app.plan_running_at(T0 + H), "{tag}: {}", message(&b));
+        // Its thread takes the turn up in its own time.
+        let log = Arc::clone(&b.log);
+        b.until(T0 + H, "it turned", |_| !log.lock().unwrap().is_empty());
         assert_eq!(b.turns().first(), Some(&turn(Position::DialUp)), "{tag}");
     }
 }
