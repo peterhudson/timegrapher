@@ -167,7 +167,7 @@ const PICK_HINT: &str =
     "Keep the stands heard, then pick this stand's station by hand in Settings › Stations";
 const NO_MIC: &str = "No free microphone to listen on. Plug one in, or stop a watch's take.";
 /// Under the question once the E-STOP stopped Find Pairs.
-const STOPPED: &str = "The E-STOP stopped Find Pairs. Nothing was paired.";
+const STOPPED: &str = "The E-STOP stopped Find Pairs.";
 /// Under the question while the E-STOP holds a stand.
 const HELD: &str = "Held by E-STOP. To find pairs, click Not Now, then All Clear…";
 
