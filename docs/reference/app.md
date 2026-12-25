@@ -3658,10 +3658,12 @@ says why as Listen starts, and so does the hover on "Not saved" (#3844). The Wat
   input it sets the switch to match, since a stand turns it back on each
   time it is plugged in, and it reads it back: where the microphone
   reports otherwise, the row's caption says so in place of the warning to
-  keep it off. On a Mac the
-  request reaches every USB microphone's switch at once, so it is sent
-  only when the input's own switch needs changing. The switch is hidden
-  for an input without one, such as a built-in microphone.
+  keep it off. On a Mac the switch is that of the microphone plugged in
+  where the input's id says (`UsbAgc::is_input`), or else the only one of
+  its name, and no other microphone's is changed; where two have the name
+  and the id tells neither, two have one serial number, or the input isn't
+  listed, it is left alone and the station says so (#4168). The switch is hidden for an input
+  without one, such as a built-in microphone.
 - **Calibre.** Not Set, a calibre from the list (`timegrapher_core::calibres`,
   some 4,500 of them, each with its sources), or one of your own.
   - **The menu.** On the Calibre card with no watch picked, and in the

@@ -288,6 +288,7 @@ impl TimegrapherApp {
             applog::warn(&clockstore::unused_text(&input, twin));
         }
         self.put_input_clock(kept.clock().cloned());
+        self.bench.recording.timed_as = self.bench.recording.device.clone();
         self.bench.recording.clock_track = Some(ClockTrack {
             device: c.label.clone(),
             id: c.device_id.clone(),

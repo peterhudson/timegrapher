@@ -1063,8 +1063,41 @@ fn calibre_figure(ui: &mut egui::Ui, text: &str, colour: Color32) -> egui::Respo
     )
 }
 
-/// The USB microphone behind an input, for its automatic gain switch on
-/// macOS: the one whose name the input's carries (or the other way
+/// The USB microphone behind the picked input, for its automatic gain
+/// switch on macOS: the one plugged in where the input's id says, else the
+/// one of its name. Where two answer to that id (one serial number on
+/// both), two inputs have that name, or the input isn't listed, none is
+/// guessed: the switch is unread, and says why (#4168).
+fn usb_agc_of(
+    mut list: Vec<mixer::UsbAgc>,
+    inputs: &[InputDevice],
+    picked: Option<&str>,
+) -> Option<mixer::UsbAgc> {
+    let own = |m: &mixer::UsbAgc| picked.is_some_and(|id| m.is_input(id));
+    let (mut found, unsure) = match list.iter().position(own) {
+        Some(i) => {
+            let at = list[i].location;
+            let unsure = list.iter().any(|m| own(m) && m.location != at);
+            (list.swap_remove(i), unsure)
+        }
+        None => {
+            let name = (inputs.iter())
+                .find(|d| Some(d.id.as_str()) == picked)
+                .map(|d| d.name.as_str());
+            let alone = |n| inputs.iter().filter(|d| d.name == n).count() == 1;
+            let unsure = picked.is_some() && !name.is_some_and(alone);
+            let found = usb_agc_for(list, picked.map(|id| name.unwrap_or(id)))?;
+            (found, unsure)
+        }
+    };
+    if unsure {
+        found.before = None;
+        found.error = Some("the app can't tell which USB microphone this is".into());
+    }
+    Some(found)
+}
+
+/// The USB microphone of an input's name: the one whose name the input's carries (or the other way
 /// round), or for the system default (`label` `None`) the only one there
 /// is.
 fn usb_agc_for(list: Vec<mixer::UsbAgc>, label: Option<&str>) -> Option<mixer::UsbAgc> {
