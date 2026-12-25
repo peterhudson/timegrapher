@@ -398,6 +398,17 @@ fn a_short_stall_that_kept_all_its_sound_is_no_break() {
 }
 
 #[test]
+fn a_stall_under_a_second_that_lost_half_its_sound_is_one_break() {
+    // Less than `MIN_GAP_S` lost, but half the stall: half is enough.
+    let h = hear(0.02, &arrivals(0.02, &[freeze(0.8, 0.4)]), None);
+    let lost = h.lost();
+    assert_eq!(lost.len(), 1, "{lost:?}");
+    assert!((lost[0].0 - AT_S).abs() < 0.25, "{lost:?}");
+    assert!((lost[0].1 - 0.4).abs() < 0.05, "{lost:?}");
+    assert!(h.ahead_s.abs() < 0.1, "{} s ahead", h.ahead_s);
+}
+
+#[test]
 fn an_input_that_ends_during_a_short_stalls_late_sound_is_judged_by_half() {
     // All kept, at twice real time: what is still missing at the end is only
     // late, so it is a break from half the rise up, as before #3841.

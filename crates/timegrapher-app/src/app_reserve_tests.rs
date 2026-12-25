@@ -2190,6 +2190,8 @@ fn an_analysis_only_test_never_speaks_of_its_sound() {
         "The test's analysis is kept as it goes, without its sound, and becomes a take when \
          the test ends."
     );
+    let asked = app.confirm_text(None, false, false);
+    assert!(asked.contains("0:28 of analysis"), "{asked}");
     let takes = app.open_watch().unwrap().dir.join(library::TAKES);
     let _ = std::fs::remove_dir_all(&takes);
     std::fs::write(&takes, b"").unwrap();

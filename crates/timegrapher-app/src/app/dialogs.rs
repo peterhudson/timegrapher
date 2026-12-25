@@ -284,7 +284,6 @@ impl TimegrapherApp {
     pub(super) fn close_bench_text(&self) -> String {
         let name = self.tab_name(self.shown_at);
         let unsaved = length_text(self.unsaved_s());
-        let what = self.holds_word();
         let kept = if self.kept_running() {
             let place = (self.open_watch()).map_or("Unsorted Takes", |e| e.watch.name.as_str());
             format!(" Its Power Reserve Test ends, and its analysis is kept in {place}.")
@@ -297,9 +296,9 @@ impl TimegrapherApp {
         } else if let Some(left) = self.rest_left_text() {
             format!(" {left}")
         } else if self.exit_keeps(false) {
-            format!(" The {unsaved} of {what} not saved is offered again at the next start.")
+            format!(" The {unsaved} of sound not saved is offered again at the next start.")
         } else if self.unsaved_s() > 0.0 {
-            format!(" The {unsaved} of {what} not saved will be thrown away.")
+            format!(" The {unsaved} of sound not saved will be thrown away.")
         } else {
             String::new()
         };

@@ -3575,6 +3575,15 @@ fn a_copy_that_holds_far_more_than_its_take_is_offered_as_the_only_one() {
     let said = drawn(&mut app, true);
     assert!(said.contains("Its take lacks 0:36 of its sound"), "{said}");
     assert!(!said.contains("last few seconds"), "{said}");
+    // A copy whose sound can't be read is never taken for one of a whole
+    // take.
+    let own = base.join("left 48");
+    let copy_48 = kept_sounds(&own).remove(0).dir;
+    std::fs::write(copy_48.join("audio-001.wav"), "torn").unwrap();
+    assert_eq!(
+        kept_sounds(&own)[0].take_lacks.as_deref(),
+        Some("may lack some of its sound")
+    );
     // Moved, it is no longer the copy of a take.
     let own = base.join("my own");
     std::fs::create_dir_all(&own).unwrap();
