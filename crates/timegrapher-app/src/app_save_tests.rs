@@ -244,10 +244,35 @@ fn says_where_it_is_saved(app: &TimegrapherApp, saved: &Path) {
     for (what, title) in [
         (Confirm::NewTake(NewTake::TestPlan), "Start a new take?"),
         (Confirm::Quit, "Quit?"),
+        (Confirm::CloseBench, "Remove this station?"),
     ] {
         let (said, text) = app.confirm_says(&what, Some(&says), false, false);
         assert_eq!((said.as_str(), &text), (title, &says));
     }
+}
+
+/// A take that lacks more than its last seconds as the recording fails is
+/// not one with nothing left to save: the question's title says so (#3868).
+#[test]
+fn a_failed_recording_whose_take_lacks_sound_still_says_without_saving() {
+    let (mut app, base) = save_failure_fixture("recording-lags");
+    app.save_into(&base.join("saved"));
+    app.wait_for_save();
+    let r = app.bench.session.recorder.as_mut().unwrap();
+    r.write(&timegrapher_core::capture::Block {
+        samples: vec![0.0; 48000 * 6],
+        at: std::time::SystemTime::now(),
+    })
+    .unwrap();
+    app.bench.session.recording_failed(7.0, "disk full".into());
+    assert!(app.unsaved_s() > 5.0);
+    let says = app.bench.session.recording_fault().unwrap().description();
+    let title = app
+        .confirm_says(&Confirm::Quit, Some(&says), false, false)
+        .0;
+    assert_eq!(title, "Quit without saving?");
+    app.new_session();
+    std::fs::remove_dir_all(base).unwrap();
 }
 
 #[test]

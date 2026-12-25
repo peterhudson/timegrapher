@@ -500,11 +500,11 @@ impl TimegrapherApp {
     /// take whose hours are gone, which no answer could save (#4033).
     /// The question before a tab closes says the same ([`Self::close_bench_text`]).
     pub(super) fn exit_keeps(&self, answered: bool) -> bool {
-        let least = match self.bench.session.saved_to() {
-            Some(_) => 0.0,
-            None => 5.0,
+        let more = match self.bench.session.saved_to() {
+            Some(_) => self.unsaved_s() > 0.0,
+            None => self.more_than_seconds_unsaved(),
         };
-        self.rest_left().is_some() || !answered && self.unsaved_s() > least && !self.quick_unsaved()
+        self.rest_left().is_some() || !answered && more && !self.quick_unsaved()
     }
 
     /// Each bench's figures for a soak note, in tab order, taking the

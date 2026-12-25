@@ -618,8 +618,14 @@ impl TimegrapherApp {
     /// Keep the existing sound threshold; metadata edits have no duration.
     pub(super) fn needs_save_confirmation(&self) -> bool {
         self.bench.session.recording_fault().is_some()
-            || !self.quick_unsaved() && (self.unsaved_s() > 5.0 || self.metadata_unsaved())
+            || !self.quick_unsaved()
+                && (self.more_than_seconds_unsaved() || self.metadata_unsaved())
             || self.marks_unsaved()
+    }
+
+    /// Whether more is unsaved than the last seconds let go unasked.
+    pub(super) fn more_than_seconds_unsaved(&self) -> bool {
+        self.unsaved_s() > 5.0
     }
 
     /// Unsaved sound from Quick Listen goes without a question: listening

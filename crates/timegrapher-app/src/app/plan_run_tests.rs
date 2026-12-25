@@ -5577,8 +5577,13 @@ fn the_cards_6_is_back_after_a_plans_dynamic_poise_step() {
         b
     };
     let mut b = started("poise-six");
+    b.app.add_take_bench(Path::new("a take"));
+    let tab = &b.app.hidden.last().unwrap().test;
+    assert!(!tab.ten_positions, "a new tab opens at 6");
     b.end_test(0, T0 + 600.0);
     assert!(!b.app.bench.test.ten_positions, "6 is back");
+    b.app.bench.test.ten_positions = true;
+    assert!(b.app.settings().ten_positions, "its own again");
 
     let mut b = started("poise-six-stopped");
     b.hear_a_second();
@@ -5596,7 +5601,8 @@ fn the_cards_6_is_back_after_a_plans_dynamic_poise_step() {
     assert!(!b.app.bench.test.ten_positions, "6 is back");
 
     let mut b = started("poise-ten");
-    b.app.set_own_ten(true);
+    b.app.bench.test.ten_positions = false;
+    click_word(&mut b.app, "10", |a, ui| a.position_card(ui, false));
     assert!(b.app.settings().ten_positions);
     b.end_test(0, T0 + 600.0);
     assert!(b.app.bench.test.ten_positions, "10, as pressed");

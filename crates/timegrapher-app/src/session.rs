@@ -2097,6 +2097,22 @@ mod tests {
         assert!(!s.has_replay_context(), "whole-take policy is unchanged");
     }
 
+    /// A take whose folder is gone as the recording fails isn't said to be
+    /// saved.
+    #[test]
+    fn a_recording_that_fails_with_its_take_gone_says_nothing_is_saved() {
+        let mut s = recording("fault-gone");
+        record(&mut s, 1, 1);
+        let dir = s.recorder.as_ref().unwrap().dir().to_path_buf();
+        let snapshot = s.metadata_snapshot(Metadata::default());
+        s.mark_saved(1.0, dir.join("gone"), snapshot);
+        s.recording_failed(1.0, "write failed".into());
+        let said = s.recording_fault().unwrap().description();
+        assert!(said.contains("cannot Resume or Save"), "{said}");
+        s.discard_recording();
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+    }
+
     #[test]
     fn recording_fault_survives_view_reset_and_retains_files_on_release() {
         let mut s = recording("fault-retention");
