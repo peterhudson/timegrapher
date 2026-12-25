@@ -1732,6 +1732,21 @@ mod alike {
         assert_eq!(again(&mut app, &[]).settings().mic_cards, cards);
     }
 
+    /// A card listed by its name and then by its number, as ALSA does, is
+    /// kept for v1.2 by its name (Felix 97 on #4283).
+    #[test]
+    fn the_card_kept_for_a_port_is_its_name_not_its_number() {
+        let mut app = two();
+        let mut devices = plugged(&[1]);
+        let id = "alsa:hw:CARD=0,DEV=0";
+        let name = "alsa:hw:CARD=Device,DEV=0";
+        PORTS.set(vec![(name.into(), port(1)), (id.into(), port(1))]);
+        devices.insert(0, devices[0].clone());
+        devices[0].id = name.into();
+        app.inputs_listed(devices);
+        assert_eq!(app.settings().mic_cards[&port(1)], name);
+    }
+
     /// A paused take's microphone is still its own under another name, so
     /// Resume doesn't refuse it as another.
     #[test]

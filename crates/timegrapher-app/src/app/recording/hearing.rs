@@ -375,11 +375,14 @@ impl Headphones {
             if let Ok(Ok(list)) = answer {
                 let port = |o: &OutputDevice| (o.id.clone(), super::inputs::kept_id(&o.id));
                 self.ports = list.iter().map(port).collect();
-                let by_port = self.ports.iter().filter(|(id, port)| id != port);
-                self.cards = by_port
-                    .map(|(id, port)| (port.clone(), id.clone()))
-                    .collect();
                 self.outputs = list;
+                // By name: ALSA lists each card by its number too, which
+                // follows plug order.
+                let ids = self.offered().into_iter().map(|c| c.id);
+                self.cards = ids
+                    .map(|id| (self.kept_as(&id).to_string(), id))
+                    .filter(|(port, id)| port != id)
+                    .collect();
                 self.follow_output();
             }
         }
@@ -855,18 +858,16 @@ mod tests {
         let (card, port) = ("alsa:hw:CARD=DAC,DEV=0", "alsa:usb:1-2.3,DEV=0");
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
         let list = |app: &mut TimegrapherApp, there: bool| {
-            PORTS.set(
-                there
-                    .then(|| (card.into(), port.into()))
-                    .into_iter()
-                    .collect(),
-            );
-            let dac = OutputDevice {
-                id: card.into(),
+            // Listed by its name, then by its number, as cpal does.
+            let ids = [card, "alsa:hw:CARD=2,DEV=0"];
+            let ids = if there { &ids[..] } else { &[] };
+            PORTS.set(ids.iter().map(|i| (i.to_string(), port.into())).collect());
+            let dac = |id: &&str| OutputDevice {
+                id: id.to_string(),
                 name: "USB DAC".into(),
                 is_default: false,
             };
-            let listed = there.then_some(dac).into_iter().collect();
+            let listed = ids.iter().map(dac).collect();
             app.bench.recording.hearing.listing = Some(Away::answered(Ok(listed)));
             app.tend_hearing();
         };
