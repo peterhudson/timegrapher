@@ -353,7 +353,7 @@ fn a_test_cut_short_shows_its_last_positions_own_figures() {
     assert_eq!(app.sound_end_s(), 70.0);
     for hover in super::whole_tests::whole_hovers(&mut app) {
         assert!(
-            hover.contains("ending at 1:10, where this position stops being read;"),
+            hover.contains("ending at 1:10, where the reading stops;"),
             "{hover}"
         );
     }

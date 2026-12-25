@@ -1073,12 +1073,7 @@ impl TimegrapherApp {
             moment: self.moment_hover(),
             ends: self.read_to_before_end().map_or_else(
                 || "at the strip's newest edge".into(),
-                |s| {
-                    format!(
-                        "at {}, where this position stops being read",
-                        length_text(s)
-                    )
-                },
+                |s| format!("at {}, where the reading stops", length_text(s)),
             ),
             short: cards_short(
                 ui,
