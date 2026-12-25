@@ -94,15 +94,15 @@ anything turns; `jog` turns as far as the limit and stops there.
 $ timegrapher analyze take_part01-001.flac --calibre "Dandong 3235"
 Calibre      Dandong 3235: 28800 bph, lift 59°, unless a flag or the take's session file says otherwise
 Take         …/session.toml lists this file; `timegrapher session` reads it:
-             Dial Up (DU) from 20 to 600 s: rate -0.7 ± 0.5 s/d, amplitude 282 ± 2°, beat error 0.24 ± 0.05 ms
+             Dial Up (DU) from 20 to 600 s: rate -0.7 ± 0.4 s/d, amplitude 283 ± 9°, beat error 0.24 ± 0.05 ms
 Whole file   read alone, with no settling:
 Duration     600.0 s at 48000 Hz
 Beat rate    28800 bph, 4711 beats found (98.1% of those expected)
 Rate         -0.7 ± 0.4 s/d, corrected for the sound card's clock (18.9 ppm slow, …); +0.9 s/d on the card's clock
-Beat error   0.23 ± 0.05 ms (from the unlock; 0.49 ms from the drop)
+Beat error   0.24 ± 0.05 ms (from the unlock; 0.49 ms from the drop)
 Jitter       258 us per beat (within 10 s windows)
 Rate spread  -4.8 to 2.6 s/d (5th-95th percentile of 10 s windows), corrected for the sound card's clock; -3.2 to 4.2 s/d on the card's clock
-Amplitude    282 ± 2 deg (Tick 272, Tock 288; lift angle 55 deg)
+Amplitude    283 ± 8 deg (Tick 272, Tock 296; lift angle 55 deg)
 Clipping     on 0.0% of beats (0 of 4711, 210 samples), peak 0.0 dBFS
 ```
 
