@@ -317,12 +317,26 @@ pub fn log_masked(live: &LiveAnalyzer, masked: &[(f64, f64)]) -> Option<BeatLog>
     log_masked_at(live, &out, live.bph_at(live.duration_s()))
 }
 
-/// [`log_of`] at `bph`, when the session's rate is no longer locked: a
-/// Power Reserve Test reads its hours at the rate it ran at, though the
-/// silence after the watch stopped let an automatic rate go (#1394). Every
-/// beat is read at that rate, whatever was locked on to on the way.
+/// [`log_of`] at `bph`, when the session's rate is no longer locked. Every
+/// beat is read at that rate, whatever was locked on to on the way, so a
+/// guided test's position heard at another names it (#2448).
 pub fn log_of_at(live: &LiveAnalyzer, bph: Option<u32>) -> Option<BeatLog> {
     log_masked_at(live, live.masked(), bph)
+}
+
+/// The log a Power Reserve Test's hours are read on, at `bph`, the rate it
+/// ran at, though the silence after the watch stopped let an automatic rate
+/// go (#1394). What was heard with another rate locked on to is left out:
+/// knocks, or a watch that lost one side, whose beats are numbered at half
+/// its rate (#4081).
+pub fn hours_log(live: &LiveAnalyzer, bph: Option<u32>) -> Option<BeatLog> {
+    log_masked_at(live, &left_out(live, bph?), bph)
+}
+
+/// What [`hours_log`] at `bph` leaves out: the stretches masked, and those
+/// heard with another rate locked on to.
+fn left_out(live: &LiveAnalyzer, bph: u32) -> Vec<(f64, f64)> {
+    timegrapher_core::session::with_holes(live.masked(), &live.spans_not_at(bph))
 }
 
 fn log_masked_at(live: &LiveAnalyzer, masked: &[(f64, f64)], bph: Option<u32>) -> Option<BeatLog> {
@@ -376,13 +390,14 @@ fn cuts(live: &LiveAnalyzer, masked: &[(f64, f64)]) -> Vec<f64> {
     at
 }
 
-/// The breaks a reading of [`log_of_at`]'s log is cut at
+/// The breaks a reading of [`hours_log`]'s log at `bph` is cut at
 /// ([`reading_breaks`]), without making the log.
 pub fn live_breaks(
     listed: Vec<timegrapher_core::breaks::Break>,
     live: &LiveAnalyzer,
+    bph: u32,
 ) -> Vec<timegrapher_core::breaks::Break> {
-    with_cuts(listed, &cuts(live, live.masked()))
+    with_cuts(listed, &cuts(live, &left_out(live, bph)))
 }
 
 /// Run the tests over a session. Slow for long sessions (a 2 h take takes

@@ -88,10 +88,13 @@ impl TimegrapherApp {
     /// Stand `id`, not connected when last listed, is found once it is
     /// plugged in: nobody knows then where it is (#3656). One connected is
     /// listed only while a test plan waits for its next step, which it
-    /// turns the watch for, and is not connected once it is gone (#3863).
+    /// turns the watch for, or once Details couldn't read it with no test
+    /// on (#3661), and is not connected once it is gone (#3863).
     fn look_for_stand(&mut self, id: &StandId) {
         let connected = self.found_stand(id).is_some();
-        if !self.stands_known() || (connected && !self.plan_awaits_step()) {
+        let unread = self.position_editable() && self.stand_details_failed();
+        let wanted = !connected || self.plan_awaits_step() || unread;
+        if !self.stands_known() || !wanted {
             self.bench.test.stand_watch.look = None;
             return;
         }
@@ -111,7 +114,7 @@ impl TimegrapherApp {
             Ok(listed) if of == *id && listed.iter().any(|s| s.id == of) != connected => {
                 self.stand_listed(id, &listed);
                 if connected {
-                    applog::warn("the stand was unplugged while the test plan waits");
+                    applog::warn("the stand was unplugged");
                 } else {
                     applog::info("a stand not connected before is plugged in");
                     self.stand_motion(id).set_lost(true);

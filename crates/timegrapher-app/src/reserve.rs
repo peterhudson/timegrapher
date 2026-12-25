@@ -80,7 +80,7 @@ pub struct Test {
     pub heard: Heard,
     /// Reads the beats since it began, each only once (#1892).
     hearing: power_reserve::Hearing,
-    /// Picks the one rate it reads at ([`Test::bph`], #2496).
+    /// Picks the rates it reads at ([`Test::bph`], [`Test::run_beat_s`]).
     rate: power_reserve::TestRate,
     /// The session's audio seconds when last looked at.
     pub now_s: f64,
@@ -106,10 +106,11 @@ pub struct Test {
     /// failed (the disk full, say): the take, and when the write last
     /// failed, tried again a minute later (#1380).
     pub unwritten: Option<(PathBuf, std::time::Instant)>,
-    /// The beat rate it reads at, as [`power_reserve::TestRate::hold`]
-    /// holds it from the session's locks ([`Test::hold_bph`]): its stop
-    /// and hours are read at it after an automatic rate lets go (#1394)
-    /// or locks on noise (#1617, #2496).
+    /// The beat rate its hours are read at, as
+    /// [`power_reserve::TestRate::hold`] holds it from the session's locks
+    /// ([`Test::hold_bph`]), after an automatic rate lets go (#1394) or
+    /// locks on noise (#1617, #2496) too. Its stop is read at
+    /// [`Test::run_beat_s`].
     pub bph: Option<u32>,
     /// Its take's hours since full wind at its start, fixed when it
     /// began: a stop found later lets the watch's wind go, never the
@@ -193,6 +194,12 @@ impl Test {
     pub fn hold_bph(&mut self, beats: &[Beat], lock: Option<u32>) -> Option<u32> {
         let from = beats.partition_point(|b| b.time < self.began_s);
         self.rate.hold(&mut self.bph, lock, &beats[from..]).0
+    }
+
+    /// One beat, seconds, at the rate its runs are read at
+    /// ([`power_reserve::TestRate::run_bph`]): what [`Test::update`] takes.
+    pub fn run_beat_s(&self) -> f64 {
+        power_reserve::beat_s(self.rate.run_bph().or(self.bph))
     }
 
     /// The ended run's beats at another beat rate, `bph`, in the session's

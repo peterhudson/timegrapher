@@ -1937,13 +1937,12 @@ impl TimegrapherApp {
     /// when they are listed, and how it was heard (#2236).
     fn restore_microphone(&mut self, device: Option<String>, hearing: HearingSettings) {
         self.bench.recording.hearing.restore(hearing);
-        if let Some(d) = device.filter(|d| {
-            !self.bench.recording.devices_listed
-                || capture::choices(&self.bench.recording.devices)
-                    .iter()
-                    .any(|c| &c.id == d)
-        }) {
-            self.bench.recording.device = Some(d);
+        let Some(d) = device else { return };
+        let rec = &mut self.bench.recording;
+        let there = !rec.devices_listed || capture::choices(&rec.devices).iter().any(|c| c.id == d);
+        match there {
+            true => rec.device = Some(d),
+            false => rec.unplugged = Some((d, rec.device.clone())),
         }
     }
 
@@ -3211,10 +3210,12 @@ impl TimegrapherApp {
         // Closing the window on a take recording into its folder: Stop,
         // which saves the last seconds, then close once that is written.
         // Nothing is unsaved then, so nothing is asked, unless that save
-        // failed (#3897).
+        // failed (#3897). One already told to quit without its save isn't
+        // saved here again: that would fail, and hold the window open.
         if ctx.input(|i| i.viewport().close_requested())
             && self.library_moving.is_none()
             && self.streams()
+            && self.bench.keeping.quit_answered != Some(true)
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.stop_listening();

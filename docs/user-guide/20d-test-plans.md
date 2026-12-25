@@ -139,7 +139,8 @@ Every take made so far is kept, whatever ends a plan.
 | What happened | What the plan does |
 | --- | --- |
 | The stand moved during a Cycle's visit | Leaves that visit out and goes on to the next position. The step's row says so: "Left out a Dial Down visit: the stand moved during it". |
-| It moved in two visits in a row, or can't be read | The stand turns no more. A Cycle **until it stops** goes on without it; any other ends the plan. |
+| The stand moved more than 2° from a position a Positions Test or Dynamic Poise was measuring | Turns back to that position, settles and measures it again from the start; nothing of the first try is used. The step's row says so: "Turned back to measure Dial Down again: the stand moved during it". If it moves there again, or can't be read, the plan stops, and that position has no figures. |
+| It moved in two of a Cycle's visits in a row, or can't be read | The stand turns no more. A Cycle **until it stops** goes on without it; any other ends the plan. |
 | The stand can't turn the watch, the input or the recording fails, a Cycle reaches 80 h before its Until is met, a Positions Test or Dynamic Poise hears no regular beat in any position, or a 24 Hours After step has no Full Wind test from this run to compare with | Stops, saying why. |
 | A step's end can't be noted because the disk is full | Stops, saying why in the pane. Its stop is written once there is room. |
 | Nobody has said whether the stand matches its drawing by the time a Cycle's Until is met | Stops, saying so. The step isn't marked done, and its take names no position. |

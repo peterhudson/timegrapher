@@ -370,17 +370,19 @@ pub fn confirmed(live: Ending, saved: &Heard, end_s: f64) -> Ending {
 
 /// A Power Reserve Test's results from its saved take (#2543), ended
 /// `live` as its live check decided. `at_rate` is the take read at the
-/// test's rate ([`TestRate`]: the rate given, else the one the watch was
-/// heard at last, as the live check holds it), and `own` the same take
-/// read at the rate it picks for itself. The run (first and last beat,
-/// pauses) and each hour ([`hours`], on the take's `clock` and `breaks`)
-/// are read from `at_rate`, as the live check and the app read them; the
+/// test's rate ([`TestRate`], as the live check holds it), and `own` the
+/// same take read at the rate it picks for itself. The run (first and last
+/// beat, pauses; its beats joined at `run_bph`, [`TestRate::run_bph`], else
+/// at the test's rate) and each hour ([`hours`], on the take's `clock` and
+/// `breaks`) are read from `at_rate`, as the live check and the app read
+/// them; the
 /// ending is `live` checked against `own` ([`confirmed`]), the
 /// independent backstop that must not share the live check's rate (Norm
 /// on #2543). `None` when no beat was heard at the test's rate.
 #[allow(clippy::too_many_arguments)]
 pub fn of_test(
     at_rate: &crate::stream::BeatLog,
+    run_bph: Option<u32>,
     own: &crate::stream::BeatLog,
     clock: Option<&crate::clock::ClockFit>,
     breaks: &[crate::breaks::Break],
@@ -391,7 +393,7 @@ pub fn of_test(
 ) -> Option<Results> {
     let saved = heard(&own.beats, beat_s(Some(own.bph)));
     let ending = confirmed(live, &saved, own.duration_s);
-    let run = heard(&at_rate.beats, beat_s(Some(at_rate.bph)));
+    let run = heard(&at_rate.beats, beat_s(run_bph.or(Some(at_rate.bph))));
     // True time through the take's breaks too: the one rule hours use.
     let mut r = Results::of(&run, ending, started_utc, position, sound_kept, |s| {
         crate::clean::true_time(clock, breaks, s)
@@ -407,34 +409,40 @@ pub fn beat_s(bph: Option<u32>) -> f64 {
     3600.0 / f64::from(bph.unwrap_or(UNHEARD_BPH).max(1))
 }
 
-/// How a Power Reserve Test picks the one beat rate it reads its beats
-/// at (#2496): a movement's rate doesn't change while it runs down (Norm,
+/// How a Power Reserve Test picks the beat rate it reads its beats at
+/// (#2496): a movement's rate doesn't change while it runs down (Norm,
 /// #1397), but Auto's lock can be on noise, at the start (handling, #1617)
-/// or later (a relock, #2496). Read at a wrong rate, the watch's own beats
-/// make no runs and an old run ends the test as stopped. So the test keeps
-/// the rate under which the watch was heard last: the rate given, else
-/// the first lock, moved to a new lock only when the beats read at it have
-/// a later latest run than at the rate held, or as late a one and all the
-/// beats so far come nearer to one beat apart at it (#4074: a watch's beats
-/// make runs at slower rates than its own too, one guessed from handling
-/// it among them). Else the held rate stays. Another watch put on in the
-/// test, heard for longer than the first, can take the rate over so: no
-/// one rate is right for such a test (Norm 262 on #4074).
-/// With no lock (Auto let go after a stop, #1394) the held rate stays.
-/// It reads the beats at both rates as they come in, each only once
-/// (#1892).
+/// or later (a relock, #2496). Two questions, each with its own rate, both
+/// the rate given, else the first lock, until a new lock takes over:
+///
+/// - *At what rate does it beat?* The hours are read at the rate all the
+///   beats so far come nearest to one beat apart at (#4074, #4081).
+///   Another watch put on in the test, heard for longer than the first,
+///   can take the rate over so: no one rate is right for such a test
+///   (Norm 262 on #4074).
+/// - *Is it still beating?* The runs, which the stop is told by, are read
+///   at the rate under which the watch was heard last: a new lock's where
+///   the beats read at it have a later latest run than at the rate held,
+///   or as late a one and come nearer to one beat apart. A watch that
+///   loses one side makes no runs at its own rate, only at half of it
+///   ([`Self::run_bph`], #4081). Read at a wrong rate, a watch's own beats
+///   make no runs, and an old run ends the test as stopped.
+///
+/// With no lock (Auto let go after a stop, #1394) both rates stay. It
+/// reads the beats at each rate as they come in, each only once (#1892).
 #[derive(Debug, Clone, Default)]
 pub struct TestRate {
-    /// The beats read at the rate held.
-    at_held: Hearing,
-    /// The beats read at the lock of the moment, when it differs.
-    at_lock: Hearing,
+    /// The rate the runs are read at, where it isn't the hours'.
+    run: Option<u32>,
+    /// The beats read at each rate in use.
+    read: Vec<(Option<u32>, Hearing)>,
 }
 
 impl TestRate {
-    /// The rate `held` (the test's rate, `None` before it has one) after
-    /// the beats heard so far in `beats` (in time order), with Auto
-    /// locked at `lock` now; and the beats heard at that rate.
+    /// The rate `held` (the one the test's hours are read at, `None`
+    /// before it has one) after the beats heard so far in `beats` (in time
+    /// order), with Auto locked at `lock` now; and the beats heard, at the
+    /// rate the runs are read at ([`Self::run_bph`]).
     pub fn hold(
         &mut self,
         held: &mut Option<u32>,
@@ -444,17 +452,37 @@ impl TestRate {
         if held.is_none() {
             *held = lock;
         }
-        let at_held = self.at_held.carried(beats, beat_s(*held));
-        if let Some(l) = lock.filter(|&l| Some(l) != *held) {
-            let at_lock = self.at_lock.carried(beats, beat_s(Some(l)));
-            let (to_lock, to_held) = (at_lock.closed.last_s, at_held.closed.last_s);
-            if to_lock > to_held || to_lock == to_held && at_lock.off < at_held.off {
-                *held = Some(l);
-                std::mem::swap(&mut self.at_held, &mut self.at_lock);
-                return (*held, at_lock.closed);
+        let mut run = self.run.or(*held);
+        let mut at_run = self.at(run, beats);
+        if lock.is_some() && (lock != *held || lock != run) {
+            let at_lock = self.at(lock, beats);
+            if at_lock.off < self.at(*held, beats).off {
+                *held = lock;
+            }
+            let (to_lock, to_run) = (at_lock.closed.last_s, at_run.closed.last_s);
+            if to_lock > to_run || to_lock == to_run && at_lock.off < at_run.off {
+                (run, at_run) = (lock, at_lock);
             }
         }
-        (*held, at_held.closed)
+        self.run = run;
+        self.read.retain(|r| [*held, run, lock].contains(&r.0));
+        (*held, at_run.closed)
+    }
+
+    /// The rate the runs are read at: what the stop is told by, and a
+    /// run's first and last beats. `None` before there is one.
+    pub fn run_bph(&self) -> Option<u32> {
+        self.run
+    }
+
+    /// All of `beats` read at `bph`.
+    fn at(&mut self, bph: Option<u32>, beats: &[Beat]) -> Hearing {
+        let i = self.read.iter().position(|r| r.0 == bph);
+        let i = i.unwrap_or_else(|| {
+            self.read.push((bph, Hearing::default()));
+            self.read.len() - 1
+        });
+        self.read[i].1.carried(beats, beat_s(bph))
     }
 }
 
@@ -1954,7 +1982,7 @@ mod tests {
         b.extend(beats(32.0, 732.0, 0.125, 1.0));
         let locks = [
             (Some(72_000), 30.0),
-            (Some(28_800), 40.0),
+            (Some(28_800), 100.0),
             (Some(28_800), 400.0),
             (Some(72_000), 731.0),
         ];
@@ -1963,6 +1991,17 @@ mod tests {
             held,
             [Some(72_000), Some(28_800), Some(28_800), Some(28_800)]
         );
+        // 8 s into the watch the stop is told by its own rate already
+        // (Norm 262 on #4081).
+        let (mut rate, mut held) = (TestRate::default(), None);
+        for (lock, at) in [(72_000, 30.0), (28_800, 40.0)] {
+            rate.hold(
+                &mut held,
+                Some(lock),
+                &b[..b.partition_point(|x| x.time <= at)],
+            );
+        }
+        assert_eq!((held, rate.run_bph()), (Some(72_000), Some(28_800)));
     }
 
     /// A lock at half the watch's rate hears the watch to the same last
@@ -2081,6 +2120,103 @@ mod tests {
         }
     }
 
+    /// A watch that loses one side after 5 minutes keeps its hours at its
+    /// own rate, though Auto locks at half of it, and is heard on to its
+    /// last beat: the test ends 10 minutes after that, not before (#4081).
+    #[test]
+    fn a_watch_that_loses_a_side_keeps_its_rate_and_is_still_heard() {
+        let mut b = beats(0.0, 300.0, 0.125, 1.0);
+        b.extend(beats(300.0, 480.0, 0.25, 1.0));
+        let (mut rate, mut held) = (TestRate::default(), None);
+        for at in 1..=1100 {
+            let now = f64::from(at);
+            let upto = &b[..b.partition_point(|x| x.time <= now)];
+            let lock = if at < 315 { 28_800 } else { 14_400 };
+            let (bph, h) = rate.hold(&mut held, Some(lock), upto);
+            assert_eq!(bph, Some(28_800), "at {at} s");
+            assert_eq!(h.stopped(now), now >= 479.75 + STOP_AFTER_S, "at {at} s");
+        }
+        assert_eq!(rate.run_bph(), Some(14_400));
+        // Its saved take read at both rates again: the whole run, its hours
+        // at the watch's rate.
+        let mut log = take_of(480.0, 620.0);
+        (log.bph, log.beats) = (28_800, b);
+        let own = log.clone();
+        let r = of_test(
+            &log,
+            rate.run_bph(),
+            &own,
+            None,
+            &[],
+            Ending::Stopped,
+            "",
+            "DU",
+            true,
+        )
+        .unwrap();
+        assert_eq!((r.ending, r.last_beat_s), (Ending::Stopped, 479.75));
+        assert_eq!(r.hours[0].bph, Some(28_800));
+    }
+
+    /// Loud speech beside a stopped watch doesn't keep its test going: it
+    /// ends 10 minutes after the last beat (Norm 262 on #4081; with runs
+    /// that bridge a silent beat it went on).
+    #[test]
+    fn speech_after_the_stop_does_not_keep_a_test_going() {
+        let fs = 48_000;
+        let cfg = crate::synth::SynthConfig {
+            duration_s: 40.0,
+            snr_db: 18.0,
+            ..Default::default()
+        };
+        let mut sound = crate::synth::generate(&cfg, |_| 280.0, |_| 0.0).samples;
+        let mut rng = crate::synth::Rng::new(10);
+        let mut speech = vec![0.0f32; 640 * fs];
+        let mut at = 0;
+        // Voiced and hissed syllables, a short or a long gap after each.
+        while at < speech.len() {
+            let n = (fs as f64 * (0.08 + 0.2 * rng.next_f64())) as usize;
+            let (pitch, gain) = (100.0 + 120.0 * rng.next_f64(), 0.05 + 0.25 * rng.next_f64());
+            let hiss = rng.next_f64() < 0.35;
+            for (i, v) in speech[at..].iter_mut().take(n).enumerate() {
+                let swell = (std::f64::consts::PI * i as f64 / n as f64).sin();
+                let turn = std::f64::consts::TAU * pitch * i as f64 / fs as f64;
+                let voice = match hiss {
+                    true => 2.0 * rng.next_f64() - 1.0,
+                    false => (1..20)
+                        .map(|h| 0.5 * (turn * h as f64).sin() / h as f64)
+                        .sum(),
+                };
+                *v = (gain * swell * voice) as f32;
+            }
+            let gap = match rng.next_f64() < 0.15 {
+                true => 0.4 + 1.5 * rng.next_f64(),
+                false => 0.02 + 0.1 * rng.next_f64(),
+            };
+            at += n + (fs as f64 * gap) as usize;
+        }
+        for v in &mut speech {
+            *v += (0.003 * rng.normal()) as f32;
+        }
+        sound.extend(speech);
+        for given in [None, Some(28_800)] {
+            let mut cfg = crate::live::LiveConfig::default();
+            cfg.analysis.bph = given;
+            let mut live = crate::live::LiveAnalyzer::new(fs as u32, cfg);
+            let (mut rate, mut held) = (TestRate::default(), given);
+            let mut ended = None;
+            for (i, s) in sound.chunks(2 * fs).enumerate() {
+                live.push(s);
+                let now = 2.0 * (i + 1) as f64;
+                let (_, h) = rate.hold(&mut held, live.bph(), live.beats());
+                ended = ended.or(h.stopped(now).then_some((now, h.last_s)));
+            }
+            let (now, last) = ended.expect("the test ends");
+            assert!((last.unwrap() - 40.0).abs() < 1.5, "{given:?}: {last:?}");
+            assert!(now < 40.0 + STOP_AFTER_S + 4.0, "{given:?}: {now}");
+        }
+    }
+
     /// How far the beats are from a beat apart is the same read as they
     /// come in as in one go: the newest timed again each time, a stretch
     /// dropped, and the oldest dropped (Norm 262 on #4074).
@@ -2161,7 +2297,7 @@ mod tests {
         let mut at_rate = jittered(700.0);
         at_rate.duration_s = own.duration_s;
         for live in [Ending::ByHand, Ending::Stopped] {
-            let r = of_test(&at_rate, &own, None, &[], live, "", "DU", true).unwrap();
+            let r = of_test(&at_rate, None, &own, None, &[], live, "", "DU", true).unwrap();
             assert_eq!(r.ending, live, "the take on its own shows a stop");
             assert_eq!(r.last_beat_s, at_rate.beats.last().unwrap().time);
             assert!(r.pauses.is_empty());
@@ -2173,6 +2309,7 @@ mod tests {
         let ran_on = take_of(700.0, 0.0);
         let r = of_test(
             &at_rate,
+            None,
             &ran_on,
             None,
             &[],

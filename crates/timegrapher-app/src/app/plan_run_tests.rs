@@ -1908,6 +1908,8 @@ fn a_cycle_steps_row_held_settling_keeps_its_count() {
         hear_run_on(&mut b, 8 + k, 1, 0, T0 + (8 + k) as f64);
         let marks = b.app.free_marks(&table_read(&b.app, &ctx));
         assert_eq!(marks.settling, Some((CorePosition::CH, left)), "{k} s on");
+        let masked = timegrapher_core::measure::Wait::Masked.title();
+        assert_eq!(b.app.cards_unheard().map(|w| w.0), Some(masked), "{k} s on");
     }
 }
 
@@ -2011,6 +2013,55 @@ fn a_cycles_turn_under_way_is_settling_from_its_start() {
     assert_eq!(b.app.stopped_in_settle(), Some(from));
     let r = b.app.card_reading().and_then(|r| r.rate_s_per_day);
     assert!(r.is_some(), "Dial Up's own figures");
+    assert_eq!(b.app.cards_unheard(), None, "and on the cards");
+}
+
+/// #3816: from the turn's start to the end of its Settle the cards say
+/// Settling and give no figure, whether the watch is heard meanwhile or not:
+/// the newest beat may be from the position before.
+#[test]
+fn a_cycles_cards_drop_the_old_figures_as_its_turn_begins() {
+    for silent in [false, true] {
+        let mut b = bench(&format!("cycle-turn-cards-{silent}"), &[run_down_only()]);
+        let release = Arc::new(AtomicBool::new(false));
+        open_fakes_holding(&b.log, CorePosition::CB, &release);
+        b.timings(5.0, 30.0);
+        b.app.bench.take.average_s = 10.0;
+        b.app.start_plan_at(T0);
+        b.until(T0, "the run-down began", |a| a.reserve_running());
+        let figures = |a: &TimegrapherApp| {
+            let r = a.shown_on_cards()?;
+            a.cards_unheard().is_none().then_some(r.amplitude_deg?)
+        };
+        // Read to the end of what is heard, as listening in real time is.
+        let read = |b: &mut Bench| {
+            (b.app.bench.recording.live.as_mut().unwrap()).read_as_file_now();
+        };
+        let turning = |a: &TimegrapherApp| a.heard_s() > 1.0 && a.cycle_turning().is_some();
+        assert!(hear_until(&mut b, 60, T0, turning), "Dial Up, then a turn");
+        read(&mut b);
+        let mut settled = None;
+        for k in 0..40 {
+            if k == 8 {
+                release.store(true, Ordering::Relaxed);
+            }
+            let visits = b.app.reserve_visits();
+            settled = visits.and_then(|v| Some(v.get(1)?.measure_from_s));
+            if settled.is_some_and(|s| b.app.heard_s() >= s) {
+                break;
+            }
+            let said = b.app.cards_unheard().map(|w| w.0);
+            let settling = said.as_ref().is_some_and(|w| w.starts_with("Settling, "));
+            // Failing, the stand still held would never let the bench go.
+            release.fetch_or(!settling, Ordering::Relaxed);
+            assert!(settling, "silent {silent}, {k} s on: {said:?}");
+            assert_eq!(figures(&b.app), None, "silent {silent}, {k} s on");
+            let heard = b.app.heard_s().round() as usize;
+            hear_run_on(&mut b, heard, !silent as usize, silent as usize, T0);
+            read(&mut b);
+        }
+        assert!(settled.is_some_and(|s| b.app.heard_s() >= s), "{settled:?}");
+    }
 }
 
 /// Until the stand has turned the watch to the first position and it has
@@ -2799,11 +2850,13 @@ fn hear_until_at(
         ..Default::default()
     };
     let ticks = generate(&cfg, |_| deg, |_| 0.0).samples;
+    // The blocks' clock carries on from what the take has heard.
+    let from_s = b.app.heard_s().round() as u64;
     for (k, chunk) in ticks.chunks(48_000).enumerate() {
         if done(&b.app) {
             return true;
         }
-        let at = b.clock + std::time::Duration::from_secs(k as u64);
+        let at = b.clock + std::time::Duration::from_secs(from_s + k as u64);
         if tx
             .send(Event::Audio(timegrapher_core::capture::Block {
                 samples: chunk.to_vec(),
@@ -5602,3 +5655,6 @@ fn takes_kept(b: &Bench) -> usize {
 
 #[path = "plan_slip_tests.rs"]
 mod slip;
+
+#[path = "plan_again_tests.rs"]
+mod again_tests;

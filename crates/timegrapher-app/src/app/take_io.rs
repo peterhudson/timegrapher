@@ -296,7 +296,7 @@ impl TimegrapherApp {
         let failure = self.queued_blocks();
         let held = self.finish_gaps();
         self.bench.recording.due.extend(held);
-        let taken = self.take_due();
+        let taken = self.take_all_due();
         reads(self, false);
         if let Err(CaptureFailure::Recording(e)) = taken {
             return self.recording_failed(e);
@@ -625,11 +625,23 @@ impl TimegrapherApp {
     /// Ask before quitting about the next tab that would lose something and
     /// has no answer yet, showing it: the one on show first, then the others
     /// by the same rule (#4091). A take recording into its folder isn't asked
-    /// about: quitting stops it and saves it whole. Returns whether it asks.
+    /// about while its saves work: quitting stops it and saves it whole. One
+    /// whose last save failed, or whose folder has gone, is (#4117). Returns
+    /// whether it asks.
     pub(super) fn quit_asks_next(&mut self) -> bool {
         let shown = self.shown_at;
         let loses = |a: &mut Self| {
-            a.bench.keeping.quit_answered.is_none() && !a.streams() && a.needs_save_confirmation()
+            if a.bench.keeping.quit_answered.is_some() {
+                return false;
+            }
+            if a.streams() && !a.take_lags() {
+                if a.rest_left().is_none() {
+                    return false;
+                }
+                // Gone since anyone looked: none of its sound is saved.
+                a.look_at_saved_copy();
+            }
+            a.needs_save_confirmation()
         };
         if !loses(self) {
             let other = (0..self.bench_count())
@@ -2395,16 +2407,17 @@ impl TimegrapherApp {
         self.bench.keeping.save_said = self.message.as_ref().map(|(m, _)| m.clone());
     }
 
-    /// Say that a stand's failure stopped what listened, and why.
+    /// Say that a stand's failure stopped what listened, and why, or that
+    /// the reading crashed as listening ended (#4097).
     pub(super) fn stand_error(&mut self, m: String) {
         self.error(m);
         self.stand_said = self.message.as_ref().map(|(m, _)| m.clone());
     }
 
-    /// Say that the take is saved, or its test read again. Why a stand
-    /// stopped it stays while it is on the status bar, `m` under it in
-    /// place of any such line before (#3742). Any other message goes: a
-    /// save that works puts right the one that failed.
+    /// Say that the take is saved, or its test read again. What
+    /// [`Self::stand_error`] said stays while it is on the status bar, `m`
+    /// under it in place of any such line before (#3742). Any other message
+    /// goes: a save that works puts right the one that failed.
     pub(super) fn done_msg(&mut self, m: String) {
         let shown = self.message.as_ref().filter(|(_, error)| *error);
         let why = (self.stand_said.clone())
@@ -2748,7 +2761,7 @@ impl TimegrapherApp {
     /// Take in what core's gap rule let through, each off the list as it is
     /// taken: a crash in one leaves the rest for the next block's turn, or for
     /// the stop (#3755).
-    fn take_due(&mut self) -> Result<(), CaptureFailure> {
+    pub(super) fn take_due(&mut self) -> Result<(), CaptureFailure> {
         while let Some(l) = self.bench.recording.due.pop_front() {
             self.take_live(l)?;
         }
