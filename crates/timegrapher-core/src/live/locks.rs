@@ -65,6 +65,12 @@ impl Locks {
         self.0.len()
     }
 
+    /// The rate the latest lock's beats are numbered at, though it has been
+    /// let go since.
+    pub(super) fn held_bph(&self) -> Option<u32> {
+        self.0.last().map(|l| l.bph)
+    }
+
     /// Forget the locks after the first `n`: a lock whose beats were not
     /// taken after all.
     pub(super) fn truncate(&mut self, n: usize) {
@@ -541,6 +547,29 @@ impl LiveAnalyzer {
         self.other_rate_due = 0.0;
     }
 
+    /// What was made from beats numbered at another rate from `from_s`
+    /// seconds on let go, where a lock hears that sound afresh, the beats
+    /// themselves already gone; and a cut there, as no reading counts across
+    /// two numberings (Norm on #3994).
+    pub(super) fn afresh_from(&mut self, from_s: f64) {
+        self.clipped.retain(|&t| t < from_s);
+        self.amp.retain(|w| w.end_s <= from_s);
+        self.sample.retain(|x| x.0 < from_s);
+        self.snippets.retain(|x| x.0 < from_s);
+        self.sound_answers.back_to(from_s);
+        for spans in [&mut self.by_timing, &mut self.taken_late] {
+            spans.retain(|s| s.0 < from_s);
+            for s in spans {
+                s.1 = s.1.min(from_s);
+            }
+        }
+        self.beats_gen = fresh_gen();
+        self.past_gen = fresh_gen();
+        self.places = Default::default();
+        self.next_amp_s = None;
+        self.jump_at(from_s, false);
+    }
+
     /// At a pause, with Auto: the watch is the rate heard as a watch the
     /// longest ([`beats::watch_heard_s`], summed over every lock at that
     /// rate, since a watch put back after a quiet is locked on to again
@@ -720,6 +749,102 @@ mod tests {
 
     fn rates(l: &LiveAnalyzer) -> Vec<u32> {
         l.locks.0.iter().map(|l| l.bph).collect()
+    }
+
+    /// A 21,600 watch at 14 dB heard for 24 s and its lock then let go, its
+    /// beats numbered as a lock at `numbered` counts them.
+    fn quiet_watch_numbered_at(numbered: u32) -> LiveAnalyzer {
+        let cfg = crate::synth::SynthConfig {
+            bph: 21_600,
+            duration_s: 24.0,
+            snr_db: 14.0,
+            ..Default::default()
+        };
+        let sound = crate::synth::generate(&cfg, |_| 280.0, |_| 0.0).samples;
+        let mut l = LiveAnalyzer::new(cfg.sample_rate, LiveConfig::default());
+        for c in sound.chunks(4800) {
+            l.push(c);
+        }
+        assert_eq!(rates(&l), [21_600]);
+        for b in &mut l.beats {
+            b.index = b.index * i64::from(numbered) / 21_600;
+        }
+        l.locks.0[0].bph = numbered;
+        l.let_go_of_lock();
+        l
+    }
+
+    /// The timing's lock on [`quiet_watch_numbered_at`], at `bph`.
+    fn locked_by_timing(l: &mut LiveAnalyzer, bph: u32) {
+        let (buf, to) = (l.buf.clone(), l.settled_to);
+        l.lock_by_timing(&buf, bph, to);
+    }
+
+    /// Beats settled at twice or half the rate past where the timing's lock
+    /// begins are heard afresh at its own (#3994): left with their numbers,
+    /// they put the lock off every standard rate for as long as it was held.
+    #[test]
+    fn a_lock_at_another_rate_numbers_its_own_beats() {
+        for numbered in [43_200, 10_800] {
+            let mut l = quiet_watch_numbered_at(numbered);
+            let before = l.beats.clone();
+            locked_by_timing(&mut l, 21_600);
+            assert_eq!(rates(&l), [numbered, 21_600]);
+            let from = l.locks.0[1].from_s;
+            let a = l.beats.partition_point(|b| b.time < from);
+            assert!(a < before.len(), "settled past {from} s");
+            let same = |x: &[Beat], y: &[Beat]| {
+                (x.iter().zip(y)).all(|(x, y)| (x.index, x.time) == (y.index, y.time))
+            };
+            assert!(same(&l.beats[..a], &before[..a]), "those before stand");
+            assert!(l.beats.len() - a > 50, "{} beats", l.beats.len() - a);
+            let on_count = |w: &[Beat]| {
+                let n = ((w[1].time - w[0].time) * 6.0).round() as i64;
+                w[1].index - w[0].index == n
+            };
+            assert!(l.beats[a..].windows(2).all(on_count));
+            assert!(l.breaks.contains(&from), "{from} {:?}", l.breaks);
+            assert!(l.amp.iter().all(|w| w.end_s <= from || w.start_s >= from));
+            // Each window once, those from there on read again.
+            assert!(l.amp.iter().any(|w| w.start_s >= from));
+            assert!(l.amp.windows(2).all(|w| w[0].end_s <= w[1].start_s));
+            assert!(!l.lock_off_standard(l.settled_to));
+            let rate = l.reading_at(l.settled_to, 10.0).rate_s_per_day;
+            assert!(rate.is_none_or(|r| r.abs() < 0.5), "{rate:?}");
+        }
+    }
+
+    /// A lock found again at the same rate keeps every beat as it was.
+    #[test]
+    fn a_lock_found_again_at_its_rate_keeps_its_beats() {
+        let mut l = quiet_watch_numbered_at(21_600);
+        let (before, breaks) = (l.beats.clone(), l.breaks.clone());
+        locked_by_timing(&mut l, 21_600);
+        assert_eq!(rates(&l), [21_600, 21_600]);
+        assert!(l.beats.len() >= before.len());
+        for (x, y) in l.beats.iter().zip(&before) {
+            assert_eq!((x.index, x.time), (y.index, y.time));
+        }
+        assert_eq!(l.breaks, breaks);
+    }
+
+    /// A try at a rate the timing doesn't hear the watch at takes no beats,
+    /// and leaves all that was heard.
+    #[test]
+    fn a_lock_that_takes_no_beats_leaves_those_heard() {
+        let mut l = quiet_watch_numbered_at(21_600);
+        let was = l.clone();
+        locked_by_timing(&mut l, 28_800);
+        assert_eq!(rates(&l), [21_600]);
+        assert!(l.template.is_none());
+        assert_eq!(l.beats.len(), was.beats.len());
+        for (x, y) in l.beats.iter().zip(&was.beats) {
+            assert_eq!((x.index, x.time), (y.index, y.time));
+        }
+        assert_eq!(l.breaks, was.breaks);
+        assert_eq!(l.amp.len(), was.amp.len());
+        assert_eq!(l.snippets.len(), was.snippets.len());
+        assert_eq!(l.sound_answers(), was.sound_answers());
     }
 
     /// How long a watch was heard: runs split at a pause, each as long as
