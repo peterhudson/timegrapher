@@ -1,6 +1,6 @@
 # 16. FFT (Fast Fourier Transform)
 
-![FFT of the rate's beat timing, Timing on, over the first 12 hours of a run-down, marks 1 to 6](images/steady-fft.png)
+![FFT of the rate's beat timing, Timing on, over the first 12 hours of a run-down, marks 1 to 7](images/steady-fft.png)
 
 **What it shows:** the **amplitude spectrum** of each series, worked out
 by the **Fast Fourier Transform** (FFT), the standard way to split a
@@ -21,15 +21,11 @@ another timegrapher), this is where you read its size.
 | --- | --- | --- |
 | 1 | **Timing** | For the rate: draws the spectrum of the beat timing itself, in ms, at every period, in place of the swing in rate readings. Off at first, and greyed while Rate is off. |
 | 2 | **Wheel Periods** | Marks the calibre's wheels' periods. On at first; this pane only. With no calibre picked, or none of its wheels known, it marks one minute and one hour in grey instead. |
-| 3 | The input line | How much of the series the spectrum was read from: "FFT input: 172584 of 172717 grid samples available", and how missing samples were handled. |
-| 4 | The tallest peak | The highest point above both its neighbours, with its period and size: "tallest peak at 30 min, a sine's amplitude (half its peak to peak): 2.9 ms", or for the rate readings, "tallest peak at 4 min: 5.3 s/d peak to peak". |
+| 3 | **Mesh** | Marks each pinion's mesh, where the calibre's tooth and leaf counts give it ([chapter 11](11-periods.md#mesh-lines)). On at first; this pane only. |
+| 4 | The tallest peak | The highest point above both its neighbours, with its period and size: "tallest peak at 30 min, a sine's amplitude (half its peak to peak): 4.5 ms", or for the rate readings, "tallest peak at 4 min: 6.1 s/d peak to peak". |
 | 5 | Twice a turn | A fainter dotted line marked ×2, at half a wheel's period. |
 | 6 | A wheel's period | A bold dotted line, named above the plot. |
-
-**Mesh**, beside Wheel Periods (not yet in the picture), marks each
-pinion's mesh where the calibre's tooth and leaf counts give it: a
-faint, loosely dashed line named under the plot, such as **Fourth Pinion
-Mesh**. On at first; this pane only. Chapter 11 explains the mesh lines.
+| 7 | A mesh | A faint, loosely dashed line, named under the plot. |
 
 ## What the Sizes Mean
 
@@ -54,16 +50,16 @@ from 1 s up. The floor rises from about 0.002 ms at a few seconds to
 about 1 ms at an hour: the slower the swing, the further the timing
 wanders, and the tallest peak, at 30 minutes, is that slow wander. Of the
 narrow lines that rise out of the floor at the short end, the tallest
-sits exactly on the escape wheel's mark: 0.05 ms at 5 s, about twenty
-times its neighbours. The smaller spikes under 2 s match no wheel. It is
+sits exactly on the escape wheel's mark: 0.06 ms at 5 s, about 25 times
+its neighbours. The spikes at 1.67 s and 1.25 s are a third and a
+quarter of it. It is
 the escape wheel, once a turn, steady enough over 12 hours to stand that
 clear, and far too fast for any rate reading to show. The fourth wheel's
-minute stands out too, about 0.2 ms, with a line at its half minute.
-Periods (chapter 11) tests each line; on this take it keeps none, though
-it scores the 5 s line tallest. With **Timing** off, the same take's
-rate readings give their own spectrum from 20 s up, tallest at
-4 minutes, 5.3 s/d peak to peak: the cycle that Cycle (chapter 12)
-folds.
+minute stands out too, about 0.2 ms, with a line at its half minute, and
+so does the centre pinion's mesh, 1.5 ms at 4 min 17 s. Periods
+(chapter 11) tests each line. With **Timing** off, the same take's rate
+readings give their own spectrum from 20 s up, tallest at that mesh,
+6.1 s/d peak to peak: the cycle that Cycle (chapter 12) folds.
 
 ## How It Is Worked Out
 
@@ -113,7 +109,8 @@ from one service to the next, is the one to follow up.
 - **The cause.** A peak at a wheel's period says the readings swing with
   that wheel's turn, not what is wrong with it.
 
-The input line counts samples on the spectrum's grid, not beats heard: a
+**In the Info panel,** "FFT input: 172575 of 172708 grid samples
+available" counts samples on the spectrum's grid, not beats heard: a
 complete grid doesn't mean every beat was clean.
 
 ---

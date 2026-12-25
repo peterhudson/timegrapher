@@ -2,8 +2,8 @@
 
 ![A guided Positions Test measuring the sixth position, marks 1 to 16](images/positions-test.png)
 
-**What it shows:** the rate, amplitude and beat error in each of the six
-positions, and the figures that sum up how they differ.
+**What it shows:** the rate, amplitude and beat error in each position,
+and the figures that sum up how they differ.
 
 **Why you'd use it:** a watch runs at a different rate in each position,
 and on the wrist it turns through all of them. A positions test shows how
@@ -142,7 +142,7 @@ regular beat, clipping, under 10 s of beats, or a beat error read as a
 size. The table gives no verdict and no pass or fail.
 
 **In the picture,** the five positions measured so far range from −22.7
-s/d crown up to +73.4 s/d crown left, a largest difference of 96.1 s/d,
+s/d crown up to +73.3 s/d crown left, a largest difference of 96.1 s/d,
 with the amplitude 242° to 267°.
 
 ## On the Strip
@@ -152,7 +152,7 @@ each phase in its own grey:
 
 | Mark | Part | What it shows |
 | --- | --- | --- |
-| 13 | **Not Used for Positions Test** | Hatched: the time while the watch is turned, a measurement given up for a restart or a pause, the pause itself, and a position cut short by Stop Test. |
+| 13 | **Not Used for Positions Test** | Hatched: the time while you turn the watch (a turn by a motorised stand reads **Masked**), a measurement given up for a restart or a pause, the pause itself, and a position cut short by Stop Test. |
 | 14 | **Settling** | A light shade over each settle. |
 | 15 | A position's stretch | The darkest shade, named by the position: the seconds that count. |
 | 16 | The status bar | The test and the position under way: "Positions Test · No watch picked · CR, 6 of 6". |

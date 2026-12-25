@@ -6,7 +6,7 @@ actions = [["sleep", 150]]
 
 # 1 a reading, 2 a stretch's level, 3 the change between two stretches,
 # 4 the key, 5 time in the position.
-marks = [[1, 1522, 330], [2, 1000, 687], [3, 266, 540], [4, 1605, 210], [5, 1045, 1000]]
+marks = [[1, 1522, 330], [2, 1000, 687], [3, 266, 540], [4, 1685, 210], [5, 1045, 1000]]
 
 layout = "SteadyReadings"
 

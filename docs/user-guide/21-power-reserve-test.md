@@ -133,7 +133,7 @@ swing: amplitude × π × beat rate / 7200 × beat error. The beat error in
 ms grows as the amplitude falls, even when nothing in the escapement has
 moved, because the balance passes its centre more slowly; the angle
 stays the same. In the picture the beat error grows from 0.40 ms in the
-first hour to 0.74 ms in the 56–57 h hour while the BE Angle falls only
+first hour to 0.57 ms in the 53–54 h hour while the BE Angle falls only
 from 1.3° to 1.1°: the angle moves far less than the ms, so most of the
 growth is the amplitude, not the escapement. The angle rests on the
 lift angle through the amplitude, so a lift angle 7% off makes it 7%
@@ -175,15 +175,14 @@ the take's start". Nothing is written into the take.
 **In the picture** is a Dandong 3235, fully wound, left dial up on the
 stand and recorded until it stopped: "Ran 59 h 46 min · No beat heard". The
 Paper Strip above it shows the whole
-take, the amplitude line falling to the right and the beats ending
-before the take does. Hour by hour, the amplitude falls from 253° in
-the first hour to about 210° at 42 hours, then faster, to 120° in the
+take, the amplitude line falling to the right. Hour by hour, the amplitude falls from 253° in
+the first hour to about 210° at 42 hours, then faster, to 118° in the
 56–57 h hour: the steady fall and the late drop of a mainspring letting
-down. The amplitude chart ends with a grey step, 102° in the 57–58 h
-hour, and stops there; the table's last hours, below, say why. The rate is −49 s/d in the first hour, near −65 s/d from
-then to 12 hours, about −100 s/d at 42 hours, then climbs to about
-−40 s/d from 52 to 57 hours, and falls to −144 s/d in the last part
-hour. So this watch's rate moves by about 70 s/d over its reserve: what it
+down. The last two steps of the amplitude chart are grey; the table's
+last hours, below, say why. The rate is −50 s/d in the first hour,
+between −65 and −73 s/d from then to 15 hours, about −103 s/d at
+42 hours, then climbs to about −35 s/d from 51 to 54 hours, and falls to
+−144 s/d in the last part hour. So this watch's rate moves by about 70 s/d over its reserve: what it
 keeps on the wrist depends on how far down it is allowed to run.
 
 ![The hour table scrolled to the run's last hours, marks 1 to 3](images/power-reserve-end.png)
@@ -191,20 +190,16 @@ keeps on the wrist depends on how far down it is allowed to run.
 | Mark | Part | What it shows |
 | --- | --- | --- |
 | 1 | **i** (Info) | The Info panel says what grey means in each column. |
-| 2 | A grey amplitude and beat error | Read from under 60% of the hour's windows, or a beat error from the drop; the hover gives the count or the reason. The BE Angle beside them is grey too. |
-| 3 | A dash | An amplitude withheld: under a tenth of the hour's windows gave one. The beat error beside it is grey, and the BE Angle is a dash. |
+| 2 | A grey beat error | Timed from the drop, or read from under 60% of the hour's windows; the hover says which. The BE Angle beside it is grey too. |
+| 3 | A grey amplitude | Read from under 60% of the hour's windows; the hover gives the count. |
 
 **Scrolled to its end,** the same table shows the watch's last hours.
-The amplitude falls from 179° in the 50–51 h hour to 120° in the 56–57 h
-hour, and the beat error rises from 0.53 to 0.74 ms, while the BE Angle
-moves only from 1.2° to 1.1°. From 57 hours the beats grow faint, and the unlock that
-the amplitude is timed from is found in fewer of the hour's windows: in
-the 57–58 h hour the amplitude, 102°, and the beat error, 0.82 ms, are
-grey, and their hovers say why. In the last two hours the unlock is
-found in too few windows to give an amplitude, and the cells show a
-dash; the beat errors there, 0.66 and 1.93 ms, are grey. The rate,
-timed from the whole beat, is still read: −54.4 s/d, then −144.0 s/d in
-the last part hour as the watch stops.
+The amplitude falls from 179° in the 50–51 h hour to 85° in the last. As
+the beats grow faint, the unlock that the amplitude and the beat error
+are timed from is found in fewer of the hour's windows: the beat error
+is grey from 54 hours, and the amplitude from 58. The rate, timed from
+the whole beat, is still read: −55.9 s/d in the 58–59 h hour, then
+−144.1 s/d in the last part hour as the watch stops.
 
 ## What to Look For
 
@@ -227,9 +222,8 @@ movements built for it.
   it ran down, not why.
 - **The calibre's rated reserve.** Compare with the maker's figure; the
   app gives what this watch did.
-- **Other positions**, from a run with Current Position Only. A Cycle on
-  a motorised stand visits several, and a Positions Test (chapter 20)
-  compares them.
+- **Other positions**, from a run with Current Position Only. A Positions
+  Test (chapter 20) compares them.
 - **A wind it didn't see.** A run from a long take starts wherever the
   take started, not at full wind.
 

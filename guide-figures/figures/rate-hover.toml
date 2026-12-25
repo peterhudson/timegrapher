@@ -4,7 +4,7 @@ output = "rate-hover.png"
 
 layout = ["column", [0.615, "Strip"], [0.385, ["tabs", "Sound", "Scope"]]]
 
-actions = [["sleep", 20], ["hover", 860, 115]]
+actions = [["sleep", 20], ["hover", 951, 107]]
 
 [data]
 corpus = "dd3235_DU_30min"
