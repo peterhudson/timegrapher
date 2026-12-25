@@ -3196,6 +3196,15 @@ impl TimegrapherApp {
         if self.library_moving.is_none() && self.quit_asks_about_plans(ctx) {
             return;
         }
+        // Changes on the other tabs are asked about before a take recording
+        // into its folder is stopped, so Cancel leaves it going (#4091).
+        if ctx.input(|i| i.viewport().close_requested())
+            && self.library_moving.is_none()
+            && self.streams()
+            && self.quit_asks(ctx)
+        {
+            return;
+        }
         // Closing the window on a take recording into its folder: Stop,
         // which saves the last seconds, then close once that is written.
         // Nothing is unsaved then, so nothing is asked, unless that save
@@ -3224,15 +3233,28 @@ impl TimegrapherApp {
                     .into(),
             );
         }
-        // Closing the window with unsaved sound asks first.
-        if ctx.input(|i| i.viewport().close_requested())
-            && self.bench.keeping.saving.is_none()
-            && !self.may_close
-            && self.needs_save_confirmation()
-        {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.confirm = Some(Confirm::Quit);
+        // Closing the window with unsaved sound, or changes on any tab, asks
+        // first.
+        if ctx.input(|i| i.viewport().close_requested()) && self.bench.keeping.saving.is_none() {
+            self.quit_asks(ctx);
         }
+    }
+
+    /// The window's close asked for: whether it is held for a question. What
+    /// a Quit called off was told no longer counts.
+    fn quit_asks(&mut self, ctx: &egui::Context) -> bool {
+        if self.may_close {
+            return false;
+        }
+        self.bench.keeping.quit_answered = None;
+        for b in &mut self.hidden {
+            b.keeping.quit_answered = None;
+        }
+        let asks = self.quit_asks_next();
+        if asks {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+        asks
     }
 }
 
@@ -3331,11 +3353,13 @@ impl eframe::App for TimegrapherApp {
         // long take takes time to save. Set Up's and Find Pairs' are
         // waited for after (#3587).
         let ending = self.stop_stands_to_quit();
-        // Benches not on show were never asked about at Close: each keeps
-        // its unsaved sound for the next start to offer back (#1862).
+        // What a bench not on show holds goes only by its own answer at Close
+        // (#4091), else it is kept for the next start to offer back (#1862).
         let shown = self.shown_at;
         for i in (0..self.bench_count()).filter(|&i| i != shown) {
-            self.with_bench(i, |a| a.bench_exit(false));
+            self.with_bench(i, |a| {
+                a.bench_exit(a.may_close && a.bench.keeping.quit_answered == Some(true));
+            });
         }
         self.bench_exit(self.may_close);
         Self::wait_for_stands(&ending, e_stop::QUIT_WAIT);
