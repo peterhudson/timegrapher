@@ -1590,6 +1590,23 @@ enum SaveStep {
     Sync,
 }
 
+/// Keep the file at `to` in `backup` too, without taking it from `to`: a
+/// second link to it, or a copy where the disk has no links (exFAT). False
+/// where there is no such file.
+fn keep_old(to: &Path, backup: &Path) -> io::Result<bool> {
+    let kept = match fs::hard_link(to, backup) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => {
+            settled(|| fs::copy(to, backup).map(|_| ()), held_open)
+        }
+        done => done,
+    };
+    match kept {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 struct SaveUpdate {
     root: PathBuf,
     staged: PathBuf,
@@ -1664,13 +1681,11 @@ impl SaveUpdate {
             for file in files {
                 let to = self.dest.join(&file);
                 let backup = self.backup.join(&file);
-                let had_old = match settled(|| fs::rename(&to, &backup), held_open) {
-                    Ok(()) => true,
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => false,
-                    Err(e) => return Err(e),
-                };
+                let had_old = keep_old(&to, &backup)?;
                 changed.push((file.clone(), had_old));
                 before(SaveStep::Install, &to)?;
+                // One rename over the old file, so a kill leaves the take
+                // the old one or the new, never neither (#3849).
                 settled(|| fs::rename(self.staged.join(&file), &to), held_open)?;
             }
             Ok(())
@@ -1681,15 +1696,13 @@ impl SaveUpdate {
                 let to = self.dest.join(&file);
                 let restored = (|| {
                     before(SaveStep::Restore, &to)?;
-                    match settled(|| fs::remove_file(&to), held_open) {
-                        Ok(()) => {}
-                        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                        Err(e) => return Err(e),
-                    }
                     if had_old {
-                        settled(|| fs::rename(self.backup.join(&file), &to), held_open)?;
+                        return settled(|| fs::rename(self.backup.join(&file), &to), held_open);
                     }
-                    Ok(())
+                    match settled(|| fs::remove_file(&to), held_open) {
+                        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+                        _ => Ok(()),
+                    }
                 })();
                 if let Err(e) = restored {
                     rollback_error = Some(e);

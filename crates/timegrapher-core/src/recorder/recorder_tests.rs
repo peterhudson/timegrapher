@@ -477,6 +477,60 @@ fn failed_staging_and_installation_preserve_the_previous_copy_and_retry() {
     }
 }
 
+/// A kill at any step of a save leaves the take a `session.json` it can be
+/// read by: as each file goes in, and as a failed save is undone (#3849).
+#[test]
+fn a_take_saved_again_is_never_without_its_session_file() {
+    let manifest = |b: &'static [u8]| [("session.toml", b)];
+    for failed_file in [None, Some("session.json"), Some("session.toml")] {
+        let (mut r, base) = save_fixture(&format!("never-without-{failed_file:?}"));
+        let parent = base.join("saved");
+        let dest = r
+            .save_copy_with_files(&parent, "", None, &manifest(b"old"))
+            .unwrap();
+        let old = saved_bytes(&dest);
+        append_second(&mut r, 2);
+        let mut steps = Vec::new();
+        let saved = r.save_copy_using(&parent, "", None, &manifest(b"new"), |step, path| {
+            let there = fs::read(dest.join("session.json"));
+            let readable =
+                there.is_ok_and(|b| serde_json::from_slice::<serde_json::Value>(&b).is_ok());
+            assert!(readable, "{step:?} of {}", path.display());
+            steps.push(step);
+            let name = path.file_name().and_then(|n| n.to_str());
+            match step == SaveStep::Install && name == failed_file {
+                true => Err(io::Error::other("injected save failure")),
+                false => Ok(()),
+            }
+        });
+        assert!(steps.contains(&SaveStep::Install));
+        assert_eq!(saved.is_err(), failed_file.is_some());
+        assert_eq!(steps.contains(&SaveStep::Restore), failed_file.is_some());
+        assert_eq!(saved_bytes(&dest) == old, failed_file.is_some());
+        drop(r);
+        fs::remove_dir_all(base).unwrap();
+    }
+}
+
+/// The old file is kept without being taken from its place, and one that
+/// isn't there is said so.
+#[test]
+fn an_old_file_is_kept_in_both_places() {
+    let (r, base) = save_fixture("keep-old");
+    let (to, backup) = (base.join("to"), base.join("backup"));
+    assert!(!keep_old(&to, &backup).unwrap());
+    fs::write(&to, "old").unwrap();
+    assert!(keep_old(&to, &backup).unwrap());
+    // No link can be made over a file: a copy, as where a disk has none.
+    fs::remove_file(&backup).unwrap();
+    fs::write(&backup, "in the way").unwrap();
+    assert!(keep_old(&to, &backup).unwrap());
+    assert_eq!(fs::read(&backup).unwrap(), b"old");
+    assert_eq!(fs::read(&to).unwrap(), b"old");
+    drop(r);
+    fs::remove_dir_all(base).unwrap();
+}
+
 #[test]
 fn a_missing_recorded_segment_prevents_an_incomplete_copy() {
     let (mut r, base) = save_fixture("missing-segment");
