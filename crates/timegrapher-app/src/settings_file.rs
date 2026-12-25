@@ -283,11 +283,11 @@ mod tests {
         save(&mut eframes, Some(&file), &named("Before")).unwrap();
         // Refused: its folder is a file for now.
         let away = dir.with_extension("away");
-        std::fs::rename(&dir, &away).unwrap();
+        timegrapher_core::recorder::rename_settled(&dir, &away).unwrap();
         std::fs::write(&dir, "").unwrap();
         assert!(save(&mut eframes, Some(&file), &named("Changed")).is_err());
         std::fs::remove_file(&dir).unwrap();
-        std::fs::rename(&away, &dir).unwrap();
+        timegrapher_core::recorder::rename_settled(&away, &dir).unwrap();
         let o = open(Some(&eframes), Some(file.clone()), None);
         assert_eq!((second(&o), &o.said), (Some("Changed"), &None));
         save(&mut eframes, Some(&file), &named("After")).unwrap();

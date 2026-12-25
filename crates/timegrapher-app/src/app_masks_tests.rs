@@ -1478,7 +1478,7 @@ fn masks_wait_while_only_the_analysis_is_kept() {
 fn masks_wait_while_their_take_is_copied_into_a_watch() {
     let (base, root, take) = take_in_watches("mask-in-copy", 30.0);
     let from = base.join("outside");
-    std::fs::rename(&take, &from).unwrap();
+    timegrapher_core::recorder::rename_settled(&take, &from).unwrap();
     let mut lib = library::Library::open(&root).unwrap();
     lib.add(&library::Watch::new("Pepsi")).unwrap();
     let id = lib.find("Pepsi").unwrap().watch.id.clone();
@@ -1673,7 +1673,7 @@ fn a_save_that_cant_read_the_take_again_keeps_the_other_copys_positions() {
     taken_over(&mut b);
     // Its sound is out of reach for a moment.
     let away = base.join("away.wav");
-    std::fs::rename(take.join("take.wav"), &away).unwrap();
+    timegrapher_core::recorder::rename_settled(&take.join("take.wav"), &away).unwrap();
     b.save_marks();
     assert!(b.bench.recording.batch.is_none(), "{:?}", b.message);
     assert_eq!(masks_on_disk(&take)[..1], [[20.0, 22.0]]);
@@ -1681,7 +1681,7 @@ fn a_save_that_cant_read_the_take_again_keeps_the_other_copys_positions() {
     b.set_masked(Vec::new());
     b.save_marks();
     assert!(masks_on_disk(&take).is_empty());
-    std::fs::rename(&away, take.join("take.wav")).unwrap();
+    timegrapher_core::recorder::rename_settled(&away, &take.join("take.wav")).unwrap();
     let before = std::fs::read(take.join(MANIFEST)).unwrap();
     b.bench.take.brush = Some(Position::CrownDown);
     b.paint_position(0.0, 10.0);
@@ -1742,10 +1742,10 @@ fn a_save_while_a_take_is_read_again_keeps_its_positions() {
 
     // One that can't be read again stays on show, and can be saved.
     let (sound, away) = (take.join("take.wav"), base.join("away.wav"));
-    std::fs::rename(&sound, &away).unwrap();
+    timegrapher_core::recorder::rename_settled(&sound, &away).unwrap();
     app.change_bph(Some(21600));
     assert!(app.bench.recording.batch.is_none(), "{:?}", app.message);
-    std::fs::rename(&away, &sound).unwrap();
+    timegrapher_core::recorder::rename_settled(&away, &sound).unwrap();
     app.save_marks();
     assert!(!app.marks_unsaved(), "{:?}", app.message);
     drop(app);
@@ -1805,7 +1805,8 @@ fn a_lift_change_keeps_the_positions() {
 fn a_refused_reading_leaves_nothing_carried() {
     let take = two_position_take("refused");
     let mut app = reopened(&take);
-    std::fs::rename(take.join("take.wav"), take.join("take.gone")).unwrap();
+    timegrapher_core::recorder::rename_settled(&take.join("take.wav"), &take.join("take.gone"))
+        .unwrap();
     app.change_bph(Some(21600));
     let _ = std::fs::remove_dir_all(&take);
     assert!(app.bench.recording.batch.is_none());

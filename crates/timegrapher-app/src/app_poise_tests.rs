@@ -2210,7 +2210,8 @@ fn a_poise_takes_row_shows_the_average_its_pane_shows() {
     // The take as a watch's, in its takes folder.
     let watch = base.join("w");
     std::fs::create_dir_all(&watch).unwrap();
-    std::fs::rename(base.join("saved"), watch.join(library::TAKES)).unwrap();
+    timegrapher_core::recorder::rename_settled(&base.join("saved"), &watch.join(library::TAKES))
+        .unwrap();
     let name = std::fs::read_dir(watch.join(library::TAKES))
         .unwrap()
         .next()

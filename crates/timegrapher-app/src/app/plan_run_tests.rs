@@ -4863,7 +4863,7 @@ fn a_quit_called_off_doesnt_close_the_app_later() {
 #[test]
 fn quitting_closes_though_the_plans_stop_cant_be_written() {
     let mut b = waiting_a_day("quit-unwritten");
-    std::fs::rename(&b.watch_dir, b.base.join("unplugged")).unwrap();
+    timegrapher_core::recorder::rename_settled(&b.watch_dir, &b.base.join("unplugged")).unwrap();
     let cancel = [egui::ViewportCommand::CancelClose];
     assert_eq!(quit_frame(&mut b.app, true, "").0, cancel);
     b.app.stop_plan();
