@@ -1,6 +1,5 @@
-"""Offline tests of tested_at.py, the rule that skips macOS's test jobs on a
-push to main whose tree a pull request's full run already tested; and of
-ci.yml's wiring of it. No network or git."""
+"""Offline tests of tested_at.py, the rule that skips macOS's test jobs when
+an earlier pass of them stands; and of ci.yml's wiring of it. No network or git."""
 
 import datetime
 import json
@@ -11,85 +10,18 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import tested_at  # noqa: E402
-from tested_at import MACOS_JOBS, PULL_REQUEST_MACOS_JOBS, REQUIRED_JOBS  # noqa: E402
+from tested_at import MACOS_JOBS, PULL_REQUEST_MACOS_JOB, REQUIRED_JOBS  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 WORKFLOW = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-MAIN, BEFORE, HEAD, TREE = "m" * 40, "b" * 40, "h" * 40, "t" * 40
+MAIN, HEAD = "m" * 40, "h" * 40
+FULL_RUN = (*REQUIRED_JOBS, PULL_REQUEST_MACOS_JOB)
 
 
-class FakeApi:
-    def __init__(self, **over):
-        self.pulls = over.get("pulls", [{"number": 7, "merged_at": "x",
-                                         "merge_commit_sha": MAIN,
-                                         "head": {"sha": HEAD}}])
-        self.compare = over.get("compare", "ahead")
-        self.head_tree = over.get("head_tree", TREE)
-        self.runs = over.get("runs", [
-            {"id": i, "name": n, "status": "completed", "conclusion": "success"}
-            for i, n in enumerate(REQUIRED_JOBS + PULL_REQUEST_MACOS_JOBS)])
-
-    def get(self, path):
-        if path == f"/commits/{MAIN}/pulls":
-            return self.pulls
-        if path == f"/commits/{MAIN}":
-            return {"parents": [{"sha": BEFORE}], "commit": {"tree": {"sha": TREE}}}
-        if path == f"/compare/{BEFORE}...{HEAD}":
-            return {"status": self.compare}
-        if path == f"/commits/{HEAD}":
-            return {"commit": {"tree": {"sha": self.head_tree}}}
-        if path.startswith(f"/commits/{HEAD}/check-runs"):
-            return {"check_runs": self.runs if "page=1" in path else []}
-        raise AssertionError(path)
-
-
-def ask(api):
-    return tested_at.tested_at(api, MAIN, log=lambda _: None)
-
-
-class Rule(unittest.TestCase):
-    def test_a_merge_whose_head_passed_in_full_at_this_tree_was_tested(self):
-        self.assertEqual(ask(FakeApi()), HEAD)
-        self.assertEqual(ask(FakeApi(compare="identical")), HEAD)
-
-    def test_a_push_no_pull_request_made_runs_everything(self):
-        self.assertIsNone(ask(FakeApi(pulls=[])))
-        other = [{"number": 7, "merged_at": "x", "merge_commit_sha": "c" * 40,
-                  "head": {"sha": HEAD}}]
-        self.assertIsNone(ask(FakeApi(pulls=other)))
-        open_pull = [{"number": 7, "merged_at": None, "merge_commit_sha": MAIN,
-                      "head": {"sha": HEAD}}]
-        self.assertIsNone(ask(FakeApi(pulls=open_pull)))
-
-    def test_a_head_behind_main_or_with_another_tree_runs_everything(self):
-        self.assertIsNone(ask(FakeApi(compare="diverged")))
-        self.assertIsNone(ask(FakeApi(compare="behind")))
-        self.assertIsNone(ask(FakeApi(head_tree="u" * 40)))
-
-    def test_every_required_check_must_have_passed_at_the_head(self):
-        # macOS's jobs too: test (macos-latest) also passes without them.
-        for missing in REQUIRED_JOBS + PULL_REQUEST_MACOS_JOBS:
-            runs = [r for r in FakeApi().runs if r["name"] != missing]
-            self.assertIsNone(ask(FakeApi(runs=runs)), missing)
-        for conclusion in ("skipped", "failure", "cancelled", None):
-            runs = FakeApi().runs
-            runs[3] = dict(runs[3], conclusion=conclusion)
-            self.assertIsNone(ask(FakeApi(runs=runs)), conclusion)
-
-    def test_the_newest_run_of_a_check_decides(self):
-        runs = FakeApi().runs
-        failed_later = dict(runs[0], id=100, conclusion="failure")
-        self.assertIsNone(ask(FakeApi(runs=runs + [failed_later])))
-        passed_later = dict(runs[0], id=100)
-        runs[0] = dict(runs[0], conclusion="failure")
-        self.assertEqual(ask(FakeApi(runs=runs + [passed_later])), HEAD)
-
-    def test_off_a_push_or_without_the_api_everything_runs(self):
-        def unreachable(self, path):
-            raise OSError("no")
-        for env in ({"EVENT": "pull_request"}, {"EVENT": "workflow_dispatch"},
-                    {"EVENT": "push", "REPO": "x/y", "GH_TOKEN": "", "SHA": "bad"}):
-            self.assertEqual(run_main(env, unreachable), "macos_tested_at=\n", env)
+def passed():
+    """A head's check runs, all green."""
+    return [{"id": i, "name": n, "status": "completed", "conclusion": "success"}
+            for i, n in enumerate(FULL_RUN)]
 
 
 NOW = datetime.datetime(2026, 12, 22, 12, tzinfo=datetime.timezone.utc)
@@ -127,7 +59,7 @@ class JobNames(unittest.TestCase):
         job = WORKFLOW.split("\n  test-macos:\n", 1)[1]
         self.assertTrue(job.startswith("    name: test (${{ matrix.os }} ${{ matrix.part }})\n"))
         self.assertEqual([tuple(f"test (macos-latest {p})" for p in ps) for ps in parts],
-                         [PULL_REQUEST_MACOS_JOBS, MACOS_JOBS])
+                         [(PULL_REQUEST_MACOS_JOB,), MACOS_JOBS])
 
 
 class RecentPass(unittest.TestCase):
@@ -157,17 +89,29 @@ class RecentPass(unittest.TestCase):
         self.assertIsNone(self.ask(("pull_request", macos(1))))
         self.assertEqual(self.ask(("push", macos(2)), ("pull_request", macos(1, "failure", "failure", "failure"))), "0")
 
-    def test_a_push_uses_it_only_when_the_pull_request_was_not_enough(self):
+    def test_only_a_push_uses_it_and_a_pull_requests_pass_never_stands(self):
         now = datetime.datetime.now(datetime.timezone.utc)
-        jobs = [dict(j, started_at=now.strftime("%Y-%m-%dT%H:%M:%SZ")) for j in macos(0)]
 
-        def get(self, path):
-            api = MainRuns(("push", jobs)) if path.startswith("/actions/") else FakeApi(compare="diverged")
-            return api.get(path)
-        env = {"REPO": "x/y", "GH_TOKEN": "", "SHA": MAIN}
-        self.assertEqual(run_main(dict(env, EVENT="push"), get), "macos_tested_at=0\n")
-        for event in ("pull_request", "workflow_dispatch"):
-            self.assertEqual(run_main(dict(env, EVENT=event), get), "macos_tested_at=\n", event)
+        def ask(event, hours_ago):
+            at = (now - datetime.timedelta(hours=hours_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            jobs = [dict(j, started_at=at) for j in macos(0)]
+
+            def get(self, path):
+                # Asks nothing of the merged pull request.
+                assert path.startswith("/actions/"), path
+                return MainRuns(("push", jobs)).get(path)
+            return run_main({"REPO": "x/y", "GH_TOKEN": "", "EVENT": event}, get)
+        self.assertEqual(ask("push", 0), "macos_tested_at=0\n")
+        self.assertEqual(ask("push", 5), "macos_tested_at=\n")
+        for event in ("pull_request", "workflow_dispatch", ""):
+            self.assertEqual(ask(event, 0), "macos_tested_at=\n", event)
+
+    def test_without_the_api_everything_runs(self):
+        def unreachable(self, path):
+            raise OSError("no")
+        for env in ({"EVENT": "push"}, {"EVENT": "pull_request", "FULL": "true", "HEAD": HEAD}):
+            env = dict(env, REPO="x/y", GH_TOKEN="")
+            self.assertEqual(run_main(env, unreachable), "macos_tested_at=\n", env)
 
 
 def run_main(env, get):
@@ -195,10 +139,13 @@ class PullRequest(unittest.TestCase):
         commit = {"parents": [{"sha": HEAD}, {"sha": MAIN}],
                   "author": {"login": tested_at.GATES_ACCOUNT}, "committer": {"login": "web-flow"},
                   "commit": {"verification": {"verified": True}}, **over}
-        base = {"EVENT": "pull_request", "FULL": "true", "HEAD": self.NEW, "SHA": "s" * 40, "REPO": "x/y", "GH_TOKEN": ""}
+        base = {"EVENT": "pull_request", "FULL": "true", "HEAD": self.NEW, "REPO": "x/y", "GH_TOKEN": ""}
 
         def get(api, path):
-            return commit if path == f"/commits/{self.NEW}" else FakeApi(**({"runs": runs} if runs else {})).get(path)
+            if path == f"/commits/{self.NEW}":
+                return commit
+            assert path.startswith(f"/commits/{HEAD}/check-runs"), path
+            return {"check_runs": passed() if runs is None else runs}
         return run_main({**base, **(env or {})}, get)
 
     def test_the_head_befores_macos_tests_stand(self):
@@ -212,23 +159,26 @@ class PullRequest(unittest.TestCase):
         self.assertEqual(self.ask(author=None), none)
         self.assertEqual(self.ask(committer={"login": tested_at.GATES_ACCOUNT}), none)
         self.assertEqual(self.ask(commit={"verification": {"verified": False}}), none)
-        # After a second merge, the jobs skipped at the head before.
-        for run in range(len(REQUIRED_JOBS + PULL_REQUEST_MACOS_JOBS)):
-            runs = FakeApi().runs
-            runs[run] = dict(runs[run], conclusion="skipped")
-            self.assertEqual(self.ask(runs), none, runs[run]["name"])
+        # A run by hand or a push is no pull request's.
+        for event in ("push", "workflow_dispatch"):
+            self.assertEqual(self.ask(env={"EVENT": event}), none, event)
 
+    def test_every_required_check_must_have_passed_at_the_head_before(self):
+        # macOS's job too: test (macos-latest) also passes without it, as
+        # after a second merge, when it skipped at the head before.
+        none = "macos_tested_at=\n"
+        for i, name in enumerate(FULL_RUN):
+            runs = passed()
+            for conclusion in ("skipped", "failure", "cancelled", None):
+                runs[i] = dict(runs[i], conclusion=conclusion)
+                self.assertEqual(self.ask(runs), none, (name, conclusion))
+            self.assertEqual(self.ask(runs[:i] + runs[i + 1:]), none, name)
 
-class OnlyOnAPush(unittest.TestCase):
-    def run_main(self, env):
-        # An API that would name the head: only the event can say no.
-        return run_main(env, lambda self, path: FakeApi().get(path))
-
-    def test_the_event_decides_even_when_the_head_passed(self):
-        base = {"REPO": "x/y", "GH_TOKEN": "", "SHA": MAIN}
-        self.assertEqual(self.run_main(dict(base, EVENT="push")), f"macos_tested_at={HEAD}\n")
-        for event in ("pull_request", "workflow_dispatch", ""):
-            self.assertEqual(self.run_main(dict(base, EVENT=event)), "macos_tested_at=\n", event)
+    def test_the_newest_run_of_a_check_decides(self):
+        runs = passed()
+        self.assertEqual(self.ask(runs + [dict(runs[0], id=100, conclusion="failure")]), "macos_tested_at=\n")
+        failed_first = [dict(runs[0], conclusion="failure"), *runs[1:], dict(runs[0], id=100)]
+        self.assertEqual(self.ask(failed_first), f"macos_tested_at={HEAD}\n")
 
 
 class Wiring(unittest.TestCase):
@@ -257,7 +207,6 @@ class Wiring(unittest.TestCase):
                      "          FULL: ${{ steps.mode.outputs.full }}\n",
                      "        run: python3 .github/ci/tested_at.py\n",
                      "          EVENT: ${{ github.event_name }}\n",
-                     "          SHA: ${{ github.sha }}\n",
                      "          REPO: ${{ github.repository }}\n",
                      "          GH_TOKEN: ${{ github.token }}\n",
                      "      macos_tested_at: ${{ steps.tested.outputs.macos_tested_at }}\n"):

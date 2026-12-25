@@ -25,11 +25,10 @@ REQUIRED_JOBS = (
     "regress (mcp)",
     "regress (engine)",
 )
-# macOS's three test jobs on main. On a push to main whose tree a pull request's
-# full run already passed, or soon after they last passed on main, they skip
-# and `test (macos-latest)` passes without them (.github/ci/tested_at.py).
-# A pass on main was at an earlier commit, and the pull request ran macOS
-# without the pure-maths tests main adds there (.config/nextest.toml). A
+# macOS's three test jobs on main. On a push to main soon after they last
+# passed there, they skip and `test (macos-latest)` passes without them
+# (.github/ci/tested_at.py). That pass was at an earlier commit, and a
+# pull request runs macOS without its slowest tests (.config/nextest.toml). A
 # release needs a run in which they ran: start CI on main by hand, which
 # never skips them.
 MACOS_JOBS = ("test (macos-latest 1/3)", "test (macos-latest 2/3)", "test (macos-latest 3/3)")

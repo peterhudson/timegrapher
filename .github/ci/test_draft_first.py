@@ -303,7 +303,7 @@ class TestTimes(unittest.TestCase):
         self.assertIn("name: test-times-${{ matrix.os }}-${{ strategy.job-index }}\n",
                       found["test-windows-build"])
         self.assertIn("        os: [macos-latest]\n        part: ${{ fromJSON(github.event_name == 'pull_request' && "
-                      "'[\"1/2\", \"2/2\"]' || '[\"1/3\", \"2/3\", \"3/3\"]') }}\n", found["test-macos"])
+                      "'[\"1/1\"]' || '[\"1/3\", \"2/3\", \"3/3\"]') }}\n", found["test-macos"])
         self.assertIn("name: test-times-${{ matrix.os }}-${{ strategy.job-index }}\n", found["test-windows"])
         for name, os_name in (("test-windows", "windows-latest"), ("test-linux", "ubuntu-24.04")):
             self.assertIn(f"        os: [{os_name}]\n        part: [1/3, 2/3, 3/3]\n", found[name])
