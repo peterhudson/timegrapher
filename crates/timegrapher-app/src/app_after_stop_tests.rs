@@ -575,6 +575,17 @@ fn a_lift_changed_with_the_tests_saved_take_gone_says_so() {
             "{said}"
         );
         assert_eq!(guided_rates(&app).len(), 2, "{what}");
+        // Another beat rate leaves those figures, so it says they are from
+        // before it.
+        app.change_bph(Some(21_600));
+        landed(&mut app);
+        let said = note(&app).expect("it says so");
+        assert!(said.contains("before the beat rate"), "{said}");
+        app.change_bph(Some(28_800));
+        app.set_lift(52.0);
+        landed(&mut app);
+        let said = note(&app).expect("it says so");
+        assert!(said.contains("heard while listening"), "{said}");
         if what == "take-gone" {
             app.save_into(&base.join("again"));
             app.wait_for_save();

@@ -536,6 +536,9 @@ pub struct Test {
     /// Read from its saved take before its lift or masks changed: it is
     /// read from that take again on them (#4166).
     pub saved_read_due: bool,
+    /// Its figures were read before the beat rate or escapement on show
+    /// was changed: only its saved take read again has them on it (#4196).
+    pub before_change: bool,
     /// When live's template built again took over (core's
     /// `LiveAnalyzer::template_switch_s`) as the positions so far were
     /// read: the beats are timed again then, so a switch since reads them
@@ -647,6 +650,7 @@ impl Test {
             saved_read: SavedRead::NotRead,
             from_kept: false,
             saved_read_due: false,
+            before_change: false,
             read_after_switch: None,
             read_ppm: None,
             names: Default::default(),
@@ -1392,6 +1396,7 @@ impl Test {
             })
             .collect();
         self.readings = Some(readings);
+        self.before_change = false;
     }
 
     /// Its positions' figures as `timegrapher session` reads the take's
@@ -1410,6 +1415,7 @@ impl Test {
             .collect();
         self.readings = Some(readings);
         self.saved_read = SavedRead::Read;
+        self.before_change = false;
         true
     }
 
@@ -1442,6 +1448,10 @@ impl Test {
             _ if self.reads_saved() => {
                 Some("Analysing the saved take: these figures may change.".to_string())
             }
+            SavedRead::Failed(why) if self.before_change => Some(format!(
+                "These figures are from before the beat rate or escapement was changed: the \
+                 saved take couldn't be analysed again ({why})."
+            )),
             SavedRead::Failed(why) => Some(format!(
                 "These are the figures heard while listening: the saved take couldn't be \
                  analysed again ({why}). Opened again, the take may read differently."
