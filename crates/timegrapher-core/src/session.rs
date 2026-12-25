@@ -16,7 +16,7 @@
 use crate::amplitude::AmplitudeWindow;
 use crate::beats::Beat;
 use crate::breaks::Break;
-use crate::clean::Cuts;
+use crate::clean::{counted, Cuts};
 use crate::clock::ClockFit;
 use crate::dsp::percentile;
 use crate::dsp::{mean_of, median_of};
@@ -1315,17 +1315,16 @@ pub(crate) fn measure_reading_joined(
     };
     let part = window_part_s(&log.amplitude_windows);
     let windows = scatter_windows(&holes, &beats, log.bph, from_t, to_t, part);
-    let rates: Vec<f64> = windows.iter().map(|w| w.fit.rate_s_per_day).collect();
-    let rate_samples: Vec<twostate::Sample> = holes
-        .windows(
-            &beats,
-            log.bph,
-            from_t,
-            to_t,
-            RATE_WINDOW_S,
-            RATE_WINDOW_S,
-            part,
-        )
+    let every_10_s = holes.windows(
+        &beats,
+        log.bph,
+        from_t,
+        to_t,
+        RATE_WINDOW_S,
+        RATE_WINDOW_S,
+        part,
+    );
+    let rate_samples: Vec<twostate::Sample> = counted(every_10_s, &beats)
         .iter()
         .map(|w| twostate::Sample {
             start_s: w.start_s,
@@ -1381,6 +1380,8 @@ pub(crate) fn measure_reading_joined(
         .count();
     let listened_s = to_s - from_s - masked_s;
     let judged = judged_scatter(log, &holes, (from_s, to_s), (from_t, to_t), &windows);
+    let windows = counted(windows, &beats);
+    let rates: Vec<f64> = windows.iter().map(|w| w.fit.rate_s_per_day).collect();
     let jitter_us = judged.jitter_us;
     // Where regularity is not judged, the beats' averaged sound (outside
     // the masks) says whether a watch is heard.
@@ -1487,7 +1488,8 @@ pub(crate) fn measure_reading_joined(
                 .into_iter()
                 .flat_map(|(a, b)| {
                     let near = pool_cuts.beats(&log.beats[stretch_beats(&log.beats, a, b)]);
-                    scatter_windows(&pool_cuts, &near, log.bph, map(a), map(b), part)
+                    let w = scatter_windows(&pool_cuts, &near, log.bph, map(a), map(b), part);
+                    counted(w, &near)
                 })
                 .collect()
         },
@@ -3471,23 +3473,21 @@ mod reading_coverage_tests {
         }
     }
 
-    /// A 10 s reading with a gap in it has no 10 s run of beats, and says
-    /// so in place of its figures, as with a longer dropout; one with 10 s
-    /// clear on one side of the gap keeps them all (#3936).
+    /// A 10 s reading with a gap in it gives no rate, as no 10 s run of
+    /// beats is there to fit, and says none of its windows gave one; the
+    /// watch is still heard, so its amplitude stands. One with 10 s clear
+    /// on one side of the gap keeps its rate (#3936).
     #[test]
-    fn a_reading_too_short_to_clear_a_count_gap_says_why() {
+    fn a_reading_too_short_to_clear_a_count_gap_keeps_its_amplitude() {
         let mut log = log();
         log.beats.retain(|b| !(36..45).contains(&b.index));
         let short = measure(&log, None, 0.0, 10.0);
-        assert!(!short.watch_heard);
-        assert_eq!(short.coverage.rate.windows_used, 0);
-        assert_eq!(short.coverage.rate.windows_in_span, 1);
-        assert_eq!(
-            crate::measure::no_watch_reason_in(&short.caveats),
-            Some(crate::measure::NoWatchReason::TooShort)
-        );
+        assert!(short.watch_heard);
+        let c = short.coverage.rate;
+        assert_eq!((c.windows_used, c.windows_in_span), (0, 1));
+        assert_eq!((short.rate_s_per_day, short.rate_p05), (None, None));
+        assert!(short.amplitude_deg.is_some());
         let long = measure(&log, None, 0.0, 17.0);
-        assert!(long.watch_heard);
         assert!(long.rate_s_per_day.expect("a rate").abs() < 0.01);
         assert!(long.amplitude_deg.is_some() && long.beat_error_ms.is_some());
     }

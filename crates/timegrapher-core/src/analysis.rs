@@ -820,7 +820,7 @@ fn hear(
     let fs = audio.sample_rate as f64;
     let to_s = audio.duration();
     let listened_s = to_s - from_s - crate::session::masked_within(others, from_s, to_s);
-    let jitter_us = crate::session::scatter_jitter_us(&fits.rate_windows);
+    let jitter_us = fits.jitter_us;
     let assessed = crate::measure::regularity_assessed(listened_s, fits.holds_window);
     // Its beats are the whole take's, every run counted.
     let (no_watch, awaiting) = crate::measure::verdict_heard(
@@ -958,7 +958,10 @@ struct Fits {
     figures: crate::session::WindowFigures,
     /// Each beat's timing residual.
     residuals: Vec<f64>,
-    /// The rate windows from `from_s` on.
+    /// The timing scatter of every rate window from `from_s` on, which
+    /// says whether a watch is heard.
+    jitter_us: Option<f64>,
+    /// Those whose rate is a figure ([`crate::clean::counted`]).
     rate_windows: Vec<WindowFit>,
     /// Whether a whole rate window fits from `from_s` on, clear of the
     /// jumps ([`crate::session::holds_scatter_window`]), so regularity is
@@ -1040,7 +1043,8 @@ fn fit_take(
         turned,
         figures,
         residuals,
-        rate_windows,
+        jitter_us: crate::session::scatter_jitter_us(&rate_windows),
+        rate_windows: crate::clean::counted(rate_windows, beats),
         holds_window,
     }
 }

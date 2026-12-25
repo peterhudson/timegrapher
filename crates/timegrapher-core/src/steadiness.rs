@@ -2639,7 +2639,7 @@ pub(crate) fn rate_windows(
         .amplitude_windows
         .first()
         .map_or(2.0, |w| w.end_s - w.start_s);
-    holes.windows(
+    let windows = holes.windows(
         &beats,
         log.bph,
         0.0,
@@ -2647,7 +2647,8 @@ pub(crate) fn rate_windows(
         r,
         r,
         astep,
-    )
+    );
+    crate::clean::counted(windows, &beats)
 }
 
 /// The median of the windows of `fine` in each of `n` readings of `step`

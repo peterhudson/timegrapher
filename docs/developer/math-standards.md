@@ -391,7 +391,7 @@ Each item below breaks rule 1, 2 or 4. Each gets an issue. None changes a figure
 
 **Lives in:** `take::clock_from` (take.rs:51). The fit maps each beat onto true time before any reading (`clean.rs:187`).
 
-- **A clock log is applied** only from 10 entries with an SE of 20 ppm (1.7 s/d) or less (`clock.rs:169-176`).
+- **A clock log is applied** only from 10 entries with an SE of 20 ppm (1.7 s/d) or less (`clock.rs:169-176`). The SE is the entries' scatter alone: a computer busy for part of a short take can leave a few tenths of a ppm beyond it (#3923).
 - **Sources disagree** when the USB lines and the log are 5 ppm (0.43 s/d) and 2 SE apart (`clock.rs:160`). With no clock log, the USB lines are weighed against a stated or kept correction instead: the caveat fires when the two are more than 5 ppm apart, with no SE test, since a correction carries no scatter of its own (decided 29 Oct, #635). #635 brings the code to the order in section 3.
 - **ppm to s/d:** 1 ppm is 0.0864 s/d (`clock::rate_error_s_per_day`). A rate is corrected exactly, (1 + r/86400)/(1 − ppm·10⁻⁶) (`clockstore::correct_rate`); a card `ppm` fast makes rates read slow by ppm × 0.0864 s/d.
 - **Live** corrects the rate by the mean ppm over the span, after the fit (`live.rs:961`). For a straight-line clock this matches mapping each beat.

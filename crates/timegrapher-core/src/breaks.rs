@@ -185,8 +185,12 @@ pub const CATCH_UP_S: f64 = 0.1;
 pub struct GapWatch {
     rate: f64,
     frames: u64,
-    /// The offset at the clock log's last line, and that block's arrival.
+    /// The offset at the clock log's last line, and the arrival of the
+    /// block it was taken at.
     line: Option<(f64, SystemTime)>,
+    /// The lowest offset let through since that line: the next line's, as
+    /// the recorder logs its least late block (#3923).
+    low: f64,
     /// What is held back after a rise, in stream order (#1048).
     held: Vec<Held>,
     /// A [`Live::Glitch`] given back, with no block since: another before
@@ -235,6 +239,7 @@ impl GapWatch {
             rate: sample_rate.max(1) as f64,
             frames: 0,
             line: None,
+            low: f64::INFINITY,
             held: Vec::new(),
             glitched: false,
             relog: false,
@@ -319,8 +324,13 @@ impl GapWatch {
     }
 
     fn let_through(&mut self, b: Block, off: f64, end_s: f64, out: &mut Vec<Live>) {
+        if self.relog || self.line.is_none() {
+            self.low = f64::INFINITY; // The first block after a break.
+        }
+        self.low = self.low.min(off);
         if self.relog || crate::recorder::clock_line_due(end_s, self.line.map(|l| l.1), b.at) {
-            self.line = Some((off, b.at));
+            self.line = Some((self.low, b.at));
+            self.low = f64::INFINITY;
             self.relog = false;
         }
         out.push(Live::Block(b));

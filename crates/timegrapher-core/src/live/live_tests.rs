@@ -2661,6 +2661,6 @@ fn live_and_opened_read_no_rate_window_across_a_count_gap() {
     let live = starts(live.take_rate_windows(&st, Some(28_800), 35.0, &[]));
     let none = Cuts::none();
     let w = crate::session::scatter_windows(&none, &opened.beats, 28_800, 0.0, 35.0, GAP_S);
-    assert_eq!(live, starts(w));
+    assert_eq!(live, starts(crate::clean::counted(w, &opened.beats)));
     assert_eq!(live, [0.0, 5.0, 20.0, 25.0]);
 }

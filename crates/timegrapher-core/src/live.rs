@@ -2395,9 +2395,10 @@ impl LiveAnalyzer {
                 |a, _| {
                     let a = a.max(since);
                     let beats = self.beats_from(st, a);
-                    let mut w = st
+                    let w = st
                         .holes
                         .windows(beats, b, a, run_from, RATE_W, RATE_STEP, GAP_S);
+                    let mut w = crate::clean::counted(w, beats);
                     w.extend_from_slice(run);
                     w
                 },

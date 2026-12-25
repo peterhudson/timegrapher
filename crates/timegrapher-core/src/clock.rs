@@ -520,8 +520,10 @@ fn slope_sd_within(p: &[(f64, f64)], gaps: &[Break], b: f64) -> f64 {
 }
 
 /// Two log entries closer than this, in audio seconds, either side of a
-/// step are the recorder's pair at a pause (its lines are otherwise 10 s
-/// apart): a capture block is far shorter.
+/// step are the recorder's pair at a pause: a capture block is far
+/// shorter. Two of its regular lines can lie as close, the last block of
+/// one 10 s and the first of the next (#3923); a step between them is
+/// placed at the first, nearer where it fell.
 pub const PAUSE_PAIR_S: f64 = 1.0;
 
 /// Longest span of audio a clock log may cover, seconds: a month, past

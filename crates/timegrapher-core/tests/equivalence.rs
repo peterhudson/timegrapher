@@ -679,7 +679,7 @@ fn live_opened_and_saved_read_the_nh35_alike() {
     }
 }
 
-/// The NH35's 11 to 22 s holds five 2 s windows by their middles,
+/// The NH35's 11 to 22 s holds six 2 s windows by their middles,
 /// whichever way the sound card is off: at 20 ppm slow it was given 6
 /// used of 5 possible (#3938). Runs where `TIMEGRAPHER_CORPUS` is set.
 #[test]

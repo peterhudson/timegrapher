@@ -827,6 +827,113 @@ fn a_take_of_a_few_seconds_has_a_clock_log_to_fit() {
     }
 }
 
+/// A computer busy for the first 5 of 11 minutes hands over blocks up to
+/// 15 ms late, from a card that is right: the clock log takes the least
+/// late block of each 10 s, so the card reads right (#3923). A pause still
+/// has the last block before it and the first after it on the log, however
+/// late they are, so its gap is measured as it was.
+#[test]
+fn a_busy_computer_does_not_tilt_the_clock_log() {
+    let base = std::env::temp_dir().join(format!("tg-busy-{}", std::process::id()));
+    let info = SessionInfo {
+        watch: String::new(),
+        position: "DU".into(),
+        lift_deg: 52.0,
+        bph: Some(28800),
+        device: "test".into(),
+        sample_rate: 8000,
+        bits: 16,
+        software: "test".into(),
+        calibre: String::new(),
+        escapement: None,
+    };
+    let mut r = Recorder::start(&base, info).unwrap();
+    r.without_sound().unwrap();
+    let t0 = SystemTime::now();
+    // Blocks of 0.1 s; after the pause, one minute later.
+    let write = |r: &mut Recorder, k: u64, late_us: u64, paused_s: u64| {
+        r.write(&Block {
+            samples: vec![0.1; 800],
+            at: t0 + Duration::from_micros(100_000 * (k + 1) + late_us + paused_s * 1_000_000),
+        })
+        .unwrap();
+    };
+    for k in 0..6600 {
+        // 0 to 15 ms, in no order.
+        let late_us = if k < 3000 { (k * 7919) % 15_001 } else { 0 };
+        write(&mut r, k, late_us, 0);
+    }
+    let read = |r: &Recorder| {
+        let clock = fs::read_to_string(r.dir().join("clock.csv")).unwrap();
+        crate::clock::parse_log(&clock, 8000, 2).unwrap()
+    };
+    let pairs = read(&r);
+    let fit = crate::clock::ClockFit::for_rates(&pairs).unwrap();
+    assert!(fit.ppm.abs() < 1.0, "{} ppm", fit.ppm);
+
+    write(&mut r, 6600, 9_000, 0);
+    r.pause().unwrap();
+    write(&mut r, 6601, 12_000, 60);
+    let after = read(&r);
+    let ends: Vec<f64> = after[pairs.len()..].iter().map(|q| q.0).collect();
+    assert_eq!(ends, [660.1, 660.2], "the lines either side of the pause");
+    let gap = after[pairs.len() + 1].1 - after[pairs.len()].1;
+    assert!((gap - 60.103).abs() < 1e-4, "{gap} s");
+    std::fs::remove_dir_all(&base).ok();
+}
+
+/// The least late block of one 10 s can be its last and that of the next
+/// its first, so two regular lines lie as close as the pair at a pause
+/// (`clock::PAUSE_PAIR_S`). The computer's clock set 2 s on between two
+/// such lines, no pause listed, is read as one break of 2 s, where it
+/// fell (#3923).
+#[test]
+fn a_step_between_two_lines_a_block_apart_is_one_break() {
+    let base = std::env::temp_dir().join(format!("tg-close-lines-{}", std::process::id()));
+    let info = SessionInfo {
+        watch: String::new(),
+        position: "DU".into(),
+        lift_deg: 52.0,
+        bph: Some(28800),
+        device: "test".into(),
+        sample_rate: 8000,
+        bits: 16,
+        software: "test".into(),
+        calibre: String::new(),
+        escapement: None,
+    };
+    let mut r = Recorder::start(&base, info).unwrap();
+    r.without_sound().unwrap();
+    let t0 = SystemTime::now();
+    // Blocks of 20 ms, all 5 ms late but those the lines before the step
+    // are due at and the first after it.
+    let step = 5100;
+    for k in 0..10_000u64 {
+        let due = k <= step && (k <= 100 && k % 50 == 0 || k % 500 == 100);
+        let late_ms = if due || k == step + 1 { 0 } else { 5 };
+        let set_on_ms = if k > step { 2000 } else { 0 };
+        r.write(&Block {
+            samples: vec![0.1; 160],
+            at: t0 + Duration::from_millis(20 * (k + 1) + late_ms + set_on_ms),
+        })
+        .unwrap();
+    }
+    let clock = fs::read_to_string(r.dir().join("clock.csv")).unwrap();
+    let pairs = crate::clock::parse_log(&clock, 8000, 2).unwrap();
+    let step_s = 0.02 * (step + 1) as f64;
+    let close = pairs
+        .windows(2)
+        .any(|w| (w[0].0 - step_s).abs() < 1e-6 && (w[1].0 - w[0].0 - 0.02).abs() < 1e-6);
+    assert!(close, "two lines either side of the step: {clock}");
+    let fit = crate::clock::ClockFit::for_rates(&pairs).unwrap();
+    assert_eq!(fit.breaks.len(), 1, "{:?}", fit.breaks);
+    let b = fit.breaks[0];
+    assert!((b.audio_s - step_s).abs() < 1.0, "{b:?}");
+    assert!((b.gap_s - 2.0).abs() < 0.01, "{b:?}");
+    assert!(fit.ppm.abs() < 20.0, "{} ppm", fit.ppm);
+    std::fs::remove_dir_all(&base).ok();
+}
+
 #[test]
 fn pauses_and_saves_a_copy_while_recording() {
     let base = std::env::temp_dir().join(format!("tg-copy-{}", std::process::id()));

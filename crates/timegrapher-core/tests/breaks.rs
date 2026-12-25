@@ -1073,13 +1073,10 @@ fn a_clock_log_reads_the_rate_across_glitches_that_lost_sound() {
             "{name}: {:?}",
             m.caveats
         );
-        // One line through 60-odd entries jittered by about 1.2 ms
-        // measures the card to about 0.9 ppm (0.08 s/d).
+        // One line through 60-odd entries, each the least late block of
+        // its 10 s, measures the card to within 1 ppm (#3923).
         assert!(clock.ppm_sd < 2.0, "{name}: {clock:?}");
-        assert!(
-            (clock.ppm + 20.0).abs() < 3.0 * clock.ppm_sd,
-            "{name}: {clock:?}"
-        );
+        assert!((clock.ppm + 20.0).abs() < 1.0, "{name}: {clock:?}");
         let rate = m.rate_s_per_day.unwrap();
         assert!((rate - 4.27).abs() < 0.25, "{name}: {rate}");
         assert!(
