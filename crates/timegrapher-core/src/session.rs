@@ -1414,7 +1414,7 @@ pub(crate) fn measure_reading_joined(
         holes.heard_s(to_t).max(listened_s),
         crate::measure::no_watch_reason_of(
             jitter_us,
-            log.bph,
+            (log.bph, log.rate_guessed),
             (assessed, beat_sound),
             (&since_cut, from_t),
         ),

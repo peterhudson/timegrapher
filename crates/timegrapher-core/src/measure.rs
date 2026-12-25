@@ -135,10 +135,14 @@ pub fn verdict_heard(
 ///   [`crate::beats::NO_WATCH_JITTER_FRACTION`] is no watch;
 /// - a scatter from [`crate::beats::NOISE_DOUBT_FRACTION`] up to it, where
 ///   noise can still fall (#675) and so can a weak watch about to stop, is
-///   a watch unless the sound shows none.
+///   a watch unless the sound shows none;
+/// - where the rate `bph` was only `guessed`
+///   ([`crate::stream::BeatLog::rate_guessed`]), a scatter not under
+///   [`crate::beats::GUESSED_RATE_JITTER_FRACTION`], or none at all, is no
+///   watch whatever the sound (Norm 262 on #3894).
 pub fn no_watch_reason(
     jitter_us: Option<f64>,
-    bph: u32,
+    (bph, guessed): (u32, bool),
     assessed: bool,
     beat_sound: Option<bool>,
 ) -> Option<NoWatchReason> {
@@ -146,9 +150,18 @@ pub fn no_watch_reason(
         Some(NoWatchReason::Scatter)
     } else if beat_sound_needed(jitter_us, bph, assessed) && beat_sound == Some(false) {
         Some(NoWatchReason::NoBeatSound)
+    } else if guessed && !heard_at_a_guess(jitter_us, bph) {
+        Some(NoWatchReason::RateGuessed)
     } else {
         None
     }
+}
+
+/// Whether a timing scatter is under
+/// [`crate::beats::GUESSED_RATE_JITTER_FRACTION`].
+pub(crate) fn heard_at_a_guess(jitter_us: Option<f64>, bph: u32) -> bool {
+    crate::beats::timing_scatter_fraction(jitter_us, bph)
+        .is_some_and(|f| f < crate::beats::GUESSED_RATE_JITTER_FRACTION)
 }
 
 /// [`beat_sound_found`] for a stretch whose beats run from `first_s` to
@@ -564,6 +577,11 @@ pub fn no_watch_text(
              beats, as a watch beating at another rate does)"
                 .into()
         }
+        NoWatchReason::RateGuessed => {
+            "No regular beat found (the beat rate was only guessed, and the beats found are \
+             too uneven to tell from noise)"
+                .into()
+        }
     }
 }
 
@@ -628,6 +646,10 @@ pub enum NoWatchReason {
     /// lifted off the stand, with no regular beat over the window (Norm 261
     /// on #3375). Live readings only.
     StopsEarly,
+    /// On Auto, where listening never locked on, the beats at the rate
+    /// guessed scatter too much to tell a watch from noise
+    /// ([`crate::beats::GUESSED_RATE_JITTER_FRACTION`], #3894).
+    RateGuessed,
 }
 
 impl NoWatchReason {
@@ -668,6 +690,16 @@ impl NoWatchReason {
                      watch's."
                         .into(),
                 )
+            }
+            NoWatchReason::RateGuessed => {
+                return Some(format!(
+                    "On Auto, listening never locked on to a beat rate in this sound, so the \
+                     rate was guessed, and a short stretch of noise can pass for a watch at a \
+                     guessed rate. So a watch is heard at one only where the timing scatter is \
+                     under {:.2}% of a beat. If a watch is running, set its beat rate, or bring \
+                     the microphone closer.",
+                    crate::beats::GUESSED_RATE_JITTER_FRACTION * 100.0
+                ))
             }
         };
         Some(format!(
@@ -741,11 +773,11 @@ pub fn too_short(
 /// ([`skipped_places::skips_places`], #2656).
 pub fn no_watch_reason_of(
     jitter_us: Option<f64>,
-    bph: u32,
+    (bph, guessed): (u32, bool),
     (assessed, beat_sound): (bool, Option<bool>),
     (beats, from_s): (&[crate::beats::Beat], f64),
 ) -> Option<NoWatchReason> {
-    match no_watch_reason(jitter_us, bph, assessed, beat_sound) {
+    match no_watch_reason(jitter_us, (bph, guessed), assessed, beat_sound) {
         Some(NoWatchReason::Scatter) if too_short(jitter_us, beats, from_s, bph) => {
             Some(NoWatchReason::TooShort)
         }
@@ -2704,7 +2736,8 @@ mod tests {
     fn in_the_doubt_zone_only_a_silent_beat_sound_is_no_watch() {
         // 1.5% of a beat at 28,800 bph.
         let doubt = Some(0.015 * 125_000.0);
-        let reason = |s, sound| no_watch_reason(doubt, 28_800, regularity_assessed(s, true), sound);
+        let reason =
+            |s, sound| no_watch_reason(doubt, (28_800, false), regularity_assessed(s, true), sound);
         for s in [5.0, 30.0] {
             assert_eq!(reason(s, Some(true)), None);
             assert_eq!(reason(s, None), None);
@@ -2712,9 +2745,30 @@ mod tests {
         }
         // Below the zone the timing alone says a watch, and at the limit
         // no watch, whatever the sound.
-        let at = |f: f64, sound| no_watch_reason(Some(f * 125_000.0), 28_800, true, sound);
+        let at = |f: f64, sound| no_watch_reason(Some(f * 125_000.0), (28_800, false), true, sound);
         assert_eq!(at(0.005, Some(false)), None);
         assert_eq!(at(0.02, Some(true)), Some(NoWatchReason::Scatter));
+    }
+
+    /// At a rate only guessed, a scatter of 0.35% of a beat or more, or
+    /// none at all, is no watch even where the sound shows one; under it
+    /// a watch is heard, and a rate not guessed is judged as before
+    /// (Norm 262 on #3894).
+    #[test]
+    fn a_guessed_rate_hears_a_watch_only_on_steady_beats() {
+        let at = |f: Option<f64>, guessed, assessed| {
+            let jitter_us = f.map(|f| f * 125_000.0);
+            no_watch_reason(jitter_us, (28_800, guessed), assessed, Some(true))
+        };
+        let guess = Some(NoWatchReason::RateGuessed);
+        assert_eq!(at(Some(0.0034), true, true), None);
+        assert_eq!(at(Some(0.0036), true, true), guess);
+        assert_eq!(at(Some(0.0036), false, true), None);
+        // The sound alone doesn't speak for a guess.
+        assert_eq!(at(None, true, false), guess);
+        assert_eq!(at(None, false, false), None);
+        // What says more is still said first.
+        assert_eq!(at(Some(0.03), true, true), Some(NoWatchReason::Scatter));
     }
 
     /// Beats too scattered to make 10 s of a run, in a minute of sound, as

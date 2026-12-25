@@ -286,7 +286,11 @@ figures, only **No regular beat found**, with the timing scatter: for
 example "(timing scatter 8.6 ms, 5.2% of a beat)".
 
 - **The rule:** over 10 s or more, a scatter of 2% of a beat or more is
-  not a watch.
+  not a watch. On Auto, where listening never settled on a beat rate, the
+  app has only guessed it, and the limit is 0.35%: noise can pass for a
+  watch at a guessed rate. Now and then a short clip of noise still does.
+- **A very quiet watch** can be told no beat is found for that reason. Set
+  its beat rate, or bring the microphone closer.
 - **What to check:** that the watch is running and on the microphone,
   the input, and the level.
 - **28800 bph Heard** instead means the watch was heard at another beat

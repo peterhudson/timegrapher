@@ -849,6 +849,13 @@ impl LiveAnalyzer {
         self.bph.or(self.logged_bph).or(self.guessed_bph)
     }
 
+    /// Whether the rate the beats up to `t` are numbered at was only
+    /// guessed: an imported log's ([`Self::guessed_bph`]). Listening takes
+    /// a rate from its lock alone, so it never reads at a guess.
+    fn only_guessed_at(&self, t: f64) -> bool {
+        self.guessed_bph.is_some() && self.bph.is_none() && self.lock_bph_at(t).is_none()
+    }
+
     /// The rate the beats a reading ending at `t` reads are numbered at:
     /// its lock's ([`Self::lock_bph_at`]), else [`Self::numbered_bph`].
     fn numbered_bph_at(&self, t: f64) -> Option<u32> {

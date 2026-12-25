@@ -30,6 +30,8 @@ Even-numbered beats are **Tick**, odd-numbered beats are **Tock**.
 3. **The beat rate.** With the beat rate on Auto, the app compares the
    envelope with itself shifted by each standard beat period, from
    12,000 to 72,000 bph, and picks the one the sound repeats at best.
+   Where Tick or Tock is under about a quarter as loud as the other, it
+   can still pick half the watch's rate: set the beat rate by hand.
 4. **A first pass** follows the loudest point of each beat and builds the
    **template**: the median shape of a beat, from 20 ms before the drop to
    8 ms after it, the same span the Tick Tock Profile shows.
