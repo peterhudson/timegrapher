@@ -1750,6 +1750,10 @@ pub struct TimegrapherApp {
     /// when done. The library's, so every bench's writes wait for it
     /// (#2718).
     library_moving: Option<(PathBuf, LibraryMove)>,
+    /// What went wrong in the last Move Watches…, said under its button in
+    /// Settings too, whose backdrop dims the status bar (#3908), until
+    /// another of its buttons is pressed or Settings is opened again.
+    library_move_failed: Option<String>,
     /// When [`Self::take_over_library`] last asked.
     take_over_asked: Option<Instant>,
     /// Where the bench on show sits among them all, in tab order.
@@ -1819,7 +1823,7 @@ impl TimegrapherApp {
             folded: self.watches_view.folded.iter().cloned().collect(),
             theme: self.theme,
             positions_settle_s: self.plan_timings().0,
-            ten_positions: self.bench.test.ten_positions,
+            ten_positions: self.own_ten(),
             reserve_positions: reserve_cycle::kept(&self.bench.test.reserve_positions),
             test_positions: (self.bench.test.test_positions != RunDownPositions::CycleSix)
                 .then(|| self.bench.test.test_positions.clone()),
@@ -1937,13 +1941,12 @@ impl TimegrapherApp {
     /// when they are listed, and how it was heard (#2236).
     fn restore_microphone(&mut self, device: Option<String>, hearing: HearingSettings) {
         self.bench.recording.hearing.restore(hearing);
-        if let Some(d) = device.filter(|d| {
-            !self.bench.recording.devices_listed
-                || capture::choices(&self.bench.recording.devices)
-                    .iter()
-                    .any(|c| &c.id == d)
-        }) {
-            self.bench.recording.device = Some(d);
+        let Some(d) = device else { return };
+        let rec = &mut self.bench.recording;
+        let there = !rec.devices_listed || capture::choices(&rec.devices).iter().any(|c| c.id == d);
+        match there {
+            true => rec.device = Some(d),
+            false => rec.unplugged = Some((d, rec.device.clone())),
         }
     }
 
@@ -1968,6 +1971,7 @@ impl TimegrapherApp {
             scopes: Default::default(),
             wav_keep: None,
             library_moving: None,
+            library_move_failed: None,
             take_over_asked: None,
             shown_at: 0,
             report: ReportDialog::default(),
@@ -3211,10 +3215,12 @@ impl TimegrapherApp {
         // Closing the window on a take recording into its folder: Stop,
         // which saves the last seconds, then close once that is written.
         // Nothing is unsaved then, so nothing is asked, unless that save
-        // failed (#3897).
+        // failed (#3897). One already told to quit without its save isn't
+        // saved here again: that would fail, and hold the window open.
         if ctx.input(|i| i.viewport().close_requested())
             && self.library_moving.is_none()
             && self.streams()
+            && self.bench.keeping.quit_answered != Some(true)
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.stop_listening();

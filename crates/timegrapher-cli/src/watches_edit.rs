@@ -469,7 +469,7 @@ fn keep_analysis_only(library: Option<&Path>, take: &Path) -> Result<Done, Strin
     );
     let kept =
         analysis_take::write_kept(&take, &plan, output::software(), |_| {}).map_err(unchanged)?;
-    let left = lib.put_kept(&take, &kept)?;
+    let left = lib.put_kept(&take, &kept, &plan.stamp)?;
     let after = library::folder_bytes(&take);
     Ok(Done {
         watch,

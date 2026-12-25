@@ -1203,6 +1203,7 @@ fn the_window_draws_again_only_while_work_is_under_way() {
         cancel: Default::default(),
         total_s: 1.0,
     };
+    let kept = move || (PathBuf::new(), String::new(), analysis());
     type Set = Box<dyn Fn(&mut TimegrapherApp)>;
     let at = SoundKey::now(0.0, Revision::default());
     let slow: [(&str, Set); 6] = [
@@ -1234,7 +1235,7 @@ fn the_window_draws_again_only_while_work_is_under_way() {
         ),
         (
             "keep",
-            Box::new(move |a| a.bench.keeping.take_keep = Some((PathBuf::new(), analysis()))),
+            Box::new(move |a| a.bench.keeping.take_keep = Some(kept())),
         ),
         (
             "analysis",
@@ -1383,7 +1384,9 @@ fn a_power_reserve_test_whose_recording_fails_keeps_its_run_so_far() {
         None,
         timegrapher_core::position_names::PositionNames::Crown
     )
-    .starts_with("Power Reserve at least 12 s · The recording failed while the watch still ran"));
+    .starts_with(
+        "Power Reserve at least 12 s · The recording was cut off while the watch still ran"
+    ));
 
     // Opened again, the take brings its run back to the pane.
     let mut again = TimegrapherApp::with_devices(Vec::new(), None);
@@ -3661,8 +3664,8 @@ fn a_test_whose_watch_loses_a_side_keeps_its_rate_and_its_stop() {
         };
         generate(&cfg, |_| 280.0, |_| 0.0).samples
     };
-    let mut heard = part(120.0, None);
-    heard.extend(part(60.0, Some([0.0; 3])));
+    let mut heard = part(180.0, None);
+    heard.extend(part(120.0, Some([0.0; 3])));
     // The same noise with no watch in it.
     heard.extend(
         watch_after(625.0, 0, (28_800, 30.0, 1))
@@ -3670,12 +3673,17 @@ fn a_test_whose_watch_loses_a_side_keeps_its_rate_and_its_stop() {
             .take(625 * 48_000),
     );
     hear(&mut app, &tx, &heard, None);
+    // Nothing is read over beats heard with half the rate locked on to.
+    let hours = |run| app.reserve_hours(run, 0).unwrap().0;
+    assert_eq!(hours((200.0, 295.0))[0].rate_s_per_day, None);
+    let rate = hours((0.0, 295.0))[0].rate_s_per_day.unwrap();
+    assert!((rate - 5.0).abs() < 0.5, "{rate}");
     let take = kept_take(&mut app);
     let test = app.bench.test.reserve.as_ref().unwrap();
     let saved = power_reserve::read_whole(&take).unwrap().unwrap();
     for r in [test.results.as_ref().unwrap(), &saved] {
         assert_eq!(r.ending, power_reserve::Ending::Stopped);
-        assert!((r.last_beat_s - 180.0).abs() < 1.0, "{}", r.last_beat_s);
+        assert!((r.last_beat_s - 300.0).abs() < 1.0, "{}", r.last_beat_s);
         assert_eq!(r.hours[0].bph, Some(28_800));
         let rate = r.hours[0].rate_s_per_day.unwrap();
         assert!((rate - 5.0).abs() < 0.5, "{rate}");

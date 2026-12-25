@@ -1564,6 +1564,103 @@ fn a_run_never_carries_on_past_an_unread_servo_or_a_limit() {
     assert!(!t.carries_on() && !t.confirmed());
 }
 
+/// Norm 262 on #3855: a plan's reading counts with both servos within
+/// `REST_DEG` of the planned angles as it ends. A drift of 22 counts
+/// (1.93°) keeps its fault and nobody is asked, as they are in a test by
+/// hand; 29 counts (2.55°) is a slip, and the stand turns back.
+#[test]
+fn a_plans_reading_that_drifts_in_place_counts_and_one_that_slips_does_not() {
+    let mut port = 9071;
+    for id in [TILT, ROTATION] {
+        for sign in [1, -1] {
+            let (mut t, w, _) = opened(port);
+            port += 1;
+            t.confirm();
+            t.turn(Position::H3).unwrap();
+            t.reading_starts().unwrap();
+            knock(&w, id, 22 * sign);
+            let fault = t.reading_held(true).unwrap();
+            assert!(
+                matches!(fault, Some(crate::stand::note::Fault::Moved { .. })),
+                "{fault:?}"
+            );
+            assert!(t.confirmed() && !t.moved(), "{id} {sign}");
+            knock(&w, id, -22 * sign);
+            t.reading_starts().unwrap();
+            knock(&w, id, 29 * sign);
+            let e = t.reading_held(true).unwrap_err();
+            assert!(e.ends_with("so its measurement isn't used"), "{e}");
+            assert!(t.moved() && !t.confirmed(), "{id} {sign}");
+            assert!(t.carries_on());
+            t.turn(Position::H3).unwrap();
+            t.reading_starts().unwrap();
+            assert_eq!(t.reading_held(true), Ok(None));
+            // By hand, the smaller drift asks.
+            t.reading_starts().unwrap();
+            knock(&w, id, 22 * sign);
+            assert!(t.reading_ends().is_some());
+            assert!(!t.confirmed(), "{id} {sign}");
+        }
+    }
+}
+
+/// A plan stops at the second slip with no whole reading held between, as
+/// the reading starts or as it ends; one given up part way holds nothing
+/// (Norm 262 on #3855).
+#[test]
+fn a_plans_test_carries_on_after_one_slip_until_a_whole_reading_holds() {
+    let (mut t, w, _) = opened(9081);
+    t.confirm();
+    t.turn(Position::H3).unwrap();
+    knock(&w, ROTATION, 200);
+    assert!(t.reading_starts().is_err(), "slipped as it starts");
+    assert!(t.carries_on());
+    t.turn(Position::H3).unwrap();
+    t.reading_starts().unwrap();
+    assert_eq!(t.reading_held(true), Ok(None));
+    knock(&w, ROTATION, 200);
+    assert!(t.reading_starts().is_err());
+    assert!(t.carries_on(), "a single slip again");
+    t.turn(Position::H3).unwrap();
+    t.reading_starts().unwrap();
+    assert_eq!(t.reading_held(false), Ok(None), "given up");
+    t.reading_starts().unwrap();
+    knock(&w, ROTATION, 200);
+    assert!(t.reading_held(true).is_err());
+    assert!(!t.carries_on() && !t.confirmed(), "two in a row");
+}
+
+/// A plan's reading whose servo can't be read as it starts or ends, or
+/// reads outside its limits, isn't used, and the plan doesn't go on (Norm 262 on #3855).
+#[test]
+fn a_plans_test_never_carries_on_past_an_unread_servo_or_a_limit() {
+    for (serial, starts) in [(9082, false), (9084, true)] {
+        let (mut t, w, _) = opened(serial);
+        t.confirm();
+        t.turn(Position::H9).unwrap();
+        if !starts {
+            t.reading_starts().unwrap();
+        }
+        for _ in 0..8 {
+            w.bus.bus().queue_fault(Fault::Drop);
+        }
+        let read = match starts {
+            true => t.reading_starts(),
+            false => t.reading_held(true).map(|_| ()),
+        };
+        assert!(read.is_err());
+        assert!(!t.moved() && !t.carries_on() && !t.confirmed());
+    }
+    let (mut t, w, _) = opened(9083);
+    t.confirm();
+    t.turn(Position::H9).unwrap();
+    t.reading_starts().unwrap();
+    knock(&w, ROTATION, -1650);
+    let e = t.reading_held(true).unwrap_err();
+    assert!(e.contains("is outside its limits, not at +90°"), "{e}");
+    assert!(!t.carries_on() && !t.confirmed());
+}
+
 /// Norm 262's ruling on #3142, test 8: a turn that stalls, its servo still
 /// saying it moves, is a turn that missed. Its words say where it stopped
 /// (Hugh 211), the torque goes off on both servos and the stand's position

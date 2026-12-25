@@ -1519,6 +1519,73 @@ fn keep_analysis_only_saves_the_sound_left_out_first() {
     let _ = std::fs::remove_dir_all(&b);
 }
 
+/// Keep Analysis Only deletes nothing of another take put in its take's
+/// place while it read: that one keeps its sound, and the status line says
+/// why (#4094).
+#[test]
+fn keep_analysis_only_leaves_another_take_put_in_its_place() {
+    let b = base("keep-another");
+    let (root, _) = daytona_and_reverso(&b);
+    let mut app = two_benches();
+    app.use_library(Some(root.clone()));
+    let tx = listening(&mut app, 1, &b);
+    send_watch(&tx, 28_800, 8.0);
+    app.with_bench(1, |a| {
+        while a.poll_for(Duration::from_secs(5)) > 0 {}
+        a.stop();
+        a.save_into(&root.join("Daytona").join(library::TAKES));
+        a.wait_for_save();
+    });
+    let take = takes_of(&root, "Daytona").remove(0);
+    app.start_take_keep(take.clone());
+    // Its analysis is written, and the app hasn't looked yet.
+    let (_, _, job) = app.bench.keeping.take_keep.as_mut().unwrap();
+    let kept = job.rx.recv_timeout(Duration::from_secs(120)).unwrap();
+    let (done, rx) = std::sync::mpsc::channel();
+    done.send(kept).unwrap();
+    job.rx = rx;
+    std::fs::rename(&take, b.join("moved")).unwrap();
+    std::fs::create_dir(&take).unwrap();
+    std::fs::write(take.join("other.wav"), "other sound").unwrap();
+    std::fs::write(take.join(MANIFEST), "[[recording]]\nfile = \".\"\n").unwrap();
+    app.poll_take_keep();
+    assert!(app.bench.keeping.take_keep.is_none());
+    assert!(take.join("other.wav").is_file() && !checkpoint::is_kept(&take));
+    let (said, error) = app.message.clone().unwrap();
+    assert!(
+        error && said.contains("another take was put there"),
+        "{said}"
+    );
+    let _ = std::fs::remove_dir_all(&b);
+}
+
+/// A take whose save is written but not yet seen by the app is that
+/// station's: opened then, it goes to the station's tab, so no second tab
+/// saves its marks over the first's (#4095).
+#[test]
+fn a_take_whose_save_just_ended_is_not_opened_twice() {
+    let b = base("just-saved");
+    let mut app = two_benches();
+    let tx = listening(&mut app, 1, &b);
+    send_watch(&tx, 28_800, 8.0);
+    let take = app.with_bench(1, |a| {
+        while a.poll_for(Duration::from_secs(5)) > 0 {}
+        a.stop();
+        a.save_into(&b.join("takes"));
+        let saving = a.bench.keeping.saving.as_ref().unwrap();
+        let began = Instant::now();
+        while !saving.thread.is_finished() && began.elapsed().as_secs() < 30 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(saving.thread.is_finished() && a.bench.session.saved_to().is_none());
+        saving.dest.clone()
+    });
+    app.open_recording(&take.unwrap(), true);
+    assert_eq!(app.shown_at, 1, "{:?}", app.message);
+    assert!(app.bench_at(0).take_on_show().is_none());
+    let _ = std::fs::remove_dir_all(&b);
+}
+
 /// Keep Analysis Only on a take its station, on show or not, has changes
 /// for saves them into it first, so the analysis kept has the lift angle
 /// set last. Where they can't be saved, it says so, the take keeps its
