@@ -3071,7 +3071,8 @@ pub(super) fn amplitude_out_words(
 }
 
 /// The Amplitude hover's paragraph for a whole take with no amplitude, at
-/// the lift angle `lift_deg`, and why, in core's sentence, where the stretch shown doesn't say so itself (#2875).
+/// the lift angle `lift_deg`, and why, in core's sentence, where the
+/// stretch shown doesn't say so itself (#2875).
 /// Empty for any other whole take.
 pub(super) fn whole_out_text(w: &WholeTake, lift_deg: f64) -> String {
     amplitude_out_words(&w.m.caveats, w.m.amplitude_deg.is_none(), lift_deg).map_or_else(
