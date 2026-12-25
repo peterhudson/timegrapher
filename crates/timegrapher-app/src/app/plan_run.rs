@@ -910,9 +910,11 @@ impl TimegrapherApp {
     }
 
     /// Whether the step just ended has its take whole in its folder: the
-    /// save that ended it can fail (#3960).
+    /// save that ended it can fail (#3960). One that heard nothing has no
+    /// take to save.
     fn step_take_kept(&self) -> bool {
-        self.plan_take_name().is_some() && !self.take_lags() && self.unsaved_s() <= 0.0
+        let heard = (self.bench.session.recorder.as_ref()).is_some_and(|r| r.duration_s() > 0.0);
+        !heard || self.plan_take_name().is_some() && !self.take_lags() && self.unsaved_s() <= 0.0
     }
 
     /// The E-STOP holds this bench's stand at `now`: the plan's held
