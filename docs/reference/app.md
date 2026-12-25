@@ -495,7 +495,9 @@ save it whole again. If the earlier part the take held alone is
 gone too, it says "Can't be saved", and its hover gives the refusal's
 reason. Stop and quitting
 add the last seconds and close the take with no question. A save that
-fails says so, and the next is tried a minute later. A write refused
+fails says so, and the next is tried a minute later. A watch's folder, or
+the whole Watches folder, moved or deleted meanwhile is not made again:
+the save fails, and works once the folder is back (#3989). A write refused
 because the take no longer holds the sound is said once, not every
 minute, and the status bar says "Can't be saved" until the take holds it
 again (#2061). Only the new

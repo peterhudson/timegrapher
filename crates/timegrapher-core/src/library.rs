@@ -595,6 +595,28 @@ pub fn make_unused_dir(parent: &Path, base: &str) -> std::io::Result<PathBuf> {
     make_free_dir(parent, base, " ")
 }
 
+/// Make the folder `dir`, unless it is there, inside one that is: never
+/// the folders above it, but [`UNSORTED`] in a library. A Watches folder
+/// moved or deleted while the app runs isn't made again as one that can't
+/// be read (#3989).
+pub(crate) fn make_dir_in_place(dir: &Path) -> std::io::Result<()> {
+    if dir.is_dir() {
+        return Ok(());
+    }
+    let up = dir.parent().unwrap_or(dir);
+    let library = up.parent().filter(|_| up.ends_with(UNSORTED));
+    if library.is_some_and(|l| l.join(LIBRARY_FILE).is_file()) {
+        return fs::create_dir_all(dir);
+    }
+    fs::create_dir(dir).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => std::io::Error::new(
+            e.kind(),
+            format!("the folder {} isn't there any more", up.display()),
+        ),
+        _ => e,
+    })
+}
+
 /// [`make_unused_dir`] with `sep` before the number (the recorder's own
 /// folders take `name_2`).
 pub(crate) fn make_free_dir(parent: &Path, base: &str, sep: &str) -> std::io::Result<PathBuf> {

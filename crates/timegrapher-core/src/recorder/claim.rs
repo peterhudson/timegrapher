@@ -24,7 +24,7 @@ impl Recorder {
     /// again, or the copy saved there before) keeps it and makes no
     /// other. Returns the copy's folder.
     pub fn claim_first_copy(&mut self, parent: &Path, base: &str) -> io::Result<PathBuf> {
-        fs::create_dir_all(parent)?;
+        crate::library::make_dir_in_place(parent)?;
         let canonical = fs::canonicalize(parent)?;
         let name = match self.kept_in(&canonical) {
             Some(name) => name,
@@ -241,8 +241,9 @@ mod replaced_copy_tests;
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::save_fixture;
+    use super::super::tests::{save_fixture, takes_of};
     use crate::capture::Block;
+    use crate::library;
     use std::collections::BTreeMap;
     use std::fs;
     use std::path::Path;
@@ -273,7 +274,7 @@ mod tests {
             .unwrap();
         }
         let name = "2026-11-26 05.30";
-        let (a_takes, b_takes) = (base.join("A").join("takes"), base.join("B").join("takes"));
+        let (a_takes, b_takes) = (takes_of(&base.join("A")), takes_of(&base.join("B")));
         a.claim_first_copy(&a_takes, name).unwrap();
         b.claim_first_copy(&b_takes, name).unwrap();
         let a_dir = a.save_copy(&a_takes, "", None).unwrap();
@@ -285,7 +286,7 @@ mod tests {
         // Again into its own watch: the same folder.
         assert_eq!(a.save_copy(&a_takes, "", None).unwrap(), a_dir);
         // Into an empty folder: a take of its own there.
-        let c_takes = base.join("C").join("takes");
+        let c_takes = takes_of(&base.join("C"));
         assert_eq!(a.save_copy(&c_takes, "", None).unwrap(), c_takes.join(name));
         // Into B's watch, already holding B's take of that name.
         let into_b = a.save_copy(&b_takes, "", None).unwrap();
@@ -299,7 +300,7 @@ mod tests {
         assert_eq!(a.save_copy(&b_takes, "", None).unwrap(), into_b);
         // Into another empty folder after that: by its start minute
         // alone, not as the copy saved last (#2439).
-        let e_takes = base.join("E").join("takes");
+        let e_takes = takes_of(&base.join("E"));
         assert_eq!(a.save_copy(&e_takes, "", None).unwrap(), e_takes.join(name));
         assert_eq!(a.claim_first_copy(&b_takes, name).unwrap(), into_b);
         // Named for yet another watch, it is given a folder there.
@@ -322,16 +323,16 @@ mod tests {
         let (mut a, base) = save_fixture("save-as-number-a");
         let (mut b, other) = save_fixture("save-as-number-b");
         let name = "2026-11-26 05.30";
-        let takes = base.join("A").join("takes");
+        let takes = takes_of(&base.join("A"));
         b.claim_first_copy(&takes, name).unwrap();
         a.claim_first_copy(&takes, name).unwrap();
         assert_eq!(
             a.save_copy(&takes, "", None).unwrap(),
             takes.join(format!("{name} 2"))
         );
-        let free = base.join("B").join("takes");
+        let free = takes_of(&base.join("B"));
         assert_eq!(a.save_copy(&free, "", None).unwrap(), free.join(name));
-        let taken = base.join("C").join("takes");
+        let taken = takes_of(&base.join("C"));
         fs::create_dir_all(taken.join(name)).unwrap();
         assert_eq!(
             a.save_copy(&taken, "", None).unwrap(),
@@ -372,7 +373,7 @@ mod tests {
     #[test]
     fn a_new_copys_folder_made_meanwhile_is_left_alone() {
         let (mut r, base) = save_fixture("save-as-race");
-        let takes = base.join("B").join("takes");
+        let takes = takes_of(&base.join("B"));
         let name = r.copy_name("");
         fs::create_dir_all(takes.join(&name)).unwrap();
         let pending = r.begin_save(&takes, "", None, &[]).unwrap();
@@ -390,6 +391,36 @@ mod tests {
         let _ = fs::remove_dir_all(base);
     }
 
+    /// A take's watch, or the whole Watches folder, moved away while it
+    /// records: no save makes it again without its files, first or later,
+    /// and the sound is saved once it is back. Unsorted is made in a
+    /// library alone (#3989).
+    #[test]
+    fn a_watch_that_went_is_not_made_again() {
+        let (mut r, base) = save_fixture("watch-went");
+        let root = base.join("Watches");
+        let unsorted = root.join(library::UNSORTED).join(library::TAKES);
+        assert!(r.claim_first_copy(&unsorted, "a").is_err());
+        assert!(!root.exists());
+        drop(library::Library::create(&root).unwrap());
+        assert_eq!(
+            r.claim_first_copy(&unsorted, "a").unwrap(),
+            unsorted.join("a")
+        );
+        let takes = takes_of(&root.join("Pepsi"));
+        let saved = r.save_copy(&takes, "", None).unwrap();
+        let away = base.join("away");
+        fs::rename(&root, &away).unwrap();
+        let e = r.save_copy(&takes, "", None).unwrap_err().to_string();
+        assert!(e.contains("Pepsi isn't there any more"), "{e}");
+        assert!(r.claim_first_copy(&takes, "a").is_err());
+        assert!(!root.exists(), "made again");
+        fs::rename(&away, &root).unwrap();
+        assert_eq!(r.save_copy(&takes, "", None).unwrap(), saved);
+        drop(r);
+        let _ = fs::remove_dir_all(base);
+    }
+
     /// Two takes started in the same minute, each named before either is
     /// saved (two benches), get a folder each: the second save never
     /// writes into the first take.
@@ -397,7 +428,7 @@ mod tests {
     fn two_takes_named_in_one_minute_get_a_folder_each() {
         let (mut a, base) = save_fixture("claim-a");
         let (mut b, other) = save_fixture("claim-b");
-        let takes = base.join("Pepsi").join("takes");
+        let takes = takes_of(&base.join("Pepsi"));
         let first = a.claim_first_copy(&takes, "2026-11-25 06.52").unwrap();
         let second = b.claim_first_copy(&takes, "2026-11-25 06.52").unwrap();
         assert_eq!(first, takes.join("2026-11-25 06.52"));
@@ -423,11 +454,11 @@ mod tests {
     #[test]
     fn a_take_named_again_keeps_its_folder() {
         let (mut r, base) = save_fixture("claim-again");
-        let takes = base.join("Pepsi").join("takes");
+        let takes = takes_of(&base.join("Pepsi"));
         let dir = r.claim_first_copy(&takes, "2026-11-25 06.52").unwrap();
         assert_eq!(r.claim_first_copy(&takes, "2026-11-25 06.52").unwrap(), dir);
         assert_eq!(fs::read_dir(&takes).unwrap().count(), 1);
-        let elsewhere = base.join("Explorer").join("takes");
+        let elsewhere = takes_of(&base.join("Explorer"));
         let moved = r.claim_first_copy(&elsewhere, "2026-11-25 06.52").unwrap();
         assert_eq!(moved, elsewhere.join("2026-11-25 06.52"));
         assert!(moved.is_dir());

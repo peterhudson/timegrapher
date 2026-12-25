@@ -2159,7 +2159,7 @@ impl TimegrapherApp {
                 pal.text,
                 fault.description(),
             )
-        } else if r.saved_copy_gone() {
+        } else if r.saved_copy_gone() && !self.save_waits() {
             saved_copy_gone(self.saved_hours_reachable(), self.streams(), pal)
         } else if self.streams() && self.take_lags() {
             (

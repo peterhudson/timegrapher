@@ -409,6 +409,12 @@ impl TimegrapherApp {
         self.saved_copy_gone() || self.bench.keeping.stream_wait.is_some()
     }
 
+    /// Whether a take recording into its folder couldn't be written, all its
+    /// sound still here, and is tried again in a minute.
+    pub(super) fn save_waits(&self) -> bool {
+        self.bench.keeping.stream_wait.is_some() && self.streams() && self.saved_hours_reachable()
+    }
+
     /// A save the user asked for being written: one of a take recording
     /// into its folder as it goes doesn't count, as it is waited for.
     pub(super) fn saving_asked(&self) -> bool {
@@ -936,9 +942,9 @@ impl TimegrapherApp {
         let pending = match begun {
             Ok(p) => p,
             Err(e) => {
-                self.keep_cycle_results();
-                self.look_at_saved_copy();
-                return self.error(format!("Saving the recording failed: {e}"));
+                let into = self.bench.session.saved_to().unwrap_or(parent);
+                let into = into.to_path_buf();
+                return self.save_failed(streamed, &into, e.to_string());
             }
         };
         // A saved take's calibre is among the recent ones.

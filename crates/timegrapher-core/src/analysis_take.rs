@@ -1677,7 +1677,7 @@ fn save_with(
     let parent = dest
         .parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no folder to save in"))?;
-    fs::create_dir_all(parent)?;
+    crate::library::make_dir_in_place(parent)?;
     let name = dest
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no name to save under"))?;
