@@ -711,3 +711,54 @@ fn a_reading_under_way_is_for_the_escapement_on_show() {
     assert!(app.bench.recording.batch.is_none(), "no third reading");
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A take of a co-axial calibre of the user's own keeps its escapement in
+/// its session files (#4263): renamed, deleted or gone when it is opened,
+/// it is read as a co-axial. Another calibre picked, or the calibre's own
+/// escapement changed, the take on show follows that instead.
+#[test]
+fn a_take_keeps_your_own_calibres_escapement() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let mut c = crate::calibre_ui::custom("Bench CA", [("balance", 1.0 / 3.0)]);
+    c.escapement = timegrapher_core::calibres::Escapement::added_by_you("co-axial");
+    app.cal.user.custom.push(c);
+    app.set_calibre("Omega 3861".into());
+    assert_eq!(app.info("", 0, 0).escapement, None, "the table gives it");
+    app.set_calibre("Bench CA".into());
+    let saved = app.manifest_header();
+    assert_eq!(saved.escapement, Some(CoAxial));
+    assert_eq!(app.info("", 0, 0).escapement, Some(CoAxial));
+    let kept = app.save_metadata();
+
+    // Opened where the calibre is no more.
+    let mut opened = TimegrapherApp::with_devices(Vec::new(), None);
+    opened.apply_manifest_placed(&saved, &[], None, None);
+    assert_eq!(opened.escapement(), CoAxial);
+    assert_eq!(opened.manifest_header().escapement, Some(CoAxial));
+    let added = opened.cal.find("Bench CA").expect("added with its wheels");
+    assert_eq!(added.escapement().unwrap().kind, "co-axial");
+    // Renamed while it is on show.
+    let renamed = crate::calibre_ui::Change {
+        renamed: Some("Bench CB".into()),
+        ..Default::default()
+    };
+    opened.calibre_changed("Bench CA", &renamed);
+    assert_eq!(opened.bench.take.calibre, "Bench CB");
+    assert_eq!(opened.escapement(), CoAxial);
+    opened.set_calibre("ETA 2824-2".into());
+    assert_eq!(opened.escapement(), SwissLever);
+    assert_eq!(opened.manifest_header().escapement, None);
+
+    // The calibre set to a Swiss lever with its take on show: to be saved.
+    app.apply_manifest_placed(&saved, &[], None, None);
+    assert_eq!(app.save_metadata(), kept);
+    app.cal.user.custom[0].escapement = None;
+    assert_eq!(app.escapement(), CoAxial);
+    let changed = crate::calibre_ui::Change {
+        escapement: true,
+        ..Default::default()
+    };
+    app.calibre_changed("Bench CA", &changed);
+    assert_eq!(app.escapement(), SwissLever);
+    assert_ne!(app.save_metadata(), kept);
+}

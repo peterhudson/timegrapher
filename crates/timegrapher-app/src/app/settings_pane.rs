@@ -779,8 +779,15 @@ impl TimegrapherApp {
         if name.is_empty() || name != self.bench.take.calibre {
             return;
         }
+        if change.escapement {
+            // The take on show follows it, whatever it was saved with.
+            self.bench.take.escapement_set = None;
+            self.note_settings();
+        }
         if let Some(n) = &change.renamed {
+            let set = self.bench.take.escapement_set;
             self.put_calibre(n.clone());
+            self.bench.take.escapement_set = set;
             self.cal.recent.retain(|r| r != name);
             self.cal.remember(n);
             self.note_settings();
@@ -886,12 +893,29 @@ impl TimegrapherApp {
     /// (`Escapement::setting`, #2313): its session file's, else its
     /// calibre's where Open Timegrapher reads for it, else the Swiss lever.
     pub(super) fn escapement(&self) -> timegrapher_core::escapement::Escapement {
-        let calibre = self
-            .cal
-            .find(&self.bench.take.calibre)
-            .and_then(|e| e.escapement())
-            .and_then(|x| x.read_for());
-        timegrapher_core::escapement::Escapement::setting(self.bench.take.escapement_set, calibre)
+        timegrapher_core::escapement::Escapement::setting(
+            self.bench.take.escapement_set,
+            self.calibre_escapement(),
+        )
+    }
+
+    fn calibre_escapement(&self) -> Option<timegrapher_core::escapement::Escapement> {
+        self.cal
+            .find(&self.bench.take.calibre)?
+            .escapement()?
+            .read_for()
+    }
+
+    /// The escapement the take on show's session files keep: its own, else
+    /// one its calibre gives that can't be looked up for good (core
+    /// `Escapement::kept`, #4263).
+    pub(super) fn escapement_kept(&self) -> Option<timegrapher_core::escapement::Escapement> {
+        self.bench.take.escapement_set.or_else(|| {
+            timegrapher_core::escapement::Escapement::kept(
+                &self.bench.take.calibre,
+                self.calibre_escapement(),
+            )
+        })
     }
 
     /// The engine listening, or holding the take on show, read for
@@ -948,9 +972,12 @@ impl TimegrapherApp {
         }
     }
 
+    /// Another calibre: the take is read for its escapement, not the last
+    /// one's the take was saved with.
     pub(super) fn put_calibre(&mut self, name: String) {
         if name != self.bench.take.calibre {
             self.bench.take.calibre = name;
+            self.bench.take.escapement_set = None;
             self.bench.take.rev.settings += 1;
         }
     }

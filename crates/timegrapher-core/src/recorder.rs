@@ -122,7 +122,9 @@ pub struct SessionInfo {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub calibre: String,
     /// The take's own escapement, as `session.toml`'s `escapement` key
-    /// sets it, outranking its calibre's; None (left out) for none.
+    /// sets it, outranking its calibre's: one it was given, or that of a
+    /// calibre of the user's own (`Escapement::kept`). None (left out) for
+    /// none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub escapement: Option<crate::escapement::Escapement>,
 }

@@ -309,3 +309,109 @@ fn a_take_written_with_lift_angle_still_opens_once_moved() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The user's calibre "Mine", co-axial or (with none) a Swiss lever.
+fn mine(co_axial: bool) -> timegrapher_core::calibre_store::CustomCalibre {
+    let mut c: timegrapher_core::calibre_store::CustomCalibre =
+        serde_json::from_str(r#"{"name":"Mine","bph":21600,"lift_angle_deg":36.0}"#).unwrap();
+    c.escapement = co_axial
+        .then(|| timegrapher_core::calibres::Escapement::added_by_you("co-axial"))
+        .flatten();
+    c
+}
+
+/// A co-axial calibre of the user's own renamed or deleted: each take of it
+/// saved with no escapement, in any watch, Unsorted Takes, or kept as its
+/// analysis alone, keeps the co-axial's in its session file, the rest of
+/// it as it was, so it is read as before (#4263). One that names its own,
+/// one of another calibre, one being recorded and every take of a Swiss
+/// lever are left alone.
+#[test]
+fn a_take_keeps_the_escapement_of_a_calibre_renamed_or_deleted() {
+    const OLD: &str = "# mine\ncalibre = \"mine\"\nlift = 36.0\n\n[[recording]]\nfile = \".\"\n";
+    let root = scratch("hold-escapement").join("Watches");
+    let mut lib = Library::create(&root).unwrap();
+    for (name, calibre) in [("Speedy", "Mine"), ("Other", "Rolex 3135")] {
+        let mut w = Watch::new(name);
+        w.calibre = Some(calibre.into());
+        lib.add(&w).unwrap();
+    }
+    let takes = [
+        ("Speedy/takes/old", OLD.to_string()),
+        ("Speedy/takes/alone", format!("audio = false\n{OLD}")),
+        ("Other/takes/old", OLD.to_string()),
+        ("Unsorted/takes/old", OLD.to_string()),
+        ("Speedy/takes/recorded", OLD.to_string()),
+        (
+            "Speedy/takes/own",
+            format!("escapement = \"swiss lever\"\n{OLD}"),
+        ),
+        (
+            "Speedy/takes/another",
+            OLD.replace("mine\"", "Rolex 3135\""),
+        ),
+        ("Speedy/takes/none", "lift = 36.0\n".to_string()),
+    ];
+    let write = || {
+        for (at, toml) in &takes {
+            std::fs::create_dir_all(root.join(at)).unwrap();
+            take(&root.join(at), toml, "{}");
+        }
+    };
+    let read = |at: &str| std::fs::read_to_string(root.join(at).join(MANIFEST)).unwrap();
+    write();
+    let lock = std::fs::File::create(root.join("Speedy/takes/recorded.lock")).unwrap();
+    lock.lock().unwrap();
+
+    let file = root.join("Speedy/watch.toml");
+    let watch = std::fs::read(&file).unwrap();
+    lib.scan();
+    assert_eq!(lib.follow_calibre(&mine(false), Some("Mine")), []);
+    for (at, was) in &takes {
+        assert_eq!(&read(at), was, "a Swiss lever: {at}");
+    }
+    for now in [Some("Mine too"), None] {
+        write();
+        lib.scan();
+        assert_eq!(lib.follow_calibre(&mine(true), now), []);
+        for (i, (at, was)) in takes.iter().enumerate() {
+            let text = read(at);
+            if i > 3 {
+                assert_eq!(&text, was, "{at}, {now:?}");
+                continue;
+            }
+            assert_eq!(text.replace("escapement = \"co-axial\"\n", ""), *was);
+            let m = toml::from_str(&text).unwrap();
+            let cfg = timegrapher_core::take::stream_settings(&m, None, Default::default());
+            assert!(cfg.analysis.amplitude.escapement.is_co_axial(), "{at}");
+        }
+        // The watch goes back for the next.
+        std::fs::write(&file, &watch).unwrap();
+    }
+
+    // One that can't be read is said by its watch's name, once.
+    std::fs::write(root.join("Speedy/takes/old").join(MANIFEST), "calibre = ").unwrap();
+    let failed = lib.follow_calibre(&mine(true), None);
+    let names: Vec<&str> = failed.iter().map(|f| f.0.as_str()).collect();
+    assert_eq!(names, ["Speedy"], "{failed:?}");
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+/// A take moved into a watch of a co-axial calibre of the user's own keeps
+/// that escapement with the calibre, and moved on into a watch of another,
+/// not (#4263).
+#[test]
+fn a_take_filed_under_a_watch_keeps_its_calibres_escapement() {
+    let dir = scratch("file-escapement");
+    let mut user = UserCalibres::default();
+    user.put_custom(mine(true));
+    take(&dir, "calibre = \"Rolex 3135\"\n", "{}");
+    for (calibre, kept) in [("Mine", true), ("Omega 3861", false)] {
+        let mut w = Watch::new("Own");
+        w.calibre = Some(calibre.into());
+        assert_eq!(file_take_under(&dir, &w, &user), Ok(true));
+        let text = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+        assert_eq!(text.contains("escapement = \"co-axial\""), kept, "{text}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

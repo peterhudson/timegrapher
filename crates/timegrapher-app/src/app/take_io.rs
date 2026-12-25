@@ -106,7 +106,7 @@ impl TimegrapherApp {
             bits,
             software: format!("timegrapher-app {}", env!("CARGO_PKG_VERSION")),
             calibre: self.bench.take.calibre.clone(),
-            escapement: self.bench.take.escapement_set,
+            escapement: self.escapement_kept(),
         }
     }
 
@@ -604,6 +604,7 @@ impl TimegrapherApp {
             bph: self.bench.take.bph,
             lift_deg: self.bench.take.lift_deg,
             lift_known: self.lift_known(),
+            escapement: self.escapement_kept(),
             wheels: self
                 .cal
                 .custom_wheels(&self.bench.take.calibre)
@@ -1659,8 +1660,8 @@ impl TimegrapherApp {
     }
 
     /// What a take's session file says about the watch: its name, calibre
-    /// (with the wheels of a custom one), beat rate and lift angle, and
-    /// whether that lift was chosen or assumed.
+    /// (with the wheels and escapement of a custom one), beat rate and lift
+    /// angle, and whether that lift was chosen or assumed.
     pub(super) fn manifest_header(&self) -> Manifest {
         let mut m = Manifest {
             watch: (!self.bench.take.watch.trim().is_empty())
@@ -1671,7 +1672,7 @@ impl TimegrapherApp {
             bph: self.bench.take.bph.or_else(|| self.guided_bph()),
             lift: Some(self.bench.take.lift_deg),
             lift_known: Some(self.lift_known()),
-            escapement: self.bench.take.escapement_set,
+            escapement: self.escapement_kept(),
             usb_whine: (!self.bench.take.usb_whine.is_off()).then_some(self.bench.take.usb_whine),
             plan_run: self.bench.take.plan_link.clone(),
             ..Default::default()
@@ -1791,7 +1792,9 @@ impl TimegrapherApp {
         if let Some(c) = &m.calibre {
             let wheels: Vec<(String, f64)> =
                 m.wheels.iter().map(|(n, &p)| (n.clone(), p)).collect();
-            self.cal.adopt(c, &wheels);
+            if self.cal.adopt(c, &wheels) {
+                self.cal.adopt_escapement(c, m.escapement);
+            }
             self.set_calibre(c.clone());
         }
         // The file's own escapement, outranking the calibre's (#2313).

@@ -189,6 +189,13 @@ impl Settings {
         stream.analysis.amplitude.escapement = self.escapement;
         stream
     }
+
+    /// The escapement the take's files keep beside its calibre's name
+    /// ([`Escapement::kept`], #4263), where it is the one it is read for.
+    fn escapement_kept(&self) -> Option<Escapement> {
+        let row = self.calibre_row.as_ref()?;
+        Escapement::kept(&row.name, row.escapement).filter(|e| *e == self.escapement)
+    }
 }
 
 impl Options {
@@ -667,7 +674,7 @@ fn capture(o: &Options, pos: Position, set: &Settings) -> Result<Captured, Strin
         bits: 0,
         software: format!("timegrapher {}", env!("CARGO_PKG_VERSION")),
         calibre: set.calibre.clone().unwrap_or_default(),
-        escapement: None,
+        escapement: set.escapement_kept(),
     };
     if let Some(f) = &o.file {
         // A file stands in for the microphone, read at once rather than
@@ -1297,6 +1304,9 @@ fn header(set: &Settings) -> String {
     }
     if let Some(c) = &set.calibre {
         t += &format!("calibre = {}\n", q(c));
+    }
+    if let Some(x) = set.escapement_kept() {
+        t += &format!("escapement = {}\n", q(x.key()));
     }
     if let Some(b) = set.bph {
         t += &format!("bph = {b}\n");
@@ -2434,6 +2444,30 @@ mod tests {
         let stream = set.take_stream(&m, take::Given::default());
         assert_eq!(stream.analysis.escape_teeth, 20);
         assert_eq!(stream.analysis.amplitude.escapement, Escapement::CoAxial);
+    }
+
+    /// A take of a co-axial calibre of the user's own keeps its escapement
+    /// (#4263), unless the folder's file names another; one of a table row
+    /// leaves it to the table.
+    #[test]
+    fn a_take_of_your_own_co_axial_calibre_keeps_its_escapement() {
+        let user: UserCalibres = serde_json::from_value(json!({
+            "schema": calibre_store::SCHEMA,
+            "custom": [{"name": "Mine", "escapement": {"kind": "co-axial", "source": "You"}}],
+        }))
+        .unwrap();
+        let mut o = options(PathBuf::from("unused-settings-folder"));
+        for (calibre, kept) in [("Mine", Some(Escapement::CoAxial)), ("Omega 3861", None)] {
+            o.calibre = Some(calibre.into());
+            let set = settings_with(&o, None, &user).unwrap();
+            assert_eq!(set.escapement, Escapement::CoAxial, "{calibre}");
+            let saved: Manifest = toml::from_str(&header(&set)).unwrap();
+            assert_eq!(saved.escapement, kept, "{calibre}");
+        }
+        o.calibre = Some("Mine".into());
+        let folder = toml::from_str("escapement = \"swiss lever\"").unwrap();
+        let set = settings_with(&o, Some(folder), &user).unwrap();
+        assert_eq!(set.escapement_kept(), None);
     }
 
     fn options(folder: PathBuf) -> Options {

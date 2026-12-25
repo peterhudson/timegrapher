@@ -1559,8 +1559,10 @@ impl Library {
     /// Follow the user's calibre `was`, renamed `now` or, with none,
     /// deleted, in the file of every watch of it
     /// ([`Watch::follow_calibre`]). Each file is read again
-    /// first, so nothing else in it changes. Gives each watch that couldn't
-    /// be written, by name, and why; the others are still done.
+    /// first, so nothing else in it changes. A take of it saved with no
+    /// escapement keeps the calibre's first ([`hold_escapement`]). Gives
+    /// each watch that couldn't be written, or a take of it, by name, and
+    /// why; the others are still done.
     pub fn follow_calibre(
         &mut self,
         was: &crate::calibre_store::CustomCalibre,
@@ -1571,24 +1573,39 @@ impl Library {
             .filter(|e| of(&e.watch))
             .map(|e| (e.watch.name.clone(), e.dir.clone()))
             .collect();
-        if dirs.is_empty() {
-            return Vec::new();
-        }
         if let Err(e) = self.writable() {
             return dirs.into_iter().map(|(n, _)| (n, e.clone())).collect();
         }
-        let mut failed = Vec::new();
+        let mut failed = self.hold_escapements(was);
         for (name, dir) in dirs {
             let done = Watch::read(&dir).and_then(|mut w| match w.follow_calibre(was, now) {
                 true => w.write(&dir),
                 false => Ok(()),
             });
             if let Err(e) = done {
+                failed.retain(|(n, _)| *n != name);
                 failed.push((name, e));
             }
         }
         self.scan();
         failed
+    }
+
+    /// [`hold_escapement`] for every take listed, whatever watch it is in
+    /// now: the first that couldn't be written in each, by the watch's
+    /// name, and why. None is looked at where `was` is a Swiss lever.
+    fn hold_escapements(&self, was: &crate::calibre_store::CustomCalibre) -> Vec<(String, String)> {
+        let gave = crate::calibre_store::Entry::Custom(was).escapement();
+        let Some(gave) = gave.and_then(|x| x.read_for()) else {
+            return Vec::new();
+        };
+        (self.watches.iter().chain([&self.unsorted]))
+            .filter_map(|e| {
+                let mut takes = e.takes.iter().map(|t| e.take_dir(t));
+                let why = takes.find_map(|t| hold_escapement(&t, was, gave).err())?;
+                Some((e.watch.name.clone(), why))
+            })
+            .collect()
     }
 
     /// The watch whose `takes/` holds the take folder `take`. A path that
@@ -2765,6 +2782,31 @@ pub fn keep_take_lift(take: &Path, lift: f64, known: bool) -> Result<(), String>
     write_atomic(&file, doc.to_string().as_bytes())
 }
 
+/// Keep `gave`, what the user's calibre `was` gives, in the session file
+/// of the take in `take` where it is of that calibre and names no
+/// escapement, as one saved before takes kept it (#4263): once the calibre
+/// is renamed or deleted it can't be looked up, and the take would be read
+/// as a Swiss lever's. One being recorded is written by its recorder.
+fn hold_escapement(
+    take: &Path,
+    was: &crate::calibre_store::CustomCalibre,
+    gave: crate::escapement::Escapement,
+) -> Result<(), String> {
+    let file = take.join(take::MANIFEST);
+    let Some((_, mut doc)) = session_doc(&file)? else {
+        return Ok(());
+    };
+    let named = doc.get("calibre").and_then(|i| i.as_str());
+    if !named.is_some_and(|c| was.is_called(c))
+        || doc.contains_key("escapement")
+        || add::not_being_recorded(take).is_err()
+    {
+        return Ok(());
+    }
+    doc["escapement"] = toml_edit::value(gave.key());
+    write_atomic(&file, doc.to_string().as_bytes())
+}
+
 /// A take's session file, as written and to edit; none where it has none.
 fn session_doc(file: &Path) -> Result<Option<(String, toml_edit::DocumentMut)>, String> {
     let text = match crate::recorder::read_settled(file) {
@@ -2777,8 +2819,8 @@ fn session_doc(file: &Path) -> Result<Option<(String, toml_edit::DocumentMut)>, 
 }
 
 /// [`file_take_under`]'s settings: the watch's calibre (with its own
-/// wheels, for one of the user's), lift angle and beat rate, where it has
-/// them, put into `doc`. Whether any differed from the take's.
+/// wheels and escapement, for one of the user's), lift angle and beat rate,
+/// where it has them, put into `doc`. Whether any differed from the take's.
 pub fn settings_of(
     doc: &mut toml_edit::DocumentMut,
     w: &Watch,
@@ -2794,7 +2836,13 @@ pub fn settings_of(
         if doc.get("calibre").and_then(|i| i.as_str()) != Some(c) {
             doc["calibre"] = toml_edit::value(c);
             doc.remove("wheels");
+            doc.remove("escapement");
             if let Some(Entry::Custom(custom)) = Catalog::new(user).find(c) {
+                let gives = Entry::Custom(custom).escapement();
+                let gives = gives.and_then(|x| x.read_for());
+                if let Some(x) = crate::escapement::Escapement::kept(c, gives) {
+                    doc["escapement"] = toml_edit::value(x.key());
+                }
                 if !custom.wheels.is_empty() {
                     let mut t = toml_edit::Table::new();
                     for wheel in &custom.wheels {
