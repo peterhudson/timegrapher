@@ -142,7 +142,12 @@ fn watch_lead_masked(
 /// reads them: where the watch starts after a lead of noise, as the audio
 /// time of the first beat there. Every whole reading (`analyze`, and a
 /// take's entries) leaves its lead out from here. The windows a mask
-/// leaves out are masked, not missing ([`watch_lead_masked`], #2187).
+/// leaves out are masked, not missing ([`watch_lead_masked`], #2187), and so
+/// are those over a listed break: it runs to its end, or to the last jump
+/// within [`crate::breaks::JUMP_MATCH_S`] of it, as the beats take a moment to be
+/// found again. A clean stretch too short to be confirmed before a break is
+/// confirmed after it (Norm 268 on #2996). A break at a jump nothing lists
+/// ([`crate::breaks::with_jumps`]) can be the step from the noise onto the watch.
 pub fn lead_s(
     log: &BeatLog,
     clock: Option<&ClockFit>,
@@ -160,7 +165,13 @@ pub fn lead_s(
     let part = window_part_s(&log.amplitude_windows);
     let windows = scatter_windows(&holes, &beats, log.bph, map(from_s), map(to_s), part);
     let jumps: Vec<f64> = log.jumps.iter().map(|&j| map(j)).collect();
-    let on_time: Vec<(f64, f64)> = masked.iter().map(|&(a, b)| (map(a), map(b))).collect();
+    let listed = breaks.iter().map(|b| b.audio_s);
+    let listed = listed.filter(|t| !log.jumps.contains(t)).map(|t| {
+        let near = (log.jumps.iter()).filter(|&&j| (j - t).abs() <= crate::breaks::JUMP_MATCH_S);
+        (t - crate::clean::EDGE_S, near.copied().fold(t, f64::max))
+    });
+    let left_out = masked.iter().copied().chain(listed);
+    let on_time: Vec<(f64, f64)> = left_out.map(|(a, b)| (map(a), map(b))).collect();
     let lead_t = watch_lead_masked(&windows, log.bph, &jumps, &on_time)?;
     in_range
         .iter()
