@@ -1520,6 +1520,8 @@ fn a_copy_that_takes_over_shows_what_the_other_saved() {
     b.paint_position(15.0, 30.0);
     b.save_marks();
     assert!(!b.marks_unsaved(), "{:?}", b.message);
+    // What it showed at the takeover is not another's any more.
+    assert!(!b.message.clone().unwrap().0.contains("another copy"));
     let painted = b.bench.session.stretches();
     drop(b);
     taken_over(&mut c);
@@ -1594,4 +1596,218 @@ fn a_save_after_a_takeover_keeps_what_the_other_copy_saved() {
     );
     drop(d);
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Read again at another beat rate after the other copy saved: what is on
+/// show is still the file as it was first opened, so a Save after the
+/// takeover keeps the other copy's mask with its own (#3999).
+#[test]
+fn a_take_read_again_before_the_takeover_keeps_the_other_copys_masks() {
+    let (base, root, take) = take_in_watches("marks-reread", 30.0);
+    let mut a = opened_in(&root, &take);
+    let mut b = opened_in(&root, &take);
+    a.set_masked(vec![(10.0, 12.0)]);
+    a.save_marks();
+    assert!(!a.marks_unsaved(), "{:?}", a.message);
+    drop(a);
+    b.change_bph(Some(21600));
+    assert!(b.bench.recording.batch.is_some(), "{:?}", b.message);
+    read_whole(&mut b);
+    b.set_masked(vec![(2.0, 4.0), (20.0, 22.0)]);
+    taken_over(&mut b);
+    b.save_marks();
+    assert!(!b.marks_unsaved(), "{:?}", b.message);
+    assert_eq!(masks_on_disk(&take), [[10.0, 12.0], [20.0, 22.0]]);
+    drop(b);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A recording with no session file, open in both copies: the first save
+/// makes one, and the other copy's Save after the takeover keeps the mask
+/// in it (#3999).
+#[test]
+fn a_session_file_the_other_copy_made_keeps_its_masks() {
+    let (base, root, take) = take_in_watches("marks-first-file", 30.0);
+    std::fs::remove_file(take.join(MANIFEST)).unwrap();
+    let mut a = opened_in(&root, &take);
+    let mut b = opened_in(&root, &take);
+    a.set_masked(vec![(10.0, 12.0)]);
+    a.save_marks();
+    assert!(!a.marks_unsaved(), "{:?}", a.message);
+    drop(a);
+    b.set_masked(vec![(20.0, 22.0)]);
+    taken_over(&mut b);
+    b.save_marks();
+    read_whole(&mut b);
+    assert!(!b.marks_unsaved(), "{:?}", b.message);
+    assert_eq!(masks_on_disk(&take), [[10.0, 12.0], [20.0, 22.0]]);
+    drop(b);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Where the take can't be read again after a Save beside the other copy's
+/// positions, those are still not the ones on show: positions painted here
+/// next are refused, never written over them (#3999).
+#[test]
+fn a_save_that_cant_read_the_take_again_keeps_the_other_copys_positions() {
+    let (base, root, take) = take_in_watches("marks-unread", 30.0);
+    let mut a = opened_in(&root, &take);
+    let mut b = opened_in(&root, &take);
+    a.bench.take.brush = Some(Position::CrownUp);
+    a.paint_position(15.0, 30.0);
+    a.save_marks();
+    assert!(!a.marks_unsaved(), "{:?}", a.message);
+    drop(a);
+    b.set_masked(vec![(20.0, 22.0)]);
+    taken_over(&mut b);
+    // Its sound is out of reach for a moment.
+    let away = base.join("away.wav");
+    std::fs::rename(take.join("take.wav"), &away).unwrap();
+    b.save_marks();
+    assert!(b.bench.recording.batch.is_none(), "{:?}", b.message);
+    std::fs::rename(&away, take.join("take.wav")).unwrap();
+    let before = std::fs::read(take.join(MANIFEST)).unwrap();
+    b.bench.take.brush = Some(Position::CrownDown);
+    b.paint_position(0.0, 10.0);
+    b.save_marks();
+    let (said, error) = b.message.clone().unwrap();
+    assert!(error && said.contains("another copy"), "{said}");
+    assert_eq!(std::fs::read(take.join(MANIFEST)).unwrap(), before);
+    drop(b);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A take read again at another beat rate has nothing to save for that, and
+/// a Save before the reading ends is refused: its positions, and those
+/// painted before it, are there after it, however often the rate was
+/// changed (#4072).
+#[test]
+fn a_save_while_a_take_is_read_again_keeps_its_positions() {
+    let (base, root, take) = take_in_watches("marks-reading", 30.0);
+    let mut app = opened_in(&root, &take);
+    app.bench.take.brush = Some(Position::CrownUp);
+    app.paint_position(15.0, 30.0);
+    app.save_marks();
+    assert!(!app.marks_unsaved(), "{:?}", app.message);
+    let saved = || std::fs::read(take.join(MANIFEST)).unwrap();
+    let (before, shown) = (saved(), app.bench.session.stretches());
+    assert_eq!(shown.len(), 2);
+    app.change_bph(Some(21600));
+    app.change_bph(Some(18000));
+    assert!(app.bench.recording.batch.is_some(), "{:?}", app.message);
+    assert!(!app.marks_unsaved(), "a new rate is nothing to save");
+    app.save_marks();
+    let (said, error) = app.message.clone().unwrap();
+    assert!(error && said.contains("being read again"), "{said}");
+    read_whole(&mut app);
+    assert_eq!((saved(), app.bench.session.stretches()), (before, shown));
+    assert!(!app.marks_unsaved());
+
+    // Painted before the rate is changed: still to save, during and after.
+    app.bench.take.brush = Some(Position::CrownDown);
+    app.paint_position(20.0, 30.0);
+    let shown = app.bench.session.stretches();
+    app.change_bph(None);
+    assert!(app.marks_unsaved());
+    read_whole(&mut app);
+    assert_eq!(app.bench.session.stretches(), shown);
+
+    // A reading that was cancelled leaves nothing on show to save.
+    let before = saved();
+    app.change_bph(Some(21600));
+    app.bench.recording.batch = None;
+    app.save_marks();
+    let (said, error) = app.message.clone().unwrap();
+    assert!(error && said.contains("Open it again"), "{said}");
+    assert_eq!(saved(), before);
+    app.change_bph(None);
+    read_whole(&mut app);
+    assert_eq!(app.bench.session.stretches(), shown);
+
+    // One that can't be read again stays on show, and can be saved.
+    let (sound, away) = (take.join("take.wav"), base.join("away.wav"));
+    std::fs::rename(&sound, &away).unwrap();
+    app.change_bph(Some(21600));
+    assert!(app.bench.recording.batch.is_none(), "{:?}", app.message);
+    std::fs::rename(&away, &sound).unwrap();
+    app.save_marks();
+    assert!(!app.marks_unsaved(), "{:?}", app.message);
+    drop(app);
+    let app = opened_in(&root, &take);
+    assert_eq!(app.bench.session.stretches(), shown);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A take of 30 s: Dial Up, then Crown Up from 15 s.
+fn two_position_take(name: &str) -> PathBuf {
+    let take = std::env::temp_dir().join(format!("tg-app-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&take);
+    std::fs::create_dir_all(&take).unwrap();
+    let cfg = SynthConfig {
+        duration_s: 30.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    timegrapher_core::audio::write_wav(&take.join("take.wav"), &audio).unwrap();
+    let file = "lift = 52.0\n\n[[recording]]\nfile = \".\"\nposition = \"DU\"\nend_s = 15.0\n\n\
+                [[recording]]\nfile = \".\"\nposition = \"CU\"\nstart_s = 15.0\n";
+    std::fs::write(take.join(MANIFEST), file).unwrap();
+    take
+}
+
+/// The beat rate changed again while the take is read for the first change (#4078).
+#[test]
+fn two_rate_changes_keep_the_positions() {
+    let take = two_position_take("two-rates");
+    let mut app = reopened(&take);
+    let before = app.positions_now();
+    app.change_bph(Some(21600));
+    assert!(app.bench.recording.batch.is_some());
+    app.change_bph(Some(28800));
+    read_whole(&mut app);
+    let _ = std::fs::remove_dir_all(&take);
+    assert_eq!(app.positions_now(), before);
+    assert!(!app.marks_unsaved());
+}
+
+/// The lift angle changed: nothing is reset, nothing counts as changed.
+#[test]
+fn a_lift_change_keeps_the_positions() {
+    let take = two_position_take("lift");
+    let mut app = reopened(&take);
+    let before = app.positions_now();
+    app.set_lift(48.0);
+    let _ = std::fs::remove_dir_all(&take);
+    assert_eq!(app.positions_now(), before);
+    assert!(!app.marks_unsaved());
+}
+
+/// A reading that is refused (the sound is gone for now) leaves no
+/// positions carried.
+#[test]
+fn a_refused_reading_leaves_nothing_carried() {
+    let take = two_position_take("refused");
+    let mut app = reopened(&take);
+    std::fs::rename(take.join("take.wav"), take.join("take.gone")).unwrap();
+    app.change_bph(Some(21600));
+    let _ = std::fs::remove_dir_all(&take);
+    assert!(app.bench.recording.batch.is_none());
+    assert!(app.bench.take.carried_positions.is_none());
+}
+
+/// The second change refused while the first is still being read.
+#[test]
+fn a_second_change_refused_keeps_the_positions() {
+    let take = two_position_take("second-refused");
+    let mut app = reopened(&take);
+    let before = app.positions_now();
+    app.change_bph(Some(21600));
+    std::fs::rename(take.join("take.wav"), take.join("take.gone")).unwrap();
+    app.change_bph(Some(28800));
+    std::fs::rename(take.join("take.gone"), take.join("take.wav")).unwrap();
+    assert!(app.bench.recording.batch.is_some());
+    read_whole(&mut app);
+    let _ = std::fs::remove_dir_all(&take);
+    assert_eq!(app.positions_now(), before, "{:?}", app.message);
 }

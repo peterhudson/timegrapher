@@ -2007,6 +2007,10 @@ impl LiveAnalyzer {
         for x in &mut self.beats[first..] {
             let near = settled.iter().find(|y| y.index == x.index);
             if let Some(y) = near.filter(|y| (y.time + off - x.time).abs() < beats::PRE_S) {
+                // Its clipped mark, noted at its time, moves with it.
+                if let Ok(c) = (self.clipped).binary_search_by(|c| c.total_cmp(&x.time)) {
+                    self.clipped[c] = y.time + off;
+                }
                 x.time = y.time + off;
             }
         }

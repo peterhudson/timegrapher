@@ -658,8 +658,12 @@ impl TimegrapherApp {
     }
 
     /// The positions shown and their settling, and those recorded under
-    /// any painting, as the session has them now.
+    /// any painting, as the session has them now; while the take is read
+    /// again, when the session has none, those to be put back (#4072).
     pub(super) fn positions_now(&self) -> Layers {
+        if let Some((now, _)) = &self.bench.take.carried_positions {
+            return now.clone();
+        }
         (
             (self.bench.session.stretches(), self.bench.session.settles()),
             self.bench.session.recorded(),
@@ -702,7 +706,14 @@ impl TimegrapherApp {
         if self.moving_refuses(&path) {
             return;
         }
-        if let Some(why) = self.any_bench(|a| a.copying(&path)) {
+        // Read again, its positions aren't back yet (#4072).
+        let reading = (self.bench.take.carried_positions.is_some()).then(|| {
+            match self.bench.recording.batch.is_some() {
+                true => "this take is being read again. Save again once that is done.",
+                false => "this take couldn't be read again, so it isn't on show. Open it again.",
+            }
+        });
+        if let Some(why) = reading.or_else(|| self.any_bench(|a| a.copying(&path))) {
             return self.error(format!("The changes are not saved yet: {why}"));
         }
         let theirs = match self.only_reads(&path) {
@@ -753,7 +764,12 @@ impl TimegrapherApp {
                 }
                 self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
                 self.bench.take.opened_positions = Some(self.positions_now());
-                self.bench.take.file_marks = marks_in(&path);
+                // Where their positions are to be read, the reading takes the
+                // file's marks up with them: not before, or a take that
+                // can't be read has its next save over them (#3999).
+                if !repainted {
+                    self.bench.take.file_marks = marks_in(&path);
+                }
                 let kept = match theirs {
                     Some(_) => " What another copy of the app changed there is kept too.",
                     None => "",
@@ -918,6 +934,9 @@ impl TimegrapherApp {
         }
         if self.kept_waits() {
             return self.write_kept_again();
+        }
+        if let Some(take) = self.kept_without_sound() {
+            return self.save_kept_changes(&take);
         }
         match self.bench.session.saved_to().and_then(|p| p.parent()) {
             Some(parent) => {
@@ -1216,7 +1235,7 @@ impl TimegrapherApp {
     /// `dir`. Only a command that can't be started at all (no shell) says
     /// so here; one that fails, a mistyped one included, shows only in the
     /// app's log.
-    fn run_after_save_command(&mut self, dir: &Path) {
+    pub(super) fn run_after_save_command(&mut self, dir: &Path) {
         if let Err(e) = crate::after_save::run(&self.after_save_command, dir) {
             self.error(format!(
                 "The command set to run after saving couldn't be started: {e}"
@@ -2435,7 +2454,12 @@ impl TimegrapherApp {
                 return Ok(());
             }
         };
-        kept_analysis::keep_block(&mut self.bench.session, &self.bench.recording.kept_live, &b)?;
+        kept_analysis::keep_block(
+            &mut self.bench.session,
+            &self.bench.recording.kept_live,
+            &b,
+            live.bph(),
+        )?;
         if let Some(t) = self.bench.recording.clock_track.as_mut() {
             t.push(b.samples.len(), b.at);
         }

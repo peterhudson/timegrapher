@@ -3700,3 +3700,46 @@ fn an_unsaved_take_opens_on_the_station_that_recorded_it() {
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A watch whose file can't be read is not in the list, so a line there
+/// names it, whether it is the only one or not, and is gone once the file
+/// is put right (#4038).
+#[test]
+fn a_watch_that_cant_be_read_is_named_in_the_list() {
+    let base = std::env::temp_dir().join(format!("tg-app-unread-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("Timegrapher Data");
+    let mut lib = library::Library::create(&root).unwrap();
+    let file = (lib.add(&library::Watch::new("Alpha")).unwrap()).join(library::WATCH_FILE);
+    let good = std::fs::read(&file).unwrap();
+    std::fs::write(&file, "").unwrap();
+    drop(lib);
+    let mut app = synthetic(5.0, 0.0);
+    app.use_library(Some(root.clone()));
+    let ctx = super::tests::themed();
+    let drawn = |app: &mut TimegrapherApp| {
+        let out = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.watch_pane(ui));
+        });
+        format!("{:?}", out.shapes)
+    };
+    let line = "Alpha can't be read";
+    let alone = drawn(&mut app);
+    assert!(alone.contains(line), "{alone}");
+    assert!(!alone.contains("No watches yet"), "{alone}");
+    let Ok(Some(lib)) = &mut app.library else {
+        panic!("a library");
+    };
+    lib.add(&library::Watch::new("Beta")).unwrap();
+    let both = drawn(&mut app);
+    assert!(both.contains(line) && both.contains("Beta"), "{both}");
+    // A search hides no line: what can't be read can't be searched.
+    app.watches_view.watch_search = "Beta".into();
+    assert!(drawn(&mut app).contains(line));
+    app.watches_view.watch_search.clear();
+    std::fs::write(&file, good).unwrap();
+    app.scan_library();
+    let right = drawn(&mut app);
+    assert!(right.contains("Alpha") && !right.contains(line), "{right}");
+    let _ = std::fs::remove_dir_all(&base);
+}
