@@ -343,11 +343,7 @@ fn unsaved_sound_is_offered_until_it_has_opened() {
     app.cancel_open();
     assert!(app.kept_offered().is_some(), "still offered");
     app.open_kept(&k, &k.dir);
-    let began = std::time::Instant::now();
-    while app.bench.recording.batch.is_some() && began.elapsed().as_secs() < 120 {
-        app.poll();
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    super::take_tab_tests::read_whole(&mut app);
     assert_eq!(app.take_on_show().as_ref(), Some(&k.dir));
     assert!(app.last_run.kept.is_empty(), "opened");
     drop(app);
