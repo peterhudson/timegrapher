@@ -762,6 +762,16 @@ impl ClockFit {
         if p.len() < 3 {
             return Err(ClockError::TooFewPoints(p.len()));
         }
+        if !steps.is_empty() {
+            // The offsets were set with the late entries now left out, and
+            // moved by them: set again without (#3611).
+            let mut rest = steps.clone();
+            rest.iter_mut().for_each(|s| s.gap_s = 0.0);
+            take_out_offsets(&mut p, &mut rest);
+            for (s, r) in steps.iter_mut().zip(&rest) {
+                s.gap_s += r.gap_s;
+            }
+        }
         let (a, b, mut b_sd) = line_sd(&p);
         if !steps.is_empty() {
             b_sd = slope_sd_within(&p, &steps, b);
@@ -1590,6 +1600,61 @@ mod tests {
                 (audio, 1.7e9 + audio * card_scale(ppm) + gap + noise)
             })
             .collect()
+    }
+
+    /// A made-up log of a card 20 ppm slow, an entry every 10 s
+    /// taken up to 30 ms late, one in 100 much later, and the system time
+    /// `step_s` ahead from `at_s` on.
+    fn stepped_log(span_s: f64, step_s: f64, at_s: f64, seed: u64) -> Vec<Entry> {
+        let mut rng = Rng::new(seed);
+        (0..=(span_s / 10.0) as usize)
+            .map(|i| {
+                let audio = i as f64 * 10.0;
+                let spike = if rng.next_f64() < 0.01 { 0.2 } else { 0.0 };
+                let late = 0.03 * rng.next_f64() + spike;
+                let step = if audio >= at_s { step_s } else { 0.0 };
+                (audio, 1.7e9 + audio * card_scale(-20.0) + step + late)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_late_line_near_a_pause_is_covered_by_the_fits_sd() {
+        // #3611: a perfect card, an hour, 2 ms of jitter, a pause or the
+        // system clock set back at 30 min, and one late line. Read as much
+        // as 17.7 ± 0.9 ppm out.
+        for step_s in [100.0, -100.0] {
+            for (late_s, at_min) in [
+                (0.0, 25.0),
+                (2.0, 10.0),
+                (2.0, 25.0),
+                (2.0, 29.17),
+                (0.5, 29.17),
+            ] {
+                let mut pairs = noisy_log(361, 10.0, 0.0, 0.002, 180, step_s, 3);
+                pairs[(at_min * 6.0) as usize].1 += late_s;
+                let fit = ClockFit::for_rates(&pairs).unwrap();
+                let what = format!("{step_s} s, {late_s} s late at {at_min} min");
+                assert!(fit.corrects(), "{what}");
+                assert!(
+                    fit.ppm.abs() < 3.0 * fit.ppm_sd,
+                    "{what}: {} ± {}",
+                    fit.ppm,
+                    fit.ppm_sd
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn late_lines_near_a_pause_do_not_move_the_rate() {
+        // A 60 s pause at 15 min of 40: the late lines were left out only
+        // once each side's offset was set with them, up to 13 ppm out.
+        for seed in 1..=100 {
+            let fit = ClockFit::new(&stepped_log(2400.0, 60.0, 900.0, seed)).unwrap();
+            assert_eq!(fit.breaks.len(), 1);
+            assert!((fit.ppm + 20.0).abs() < 5.0, "seed {seed}: {}", fit.ppm);
+        }
     }
 
     #[test]
