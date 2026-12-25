@@ -869,10 +869,14 @@ impl TimegrapherApp {
 
     /// Show the marks another copy of the app saved in the take on show
     /// since it was opened, once this copy can change the Watches folder.
-    /// Marks changed here too stay as they are: Save puts both together.
+    /// Marks changed here too stay as they are: Save puts both together. A
+    /// take not read here that another tab has since is left to that tab.
     pub(super) fn show_marks_saved_elsewhere(&mut self) {
         let path = PathBuf::from(&self.bench.keeping.opened_path);
         if self.bench.session.mic() || path.as_os_str().is_empty() || self.marks_unsaved() {
+            return;
+        }
+        if self.bench.take_not_read().is_some() && self.take_to_read_again().is_none() {
             return;
         }
         let Some((was, now)) = self.marks_changed_since(&path) else {

@@ -696,11 +696,18 @@ impl TimegrapherApp {
     /// into it, the one on show first, and that take as the tab has it.
     /// Two tabs with one take would each save its marks over the other's
     /// ([`timegrapher_core::take_path::shares_marks`], #3943).
-    pub(super) fn tab_with(&self, path: &Path) -> Option<(usize, PathBuf)> {
+    fn tab_with(&self, path: &Path) -> Option<(usize, PathBuf)> {
         let on_show = std::iter::once(self.shown_at);
         on_show
             .chain((0..self.bench_count()).filter(|&i| i != self.shown_at))
             .find_map(|i| Some((i, self.bench_at(i).has_take(path)?)))
+    }
+
+    /// The take here whose read failed ([`Bench::take_not_read`]), to be read
+    /// again. Opened in another tab since, it is that tab's (#4152).
+    pub(super) fn take_to_read_again(&self) -> Option<PathBuf> {
+        let waits = self.bench.take_not_read();
+        waits.filter(|t| self.tab_with(t).is_none())
     }
 
     /// Show tab `i`, which has `held`, asked for `path`. Where one is only
