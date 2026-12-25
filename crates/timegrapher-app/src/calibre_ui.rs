@@ -417,12 +417,10 @@ impl Calibres {
     /// changes then differ from `kept`. A file that can't be read is said by
     /// the save that follows.
     fn take_in_other_copies(&mut self) {
-        let path = self.path.as_ref().filter(|p| p.exists());
-        if let (Some(p), None) = (path, &self.blocked_load) {
-            if let Ok(now) = UserCalibres::load(p) {
-                self.user = self.user.over(&self.kept, now.clone());
-                self.kept = now;
-            }
+        let path = self.path.as_deref().filter(|p| p.exists());
+        if let Some(Ok(now)) = path.map(UserCalibres::load) {
+            self.user = self.user.over(&self.kept, now.clone());
+            self.kept = now;
         }
     }
 

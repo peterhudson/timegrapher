@@ -1109,6 +1109,25 @@ fn a_rename_leaves_a_name_another_copy_took() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A calibre another copy has deleted since is renamed to nothing, and the
+/// calibre now in its place is left alone (Vernon 405 on #4027).
+#[test]
+fn a_rename_of_a_calibre_another_copy_deleted_does_nothing() {
+    let (dir, path) = store_fixture("rename-deleted");
+    let mut one = Calibres::open(Some(path.clone()));
+    let name = one.new_custom("Rd A");
+    one.new_custom("Rd B");
+    let mut two = Calibres::open(Some(path.clone()));
+    two.user.remove_custom("Rd A");
+    assert!(two.save());
+    let t = Typing::new();
+    t.type_into(&mut one, &name, "custom name", "Rd C");
+    assert!(t.enter(&mut one, &name).renamed.is_none());
+    assert_eq!(one.user, two.user);
+    assert_eq!(Calibres::open(Some(path)).user, two.user);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Calibres read as the app opens aren't this copy's own changes either: a
 /// save leaves what another copy has corrected or deleted since (Vernon 405
 /// on #4027).
