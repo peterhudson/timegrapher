@@ -2078,6 +2078,52 @@ fn the_apps_own_settings_file_is_kept_and_opened() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// While the settings can't be saved the status bar says so, and why once
+/// clicked; it goes with the first save that works (#4057).
+#[test]
+fn settings_that_cannot_be_saved_are_said_until_they_are() {
+    use bench_layout_tests::Kept;
+    let dir = std::env::temp_dir().join(format!("otg-refused-settings-{}", std::process::id()));
+    let _ = std::fs::remove_file(&dir);
+    std::fs::write(&dir, "in its folder's place").unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.settings_file = Some(dir.join("settings.json"));
+    let ctx = themed();
+    let bar = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
+        let input = egui::RawInput { events, ..screen() };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.status_notices(ui));
+        });
+        painted_at(&out)
+    };
+    let chip = "Settings Not Saved…";
+    let shown = |drawn: &[(String, egui::Pos2)], s: &str| drawn.iter().any(|(t, _)| t.contains(s));
+    assert!(!shown(&bar(&mut app, Vec::new()), chip));
+    eframe::App::save(&mut app, &mut Kept(None));
+    let drawn = bar(&mut app, Vec::new());
+    let pos = drawn.iter().find(|(t, _)| t == chip).expect("said").1 + Vec2::splat(4.0);
+    let button = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    bar(
+        &mut app,
+        vec![egui::Event::PointerMoved(pos), button(true), button(false)],
+    );
+    bar(&mut app, Vec::new());
+    let drawn = bar(&mut app, Vec::new());
+    assert!(
+        shown(&drawn, "may be missing at the next start"),
+        "{drawn:?}"
+    );
+    std::fs::remove_file(&dir).unwrap();
+    eframe::App::save(&mut app, &mut Kept(None));
+    assert!(!shown(&bar(&mut app, Vec::new()), chip), "saved since");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// #4036: the Watches folder moved, a station added or removed, or
 /// Settings closed is saved with that frame, not with the first one drawn
 /// 30 s on; a frame that changes none of them saves nothing.

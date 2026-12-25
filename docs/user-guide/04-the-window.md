@@ -135,6 +135,7 @@ Every other pane starts hidden.
 | A red icon and **Recording Stopped…** | The recording failed. Click for the whole message. |
 | A red icon and a message's first line, ending "…" | Something else went wrong. Click for the whole message. |
 | A warning icon and a caveat | An opened take's USB lines and its clock log measure its sound card differently. Click for both figures. |
+| A red icon and **Settings Not Saved…** | Your settings couldn't be saved, on a full disk for example, so changes to them may be missing at the next start. Click for why. It goes once they are saved. |
 | **Crashed Last Time…** | Part of the app crashed last time. Click to make a report. |
 | **Unsaved Take Found…** | Sound from an earlier session wasn't saved, or a Power Reserve Test with Analysis Only (chapter 21). Click to open, move or delete it. |
 | **Open Timegrapher 0.2.0 Available…** (with the version found) | A newer version is published. Click for its download page. |
