@@ -1819,7 +1819,7 @@ impl TimegrapherApp {
             folded: self.watches_view.folded.iter().cloned().collect(),
             theme: self.theme,
             positions_settle_s: self.plan_timings().0,
-            ten_positions: self.bench.test.ten_positions,
+            ten_positions: self.own_ten(),
             reserve_positions: reserve_cycle::kept(&self.bench.test.reserve_positions),
             test_positions: (self.bench.test.test_positions != RunDownPositions::CycleSix)
                 .then(|| self.bench.test.test_positions.clone()),

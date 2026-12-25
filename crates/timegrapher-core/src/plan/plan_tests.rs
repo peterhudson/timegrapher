@@ -624,6 +624,52 @@ fn a_due_time_already_past_reads_after_the_step_before() {
     );
 }
 
+/// A Positions Test's length leaves out the stand's turns: past it, the
+/// row says how long so far, never "2:48 of 2:30" (#3871).
+#[test]
+fn a_row_never_counts_past_its_length() {
+    let row = |elapsed_s| {
+        words::row_state_utc(RowState::Now {
+            elapsed_s,
+            length_s: Some(150.0),
+        })
+    };
+    assert_eq!(row(140.0), "2:20 of 2:30");
+    assert_eq!(row(150.4), "2:30 of 2:30");
+    assert_eq!(row(168.0), "2:48 so far");
+}
+
+/// A step that would start now waits for All Clear while the E-STOP holds
+/// the stand, and says so; the steps after it say what they did (#3871).
+#[test]
+fn a_step_due_while_the_stand_is_held_waits_for_all_clear() {
+    let hold = || Step::hold("CL", Some(H));
+    let plan = Plan {
+        name: "Holds".into(),
+        steps: vec![hold(), hold(), hold()],
+    };
+    let mut run = run_of(&plan, None);
+    let rows = |run: &Run, h| [0, 1, 2].map(|i| row_state(run, i, at(h)));
+    run.hold(&utc(0.0));
+    assert_eq!(
+        rows(&run, 0.1),
+        [
+            Some(RowState::AfterAllClear),
+            Some(RowState::After(1)),
+            Some(RowState::After(2)),
+        ]
+    );
+    run.unhold(&utc(0.2));
+    assert_eq!(rows(&run, 0.3)[0], None);
+    run.begin(0, &utc(0.3), &[]).unwrap();
+    run.end(0, &utc(1.3), None).unwrap();
+    assert_eq!(rows(&run, 1.3)[1], Some(RowState::After(1)));
+    run.hold(&utc(1.3));
+    assert_eq!(rows(&run, 1.4)[1], Some(RowState::AfterAllClear));
+    assert_eq!(rows(&run, 1.4)[2], Some(RowState::After(2)));
+    assert_eq!(words::row_state(RowState::AfterAllClear), "After All Clear");
+}
+
 #[test]
 fn a_run_id_that_isnt_one_never_becomes_a_path() {
     let d = std::path::Path::new("watch");

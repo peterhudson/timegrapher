@@ -239,7 +239,8 @@ impl TimegrapherApp {
     /// A station removed from the list at `i`: every bench after it moves
     /// down one, and so does a message's; one of the station gone names none.
     pub(super) fn station_removed(&mut self, i: usize) {
-        self.message_from.take_if(|f| f.station == i);
+        let of_station = |f: &mut tabs::TabOf| f.take.is_none() && f.station == i;
+        self.message_from.take_if(of_station);
         if let Some(f) = self.message_from.as_mut().filter(|f| f.station > i) {
             f.station -= 1;
         }
@@ -285,7 +286,7 @@ impl TimegrapherApp {
         let (settle_s, each_s) = self.plan_timings();
         b.session.set_settle_s(settle_s);
         b.test.guided_measure_s = each_s;
-        b.test.ten_positions = self.bench.test.ten_positions;
+        b.test.ten_positions = self.own_ten();
         b.test.reserve_positions = self.bench.test.reserve_positions.clone();
         let average_s = self.bench.take.average_s;
         self.hidden.push(b);
@@ -504,11 +505,11 @@ impl TimegrapherApp {
     /// take whose hours are gone, which no answer could save (#4033).
     /// The question before a tab closes says the same ([`Self::close_bench_text`]).
     pub(super) fn exit_keeps(&self, answered: bool) -> bool {
-        let least = match self.bench.session.saved_to() {
-            Some(_) => 0.0,
-            None => 5.0,
+        let more = match self.bench.session.saved_to() {
+            Some(_) => self.unsaved_s() > 0.0,
+            None => self.more_than_seconds_unsaved(),
         };
-        self.rest_left().is_some() || !answered && self.unsaved_s() > least && !self.quick_unsaved()
+        self.rest_left().is_some() || !answered && more && !self.quick_unsaved()
     }
 
     /// Each bench's figures for a soak note, in tab order, taking the

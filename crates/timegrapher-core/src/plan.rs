@@ -1244,6 +1244,8 @@ pub enum RowState {
     NeedsFullWind,
     /// Starts after step `0` (numbered from 1) ends.
     After(usize),
+    /// Would start now, but the E-STOP holds the stand (#3871).
+    AfterAllClear,
     /// Comes after a Cycle until it stops, or the watch stopped first:
     /// never starts.
     NeverStarts,
@@ -1252,10 +1254,10 @@ pub enum RowState {
 }
 
 /// Step `i`'s [`RowState`] in `run` at `now_unix`; none for a first step
-/// not yet begun (the runner starts it at once). After Stop Plan nothing
-/// counts on: the running step reads stopped, the rest not run (Hugh 152
-/// on #3068). A due time already past reads as after the step before,
-/// which is when it starts.
+/// not yet begun (the runner starts it at once, unless the E-STOP holds
+/// the stand). After Stop Plan nothing counts on: the running step reads
+/// stopped, the rest not run (Hugh 152 on #3068). A due time already past
+/// reads as after the step before, which is when it starts.
 pub fn row_state(run: &Run, i: usize, now_unix: f64) -> Option<RowState> {
     let (step, rec) = (run.plan.steps.get(i)?, run.steps.get(i)?);
     let began = rec.began.as_deref().and_then(unix_of_utc);
@@ -1292,6 +1294,9 @@ pub fn row_state(run: &Run, i: usize, now_unix: f64) -> Option<RowState> {
         _ if set_before_h(&run.plan, i).is_some() => after_holds(&run.plan, i),
         _ => match step.due_unix(wound) {
             Some(at_unix) if at_unix > now_unix => Some(RowState::Due { at_unix }),
+            _ if run.holding() && run.steps[..i].iter().all(|s| s.ended.is_some()) => {
+                Some(RowState::AfterAllClear)
+            }
             _ => i.checked_sub(1).map(|_| RowState::After(i)),
         },
     }

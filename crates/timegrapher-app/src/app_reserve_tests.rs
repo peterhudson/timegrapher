@@ -1383,7 +1383,9 @@ fn a_power_reserve_test_whose_recording_fails_keeps_its_run_so_far() {
         None,
         timegrapher_core::position_names::PositionNames::Crown
     )
-    .starts_with("Power Reserve at least 12 s · The recording failed while the watch still ran"));
+    .starts_with(
+        "Power Reserve at least 12 s · The recording was cut off while the watch still ran"
+    ));
 
     // Opened again, the take brings its run back to the pane.
     let mut again = TimegrapherApp::with_devices(Vec::new(), None);
