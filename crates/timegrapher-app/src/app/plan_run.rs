@@ -683,10 +683,26 @@ impl TimegrapherApp {
                 .pick_behind(watches_view::Picked::watch(id));
         }
         self.take_setup();
+        if let Some(bph) = self.plan_bph(i) {
+            self.put_bph(bph);
+        }
         self.bench.test.guided = None;
         self.bench.test.test_ready = None;
         let link = self.bench.test.plan_run.as_ref().map(|r| r.run.link(i));
         self.bench.take.plan_link = link;
+    }
+
+    /// The beat rate step `i` listens at: the one set (`None` in it: Auto) in
+    /// the run's last take before it, not one the watch was given since, on
+    /// an older take's Calibre card say (#4243). `None` with no such take.
+    fn plan_bph(&self, i: usize) -> Option<Option<u32>> {
+        let r = self.bench.test.plan_run.as_ref()?;
+        let takes = r.watch_dir.join(library::TAKES);
+        (0..i).rev().find_map(|j| {
+            let take = takes.join(r.run.steps[j].take.as_deref()?);
+            let (m, _) = read_manifest(&take).ok()??;
+            (m.plan_run == Some(r.run.link(j))).then_some(m.bph)
+        })
     }
 
     /// Whether the next step waits for the take on the bench to be saved,
