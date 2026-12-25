@@ -508,7 +508,12 @@ pub fn conditions(label: &str, bph_set: Option<u32>, m: &Measurement) -> Vec<Str
     let disagrees = |c: &&Caveat| m.watch_heard && matches!(c, Caveat::SetRateDisagrees { .. });
     let said = m.caveats.iter().filter(disagrees);
     out.extend(said.filter_map(|c| Some(format!("{label}: {}", c.long(None)?))));
-    out.extend(m.caveats.iter().filter_map(|c| caveat_condition(label, c)));
+    // No beats of a watch are heard while the verdict waits (#3837).
+    let waits = |c: &Caveat| m.awaiting && matches!(c, Caveat::ShortSpan { .. });
+    out.extend(m.caveats.iter().filter_map(|c| match waits(c) {
+        true => Some(format!("{label}: {}", crate::measure::waiting_text())),
+        false => caveat_condition(label, c),
+    }));
     out
 }
 
@@ -516,7 +521,7 @@ pub fn conditions(label: &str, bph_set: Option<u32>, m: &Measurement) -> Vec<Str
 /// it.
 fn caveat_condition(label: &str, c: &Caveat) -> Option<String> {
     match c {
-        Caveat::ShortSpan { span_s } => Some(format!("{label}: {span_s:.0} s of beats")),
+        Caveat::ShortSpan { .. } => Some(format!("{label}: {}", c.short(0.0, 0)?)),
         Caveat::BeatErrorAsSize => Some(format!(
             "{label}: beat error given as a size, its sign differs either side of a cut"
         )),

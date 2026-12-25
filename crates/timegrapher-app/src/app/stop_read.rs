@@ -12,6 +12,7 @@
 //! A beat rate set while stopped reads the sound again at that rate, and
 //! what it reads is put in the live engine too, whose beats at the old
 //! rate went (#3692): the strip shows them until listening goes on.
+//! Another escapement reads the sound again too.
 //! Steadiness and Distributions read its beats, and with the strip its
 //! clock, at the session's times ([`InSession`], #3728, #3781).
 //! While it reads, the session keeps its own copy of every hour it reads,
@@ -44,6 +45,8 @@ pub(in crate::app) struct StopRead {
     held: bool,
     /// The beat rate set it is read at, or Auto.
     bph: Option<u32>,
+    /// The escapement its beats are found for.
+    escapement: timegrapher_core::escapement::Escapement,
     /// The take read, once it is.
     read: Option<Box<StoppedTake>>,
 }
@@ -157,6 +160,7 @@ impl TimegrapherApp {
             held: self.moving_holds(&dir),
             dir: dir.clone(),
             bph: None,
+            escapement: Default::default(),
             read: None,
         };
         if read.held {
@@ -171,7 +175,7 @@ impl TimegrapherApp {
             Err(e) => return self.stop_read_failed(&e.to_string()),
         };
         let inputs = self.stopped_inputs(&opening.1, duration_s);
-        read.bph = inputs.bph;
+        (read.bph, read.escapement) = (inputs.bph, inputs.escapement);
         let settings = self.entry_settings(&opening.1);
         let (read_tx, read_rx) = std::sync::mpsc::channel();
         open_in_background(opening, settings, read_tx, progress, cancel, None, inputs);
@@ -245,6 +249,11 @@ impl TimegrapherApp {
         let Some(s) = self.bench.results.bg.stop_read.as_mut() else {
             return;
         };
+        if s.escapement != now.escapement {
+            // Its beats are found for the escapement, as an opened take's
+            // are (`keep_escapement`).
+            return self.start_stop_read();
+        }
         if s.bph != now.bph {
             // Another beat rate set while stopped: the sound is read again
             // at it, unless its beats stand under it.
@@ -269,7 +278,10 @@ impl TimegrapherApp {
         };
         match done {
             Ok(Some(o)) => {
-                s.read = Some(Box::new(StoppedTake::of(o)));
+                // On what changed while it was read, before anything uses it.
+                let mut read = StoppedTake::of(o);
+                read.retune(now);
+                s.read = Some(Box::new(read));
                 // What was read of live's beats, on its clock, goes.
                 self.bench.take.rev.clock += 1;
                 self.put_in_session();
