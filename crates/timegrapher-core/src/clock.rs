@@ -1844,6 +1844,64 @@ mod tests {
     }
 
     #[test]
+    fn a_wide_scatter_shows_no_small_step() {
+        // Ten minutes with lines up to 0.1 s late.
+        for seed in 1..=40 {
+            let mut rng = Rng::new(seed);
+            let pairs: Vec<Entry> = (0..60)
+                .map(|i| {
+                    (
+                        i as f64 * 10.0,
+                        1.7e9 + i as f64 * 10.0 + 0.1 * rng.next_f64(),
+                    )
+                })
+                .collect();
+            let fit = ClockFit::new(&pairs).unwrap();
+            assert!(fit.breaks.is_empty(), "seed {seed}: {:?}", fit.breaks);
+        }
+    }
+
+    #[test]
+    fn a_step_under_30_ms_is_none() {
+        let at = |step_s| ClockFit::new(&noisy_log(241, 10.0, -20.0, 0.001, 90, step_s, 1));
+        assert!(at(0.02).unwrap().breaks.is_empty());
+        assert_eq!(at(0.04).unwrap().breaks.len(), 1);
+    }
+
+    #[test]
+    fn a_system_clock_set_slowly_is_no_step() {
+        // 0.1 s over six minutes of twenty, as time services do it.
+        let mut pairs = noisy_log(120, 10.0, -20.0, 0.001, 0, 0.0, 1);
+        for q in &mut pairs {
+            q.1 += 0.1 * ((q.0 - 480.0) / 360.0).clamp(0.0, 1.0);
+        }
+        let fit = ClockFit::new(&pairs).unwrap();
+        assert!(fit.breaks.is_empty(), "{:?}", fit.breaks);
+    }
+
+    #[test]
+    fn a_listed_pause_keeps_the_small_step_elsewhere() {
+        // 0.3 s lost with nothing told at 15 min, 0.02 s listed at 30 min.
+        let mut fit = ClockFit::new(&stepped_log(2400.0, 0.3, 900.0, 1)).unwrap();
+        fit.place_breaks(&[Break {
+            audio_s: 1800.0,
+            gap_s: 0.02,
+        }]);
+        assert_eq!(fit.breaks.len(), 2, "{:?}", fit.breaks);
+        assert!((fit.breaks[0].gap_s - 0.3).abs() < 0.03, "{:?}", fit.breaks);
+    }
+
+    #[test]
+    fn late_lines_near_a_pause_do_not_move_its_length() {
+        let fit = ClockFit::new(&stepped_log(2400.0, 60.0, 900.0, 1)).unwrap();
+        assert!(
+            (fit.breaks[0].gap_s - 60.0).abs() < 0.01,
+            "{:?}",
+            fit.breaks
+        );
+    }
+
+    #[test]
     fn a_card_that_drifts_smoothly_gains_no_step() {
         // Seven hours, 1 to 20 ppm of drift one way or there and back, with
         // from almost no jitter to 30 ms.

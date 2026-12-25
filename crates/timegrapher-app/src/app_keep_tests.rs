@@ -3569,7 +3569,12 @@ fn a_copy_that_holds_far_more_than_its_take_is_offered_as_the_only_one() {
         "{said}"
     );
     assert!(said.contains("kept here, 0:52 long"), "{said}");
-    for wrong in ["last few seconds", "Open Take", "Delete Copy"] {
+    for wrong in [
+        "last few seconds",
+        "only the last part",
+        "Open Take",
+        "Delete Copy",
+    ] {
         assert!(!said.contains(wrong), "{wrong}: {said}");
     }
     let said = drawn(&mut app, true);
