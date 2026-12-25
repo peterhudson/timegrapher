@@ -85,10 +85,6 @@ It records the version, the microphone opened, level changes, the beat
 found and lost, position changes and every message the app shows. It is
 kept under 1 MB, with the two before it.
 
-Your settings are in the same folder, in `settings.json`. **If they can't
-be read,** the app says so as it opens and keeps the old file beside it,
-named "settings unread" with the date and time.
-
 **If part of the app crashes,** it writes `crash-<time>.txt` in the
 settings folder itself (not in `logs/`), with the message, where it happened and the last 200 lines of
 the log. The next start shows **Crashed Last Time…** in the status

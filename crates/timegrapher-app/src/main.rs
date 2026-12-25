@@ -37,7 +37,6 @@ mod reserve;
 mod scope;
 mod session;
 mod settings;
-mod settings_file;
 mod settings_window;
 mod size_wait;
 mod soak;
@@ -174,14 +173,6 @@ enum Closed {
     Broke(String),
 }
 
-/// The window's name to the desktop, and of the folder eframe keeps its
-/// file in.
-const APP_ID: &str = "timegrapher";
-
-/// What the first try at a window found of the settings, for the second:
-/// by then the file it couldn't read is moved aside.
-static SETTINGS_SAID: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
-
 /// Run the window with `renderer` until it closes.
 fn open_window(renderer: eframe::Renderer, file: Option<PathBuf>) -> Closed {
     // On a Mac the menus go in the menu bar at the top of the screen.
@@ -196,7 +187,7 @@ fn open_window(renderer: eframe::Renderer, file: Option<PathBuf>) -> Closed {
             .with_icon(icon())
             // The name a Wayland desktop finds the app's menu entry and
             // icon by (see `desktop`).
-            .with_app_id(APP_ID),
+            .with_app_id("timegrapher"),
         ..Default::default()
     };
     let result = eframe::run_native(
@@ -205,18 +196,12 @@ fn open_window(renderer: eframe::Renderer, file: Option<PathBuf>) -> Closed {
         Box::new(move |cc| {
             applog::info(&format!("Drawing with {}", graphics(cc)));
             theme::install(&cc.egui_ctx);
-            let eframes = eframe::storage_dir(APP_ID).map(|d| d.join("app.ron"));
-            let mut kept =
-                settings_file::open(cc.storage, settings_file::path(), eframes.as_deref());
-            if let Ok(mut said) = SETTINGS_SAID.lock() {
-                kept.said = kept.said.or_else(|| said.take());
-                said.clone_from(&kept.said);
-            }
-            if let Some(s) = &kept.settings {
+            let saved = cc.storage.and_then(settings::load);
+            if let Some(s) = &saved {
                 cc.egui_ctx.set_theme(s.theme);
             }
-            Ok(Box::new(pump::Shell::new(app::TimegrapherApp::opened(
-                file, kept,
+            Ok(Box::new(pump::Shell::new(app::TimegrapherApp::new(
+                file, saved,
             ))))
         }),
     );

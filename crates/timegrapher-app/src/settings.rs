@@ -18,7 +18,7 @@ use timegrapher_core::stop::Stop;
 /// Where every build's settings sit in eframe's storage. v1.2 reads the
 /// layout there strictly, and one pane it doesn't know costs it every
 /// setting (#3800), so [`LAYOUT_KEYS`] are left out.
-pub const KEY: &str = "timegrapher-settings";
+const KEY: &str = "timegrapher-settings";
 
 /// Where the settings sit whole, layout included. v1.2 never touches
 /// this entry, so what it doesn't know is still here after it has
@@ -595,56 +595,21 @@ impl From<PoiseViews> for KeptPoiseViews {
     }
 }
 
-/// The settings whole, as they are kept.
-pub type Whole = serde_json::Map<String, serde_json::Value>;
-
 /// The settings kept last time, if any could be read: those under
 /// [`KEY`], which the build that ran last wrote, and from [`WHOLE_KEY`]
 /// the layout and whatever that build didn't know. Settings kept before
 /// [`WHOLE_KEY`] are all under [`KEY`], layout included.
 pub fn load(storage: &dyn eframe::Storage) -> Option<Settings> {
-    let last = entry(storage, KEY)?;
-    match entry(storage, WHOLE_KEY) {
-        Some(all) => joined(last, all),
-        None => serde_json::from_value(last.into()).ok(),
-    }
-}
-
-/// The settings in `whole`, the app's own file ([`crate::settings_file`]),
-/// which wins unless v1.2 ran last: that changes [`KEY`] in `storage` and
-/// not [`WHOLE_KEY`], so where the two differ, or there is no whole entry,
-/// what [`KEY`] holds is newer and goes over `whole`.
-pub fn load_over(storage: Option<&dyn eframe::Storage>, whole: Whole) -> Option<Settings> {
-    let last = storage.and_then(|s| {
-        let all = entry(s, WHOLE_KEY).map(without_layout);
-        entry(s, KEY).filter(|last| all.as_ref() != Some(last))
-    });
-    match last {
-        Some(last) => joined(last, whole),
-        None => serde_json::from_value(whole.into()).ok(),
-    }
-}
-
-/// Whether v1.2 wrote `storage` from nothing: its own entry is there and
-/// the whole one isn't.
-pub fn by_v1_2_alone(storage: &dyn eframe::Storage) -> bool {
-    entry(storage, KEY).is_some() && entry(storage, WHOLE_KEY).is_none()
-}
-
-fn entry(storage: &dyn eframe::Storage, key: &str) -> Option<Whole> {
-    serde_json::from_str(&storage.get_string(key)?).ok()
-}
-
-fn without_layout(mut all: Whole) -> Whole {
-    all.retain(|k, _| !LAYOUT_KEYS.contains(&k.as_str()));
-    all
-}
-
-/// The settings in `all` with those in `last`, which the build that ran
-/// last wrote, over them; the layout stays `all`'s.
-fn joined(last: Whole, mut all: Whole) -> Option<Settings> {
+    let entry = |key| -> Option<serde_json::Map<String, serde_json::Value>> {
+        serde_json::from_str(&storage.get_string(key)?).ok()
+    };
+    let mut last = entry(KEY)?;
+    let Some(mut all) = entry(WHOLE_KEY) else {
+        return serde_json::from_value(last.into()).ok();
+    };
     let whole: Settings = serde_json::from_value(all.clone().into()).unwrap_or_default();
-    all.extend(without_layout(last));
+    last.retain(|k, _| !LAYOUT_KEYS.contains(&k.as_str()));
+    all.extend(last);
     let mut s: Settings = serde_json::from_value(all.into()).ok()?;
     s.stations_whole(whole.stations);
     Some(s)
@@ -653,14 +618,12 @@ fn joined(last: Whole, mut all: Whole) -> Option<Settings> {
 /// Keep the settings: whole for this build, and without the layout for
 /// one that can't read it.
 pub fn store(storage: &mut dyn eframe::Storage, s: &Settings) {
-    let Ok(serde_json::Value::Object(all)) = serde_json::to_value(s) else {
+    let Ok(serde_json::Value::Object(mut all)) = serde_json::to_value(s) else {
         return;
     };
     storage.set_string(WHOLE_KEY, serde_json::Value::from(all.clone()).to_string());
-    storage.set_string(
-        KEY,
-        serde_json::Value::from(without_layout(all)).to_string(),
-    );
+    all.retain(|k, _| !LAYOUT_KEYS.contains(&k.as_str()));
+    storage.set_string(KEY, serde_json::Value::from(all).to_string());
 }
 
 impl Settings {
@@ -884,18 +847,11 @@ mod tests {
             s.mic_set_up = true;
             let mut kept = Entries::default();
             store(&mut kept, &s);
-            let json = |s: &Settings| serde_json::to_value(s).unwrap();
-            // The app's own file (#4001), which v1.2 doesn't know.
-            let own = json(&s).as_object().unwrap().clone();
             run_v1_2(&mut kept);
             let back = load(&kept).unwrap();
             s.keep_awake = false;
+            let json = |s: &Settings| serde_json::to_value(s).unwrap();
             assert_eq!(json(&back), json(&s));
-            let over = |kept: &Entries| json(&load_over(Some(kept), own.clone()).unwrap());
-            assert_eq!(over(&kept), json(&s));
-            // Started on an empty file, v1.2 leaves its own entry alone.
-            kept.0.remove(WHOLE_KEY);
-            assert_eq!(over(&kept), json(&s));
         }
     }
 
