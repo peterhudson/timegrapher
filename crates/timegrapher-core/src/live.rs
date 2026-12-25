@@ -614,10 +614,12 @@ pub struct LiveAnalyzer {
     breaks: Vec<f64>,
     /// Each stretch [`Self::skip`] moved the clock on by.
     lost: Vec<(f64, f64)>,
-    /// Stretches masked out of the readings by hand, start and end in
-    /// seconds, sorted and apart: cut like breaks, and nothing read in
-    /// them.
+    /// Stretches masked out of the readings, start and end in seconds,
+    /// sorted and apart: cut like breaks, and nothing read in them.
     masked: Vec<(f64, f64)>,
+    /// Those of `masked` masked by hand, the only ones a reading's caveat
+    /// counts: a settling is part of every take (#2182).
+    by_hand: Vec<(f64, f64)>,
     /// The other watches of the log this was built from
     /// ([`BeatLog::other_rates`]).
     log_other_rates: Vec<crate::other_rate::OtherRate>,
@@ -750,6 +752,7 @@ impl LiveAnalyzer {
             breaks: Vec::new(),
             lost: Vec::new(),
             masked: Vec::new(),
+            by_hand: Vec::new(),
             clock_known: false,
             rate_clock: None,
         }
@@ -1225,12 +1228,19 @@ impl LiveAnalyzer {
     /// overlapping ones are joined). The beats in them are kept, for the
     /// strip, but no reading uses them or reaches across one.
     pub fn set_masked(&mut self, spans: &[(f64, f64)]) {
+        self.set_masked_and_holes(spans, &[]);
+    }
+
+    /// [`Self::set_masked`] with `by_hand`, and `holes` (a take's
+    /// settlings) left out as a mask is
+    /// ([`crate::session::with_holes`]) but never called masked (#2182).
+    pub fn set_masked_and_holes(&mut self, by_hand: &[(f64, f64)], holes: &[(f64, f64)]) {
         self.newest = Default::default();
-        let pairs: Vec<[f64; 2]> = spans.iter().map(|&(a, b)| [a, b]).collect();
-        self.masked = crate::session::masked_spans(&pairs);
-        self.in_shadow(|l| l.set_masked(spans));
-        self.in_view(|l| l.set_masked(spans));
-        self.in_held(|l| l.set_masked(spans));
+        self.masked = crate::session::with_holes(by_hand, holes);
+        self.by_hand = crate::session::with_holes(by_hand, &[]);
+        self.in_shadow(|l| l.set_masked_and_holes(by_hand, holes));
+        self.in_view(|l| l.set_masked_and_holes(by_hand, holes));
+        self.in_held(|l| l.set_masked_and_holes(by_hand, holes));
     }
 
     /// The USB frame clock against the sound card's that the USB whine

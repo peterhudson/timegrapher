@@ -3338,15 +3338,8 @@ pub(super) fn retune(
         ));
     }
     if (&now.masked, &now.settles) != (&was.masked, &was.settles) {
-        live.set_masked(&engine_masked(now));
+        live.set_masked_and_holes(&now.masked, &now.settles);
     }
-}
-
-/// An opened take's engine masks: its masks by hand with each settling
-/// left out as a mask is, as `TimegrapherApp::engine_masked` gives them
-/// once the take is open (#1233).
-fn engine_masked(i: &OpenInputs) -> Vec<(f64, f64)> {
-    timegrapher_core::session::with_holes(&i.masked, &i.settles)
 }
 
 /// What the take masked out, as the strip shows it: in its seconds, each

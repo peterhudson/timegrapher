@@ -1927,7 +1927,10 @@ impl TimegrapherApp {
         // A masked moment has no readings to limit: the cards say Masked,
         // not that its beats span too little (#3303).
         let shown = self.shown_on_cards().filter(|_| !self.cards_masked());
-        let r = shown.as_ref().filter(|r| heard(Some(r)));
+        // Nor has one with no watch heard, its beat rate known or not
+        // ([`heard`] passes one with none): no share of a watch's beats is
+        // found in noise (#2968).
+        let r = shown.as_ref().filter(|r| r.watch_heard);
         let amplitude_empty = r.and_then(|r| r.amplitude_deg).is_none();
         let mut caveats = self.shown_caveats(r);
         let set_rate = |c: &&Caveat| matches!(c, Caveat::SetRateDisagrees { .. });
