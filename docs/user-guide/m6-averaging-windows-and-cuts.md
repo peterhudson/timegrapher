@@ -50,7 +50,8 @@ Two rules cover them all:
   heard, the rate adds up the time gained in each); amplitude and
   the beat error from the unlock are the median over every 2 s window of
   every stretch.
-- **Nothing is filled in.** A window that reaches into a cut is left out.
+- **Nothing is filled in.** A window that reaches into a cut is left out,
+  and so is a 10 s rate window with more than 1 s and no good beat in it.
   A window short of a beat or two is made from the beats it has.
 
 **Settling.** After each change of position, the first seconds aren't

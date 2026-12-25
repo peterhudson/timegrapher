@@ -138,8 +138,9 @@ Else it is on the card's clock, which can be tens of ppm off (1 ppm is
 Session measurements carry `coverage.rate`, `coverage.amplitude` and
 `coverage.beat_error`, each with `windows_used` and `windows_in_span`.
 The denominator counts nominal windows within kept time, excluding windows
-that reach into gaps or masks. Missing measurements inside kept sound count
-against coverage. Rate uses its 10 s windows; amplitude and beat error use
+that reach into breaks or masks. Missing measurements inside kept sound count
+against coverage, and so does a rate window with more than 1 s between two
+good beats, whose rate is not used. Rate uses its 10 s windows; amplitude and beat error use
 their amplitude-window grid. Beat-error counts follow the selected source.
 
 Below 60% a measurement carries a `reading_windows` caveat naming the figure

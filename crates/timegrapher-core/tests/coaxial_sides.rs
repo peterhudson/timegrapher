@@ -407,3 +407,26 @@ fn a_drop_not_apart_from_a_louder_sound_gives_no_amplitude() {
         );
     }
 }
+
+/// A real Tock of two like sounds 2 ms apart is timed on one of them
+/// throughout (#4045): the first 50 s of the corpus take
+/// omega8500_coaxial_DU_16h (CC0). With no drop edge on the windows whose
+/// sound is still over half height 2 ms before the drop's peak, the take's
+/// own averaged beat was kept over the lock's; it times this Tock on
+/// either sound by turns, and the beat error read 1.18 ms.
+#[test]
+fn a_real_tock_of_two_like_sounds_is_timed_on_one() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/omega8500_coaxial_DU_50s.flac");
+    let a = timegrapher_core::audio::load(&path).unwrap();
+    let mut c = StreamConfig::default();
+    c.analysis.bph = Some(25_200);
+    c.analysis.amplitude.lift_deg = 38.0;
+    c.analysis.amplitude.escapement = Escapement::CoAxial;
+    let log = analyze_samples(&a.samples, a.sample_rate, &c);
+    let m = timegrapher_core::session::measure(&log, None, 0.0, log.duration_s);
+    let ms = m.beat_error_unlock_ms.expect("a beat error");
+    assert!((ms.abs() - 0.12).abs() < 0.03, "beat error {ms} ms");
+    let us = m.jitter_us.expect("a scatter");
+    assert!(us < 100.0, "scatter {us} us");
+}

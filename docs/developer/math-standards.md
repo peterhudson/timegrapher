@@ -110,7 +110,7 @@ One idea, one word (decided 29 Oct, R7): every entry below is a **cut** of some 
 | **Mask** | A stretch left out: marked by hand, or by the app while a motorised stand turned the watch, was held by the E-STOP, or wasn't known to be in position. Its beats and windows are left out, and its time is not counted as read. True time runs on through it. The beat template is still made with the sound in it, so a mask can move a reading outside it: with loud noise put into corpus takes, a whole reading by up to 1.7°, 0.05 ms and 0.09 s/d, a 60 s reading right after the mask by up to 5.6° and 0.14 ms, and a 10 s one by up to 24° and 0.58 ms. Left so unless noise someone masked moves a whole reading by more than 5° or 0.1 ms (Norm 262 on #3653). | `session::mask_log` |
 | **Dropout** | Missing beats that no break explains. A 2 s part with no beat leaves its 10 s rate window out. | `clean::covered` |
 | **Pause between beats** | More than 2 s with no beat (`GAP_S`). Live readings start again after one. See #638. | `clean.rs:38` |
-| **Count gap** | More than 1 s with no good beat (`COUNT_GAP_S`); no fit or live run counts across it (#2739). | `clean::COUNT_GAP_S` |
+| **Count gap** | More than 1 s with no good beat (`COUNT_GAP_S`); no fit, live run or 10 s rate window counts across it (#2739, #3936). | `clean::COUNT_GAP_S` |
 
 ### Windows, readings and series
 
@@ -394,7 +394,7 @@ Each item below breaks rule 1, 2 or 4. Each gets an issue. None changes a figure
 
 **Lives in:** `take::clock_from` (take.rs:51). The fit maps each beat onto true time before any reading (`clean.rs:187`).
 
-- **A clock log is applied** only from 10 entries with an SE of 20 ppm (1.7 s/d) or less (`clock.rs:169-176`).
+- **A clock log is applied** only from 10 entries with an SE of 20 ppm (1.7 s/d) or less (`clock.rs:169-176`). The SE is the entries' scatter alone: a computer busy for part of a short take can leave a few tenths of a ppm beyond it (#3923).
 - **Sources disagree** when the USB lines and the log are 5 ppm (0.43 s/d) and 2 SE apart (`clock.rs:160`). With no clock log, the USB lines are weighed against a stated or kept correction instead: the caveat fires when the two are more than 5 ppm apart, with no SE test, since a correction carries no scatter of its own (decided 29 Oct, #635). #635 brings the code to the order in section 3.
 - **ppm to s/d:** 1 ppm is 0.0864 s/d (`clock::rate_error_s_per_day`). A rate is corrected exactly, (1 + r/86400)/(1 − ppm·10⁻⁶) (`clockstore::correct_rate`); a card `ppm` fast makes rates read slow by ppm × 0.0864 s/d.
 - **Live** corrects the rate by the mean ppm over the span, after the fit (`live.rs:961`). For a straight-line clock this matches mapping each beat.
