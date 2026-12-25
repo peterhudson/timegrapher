@@ -32,8 +32,9 @@ pub(super) struct KeptSound {
     /// in the take it was recording into alone (#2040), and that take has
     /// since been moved or deleted. `duration_s` is then not given.
     pub(super) partial: bool,
-    /// The input it was heard on, its endpoint id, where its session.json
-    /// gives one: the station's microphone (#3453).
+    /// The input it was heard on, where its session.json gives one, as
+    /// the settings keep a station's microphone (#3453): its USB port, for
+    /// a card's name may be another's by now (#4165), else its endpoint id.
     pub(super) device_id: Option<String>,
 }
 
@@ -150,7 +151,10 @@ impl TimegrapherApp {
     /// The station the unsaved take `k` was recorded on, by its
     /// microphone, while a station still has it.
     fn kept_station(&self, k: &KeptSound) -> Option<usize> {
-        (self.stations.iter()).position(|s| s.mic.is_some() && s.mic == k.device_id)
+        let on = k.device_id.as_ref()?;
+        let kept = |m: &String, sure| self.stands.pairing.mic_kept(m, sure);
+        (self.stations.iter())
+            .position(|s| s.mic.as_ref().is_some_and(|m| kept(m, s.mic_sure) == *on))
     }
 
     /// Open the first unsaved take, `k`, from `path` (its take, or its own
@@ -463,7 +467,7 @@ pub(super) fn kept_sounds(scratch: &Path) -> Vec<KeptSound> {
                 parts,
                 partial,
                 device_id: (about.as_ref())
-                    .and_then(|a| a["device_id"].as_str())
+                    .and_then(|a| a["device_port"].as_str().or(a["device_id"].as_str()))
                     .map(str::to_string),
                 dir,
             })

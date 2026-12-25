@@ -1440,6 +1440,58 @@ mod alike {
         }
     }
 
+    /// An unsaved take is its own station's at the next start, before the
+    /// inputs are listed and after, whichever has its card's name now. One
+    /// that names no port, from before v1.3, is no station's (#4165).
+    #[test]
+    fn an_unsaved_take_is_found_by_the_port_it_was_heard_in() {
+        let base = std::env::temp_dir().join(format!("tg-kept-port-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let name = |n: u32| Some(format!("alsa:hw:CARD={n},DEV=0"));
+        for (watch, card, usb) in [
+            ("a", 0, Some(port(1))),
+            ("b", 1, Some(port(2))),
+            ("c", 1, None),
+        ] {
+            let info = timegrapher_core::recorder::SessionInfo {
+                watch: watch.into(),
+                position: String::new(),
+                lift_deg: 52.0,
+                bph: None,
+                device: "USB PnP Sound Device".into(),
+                sample_rate: 48_000,
+                bits: 16,
+                software: String::new(),
+                calibre: String::new(),
+                escapement: None,
+            };
+            let mut r = Recorder::start(&base, info).unwrap();
+            r.on_endpoint(name(card), true).unwrap();
+            r.on_usb_port(usb).unwrap();
+            std::fs::write(r.dir().join("audio-001.wav"), "").unwrap();
+        }
+        let kept = crate::app::unsaved::kept_sounds(&base);
+        let kept_as = two().settings();
+        let mut app = three();
+        app.apply_settings(kept_as);
+        app.station_tabs_settled();
+        PORTS.set(Vec::new());
+        let found = |app: &TimegrapherApp| -> Vec<String> {
+            kept.iter().map(|k| app.kept_lead(k)).collect()
+        };
+        let own = [
+            "This take was recorded on Station 1. ",
+            "This take was recorded on Station 2. ",
+            "",
+        ];
+        assert_eq!(found(&app), own, "before the inputs are listed");
+        for ports in [&[1, 2][..], &[2, 1], &[2]] {
+            app.inputs_listed(plugged(ports));
+            assert_eq!(found(&app), own, "{ports:?}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// The names swapped while the app is open: each station follows its
     /// own microphone. One still unplugged is not taken for the twin that
     /// has its name.
