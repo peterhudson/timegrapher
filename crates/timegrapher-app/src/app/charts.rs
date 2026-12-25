@@ -269,6 +269,12 @@ impl TimegrapherApp {
 /// A line's unbroken runs of points.
 pub(super) type Runs = Vec<Vec<[f64; 2]>>;
 
+/// The time `lo..hi` and half as much again either side.
+fn with_room((lo, hi): (f64, f64)) -> (f64, f64) {
+    let room = 0.5 * (hi - lo);
+    (lo - room, hi + room)
+}
+
 /// What a chart draws: its lines about the time it shows.
 pub(super) struct ChartDrawn {
     /// Each line's runs.
@@ -299,7 +305,8 @@ impl ChartKept {
     /// of it, and not far past it since it was zoomed in.
     fn serves(&self, px: f64) -> bool {
         let ((lo, hi), (from, to)) = (self.shown, self.over);
-        let near = from <= lo && hi <= to && to - from <= 4.0 * (hi - lo);
+        let (least, most) = with_room(with_room(self.shown));
+        let near = least <= from && from <= lo && hi <= to && to <= most;
         near && self.column == strip::lines::column_s(hi - lo, px)
     }
 }
@@ -340,7 +347,7 @@ impl TimegrapherApp {
         let kept = kept
             .filter(|k| holds(k) && k.serves(px))
             .unwrap_or_else(|| {
-                let over = (shown.0 - 0.5 * long, shown.1 + 0.5 * long);
+                let over = with_room(shown);
                 let column = strip::lines::column_s(long, px);
                 let before = |t: f64| trend.partition_point(|p| p.t < t);
                 let count = before(shown.1) - before(shown.0);
