@@ -27,7 +27,7 @@ Most say so on screen; the rows that don't say "Not said".
 | **A beat rate that was only guessed** | On Auto, where listening never locked on (hiss, an empty stand, a very quiet watch). | Beats scattering 0.35% of a beat or more read as no watch: "No regular beat found (the beat rate was only guessed, and the beats found are too uneven to tell from noise)". The Calibre card then reads "Auto" with no number, and no rate is taken from the guess. |
 | **Far from every standard rate** | On Auto, judged once per lock on its first 10 s: the watch more than 1000 s/d from every standard rate. | No rate in s/d. The hover gives the beat rate heard and the rate against the standard on each side. [M1](m1-beats.md) |
 | **The ±** | Until 30 rates of 10 s each are in, borrowed from within an hour either side where a reading has fewer. | No ±. The Rate hover counts them: "± after 5 min of beats: it needs 30 rates of 10 s each, and has 12." [M7](m7-the-plus-minus.md) |
-| **Too few windows** | A window figure (amplitude, beat error) from under 10% of its windows. | No figure. Under 60%, the figure is greyed and the chip gives the count. [M6](m6-averaging-windows-and-cuts.md) |
+| **Too few windows** | A window figure (amplitude, beat error) from under 10% of its windows. | No figure. Under 60%, the figure is greyed and the chip gives the count. On the cards, a figure over Average Over is read over the last minute instead, and not given from fewer than 3 windows; its hover says so. [M6](m6-averaging-windows-and-cuts.md) |
 
 ## Steps That Leave Something Out
 
