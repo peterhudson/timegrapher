@@ -998,12 +998,17 @@ fn cancel_at_the_second_question_forgets_the_first_answer() {
     for i in [1, 2] {
         assert_eq!(app.with_bench(i, |a| a.marks_unsaved()), Some(true));
     }
-    // The tab last shown is shown too when Watches is over it (Walter 297).
-    app.watches_view.view = View::Watches;
-    assert!(!closes(&mut app));
-    assert_eq!((app.shown_at, app.watches_view.view), (2, View::Bench));
-    assert!(!quit_answer(&mut app, "Quit Without Saving"), "asks again");
-    assert!(quit_answer(&mut app, "Quit Without Saving"), "asks again");
+    // The tab last shown is shown too when Watches is over it (Walter 297),
+    // and asked about again, answered before or not (Vernon 418).
+    for last in ["Cancel", "Quit Without Saving"] {
+        app.watches_view.view = View::Watches;
+        app.show_bench(2);
+        assert!(!closes(&mut app));
+        assert_eq!((app.shown_at, app.watches_view.view), (2, View::Bench));
+        assert!(!quit_answer(&mut app, "Quit Without Saving"), "asks again");
+        let quits = quit_answer(&mut app, last);
+        assert_eq!(quits, last != "Cancel", "asks again");
+    }
 }
 
 /// #4091: a position painted on a take not on show is asked about at Quit.
