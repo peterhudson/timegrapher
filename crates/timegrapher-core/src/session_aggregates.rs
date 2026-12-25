@@ -653,6 +653,10 @@ pub struct Recording {
 pub struct Own {
     /// The recordings it is in, by file.
     pub files: Vec<std::path::PathBuf>,
+    /// The take's breaks, less the cut at the end of the settling its
+    /// recording starts with: no move comes before it there, and `session`
+    /// has none. One after another stop in the recording stays.
+    pub breaks: Vec<Break>,
     /// The take's masks, with the other recordings left out too.
     pub masked: Vec<(f64, f64)>,
     /// The test's stops that are in its own.
@@ -660,13 +664,14 @@ pub struct Own {
 }
 
 /// What a reading of the stretches `spans` rests on in a take joined from
-/// `recordings` (none for a take that is one), of its masks `masked` and
-/// its test's stops `read`. A reading's ± takes its noise from its
+/// `recordings` (none for a take that is one), of its `breaks`, its masks
+/// `masked` and its test's stops `read`. A reading's ± takes its noise from its
 /// own recording, as `session` reads it: another is another microphone,
 /// gain or day (#4139, Norm 263).
 pub fn in_own_recordings(
     recordings: &[Recording],
     spans: Spans<'_>,
+    breaks: &[Break],
     masked: Spans<'_>,
     read: Spans<'_>,
 ) -> Own {
@@ -676,12 +681,17 @@ pub fn in_own_recordings(
     };
     let (own, others): (Vec<_>, Vec<_>) = recordings.iter().partition(|r| meets(r, spans));
     let others: Vec<(f64, f64)> = others.iter().map(|r| (r.start_s, r.end_s)).collect();
-    let mut read = read.to_vec();
+    let (mut breaks, mut read) = (breaks.to_vec(), read.to_vec());
     if !recordings.is_empty() {
         read.retain(|&s| own.iter().any(|r| meets(r, &[s])));
+        let from = spans.first().map_or(0.0, |s| s.0);
+        if read.iter().all(|s| s.1 > from + EDGE_S) {
+            breaks.retain(|b| b.gap_s > 0.0 || (b.audio_s - from).abs() > EDGE_S);
+        }
     }
     Own {
         files: own.into_iter().map(|r| r.file.clone()).collect(),
+        breaks,
         masked: super::with_holes(masked, &others),
         read,
     }
@@ -762,8 +772,9 @@ fn read_row(
     }
     spans.retain(|s| holds_reading(held(s), min_s));
     let duration_s = spans.iter().map(held).sum();
-    let own = in_own_recordings(recordings, &spans, masked, read);
-    let mut measurement = measure_together(log, clock, breaks, &own.masked, (&spans, &own.read));
+    let own = in_own_recordings(recordings, &spans, breaks, masked, read);
+    let mut measurement =
+        measure_together(log, clock, &own.breaks, &own.masked, (&spans, &own.read));
     if let Some(m) = &mut measurement {
         m.recordings = own.files;
     }

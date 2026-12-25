@@ -504,12 +504,17 @@ impl TimegrapherApp {
             let breaks = steady::reading_breaks(take_breaks.unwrap_or_default(), &log);
             // The time between the stretches, another position or its
             // settling, is left out as a mask is (core's rule).
-            let own =
-                timegrapher_core::session::in_own_recordings(&recordings, &spans, &masks, &every);
+            let own = timegrapher_core::session::in_own_recordings(
+                &recordings,
+                &spans,
+                &breaks,
+                &masks,
+                &every,
+            );
             let mut m = timegrapher_core::session::measure_together(
                 &log,
                 clock.as_ref(),
-                &breaks,
+                &own.breaks,
                 &own.masked,
                 (&spans, &own.read),
             )?;

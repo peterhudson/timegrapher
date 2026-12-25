@@ -894,8 +894,15 @@ fn a_reading_rests_on_its_own_recording() {
     assert_eq!(at, [("take/a.wav", 0.0, 80.0), ("take/b.wav", 80.0, 160.0)]);
 
     let stops = [(20.0, 40.0), (50.0, 80.0 + 1e-10), (100.0, 160.0)];
-    let own = |span| {
-        let o = in_own_recordings(&two, &[span], &[(30.0, 31.0)], &stops);
+    // The end of the settling its recording starts with is no cut; one after
+    // another stop there is, and so is a pause.
+    let at = |audio_s, gap_s| timegrapher_core::breaks::Break { audio_s, gap_s };
+    let breaks = [at(30.0, 1.0), at(50.0, 0.0), at(100.0, 0.0)];
+    let own = |span: (f64, f64)| {
+        let o = in_own_recordings(&two, &[span], &breaks, &[(30.0, 31.0)], &stops);
+        let cuts: Vec<f64> = o.breaks.iter().map(|b| b.audio_s).collect();
+        let kept = if span.0 == 100.0 { 2 } else { 3 };
+        assert_eq!(cuts, [30.0, 50.0, 100.0][..kept]);
         (o.files, o.masked, o.read)
     };
     let (a, b) = (PathBuf::from("take/a.wav"), PathBuf::from("take/b.wav"));
@@ -917,7 +924,11 @@ fn a_reading_rests_on_its_own_recording() {
         (vec![a, b], vec![(30.0, 31.0)], stops.to_vec())
     );
     // A take that is one recording: as it was.
-    assert_eq!(in_own_recordings(&[], &stops[..1], &[], &stops).read, stops);
+    let one = in_own_recordings(&[], &stops[2..], &breaks, &[], &stops[2..]);
+    assert_eq!((one.breaks.len(), &one.read[..]), (3, &stops[2..]));
+    let paused = [at(100.0, 1.0)];
+    let own = in_own_recordings(&two, &stops[2..], &paused, &[], &stops);
+    assert_eq!(own.breaks.len(), 1);
     // Kept as its analysis alone, it has no sound files: one, all of it.
     let kept = EntryWindow {
         parts: 0..0,
