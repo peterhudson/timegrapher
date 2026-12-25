@@ -569,3 +569,41 @@ fn a_quiet_watch_under_the_reach_stays_out_of_range_live() {
         assert!(read > 150, "{deg}°: {read} readings with no amplitude");
     }
 }
+
+/// Live judges the swing under the reach on the latest sound alone: once a
+/// new stretch starts, none from before it; without one, none older than a
+/// chunk; and once shown, it holds for every window of that chunk.
+#[test]
+fn a_change_of_swing_is_judged_on_its_own_sound() {
+    let (low, quiet) = ((65.0, 16.0), (280.0, 14.0));
+    for (first, then, stretch, at_s, out) in [
+        (low, quiet, true, 30, false),
+        (low, quiet, false, 75, false),
+        (quiet, low, false, 27, true),
+    ] {
+        let sound = |(deg, snr_db): (f64, f64), seconds: usize, seed| {
+            let cfg = SynthConfig {
+                duration_s: seconds as f64,
+                snr_db,
+                seed,
+                ..Default::default()
+            };
+            generate(&cfg, |_| deg, |_| 0.0).samples
+        };
+        let mut live = LiveAnalyzer::new(48_000, LiveConfig::default());
+        let hear = |live: &mut LiveAnalyzer, sound: Vec<f32>| {
+            for second in sound.chunks(48_000) {
+                live.push(second);
+            }
+        };
+        hear(&mut live, sound(first, 100, 1));
+        if stretch {
+            live.new_stretch();
+        }
+        hear(&mut live, sound(then, at_s, 2));
+        let c = live.reading(20.0).caveats;
+        let faint = c.iter().any(|c| matches!(c, Caveat::UnlockTooFaint(_)));
+        let said = (!out_of_range(&c).is_empty(), faint);
+        assert_eq!(said, (out, !out), "{first:?}, {then:?}, {stretch}: {c:?}");
+    }
+}
