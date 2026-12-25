@@ -73,7 +73,7 @@ impl Options {
             calibre: m.calibre.as_deref(),
             escape_teeth: m.escape_teeth,
         }
-        .resolve_label_with(user)?;
+        .resolve_label_with(user);
         let manifest_name = inherited.calibre.as_ref().map(|c| c.name.clone());
         let train = if self.calibre.is_some() {
             Train {
@@ -82,6 +82,14 @@ impl Options {
             }
             .resolve_with(user)
             .map_err(|e| {
+                // A name several share is refused with those it names.
+                if self
+                    .calibre
+                    .as_deref()
+                    .is_some_and(|n| take::calibre_typed(n, user).is_err())
+                {
+                    return e;
+                }
                 // Retain the session command's existing actionable known-name list.
                 format!(
                     "{e}; known: {}",

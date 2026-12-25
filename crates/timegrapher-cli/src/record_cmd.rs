@@ -272,7 +272,10 @@ fn place(o: &mut Options) -> Result<Placed, String> {
     let mut w = e.watch.clone();
     o.watch = Some(w.name.clone());
     if o.calibre.is_none() {
-        o.calibre = w.calibre.filter(|c| !c.trim().is_empty());
+        o.calibre = match w.calibre.as_deref().filter(|c| !c.trim().is_empty()) {
+            Some(c) => Some(watch_calibre(c)?),
+            None => None,
+        };
     }
     w.calibre = o.calibre.clone();
     let user = calibres_for(w.calibre.as_deref())?;
@@ -304,6 +307,19 @@ fn place(o: &mut Options) -> Result<Placed, String> {
         _library: Some(lib),
         reserve_take,
     })
+}
+
+/// The calibre a watch's file names, by its full name: read as a session
+/// file's is ([`Train::resolve_label_with`]), since the app keeps the name
+/// a take's file gave when it makes a watch from the take. One not known
+/// stays as written.
+fn watch_calibre(name: &str) -> Result<String, String> {
+    let train = Train {
+        calibre: Some(name),
+        escape_teeth: None,
+    };
+    let read = train.resolve_label_with(&crate::watches_edit::user_calibres()?);
+    Ok(read.calibre.map_or_else(|| name.to_string(), |c| c.name))
 }
 
 /// Every take is kept and added to the session, unless the session file
@@ -568,7 +584,7 @@ fn resolved(
     let selected = if o.calibre.is_some() {
         train.resolve_with(user)?
     } else {
-        train.resolve_label_with(user)?
+        train.resolve_label_with(user)
     };
     let table = selected.calibre.as_ref();
     let table_bph = table.and_then(timegrapher_core::set_rate::calibre_rate);

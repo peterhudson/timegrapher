@@ -498,7 +498,8 @@ rate against the amplitude, always given) and `findings[]` (`code`,
 `--calibre` names periodic changes after that movement's wheels (with
 no calibre, only `--escape-teeth`'s and `--wheel`'s, as for `long`); a
 name not in the table is an error that points to `timegrapher calibres
---search`, as it is for `analyze` and `record`. The lift angle and the
+--search`, and one several calibres share is an error that lists them, as
+for `analyze` and `record`. The lift angle and the
 wind (`--wind-h`) are the flag's, else the take's own, as for `long`.
 `FILES` are read as for `long`. The clock is the recording's USB
 lines, else `--clock` where it can correct (10 entries or more, to 20 ppm),

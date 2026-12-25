@@ -148,7 +148,8 @@ const CALIBRE: Param = p(
     false,
     "The movement, e.g. \"ETA 2824-2\" or \"Rolex 3235\", to name periodic changes after \
      its wheels; its lift angle is used where lift_deg is not given. An unknown name is \
-     an error that suggests a wider search; list_calibres has the known ones.",
+     an error that suggests a wider search, and one several calibres share is an error \
+     that lists them; list_calibres has the known ones.",
 );
 
 /// For tools that read a watch: the calibre fills in what is not given.
@@ -160,7 +161,8 @@ const CALIBRE_READING: Param = p(
     "The movement, e.g. \"ETA 2824-2\" or \"Rolex 3235\": its beat rate and lift angle \
      are used where bph and lift_deg are not given; a calibre's beat rate outside 12000 to \
      72000 bph is set aside and the take is read on Auto, with a note. An unknown name is an error that \
-     suggests a wider search; list_calibres has the known ones.",
+     suggests a wider search, and one several calibres share is an error that lists them; \
+     list_calibres has the known ones.",
 );
 const DEVICE: Param = p(
     "device",
@@ -405,7 +407,8 @@ pub const TOOLS: &[ToolSpec] = &[
         title: "Look Up a Calibre",
         description: "The calibre table: each movement's beat rate, lift angle, escape \
             wheel and train, how sure the figures are and their sources. Give a name for \
-            one calibre's whole entry (an unknown name is an error), or `search` for the \
+            one calibre's whole entry (an unknown name is an error, and so is one \
+            several calibres share, which lists them), or `search` for the \
             calibres that answer it, best first; with neither, the common calibres and the \
             user's own are listed. A list of several gives each calibre's name, maker, other \
             names, beat rate, lift angle, escape wheel teeth and how sure the figures are, \

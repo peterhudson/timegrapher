@@ -187,7 +187,12 @@ crate's `data/train-wheels.json`, whose README says where each figure
 comes from); `calibres NAME` shows one, matched on its name, its name
 without the maker, one of its `family` names, or one of its
 `former_names` with or without the maker, ignoring case, spaces and
-punctuation. An unknown name exits 1. `calibres --search QUERY` lists
+punctuation. An unknown name exits 1. So does a name several calibres
+share that is none's full name, with every one it names on stderr
+("'861' names more than one calibre: Lanco 861 and Omega 861. Give the
+full name of one.", core `calibre_store::Catalog::typed`, #4262). Every
+`--calibre` goes by the same rule; a name the user gave a calibre of
+their own is always theirs. `calibres --search QUERY` lists
 the calibres that answer a looser query, best first: every word must
 match a name, another name, or the maker under any of its names
 (`data/makers.json`: "DD" for Dandong, "AP" for Audemars Piguet), so
@@ -256,8 +261,12 @@ are reported before reading audio.
 `record` and `session` also accept the same custom names/aliases and wheel
 overrides. A session resolves its catalogue once for all positions; flags
 win over persisted manifest values/context, then catalogue values fill missing
-settings. An explicit unknown calibre is an error; an unknown manifest
-calibre remains a descriptive label and supplies no assumed catalogue data.
+settings. An explicit unknown calibre is an error, and so is one several
+calibres share; an unknown manifest
+calibre remains a descriptive label and supplies no assumed catalogue data,
+and one several share is read as the first in the table, with a note on
+stderr naming the others. `record --watch NAME` without a folder reads a
+shared name in the library watch's own file the same way.
 Regression benchmarks deliberately use only the shipped catalogue, so the
 machine's custom entries or malformed user store cannot alter the benchmark.
 

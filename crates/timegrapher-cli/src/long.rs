@@ -109,7 +109,7 @@ pub(crate) struct ResolvedTrain {
     escape_teeth: Option<u32>,
 }
 
-/// A calibre as the catalogue gives it ([`take::calibre_named`]).
+/// A calibre as the catalogue gives it ([`take::Calibre`]).
 pub(crate) type ResolvedCalibre = take::Calibre;
 
 impl ResolvedTrain {
@@ -141,7 +141,7 @@ impl Train<'_> {
                     calibre: Some(name),
                     escape_teeth: self.escape_teeth,
                 }
-                .resolve_label_with(&user)?
+                .resolve_label_with(&user)
             }
         };
         Ok(resolved.with_escape_teeth(self.escape_teeth.or(m.escape_teeth)))
@@ -166,31 +166,29 @@ impl Train<'_> {
         self.resolve_with(&user)
     }
 
-    /// Manifest names that are unknown remain descriptive labels.
-    pub(crate) fn resolve_label_with(&self, user: &UserCalibres) -> Result<ResolvedTrain, String> {
-        if self
+    /// The calibre a session or watch file names: a name that is unknown remains a
+    /// descriptive label, and one several calibres share is read as the
+    /// app reads it, with a note.
+    pub(crate) fn resolve_label_with(&self, user: &UserCalibres) -> ResolvedTrain {
+        let calibre = self
             .calibre
-            .and_then(|name| take::calibre_named(name, user))
-            .is_none()
-        {
-            return Train {
-                calibre: None,
-                escape_teeth: self.escape_teeth,
-            }
-            .resolve_with(user);
-        }
-        self.resolve_with(user)
-    }
-
-    pub(crate) fn resolve_with(&self, user: &UserCalibres) -> Result<ResolvedTrain, String> {
-        let calibre = self.calibre.map(|name| {
-            take::calibre_named(name, user).ok_or_else(|| format!(
-                "--calibre '{name}' is not in the catalogue; use `timegrapher calibres --search \"{name}\"`"
-            ))
-        }).transpose()?;
+            .and_then(|name| take::calibre_named(name, user));
         if let (Some(name), Some(c)) = (self.calibre, calibre.as_ref()) {
             note_also_named(name, &c.name);
         }
+        ResolvedTrain {
+            calibre,
+            escape_teeth: self.escape_teeth,
+        }
+    }
+
+    /// The calibre typed for `--calibre` ([`take::calibre_typed`]).
+    pub(crate) fn resolve_with(&self, user: &UserCalibres) -> Result<ResolvedTrain, String> {
+        let calibre = self.calibre.map(|name| {
+            take::calibre_typed(name, user)?.ok_or_else(|| format!(
+                "--calibre '{name}' is not in the catalogue; use `timegrapher calibres --search \"{name}\"`"
+            ))
+        }).transpose()?;
         Ok(ResolvedTrain {
             calibre,
             escape_teeth: self.escape_teeth,
@@ -198,10 +196,10 @@ impl Train<'_> {
     }
 }
 
-/// Say, once a run, which calibre a short name several in the table share
-/// was read as, and the others it names (core's words, #1878); nothing
+/// Say, once a run, which calibre a file's short name several in
+/// the table share was read as, and the others it names (core's words, #1878); nothing
 /// when the user's own calibre of that name was taken.
-pub(crate) fn note_also_named(name: &str, taken: &str) {
+fn note_also_named(name: &str, taken: &str) {
     static SAID: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     use timegrapher_core::calibres;
     if calibres::find(name).is_some_and(|c| c.calibre == taken) {
