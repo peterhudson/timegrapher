@@ -230,13 +230,21 @@ fn a_take_read_again_keeps_its_end() {
 }
 
 /// A take whose read fails, at a new beat rate or as it is first opened,
-/// comes back at the next beat rate set, with its positions, and need not
-/// be opened again (#4061).
+/// comes back at the next beat rate that reads, with its positions and
+/// masks, and need not be opened again (#4061). After New Session nothing
+/// is read again.
 #[test]
 fn a_take_whose_read_failed_is_read_at_the_next_beat_rate() {
-    let entries = entry("DU", "end_s = 30.0") + &entry("CD", "start_s = 40.0\nend_s = 70.0");
+    let entries = entry("DU", "end_s = 30.0\nmasked = [[5.0, 10.0]]")
+        + &entry("CD", "start_s = 40.0\nend_s = 70.0");
     let dir = take("failed", &entries);
     let read = row(&reopened(&dir), P::H9);
+    // The read's thread ends without an answer, as one that panics does.
+    let fail = |app: &mut TimegrapherApp| {
+        app.bench.recording.batch.as_mut().expect("a read").rx = std::sync::mpsc::channel().1;
+        app.poll();
+        assert!(app.take_on_show().is_none(), "nothing of it shows");
+    };
     for first in [false, true] {
         let mut app = if first {
             let mut app = TimegrapherApp::with_devices(Vec::new(), None);
@@ -247,10 +255,9 @@ fn a_take_whose_read_failed_is_read_at_the_next_beat_rate() {
             app.change_bph(Some(21_600));
             app
         };
-        // Its thread ends without an answer, as one that panics does.
-        app.bench.recording.batch.as_mut().expect("a read").rx = std::sync::mpsc::channel().1;
-        app.poll();
-        assert!(app.take_on_show().is_none(), "nothing of it shows");
+        fail(&mut app);
+        app.change_bph(Some(18_000));
+        fail(&mut app);
         app.change_bph(Some(28_800));
         let t = Instant::now();
         while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
@@ -260,7 +267,13 @@ fn a_take_whose_read_failed_is_read_at_the_next_beat_rate() {
         assert_eq!(app.take_on_show().as_ref(), Some(&dir), "{first}");
         assert_eq!(app.current_spans(), [(40.0, 70.0)], "{first}");
         assert_eq!(row(&app, P::H9), read, "{first}");
+        assert_eq!(app.bench.take.masked, [(5.0, 10.0)], "{first}");
         assert!(!app.marks_unsaved(), "{first}");
+        app.change_bph(Some(21_600));
+        fail(&mut app);
+        app.new_session();
+        app.change_bph(Some(28_800));
+        assert!(app.bench.recording.batch.is_none(), "{first}: let go");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

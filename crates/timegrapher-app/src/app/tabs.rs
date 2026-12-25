@@ -740,8 +740,9 @@ impl TimegrapherApp {
     /// on it) goes. That is an open that failed or was called off, or a
     /// take let go later: New Session, another watch picked, the take
     /// deleted or kept elsewhere (Vernon 259, Walter 192), or Stop while
-    /// it is read, which keeps nothing of a read whole. One that never
-    /// showed its take brings back the tab and view shown before it; any
+    /// it is first read, which keeps nothing of a read whole. One whose take
+    /// was shown and then failed to be read again, or was stopped, stays.
+    /// One that never showed its take brings back the tab and view shown before it; any
     /// other closes as × closes it, and the tab on show stays. Each frame,
     /// for every bench.
     pub(super) fn take_tab_settled(&mut self) {
@@ -749,7 +750,10 @@ impl TimegrapherApp {
             let b = self.bench_at(i);
             let k = &b.keeping;
             let asked = i == self.shown_at && self.confirm.is_some();
+            // Shown before, it waits for a beat rate that reads it (#4061).
+            let waits = b.back_to.is_none() && b.take_not_read().is_some();
             b.take_only
+                && !waits
                 && b.take_on_show().is_none()
                 && b.recording.batch.is_none()
                 && b.test.run_down.is_none()

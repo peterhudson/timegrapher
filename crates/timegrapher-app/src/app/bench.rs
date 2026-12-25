@@ -84,6 +84,15 @@ impl Bench {
         .then(|| PathBuf::from(&self.keeping.opened_path))
     }
 
+    /// The recording opened on this bench whose read failed, so nothing of
+    /// it shows, until another beat rate reads it again (#4061).
+    pub(super) fn take_not_read(&self) -> Option<PathBuf> {
+        (self.recording.input == Input::File
+            && !self.keeping.opened_path.is_empty()
+            && self.session.state() == session::State::Idle)
+            .then(|| PathBuf::from(&self.keeping.opened_path))
+    }
+
     /// The take this bench's session saved into
     /// ([`TimegrapherApp::take_held`]).
     pub(super) fn take_held(&self) -> Option<PathBuf> {
