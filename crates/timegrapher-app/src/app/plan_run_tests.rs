@@ -477,6 +477,7 @@ pub(in crate::app) fn full_wind(began: f64) -> guided::FullWind {
         beat_error_source: None,
         ses: timegrapher_core::session::FigureSes::NONE,
         stand_notes: Vec::new(),
+        masked: Vec::new(),
     };
     guided::FullWind {
         format: guided::RESULTS_FORMAT.into(),
@@ -890,6 +891,44 @@ fn a_24_h_step_records_hours_since_the_runs_wind() {
         Some(T0 + 12.0 * H)
     );
     assert_eq!(test.wind_h(), Some(24.0));
+}
+
+/// A 24 h step runs against its full-wind test as that take is read now: a
+/// lift angle put right in it while the plan waited (#4224).
+#[test]
+fn a_24_h_step_runs_against_its_full_wind_test_as_read_now() {
+    use crate::app::results_again::tests::{finished, session};
+    let mut b = held_full_kept("lift-right", T0 + 12.0 * H);
+    let take = b.run().steps[1].take.clone().unwrap();
+    let dir = b.watch_dir.join(library::TAKES).join(take);
+    let made = b.base.join("made");
+    let full = guided::FullWind {
+        began_unix: T0 + 12.0 * H,
+        ..finished(&made)
+    };
+    // The take the plan made is silence: this test's sound, still its take.
+    let file = dir.join(MANIFEST);
+    let text = std::fs::read_to_string(&file).unwrap();
+    let plan = &text[text.find("[plan_run]").expect("the plan's mark")..];
+    for f in std::fs::read_dir(&dir).unwrap().flatten() {
+        std::fs::remove_file(f.path()).unwrap();
+    }
+    let sound = "take_part01-001.wav";
+    std::fs::copy(made.join(sound), dir.join(sound)).unwrap();
+    std::fs::write(&file, session(53.0, &["DU", "DD"]) + plan).unwrap();
+    std::fs::write(dir.join(guided::RESULTS_FILE), full.to_json()).unwrap();
+    let against = |a: &TimegrapherApp| {
+        let t = a.bench.test.guided.as_ref()?;
+        Some(t.full.as_ref()?.0.clone())
+    };
+    b.app.plan_tick_at(T0 + 24.0 * H);
+    b.until(T0 + 24.0 * H, "the 24 h test began", |a| a.guided_running());
+    b.until_within(T0 + 24.0 * H, "its full wind test was read", 300, |a| {
+        a.bench.test.compare_take.is_none()
+            && against(a).is_some_and(|f| f.lift_angle_deg == Some(53.0))
+    });
+    let now = against(&b.app).unwrap();
+    assert!(now.positions[0].amplitude_deg > full.positions[0].amplitude_deg);
 }
 
 /// A full-wind test begun before the run's wind is never the 24 h step's

@@ -1012,6 +1012,7 @@ fn full_over(positions: &[Position]) -> guided::FullWind {
                 beat_error_source: None,
                 ses: timegrapher_core::session::FigureSes::NONE,
                 stand_notes: Vec::new(),
+                masked: Vec::new(),
             })
             .collect(),
         stops: Vec::new(),

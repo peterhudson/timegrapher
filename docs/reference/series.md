@@ -20,7 +20,9 @@ stretch left out, these included, and a take in positions'
 `input.settings.stretches` gives its runs, each from its first heard
 instant to its last: an unheard stretch inside a run is left out as a
 mask is, so the run keeps its time, and only changes of position are
-joined.
+joined. Where no three readings together hear a watch and the whole take
+reads as none, nothing is left out and it says no regular beat was found
+(#4248).
 
 Each series' headline leads with the first of these that the tests
 detect, and adds a sentence for the others:

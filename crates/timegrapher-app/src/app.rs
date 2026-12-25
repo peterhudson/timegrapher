@@ -2305,7 +2305,8 @@ impl TimegrapherApp {
                     .show_ui(ui, |ui| {
                         for (i, f) in self.bench.test.guided_choices.iter().enumerate() {
                             let on = !self.bench.test.guided_earlier_file
-                                && self.bench.test.guided_earlier.as_ref() == Some(f);
+                                && (self.bench.test.guided_earlier.as_ref())
+                                    .is_some_and(|e| e.same_test(f));
                             if ui
                                 .selectable_label(on, guided::choice_text(f, self.position_names))
                                 .clicked()

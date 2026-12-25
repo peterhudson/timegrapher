@@ -1588,7 +1588,8 @@ impl TimegrapherApp {
             _ => Vec::new(),
         };
         let from_file = self.bench.test.guided_earlier_file;
-        let listed = |e: &guided::FullWind| self.bench.test.guided_choices.contains(e);
+        let listed =
+            |e: &guided::FullWind| (self.bench.test.guided_choices.iter()).any(|c| c.same_test(e));
         if !same {
             // Another watch: a take still being read for the last goes.
             self.set_compare_with(None, false);

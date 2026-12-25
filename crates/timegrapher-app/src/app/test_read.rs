@@ -41,7 +41,11 @@ pub(super) struct TestRead {
 
 /// Each entry of the take saved in `dir`, read as `timegrapher session`
 /// reads it on `settings`.
-pub(super) fn read_saved(dir: &Path, m: &Manifest, settings: &take::EntrySettings) -> Saved {
+pub(super) fn read_entries(
+    dir: &Path,
+    m: &Manifest,
+    settings: &take::EntrySettings,
+) -> Vec<Result<take::EntryRead, take::EntryError>> {
     timegrapher_core::take_context::measure_entries(
         dir,
         m,
@@ -50,12 +54,17 @@ pub(super) fn read_saved(dir: &Path, m: &Manifest, settings: &take::EntrySetting
         |first| take::correction_for(m, first, None, None),
         |_, _| {},
     )
-    .into_iter()
-    .map(|r| {
-        let r = r.map_err(|e| e.to_string())?;
-        Ok((r.stop_s - r.start_s, r.log.bph, r.measurement))
-    })
-    .collect()
+}
+
+/// [`read_entries`] where each gave a reading, else why one didn't.
+pub(super) fn read_saved(dir: &Path, m: &Manifest, settings: &take::EntrySettings) -> Saved {
+    read_entries(dir, m, settings)
+        .into_iter()
+        .map(|r| {
+            let r = r.map_err(|e| e.to_string())?;
+            Ok((r.stop_s - r.start_s, r.log.bph, r.measurement))
+        })
+        .collect()
 }
 
 impl TimegrapherApp {
