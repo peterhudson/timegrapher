@@ -176,6 +176,7 @@ impl TimegrapherApp {
     /// lost: the files' fault, the unsaved masks, or the sound and settings.
     pub(super) fn confirm_text(&self, fault: Option<&str>, masks: bool, metadata: bool) -> String {
         let unsaved = length_text(self.unsaved_s());
+        let what = self.holds_word();
         let test = self.bench.test.guided.is_some() || self.bench.test.reserve.is_some();
         let into_unsorted = self.unsaved_held()
             && self.open_watch().is_none()
@@ -192,14 +193,14 @@ impl TimegrapherApp {
         } else if metadata && self.unsaved_s() <= 0.0 {
             "Changes to this session's settings or position history haven't been saved and will be thrown away.".to_string()
         } else if metadata {
-            format!("This session's {unsaved} of sound and changes to its settings or position history haven't been saved and will be thrown away.")
+            format!("This session's {unsaved} of {what} and changes to its settings or position history haven't been saved and will be thrown away.")
         } else if into_unsorted {
             format!(
                 "This Quick Listen's {unsaved} of sound hasn't been saved. Save… keeps it in \
                  Unsorted Takes; otherwise it is thrown away."
             )
         } else {
-            format!("This session's {unsaved} of sound hasn't been saved and will be thrown away.")
+            format!("This session's {unsaved} of {what} hasn't been saved and will be thrown away.")
         }
     }
 
@@ -281,6 +282,7 @@ impl TimegrapherApp {
     pub(super) fn close_bench_text(&self) -> String {
         let name = self.tab_name(self.shown_at);
         let unsaved = length_text(self.unsaved_s());
+        let what = self.holds_word();
         let kept = if self.kept_running() {
             let place = (self.open_watch()).map_or("Unsorted Takes", |e| e.watch.name.as_str());
             format!(" Its Power Reserve Test ends, and its analysis is kept in {place}.")
@@ -291,9 +293,9 @@ impl TimegrapherApp {
         } else if self.quick_unsaved() {
             " The Quick Listen sound hasn't been saved and will be thrown away.".to_string()
         } else if self.exit_keeps(false) {
-            format!(" The {unsaved} of sound not saved is offered again at the next start.")
+            format!(" The {unsaved} of {what} not saved is offered again at the next start.")
         } else if self.unsaved_s() > 0.0 {
-            format!(" The {unsaved} of sound not saved will be thrown away.")
+            format!(" The {unsaved} of {what} not saved will be thrown away.")
         } else {
             String::new()
         };

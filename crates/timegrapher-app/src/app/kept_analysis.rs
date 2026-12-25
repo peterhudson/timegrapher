@@ -95,6 +95,38 @@ impl TimegrapherApp {
         self.bench.recording.kept_live.run.is_some()
     }
 
+    /// The hover of "Not saved" for a take kept as its analysis alone,
+    /// which has no sound to keep (#3996): while it records, and while it
+    /// is written, or waits to be written again. None for any other.
+    pub(super) fn kept_hover(&self) -> Option<&'static str> {
+        let k = &self.bench.recording.kept_live;
+        // A new session may record while the last one's take is written.
+        let here = self.bench.session.recorder.as_ref()?.dir();
+        let writing = k.writing.as_ref().map(|w| w.1.as_path());
+        let again = k.unwritten.as_ref().map(|u| u.0.recording.as_path());
+        if k.run.is_some() {
+            Some(
+                "The test's analysis is kept as it goes, without its sound, and becomes a take \
+                 when the test ends.",
+            )
+        } else if [writing, again].contains(&Some(here)) {
+            Some(
+                "The test's analysis, kept without its sound, is being written as a take. Keep \
+                 the app open until it's saved.",
+            )
+        } else {
+            None
+        }
+    }
+
+    /// What a question about throwing the session away says it holds.
+    pub(super) fn holds_word(&self) -> &'static str {
+        match self.kept_hover() {
+            Some(_) => "analysis",
+            None => "sound",
+        }
+    }
+
     /// Record the session just started as its analysis alone: none of its
     /// sound written, all of it read as it comes, and the analysis kept on
     /// the disk every 10 minutes in the recording's folder. False, with
