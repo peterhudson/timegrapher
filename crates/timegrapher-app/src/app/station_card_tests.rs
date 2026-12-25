@@ -1644,6 +1644,30 @@ mod alike {
         assert_eq!(heard.id, app.bench.recording.device);
     }
 
+    /// Two alike swap names after Stop, and the other is picked: the card
+    /// goes by the pick, not by the one last listened to, whose old name
+    /// the pick has now (#4174).
+    #[test]
+    fn a_pick_after_two_swap_names_is_not_the_one_last_listened_to() {
+        let mut app = two();
+        let rec = &mut app.bench.recording;
+        rec.timed_as = rec.device.clone();
+        rec.clock_track = Some(ClockTrack {
+            device: "USB PnP Sound Device".into(),
+            id: rec.device.clone(),
+            shown: String::new(),
+            tracker: timegrapher_core::clock::ClockTracker::new(48_000),
+            next_s: 0.0,
+            fit: None,
+        });
+        app.inputs_listed(plugged(&[2, 1]));
+        let on_card = |app: &TimegrapherApp| app.station_input(0).unwrap().id;
+        let id = |n: usize| Some(format!("alsa:hw:CARD={n},DEV=0"));
+        assert_eq!(on_card(&app), id(1), "its own, by its new name");
+        app.bench.recording.device = id(0);
+        assert_eq!(on_card(&app), id(0));
+    }
+
     /// The one microphone moved to another port is still the station's:
     /// there is no other it could be.
     #[test]

@@ -120,6 +120,22 @@ fn two_microphones_alike_each_have_their_own_automatic_gain() {
         assert_eq!(m.before, None);
         assert!(m.error.is_some());
     }
+    // Nor between two with one serial number, which share an id; one
+    // microphone's two switches aren't two microphones.
+    let same = |m: mixer::UsbAgc| mixer::UsbAgc {
+        serial: Some("0001".into()),
+        ..m
+    };
+    let shared = [input("0001")];
+    let list: Vec<_> = both().into_iter().map(same).collect();
+    let m = usb_agc_of(list, &shared, Some(&shared[0].id)).expect("said, not hidden");
+    assert_eq!(m.before, None);
+    assert!(m.error.is_some());
+    let channels = vec![mic(0x1420_0000, true), mic(0x1420_0000, true)];
+    assert_eq!(
+        of(channels, &inputs, 0),
+        Some((Some(0x1420_0000), Some(true)))
+    );
     // The only one of its name is still found by it.
     assert_eq!(
         of(vec![mic(0x1420_0000, true)], &elsewhere[..1], 0),

@@ -308,6 +308,7 @@ impl TimegrapherApp {
                 follow(b.station, own);
                 other.iter_mut().for_each(|m| follow(b.station, m));
             }
+            rec.timed_as.iter_mut().for_each(|m| follow(b.station, m));
             // The paused take's, so Resume knows it by its new name.
             if let Some(heard) = &mut rec.clock_track {
                 heard.id.iter_mut().for_each(|m| follow(b.station, m));

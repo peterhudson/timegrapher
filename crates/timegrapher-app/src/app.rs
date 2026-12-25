@@ -1058,22 +1058,30 @@ fn calibre_figure(ui: &mut egui::Ui, text: &str, colour: Color32) -> egui::Respo
 
 /// The USB microphone behind the picked input, for its automatic gain
 /// switch on macOS: the one plugged in where the input's id says, else the
-/// one of its name. Where two inputs have that name none is guessed: the
-/// switch is unread, and says why (#4168).
+/// one of its name. Where two answer to that id (one serial number on
+/// both), or two inputs have that name, none is guessed: the switch is
+/// unread, and says why (#4168).
 fn usb_agc_of(
     mut list: Vec<mixer::UsbAgc>,
     inputs: &[InputDevice],
     picked: Option<&str>,
 ) -> Option<mixer::UsbAgc> {
-    let mut own = (0..list.len()).filter(|&i| picked.is_some_and(|id| list[i].is_input(id)));
-    if let Some(i) = own.next() {
-        return Some(list.swap_remove(i));
-    }
-    let name = (inputs.iter())
-        .find(|d| Some(d.id.as_str()) == picked)
-        .map(|d| d.name.as_str());
-    let twins = name.is_some_and(|n| inputs.iter().filter(|d| d.name == n).count() > 1);
-    let mut found = usb_agc_for(list, picked.map(|id| name.unwrap_or(id)))?;
+    let own = |m: &mixer::UsbAgc| picked.is_some_and(|id| m.is_input(id));
+    let (mut found, twins) = match list.iter().position(own) {
+        Some(i) => {
+            let at = list[i].location;
+            let twins = list.iter().any(|m| own(m) && m.location != at);
+            (list.swap_remove(i), twins)
+        }
+        None => {
+            let name = (inputs.iter())
+                .find(|d| Some(d.id.as_str()) == picked)
+                .map(|d| d.name.as_str());
+            let twins = name.is_some_and(|n| inputs.iter().filter(|d| d.name == n).count() > 1);
+            let found = usb_agc_for(list, picked.map(|id| name.unwrap_or(id)))?;
+            (found, twins)
+        }
+    };
     if twins {
         found.before = None;
         found.error = Some(
