@@ -2319,6 +2319,9 @@ fn seven_stops_in_one_take_and_one_alone_are_not_one_take() {
     (eighth.start_s, eighth.end_s) = (eighth.start_s + from, eighth.end_s + from);
     let fit = timegrapher_core::poise::shown_fit(read.iter().map(|(p, m)| (*p, m)))
         .expect("eight stops fit");
+    // Whichever is read first.
+    let back = timegrapher_core::poise::shown_fit(read.iter().rev().map(|(p, m)| (*p, m)));
+    assert_eq!(back.expect("eight stops fit").rate_pool, fit.rate_pool);
     let pool = fit.rate_pool.expect("the reason");
     assert_eq!(
         (pool.values, pool.one_take, pool.stop_s),

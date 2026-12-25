@@ -480,10 +480,10 @@ pub fn names_whole_folder(file: &str) -> bool {
 
 /// The recording entry `e` of the take in `base` is read from, which its
 /// noise is taken within (#4139, Norm 263): the file it names, or the
-/// take's whole folder however spelt ([`names_whole_folder`]), so entries
-/// that name the same are of one recording.
+/// take's whole folder ([`names_whole_folder`]), so entries that name the
+/// same are of one recording, however each spells it.
 pub fn recording_of(base: &Path, e: &RecordingEntry) -> PathBuf {
-    base.join(&e.file).components().collect()
+    base.join(&e.file)
 }
 
 /// Where the take `m` lists the entry `e`; none for one made up to read
