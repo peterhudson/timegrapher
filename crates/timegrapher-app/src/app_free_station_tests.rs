@@ -2143,8 +2143,8 @@ fn a_test_set_up_follows_its_watch_changed_on_another_tab() {
 }
 
 /// A watch changed on one tab leaves another alone where it has another
-/// watch's test set up, reads a take of the watch, or shows one it
-/// couldn't read (#4201).
+/// watch's test set up, runs a test of the watch, reads a take of it, or
+/// shows one it couldn't read (#4201).
 #[test]
 fn a_watch_changed_on_another_tab_leaves_other_watches_and_takes_alone() {
     let (mut app, base) = two("left-alone");
@@ -2171,6 +2171,18 @@ fn a_watch_changed_on_another_tab_leaves_other_watches_and_takes_alone() {
     let (before, after) = changed(&mut app, 44.0, 21_600);
     assert_eq!(before, ("Seiko".into(), 50.0, Some(18_000)));
     assert_eq!(after, before, "another watch's test");
+    app.leave_ready_test();
+
+    app.list_pick(pepsi.clone());
+    app.new_take(NewTake::Positions, false);
+    app.start_ready_test();
+    app.reset_session(48000, "test".into());
+    app.bench.session.listen();
+    app.begin_guided_test(guided::Kind::Positions, None, true);
+    let (before, after) = changed(&mut app, 45.0, 19_800);
+    assert_eq!(before, ("Pepsi".into(), 44.0, Some(21_600)));
+    assert_eq!(after, before, "a test begun");
+    app.new_session();
 
     let take = base.join("Timegrapher Data/Pepsi/takes/old one");
     drop(super::tests::opened_recording(
@@ -2179,7 +2191,6 @@ fn a_watch_changed_on_another_tab_leaves_other_watches_and_takes_alone() {
         10.0,
     ));
     app.scan_library();
-    app.list_pick(pepsi.clone());
     app.bench.recording.input = Input::File;
     app.open_recording(&take, true);
     let of_pepsi = |app: &TimegrapherApp| {
@@ -2188,7 +2199,7 @@ fn a_watch_changed_on_another_tab_leaves_other_watches_and_takes_alone() {
     };
     of_pepsi(&app);
     assert!(app.bench.recording.batch.is_some(), "being read");
-    let (before, after) = changed(&mut app, 46.0, 19_800);
+    let (before, after) = changed(&mut app, 46.0, 21_600);
     assert_eq!(after, before, "a take being read");
     while app.bench.recording.batch.is_some() {
         app.poll();

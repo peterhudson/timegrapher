@@ -789,6 +789,75 @@ fn the_stand_menu_stays_greyed_while_a_plan_waits() {
     assert_eq!(b.app.stand_pick_refused(0), None);
 }
 
+/// The Microphone menu is greyed too while a plan waits for its next step,
+/// saying why: the step would listen to the microphone picked, another
+/// watch's maybe. It opens again once the plan is stopped (#4241).
+#[test]
+fn the_microphone_menu_stays_greyed_while_a_plan_waits() {
+    let mut b = held_full_kept("mic-menu", T0 + 12.0 * H);
+    b.app.plan_tick_at(T0 + 13.0 * H);
+    CLOCK.with(|c| c.set(Some(T0 + 13.0 * H)));
+    assert!(!b.app.running(), "between its steps");
+    // All that shows with the pointer resting on the menu, then pressing it.
+    let pressed = |app: &mut TimegrapherApp| {
+        let ctx = crate::app::tests::themed();
+        ctx.style_mut(|s| {
+            s.interaction.tooltip_delay = 0.0;
+            s.interaction.show_tooltips_only_when_still = false;
+        });
+        let mut at = egui::Pos2::ZERO;
+        let mut text = String::new();
+        for frame in 0..8 {
+            let mut input = crate::app::tests::screen();
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            input.events = match frame {
+                0 => vec![],
+                4 => vec![button(true)],
+                5 => vec![button(false)],
+                _ => vec![egui::Event::PointerMoved(at)],
+            };
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    app.station_menu(ui, 300.0, true, 0);
+                    at = ui.min_rect().left_top() + egui::vec2(40.0, 10.0);
+                });
+            });
+            text += &crate::app::tests::painted_text(&out);
+        }
+        text
+    };
+    let text = pressed(&mut b.app);
+    assert!(text.contains("stop the test or plan"), "{text}");
+    assert!(!text.contains("Rescan"), "{text}");
+    b.app.stop_plan_at(T0 + 14.0 * H);
+    let text = pressed(&mut b.app);
+    assert!(text.contains("Rescan"), "{text}");
+}
+
+/// A test's last position can't be measured again while a plan waits for
+/// its next step: hours on, it would count as the full wind figure. It can
+/// once the plan is stopped (#4246).
+#[test]
+fn a_position_is_not_measured_again_while_a_plan_waits() {
+    let mut b = held_full_kept("again", T0 + 12.0 * H);
+    b.app.plan_tick_at(T0 + 13.0 * H);
+    CLOCK.with(|c| c.set(Some(T0 + 13.0 * H)));
+    let whole = guided::tests::whole(guided::Test::new(), Some(3.0), None);
+    b.app.bench.test.guided = Some(whole);
+    let again = |app: &mut TimegrapherApp| {
+        app.guided_tick(&egui::Context::default());
+        app.bench.test.guided.as_ref().unwrap().last_again()
+    };
+    assert_eq!(again(&mut b.app), None);
+    b.app.stop_plan_at(T0 + 14.0 * H);
+    assert_eq!(again(&mut b.app), Some(5));
+}
+
 /// The 24 h step records 24.0 h since the run's wind, not the 12 since
 /// its pair began (Norm 175 Q5, Norm 190 on #3095).
 #[test]

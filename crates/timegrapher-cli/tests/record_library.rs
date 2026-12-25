@@ -361,6 +361,10 @@ fn record_reads_a_watch_at_its_calibres_figures_of_today() {
         (Some(28_800), Some(50.0))
     );
     assert_eq!(set("Pepsi", &["--lift", "47"]), (Some(28_800), Some(47.0)));
+    assert_eq!(
+        set("Pepsi", &["--bph", "18000"]),
+        (Some(18_000), Some(53.0))
+    );
     assert_eq!(set("Plain", &[]), (Some(21_600), Some(48.0)));
     let _ = fs::remove_dir_all(&d);
 }

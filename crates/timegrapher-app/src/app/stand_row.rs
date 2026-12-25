@@ -113,8 +113,10 @@ impl Default for Stands {
 /// Why a stand the E-STOP holds can't be moved or set up (#3293).
 pub(super) const HELD_FIRST: &str = "Held by E-STOP: All Clear first";
 
-/// Why a station's Stand menu can't be changed while its stand is in use.
-const IN_USE: &str = "In use: stop the test or plan, or wait for the stand to stop turning";
+/// Why a station's Stand menu can't be changed while its stand is in use,
+/// nor its Microphone menu while a plan runs.
+pub(super) const IN_USE: &str =
+    "In use: stop the test or plan, or wait for the stand to stop turning";
 
 /// The width of the Stand menu.
 const STAND_MENU_W: f32 = 200.0;
