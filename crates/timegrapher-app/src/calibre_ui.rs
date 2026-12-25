@@ -413,12 +413,15 @@ impl Calibres {
     }
 
     /// Take in what another copy of the app has saved since, before a name
-    /// is looked for: it may have taken it (#4027). A file that can't be
-    /// read is said by the save that follows.
+    /// is looked for: it may have taken it (#4027). Only this copy's own
+    /// changes then differ from `kept`. A file that can't be read is said by
+    /// the save that follows.
     fn take_in_other_copies(&mut self) {
-        if let (Some(p), None) = (&self.path, &self.blocked_load) {
-            if let Ok(all) = self.user.over(&self.kept, p) {
-                self.user = all;
+        let path = self.path.as_ref().filter(|p| p.exists());
+        if let (Some(p), None) = (path, &self.blocked_load) {
+            if let Ok(now) = UserCalibres::load(p) {
+                self.user = self.user.over(&self.kept, now.clone());
+                self.kept = now;
             }
         }
     }

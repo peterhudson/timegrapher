@@ -228,30 +228,30 @@ impl UserCalibres {
         crate::library::write_atomic(path, (text + "\n").as_bytes())
     }
 
-    /// The file at `path` with this store's changes since `was`, the file
-    /// as last read or written here: what another copy of the app has saved
-    /// there meanwhile stays (#4027). With no file there, this store whole.
-    pub fn over(&self, was: &Self, path: &Path) -> Result<Self, String> {
-        if !path.exists() {
-            return Ok(self.clone());
-        }
-        let now = Self::load(path)?;
+    /// `now`, the file as it is, with this store's changes since `was`, the
+    /// file as last read or written here: what another copy of the app has
+    /// saved there meanwhile stays (#4027).
+    pub fn over(&self, was: &Self, now: Self) -> Self {
         let wheel = |w: &UserWheel| (w.calibre.clone(), w.name.clone());
         let count = |c: &UserCount| (c.calibre.clone(), c.arbor.clone());
-        Ok(UserCalibres {
+        UserCalibres {
             schema: self.schema.clone(),
             wheels: changed_over(now.wheels, &was.wheels, &self.wheels, wheel),
             custom: changed_over(now.custom, &was.custom, &self.custom, |c| c.name.clone()),
             counts: changed_over(now.counts, &was.counts, &self.counts, count),
-        })
+        }
     }
 
     /// Save this store's changes since `was` over the file at `path`
     /// ([`UserCalibres::over`]), read and written under one lock; the
-    /// store as written.
+    /// store as written. With no file there, this store whole.
     pub fn save_over(&self, was: &Self, path: &Path) -> Result<Self, String> {
         let _lock = crate::temp_lock::file("calibres", path)?;
-        let all = self.over(was, path)?;
+        let all = if path.exists() {
+            self.over(was, Self::load(path)?)
+        } else {
+            self.clone()
+        };
         all.save(path)?;
         Ok(all)
     }
