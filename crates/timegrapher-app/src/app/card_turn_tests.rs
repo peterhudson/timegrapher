@@ -1817,13 +1817,17 @@ fn a_message_on_another_tab_names_its_station() {
     app.station_removed(0);
     assert_eq!(app.message_from, None);
     // A take's own tab keeps its name.
-    let mut take = super::tabs::TabOf::default();
-    take.take = Some("Dial Up".into());
+    let take = super::tabs::TabOf {
+        take: Some("Dial Up".into()),
+        ..Default::default()
+    };
     app.message_from = Some(take.clone());
     app.station_removed(0);
     assert_eq!(app.message_from, Some(take));
-    let mut second = super::tabs::TabOf::default();
-    second.station = 1;
+    let second = super::tabs::TabOf {
+        station: 1,
+        ..Default::default()
+    };
     app.message_from = Some(second);
     app.station_removed(0);
     assert_eq!(app.message_from, Some(super::tabs::TabOf::default()));
