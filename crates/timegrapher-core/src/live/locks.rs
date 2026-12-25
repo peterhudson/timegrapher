@@ -179,13 +179,17 @@ impl LiveAnalyzer {
     /// that is heard at one rate leaves out as a mask is (Norm on #3450).
     /// An opened take's log names its own ([`Self::log_other_rates`]).
     pub fn other_rate_spans(&self) -> Vec<(f64, f64)> {
-        let mut stretches = self.rate_stretches();
-        let Some((.., held)) = stretches.pop() else {
-            return Vec::new();
-        };
-        (stretches.into_iter())
-            .filter(|s| s.2 != held)
-            .map(|(a, b, _)| (a.max(0.0), b))
+        let held = self.rate_stretches().last().map(|s| s.2);
+        held.map_or_else(Vec::new, |bph| self.spans_not_at(bph))
+    }
+
+    /// The stretches heard at another beat rate than `bph`, start and end
+    /// in seconds: their beats are numbered at that rate, so a reading at
+    /// `bph` across one is thousands of s/d off (#4081).
+    pub fn spans_not_at(&self, bph: u32) -> Vec<(f64, f64)> {
+        (self.rate_stretches().into_iter())
+            .filter(|s| s.2 != bph)
+            .map(|(a, b, _)| (a.max(0.0), b.min(self.duration_s())))
             .collect()
     }
 
