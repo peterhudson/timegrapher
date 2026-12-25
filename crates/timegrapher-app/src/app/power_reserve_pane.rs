@@ -479,6 +479,8 @@ impl TimegrapherApp {
     /// test's rate (else the input's), the clock measured while listening
     /// (else the input's stored correction) and the take's breaks. The
     /// chart's hours and a plan Cycle's visits read the same (Norm 246).
+    /// An opened take, or one just stopped once read whole, is on the clock
+    /// its cards are, never one left from listening (Norm 263 on #4069).
     pub(super) fn reserve_inputs(
         &self,
     ) -> Option<(
@@ -489,7 +491,9 @@ impl TimegrapherApp {
         let bph = self.bench.test.reserve.as_ref().and_then(|t| t.bph);
         let log = (self.bench.recording.live.as_ref())
             .and_then(|l| steady::log_of_at(l, bph.or(l.bph())))?;
+        let whole = self.bench.take.take_breaks.is_some() || self.stopped_take().is_some();
         let fit = (self.bench.recording.clock_track.as_ref())
+            .filter(|_| !whole)
             .and_then(|c| c.fit.clone())
             .or_else(|| self.reading_clock(log.duration_s));
         let breaks = self.reading_breaks(&log);
@@ -889,7 +893,7 @@ impl TimegrapherApp {
         let Some(t) = self.bench.test.reserve.as_mut() else {
             return;
         };
-        t.unwritten = None;
+        (t.unwritten, t.owed) = (None, false);
         let Some(r) = t.results.clone() else {
             return;
         };

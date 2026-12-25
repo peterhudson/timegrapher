@@ -90,6 +90,8 @@ pub struct Test {
     pub results: Option<Results>,
     /// What they were read on; none yet for an opened take's.
     pub read_on: Option<ReadOn>,
+    /// Read again and not yet in its take.
+    pub owed: bool,
     /// While it runs, its hours so far, the newest still filling.
     pub so_far: Vec<power_reserve::Hour>,
     /// How many of those hours no later round can change, for a run
@@ -146,6 +148,7 @@ impl Test {
             ending: None,
             results: None,
             read_on: None,
+            owed: false,
             so_far: Vec::new(),
             settled: None,
             saved: None,

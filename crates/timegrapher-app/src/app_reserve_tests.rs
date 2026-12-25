@@ -3330,6 +3330,21 @@ fn frames_until(app: &mut TimegrapherApp, done: impl Fn(&TimegrapherApp) -> bool
     }
 }
 
+/// A clock 100 ppm fast, timed while listening and left there.
+fn clock_left(app: &mut TimegrapherApp) {
+    let fit = timegrapher_core::take::clock(None, 0, 0, None, Some(100.0), 60.0);
+    app.bench.recording.clock_track = Some(ClockTrack {
+        device: "Mic A".into(),
+        id: None,
+        shown: "Mic A".into(),
+        tracker: timegrapher_core::clock::ClockTracker::new(48_000),
+        next_s: CLOCK_MEASURE_S,
+        fit: fit.unwrap(),
+    });
+    let left = app.bench.recording.clock_track.as_ref().unwrap();
+    assert!(left.fit.is_some(), "a clock left");
+}
+
 /// The run the pane shows.
 fn run_shown(app: &TimegrapherApp) -> power_reserve::Results {
     let t = app.bench.test.reserve.as_ref().unwrap();
@@ -3357,6 +3372,7 @@ fn an_ended_runs_table_follows_a_lift_angle_put_right() {
     );
     let written = std::fs::read_to_string(take.join(power_reserve::FILE)).unwrap();
 
+    clock_left(&mut app);
     app.set_lift(52.0);
     frames_until(&mut app, |a| run_shown(a) != first);
     let right = run_shown(&app);
@@ -3396,37 +3412,123 @@ fn an_ended_runs_table_follows_a_lift_angle_put_right() {
     frames_until(&mut opened, |a| a.bench.recording.live.is_some());
     let shown = run_shown(&opened);
     assert_eq!(shown, run_kept(&take), "as it was kept");
-    opened.set_lift(44.0);
+    clock_left(&mut opened);
+    opened.set_lift(60.0);
     frames_until(&mut opened, |a| run_shown(a) != shown);
-    assert!((amplitude(&run_shown(&opened)) - 237.0).abs() < 4.0);
+    let high = run_shown(&opened);
+    opened.set_lift(44.0);
+    frames_until(&mut opened, |a| run_shown(a) != high);
+    let low = run_shown(&opened);
+    assert!((amplitude(&low) - 237.0).abs() < 4.0, "{low:?}");
+    assert!((rate(&low) - rate(&shown)).abs() < 0.01, "{low:?}");
+    assert_eq!(low.hours[0].read_s, high.hours[0].read_s, "one Read");
+    // Another beat rate set, its run stays its file's, before its beats are
+    // read again at it and after.
+    let marked = |o: &mut TimegrapherApp, run_s: f64| {
+        let t = o.bench.test.reserve.as_mut().unwrap();
+        t.results.as_mut().unwrap().run_s = run_s;
+    };
+    marked(&mut opened, 1234.0);
+    opened.put_bph(Some(18_000));
+    opened.reserve_read_now();
+    assert_eq!(run_shown(&opened).run_s, 1234.0);
+    opened.change_bph(Some(21_600));
+    read_through(&mut opened);
+    frames_until(&mut opened, |a| a.bench.recording.live.is_some());
+    opened.old_hours_shown(&egui::Context::default());
+    let other = run_shown(&opened);
+    assert_eq!((other.run_s, other.ending), (shown.run_s, shown.ending));
     assert_eq!(run_kept(&take), shown, "the file stays");
     let _ = std::fs::remove_dir_all(&base);
 }
 
 /// #4058: a run heard at a beat rate set by mistake, which found no run of
 /// the watch, is read again once the right one is set, its length and its
-/// table too; saved before that is done, its take has them once it is.
+/// table too; saved before that is done, its take has them once it is,
+/// whether the save ends before the read or after it (Vernon 412).
 #[test]
 fn an_ended_run_is_read_again_at_the_beat_rate_put_right() {
-    let (mut app, base, take) = reserve_kept("rate", |a| a.put_bph(Some(21_600)));
-    let wrong = app.bench.test.reserve.as_ref().unwrap().results.clone();
-    assert!(wrong.as_ref().is_none_or(|r| r.run_s < 50.0), "{wrong:?}");
-    app.change_bph(Some(28_800));
-    app.save_again();
-    app.wait_for_save();
-    let ran = |a: &TimegrapherApp| {
-        let t = a.bench.test.reserve.as_ref().unwrap();
-        t.results.as_ref().is_some_and(|r| r.run_s > 55.0)
-    };
-    frames_until(&mut app, ran);
+    for save_first in [true, false] {
+        let name = format!("rate-{save_first}");
+        let (mut app, base, take) = reserve_kept(&name, |a| a.put_bph(Some(21_600)));
+        let wrong = app.bench.test.reserve.as_ref().unwrap().results.clone();
+        assert!(wrong.as_ref().is_none_or(|r| r.run_s < 50.0), "{wrong:?}");
+        clock_left(&mut app);
+        app.change_bph(Some(28_800));
+        app.save_again();
+        if save_first {
+            app.wait_for_save();
+        }
+        let ran = |a: &TimegrapherApp| {
+            let t = a.bench.test.reserve.as_ref().unwrap();
+            t.results.as_ref().is_some_and(|r| r.run_s > 55.0)
+        };
+        frames_until(&mut app, ran);
+        if !save_first {
+            assert!(app.bench.keeping.saving.is_some(), "still being written");
+        }
+        app.wait_for_save();
+        let right = run_shown(&app);
+        assert_eq!(right.ending, power_reserve::Ending::ByHand);
+        let hour = &right.hours[0];
+        assert!(
+            (hour.amplitude_deg.unwrap() - 280.0).abs() < 4.0,
+            "{hour:?}"
+        );
+        assert_eq!(hour.bph, Some(28_800));
+        assert!((hour.rate_s_per_day.unwrap() - 5.0).abs() < 1.0, "{hour:?}");
+        assert_eq!(in_the_sound(&app, Some(right)), Some(run_kept(&take)));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// #4058: Save Analysis Only right after a lift angle is put right keeps
+/// the table at that lift, and so does the run beside the sound of one
+/// turned through positions, which a crash would open (Vernon 412). An
+/// escapement picked reaches the table too, once the beats are read for it.
+#[test]
+fn an_ended_runs_other_copies_follow_the_settings_too() {
+    let (mut app, base, _) = reserve_kept("copies", |a| a.set_lift(44.0));
+    let first = run_shown(&app);
+    app.set_lift(52.0);
+    app.start_analysis_save(&base.join("analysis"));
+    let t = Instant::now();
+    while app.bench.keeping.analysis_save.is_some() {
+        app.poll_analysis_save();
+        assert!(t.elapsed().as_secs() < 120, "never kept");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let (kept, _) = app.bench.keeping.analysis_kept_to.clone().expect("kept");
     let right = run_shown(&app);
-    assert_eq!(right.ending, power_reserve::Ending::ByHand);
-    let hour = &right.hours[0];
-    assert!(
-        (hour.amplitude_deg.unwrap() - 280.0).abs() < 4.0,
-        "{hour:?}"
+    assert_ne!(right.hours, first.hours);
+    assert_eq!(
+        in_the_sound(&app, Some(right.clone())),
+        Some(run_kept(&kept))
     );
-    assert_eq!(hour.bph, Some(28_800));
-    assert_eq!(in_the_sound(&app, Some(right)), Some(run_kept(&take)));
+
+    use timegrapher_core::session::Position as Core;
+    let cycle = power_reserve::cycle::Cycle::start(&[Core::H6, Core::CH], 20.0, 60.0, 0.0);
+    app.bench.test.reserve.as_mut().unwrap().cycle = cycle;
+    app.set_lift(44.0);
+    frames_until(&mut app, |a| run_shown(a) != right);
+    let beside = app
+        .bench
+        .session
+        .recorder
+        .as_ref()
+        .unwrap()
+        .dir()
+        .to_path_buf();
+    let low = run_shown(&app);
+    assert_eq!(
+        in_the_sound(&app, Some(low.clone())),
+        Some(run_kept(&beside))
+    );
+
+    app.bench.take.escapement_set = Some(timegrapher_core::escapement::Escapement::CoAxial);
+    app.reserve_read_now();
+    assert_eq!(run_shown(&app), low, "not before the engine follows");
+    app.keep_escapement();
+    frames_until(&mut app, |a| run_shown(a) != low);
     let _ = std::fs::remove_dir_all(&base);
 }

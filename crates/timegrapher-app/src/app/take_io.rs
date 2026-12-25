@@ -882,9 +882,7 @@ impl TimegrapherApp {
             return;
         }
         self.wait_for_so_far();
-        if streamed == Streamed::No {
-            self.reserve_read_now();
-        }
+        self.reserve_read_now();
         let metadata = self.bench.session.metadata_snapshot(self.save_metadata());
         // Prepare all required metadata before starting the saved-copy update.
         let prepared = (|| -> Result<_, String> {
@@ -963,7 +961,8 @@ impl TimegrapherApp {
 
     /// The take's results files, written beside its session.toml by both
     /// Save… and Save Analysis Only…: the positions test's, the Dynamic
-    /// Poise Test's mark and the power reserve test's, when there are.
+    /// Poise Test's mark and the power reserve test's, when there are: a save
+    /// calls [`Self::reserve_read_now`] first (#4058).
     pub(super) fn results_files(&self) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
         let about = self.guided_about();
         let mut files = Vec::new();
@@ -1087,6 +1086,7 @@ impl TimegrapherApp {
                 }
                 self.read_test_again(&copy.dir, s.streamed);
                 self.bench.session.mark_saved(s.secs, copy.dir, s.metadata);
+                self.reserve_write_owed();
                 if s.rescan {
                     self.scan_library();
                 }

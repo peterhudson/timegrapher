@@ -15,7 +15,10 @@ impl TimegrapherApp {
         ReadOn {
             lift_deg: take.lift_deg,
             bph: take.bph,
-            escapement: self.escapement(),
+            // The engine's, which follows a pick on the next frame.
+            escapement: (self.bench.recording.live.as_ref())
+                .map(|l| l.config().analysis.amplitude.escapement)
+                .unwrap_or_default(),
             masked: take.masked.clone(),
         }
     }
@@ -76,6 +79,18 @@ impl TimegrapherApp {
             return;
         }
         self.keep_cycle_results();
+        if let Some(t) = self.bench.test.reserve.as_mut() {
+            t.owed = true;
+        }
+        self.reserve_write_owed();
+    }
+
+    /// Write a run read again into its take: at once, or as the save being
+    /// written ends, which took the run before (Vernon 412 on #4069).
+    pub(super) fn reserve_write_owed(&mut self) {
+        if !self.bench.test.reserve.as_ref().is_some_and(|t| t.owed) {
+            return;
+        }
         let saved = (self.bench.session.saved_to()).filter(|_| !self.metadata_unsaved());
         if let Some(take) = saved.map(Path::to_path_buf) {
             self.write_reserve_into(take);
