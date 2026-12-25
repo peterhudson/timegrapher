@@ -203,6 +203,12 @@ pub struct UsbAgc {
     pub name: String,
     pub vendor_id: u16,
     pub product_id: u16,
+    /// Where it is plugged in, and its serial number when it has one: what
+    /// tells two of one make apart ([`UsbAgc::is_input`]).
+    #[serde(skip)]
+    pub location: Option<u32>,
+    #[serde(skip)]
+    pub serial: Option<String>,
     pub control: AgcControl,
     /// The switch before any change, when it could be read.
     pub before: Option<bool>,
@@ -215,17 +221,34 @@ pub struct UsbAgc {
     pub error: Option<String>,
 }
 
-/// Read every USB microphone's automatic gain switch, and with `set`
+impl UsbAgc {
+    /// Whether this is the microphone behind the Core Audio input `id`.
+    /// macOS writes a USB input's id as `AppleUSBAudioEngine:<maker>:
+    /// <product>:<serial number, or else the USB location in hex>:
+    /// <interfaces>` (Apple Developer Forums, thread 801522).
+    pub fn is_input(&self, id: &str) -> bool {
+        let Some((head, _interfaces)) = id.rsplit_once(':') else {
+            return false;
+        };
+        let serial = self.serial.as_deref().map(str::trim).unwrap_or_default();
+        let place = head.rsplit(':').next().unwrap_or_default();
+        (!serial.is_empty() && head.trim_end().ends_with(&format!(":{serial}")))
+            || (self.location.is_some() && u32::from_str_radix(place, 16).ok() == self.location)
+    }
+}
+
+/// Read every USB microphone's automatic gain switch, or only that of the
+/// one plugged in `at` a USB location, and with `set`
 /// turn it on or off and read it back. macOS only: elsewhere the switch
 /// is the ALSA mixer's (Linux) or the driver's.
-pub fn usb_agc(set: Option<bool>) -> Result<Vec<UsbAgc>, String> {
+pub fn usb_agc(at: Option<u32>, set: Option<bool>) -> Result<Vec<UsbAgc>, String> {
     #[cfg(target_os = "macos")]
     {
-        mac::usb_agc(set)
+        mac::usb_agc(at, set)
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = set;
+        let _ = (at, set);
         Err(
             "setting a USB microphone's automatic gain over USB is for macOS; on Linux \
              it is the mixer's \"Auto Gain Control\" switch (timegrapher doctor)"
@@ -808,7 +831,7 @@ mod mac {
         }
     }
 
-    pub fn usb_agc(set: Option<bool>) -> Result<Vec<UsbAgc>, String> {
+    pub fn usb_agc(at: Option<u32>, set: Option<bool>) -> Result<Vec<UsbAgc>, String> {
         let mut out = Vec::new();
         let mut seen: Vec<i64> = Vec::new();
         // IOUSBHostDevice on current macOS, IOUSBDevice before it.
@@ -831,7 +854,9 @@ mod mac {
                         continue;
                     }
                     seen.push(location);
-                    out.extend(one(s, set));
+                    if at.is_none_or(|at| at == location as u32) {
+                        out.extend(one(s, set));
+                    }
                     IOObjectRelease(s);
                 }
                 IOObjectRelease(iter);
@@ -845,6 +870,9 @@ mod mac {
     unsafe fn one(s: IoObject, set: Option<bool>) -> Vec<UsbAgc> {
         let vendor_id = number(s, c"idVendor").unwrap_or(0) as u16;
         let product_id = number(s, c"idProduct").unwrap_or(0) as u16;
+        let location = number(s, c"locationID").map(|n| n as u32);
+        let serial =
+            string(s, c"USB Serial Number").or_else(|| string(s, c"kUSBSerialNumberString"));
         let name = string(s, c"USB Product Name")
             .or_else(|| string(s, c"kUSBProductString"))
             .unwrap_or_else(|| format!("USB device {vendor_id:04x}:{product_id:04x}"));
@@ -861,6 +889,8 @@ mod mac {
                 name: name.clone(),
                 vendor_id,
                 product_id,
+                location,
+                serial: serial.clone(),
                 control,
                 before: None,
                 after: None,
@@ -991,6 +1021,40 @@ mod tests {
             feature_request(&ch1, GET_MAX, VOLUME_CONTROL, 2).value,
             0x0201
         );
+    }
+
+    /// Two microphones of one make are told apart by the place in the
+    /// input's id, or by the serial number where macOS writes that instead
+    /// (#4168). The ids are of the shapes macOS gives.
+    #[test]
+    fn an_input_is_the_microphone_plugged_in_where_its_id_says() {
+        let mic = |location: u32, serial: Option<&str>| UsbAgc {
+            name: "USB PnP Sound Device".into(),
+            vendor_id: 0x0d8c,
+            product_id: 0x013c,
+            location: Some(location),
+            serial: serial.map(String::from),
+            control: AgcControl {
+                interface: 0,
+                unit: 10,
+                channel: 0,
+                volume: true,
+            },
+            before: Some(true),
+            after: None,
+            volume_db: None,
+            error: None,
+        };
+        let id = |place: &str| {
+            format!("coreaudio:AppleUSBAudioEngine:C-Media: Inc.:USB PnP Sound Device:{place}:1,2")
+        };
+        assert!(mic(0x1420_0000, None).is_input(&id("14200000")));
+        assert!(!mic(0x1430_0000, None).is_input(&id("14200000")));
+        // A place under 0x10000000 is written without its leading zero.
+        assert!(mic(0x0210_0000, None).is_input(&id("2100000")));
+        assert!(mic(0x1420_0000, Some("A1:7")).is_input(&id("A1:7")));
+        assert!(!mic(0x1420_0000, Some("A1:7")).is_input(&id("A1:8")));
+        assert!(!mic(0x1420_0000, Some(" ")).is_input("coreaudio:BuiltInMicrophoneDevice"));
     }
 
     #[test]

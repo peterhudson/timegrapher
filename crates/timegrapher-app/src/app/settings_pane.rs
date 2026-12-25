@@ -198,28 +198,30 @@ impl TimegrapherApp {
             });
         }
         if cfg!(target_os = "macos") {
-            let label = capture::choices(&self.bench.recording.devices)
-                .into_iter()
-                .find(|c| Some(&c.id) == self.bench.recording.device.as_ref())
-                .map(|c| c.label);
-            let read = |list: Result<Vec<mixer::UsbAgc>, String>| {
-                usb_agc_for(list.ok()?, label.as_deref())
+            let rec = &self.bench.recording;
+            let found = usb_agc_of(
+                mixer::usb_agc(None, None).ok()?,
+                &rec.devices,
+                rec.device.as_deref(),
+            )?;
+            let (Some(now), Some(at)) = (found.before, found.location) else {
+                let why = found.error;
+                return Some(Err(
+                    why.unwrap_or_else(|| "the microphone didn't answer".into())
+                ));
             };
-            let found = read(mixer::usb_agc(None))?;
-            let now = found.before;
             return Some(match set {
-                // Over USB the request reaches every USB microphone's
-                // switch, so it goes only when this input's needs it.
-                Some(want) if now != Some(want) => match read(mixer::usb_agc(Some(want))) {
-                    Some(mixer::UsbAgc { error: Some(e), .. }) => Err(e),
-                    Some(mixer::UsbAgc { after: Some(v), .. }) => Ok(v),
-                    _ => Err("the microphone didn't say whether it changed".into()),
-                },
-                _ => now.ok_or_else(|| {
-                    found
-                        .error
-                        .unwrap_or_else(|| "the microphone didn't answer".into())
-                }),
+                // Sent to this input's microphone alone: another station's
+                // keeps its own.
+                Some(want) if now != want => {
+                    let sent = mixer::usb_agc(Some(at), Some(want));
+                    match sent.map(|v| v.into_iter().next()) {
+                        Ok(Some(mixer::UsbAgc { error: Some(e), .. })) | Err(e) => Err(e),
+                        Ok(Some(mixer::UsbAgc { after: Some(v), .. })) => Ok(v),
+                        _ => Err("the microphone didn't say whether it changed".into()),
+                    }
+                }
+                _ => Ok(now),
             });
         }
         let g = self.bench.recording.meter.gain.as_ref()?;

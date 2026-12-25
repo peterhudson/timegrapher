@@ -35,6 +35,8 @@ fn an_input_finds_its_usb_microphones_automatic_gain() {
         name: name.into(),
         vendor_id: 0x0d8c,
         product_id: 0x013c,
+        location: None,
+        serial: None,
         control: timegrapher_core::usbagc::AgcControl {
             interface: 0,
             unit: 2,
@@ -66,6 +68,63 @@ fn an_input_finds_its_usb_microphones_automatic_gain() {
     assert!(usb_agc_for(one(), Some("MacBook Pro Microphone")).is_none());
     assert!(usb_agc_for(two(), None).is_none());
     assert!(usb_agc_for(Vec::new(), None).is_none());
+}
+
+/// Two USB microphones of one make on a Mac: each input reads and sets its
+/// own, and one that can't be told from the other says so (#4168).
+#[test]
+fn two_microphones_alike_each_have_their_own_automatic_gain() {
+    let mic = |location: u32, on: bool| mixer::UsbAgc {
+        name: "USB PnP Sound Device".into(),
+        vendor_id: 0x0d8c,
+        product_id: 0x013c,
+        location: Some(location),
+        serial: None,
+        control: timegrapher_core::usbagc::AgcControl {
+            interface: 0,
+            unit: 2,
+            channel: 0,
+            volume: true,
+        },
+        before: Some(on),
+        after: None,
+        volume_db: None,
+        error: None,
+    };
+    let both = || vec![mic(0x1420_0000, false), mic(0x1430_0000, true)];
+    let input = |place: &str| InputDevice {
+        id: format!("coreaudio:AppleUSBAudioEngine:Unknown:USB PnP Sound Device:{place}:1"),
+        name: "USB PnP Sound Device".into(),
+        manufacturer: None,
+        is_default: false,
+        default_config: None,
+        supported: Vec::new(),
+    };
+    let inputs = [input("14200000"), input("14300000")];
+    let of = |list, inputs: &[_], i: usize| {
+        usb_agc_of(list, inputs, Some(&inputs[i].id)).map(|m| (m.location, m.before))
+    };
+    assert_eq!(
+        of(both(), &inputs, 0),
+        Some((Some(0x1420_0000), Some(false)))
+    );
+    assert_eq!(
+        of(both(), &inputs, 1),
+        Some((Some(0x1430_0000), Some(true)))
+    );
+    // Neither place is in the ids: no guess between the two, nor when only
+    // one of them answers.
+    let elsewhere = [input("other"), input("another")];
+    for list in [both(), vec![mic(0x1420_0000, false)]] {
+        let m = usb_agc_of(list, &elsewhere, Some(&elsewhere[1].id)).expect("said, not hidden");
+        assert_eq!(m.before, None);
+        assert!(m.error.is_some());
+    }
+    // The only one of its name is still found by it.
+    assert_eq!(
+        of(vec![mic(0x1420_0000, true)], &elsewhere[..1], 0),
+        Some((Some(0x1420_0000), Some(true)))
+    );
 }
 
 /// Which inputs keep their automatic gain on is kept with the settings.

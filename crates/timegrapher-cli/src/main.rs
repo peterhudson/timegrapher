@@ -2127,7 +2127,7 @@ fn run_usb_agc(json: bool, set: Option<bool>) -> Result<(), String> {
         return Ok(());
     }
     #[allow(unreachable_code)]
-    let found = timegrapher_core::mixer::usb_agc(set)?;
+    let found = timegrapher_core::mixer::usb_agc(None, set)?;
     if json {
         return output::print(
             "usb_agc",
