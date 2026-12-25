@@ -435,6 +435,81 @@ fn after_stop_a_paused_takes_panes_follow_each_change() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// What the panes show once `app`'s stopped take is read whole: the beats
+/// Steadiness reads, and the amplitudes of Distributions and the chart.
+fn panes_once_read(app: &mut TimegrapherApp) -> ((usize, usize), Vec<f64>, Vec<f64>) {
+    let t = std::time::Instant::now();
+    app.poll_stop_read();
+    while app.stop_read_waits().is_some() {
+        assert!(t.elapsed().as_secs() < 120, "the Stop read");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        app.poll_stop_read();
+    }
+    assert!(app.stopped_take().is_some(), "read whole");
+    app.refresh_trend();
+    panes(app)
+}
+
+/// See [`panes_once_read`].
+fn panes(app: &TimegrapherApp) -> ((usize, usize), Vec<f64>, Vec<f64>) {
+    let chart = app.bench.results.trend.iter();
+    let chart = chart.filter_map(|p| p.amplitude_deg).collect();
+    (steady(app), dist_amplitudes(app), chart)
+}
+
+/// A lift angle and a mask changed while the take just stopped is still
+/// being read: every pane follows them once it is read, as the saved copy
+/// opened does, with a pause in the take and without (#4000).
+#[test]
+fn a_change_made_while_the_stopped_take_is_read_reaches_every_pane() {
+    for pause in [None, Some(60.0)] {
+        let base = base("while-read");
+        let mut app = stopped(&base, &watch(28_800, 200.0), &[], 0.0, pause);
+        app.start_stop_read();
+        app.set_lift(46.0);
+        app.set_masked(vec![(20.0, 40.0)]);
+        assert!(app.stop_read_waits().is_some(), "still being read");
+        let now = panes_once_read(&mut app);
+        let opened = panes(&saved_and_opened(&mut app, &base));
+        assert_eq!(now.0, opened.0, "{pause:?}");
+        assert_near(&now.1, &opened.1, "Distributions");
+        assert_near(&now.2, &opened.2, "the chart");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// A co-axial calibre picked after Stop, once the take is read and then
+/// while it still is, and a Swiss lever between: the take is read for the
+/// calibre's escapement, as its saved copy opens (#4005).
+#[test]
+fn a_calibre_picked_after_stop_reads_the_take_for_its_escapement() {
+    let base = base("escapement");
+    let mut app = stopped(&base, &watch(21_600, 60.0), &[], 0.0, None);
+    let picks = [
+        ("Omega 3861", false),
+        ("Miyota 8215", false),
+        ("Omega 3861", true),
+    ];
+    for (calibre, while_read) in picks {
+        if while_read {
+            app.start_stop_read();
+        }
+        app.pick_calibre(calibre.into());
+        app.keep_escapement();
+        let now = panes_once_read(&mut app);
+        let opened = saved_and_opened(&mut app, &base);
+        let error = |a: &TimegrapherApp| a.card_reading().expect("a reading").beat_error_ms;
+        let lever = calibre == "Miyota 8215";
+        assert_eq!(error(&app).is_some(), lever, "{calibre}");
+        assert_eq!(error(&opened).is_some(), lever, "{calibre}");
+        let opened = panes(&opened);
+        assert_eq!(now.0, opened.0, "{calibre}");
+        assert_near(&now.1, &opened.1, calibre);
+        assert_near(&now.2, &opened.2, calibre);
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A session heard from [`hear`], kept under `base` by a recorder `set` up.
 fn kept_session(base: &Path, set: impl FnOnce(&mut Recorder)) -> TimegrapherApp {
     let _ = std::fs::remove_dir_all(base);
