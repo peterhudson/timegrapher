@@ -2399,7 +2399,7 @@ fn print_rate(s: &timegrapher_core::analysis::Summary, clock: Option<&(f64, Stri
     } else if s.awaiting {
         println!(
             "Rate         {}",
-            timegrapher_core::session::no_readings_yet(&s.caveats)
+            timegrapher_core::session::no_readings_yet()
         );
     } else {
         println!("Rate         not enough clean beats to fit");
