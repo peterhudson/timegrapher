@@ -1576,7 +1576,9 @@ impl TimegrapherApp {
             return false;
         };
         let was = l.bph();
-        l.set_bph(bph) && (was.is_none() || l.bph() == was)
+        let stands = l.set_bph(bph) && (was.is_none() || l.bph() == was);
+        self.reread_finished_test();
+        stands
     }
 
     /// Quick Listen's settings: no watch, no calibre, the default lift

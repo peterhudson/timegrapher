@@ -114,13 +114,19 @@ impl TimegrapherApp {
         let Ok(Some((mut m, _))) = read_manifest(&dir) else {
             return;
         };
-        let shown = self.take_manifest().recordings;
-        if shown.len() != m.recordings.len() {
+        // The calibre, its escapement and the masks as the next save has them.
+        let shown = self.take_manifest();
+        if shown.recordings.len() != m.recordings.len() {
             return;
         }
-        for (e, now) in m.recordings.iter_mut().zip(shown) {
-            e.masked = now.masked;
+        for (e, now) in m.recordings.iter_mut().zip(&shown.recordings) {
+            e.masked.clone_from(&now.masked);
         }
+        let m = Manifest {
+            recordings: m.recordings,
+            audio: m.audio,
+            ..shown
+        };
         self.start_test_read(&dir, m, false);
     }
 

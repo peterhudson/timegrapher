@@ -387,6 +387,93 @@ fn a_test_kept_as_its_analysis_is_read_again_from_it() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// Wait until the stopped take and the finished test's are both read.
+fn landed(app: &mut TimegrapherApp) {
+    let t = std::time::Instant::now();
+    loop {
+        app.poll();
+        app.poll_stop_read();
+        let test = app.bench.test.guided.as_ref().unwrap();
+        if app.stop_read_waits().is_none() && !test.reads_saved() {
+            return;
+        }
+        assert!(t.elapsed().as_secs() < 120, "never read");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// The beat rate put right after a guided test, as the app asks: its rows
+/// are read again at it, from the beats read again at it before the take
+/// is saved, else from the saved take, and Auto after a wrong rate reads
+/// them at the rate heard (#4188).
+#[test]
+fn a_beat_rate_put_right_after_a_test_fills_its_rows() {
+    for (what, saved, test) in [
+        ("rate-heard", false, guided::Test::new()),
+        ("rate-saved", true, guided::Test::new()),
+        ("rate-poise", true, guided::Test::poise()),
+    ] {
+        let base = base(what);
+        let mut app = guided_stopped(&base, test);
+        if saved {
+            app.save_into(&base.join("full"));
+            app.wait_for_save();
+            landed(&mut app);
+        }
+        let right = guided_rates(&app);
+        assert_eq!(right.len(), 2, "{what}");
+        for put_right in [Some(28_800), None] {
+            app.change_bph(Some(21_600));
+            landed(&mut app);
+            assert_eq!(guided_rates(&app), [0.0; 0], "{what}: a wrong rate");
+            app.change_bph(put_right);
+            landed(&mut app);
+            assert_near(&right, &guided_rates(&app), what);
+            let test = app.bench.test.guided.as_ref().unwrap();
+            assert_eq!(test.bph_set, put_right, "{what}");
+            let rows = test.readings_so_far();
+            assert!(rows.iter().all(|r| r.bph == 28_800), "{what}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// A co-axial calibre picked once a test's take is saved: its rows are
+/// read for the calibre's escapement, as the take saved with it reads,
+/// and a save writes those (#4166).
+#[test]
+fn a_calibre_picked_after_a_test_reads_its_rows_for_its_escapement() {
+    let base = base("test-escapement");
+    let mut app = guided_stopped(&base, guided::Test::new());
+    app.save_into(&base.join("full"));
+    app.wait_for_save();
+    landed(&mut app);
+    let rows = |app: &TimegrapherApp| {
+        let test = app.bench.test.guided.as_ref().unwrap();
+        let rows = test.readings.as_ref().unwrap().iter();
+        rows.map(|r| serde_json::to_value(&r.measurement).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let lever = rows(&app);
+    app.pick_calibre("Omega 3861".into());
+    app.keep_escapement();
+    landed(&mut app);
+    let picked = rows(&app);
+    assert_ne!(picked, lever);
+    app.save_again();
+    app.wait_for_save();
+    landed(&mut app);
+    assert_eq!(rows(&app), picked);
+    let dir = app.bench.session.saved_to().expect("saved").to_path_buf();
+    let (m, _) = read_manifest(&dir).unwrap().unwrap();
+    let read = test_read::read_saved(&dir, &m, &app.entry_settings(&m)).unwrap();
+    let read: Vec<_> = (read.iter())
+        .map(|(_, _, m)| serde_json::to_value(m).unwrap())
+        .collect();
+    assert_eq!(picked, read);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Wait for the analysis asked for to be written, but not for the test to
 /// be read again from it: where it is.
 fn analysis_kept(app: &mut TimegrapherApp, parent: &Path) -> PathBuf {
