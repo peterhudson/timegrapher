@@ -2393,6 +2393,41 @@ fn an_opened_recording_of_silence_says_no_beats_heard() {
     assert!(!text.contains("Regular"), "{text}");
 }
 
+/// Noise opened on Auto, read at a rate only guessed: its beats were
+/// found, so the cards, the strip and the profile say why there are no
+/// figures, with what helps, never "No Beats Heard" (Walter 303 on #4115).
+#[test]
+fn a_take_read_at_a_guessed_rate_says_so_on_every_pane() {
+    use timegrapher_core::measure::{NoWatchReason, NO_WATCH_TITLE};
+    use timegrapher_core::stream::{analyze_samples, StreamConfig};
+    let ctx = themed();
+    let mut rng = timegrapher_core::synth::Rng::new(10);
+    let hiss: Vec<f32> = (0..11 * 48_000)
+        .map(|_| (0.01 * rng.normal()) as f32)
+        .collect();
+    let log = analyze_samples(&hiss, 48_000, &StreamConfig::default());
+    let mut app = synthetic(30.0, 5.0);
+    app.bench.recording.live = Some(timegrapher_core::live::LiveAnalyzer::from_log(
+        log,
+        timegrapher_core::live::LiveConfig::default(),
+    ));
+    app.bench.results.trend.clear();
+    let r = app.card_reading().expect("a reading");
+    assert!(r.bph.is_none() && r.beats_used > 0, "{r:?}");
+    let (title, hover) = app.cards_unheard().expect("no figures");
+    assert_eq!(title, NO_WATCH_TITLE);
+    let why = NoWatchReason::RateGuessed.why_text().expect("a reason");
+    assert!(hover.contains("the beat rate was only guessed"), "{hover}");
+    assert!(hover.ends_with(&why), "{hover}");
+    let text = cards_text(&app, &ctx);
+    assert!(!text.contains("No Beats"), "{text}");
+    let (line, _, hover) = app.no_watch_words(Some(&r));
+    assert!(line.contains("the beat rate was only guessed"), "{line}");
+    assert_eq!(hover, Some(why));
+    let strip = strip_text(&mut app, &ctx, true);
+    assert!(!strip.contains("No Beats"), "{strip}");
+}
+
 /// After New Session no figure is shown, so the sound card's clock line
 /// a cleared take left behind isn't in the Rate card's hover; with a
 /// figure it is (Walter on #2036, #1721).

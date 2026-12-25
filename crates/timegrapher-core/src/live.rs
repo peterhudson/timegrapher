@@ -288,10 +288,14 @@ pub fn no_beat(bph: Option<u32>, beats_used: usize) -> bool {
 impl LiveReading {
     /// Whether this reading's stretch holds no beat at all ([`no_beat`]):
     /// a beat being found holds beats, though none is fitted yet, as just
-    /// after a mask (Norm 260 on #3363).
+    /// after a mask (Norm 260 on #3363). One read at a rate only guessed
+    /// gives no beat rate, but its beats were found, and its own reason
+    /// says why it has no figures (Walter 303 on #4115).
     pub fn no_beat(&self) -> bool {
+        let guessed =
+            measure::no_watch_reason_in(&self.caveats) == Some(NoWatchReason::RateGuessed);
         no_beat(
-            self.bph,
+            self.bph.or(guessed.then_some(0)),
             usize::from(self.finding_beat).max(self.beats_used),
         )
     }

@@ -693,11 +693,10 @@ impl NoWatchReason {
             }
             NoWatchReason::RateGuessed => {
                 return Some(format!(
-                    "On Auto, listening never locked on to a beat rate in this sound, so the \
-                     rate was guessed, and a short stretch of noise can pass for a watch at a \
-                     guessed rate. So a watch is heard at one only where the timing scatter is \
-                     under {:.2}% of a beat. If a watch is running, set its beat rate, or bring \
-                     the microphone closer.",
+                    "Listening never settled on a beat rate in this sound, so Auto guessed one, \
+                     and noise can pass for a watch at a guessed rate. A guessed rate counts \
+                     only where the timing scatter is under {:.2}% of a beat. If a watch is \
+                     running, set its beat rate, or bring the microphone closer.",
                     crate::beats::GUESSED_RATE_JITTER_FRACTION * 100.0
                 ))
             }

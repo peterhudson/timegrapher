@@ -1057,7 +1057,11 @@ the beats were miscounted), **No regular beat found (the beats found are too
 scattered to time)**. Where the beats were regular but no run of them
 between pauses lasted 10 s, they show **No regular beat found (the beats
 were regular, but no run of them lasted the 10 s a reading needs)**
-(core's `measure::too_short`, #2257). When nothing in the take has
+(core's `measure::too_short`, #2257). On Auto, where listening never
+locked on and the rate was only guessed, a scatter of 0.35% of a beat or
+more shows **No regular beat found (the beat rate was only guessed, and
+the beats found are too uneven to tell from noise)** (core's
+`NoWatchReason::RateGuessed`, #3894). When nothing in the take has
 had a regular beat after its first few seconds, the strip shows the
 sounds that might be beats as faint dots, under the line **No regular
 beat found yet. The faint dots are sounds that might be beats.** Once
@@ -2159,7 +2163,9 @@ the silences of 30 s or more inside the run), `times` (below) and
 1, 2, ...), `span_s` (true seconds, 3,600 but for the last),
 `rate_s_per_day`, `amplitude_deg`, `beat_error_ms` (signed, from the
 unlock) and `read_s` (seconds of whole 10 s readings), each value null
-when not read. A cycled run's also holds `hours_read`, `whole_rounds`: each
+when not read. An hour's `no_watch` caveat at a rate only guessed is kept
+as `"rate_guessed": true` with no `reason`, so that v1.2.1 can read the
+file (#4115). A cycled run's also holds `hours_read`, `whole_rounds`: each
 hour is the mean of its positions over whole rounds (above).
 Every time in it, a cycle's visits' too, is in seconds of the take's own
 sound, which leaves out sound the app lost, and `times`, `sound`, says so
