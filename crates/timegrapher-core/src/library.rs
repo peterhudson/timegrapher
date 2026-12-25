@@ -1774,11 +1774,13 @@ impl Library {
     /// deleted. On an error the take is as it was, and so is `kept`, unless
     /// the take couldn't be moved back either: then the error names the
     /// hidden folder its sound is in (#1890).
+    /// A take that is no longer as `read` says it was is left alone (#4094).
     /// `steps` are the disk's, but a test's, which makes any one fail.
     fn replace_take(
         &mut self,
         take: &Path,
         kept: &Path,
+        read: &str,
         steps: &SwapSteps,
     ) -> Result<Option<String>, String> {
         let aside = aside_of(take);
@@ -1795,6 +1797,12 @@ impl Library {
         self.take_to_change(take)?;
         if kept.parent() != take.parent() || !crate::analysis_take::is_analysis_only(kept) {
             return Err(format!("{} is not a kept take beside it", kept.display()));
+        }
+        if take_stamp(take) != read {
+            return Err(format!(
+                "{} changed, or another take was put there, while its sound was read",
+                take.display()
+            ));
         }
         // The take is in place, so anything aside is left from a swap that
         // put a kept take in and couldn't delete all of the old one.
@@ -1834,12 +1842,18 @@ impl Library {
     /// Keep Analysis Only's last step, one for the app and the CLI: the
     /// take `take` written as its analysis alone in `kept`
     /// ([`crate::analysis_take::write_kept`]) put in its place
-    /// ([`Library::replace_take`]). On an error `kept` is removed where it
+    /// ([`Library::replace_take`]), where the take is still as `read` (its
+    /// [`crate::analysis_take::KeepPlan::stamp`]). On an error `kept` is removed where it
     /// is the folder `write_kept` writes beside the take (never any other),
     /// and only once the take is back in place: while its sound is aside,
     /// `kept` stays (#1890).
-    pub fn put_kept(&mut self, take: &Path, kept: &Path) -> Result<Option<String>, String> {
-        self.put_kept_with(take, kept, &SWAP_ON_DISK)
+    pub fn put_kept(
+        &mut self,
+        take: &Path,
+        kept: &Path,
+        read: &str,
+    ) -> Result<Option<String>, String> {
+        self.put_kept_with(take, kept, read, &SWAP_ON_DISK)
     }
 
     /// [`Library::put_kept`] with `steps` ([`Library::replace_take`]).
@@ -1847,9 +1861,10 @@ impl Library {
         &mut self,
         take: &Path,
         kept: &Path,
+        read: &str,
         steps: &SwapSteps,
     ) -> Result<Option<String>, String> {
-        let placed = self.replace_take(take, kept, steps);
+        let placed = self.replace_take(take, kept, read, steps);
         let sound_aside = !take.is_dir() && aside_of(take).exists();
         if placed.is_err() && kept == crate::analysis_take::kept_beside(take) && !sound_aside {
             let _ = fs::remove_dir_all(kept);

@@ -755,7 +755,9 @@ first, with its size; it can't be undone; deleting the take on show
 leaves the window empty, as at the start). Keep Analysis Only… first saves
 into the take what its station changed since its last save, a lift angle
 say, the window carrying on meanwhile; where that fails, the take keeps
-its sound (#3983). While it
+its sound (#3983). A take that changed while it was read, or another put in
+its place in a file manager, is left as it is, and the status bar says so
+(#4094). While it
 works, and while a take is copied into a watch, Save refuses that take's
 masks and positions, says why and keeps them unsaved until it is done
 (#3998, #4022). Keep Analysis Only…, Move To
@@ -1530,7 +1532,7 @@ the table shows no ± and on the Average, Largest Difference and From
 Average cells. Under the table come the vertical less horizontal
 figures, the largest beat error line and the notes, one to a line. The
 file is named as Save as Text… names its own, with `.csv` ("Test Watch
-Positions Test 2026-12-02 17.26.csv"), and is UTF-8 opening with a
+Positions Test 2026-12-02 17.26.csv", the time its take began, #3908), and is UTF-8 opening with a
 byte-order mark, so Excel reads `°` and an accented watch name; Copy's
 text has no mark. **Save as Text…** saves the plain-text report core
 `text_report::positions` writes, the one `timegrapher session` writes as
@@ -1707,7 +1709,8 @@ grey chip and these rows start at one left edge, the headline's top level
 with the table header's text, in every view (Hugh 129's spec on #2967).
 Under them one caption line, each caption centred over its picture: the
 Dial's key ("Further out = faster, s/d") and the Balance's "Seen from the
-back"; the Plot keeps its key in itself. Side by side, and one over the
+back"; the Plot keeps its key in itself, over the wave's slowest hour, clear of
+the wave (#3908). Side by side, and one over the
 other on a narrow pane, the Dial's case and the Balance's are drawn at one
 size, the smaller each would fit, so with 12H at the top the two 12H names share a line. Before a fit the headline reads "Fitted
 once 5 positions are measured". The Dial turns as the watch sits in
@@ -3462,7 +3465,9 @@ asking first; refused while a take in it is recorded, saved, copied in,
 played, or read or waiting to be read for the Watches list, while a
 report is saved into it or from a take in it (#2754), or while
 saved takes are kept as FLAC, with why shown under the button until the
-cause has passed, #2640, #2644, #2645; while it moves, the Watches list
+cause has passed, #2640, #2644, #2645; a move that fails says why there
+too, until another of these buttons is pressed or Settings is opened
+again, #3908; while it moves, the Watches list
 reads no more takes; onto another disk it is copied, each file with its
 modification time, checked and only then removed, and a link or a
 special file such as a named pipe in it stops the copy, leaving the

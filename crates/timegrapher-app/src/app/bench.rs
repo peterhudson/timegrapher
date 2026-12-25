@@ -90,12 +90,14 @@ impl Bench {
         self.session.saved_to().map(Path::to_path_buf)
     }
 
-    /// The take this bench shows or saves into, where it is the take at
+    /// The take this bench shows, saves into or is writing now, where it is the take at
     /// `path` ([`timegrapher_core::take_path::shares_marks`]), or the one
     /// take in the folder there, as opening it finds it ([`take_folder`]).
     pub(super) fn has_take(&self, path: &Path) -> Option<PathBuf> {
         let path = &take_folder(path).unwrap_or_else(|_| path.to_path_buf());
-        let mut takes = self.take_on_show().into_iter().chain(self.take_held());
+        let writing = self.keeping.saving.as_ref().map(|s| s.dest.clone());
+        let takes = [self.take_on_show(), self.take_held(), writing];
+        let mut takes = takes.into_iter().flatten();
         takes.find(|t| timegrapher_core::take_path::shares_marks(t, path))
     }
 

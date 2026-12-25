@@ -205,6 +205,7 @@ fn a_take_on_show_shows_its_own_wind() {
     // replaced: the card's write is refused, as Set Wind's is (Felix).
     app.bench.keeping.take_keep = Some((
         take.clone(),
+        String::new(),
         AnalysisSave {
             rx: std::sync::mpsc::channel().1,
             progress: Default::default(),
