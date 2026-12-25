@@ -287,6 +287,8 @@ thread (`TestStand::ask_details`), so its port is never opened twice; one
 nobody holds is opened, read and closed on a thread of its own, and a
 turn that starts meanwhile waits for that read; while Set Up holds it,
 nothing reads it. A read that fails says why where the values would be.
+With no test on, the ports are then listed every 2 s, and a stand gone from
+them is **Not connected** (#3661).
 Values read before the stand's last turn are never shown once it is
 still, nor a drawing of another pose: the pane waits for the next
 (#3707). While a test, a run or a plan sets the position, a read
