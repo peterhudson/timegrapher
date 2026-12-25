@@ -157,6 +157,11 @@ pub fn limits(doc: &Value) -> Vec<Value> {
                 "{}.",
                 timegrapher_core::measure::not_assessed_text(s)
             )),
+            // A take's reading says neither its length nor that it waits
+            // but by counting no beats of a watch not judged unheard.
+            None if m["watch_heard"] == true && m["beats"] == 0 => {
+                Some(timegrapher_core::measure::waiting_text())
+            }
             None => fact(c, lift),
         },
         _ => fact(c, lift),
@@ -395,6 +400,21 @@ mod tests {
         );
         assert!(notes(&doc(10.0))[0].starts_with("The beats span 8 s"));
         assert_eq!(beats_not_counted(&doc(10.0)), None);
+    }
+
+    /// A take's reading whose verdict still waits counts no beats, so no
+    /// beats span anything there either (#3837).
+    #[test]
+    fn a_sessions_reading_too_short_to_judge_says_nothing_of_its_beats() {
+        let doc = |beats: u32| {
+            json!({ "schema": "timegrapher.session/1", "readings": [
+                { "position": "DU", "measurement": { "watch_heard": true, "beats": beats,
+                    "caveats": [{ "code": "short_span", "span_s": 7.7 }] } },
+            ] })
+        };
+        let waits = timegrapher_core::measure::waiting_text();
+        assert_eq!(notes(&doc(0)), [format!("Dial Up (DU): {waits}")]);
+        assert!(notes(&doc(60))[0].contains("The beats span 8 s"));
     }
 
     #[test]

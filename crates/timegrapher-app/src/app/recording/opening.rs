@@ -260,14 +260,7 @@ impl TimegrapherApp {
             "microphone opened: {label}, {} Hz, {}-bit",
             c.sample_rate, c.bits
         ));
-        // A new take: nothing of it masked yet.
-        self.put_masked(Vec::new());
-        self.bench.take.opened_masks = None;
-        self.bench.take.opened_positions = None;
-        self.put_take_clock(None, None);
-        self.put_take_breaks(None, None);
-        self.bench.take.masking = false;
-        self.bench.take.brush = None;
+        self.no_marks_yet();
         // Read through the input's Reduce USB Whine as Listen starts, for
         // the whole take (Norm on #3015, Q4).
         let key = c.device_id.clone().unwrap_or_else(|| self.whine_key());
@@ -299,6 +292,9 @@ impl TimegrapherApp {
             next_s: CLOCK_MEASURE_S,
             fit: None,
         });
+        if let Some(why) = self.watch_only_read() {
+            self.info_msg(format!("The watch can't keep this take: {why}"));
+        }
         self.take_starts();
         // Every session is kept as it goes, so it can be saved at any
         // point; it is thrown away with a new session unless saved.
@@ -460,6 +456,47 @@ mod tests {
         tx.send(Err("no".into())).unwrap();
         app.poll();
         assert!(app.bench.test.guided.is_none());
+    }
+
+    /// Where this copy can only read the watches, Listen on one says why
+    /// its take isn't saved, and so does "Not saved" on hover (#3844). With
+    /// no watch picked there is none to save it in, so neither does.
+    #[test]
+    fn a_watch_that_can_only_be_read_says_why_its_take_is_not_saved() {
+        let dir = base("only-read");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let root = dir.join("Timegrapher Data");
+        let mut lib = library::Library::create(&root).unwrap();
+        lib.add(&library::Watch::new("Reverso")).unwrap();
+        let id = lib.find("Reverso").unwrap().watch.id.clone();
+        // `lib`, the other copy, still holds the watches.
+        for picked in [true, false] {
+            let (mut app, tx) = opening_app();
+            app.use_library(Some(root.clone()));
+            if picked {
+                app.pick_watch(&id);
+            }
+            let Ok(Some(read)) = &app.library else {
+                panic!("the watches are read")
+            };
+            let why = read.read_only.clone().expect("held by the other copy");
+            let (c, _audio) = quiet_input(&dir);
+            tx.send(Ok(c)).unwrap();
+            app.poll();
+            assert!(app.running());
+            let said = app.message.as_ref().map(|m| m.0.clone());
+            let line = format!("The watch can't keep this take: {why}");
+            assert_eq!(said, picked.then_some(line));
+            let r = app.bench.session.recorder.as_ref().unwrap();
+            let (text, _, hover) = app.recording_state(r, &theme::LIGHT);
+            assert_eq!(text, "Not saved");
+            assert_eq!(hover.starts_with(&why), picked, "{hover}");
+            assert!(hover.contains("The session's sound is kept as it goes"));
+            app.stop();
+        }
+        drop(lib);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A test that begins the take at its first stop saves that stop as

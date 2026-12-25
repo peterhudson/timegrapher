@@ -593,6 +593,29 @@ fn a_poise_test_stopped_with_nothing_measured_opens_as_it_stopped() {
     assert!(app.poise_kept(&egui::Context::default()).is_none());
 }
 
+/// An opened Dynamic Poise Test's Each Position is its take's own, as
+/// words, not the time the app has for the next test (#3905).
+#[test]
+fn an_opened_poise_tests_each_position_is_its_own() {
+    let base = std::env::temp_dir().join(format!("otg-poise-each-{}", std::process::id()));
+    let test = guided::Test::poise().timed(5.0, 60.0);
+    let (_, saved) = stopped_and_saved(&base, test, 70, |_| {});
+    let mut app = reopened(&saved);
+    let _ = std::fs::remove_dir_all(&base);
+    app.bench.test.guided_measure_s = 90.0;
+    // Read before it is drawn: the window reads it in the background.
+    app.free_table(&egui::Context::default()).expect("a table");
+    let drawn = draw(&mut app, Pane::DynamicPoise);
+    let shown = |of: &str| {
+        let mut lines = drawn.lines().skip_while(|l| *l != of);
+        lines
+            .nth(1)
+            .unwrap_or_else(|| panic!("{drawn}"))
+            .to_string()
+    };
+    assert_eq!([shown("Settle"), shown("Each Position")], ["5 s", "1 min"]);
+}
+
 /// An opened test's Settle is its own, as words with no field to change
 /// it: a new one would cut into what the test measured, and Save would
 /// keep that. A test's take that kept no marks has a dash; the same sound

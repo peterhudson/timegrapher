@@ -1600,9 +1600,15 @@ fn what_cant_be_read_is_listed_as_unreadable() {
     let names: Vec<_> = lib.watches.iter().map(|e| e.watch.name.as_str()).collect();
     assert_eq!(names, ["Pepsi"]);
     assert_eq!(lib.watches[0].takes.len(), 1);
-    let mut said = lib.unreadable.clone();
-    said.sort();
-    assert_eq!(said.len(), 3, "{said:?}");
+    let mut found: Vec<_> = lib.unreadable.iter().map(|u| (&*u.name, &u.dir)).collect();
+    found.sort();
+    let want = [
+        ("Daytona", &nameless),
+        ("Explorer II", &broken),
+        ("Pepsi, 2026-10-21 10.00 Dial Down", &bad),
+    ];
+    assert_eq!(found, want);
+    let said: Vec<_> = lib.unreadable.iter().map(|u| u.why.clone()).collect();
     assert!(said.iter().any(|e| e.contains("the watch has no name")
         && e.contains(&nameless.join(WATCH_FILE).display().to_string())));
     assert!(said

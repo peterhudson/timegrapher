@@ -11,7 +11,7 @@ marks = [[1, 125, 108], [2, 285, 108], [3, 440, 108], [4, 605, 108], [5, 247, 16
 
 layout = ["column", [0.615, "Strip"], [0.385, ["tabs", "Sound", "Scope"]]]
 
-actions = [["sleep", 3], ["click", 343, 19], ["sleep", 3], ["click", 79, 193], ["sleep", 40], ["click", 391, 437], ["sleep", 2]]
+actions = [["sleep", 3], ["click", 283, 19], ["sleep", 3], ["click", 79, 193], ["sleep", 40], ["click", 391, 437], ["sleep", 2]]
 
 [wait]
 at_least = 20

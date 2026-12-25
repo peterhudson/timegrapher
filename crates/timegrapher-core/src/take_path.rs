@@ -23,9 +23,10 @@ pub fn folder(path: &Path) -> Option<&Path> {
 }
 
 /// The session file in `path`'s take folder ([`folder`]), parsed and with
-/// its entries for `path`: none when there is no session file or it
-/// doesn't list `path`. An error when the session file can't be read, or
-/// its analysis settings are not ones a reading can be made with.
+/// its entries for `path`, with what was recorded under the painting of
+/// that recording and no other's (#3961): none when there is no session
+/// file or it doesn't list `path`. An error when the session file can't be
+/// read, or its analysis settings are not ones a reading can be made with.
 pub fn take_of(path: &Path) -> Result<Option<(Manifest, Vec<RecordingEntry>)>, String> {
     let Some(dir) = folder(path) else {
         return Ok(None);
@@ -35,7 +36,7 @@ pub fn take_of(path: &Path) -> Result<Option<(Manifest, Vec<RecordingEntry>)>, S
         return Ok(None);
     }
     let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let m: Manifest =
+    let mut m: Manifest =
         toml::from_str(&text).map_err(|e| format!("Can't read {}: {e}", file.display()))?;
     let entries: Vec<RecordingEntry> = m
         .recordings
@@ -48,6 +49,8 @@ pub fn take_of(path: &Path) -> Result<Option<(Manifest, Vec<RecordingEntry>)>, S
     }
     m.validate_analysis_inputs()
         .map_err(|e| format!("Can't read {}: {e}", file.display()))?;
+    let of = |f: &String| entries.iter().all(|e| e.file == *f);
+    m.recorded.retain(|r| r.file.as_ref().is_none_or(of));
     Ok(Some((m, entries)))
 }
 

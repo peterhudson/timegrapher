@@ -104,8 +104,8 @@ hour table (chapter 21), never in place of the ms.
   unlock, and the app is checked against tg in its regression tests, so
   the two can be compared.
 - **The drop's figure in the hover:** the drop is louder, so its timing is
-  steadier. When the two figures differ, the two sides' unlock-to-drop
-  times differ.
+  steadier. When the two figures differ, the two sides' sounds differ: in
+  their unlock-to-drop times, or in where a loud impulse falls.
 - **Signed, but shown as a size:** which side is "Tick" is the app's label,
   so the sign alone says nothing about the watch. A change of sign within
   a take means the two sides' timing turned over, or that Tick and Tock

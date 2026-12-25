@@ -95,10 +95,10 @@ input in the desktop's sound settings before the wiring.
 - **Start low.** On the workstation that was tried, a Line In volume of
   about 15% put the peaks in the band. Your sound card can need a
   different setting.
-- **Aim for peaks in the shaded band** on the Peak meter, −10 to −6
+- **Aim for peaks in the shaded band** on the Level meter, −10 to −6
   dBFS, with no "Clipping" message (chapter 3).
 - **On Linux** the desktop's Line In volume sets the level; watch the
-  Peak meter in the app as you change it.
+  Level meter in the app as you change it.
 
 ## Step 5: Check the Ticks
 
@@ -114,7 +114,7 @@ input in the desktop's sound settings before the wiring.
 
 | What you see | What to check |
 | --- | --- |
-| No regular beat found, signal under 4×, or near silence | The box is on; the right input is picked; the adapter's tip is on pin 2, not pin 1 (pin 1 on the tip gives no ticks: unplug and rewire). |
+| Waiting for Beats, signal under 4×, or near silence | The box is on; the right input is picked; the adapter's tip is on pin 2, not pin 1 (pin 1 on the tip gives no ticks: unplug and rewire). |
 | "Clipping" | Lower the Line In volume. |
 | Hum in the Profile, low signal | The right channel of a mono plug (chapter 3). |
 

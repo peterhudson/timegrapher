@@ -7,7 +7,7 @@ actions = [["sleep", 150], ["click", 63, 90], ["sleep", 5], ["click", 1737, 90],
 # 1 the series switches, left of the pane; 2 Export, 3 Info, 4 a series'
 # sentence and 5 its statistics, right of the window; 6 the key, 7 a
 # stretch.
-marks = [[1, 28, 157], [2, 206, 157], [3, 1755, 155], [4, 1872, 270], [5, 1872, 312],
+marks = [[1, 28, 157], [2, 206, 157], [3, 1755, 155], [4, 1872, 270], [5, 1872, 384],
          [6, 1290, 210], [7, 180, 268]]
 
 layout = "SteadyReadings"

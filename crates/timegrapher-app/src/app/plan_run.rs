@@ -872,7 +872,8 @@ impl TimegrapherApp {
     /// The full-wind test a 24 Hours After step `i` is set against: the
     /// run's own last Full Wind Positions Test before it, begun at or
     /// after the run's wind, its results kept. Never a test from before
-    /// the wind (Norm 175 Q5, Norm 190 on #3095).
+    /// the wind (Norm 175 Q5, Norm 190 on #3095), nor another run's take of
+    /// the same name ([`plan::Run::made`], #3946).
     fn plan_full_wind(&self, i: usize) -> Option<guided::FullWind> {
         let r = self.bench.test.plan_run.as_ref()?;
         let takes = r.watch_dir.join(library::TAKES);
@@ -888,9 +889,10 @@ impl TimegrapherApp {
         (0..i)
             .rev()
             .filter(|&j| full(&r.run.plan.steps[j]))
-            .filter_map(|j| r.run.steps[j].take.as_deref())
-            .find_map(|t| {
-                let text = std::fs::read_to_string(takes.join(t).join(guided::RESULTS_FILE));
+            .filter_map(|j| Some((j, takes.join(r.run.steps[j].take.as_deref()?))))
+            .filter(|(j, take)| r.run.made(*j, take).unwrap_or(false))
+            .find_map(|(_, take)| {
+                let text = std::fs::read_to_string(take.join(guided::RESULTS_FILE));
                 guided::FullWind::from_json(&text.ok()?).ok()
             })
             .filter(|f| r.run.pairs_with(f.began_unix))
@@ -903,11 +905,18 @@ impl TimegrapherApp {
     }
 
     /// The folder name, under the watch's `takes/`, of the take the step
-    /// under way keeps: where it is saved.
+    /// under way keeps: where it is saved, while it is there (#3960).
     fn plan_take_name(&self) -> Option<String> {
-        let saved = self.bench.session.saved_to()?;
-        let dir = compare_take::folder_of(saved)?;
+        let dir = (self.bench.session.saved_to()).filter(|d| d.is_dir())?;
         Some(dir.file_name()?.to_string_lossy().into_owned())
+    }
+
+    /// Whether the step just ended has its take whole in its folder: the
+    /// save that ended it can fail (#3960). One that heard nothing has no
+    /// take to save.
+    fn step_take_kept(&self) -> bool {
+        let heard = (self.bench.session.recorder.as_ref()).is_some_and(|r| r.duration_s() > 0.0);
+        !heard || self.plan_take_name().is_some() && !self.take_lags() && self.unsaved_s() <= 0.0
     }
 
     /// The E-STOP holds this bench's stand at `now`: the plan's held
@@ -952,7 +961,9 @@ impl TimegrapherApp {
         }
     }
 
-    /// Step `i` ended at `now`, its take kept: noted in the run.
+    /// Step `i` ended at `now`: noted in the run, its take kept, or the
+    /// plan stopped where its take couldn't be saved, so nothing begins
+    /// over it.
     fn end_plan_step(&mut self, i: usize, now: f64) {
         self.end_plan_step_as(i, now, None);
     }
@@ -960,6 +971,10 @@ impl TimegrapherApp {
     /// [`Self::end_plan_step`], ended because the watch stopped where
     /// `last_beat` (unix seconds) gives its last beat.
     fn end_plan_step_as(&mut self, i: usize, now: f64, last_beat: Option<f64>) {
+        if !self.step_take_kept() {
+            let why = plan::words::take_not_saved_stopped(i);
+            return self.stop_plan_because(now, why);
+        }
         self.keep_step_reads(i, now);
         let take = self.plan_take_name();
         self.step_timings_off();

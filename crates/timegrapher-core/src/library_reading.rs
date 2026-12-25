@@ -215,7 +215,7 @@ pub(super) fn measure_take_with(
     let m = manifest_of(dir)?;
     let linked = linked(dir, &m);
     let cal = calibre_of(&m)?;
-    let settings = own_settings_of(&m, cal.as_ref());
+    let settings = own_settings_of(&m, cal.as_ref())?;
     let mut used = None;
     let mut unread = None;
     let mut found = None;
@@ -318,7 +318,7 @@ fn position_whole(
     correction: impl FnOnce(&Path) -> Result<Option<(f64, String)>, String>,
 ) -> Option<crate::session::Measurement> {
     use crate::take_context::{Masks, TakeContext};
-    let settings = own_settings_of(m, cal.as_ref());
+    let settings = own_settings_of(m, cal.as_ref()).ok()?;
     let (ctx, log) = TakeContext::open(
         dir,
         m,
@@ -355,13 +355,18 @@ pub(super) fn manifest_of(dir: &Path) -> Result<Manifest, String> {
 /// session file `m`, else its calibre `cal`, else the defaults
 /// ([`crate::take::stream_settings`]). One place for a take's own
 /// reading here and for a surface that reads a take's figures beside
-/// the Bench's ([`own_settings`]).
-fn own_settings_of(m: &Manifest, cal: Option<&crate::take::Calibre>) -> crate::take::EntrySettings {
-    crate::take::EntrySettings {
+/// the Bench's ([`own_settings`]). Why not, where `m` gives one no take is
+/// opened with (#3959).
+fn own_settings_of(
+    m: &Manifest,
+    cal: Option<&crate::take::Calibre>,
+) -> Result<crate::take::EntrySettings, String> {
+    m.validate_analysis_inputs()?;
+    Ok(crate::take::EntrySettings {
         stream: crate::take::stream_settings(m, cal, crate::take::Given::default()),
         card_clock: false,
         settle_s: None,
-    }
+    })
 }
 
 /// The settings the take whose session file is `m` is read with for its
@@ -370,7 +375,7 @@ fn own_settings_of(m: &Manifest, cal: Option<&crate::take::Calibre>) -> crate::t
 /// Bench's (Walter 147 on #2877: the app's Dynamic Poise row read a take
 /// at the Bench's lift).
 pub fn own_settings(m: &Manifest) -> Result<crate::take::EntrySettings, String> {
-    Ok(own_settings_of(m, calibre_of(m)?.as_ref()))
+    own_settings_of(m, calibre_of(m)?.as_ref())
 }
 
 /// The take a surface reads another take beside: the watch it is of (its

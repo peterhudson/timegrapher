@@ -812,8 +812,8 @@ timegrapher stand set-bus-id N TO [--controller C]
 timegrapher stand wiggle [--id N] [--times K] [--controller C]
 ```
 
-A motorised stand (#3030) is a USB controller board (the reference
-stand's URT-2) driving two Feetech STS bus servos: the rotation servo on
+A motorised stand (#3030) is a USB controller board driving two Feetech
+STS bus servos: the rotation servo on
 the stand base, which turns the watch about its dial axis, and the tilt
 servo it carries. `list` names each controller on this computer and opens
 no port; every other action opens one, named by `--controller` as its

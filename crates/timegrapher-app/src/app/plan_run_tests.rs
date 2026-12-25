@@ -728,10 +728,17 @@ fn the_status_bar_and_title_name_the_plan_and_its_step() {
     b.app.stop_plan_at(T0 + 120.0);
 }
 
-/// A Hold Dial Up for 12 h, then the Full Wind test, then 24 Hours After
-/// (Norm 190 on #3095): run until the 24 h step is due, the Full Wind
-/// test's results kept beside its take as begun at `full_began`.
+/// [`held_full_kept`], run until the 24 h step is due.
 fn held_then_full(tag: &str, full_began: f64) -> Bench {
+    let mut b = held_full_kept(tag, full_began);
+    b.app.plan_tick_at(T0 + 24.0 * H);
+    b
+}
+
+/// A Hold Dial Up for 12 h, then the Full Wind test, then 24 Hours After
+/// (Norm 190 on #3095): run until the Full Wind test is over, its results
+/// kept beside its take as begun at `full_began`.
+fn held_full_kept(tag: &str, full_began: f64) -> Bench {
     let plan = Plan {
         name: "Held First".into(),
         steps: vec![
@@ -761,7 +768,6 @@ fn held_then_full(tag: &str, full_began: f64) -> Bench {
         full_wind(full_began).to_json(),
     )
     .unwrap();
-    b.app.plan_tick_at(T0 + 24.0 * H);
     b
 }
 
@@ -794,6 +800,28 @@ fn a_24_h_step_with_no_pair_from_this_run_stops_the_plan() {
             "The plan stopped\nStep 3 has no Full Wind Positions Test from this run of the plan \
              to compare with."
         )
+    );
+}
+
+/// Another run's take under the Full Wind test's name, its own moved away
+/// while the plan waited, is never the 24 h step's pair (#3946), though it
+/// too began after this run's wind.
+#[test]
+fn a_24_h_step_is_never_paired_with_another_runs_take() {
+    let mut b = held_full_kept("not-own", T0 + 12.0 * H);
+    let link = b.kept_take(1);
+    let take = b.run().steps[1].take.clone().unwrap();
+    let file = b.watch_dir.join(library::TAKES).join(take).join(MANIFEST);
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains(&link.run), "{text}");
+    std::fs::write(&file, text.replace(&link.run, "0f0f0f0f0f0f0f0f")).unwrap();
+    b.app.plan_tick_at(T0 + 24.0 * H);
+    assert!(!b.app.plan_running_at(T0 + 24.0 * H));
+    assert_eq!(b.run().steps[2].take, None);
+    let said = b.app.message.as_ref().map(|m| m.0.as_str());
+    assert!(
+        said.is_some_and(|m| m.contains("no Full Wind Positions Test from this run")),
+        "{said:?}"
     );
 }
 
@@ -1511,6 +1539,11 @@ fn opened_after_a_crash(from: &Path, to: &Path) -> TimegrapherApp {
             std::fs::copy(e.path(), to.join(e.file_name())).unwrap();
         }
     }
+    opened_in_place(to)
+}
+
+/// The take in `to`, opened in an app of its own.
+fn opened_in_place(to: &Path) -> TimegrapherApp {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.start_batch(to);
     let began = Instant::now();
@@ -4219,9 +4252,10 @@ fn a_test_with_a_rate_and_no_amplitude_goes_on() {
     assert!(b.run().steps[0].take.is_some() && b.run().stopped.is_none());
 }
 
-/// #3897, Felix 89: a plan asks nobody as it goes on to its next step, so
-/// the only copy of a step's take whose folder went is kept for the next
-/// start. One its take holds whole leaves nothing.
+/// #3897, Felix 89: a plan asks nobody as it goes on to its next step, and
+/// one whose take holds its sound whole leaves no copy. With the take's
+/// folder gone the plan stops, saying so and naming no take (#3960), and
+/// the only copy is kept as the Bench lets it go.
 #[test]
 fn a_step_whose_takes_folder_went_keeps_its_only_copy() {
     for gone in [false, true] {
@@ -4243,12 +4277,63 @@ fn a_step_whose_takes_folder_went_keeps_its_only_copy() {
         b.app.stop_test();
         let read = guided::tests::whole(guided::Test::new(), Some(3.0), None);
         b.app.bench.test.guided = Some(read);
-        b.until(T0, "the next step began", |a| a.plan_step() == Some(1));
+        if gone {
+            b.until(T0, "the plan stopped", |a| !a.plan_running_at(T0));
+            assert_eq!(b.run().steps[0].take, None, "no take there");
+            assert_eq!(b.run().steps[1].began, None, "went on");
+            let said = b.app.message.clone().unwrap().0;
+            assert_eq!(said, plan::words::take_not_saved_stopped(0));
+            b.app.new_session();
+        } else {
+            b.until(T0, "the next step began", |a| a.plan_step() == Some(1));
+        }
         let kept = crate::app::unsaved::kept_sounds(copy.parent().unwrap());
         let ours: Vec<_> = kept.iter().filter(|k| k.dir == copy).collect();
         assert_eq!(ours.len(), usize::from(gone), "{gone}");
         assert!(ours.iter().all(|k| k.duration_s >= Some(5.0)), "whole");
         let _ = std::fs::remove_dir_all(&copy);
+    }
+}
+
+/// A step whose last save fails, its folder still there, stops the plan
+/// too, a Positions Test's or a Cycle's: it is never marked done, its pane
+/// says why, and the run names the take the sound went into (#3960).
+#[test]
+fn a_step_whose_take_cant_be_saved_stops_the_plan() {
+    for (tag, plan) in [("test", four_steps()), ("cycle", six_for(1.0))] {
+        let mut b = bench(&format!("unsaved-{tag}"), &[plan]);
+        b.app.start_plan_at(T0);
+        b.until(T0, "it began", |a| {
+            a.guided_running() || a.reserve_running()
+        });
+        hear_run(&mut b, 70, 0, T0);
+        b.app.wait_for_save();
+        let take = b.app.bench.session.saved_to().unwrap().to_path_buf();
+        let file = take.join(timegrapher_core::take::MANIFEST);
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir_all(file.join("in its place")).unwrap();
+        if tag == "test" {
+            b.app.stop_test();
+            let read = guided::tests::whole(guided::Test::new(), Some(3.0), None);
+            b.app.bench.test.guided = Some(read);
+        }
+        let now = T0 + H;
+        b.until(now, "the plan stopped", |a| {
+            let run = &a.bench.test.plan_run.as_ref().unwrap().run;
+            run.stopped.is_some() || run.steps[0].ended.is_some()
+        });
+        let run = b.run();
+        assert!(
+            run.stopped.is_some() && run.steps[0].ended.is_none(),
+            "{tag}"
+        );
+        let name = take.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(run.steps[0].take, Some(name), "{tag}");
+        let why = plan::words::take_not_saved_stopped(0);
+        let rows = b.app.running_rows_at(now).unwrap();
+        assert_eq!(rows.stopped_why.as_deref(), Some(&*why), "{tag}");
+        assert_eq!(rows.rows[0].mark, None, "{tag}: never a tick");
+        assert!(b.app.take_lags(), "{tag}: still on the Bench");
     }
 }
 
