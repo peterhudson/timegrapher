@@ -28,12 +28,12 @@ pub const KEY: &str = "timegrapher-settings";
 const WHOLE_KEY: &str = "timegrapher-settings-whole";
 
 /// The layout in [`PaneSettings`]: the tree, and what goes with its tiles.
-const LAYOUT_KEYS: [&str; 3] = ["panes", "panes_dragged", "layout"];
+pub(crate) const LAYOUT_KEYS: [&str; 3] = ["panes", "panes_dragged", "layout"];
 
 /// Under [`WHOLE_KEY`], beside the settings: the card name each
 /// microphone kept by its USB port has under [`KEY`], as v1.2 reads no
 /// port and listens on the default microphone instead (#4017).
-const CARDS_KEY: &str = "mic_cards";
+pub(crate) const CARDS_KEY: &str = "mic_cards";
 
 /// The period marks' switches as the settings keep them (#1764).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -643,6 +643,46 @@ impl From<PoiseViews> for KeptPoiseViews {
             poise_views: Some([plot, dial]),
             poise_balance_view: Some(balance),
         }
+    }
+}
+
+/// The stations as [`Settings::stations`] lists `all` of them: none for one
+/// that `device`, `mic_set_up` and `setup_declined` hold whole, called by
+/// its number, in the first colour and on no stand.
+pub fn stations_listed(all: Vec<Station>) -> Vec<Station> {
+    let plain = |s: &Station| {
+        s.name == Station::default().name
+            && s.stand.is_none()
+            && s.colour.is_none_or(|c| c == Tape::ALL[0])
+    };
+    match all.as_slice() {
+        [only] if plain(only) => Vec::new(),
+        _ => all,
+    }
+}
+
+impl Settings {
+    /// These with every station in the list, one alone too.
+    pub fn with_every_station(&self) -> Settings {
+        let mut s = self.clone();
+        if s.stations.is_empty() {
+            s.stations.push(Station {
+                mic: s.device.clone(),
+                mic_set_up: s.mic_set_up,
+                setup_declined: s.setup_declined,
+                ..Station::default()
+            });
+        }
+        s
+    }
+
+    /// Hold the stations `all`, the first in its own keys too.
+    pub fn put_stations(&mut self, all: Vec<Station>) {
+        if let Some(first) = all.first() {
+            self.device = first.mic.clone();
+            (self.mic_set_up, self.setup_declined) = (first.mic_set_up, first.setup_declined);
+        }
+        self.stations = stations_listed(all);
     }
 }
 

@@ -404,7 +404,9 @@ fn analyse_figures(
 
     // Slices for the overview: about 400 over the run, 10 s to 10 min each.
     // A slice that is not whole (reaching into a gap, or with 2 s or more
-    // without beats) holds part of its span only and reads nothing.
+    // without beats) holds part of its span only and reads nothing. A rate
+    // stops at the cuts between its own beats, as `session` reads the same
+    // stretch: no beat count is sure across one (#4016).
     let slice_s = timing::slice_s(duration);
     let mut slices = Vec::new();
     let mut s = 0.0;
@@ -416,9 +418,15 @@ fn analyse_figures(
             bi += 1;
         }
         let whole = holes.whole(&beats, s, e, amp_w);
+        let heard = &beats[b0..bi];
+        let mut stops = Vec::new();
+        if whole {
+            stops = holes.fit_cuts(heard);
+            stops.retain(|c| heard[0].time < *c && *c < e);
+        }
         // Nor does one whose beats read span too little of it (#2833).
-        let w = (whole && timing::rests_on_enough(&beats[b0..bi], &[], slice_s))
-            .then(|| timing::fit(&beats[b0..bi], log.bph))
+        let w = (whole && timing::rests_on_enough(heard, &stops, slice_s))
+            .then(|| timing::fit_pieces(heard, log.bph, &stops))
             .flatten();
         let mut amps = Vec::new();
         while ai < at.len() && at[ai] < e {
@@ -1480,6 +1488,60 @@ mod tests {
         let single = timing::fit_pieces(&beats, 18000, &[100.0 - 1e-6]).unwrap();
         assert!((ours.rate_s_per_day - single.rate_s_per_day).abs() < 1e-9);
         assert!((ours.rate_s_per_day + 0.864).abs() < 0.01, "{ours:?}");
+    }
+
+    /// A slice's rate stops where more than 1 s goes by with no good beat,
+    /// as every rate does (#4016): a step there is no rate. 1.2 s without a
+    /// beat, the beats after it 60 ms late: a 10 s slice has none, a 20 s
+    /// one the rate of its longer side. The slices beside it read as with
+    /// no gap in the run.
+    #[test]
+    fn a_slices_rate_stops_at_a_gap_in_the_beats() {
+        let run = |duration_s: f64, late: f64| {
+            let beats = (0..(duration_s * 5.0) as i64).map(|index| {
+                let time = index as f64 * 0.2 * (1.0 - 1e-4) + 0.05;
+                let after = f64::from(u8::from(time > 205.0));
+                Beat {
+                    time: time + after * late,
+                    index,
+                    quality: 1.0,
+                }
+            });
+            let gap = 204.0..205.0 + late;
+            let log = BeatLog {
+                lock_template_kept: false,
+                rate_guessed: false,
+                other_rates: Vec::new(),
+                sample_rate: 48000,
+                duration_s,
+                bph: 18000,
+                lift_deg: 52.0,
+                escapement: Default::default(),
+                beats: beats
+                    .filter(|b| late == 0.0 || !gap.contains(&b.time))
+                    .collect(),
+                amplitude_windows: vec![],
+                clipped_beats: vec![],
+                clipped_samples: 0,
+                jumps: vec![],
+                sided: vec![],
+                by_count: vec![],
+                snippets: Vec::new(),
+                sound_answers: Vec::new(),
+            };
+            let r = analyse(&log, None, &LongConfig::default());
+            let rates = r.slices.iter().map(|s| s.rate_s_per_day);
+            rates.collect::<Vec<_>>()
+        };
+        for (duration_s, at, read) in [(400.0, 20, false), (8000.0, 10, true)] {
+            let (whole, cut) = (run(duration_s, 0.0), run(duration_s, 0.06));
+            assert!((whole[at].unwrap() - 8.64).abs() < 0.01, "{whole:?}");
+            assert_eq!(cut[at].is_some(), read, "{duration_s} s");
+            for (i, (w, c)) in whole.iter().zip(&cut).enumerate() {
+                let same = |c: f64| (w.unwrap() - c).abs() < 0.01;
+                assert!(c.map_or(i == at, same), "{i}: {c:?}");
+            }
+        }
     }
 
     /// 9600 s of sound with `beats` and 4800 windows of 2 s, the k-th with
