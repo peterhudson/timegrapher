@@ -1011,7 +1011,8 @@ fn fit_take(
         fit: overall,
         turned,
         figures,
-    } = crate::session::stretch_fits(beats, Some(bph), &cuts, &clear.iter().collect::<Vec<_>>());
+    } = crate::session::stretch_fits(beats, Some(bph), &cuts, &clear.iter().collect::<Vec<_>>())
+        .on_enough(beats, &cuts, duration - from_s);
     let residuals =
         timing::residuals_pieces(beats, &cuts).unwrap_or_else(|| vec![f64::NAN; beats.len()]);
     let part = crate::session::window_part_s(amplitude_windows);

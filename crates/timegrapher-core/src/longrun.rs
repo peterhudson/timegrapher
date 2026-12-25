@@ -283,7 +283,8 @@ fn analyse_figures(
     // residuals and the grids' piece starts all read this one list.
     let cuts = holes.fit_cuts(&beats);
     let duration = map(log.duration_s);
-    let mut overall = timing::fit_pieces(&beats, log.bph, &cuts);
+    let mut overall = timing::fit_pieces(&beats, log.bph, &cuts)
+        .filter(|_| timing::rests_on_enough(&beats, &cuts, duration));
     let turned = timing::sign_turns(&beats, log.bph, &cuts);
     let size = |v: f64| if turned { v.abs() } else { v };
     let residuals =
@@ -389,11 +390,10 @@ fn analyse_figures(
             bi += 1;
         }
         let whole = holes.whole(&beats, s, e, amp_w);
-        let w = if whole {
-            timing::fit(&beats[b0..bi], log.bph)
-        } else {
-            None
-        };
+        // Nor does one whose beats read span too little of it (#2833).
+        let w = (whole && timing::rests_on_enough(&beats[b0..bi], &[], slice_s))
+            .then(|| timing::fit(&beats[b0..bi], log.bph))
+            .flatten();
         let mut amps = Vec::new();
         while ai < at.len() && at[ai] < e {
             if at[ai] >= s && whole {

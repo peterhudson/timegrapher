@@ -996,6 +996,16 @@ pub struct StretchFits {
     pub figures: WindowFigures,
 }
 
+impl StretchFits {
+    /// These fits of `beats` cut at `cuts`, a reading over `over_s` seconds,
+    /// with no fit where it rests on too short a run of them
+    /// ([`timing::rests_on_enough`]), as live gives no figures then.
+    pub(crate) fn on_enough(mut self, beats: &[Beat], cuts: &[f64], over_s: f64) -> Self {
+        self.fit = (self.fit).filter(|_| timing::rests_on_enough(beats, cuts, over_s));
+        self
+    }
+}
+
 /// [`StretchFits`] of a stretch's `beats` (true time, in order) at `bph`,
 /// cut at `cuts`, and of its amplitude windows `wins`: the one way a
 /// reading of a stretch is fitted (#512).
@@ -1341,7 +1351,7 @@ pub(crate) fn measure_reading_joined(
         fit,
         turned,
         figures,
-    } = stretch_fits(&beats, Some(log.bph), &cuts, &amp);
+    } = stretch_fits(&beats, Some(log.bph), &cuts, &amp).on_enough(&beats, &cuts, to_s - from_s);
     let cells = window_cells(&holes, log.duration_s, part, from_s, to_s);
     let figures = floor_figures(figures, &amp, cells);
     let amps: Vec<f64> = amp.iter().filter_map(|w| w.mean()).collect();
@@ -3590,5 +3600,53 @@ mod reading_coverage_tests {
             assert_eq!(whole.windows_used, first.windows_used + last.windows_used);
         }
         assert_eq!(masked.coverage.amplitude.windows_in_span, 20);
+    }
+
+    /// A reading over 18 s whose good beats span under 4 s is fitted on
+    /// none of them, in `session` and `long` alike, as live gives none
+    /// (Norm 119 on #2833); from 4 s on it does, and so does a reading
+    /// under 10 s.
+    #[test]
+    fn a_saved_reading_on_a_short_fit_gives_no_rate() {
+        let audio = crate::synth::generate(
+            &crate::synth::SynthConfig {
+                duration_s: 30.0,
+                ..Default::default()
+            },
+            |_| 280.0,
+            |_| 0.0,
+        );
+        let sc = crate::stream::StreamConfig::default();
+        let whole = crate::stream::analyze_samples(&audio.samples, audio.sample_rate, &sc);
+        let good_over = |s: f64| {
+            let mut log = whole.clone();
+            for b in &mut log.beats {
+                if !(12.0..12.0 + s).contains(&b.time) {
+                    b.quality = 0.0;
+                }
+            }
+            log
+        };
+        let read = |s: f64, to: f64| {
+            let m = super::measure(&good_over(s), None, 11.0, to);
+            assert!(m.beats_fitted > 0 || m.rate_s_per_day.is_none(), "{m:?}");
+            m.beats_fitted > 0
+        };
+        assert!(!read(3.5, 29.0));
+        assert!(read(4.5, 29.0));
+        assert!(read(3.5, 20.0), "9 s is no long reading");
+        // `long`, of the same watch heard but for one slice of 10 s.
+        let slices = |s: f64| {
+            let mut log = whole.clone();
+            for b in &mut log.beats {
+                if (10.0..20.0).contains(&b.time) && !(12.0..12.0 + s).contains(&b.time) {
+                    b.quality = 0.0;
+                }
+            }
+            let r = crate::longrun::analyse(&log, None, &Default::default());
+            (r.slices.iter().map(|s| s.rate_s_per_day.is_some())).collect::<Vec<_>>()
+        };
+        assert_eq!(slices(3.5), [true, false, true]);
+        assert_eq!(slices(4.5), [true, true, true]);
     }
 }
