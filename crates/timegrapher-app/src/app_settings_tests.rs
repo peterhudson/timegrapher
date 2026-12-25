@@ -6,6 +6,7 @@ use super::tests::{
     opened_recording, painted_text, save_failure_fixture, screen, synthetic, themed,
 };
 use super::*;
+use timegrapher_core::synth::{generate, SynthConfig};
 
 /// The first launch asks which microphone; once one is set up (or has
 /// opened), every launch starts Quick Listen, unless Listen When the
@@ -1572,6 +1573,130 @@ fn the_strips_readings_follow_the_clock_and_the_average() {
     let _ = app.strip_trend(70.0, 100.0, 5.0);
     let _ = strip_a_step_on(&mut app, 2.0);
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// 100 s of a synthetic watch opened from its file, and the same just
+/// stopped, each with no run for the strip.
+fn opened_and_just_stopped(name: &str) -> [(TimegrapherApp, PathBuf); 2] {
+    let cfg = SynthConfig {
+        duration_s: 100.0,
+        rate_s_per_day: 20.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    let base = |how: &str| {
+        let dir = std::env::temp_dir().join(format!("otg-{name}-{how}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    };
+    let (dir, live) = (base("opened"), base("stopped"));
+    let file = dir.join("take.wav");
+    timegrapher_core::audio::write_wav(&file, &audio).unwrap();
+    let opened = super::tests::reopened(&file);
+    assert!(opened.stopped_take().is_none());
+    let stopped = super::whole_tests::stopped_listened(&live, &audio, |_| {});
+    let mut both = [(opened, dir), (stopped, live)];
+    for (app, _) in &mut both {
+        assert!(!app.running());
+        app.bench.results.trend.clear();
+    }
+    both
+}
+
+/// Dragged back a step, a stopped or opened take works out only the one
+/// reading come into view: the others stand, and are what working every
+/// one out again gives. All of the window's again at each step left the
+/// strip of a long take jerking behind the mouse (#4295).
+#[test]
+fn dragged_back_a_stopped_take_keeps_the_readings_still_in_view() {
+    for (mut app, dir) in opened_and_just_stopped("dragged") {
+        let average_s = app.bench.take.average_s;
+        let (first, step) = app.strip_trend(60.0, 85.0, average_s);
+        // Marked, so one worked out again shows.
+        for (p, _) in &mut app.bench.results.strip_points.as_mut().unwrap().1 {
+            p.amplitude_deg = Some(-1.0);
+        }
+        let (back, _) = app.strip_trend(60.0 - step, 85.0 - step, average_s);
+        assert_eq!(back.len(), first.len());
+        assert_ne!(back[0].amplitude_deg, Some(-1.0));
+        assert!(back[1..].iter().all(|p| p.amplitude_deg == Some(-1.0)));
+        // Unmarked, they are what working every one out again gives.
+        app.bench.results.strip_points = None;
+        let _ = app.strip_trend(60.0, 85.0, average_s);
+        let (kept, _) = app.strip_trend(60.0 - step, 85.0 - step, average_s);
+        app.bench.results.strip_points = None;
+        let (fresh, _) = app.strip_trend(60.0 - step, 85.0 - step, average_s);
+        assert_eq!(kept, fresh);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// Whatever the readings rest on, changed between two steps of a drag, on
+/// a take opened and one just stopped: the strip shows the new ones at
+/// once, and again once the take is read at it, never one kept from before
+/// (#4295).
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test's clock fixture, not a take being opened"
+)]
+fn each_change_to_a_stopped_take_shows_on_the_strip_at_once() {
+    type Change = (&'static str, fn(&mut TimegrapherApp));
+    let changes: [Change; 8] = [
+        ("Average Over", |a| a.set_average(20.0)),
+        ("lift angle", |a| a.set_lift(45.0)),
+        ("mask", |a| a.set_masked(vec![(65.0, 72.0)])),
+        ("mask off", |a| a.set_masked(Vec::new())),
+        ("clock", |a| {
+            let clock = timegrapher_core::clock::ClockFit::fixed(50.0, 40.0);
+            a.put_take_clock(Some(clock), None);
+        }),
+        ("Length", |a| a.bench.panes_view.strip.span_s = 250.0),
+        ("calibre", |a| a.set_calibre("ETA 2892-A2".into())),
+        ("beat rate", |a| a.change_bph(Some(21_600))),
+    ];
+    for (mut app, dir) in opened_and_just_stopped("changed") {
+        app.bench.panes_view.strip.span_s = 25.0;
+        // The strip's readings a step of a drag further back, which are
+        // what working every one out again gives.
+        let mut end = 90.0;
+        let mut drag = |app: &mut TimegrapherApp, name: &str| {
+            app.bench.results.trend.clear();
+            end -= 1.0;
+            let from = end - app.bench.panes_view.strip.span_s;
+            let average_s = app.bench.take.average_s;
+            let kept = app.strip_trend(from, end, average_s);
+            app.bench.results.strip_points = None;
+            let fresh = app.strip_trend(from, end, average_s);
+            assert_eq!(format!("{kept:?}"), format!("{fresh:?}"), "{name}");
+            fresh
+        };
+        let mut was = drag(&mut app, "as read");
+        for (name, change) in changes {
+            // A stopped take's clock comes with its own read.
+            if name == "clock" && app.stopped_take().is_some() {
+                continue;
+            }
+            change(&mut app);
+            drag(&mut app, name);
+            let start = Instant::now();
+            loop {
+                app.poll();
+                app.poll_stop_read();
+                if app.bench.recording.batch.is_none() && app.stop_read_waits().is_none() {
+                    break;
+                }
+                assert!(start.elapsed() < Duration::from_secs(120), "{name}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let now = drag(&mut app, name);
+            let same = |p: &TrendPoint| was.0.iter().any(|w| w == p);
+            let moved = now.0.iter().any(|p| p.t > 64.0 && !same(p));
+            assert!(moved || now.1 != was.1, "{name} moves nothing here");
+            was = now;
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
 
 /// Listening for 100 s of a synthetic watch, with no run for the strip.
