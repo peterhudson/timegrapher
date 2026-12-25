@@ -3084,3 +3084,108 @@ fn a_damaged_watch_asked_for_by_name_is_not_said_to_be_missing() {
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+/// The file `p` held open as a virus scan holds one just written, so
+/// Windows moves neither it nor its folder, and let go of after 0.3 s.
+#[cfg(windows)]
+pub(crate) fn held_for_a_moment(p: &Path) -> std::thread::JoinHandle<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    // FILE_SHARE_READ and FILE_SHARE_WRITE, not FILE_SHARE_DELETE.
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(3)
+        .open(p)
+        .unwrap();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        drop(held);
+    })
+}
+
+/// A library with one watch, and beside it a take from outside with one
+/// file of sound: what the tests of a file held open move (#4258). Gives
+/// the scratch folder, the library, the watch's id and the take.
+#[cfg(windows)]
+fn to_be_held(name: &str) -> (PathBuf, Library, String, PathBuf) {
+    let base = scratch(name);
+    let mut lib = Library::create(&base.join("Watches")).unwrap();
+    lib.add(&Watch::new("DayDate")).unwrap();
+    let id = lib.watches[0].watch.id.clone();
+    let t = base.join("2026-11-13 22.45 Dial Up");
+    take(&t, &[(HELD, "DU")], 1, "2026-11-14T05:45:12Z");
+    (base, lib, id, t)
+}
+
+/// The sound file of [`to_be_held`]'s take.
+#[cfg(windows)]
+const HELD: &str = "take_part01-001.flac";
+
+/// When the file `p` was made: a move keeps it, a copy is made anew.
+#[cfg(windows)]
+fn made(p: &Path) -> std::time::SystemTime {
+    fs::metadata(p).unwrap().created().unwrap()
+}
+
+/// A take added by moving it in while a virus scan holds its sound is
+/// moved, with no copy to make (#4258).
+#[cfg(windows)]
+#[test]
+fn a_take_held_for_a_moment_is_moved_in_not_copied() {
+    let (base, mut lib, id, t) = to_be_held("held-add");
+    let held = held_for_a_moment(&t.join(HELD));
+    let plan = lib.plan_add(&t, &id, false).unwrap();
+    held.join().unwrap();
+    assert!(plan.moved().is_some_and(|to| to.join(HELD).is_file()));
+    drop(lib);
+    fs::remove_dir_all(&base).unwrap();
+}
+
+/// A take moved to a watch, or back to Unsorted Takes, while a virus scan
+/// holds its sound is moved (#4258).
+#[cfg(windows)]
+#[test]
+fn a_take_held_for_a_moment_moves_to_another_watch() {
+    let (base, mut lib, id, t) = to_be_held("held-move");
+    let (t, _) = lib.add_take(&t, &id, true).unwrap();
+    let held = held_for_a_moment(&t.join(HELD));
+    let to = lib.unfile_take(&t).unwrap();
+    held.join().unwrap();
+    assert!(to.join(HELD).is_file() && !t.exists());
+    drop(lib);
+    fs::remove_dir_all(&base).unwrap();
+}
+
+/// The Watches folder moved while a virus scan holds a file in it is
+/// moved, not copied (#4258).
+#[cfg(windows)]
+#[test]
+fn a_watches_folder_held_for_a_moment_is_moved_not_copied() {
+    let (base, mut lib, id, t) = to_be_held("held-library");
+    let (t, _) = lib.add_take(&t, &id, true).unwrap();
+    let (root, to) = (lib.root.clone(), base.join("Moved"));
+    let at = to.join(t.strip_prefix(&root).unwrap());
+    drop(lib);
+    let first = made(&t.join(HELD));
+    let held = held_for_a_moment(&t.join(HELD));
+    assert_eq!(move_library(&root, &to), Ok(None));
+    held.join().unwrap();
+    assert_eq!(made(&at.join(HELD)), first);
+    fs::remove_dir_all(&base).unwrap();
+}
+
+/// Keep Analysis Only while a virus scan holds the take's sound goes
+/// through (#4258).
+#[cfg(windows)]
+#[test]
+fn a_take_held_for_a_moment_is_kept_as_its_analysis() {
+    let (base, mut lib, id, t) = to_be_held("held-kept");
+    let (t, _) = lib.add_take(&t, &id, true).unwrap();
+    let kept = crate::analysis_take::kept_beside(&t);
+    kept_at(&kept);
+    let held = held_for_a_moment(&t.join(HELD));
+    assert_eq!(lib.put_kept(&t, &kept, &take_stamp(&t)), Ok(None));
+    held.join().unwrap();
+    assert!(crate::analysis_take::is_analysis_only(&t) && !kept.exists());
+    drop(lib);
+    fs::remove_dir_all(&base).unwrap();
+}

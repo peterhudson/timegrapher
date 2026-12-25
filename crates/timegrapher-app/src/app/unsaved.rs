@@ -702,4 +702,25 @@ mod tests {
         assert!(!kept[0].notice().contains(" long"), "{}", kept[0].notice());
         let _ = std::fs::remove_dir_all(&base);
     }
+
+    /// Kept sound moved while a virus scan holds it is waited for, not
+    /// copied, which would make its files anew (#4258).
+    #[cfg(windows)]
+    #[test]
+    fn kept_sound_held_open_for_a_moment_is_moved_not_copied() {
+        let base = std::env::temp_dir().join(format!("otg-kept-held-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (dir, to) = (base.join("kept"), base.join("mine"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        let sound = dir.join("audio-001.wav");
+        std::fs::write(&sound, "sound").unwrap();
+        let made = |p: &Path| std::fs::metadata(p).unwrap().created().unwrap();
+        let first = made(&sound);
+        let held = crate::settings_file::tests::held_for_a_moment(&sound, 1);
+        let moved = move_kept(&dir, &to).unwrap();
+        held.join().unwrap();
+        assert_eq!(made(&moved.join("audio-001.wav")), first);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 }

@@ -2850,7 +2850,7 @@ pub use reading::*;
 
 #[cfg(test)]
 #[path = "library_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 #[path = "library_take_over_tests.rs"]

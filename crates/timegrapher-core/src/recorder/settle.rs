@@ -151,3 +151,20 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+/// Throwaway: what Windows says of a folder moved to another disk.
+#[cfg(windows)]
+#[test]
+fn throwaway_what_another_disk_says() {
+    let d = std::env::temp_dir().join("otg-disk-probe");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("a"), "a").unwrap();
+    let mut said = format!("from {}", d.display());
+    for l in ["C", "D", "E"] {
+        let to = format!("{l}:\\otg-disk-probe-to");
+        let r = std::fs::rename(&d, &to);
+        said += &format!("; {to}: {r:?}");
+        let _ = std::fs::rename(&to, &d);
+    }
+    panic!("{said}");
+}
