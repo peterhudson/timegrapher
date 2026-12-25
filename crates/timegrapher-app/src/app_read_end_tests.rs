@@ -399,6 +399,10 @@ fn a_test_cut_short_shows_its_last_positions_own_figures() {
 /// once, those of an engine that kept nothing (#4274). Another beat rate
 /// reads the sound again, tested with the takes just stopped.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a clock made up for the test, not a take's"
+)]
 fn each_change_to_an_opened_take_shows_on_its_cards_at_once() {
     let dir = take("changed", &entry("DU", ""));
     let mut app = reopened(&dir);
