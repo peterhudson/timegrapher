@@ -1496,7 +1496,7 @@ impl PendingSave {
             if file == take::MANIFEST {
                 fs::write(
                     update.staged.join(file),
-                    crate::take_note::carried(&self.dest, bytes),
+                    crate::take_note::carried(&self.dest, bytes)?,
                 )?;
                 continue;
             }

@@ -88,15 +88,37 @@ fn a_save_carries_the_takes_note() {
     let dest = scratch("carried");
     let new = b"watch = \"Pepsi\"\n\n[[recording]]\nfile = \".\"\nposition = \"DD\"\n";
     // No session file there yet, then one with no note.
-    assert_eq!(carried(&dest, new), new.to_vec());
+    assert_eq!(carried(&dest, new).unwrap(), new.to_vec());
     std::fs::write(dest.join(take::MANIFEST), FILE).unwrap();
-    assert_eq!(carried(&dest, new), new.to_vec());
+    assert_eq!(carried(&dest, new).unwrap(), new.to_vec());
     set_take_notes(&dest, "Serviced").unwrap();
-    let out = String::from_utf8(carried(&dest, new)).unwrap();
+    let out = String::from_utf8(carried(&dest, new).unwrap()).unwrap();
     let m: Manifest = toml::from_str(&out).unwrap();
     assert_eq!(take_notes(&m).as_deref(), Some("Serviced"));
     assert_eq!(m.recordings[0].position.as_deref(), Some("DD"));
     let own = b"notes = \"its own\"\n";
-    assert_eq!(carried(&dest, own), own.to_vec());
+    assert_eq!(carried(&dest, own).unwrap(), own.to_vec());
+    let _ = std::fs::remove_dir_all(&dest);
+}
+
+/// A save into a take whose session file is there but can't be read is
+/// refused, naming the file, so the note in it is never lost (#4004).
+#[test]
+fn a_save_over_a_session_file_it_cant_read_is_refused() {
+    let dest = scratch("carried-unread");
+    let file = dest.join(take::MANIFEST);
+    let new = b"watch = \"Pepsi\"\n";
+    for unread in [
+        &b"notes = \"Serviced\"\nbph = [\n"[..],
+        b"notes = \"\xff\"\n",
+    ] {
+        std::fs::write(&file, unread).unwrap();
+        let e = carried(&dest, new).unwrap_err().to_string();
+        assert!(e.contains(&file.display().to_string()), "{e}");
+    }
+    // One with keys this version doesn't know keeps its note.
+    std::fs::write(&file, "notes = \"Serviced\"\nlater = 1\n").unwrap();
+    let out = String::from_utf8(carried(&dest, new).unwrap()).unwrap();
+    assert!(out.contains("notes = \"Serviced\""), "{out}");
     let _ = std::fs::remove_dir_all(&dest);
 }

@@ -6,6 +6,7 @@
 
 use crate::session::Manifest;
 use crate::take;
+use std::io;
 use std::path::Path;
 
 /// The note on a take, as its session file gives it: none where it has
@@ -53,22 +54,36 @@ fn set_top(doc: &mut toml_edit::DocumentMut, notes: &str) {
 /// with the note the take there has carried over, when `new` gives none:
 /// a save of the take from the Bench, made from what the Bench holds,
 /// keeps a note written on it in Watches since (#2222). `new` as it is
-/// where `dest` has no note or `new` can't be read.
-pub(crate) fn carried(dest: &Path, new: &[u8]) -> Vec<u8> {
-    let Some(note) = read_take_notes(dest) else {
-        return new.to_vec();
+/// where `dest` has no session file or no note, or `new` can't be read.
+/// An error where the one there can't be read, waiting for it as every
+/// other save does: it may hold a note the save would lose (#4004).
+pub(crate) fn carried(dest: &Path, new: &[u8]) -> io::Result<Vec<u8>> {
+    let file = dest.join(take::MANIFEST);
+    let failed = |e: &dyn std::fmt::Display| {
+        format!("{} can't be read, and may hold a note: {e}", file.display())
+    };
+    let there: toml_edit::DocumentMut = match crate::recorder::read_settled(&file) {
+        Ok(text) => {
+            (text.parse()).map_err(|e: toml_edit::TomlError| io::Error::other(failed(&e)))?
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(new.to_vec()),
+        Err(e) => return Err(io::Error::new(e.kind(), failed(&e))),
+    };
+    let note = there.get("notes").and_then(|n| n.as_str());
+    let Some(note) = note.filter(|n| !n.trim().is_empty()) else {
+        return Ok(new.to_vec());
     };
     let Some(mut doc) = std::str::from_utf8(new)
         .ok()
         .and_then(|t| t.parse::<toml_edit::DocumentMut>().ok())
     else {
-        return new.to_vec();
+        return Ok(new.to_vec());
     };
     if doc.get("notes").is_some() {
-        return new.to_vec();
+        return Ok(new.to_vec());
     }
-    set_top(&mut doc, &note);
-    doc.to_string().into_bytes()
+    set_top(&mut doc, note);
+    Ok(doc.to_string().into_bytes())
 }
 
 #[cfg(test)]
