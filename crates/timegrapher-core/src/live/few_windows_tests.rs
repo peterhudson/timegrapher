@@ -168,6 +168,8 @@ fn no_amplitude_says_how_few_windows_found_it() {
     let long = |found| said(two_minutes(last(60, found)).reading_at(119.9, 120.0));
     assert_eq!(long(5), of("5", 60, 120, 6));
     assert_eq!(long(6), None);
+    // Nor where no figure is given yet: still listening.
+    assert_eq!(said(minute(|_| None).reading_at(6.0, 10.0)), None);
 }
 
 /// An average that holds more windows than the minute is read from its
