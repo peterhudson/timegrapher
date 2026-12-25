@@ -5,9 +5,9 @@ ordinary USB timegrapher microphone stand with two serial bus servos
 fitted between its base and its microphone. Build one like it and Set Up
 takes it step by step ([chapter 3c](03c-motorised-stand.md)).
 
-This page lists what the reference stand is made of and how it goes
-together. **Not yet in this guide:** photographs, a step-by-step build,
-and files for printed parts.
+This page lists its parts and how they go together. The project's
+[build tutorial](https://opentimegrapher.org/blog/2026-12-09-servo-stand/)
+takes the build step by step, with photographs.
 
 ![The reference stand as Set Up draws it at 6 Down, seen from the front and a little to one side: the U-shaped base, the riser, the two servos, the silver tube upright with its brass cap at the top and the cradle below it, the watch's dial toward you](images/reference-stand.png)
 
@@ -16,16 +16,17 @@ front. In the app, drag it to turn it.
 
 ## What It Is Made Of
 
-| Part | What it is |
-| --- | --- |
-| **The microphone stand** | A USB timegrapher stand: a silver tube with the microphone, a brass cap at one end and a cradle with a contact pickup and a spring clamp at the other, on a U-shaped tube base with an upright riser at its back. As bought, one M6 × 75 mm bolt holds the tube's tapped hole to the riser. The servos go in its place. |
-| **Two servos** | Feetech STS3215 serial bus servos, the 12 V version (30 kg·cm, ST-3215-C018). Both must be the same voltage version, because they share one supply. |
-| **A controller** | A USB board for Feetech bus servos, such as Feetech's URT-2, set to TTL. One board drives both servos on one chained cable. |
-| **A power supply** | 12 V, at least 3 A: each servo can draw up to 2.7 A when it stalls. |
-| **Brackets and screws** | One bracket fixes the rotation servo on the riser, one fixes the tilt servo to the rotation servo's horn, and one holds the silver tube on the tilt servo's horn; the servos' own horns and screws. |
+| Part | How many | About (US$) | What to get |
+| --- | --- | --- | --- |
+| **Microphone stand** | 1 | 80 | A USB timegrapher stand: a silver tube with a brass cap at one end and a cradle with a contact pickup and a spring clamp at the other, on a U-shaped tube base with an upright riser at its back. Sold under many names: search AliExpress or eBay for "USB timegrapher microphone". |
+| **Servo** | 2 | 60 the pair | Feetech STS3215, the 12 V, 30 kg·cm version, model [ST-3215-C018](https://www.feetechrc.com/525603.html). There is a 7.4 V STS3215 too: both servos must be the 12 V one, because they share one supply. |
+| **Controller** | 1 | 5 to 12 | Waveshare Serial Bus Servo Driver Board, [Bus Servo Adapter (A), SKU 25514](https://www.waveshare.com/product/modules/motors-servos/drivers/bus-servo-adapter-a.htm). One board drives both servos on one chained cable. |
+| **Brackets** | One ZJZH-0007, two ZJZH-0008 | 18 | Aluminium brackets for the STS3215, usually sold as a pack of one each of ZJZH-0007, 0008 and 0009, so buy [two packs](https://www.amazon.ca/dp/B0GVLSJ6TG). If you can't find them, have them made from these [CAD files on GrabCAD](https://grabcad.com/library/u_shaped-brackets-for-feetech-sts3215-1). |
+| **Power supply** | 1 | 22 | 12 V, at least 3 A, with a 5.5 × 2.1 mm plug, positive in the centre, such as [Pololu's](https://www.pololu.com/product/1774). Each servo can draw up to 2.7 A when it stalls. |
+| **Spacers and M6 hardware** | | | Spacers 44 mm tall in all, such as two of 22 mm; an M6 × 110 mm bolt and a nut, for the riser; a short M6 bolt, such as 10 mm, for the silver tube. |
 
-Roughly, in December 2026: about US$100 for the servos and about US$70
-for the stand.
+About US$190 in December 2026, plus the spacers and bolts, before
+shipping and tax.
 
 ## How It Goes Together
 

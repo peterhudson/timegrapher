@@ -367,7 +367,7 @@ fn positions_painted_on_a_take_are_saved_to_it() {
     let want = format!(
         "# A hand-written note\nwatch = \"Test\"\nlift = 52.0\n\n{}\n{}\n{}\n\
          [[recording]]\nfile = \"other.wav\"\nposition = \"CD\"\n\n\
-         [[recorded]]\nposition = \"DU\"\nstart_s = 20.0\n",
+         [[recorded]]\nfile = \"take.wav\"\nposition = \"DU\"\nstart_s = 20.0\n",
         entry("DU", "start_s = 10.0\nend_s = 10.0\nsettle_s = 0.0", true),
         entry("CU", "start_s = 10.0\nend_s = 40.0\nsettle_s = 0.0", false),
         entry("DU", "start_s = 40.0\nsettle_s = 0.0", false),
@@ -405,6 +405,90 @@ fn positions_painted_on_a_take_are_saved_to_it() {
     assert!(text.contains("start_s = 20.0"), "{text}");
     assert!(!text.contains("[[recorded]]"), "{text}");
     assert_eq!(text.matches("take.wav").count(), 1, "{text}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Two recordings of one folder, each opened by itself and painted, keep
+/// what was recorded under each: painted one after the other, or both open
+/// at once (#3961). Remove Painting on one brings its own positions back
+/// and leaves the other's record. A list that names no recording, as files
+/// had it before, is still each's.
+#[test]
+fn two_recordings_of_a_folder_keep_their_own_recorded_positions() {
+    use Position::{CrownUp, DialDown, DialUp};
+    let base = std::env::temp_dir().join(format!("otg-two-recorded-{}", std::process::id()));
+    let start = |tag: &str, more: &str| {
+        let dir = base.join(tag);
+        std::fs::create_dir_all(&dir).unwrap();
+        let entry =
+            |f: &str, p: &str| format!("[[recording]]\nfile = \"{f}\"\nposition = \"{p}\"\n\n");
+        let text = entry("du.wav", "DU") + &entry("dd.wav", "DD") + more;
+        std::fs::write(dir.join(MANIFEST), text).unwrap();
+        for f in ["du.wav", "dd.wav"] {
+            drop(opened_recording(&dir, f, 40.0));
+        }
+        dir
+    };
+    let paint = |app: &mut TimegrapherApp| {
+        app.bench.take.brush = Some(CrownUp);
+        app.paint_position(24.0, 30.0);
+        app.save_marks();
+        assert!(!app.marks_unsaved(), "{:?}", app.message);
+    };
+    let recorded = |dir: &Path| {
+        let text = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+        let m: Manifest = toml::from_str(&text).unwrap();
+        let mut each: Vec<_> = (m.recorded.into_iter())
+            .map(|r| (r.file.unwrap_or_default(), r.position, r.start_s))
+            .collect();
+        each.sort_by(|a, b| a.0.cmp(&b.0));
+        each
+    };
+    let of = |f: &str, p: &str| (f.to_string(), p.to_string(), Some(20.0));
+    let both = [of("dd.wav", "DD"), of("du.wav", "DU")];
+    for at_once in [false, true] {
+        let dir = start(&format!("two-{at_once}"), "");
+        let mut du = reopened(&dir.join("du.wav"));
+        let early = at_once.then(|| reopened(&dir.join("dd.wav")));
+        paint(&mut du);
+        let mut dd = early.unwrap_or_else(|| reopened(&dir.join("dd.wav")));
+        assert_eq!(dd.bench.session.recorded(), None, "not painted");
+        paint(&mut dd);
+        assert_eq!(recorded(&dir), both, "{at_once}");
+        for (f, was) in [("du.wav", DialUp), ("dd.wav", DialDown)] {
+            let mut again = reopened(&dir.join(f));
+            assert_eq!(
+                again.bench.session.stretches(),
+                [(0.0, was), (24.0, CrownUp), (30.0, was)]
+            );
+            again.remove_painting(26.0);
+            assert_eq!(again.bench.session.stretches(), [(0.0, was)]);
+            assert_eq!(again.bench.session.settles(), [(0.0, 20.0)]);
+            if f == "dd.wav" {
+                again.save_marks();
+            }
+        }
+        assert_eq!(recorded(&dir), both[1..], "{at_once}");
+    }
+    let dir = start(
+        "before",
+        // dd.wav listed twice, as a recording of two positions is.
+        "[[recording]]\nfile = \"dd.wav\"\nposition = \"CU\"\nstart_s = 35.0\n\n\
+         [[recorded]]\nposition = \"DD\"\nstart_s = 20.0\n",
+    );
+    paint(&mut reopened(&dir.join("du.wav")));
+    let named = recorded(&dir);
+    assert_eq!(named[0], of("dd.wav", "DD"));
+    assert!(named[1..].iter().all(|r| r.0 == "du.wav"), "{named:?}");
+    // Where the session file lists one recording it is named nowhere, so
+    // builds from before this one read it.
+    let one = base.join("one");
+    std::fs::create_dir_all(&one).unwrap();
+    let text = "[[recording]]\nfile = \"du.wav\"\nposition = \"DU\"\n";
+    std::fs::write(one.join(MANIFEST), text).unwrap();
+    drop(opened_recording(&one, "du.wav", 40.0));
+    paint(&mut reopened(&one.join("du.wav")));
+    assert_eq!(recorded(&one), [of("", "DU")]);
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -1229,12 +1313,8 @@ fn cards_near_the_end(
     let mut each = Vec::new();
     for &average in averages {
         let words = says(&mut stopped, average);
-        // Opened, a silence can leave the reading at the last beat before
-        // it, with figures (2 s left).
         let same = says(&mut opened, average);
-        if !(silent && left == 2.0 && average == 10.0) {
-            assert_eq!(same, words, "{bph} {silent} {left} {average}");
-        }
+        assert_eq!(same, words, "{bph} {silent} {left} {average}");
         each.push(words);
     }
     let _ = std::fs::remove_dir_all(dir);
@@ -1291,4 +1371,474 @@ fn silence_after_a_mask_is_not_too_few_beats_in_a_row() {
         assert_eq!(app.card_reading().and_then(|r| r.amplitude_deg), None);
     }
     let _ = std::fs::remove_dir_all(base);
+}
+
+/// A take of `seconds` in Unsorted Takes of a new Watches folder, opened
+/// by this copy of the app: the scratch folder, the Watches folder and the
+/// take's.
+fn take_in_watches(label: &str, seconds: f64) -> (PathBuf, PathBuf, PathBuf) {
+    let base = std::env::temp_dir().join(format!("tg-app-{label}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("Timegrapher Data");
+    drop(library::Library::create(&root).unwrap());
+    let take = (root.join(library::UNSORTED))
+        .join(library::TAKES)
+        .join("run");
+    std::fs::create_dir_all(&take).unwrap();
+    let cfg = SynthConfig {
+        duration_s: seconds,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    timegrapher_core::audio::write_wav(&take.join("take.wav"), &audio).unwrap();
+    let file = "lift = 52.0\n\n[[recording]]\nfile = \".\"\nposition = \"DU\"\n\
+                masked = [[2.0, 4.0]]\n";
+    std::fs::write(take.join(MANIFEST), file).unwrap();
+    (base, root, take)
+}
+
+fn opened_in(root: &Path, take: &Path) -> TimegrapherApp {
+    let mut app = reopened(take);
+    app.use_library(Some(root.to_owned()));
+    app
+}
+
+fn masks_on_disk(take: &Path) -> Vec<[f64; 2]> {
+    let (_, entries) = read_manifest(take).unwrap().unwrap();
+    entries[0].masked.clone()
+}
+
+/// `app` once it has found the Watches folder let go of twice running.
+fn taken_over(app: &mut TimegrapherApp) {
+    let ctx = egui::Context::default();
+    for _ in 0..2 {
+        app.take_over_asked = None;
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.take_over_library(ctx));
+    }
+    assert!(matches!(&app.library, Ok(Some(l)) if l.read_only.is_none()));
+}
+
+/// Read until the take being opened is on show.
+fn read_whole(app: &mut TimegrapherApp) {
+    let t = Instant::now();
+    while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
+        app.poll();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(app.bench.recording.live.is_some(), "{:?}", app.message);
+}
+
+/// Masks can't be saved on a take while Keep Analysis Only reads its
+/// sound, on any tab: the status bar says why, they stay unsaved, and
+/// they are saved into the kept take once it is done (#3998).
+#[test]
+fn masks_wait_while_only_the_analysis_is_kept() {
+    let (base, root, take) = take_in_watches("mask-in-keep", 30.0);
+    let mut app = opened_in(&root, &take);
+    app.answer_take_ask(watches::Ask::Keep {
+        take: take.clone(),
+        bytes: 0,
+        sound: 0,
+    });
+    assert!(app.bench.keeping.take_keep.is_some(), "{:?}", app.message);
+    let before = std::fs::read(take.join(MANIFEST)).unwrap();
+    app.mask(10.0, 12.0);
+    app.save_marks();
+    let (said, error) = app.message.clone().unwrap();
+    assert!(error && said.contains("sound is being removed"), "{said}");
+    assert!(app.marks_unsaved());
+    assert_eq!(std::fs::read(take.join(MANIFEST)).unwrap(), before);
+    let t = Instant::now();
+    while app.bench.keeping.take_keep.is_some() && t.elapsed().as_secs() < 120 {
+        app.poll_take_keep();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!take.join("take.wav").exists(), "{:?}", app.message);
+    app.save_marks();
+    assert!(!app.marks_unsaved(), "{:?}", app.message);
+    assert_eq!(masks_on_disk(&take), [[2.0, 4.0], [10.0, 12.0]]);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The same while a take from outside is copied into a watch: a mask is
+/// refused, then saved into the watch's copy, the original as it was
+/// (#4022).
+#[test]
+fn masks_wait_while_their_take_is_copied_into_a_watch() {
+    let (base, root, take) = take_in_watches("mask-in-copy", 30.0);
+    let from = base.join("outside");
+    std::fs::rename(&take, &from).unwrap();
+    let mut lib = library::Library::open(&root).unwrap();
+    lib.add(&library::Watch::new("Pepsi")).unwrap();
+    let id = lib.find("Pepsi").unwrap().watch.id.clone();
+    drop(lib);
+    let mut app = opened_in(&root, &from);
+    app.start_take_add(from.clone(), id, true);
+    assert!(app.bench.keeping.take_add.is_some(), "{:?}", app.message);
+    let before = std::fs::read(from.join(MANIFEST)).unwrap();
+    app.mask(10.0, 12.0);
+    app.save_marks();
+    let (said, error) = app.message.clone().unwrap();
+    assert!(error && said.contains("copied into a watch"), "{said}");
+    assert!(app.marks_unsaved());
+    let t = Instant::now();
+    while app.bench.keeping.take_add.is_some() && t.elapsed().as_secs() < 120 {
+        app.poll_take_add();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let copy = PathBuf::from(&app.bench.keeping.opened_path);
+    assert!(copy.starts_with(&root), "{copy:?}, {:?}", app.message);
+    assert!(app.marks_unsaved(), "not counted as saved");
+    app.save_marks();
+    assert_eq!(masks_on_disk(&copy), [[2.0, 4.0], [10.0, 12.0]]);
+    assert_eq!(std::fs::read(from.join(MANIFEST)).unwrap(), before);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Two copies of the app have a take open, and the one that could save
+/// ends. The other, with nothing changed on it, shows what was saved,
+/// masks and positions, on a tab not on show too (#3999).
+#[test]
+fn a_copy_that_takes_over_shows_what_the_other_saved() {
+    let (base, root, take) = take_in_watches("marks-shown", 30.0);
+    let mut a = opened_in(&root, &take);
+    let mut b = opened_in(&root, &take);
+    let mut c = TimegrapherApp::with_devices(Vec::new(), None);
+    c.use_library(Some(root.clone()));
+    c.open_take_tab(take.clone());
+    read_whole(&mut c);
+    c.tab_pressed(tabs::TabPress::Bench(0));
+    assert_eq!((c.bench_count(), c.shown_at), (2, 0));
+    a.set_masked(vec![(10.0, 12.0)]);
+    a.save_marks();
+    assert!(!a.marks_unsaved(), "{:?}", a.message);
+    drop(a);
+    taken_over(&mut b);
+    assert_eq!(b.bench.take.masked, [(10.0, 12.0)]);
+    assert!(!b.marks_unsaved() && b.bench.recording.batch.is_none());
+    b.bench.take.brush = Some(Position::CrownUp);
+    b.paint_position(15.0, 30.0);
+    b.save_marks();
+    assert!(!b.marks_unsaved(), "{:?}", b.message);
+    // What it showed at the takeover is not another's any more.
+    assert!(!b.message.clone().unwrap().0.contains("another copy"));
+    let painted = b.bench.session.stretches();
+    drop(b);
+    taken_over(&mut c);
+    assert!(c
+        .with_bench(1, |c| {
+            read_whole(c);
+            let (said, _) = c.message.clone().unwrap();
+            assert!(said.contains("another copy of the app saved"), "{said}");
+            assert_eq!(c.bench.take.masked, [(10.0, 12.0)]);
+            assert_eq!(c.bench.session.stretches(), painted);
+            assert!(!c.marks_unsaved());
+        })
+        .is_some());
+    drop(c);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Marks changed in both copies: Save keeps the masks each added, and those
+/// each brought back stay brought back. Positions painted in both are
+/// refused with the reason and stay unsaved, nothing written (#3999).
+#[test]
+fn a_save_after_a_takeover_keeps_what_the_other_copy_saved() {
+    let (base, root, take) = take_in_watches("marks-joined", 30.0);
+    let mut a = opened_in(&root, &take);
+    let mut b = opened_in(&root, &take);
+    let mut c = opened_in(&root, &take);
+    let mut d = opened_in(&root, &take);
+    d.set_masked(vec![(25.0, 26.0)]);
+    b.set_masked(vec![(2.0, 4.0), (20.0, 22.0)]);
+    c.bench.take.brush = Some(Position::CrownDown);
+    c.paint_position(15.0, 30.0);
+    a.set_masked(vec![(10.0, 12.0)]);
+    a.save_marks();
+    drop(a);
+    taken_over(&mut b);
+    assert!(b.marks_unsaved(), "its own stay as they are");
+    b.save_marks();
+    let (said, error) = b.message.clone().unwrap();
+    assert!(!error && said.contains("another copy"), "{said}");
+    assert!(!b.marks_unsaved());
+    assert_eq!(masks_on_disk(&take), [[10.0, 12.0], [20.0, 22.0]]);
+    // Its next save has nothing of another's to say.
+    b.bench.take.brush = Some(Position::CrownUp);
+    b.paint_position(15.0, 30.0);
+    b.save_marks();
+    assert!(!b.message.clone().unwrap().0.contains("another copy"));
+    let painted = b.bench.session.stretches();
+    drop(b);
+    taken_over(&mut c);
+    let before = std::fs::read(take.join(MANIFEST)).unwrap();
+    c.save_marks();
+    let (said, error) = c.message.clone().unwrap();
+    assert!(
+        error && said.contains("Couldn't save the positions"),
+        "{said}"
+    );
+    assert!(c.marks_unsaved());
+    assert_eq!(std::fs::read(take.join(MANIFEST)).unwrap(), before);
+    drop(c);
+    // Only its masks changed: the positions saved since are read, and what
+    // it said of them is still said after.
+    taken_over(&mut d);
+    d.save_marks();
+    read_whole(&mut d);
+    let (said, error) = d.message.clone().unwrap();
+    assert!(!error && said.contains("another copy"), "{said}");
+    assert_eq!(d.bench.session.stretches(), painted);
+    assert!(!d.marks_unsaved());
+    assert_eq!(
+        masks_on_disk(&take),
+        [[10.0, 12.0], [20.0, 22.0], [25.0, 26.0]]
+    );
+    drop(d);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Read again at another beat rate after the other copy saved: what is on
+/// show is still the file as it was first opened, so a Save after the
+/// takeover keeps the other copy's mask with its own (#3999).
+#[test]
+fn a_take_read_again_before_the_takeover_keeps_the_other_copys_masks() {
+    let (base, root, take) = take_in_watches("marks-reread", 30.0);
+    let mut a = opened_in(&root, &take);
+    let mut b = opened_in(&root, &take);
+    a.set_masked(vec![(10.0, 12.0)]);
+    a.save_marks();
+    assert!(!a.marks_unsaved(), "{:?}", a.message);
+    drop(a);
+    b.change_bph(Some(21600));
+    assert!(b.bench.recording.batch.is_some(), "{:?}", b.message);
+    read_whole(&mut b);
+    b.set_masked(vec![(2.0, 4.0), (20.0, 22.0)]);
+    taken_over(&mut b);
+    b.save_marks();
+    assert!(!b.marks_unsaved(), "{:?}", b.message);
+    assert_eq!(masks_on_disk(&take), [[10.0, 12.0], [20.0, 22.0]]);
+    drop(b);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A recording with no session file, open in both copies: the first save
+/// makes one, and the other copy's Save after the takeover keeps the mask
+/// in it (#3999).
+#[test]
+fn a_session_file_the_other_copy_made_keeps_its_masks() {
+    let (base, root, take) = take_in_watches("marks-first-file", 30.0);
+    std::fs::remove_file(take.join(MANIFEST)).unwrap();
+    let mut a = opened_in(&root, &take);
+    let mut b = opened_in(&root, &take);
+    a.set_masked(vec![(10.0, 12.0)]);
+    a.save_marks();
+    assert!(!a.marks_unsaved(), "{:?}", a.message);
+    drop(a);
+    b.set_masked(vec![(20.0, 22.0)]);
+    taken_over(&mut b);
+    b.save_marks();
+    read_whole(&mut b);
+    assert!(!b.marks_unsaved(), "{:?}", b.message);
+    assert_eq!(masks_on_disk(&take), [[10.0, 12.0], [20.0, 22.0]]);
+    drop(b);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Where the take can't be read again after a Save beside the other copy's
+/// positions, those are still not the ones on show: positions painted here
+/// next are refused, never written over them (#3999).
+#[test]
+fn a_save_that_cant_read_the_take_again_keeps_the_other_copys_positions() {
+    let (base, root, take) = take_in_watches("marks-unread", 30.0);
+    let mut a = opened_in(&root, &take);
+    let mut b = opened_in(&root, &take);
+    a.bench.take.brush = Some(Position::CrownUp);
+    a.paint_position(15.0, 30.0);
+    a.save_marks();
+    assert!(!a.marks_unsaved(), "{:?}", a.message);
+    drop(a);
+    b.set_masked(vec![(20.0, 22.0)]);
+    taken_over(&mut b);
+    // Its sound is out of reach for a moment.
+    let away = base.join("away.wav");
+    std::fs::rename(take.join("take.wav"), &away).unwrap();
+    b.save_marks();
+    assert!(b.bench.recording.batch.is_none(), "{:?}", b.message);
+    assert_eq!(masks_on_disk(&take)[..1], [[20.0, 22.0]]);
+    // Its own mask, taken out again, goes from the file too.
+    b.set_masked(Vec::new());
+    b.save_marks();
+    assert!(masks_on_disk(&take).is_empty());
+    std::fs::rename(&away, take.join("take.wav")).unwrap();
+    let before = std::fs::read(take.join(MANIFEST)).unwrap();
+    b.bench.take.brush = Some(Position::CrownDown);
+    b.paint_position(0.0, 10.0);
+    b.save_marks();
+    let (said, error) = b.message.clone().unwrap();
+    assert!(error && said.contains("another copy"), "{said}");
+    assert_eq!(std::fs::read(take.join(MANIFEST)).unwrap(), before);
+    drop(b);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A take read again at another beat rate has nothing to save for that, and
+/// a Save before the reading ends is refused: its positions, and those
+/// painted before it, are there after it, however often the rate was
+/// changed (#4072).
+#[test]
+fn a_save_while_a_take_is_read_again_keeps_its_positions() {
+    let (base, root, take) = take_in_watches("marks-reading", 30.0);
+    let mut app = opened_in(&root, &take);
+    app.bench.take.brush = Some(Position::CrownUp);
+    app.paint_position(15.0, 30.0);
+    app.save_marks();
+    assert!(!app.marks_unsaved(), "{:?}", app.message);
+    let saved = || std::fs::read(take.join(MANIFEST)).unwrap();
+    let (before, shown) = (saved(), app.bench.session.stretches());
+    assert_eq!(shown.len(), 2);
+    app.change_bph(Some(21600));
+    app.change_bph(Some(18000));
+    assert!(app.bench.recording.batch.is_some(), "{:?}", app.message);
+    assert!(!app.marks_unsaved(), "a new rate is nothing to save");
+    app.save_marks();
+    let (said, error) = app.message.clone().unwrap();
+    assert!(error && said.contains("being read again"), "{said}");
+    read_whole(&mut app);
+    assert_eq!((saved(), app.bench.session.stretches()), (before, shown));
+    assert!(!app.marks_unsaved());
+
+    // Painted before the rate is changed: still to save, during and after.
+    app.bench.take.brush = Some(Position::CrownDown);
+    app.paint_position(20.0, 30.0);
+    let shown = app.bench.session.stretches();
+    app.change_bph(None);
+    assert!(app.marks_unsaved());
+    read_whole(&mut app);
+    assert_eq!(app.bench.session.stretches(), shown);
+
+    // A reading that was cancelled leaves nothing on show to save.
+    let before = saved();
+    app.change_bph(Some(21600));
+    app.bench.recording.batch = None;
+    app.save_marks();
+    let (said, error) = app.message.clone().unwrap();
+    assert!(error && said.contains("Open it again"), "{said}");
+    assert_eq!(saved(), before);
+    app.change_bph(None);
+    read_whole(&mut app);
+    assert_eq!(app.bench.session.stretches(), shown);
+
+    // One that can't be read again stays on show, and can be saved.
+    let (sound, away) = (take.join("take.wav"), base.join("away.wav"));
+    std::fs::rename(&sound, &away).unwrap();
+    app.change_bph(Some(21600));
+    assert!(app.bench.recording.batch.is_none(), "{:?}", app.message);
+    std::fs::rename(&away, &sound).unwrap();
+    app.save_marks();
+    assert!(!app.marks_unsaved(), "{:?}", app.message);
+    drop(app);
+    let app = opened_in(&root, &take);
+    assert_eq!(app.bench.session.stretches(), shown);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A take of 30 s: Dial Up, then Crown Up from 15 s.
+fn two_position_take(name: &str) -> PathBuf {
+    let take = std::env::temp_dir().join(format!("tg-app-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&take);
+    std::fs::create_dir_all(&take).unwrap();
+    let cfg = SynthConfig {
+        duration_s: 30.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    timegrapher_core::audio::write_wav(&take.join("take.wav"), &audio).unwrap();
+    let file = "lift = 52.0\n\n[[recording]]\nfile = \".\"\nposition = \"DU\"\nend_s = 15.0\n\n\
+                [[recording]]\nfile = \".\"\nposition = \"CU\"\nstart_s = 15.0\n";
+    std::fs::write(take.join(MANIFEST), file).unwrap();
+    take
+}
+
+/// The beat rate changed again while the take is read for the first change (#4078).
+#[test]
+fn two_rate_changes_keep_the_positions() {
+    let take = two_position_take("two-rates");
+    let mut app = reopened(&take);
+    let before = app.positions_now();
+    app.change_bph(Some(21600));
+    assert!(app.bench.recording.batch.is_some());
+    app.change_bph(Some(28800));
+    read_whole(&mut app);
+    let _ = std::fs::remove_dir_all(&take);
+    assert_eq!(app.positions_now(), before);
+    assert!(!app.marks_unsaved());
+}
+
+/// The lift angle changed: nothing is reset, nothing counts as changed.
+#[test]
+fn a_lift_change_keeps_the_positions() {
+    let take = two_position_take("lift");
+    let mut app = reopened(&take);
+    let before = app.positions_now();
+    app.set_lift(48.0);
+    let _ = std::fs::remove_dir_all(&take);
+    assert_eq!(app.positions_now(), before);
+    assert!(!app.marks_unsaved());
+}
+
+/// A reading that is refused (the sound is gone for now) leaves no
+/// positions carried.
+#[test]
+fn a_refused_reading_leaves_nothing_carried() {
+    let take = two_position_take("refused");
+    let mut app = reopened(&take);
+    std::fs::rename(take.join("take.wav"), take.join("take.gone")).unwrap();
+    app.change_bph(Some(21600));
+    let _ = std::fs::remove_dir_all(&take);
+    assert!(app.bench.recording.batch.is_none());
+    assert!(app.bench.take.carried_positions.is_none());
+}
+
+/// The second change refused while the first is still being read.
+#[test]
+fn a_second_change_refused_keeps_the_positions() {
+    let take = two_position_take("second-refused");
+    let mut app = reopened(&take);
+    // Painted and not saved, so not to be had from the file.
+    app.bench.take.brush = Some(Position::CrownDown);
+    app.paint_position(20.0, 30.0);
+    let before = app.positions_now();
+    app.change_bph(Some(21600));
+    // Its sound stays where it is: the first reading may not have it yet.
+    let file = std::fs::read(take.join(MANIFEST)).unwrap();
+    std::fs::write(take.join(MANIFEST), "[[").unwrap();
+    app.change_bph(Some(28800));
+    std::fs::write(take.join(MANIFEST), file).unwrap();
+    assert!(app.bench.recording.batch.is_some());
+    read_whole(&mut app);
+    let _ = std::fs::remove_dir_all(&take);
+    assert_eq!(app.positions_now(), before, "{:?}", app.message);
+    assert!(app.marks_unsaved());
+}
+
+/// The beat rate changed while the take is still opening: it has the
+/// positions of its session file, and those painted next are to be saved
+/// (#4078).
+#[test]
+fn a_rate_change_while_a_take_opens_keeps_its_positions() {
+    let take = two_position_take("opening-rate");
+    let mut app = reopened(&take);
+    let before = app.positions_now();
+    assert!(app.start_batch(&take));
+    app.change_bph(Some(21600));
+    assert!(app.bench.recording.batch.is_some());
+    read_whole(&mut app);
+    assert_eq!(app.positions_now(), before);
+    assert!(!app.marks_unsaved());
+    app.bench.take.brush = Some(Position::CrownDown);
+    app.paint_position(20.0, 30.0);
+    assert!(app.marks_unsaved());
+    let _ = std::fs::remove_dir_all(&take);
 }

@@ -12,13 +12,16 @@ use timegrapher_core::measure;
 /// settles in while listening, with the seconds left as the cards count
 /// them (none stopped, opened or in a guided test); every stretch that
 /// ended within its Settle (start, end and position, as
-/// `Session::ended_in_settle` gives them); the Settle, seconds; and the
+/// `Session::ended_in_settle` gives them); whether the settle isn't
+/// counted yet (`uncounted`), the stand turning or held; the Settle,
+/// seconds; and the
 /// notes a motorised stand kept with the take on readings it flagged
 /// (#3053), for under its table; and whether the take is a Positions
 /// Test's, opened again, whose table shows as the test's did (#2348).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct FreeMarks {
     pub settling: Option<(session::Position, f64)>,
+    pub uncounted: bool,
     pub ended: Vec<(f64, f64, session::Position)>,
     pub settle_s: f64,
     pub stand_notes: Vec<StandNote>,
@@ -32,6 +35,14 @@ impl FreeMarks {
         self.settling
             .filter(|(p, _)| kind.row_label(*p) == label)
             .map(|(_, left)| left)
+    }
+
+    /// The hover of a settling row's Duration cell, `left_s` seconds left.
+    pub(crate) fn settling_hover(&self, left_s: f64) -> String {
+        match self.uncounted {
+            true => measure::SETTLE_NOT_COUNTED.into(),
+            false => settling_cell(left_s).1,
+        }
     }
 
     /// Where the first stretch of the row named `label` in a `kind` table
@@ -107,12 +118,12 @@ impl Unread {
 }
 
 /// A read row's Duration cell, `w` wide: its time `d`, or while its stop
-/// settles again, `left` seconds counted down, with core's hover (#2966).
-pub(super) fn duration_cell(ui: &mut egui::Ui, w: f32, (d, left): (String, Option<f64>)) {
+/// settles again, `left` seconds counted down and its hover (#2966).
+pub(super) fn duration_cell(ui: &mut egui::Ui, w: f32, (d, left): (String, Option<(f64, String)>)) {
     let pal = theme::pal(ui);
     match left {
-        Some(left) => {
-            let (words, hover) = settling_cell(left);
+        Some((left, hover)) => {
+            let words = settling_cell(left).0;
             right_in(ui, w, words, false, pal.text_secondary).on_hover_text(hover);
         }
         None => {
@@ -123,9 +134,13 @@ pub(super) fn duration_cell(ui: &mut egui::Ui, w: f32, (d, left): (String, Optio
 
 /// A free take's Dynamic Poise row with no reading (#2966): its name
 /// greyed only where not marked, its Duration cell saying what it has
-/// (`u`), and "Under 10 s" in Rate where marked under 10 s, as This Take's
+/// (`u`, of the marks `m`), and "Under 10 s" in Rate where marked under 10 s, as This Take's
 /// row says each.
-pub(super) fn free_pending_row(ui: &mut egui::Ui, (label, c): (String, &Cols), u: Unread) {
+pub(super) fn free_pending_row(
+    ui: &mut egui::Ui,
+    (label, c): (String, &Cols),
+    (u, m): (Unread, &FreeMarks),
+) {
     let pal = theme::pal(ui);
     let name_ink = if u == Unread::NotMarked {
         pal.text_tertiary
@@ -146,7 +161,7 @@ pub(super) fn free_pending_row(ui: &mut egui::Ui, (label, c): (String, &Cols), u
     let w = c.dur.unwrap_or(c.rate);
     let cell = right_in(ui, w, u.duration(), false, d_ink);
     if let Unread::Settling(left) = u {
-        cell.on_hover_text(settling_cell(left).1);
+        cell.on_hover_text(m.settling_hover(left));
     }
     // Rate, From Average, Amplitude and Beat Error: "Under 10 s" in Rate
     // where marked under 10 s, the rest empty.

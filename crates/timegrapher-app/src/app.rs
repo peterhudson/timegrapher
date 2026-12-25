@@ -73,7 +73,7 @@ mod keeping;
 mod kept_analysis;
 mod unsaved;
 mod watches_view;
-use unsaved::{kept_sounds, move_kept, KeptSound};
+use unsaved::{kept_sounds, move_kept, take_name, KeptSound};
 mod library_folder;
 mod listen_card;
 mod revision;
@@ -150,7 +150,7 @@ use dock::{mend_tabs, put_in_place};
 use pane_export::PaneExport;
 use pane_room::keep_room;
 use readouts::day_of;
-use session_marks::save_marks_to_take;
+use session_marks::{marks_in, save_marks_to_take, FileMarks};
 use take_io::Opened;
 
 /// The A and B sides' sounds.
@@ -808,7 +808,7 @@ const FIXED_IN_TEST: &str = "Fixed while the test runs.";
 /// what to do about it (#4021).
 const RATE_KEPT: &str =
     "An Analysis Only test keeps the beat rate it started with. Stop the test, \
-     set the beat rate and start it again.";
+     press New Test, set the beat rate and start it.";
 const NEW_SESSION_HINT: &str = "Clear everything and start again with the next watch or position. \
      Listening carries on into the new session, unless closing the kept sound fails. Unsaved \
      sound is asked about first, except a Quick Listen's, which goes without a question.";
@@ -1635,6 +1635,9 @@ pub struct TimegrapherApp {
     updates: crate::update::Updates,
     /// What an earlier run left unsaved, and its crash (#3685).
     last_run: unsaved::LastRun,
+    /// The Watches folder and the count of stations at the last frame,
+    /// and whether Settings was open.
+    settings_were: Option<(Option<PathBuf>, usize, bool)>,
     update_dialog: Option<dialogs::UpdateDialog>,
     /// Look for a newer release each time the app starts.
     check_at_start: bool,
@@ -1709,6 +1712,9 @@ pub struct TimegrapherApp {
     theme: egui::ThemePreference,
 
     message: Option<(String, bool)>,
+    /// The tab whose bench said the message; None for the app's own
+    /// ([`Self::message_here`]).
+    message_from: Option<tabs::TabOf>,
     /// The last message saying a stand stopped what listened
     /// ([`Self::stand_error`]).
     stand_said: Option<String>,
@@ -1952,6 +1958,7 @@ impl TimegrapherApp {
             report: ReportDialog::default(),
             updates: Default::default(),
             last_run: Default::default(),
+            settings_were: None,
             update_dialog: None,
             check_at_start: true,
             keep_awake: true,
@@ -1987,6 +1994,7 @@ impl TimegrapherApp {
             agc_on: Vec::new(),
             usb_whine_on: Vec::new(),
             message: None,
+            message_from: None,
             stand_said: None,
         };
         if let Some(f) = file {
@@ -3221,7 +3229,7 @@ impl eframe::App for TimegrapherApp {
         self.catch_esc(raw_input);
     }
 
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         crate::frame_built();
         let esc = self.e_stop_if_pressed();
         let was_working = self.repaint_every().is_some();
@@ -3283,10 +3291,12 @@ impl eframe::App for TimegrapherApp {
         self.take_ask_dialog(ctx);
         self.take_note_dialog(ctx);
         self.move_when_read();
+        self.keep_when_saved();
         self.reread_library_on_focus(ctx);
         self.take_over_library(ctx);
         self.report_ui(ctx);
         self.report_save_asked();
+        self.save_settings_that_cannot_wait(frame.storage_mut());
         self.e_stop_over_the_frame(esc);
         theme::popups_above_dialogs(ctx);
         self.draw_again(ctx, was_working);

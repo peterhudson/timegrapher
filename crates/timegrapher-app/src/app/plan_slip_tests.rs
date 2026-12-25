@@ -490,7 +490,7 @@ fn a_step_held_for_a_time_notices_a_slip() {
         .collect();
     assert_eq!(kept, [true, false, true]);
     // Its time is still up by the clock, its take kept.
-    b.until(T0 + 5.0 * H, "the step ended", |a| {
+    b.until_within(T0 + 5.0 * H, "the step ended", 120, |a| {
         let r = a.bench.test.plan_run.as_ref().unwrap();
         r.run.steps[0].take.is_some()
     });
@@ -1154,6 +1154,69 @@ fn a_crash_before_the_stand_first_arrives_leaves_no_position() {
                 "{which}: {first:?} of {began}"
             );
         }
+    }
+}
+
+/// The Analysis Only run's take as a crash leaves it once its parts hold
+/// `to_s` seconds, opened.
+fn crashed_analysis(b: &mut Bench, tag: &str, to_s: f64) -> TimegrapherApp {
+    let rec = b.app.bench.session.recorder.as_ref().unwrap();
+    let (from, to) = (rec.dir().to_path_buf(), b.base.join(tag));
+    // Its parts are written on a thread of their own.
+    crate::app::e_stop::tests::wait("no part kept", || {
+        timegrapher_core::checkpoint::length_s(&from).is_ok_and(|s| s >= to_s)
+    });
+    crate::app::unsaved::copy_tree(&from, &to).unwrap();
+    opened_in_place(&to)
+}
+
+/// #3890, Felix 89 and Vernon 412: so does one of a run kept as its
+/// analysis alone, still turning or still asking when it is cut off, long
+/// after it began; and one after it arrives names it, the time before
+/// masked.
+#[test]
+fn an_analysis_only_run_cut_off_before_its_stand_arrives_leaves_no_position() {
+    for asks in [true, false] {
+        let mut b = bench(&format!("analysis-crash-{asks}"), &[cycle(HOURS)]);
+        known(&mut b);
+        let release = Arc::new(AtomicBool::new(false));
+        match asks {
+            true => open_fakes_unconfirmed(&b.log),
+            false => open_fakes_holding(&b.log, CorePosition::CH, &release),
+        }
+        b.timings(5.0, 20.0);
+        b.app.bench.test.reserve_keep_sound = false;
+        crate::app::kept_analysis::EVERY_S.with(|e| e.set(Some(20.0)));
+        b.app.start_plan_at(T0);
+        b.until(T0, "the run began", |a| a.reserve_running());
+        crate::app::kept_analysis::EVERY_S.with(|e| e.set(None));
+        hear_run(&mut b, 130, 0, T0);
+        assert!(b.app.kept_running(), "no sound written");
+        // The mask on the disk runs ahead of what is heard.
+        let rec = b.app.bench.session.recorder.as_ref().unwrap();
+        let (m, _) = read_manifest(rec.dir()).unwrap().unwrap();
+        let (to, heard) = (m.recordings[0].masked[0][1], b.app.heard_now().unwrap());
+        assert!(to >= heard, "masked to {to} of {heard}");
+        nowhere(&crashed_analysis(&mut b, "before", 40.0), "before");
+        if asks {
+            continue;
+        }
+        release.store(true, Ordering::Relaxed);
+        hear_on(&mut b, "never in Dial Up", |a| a.reserve_visits().is_some());
+        let heard = b.app.heard_s().round() as usize;
+        hear_run_on(&mut b, heard, 130, 0, T0);
+        let began = b.app.bench.test.reserve.as_ref().unwrap().began_s;
+        let app = crashed_analysis(&mut b, "after", began + 20.0);
+        assert!(!app.names_no_position());
+        let dir = b.base.join("after");
+        let m = read_manifest(&dir).unwrap().unwrap().0;
+        assert_eq!(m.recordings[0].position.as_deref(), Some("DU"));
+        assert_eq!(app.reserve_visits().unwrap()[0].position, "DU");
+        let first = app.bench.take.masked.first().copied().unwrap();
+        assert!(
+            first.0 <= 0.0 && (first.1 - began).abs() < 1.5,
+            "{first:?} of {began}"
+        );
     }
 }
 

@@ -54,7 +54,7 @@ pub fn amplitude_deg(unlock_to_drop_s: f64, osc_period_s: f64, lift_deg: f64) ->
 /// The start of a template the noise floor is read on, seconds: its
 /// median is the floor and its spread the noise, and sound 1 is looked for
 /// only after it.
-const FLOOR_S: f64 = 0.003;
+pub(crate) const FLOOR_S: f64 = 0.003;
 
 /// Landmarks of one template, in samples from its start.
 #[derive(Debug, Clone, Copy)]

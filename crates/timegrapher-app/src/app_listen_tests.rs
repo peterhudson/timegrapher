@@ -1695,6 +1695,61 @@ fn a_take_that_couldnt_be_added_to_is_not_saved() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// The whole Watches folder moved away while a take records into it: it
+/// isn't made again, as one no later start can read. The status bar says
+/// that the sound isn't saved, a Stop's save says why, and once the folder
+/// is back the take is saved whole (#3989).
+#[test]
+fn a_watches_folder_moved_while_recording_is_not_made_again() {
+    let (mut app, base, take, _tx) = recording_into_its_take("root-moved", |_| {});
+    let (root, away) = (base.join("Timegrapher Data"), base.join("away"));
+    std::fs::rename(&root, &away).unwrap();
+    let r = app.bench.session.recorder.as_mut().unwrap();
+    r.write(&silence(6, 300)).unwrap();
+    app.stream_tick();
+    app.wait_for_save();
+    assert!(!root.exists(), "made again");
+    let (text, hover) = status_now(&app);
+    assert_eq!(text, "Not saved", "{:?}", app.message);
+    assert!(hover.contains("tried again in a minute"), "{hover}");
+    let said = app.message.take().unwrap().0;
+    assert!(said.contains("isn't there any more"), "{said}");
+    app.stop_listening();
+    app.wait_for_save();
+    assert!(!root.exists(), "made again at the Stop");
+    assert_eq!(status_now(&app).0, "Not saved");
+    let said = app.message.take().unwrap().0;
+    assert!(said.starts_with("Saving the recording failed"), "{said}");
+    std::fs::rename(&away, &root).unwrap();
+    app.save_again();
+    app.wait_for_save();
+    assert!(!app.take_lags(), "{:?}", app.message);
+    assert_eq!(app.unsaved_s(), 0.0);
+    assert_eq!(app.bench.session.saved_to(), Some(take.as_path()));
+    let kept = timegrapher_core::audio::load(&take.join("audio-001.wav")).unwrap();
+    assert_eq!(kept.samples.len(), 9 * 48000, "the whole sound");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A Save… into another folder that fails, at once or part way, says so,
+/// and the take stays saved in its own (Felix 88 on #4020).
+#[test]
+fn a_failed_save_elsewhere_leaves_the_take_saved() {
+    let (mut app, base, take, _tx) = recording_into_its_take("elsewhere-fails", |_| {});
+    app.save_into(&base.join("gone").join("away"));
+    assert!(app.bench.keeping.saving.is_none());
+    let said = app.message.take().unwrap().0;
+    assert!(said.starts_with("Saving the recording failed"), "{said}");
+    assert_eq!(status_now(&app).0, "Saved");
+    let other = base.join("other").join("a take");
+    app.save_failed(Streamed::No, &other, "no space left".into());
+    assert_eq!(status_now(&app).0, "Saved");
+    assert!(!app.take_lags());
+    app.save_failed(Streamed::No, &take, "no space left".into());
+    assert_eq!(status_now(&app).0, "Not saved");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// #3897, Walter 299: the window closed on a take whose folder went a
 /// moment before. Its last save fails, so the quit asks, and no answer is
 /// taken as given: whatever ends the app then, the only copy stays.
@@ -1845,6 +1900,133 @@ fn a_take_deleted_with_its_hours_while_recorded_into_cant_be_saved() {
     app.wait_for_save();
     assert!(app.message.is_none(), "{:?}", app.message);
     assert_eq!(status_now(&app).0, "Saved");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A take's folder moved while it is recorded into, an hour in it alone:
+/// whatever the question before the rest of the sound goes is answered,
+/// the rest is kept for the next start to offer back, and the question
+/// says so and where the folder goes back to (#4033). Before, Don't Save
+/// and Quit Without Saving deleted it, and nothing else could be pressed.
+/// Put back, it saves, and an answer lets it go as ever.
+#[test]
+fn the_rest_of_a_take_moved_while_recorded_into_is_never_thrown_away() {
+    type End = fn(&mut TimegrapherApp);
+    let dont_save: End = |a| {
+        a.may_let_go();
+        a.reset_session(48000, "another".into())
+    };
+    let quit: End = |a| a.bench_exit(true);
+    for (tag, end, back) in [
+        ("dont-save", dont_save, false),
+        ("quit", quit, false),
+        ("back-dont-save", dont_save, true),
+        ("back-quit", quit, true),
+    ] {
+        let (mut app, base, take, _tx) = recording_into_its_take(&format!("rest-{tag}"), |r| {
+            r.write(&silence(2, 100)).unwrap();
+            r.pause().unwrap();
+            r.resume("test");
+        });
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while app.bench.session.recorder.as_ref().unwrap().releasing() {
+            assert!(std::time::Instant::now() < until, "let go in time");
+            app.tidy_recording();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let aside = base.join("aside");
+        std::fs::rename(&take, &aside).unwrap();
+        let r = app.bench.session.recorder.as_mut().unwrap();
+        r.write(&silence(6, 300)).unwrap();
+        app.stop_listening();
+        app.wait_for_save();
+        window_back(&mut app);
+        assert!(app.needs_save_confirmation(), "{tag}: asked");
+        let said = app.confirm_text(None, false, false);
+        assert!(said.ends_with(&take.display().to_string()), "{said}");
+        assert!(said.contains("is kept, and offered again"), "{said}");
+        assert!(app.close_bench_text().contains(&said), "Remove Station");
+        if back {
+            std::fs::rename(&aside, &take).unwrap();
+            window_back(&mut app);
+            app.save_again();
+            app.wait_for_save();
+            assert!(!app.needs_save_confirmation(), "{:?}", app.message);
+        }
+        end(&mut app);
+        let found = unsaved::kept_sounds(&base.join("unsaved"));
+        let partial: Vec<_> = found.iter().map(|k| k.partial).collect();
+        assert_eq!(partial, vec![true; usize::from(!back)], "{tag}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// Its folder put back once the app has quit, the next start doesn't call
+/// that rest a copy of a take that lacks it (Walter 303 on #4067).
+#[test]
+fn the_rest_of_a_take_put_back_after_quitting_is_no_spare_copy() {
+    let (mut app, base, take, _tx) = recording_into_its_take("rest-back-later", |r| {
+        r.write(&silence(2, 100)).unwrap();
+        r.pause().unwrap();
+        r.resume("test");
+    });
+    // As it goes, so the note of its take is written.
+    let r = app.bench.session.recorder.as_mut().unwrap();
+    r.write(&silence(6, 200)).unwrap();
+    app.stream_tick();
+    app.wait_for_save();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while app.bench.session.recorder.as_ref().unwrap().releasing() {
+        assert!(std::time::Instant::now() < until, "let go in time");
+        app.tidy_recording();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let left = base.join("unsaved");
+    let note = timegrapher_core::recorder::STREAMED_TO;
+    let dir = app.recording_dir().unwrap();
+    assert!(dir.join(note).is_file(), "as it goes");
+    let aside = base.join("aside");
+    std::fs::rename(&take, &aside).unwrap();
+    let r = app.bench.session.recorder.as_mut().unwrap();
+    r.write(&silence(30, 300)).unwrap();
+    app.bench_exit(true);
+    std::fs::rename(&aside, &take).unwrap();
+    let back = kept_sounds(&left);
+    assert_eq!(back[0].streamed_to.as_deref(), Some(take.as_path()));
+    let said = back[0].notice();
+    assert!(said.contains("the take there lacks 0:3"), "{said}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Its take holding every second, there is no rest to keep: the take moved
+/// then, nothing says there is (#4033).
+#[test]
+fn a_take_moved_once_it_holds_every_second_leaves_no_rest() {
+    let base = std::env::temp_dir().join(format!("otg-no-rest-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let info = TimegrapherApp::with_devices(Vec::new(), None).info("", 48000, 16);
+    let mut r = Recorder::start(&base.join("unsaved"), info).unwrap();
+    r.keep_saved_hours_in_copy();
+    r.write(&silence(2, 100)).unwrap();
+    r.pause().unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.session.listen();
+    app.bench.session.recorder = Some(r);
+    let take = base.join("saved");
+    app.save_into(&take);
+    app.wait_for_save();
+    let take = app.bench.session.saved_to().expect("saved").to_path_buf();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while app.bench.session.recorder.as_ref().unwrap().releasing() {
+        assert!(std::time::Instant::now() < until, "let go in time");
+        app.tidy_recording();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    std::fs::rename(&take, base.join("aside")).unwrap();
+    let r = app.bench.session.recorder.as_ref().unwrap();
+    assert!(!r.hours_reachable(), "the take alone held it");
+    assert_eq!(app.rest_left(), None);
+    drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }
 

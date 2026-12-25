@@ -41,8 +41,8 @@ pub(super) struct Keeping {
     pub(super) analysis_save: Option<AnalysisSave>,
     /// Saving the session's sound, while the copy is written.
     pub(super) saving: Option<Saving>,
-    /// When a save of a take recording into its folder last failed, until
-    /// the next is tried.
+    /// When a save of the take last failed, until one works: a take
+    /// recording into its folder tries again a minute later.
     pub(super) stream_wait: Option<Instant>,
     /// Why the last save of it failed, as said on the status bar, until one
     /// works ([`TimegrapherApp::save_error`]).

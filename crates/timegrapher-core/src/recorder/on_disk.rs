@@ -21,6 +21,47 @@ pub fn sound_on_disk_s(dir: &Path) -> Option<f64> {
     crate::take_length::of_files(&files)
 }
 
+/// What of a recording folder's sound the take it was recording into
+/// lacks ([`sound_not_in`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum NotIn {
+    /// Its last seconds at most: what a crash costs.
+    Seconds,
+    /// This much, seconds.
+    Lacks(f64),
+    /// Not known: a sound file in the recording folder can't be read.
+    Unknown,
+}
+
+/// How much of the sound in the recording folder `dir` isn't in `take`,
+/// the take it was recording into: over each sound file in `dir`, what it
+/// has past the file of the same hour there. A take that couldn't be
+/// written for a while (a full drive) can lack far more than its last few
+/// seconds (#4032).
+pub fn sound_not_in(dir: &Path, take: &Path) -> NotIn {
+    let listed = read_record(dir).map_or_else(Vec::new, |a| listed_segments(&a));
+    let Ok(files) = crate::recording_order::recordings_in(dir, &listed) else {
+        return NotIn::Unknown;
+    };
+    let mut lacks_s = 0.0;
+    for f in files {
+        let Some(here_s) = crate::take_length::of_files(std::slice::from_ref(&f)) else {
+            return NotIn::Unknown;
+        };
+        let there = take.join(f.file_name().unwrap_or_default());
+        // The same hour there, as its WAV or its FLAC.
+        let there_s = ["wav", "flac"]
+            .into_iter()
+            .filter_map(|e| crate::take_length::of_files(&[there.with_extension(e)]))
+            .fold(0.0, f64::max);
+        lacks_s += (here_s - there_s).max(0.0);
+    }
+    match lacks_s > 2.0 * STREAM_EVERY_S {
+        true => NotIn::Lacks(lacks_s),
+        false => NotIn::Seconds,
+    }
+}
+
 /// Bring the `session.json` of the recording folder `dir`, left by a
 /// program that stopped, up to the sound it holds: its `duration_s` the
 /// sound's length ([`sound_on_disk_s`]), and its `segments` naming every

@@ -83,12 +83,12 @@ struct TrialKey {
 
 /// A file as it was when read: when it was written and its length; none
 /// where it can't be looked at.
-type Stamp = Option<(std::time::SystemTime, u64)>;
+pub(in crate::app) type Stamp = Option<(std::time::SystemTime, u64)>;
 
 /// Files, each as it was when looked at.
 type Files = Vec<(PathBuf, Stamp)>;
 
-fn stamp(file: &Path) -> Stamp {
+pub(in crate::app) fn stamp(file: &Path) -> Stamp {
     let m = std::fs::metadata(file).ok()?;
     Some((m.modified().ok()?, m.len()))
 }

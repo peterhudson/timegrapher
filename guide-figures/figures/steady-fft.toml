@@ -4,9 +4,10 @@ output = "steady-fft.png"
 
 actions = [["sleep", 150], ["click", 141, 90], ["sleep", 15]]
 
-# 1 Timing, 2 Wheel Periods, above them; 3 the input line, 4 the tallest
-# peak, 5 half a wheel's period, 6 a wheel's period.
-marks = [[1, 190, 129], [2, 224, 129], [3, 1095, 214], [4, 1640, 276], [5, 225, 242], [6, 470, 242]]
+# 1 Timing, 2 Wheel Periods, 3 Mesh, above them; 4 the tallest peak,
+# 5 half a wheel's period, 6 a wheel's period, 7 a mesh.
+marks = [[1, 190, 129], [2, 224, 129], [3, 258, 129], [4, 1470, 276], [5, 270, 242], [6, 395, 242],
+         [7, 456, 960]]
 
 layout = "SteadyFft"
 

@@ -6,7 +6,7 @@ actions = [["sleep", 150]]
 
 # 1 the curve, 2 the dashed line, 3 least scatter, 4 the dashed line's
 # label, 5 the averaging time.
-marks = [[1, 722, 285], [2, 810, 565], [3, 1255, 425], [4, 1550, 967], [5, 245, 1003]]
+marks = [[1, 722, 285], [2, 810, 565], [3, 1803, 459], [4, 1533, 967], [5, 245, 1003]]
 
 layout = "SteadyAllan"
 

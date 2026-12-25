@@ -11,8 +11,21 @@ use timegrapher_core::take_context::{EntryWindow, FilePart};
 /// ([`TimegrapherApp::behind_save`]).
 pub(super) type AfterSave = Box<dyn FnOnce(&mut TimegrapherApp) + Send>;
 
+/// What an ask waiting behind a save says.
+pub(super) const GOES_AHEAD: &str = "Saving into its take: this goes ahead once it is written.";
+
 /// Of an input that is open and sends nothing.
 pub(super) const NO_SOUND: &str = "No sound is arriving from this input.";
+
+/// The moment `at` on the app's own clock, which a computer asleep may
+/// stop.
+fn instant_of(at: std::time::SystemTime) -> Option<Instant> {
+    let now = Instant::now();
+    match at.elapsed() {
+        Ok(ago) => now.checked_sub(ago),
+        Err(ahead) => now.checked_add(ahead.duration()),
+    }
+}
 
 impl TimegrapherApp {
     pub(super) fn live_config(&self) -> LiveConfig {
@@ -403,10 +416,16 @@ impl TimegrapherApp {
             && !self.kept_running()
     }
 
-    /// Whether a take recording into its folder has sound it couldn't add:
-    /// the folder gone, or the last write failed and waits to be tried again.
+    /// Whether the take is behind on its saves: its folder gone, or the last
+    /// write into it failed, so its sound or its results aren't all there.
     pub(super) fn take_lags(&self) -> bool {
         self.saved_copy_gone() || self.bench.keeping.stream_wait.is_some()
+    }
+
+    /// Whether a take recording into its folder couldn't be written, all its
+    /// sound still here, and is tried again in a minute.
+    pub(super) fn save_waits(&self) -> bool {
+        self.bench.keeping.stream_wait.is_some() && self.streams() && self.saved_hours_reachable()
     }
 
     /// A save the user asked for being written: one of a take recording
@@ -486,6 +505,18 @@ impl TimegrapherApp {
         })
     }
 
+    /// A new take: nothing of it masked, painted or read from a file yet.
+    pub(super) fn no_marks_yet(&mut self) {
+        self.put_masked(Vec::new());
+        self.bench.take.opened_masks = None;
+        self.bench.take.file_marks = None;
+        self.bench.take.opened_positions = None;
+        self.put_take_clock(None, None);
+        self.put_take_breaks(None, None);
+        self.bench.take.masking = false;
+        self.bench.take.brush = None;
+    }
+
     /// Clear everything for the next watch or position. Listening to the
     /// microphone carries on in the new session.
     pub(super) fn new_session(&mut self) {
@@ -506,13 +537,7 @@ impl TimegrapherApp {
         }
         self.restore_live_strip();
         self.bench.take.not_known = None;
-        self.put_masked(Vec::new());
-        self.bench.take.opened_masks = None;
-        self.bench.take.opened_positions = None;
-        self.put_take_clock(None, None);
-        self.put_take_breaks(None, None);
-        self.bench.take.masking = false;
-        self.bench.take.brush = None;
+        self.no_marks_yet();
         self.bench.take.plan_link = None;
         self.bench.take.stand_notes.clear();
         self.clear_trends();
@@ -650,8 +675,12 @@ impl TimegrapherApp {
     }
 
     /// The positions shown and their settling, and those recorded under
-    /// any painting, as the session has them now.
+    /// any painting, as the session has them now; while the take is read
+    /// again, when the session has none, those to be put back (#4072).
     pub(super) fn positions_now(&self) -> Layers {
+        if let Some((now, _)) = &self.bench.take.carried_positions {
+            return now.clone();
+        }
         (
             (self.bench.session.stretches(), self.bench.session.settles()),
             self.bench.session.recorded(),
@@ -672,6 +701,7 @@ impl TimegrapherApp {
                 position,
                 start_s,
                 end_s,
+                file: None,
             })
             .collect()
     }
@@ -684,10 +714,42 @@ impl TimegrapherApp {
     /// recorded here with the same settings would have, which makes its
     /// folder a take; refused where the folder holds other recordings, and
     /// in a Watches folder this copy of the app can only read (#3426).
+    /// Masks another copy added or removed since it was opened are added
+    /// and removed here too; positions changed in both are refused (#3999).
+    /// Refused too while a copy of the take is being made, which would lack
+    /// them ([`Self::copying`]).
     pub(super) fn save_marks(&mut self) {
         let path = PathBuf::from(&self.bench.keeping.opened_path);
         if self.moving_refuses(&path) {
             return;
+        }
+        // Read again, its positions aren't back yet (#4072).
+        let reading = (self.bench.take.carried_positions.is_some()).then(|| {
+            match self.bench.recording.batch.is_some() {
+                true => "this take is being read again. Save again once that is done.",
+                false => "this take couldn't be read again, so it isn't on show. Open it again.",
+            }
+        });
+        if let Some(why) = reading.or_else(|| self.any_bench(|a| a.copying(&path))) {
+            return self.error(format!("The changes are not saved yet: {why}"));
+        }
+        let theirs = match self.only_reads(&path) {
+            None => self.marks_changed_since(&path),
+            Some(_) => None,
+        };
+        let repainted = theirs
+            .as_ref()
+            .is_some_and(|(was, now)| !was.same_positions(now));
+        if repainted && self.positions_changed() {
+            return self.error(
+                "Couldn't save the positions: another copy of the app changed this take's \
+                 positions after it was opened here. Open the take again to see them, then \
+                 paint yours."
+                    .into(),
+            );
+        }
+        if let Some((was, now)) = &theirs {
+            self.set_masked(now.masks_onto(was, &self.bench.take.masked));
         }
         let masked: Vec<[f64; 2]> = self
             .bench
@@ -714,14 +776,102 @@ impl TimegrapherApp {
         };
         match saved {
             Ok(file) => {
+                if positions.is_some() {
+                    self.keep_settle_set(&path);
+                }
                 self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
                 self.bench.take.opened_positions = Some(self.positions_now());
-                self.info_msg(format!("Saved {what} to {}.", file.display()));
+                // Where their positions are to be read, the reading takes them
+                // up: not before, or a take that can't be read has its next
+                // save over them (#3999).
+                self.bench.take.file_marks = marks_in(&path).map(|now| match &theirs {
+                    Some((was, _)) if repainted => now.with_positions_of(was),
+                    _ => now,
+                });
+                let kept = match theirs {
+                    Some(_) => " What another copy of the app changed there is kept too.",
+                    None => "",
+                };
+                let said = format!("Saved {what} to {}.{kept}", file.display());
+                // Its positions are read with the take.
+                if repainted {
+                    self.read_again_saying(&path, said);
+                } else {
+                    self.info_msg(said);
+                }
                 // A take in a watch: its row in the Watches view reads what
                 // was saved.
                 self.scan_library();
             }
             Err(e) => self.error(format!("Couldn't save {what}: {e}")),
+        }
+    }
+
+    /// Why nothing can be saved into the take at `path` for the moment: the
+    /// bench is copying it into a watch or keeping its analysis only, from
+    /// its session file as it was at the start, and may then delete it
+    /// (#3998, #4022).
+    fn copying(&self, path: &Path) -> Option<&'static str> {
+        use timegrapher_core::take_path::shares_marks;
+        let k = &self.bench.keeping;
+        if (k.take_add.as_ref()).is_some_and(|a| shares_marks(a.from(), path)) {
+            return Some("this take is being copied into a watch. Save again once that is done.");
+        }
+        let kept = k.take_keep.as_ref();
+        kept.is_some_and(|(t, _)| shares_marks(t, path))
+            .then_some("this take's sound is being removed. Save again once that is done.")
+    }
+
+    /// The marks of the take opened from `path`, as its session file held
+    /// them when it was opened or last saved to and as it holds them now,
+    /// where they differ: another copy of the app saved some since.
+    fn marks_changed_since(&self, path: &Path) -> Option<(FileMarks, FileMarks)> {
+        let was = self.bench.take.file_marks.clone()?;
+        let now = marks_in(path)?;
+        (was != now).then_some((was, now))
+    }
+
+    /// Show the marks another copy of the app saved in the take on show
+    /// since it was opened, once this copy can change the Watches folder.
+    /// Marks changed here too stay as they are: Save puts both together.
+    pub(super) fn show_marks_saved_elsewhere(&mut self) {
+        let path = PathBuf::from(&self.bench.keeping.opened_path);
+        if self.bench.session.mic() || path.as_os_str().is_empty() || self.marks_unsaved() {
+            return;
+        }
+        let Some((was, now)) = self.marks_changed_since(&path) else {
+            return;
+        };
+        let said = format!(
+            "\"{}\" now shows the masks and positions another copy of the app saved in it.",
+            capture_label(&path)
+        );
+        if self.bench.recording.batch.is_some() || !was.same_positions(&now) {
+            return self.read_again_saying(&path, said);
+        }
+        self.set_masked(now.masks.clone());
+        self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
+        self.bench.take.file_marks = Some(now);
+        self.info_msg(said);
+    }
+
+    /// Read the take at `path` again, saying `said` now and still once it
+    /// is read. Where it can't be, the reason stays.
+    fn read_again_saying(&mut self, path: &Path, said: String) {
+        if self.start_batch(path) {
+            self.add_open_note(&said);
+            self.info_msg(said);
+        }
+    }
+
+    /// Keep a Settle set anew with the take at `path`, its positions saved.
+    /// No reading rests on it, so a `session.json` that can't be read or
+    /// written is left as it is, which goes to the log (Felix 89 on #4018).
+    fn keep_settle_set(&self, path: &Path) {
+        let set = self.bench.session.settle_reset().zip(take_dir(path));
+        let kept = set.map(|(s, dir)| timegrapher_core::recorder::keep_settle(dir, s));
+        if let Some(Err(e)) = kept {
+            applog::warn(&format!("the take's Settle wasn't kept: {e}"));
         }
     }
 
@@ -802,6 +952,9 @@ impl TimegrapherApp {
         }
         if self.kept_waits() {
             return self.write_kept_again();
+        }
+        if let Some(take) = self.kept_without_sound() {
+            return self.save_kept_changes(&take);
         }
         match self.bench.session.saved_to().and_then(|p| p.parent()) {
             Some(parent) => {
@@ -938,9 +1091,10 @@ impl TimegrapherApp {
         let pending = match begun {
             Ok(p) => p,
             Err(e) => {
-                self.keep_cycle_results();
-                self.look_at_saved_copy();
-                return self.save_error(format!("Saving the recording failed: {e}"));
+                let own = (self.bench.session.saved_to()).filter(|t| t.parent() == Some(parent));
+                let into = own.unwrap_or(parent);
+                let into = into.to_path_buf();
+                return self.save_failed(streamed, &into, e.to_string());
             }
         };
         // A saved take's calibre is among the recent ones.
@@ -1035,7 +1189,7 @@ impl TimegrapherApp {
             return false;
         }
         self.bench.keeping.after_save.push(Box::new(then));
-        self.info_msg("Saving into its take: this goes ahead once it is written.".into());
+        self.info_msg(GOES_AHEAD.into());
         true
     }
 
@@ -1107,7 +1261,7 @@ impl TimegrapherApp {
     /// `dir`. Only a command that can't be started at all (no shell) says
     /// so here; one that fails, a mistyped one included, shows only in the
     /// app's log.
-    fn run_after_save_command(&mut self, dir: &Path) {
+    pub(super) fn run_after_save_command(&mut self, dir: &Path) {
         if let Err(e) = crate::after_save::run(&self.after_save_command, dir) {
             self.error(format!(
                 "The command set to run after saving couldn't be started: {e}"
@@ -1161,6 +1315,10 @@ impl TimegrapherApp {
                  minute.",
                 dest.display()
             ));
+        }
+        // A copy elsewhere that failed takes nothing from the take.
+        if (self.bench.session.saved_to()).is_none_or(|t| t == dest) {
+            self.bench.keeping.stream_wait = Some(Instant::now());
         }
         self.keep_cycle_results();
         self.save_error(format!("Saving the recording failed: {e}"))
@@ -1369,6 +1527,7 @@ impl TimegrapherApp {
                         position: self.listed_code(code)?,
                         start_s,
                         end_s,
+                        file: None,
                     })
                 })
                 .collect();
@@ -1503,6 +1662,7 @@ impl TimegrapherApp {
         // Under the take's table again (#3053).
         let notes = dir.map(note::in_folder).unwrap_or_default();
         self.bench.take.stand_notes.extend(notes);
+        self.bench.take.pending_settle_s = dir.and_then(timegrapher_core::recorder::settle_kept);
         if dir.is_some_and(timegrapher_core::set_rate::recorded_on_auto) {
             self.put_bph(None);
         }
@@ -1556,6 +1716,11 @@ impl TimegrapherApp {
         }
         self.put_masked(manifest_masks(entries, layout));
         self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
+        // Read again with the marks on show carried over: those are still
+        // of the file as it was first opened.
+        if self.bench.take.reread_with.is_none() {
+            self.bench.take.file_marks = Some(FileMarks::of(entries, layout));
+        }
         let (out, settles) = manifest_positions(m, entries, duration_s, layout);
         // What was recorded under any painting, loaded with the positions.
         self.bench.take.pending_recorded = recorded_of(m);
@@ -1815,6 +1980,11 @@ impl TimegrapherApp {
     /// was never saved starts from the watch it was heard with (#2376).
     fn fresh_setup(&mut self, path: &Path, files: &[PathBuf]) {
         self.bench.take.opened_masks = Some(Vec::new());
+        self.bench.take.file_marks = Some(FileMarks::default());
+        // No take of a plan's, nor flagged by a stand, whatever was on show
+        // before (#3968).
+        self.bench.take.plan_link = None;
+        self.bench.take.stand_notes.clear();
         // No session file: read as the sound came (#3015).
         self.bench.take.usb_whine = Default::default();
         self.keep_mic_setup();
@@ -2008,6 +2178,7 @@ impl TimegrapherApp {
         }
         self.bench.take.pending_recorded = None;
         self.bench.take.pending_joins.clear();
+        self.bench.take.pending_settle_s = None;
         self.bench.take.pending_ends = Default::default();
         // Masks carried with the settings stay; anything else opened
         // starts with what its session file masks.
@@ -2176,12 +2347,31 @@ impl TimegrapherApp {
 
     pub(super) fn error(&mut self, m: String) {
         applog::error(&m);
-        self.message = Some((plain_error(&m), true));
+        self.say(plain_error(&m), true);
+    }
+
+    /// Put `m` on the status bar as said by the bench on show, or by the
+    /// one the app works on now ([`Self::with_bench`]).
+    pub(super) fn say(&mut self, m: String, error: bool) {
+        self.message = Some((m, error));
+        self.message_from = Some(self.tab_of(&self.bench));
+    }
+
+    /// The message as the tab on show reads it: one that another tab's
+    /// bench said is led by that tab's name, "Bravo: Saved…" (#3992).
+    pub(super) fn message_here(&self) -> Option<(String, bool)> {
+        let (m, error) = self.message.clone()?;
+        let own = self.tab_of(&self.bench);
+        let from = (self.message_from.as_ref())
+            .filter(|f| **f != own)
+            .map(|f| self.name_of(f))
+            .filter(|f| !m.starts_with(f.as_str()));
+        Some((from.map_or(m.clone(), |f| format!("{f}: {m}")), error))
     }
 
     pub(super) fn info_msg(&mut self, m: String) {
         applog::info(&m);
-        self.message = Some((m, false));
+        self.say(m, false);
     }
 
     /// Say why the bench's take couldn't be saved, until a save of it works.
@@ -2204,10 +2394,17 @@ impl TimegrapherApp {
         let shown = self.message.as_ref().filter(|(_, error)| *error);
         let why = (self.stand_said.clone())
             .filter(|why| shown.is_some_and(|(all, _)| all.starts_with(why.as_str())));
+        let from = self.message_from.clone();
         self.info_msg(m);
-        if let (Some(why), Some((m, error))) = (why, self.message.as_mut()) {
-            *m = format!("{why}\n{m}");
-            *error = true;
+        if let (Some(why), Some((m, _))) = (why, self.message.clone()) {
+            // Another tab's line under it names its own tab.
+            let own = self.tab_of(&self.bench);
+            let m = match from.as_ref() == Some(&own) {
+                true => m,
+                false => format!("{}: {m}", self.name_of(&own)),
+            };
+            self.message = Some((format!("{why}\n{m}"), true));
+            self.message_from = from;
         }
     }
 
@@ -2260,7 +2457,7 @@ impl TimegrapherApp {
         let counts = &mut self.bench.recording.counts;
         match &l {
             Live::Block(b) => counts.arrived(b.at),
-            Live::Cut => {}
+            Live::Late | Live::Cut => {}
             Live::Break(_) | Live::Dropped(_) | Live::Glitch => counts.broke(l.lost_s()),
         }
         let taken = self.take_block(l);
@@ -2276,18 +2473,18 @@ impl TimegrapherApp {
         ) else {
             return Ok(());
         };
-        // A cut ends a backlog culled after a break: a break with no time
-        // lost, said with the break before it.
+        // Late sound starts with a break of no time lost, said with the
+        // one at its end.
         let gap = l.lost_s();
         let said = match l {
             Live::Break(_) => Some(break_text(gap, false)),
             Live::Dropped(_) => Some(break_text(gap, true)),
             Live::Glitch => Some(timegrapher_core::breaks::GLITCH_TEXT.to_string()),
-            Live::Block(_) | Live::Cut => None,
+            Live::Block(_) | Live::Late | Live::Cut => None,
         };
         let b = match l {
             Live::Block(b) => b,
-            Live::Break(_) | Live::Dropped(_) | Live::Cut | Live::Glitch => {
+            Live::Break(_) | Live::Dropped(_) | Live::Late | Live::Cut | Live::Glitch => {
                 // The computer slept or the input stalled: carry on, as
                 // after a pause, with the time between out, in the same
                 // file (#2605).
@@ -2310,12 +2507,17 @@ impl TimegrapherApp {
                 self.mask_engine();
                 if let Some(m) = said {
                     applog::warn(&m);
-                    self.message = Some((m, false));
+                    self.say(m, false);
                 }
                 return Ok(());
             }
         };
-        kept_analysis::keep_block(&mut self.bench.session, &self.bench.recording.kept_live, &b)?;
+        kept_analysis::keep_block(
+            &mut self.bench.session,
+            &self.bench.recording.kept_live,
+            &b,
+            live.bph(),
+        )?;
         if let Some(t) = self.bench.recording.clock_track.as_mut() {
             t.push(b.samples.len(), b.at);
         }
@@ -2584,11 +2786,7 @@ impl TimegrapherApp {
             heard_to = heard_to.filter(|_| !audio);
             for l in &came {
                 if let Live::Block(b) = l {
-                    let came = match b.at.elapsed() {
-                        Ok(ago) => asked.checked_sub(ago),
-                        Err(ahead) => asked.checked_add(ahead.duration()),
-                    };
-                    heard_to = came.or(heard_to);
+                    heard_to = instant_of(b.at).or(heard_to);
                     // A recording replayed was heard long ago.
                     last = heard_to.filter(|_| !is_file);
                 }
@@ -2619,6 +2817,14 @@ impl TimegrapherApp {
             true => None,
             false => last.or(r.behind).or(held.then_some(started)),
         };
+        // Held after a rise, what was lost before it is behind too, and a
+        // stand that arrives now waits for it (#4003).
+        let since = r.gaps.as_ref().and_then(GapWatch::held_since);
+        if let Some(since) = since.and_then(instant_of) {
+            let r = &mut self.bench.recording;
+            r.behind = r.behind.map(|b| b.min(since));
+            heard_to = r.behind;
+        }
         if heard_to.is_some() || !self.running() {
             for s in self.bench_stands() {
                 s.hears(heard_to);
@@ -2848,7 +3054,9 @@ impl TimegrapherApp {
             live.duration_s(),
             self.bench.take.position,
         );
-        self.bench.session.load_turns(&self.bench.take.masked);
+        let kept = self.bench.take.pending_settle_s.take();
+        let length_s = live.duration_s();
+        (self.bench.session).load_turns(&self.bench.take.masked, kept, length_s);
         let joins = std::mem::take(&mut self.bench.take.pending_joins);
         self.bench.session.set_joins(joins);
         self.reserve_cycle_card();

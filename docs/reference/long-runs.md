@@ -77,8 +77,9 @@ each folder expands at its argument position. The same expansion is used by
 
 A take's folder (one holding a `session.toml`), given alone, is read as a
 take, as `session` and the app read it. So is one sound file given alone
-whose folder's `session.toml` lists it, read as the entries that name it,
-as the app opens it: its beat rate, lift angle, escape
+whose folder's `session.toml` lists it, read as the entries that name it
+are read in the whole take (one that carries on from the file before it
+doesn't settle again): its beat rate, lift angle, escape
 wheel teeth, calibre and wheels, its `card_ppm_fast`, the clock log its entries
 name and every entry's `masked` stretches, with `--bph`, `--lift`,
 `--calibre`, `--escape-teeth`, `--clock` and `long`'s `--card-ppm` and `--device` given
@@ -91,7 +92,9 @@ joined; `beats.csv` and `amplitude.csv` then give the joined times in both
 columns. A take that leaves nothing out this way (one entry with
 `settle_s = 0`, as the app keeps a take of one position), whose entries
 name no position, or whose entries' stretches overlap (the sound they
-share would be read twice), is read whole. A take whose entries name several
+share would be read twice), is read whole. One whose entries all have nothing to read,
+settling to their ends, gives no figures, and the reason `session` gives.
+A take whose entries name several
 recordings is read whole as its folder, in the order above; masks in such
 a take, or entries naming two clock logs, are refused rather than placed
 wrong. The JSON's `input.settings` gives the session file read as `take`,

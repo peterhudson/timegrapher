@@ -2566,6 +2566,11 @@ pub struct Manifest {
     pub limits: Option<serde::de::IgnoredAny>,
     #[serde(default, rename = "recording")]
     pub recordings: Vec<RecordingEntry>,
+    /// True where `recordings` are only some of its session file's, those of
+    /// one sound file: each is still read as one of several
+    /// ([`Manifest::lists_several`], #4011). Never in the file.
+    #[serde(skip)]
+    pub cut_down: bool,
     /// False for a take kept as its analysis alone, with no sound: its
     /// beats are read from `analysis/` (see [`crate::analysis_take`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2592,9 +2597,20 @@ pub struct RecordedPosition {
     pub start_s: Option<f64>,
     /// End, seconds into the sound; left out means its end.
     pub end_s: Option<f64>,
+    /// The recording it is of, as its `[[recording]]` entries name it,
+    /// where the session file lists others too (#3961); left out, it is of
+    /// whichever is opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
 }
 
 impl Manifest {
+    /// Whether its session file lists more than one recording, also where
+    /// only one sound file's are kept here ([`Manifest::cut_down`]).
+    pub fn lists_several(&self) -> bool {
+        self.cut_down || self.recordings.len() > 1
+    }
+
     /// Check the four persisted analysis scalars at a manifest consumption
     /// boundary. Parsing, construction and serialization do not call this.
     /// Valid fields keep their values and precedence; no watch ranges are added.

@@ -40,9 +40,14 @@ fn read(root: &Path) -> Result<Library, String> {
 }
 
 fn warn_unreadable(lib: &Library) {
-    for why in &lib.unreadable {
+    for why in unreadable(lib) {
         eprintln!("couldn't read: {why}");
     }
+}
+
+/// What is wrong with each folder that couldn't be read.
+fn unreadable(lib: &Library) -> Vec<&str> {
+    lib.unreadable.iter().map(|u| u.why.as_str()).collect()
 }
 
 /// `watches list`: one line or entry per watch, and how many takes wait in
@@ -80,7 +85,7 @@ pub fn list(library: Option<&Path>, all: bool, json: bool) -> Result<(), String>
                 })
             }).collect::<Vec<_>>(),
             "unsorted": lib.unsorted.takes.len(),
-            "unreadable": lib.unreadable,
+            "unreadable": unreadable(&lib),
             "caveats": [],
         });
         return output::print("watches", input, &body);
@@ -144,12 +149,7 @@ pub fn show(name: &str, library: Option<&Path>, json: bool) -> Result<(), String
     let e = if name.trim().eq_ignore_ascii_case(UNSORTED) {
         &lib.unsorted
     } else {
-        lib.find(name).ok_or_else(|| {
-            format!(
-                "there is no watch called \"{}\" in the library",
-                name.trim()
-            )
-        })?
+        lib.named(name)?
     };
     let readings = readings(e);
     if json {
@@ -173,7 +173,7 @@ pub fn show(name: &str, library: Option<&Path>, json: bool) -> Result<(), String
             "photos": e.photos.len(),
             "bytes": e.bytes(),
             "takes": takes_json(e, &readings),
-            "unreadable": lib.unreadable,
+            "unreadable": unreadable(&lib),
             "caveats": [],
         });
         return output::print("watch", input, &body);

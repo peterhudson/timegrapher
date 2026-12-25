@@ -105,8 +105,8 @@ pub static RATE: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
         "- The fit takes the tick and the tock together, so beat error doesn't move it.".into(),
         "- Under it: how many beats the reading used over how many seconds, and the jitter."
             .into(),
-        "- The jitter is how far single beats land from that straight line, as a robust \
-     standard deviation in microseconds (millionths of a second)."
+        "- The jitter is how far single beats land from a straight line within 10 s windows, \
+     as a robust standard deviation in microseconds (millionths of a second)."
             .into(),
         "- The jitter is the spread of the dots across the paper strip; smaller means less \
      scatter. tg doesn't show it."

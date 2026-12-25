@@ -839,7 +839,7 @@ impl TimegrapherApp {
         let words = stall_words();
         if self.message.as_ref().map(|m| &m.0) != Some(&words) {
             applog::warn(&words);
-            self.message = Some((words, false));
+            self.say(words, false);
         }
         true
     }

@@ -11,15 +11,22 @@ use crate::session::{Manifest, RecordingEntry};
 use crate::take::MANIFEST;
 
 /// The folder a path's take would be in: the path itself when it is a
-/// folder, else the folder the file is in.
+/// folder, else the folder the file is in, which is `.` for a bare file
+/// name (#4044).
 pub fn folder(path: &Path) -> Option<&Path> {
-    path.is_dir().then_some(path).or_else(|| path.parent())
+    if path.is_dir() {
+        return Some(path);
+    }
+    let dir = path.parent()?;
+    let bare = dir.as_os_str().is_empty();
+    Some(if bare { Path::new(".") } else { dir })
 }
 
 /// The session file in `path`'s take folder ([`folder`]), parsed and with
-/// its entries for `path`: none when there is no session file or it
-/// doesn't list `path`. An error when the session file can't be read, or
-/// its analysis settings are not ones a reading can be made with.
+/// its entries for `path`, with what was recorded under the painting of
+/// that recording and no other's (#3961): none when there is no session
+/// file or it doesn't list `path`. An error when the session file can't be
+/// read, or its analysis settings are not ones a reading can be made with.
 pub fn take_of(path: &Path) -> Result<Option<(Manifest, Vec<RecordingEntry>)>, String> {
     let Some(dir) = folder(path) else {
         return Ok(None);
@@ -29,7 +36,7 @@ pub fn take_of(path: &Path) -> Result<Option<(Manifest, Vec<RecordingEntry>)>, S
         return Ok(None);
     }
     let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let m: Manifest =
+    let mut m: Manifest =
         toml::from_str(&text).map_err(|e| format!("Can't read {}: {e}", file.display()))?;
     let entries: Vec<RecordingEntry> = m
         .recordings
@@ -42,6 +49,8 @@ pub fn take_of(path: &Path) -> Result<Option<(Manifest, Vec<RecordingEntry>)>, S
     }
     m.validate_analysis_inputs()
         .map_err(|e| format!("Can't read {}: {e}", file.display()))?;
+    let of = |f: &String| entries.iter().all(|e| e.file == *f);
+    m.recorded.retain(|r| r.file.as_ref().is_none_or(of));
     Ok(Some((m, entries)))
 }
 
@@ -94,7 +103,7 @@ pub fn lists(dir: &Path, file: &str, path: &Path) -> bool {
             && recordings_in(path).is_ok_and(|files| files.iter().any(|p| same(p, &named))))
         || (!path.is_dir()
             && named.is_dir()
-            && path.parent().is_some_and(|p| same(p, &named))
+            && folder(path).is_some_and(|p| same(p, &named))
             && recordings_in(&named).is_ok_and(|f| f.len() == 1 && same(&f[0], path)))
 }
 

@@ -595,6 +595,28 @@ pub fn make_unused_dir(parent: &Path, base: &str) -> std::io::Result<PathBuf> {
     make_free_dir(parent, base, " ")
 }
 
+/// Make the folder `dir`, unless it is there, inside one that is: never
+/// the folders above it, but [`UNSORTED`] in a library. A Watches folder
+/// moved or deleted while the app runs isn't made again as one that can't
+/// be read (#3989).
+pub(crate) fn make_dir_in_place(dir: &Path) -> std::io::Result<()> {
+    if dir.is_dir() {
+        return Ok(());
+    }
+    let up = dir.parent().unwrap_or(dir);
+    let library = up.parent().filter(|_| up.ends_with(UNSORTED));
+    if library.is_some_and(|l| l.join(LIBRARY_FILE).is_file()) {
+        return fs::create_dir_all(dir);
+    }
+    fs::create_dir(dir).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => std::io::Error::new(
+            e.kind(),
+            format!("the folder {} isn't there any more", up.display()),
+        ),
+        _ => e,
+    })
+}
+
 /// [`make_unused_dir`] with `sep` before the number (the recorder's own
 /// folders take `name_2`).
 pub(crate) fn make_free_dir(parent: &Path, base: &str, sep: &str) -> std::io::Result<PathBuf> {
@@ -1010,6 +1032,18 @@ impl WatchEntry {
     }
 }
 
+/// A folder that looks like a watch or a take but couldn't be read: listed,
+/// never changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unread {
+    pub dir: PathBuf,
+    /// Its name, a take's after its watch's: "Pepsi, 2026-10-21 10.00 Dial
+    /// Down".
+    pub name: String,
+    /// The file and what is wrong with it.
+    pub why: String,
+}
+
 /// The library as the last scan found it.
 #[derive(Debug, Clone)]
 pub struct Library {
@@ -1019,9 +1053,7 @@ pub struct Library {
     /// The takes in `Unsorted/`, newest first, as a watch called Unsorted
     /// with an empty id (no watch has one) and no photos.
     pub unsorted: WatchEntry,
-    /// Folders that look like a watch or a take but couldn't be read, and
-    /// why: listed, never changed.
-    pub unreadable: Vec<String>,
+    pub unreadable: Vec<Unread>,
     /// Why this copy of the app can only read the library (another copy
     /// has it open, or its folder can't be written), else `None`.
     pub read_only: Option<String>,
@@ -1296,8 +1328,9 @@ impl Library {
             }
             let watch = match Watch::read(&dir) {
                 Ok(w) => w,
-                Err(e) => {
-                    self.unreadable.push(e);
+                Err(why) => {
+                    let name = file_name(&dir);
+                    self.unreadable.push(Unread { dir, name, why });
                     continue;
                 }
             };
@@ -1359,8 +1392,9 @@ impl Library {
                         }
                         take
                     }
-                    Err(e) => {
-                        self.unreadable.push(e);
+                    Err(why) => {
+                        let name = format!("{folder}, {}", file_name(&t));
+                        self.unreadable.push(Unread { dir: t, name, why });
                         continue;
                     }
                 },
@@ -1422,6 +1456,35 @@ impl Library {
         self.watches
             .iter()
             .find(|w| w.watch.name.trim().to_lowercase() == key)
+    }
+
+    /// [`Library::find`], or why there is none to give: a watch that can't
+    /// be read is not said to be missing. Such a watch is known only by its
+    /// folder, which keeps the first name it had, so a name that matches no
+    /// folder may still be one of theirs.
+    pub fn named(&self, name: &str) -> Result<&WatchEntry, String> {
+        self.find(name).ok_or_else(|| {
+            let unread: Vec<_> = (self.unreadable.iter())
+                .filter(|u| u.dir.parent() == Some(&*self.root))
+                .collect();
+            let name = name.trim();
+            let folder = folder_name(name).to_lowercase();
+            if let Some(u) = unread.iter().find(|u| u.name.to_lowercase() == folder) {
+                return format!("\"{name}\" is there but can't be read: {}", u.why);
+            }
+            let none = format!(
+                "there is no watch called \"{name}\" in {}",
+                self.root.display()
+            );
+            if unread.is_empty() {
+                return none;
+            }
+            let folders: Vec<_> = unread.iter().map(|u| &*u.name).collect();
+            format!(
+                "{none}, unless it is one that can't be read: {}",
+                folders.join(", ")
+            )
+        })
     }
 
     /// Add `watch`: its folder, named from its name, with its details,

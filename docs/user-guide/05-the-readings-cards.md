@@ -4,13 +4,13 @@ The six cards across the top of the Bench hold everything the app knows
 about the take on show: where the watch lies, what it is, whether it is
 being heard, and the three readings.
 
-![A Quick Listen take a minute in, marks 1 to 15 on the six cards](images/readings-cards.png)
+![A Quick Listen take a minute in, marks 1 to 17 on the six cards](images/readings-cards.png)
 
 Every card has the same three rows, so the titles, the big figures and
 the controls each read in one line across:
 
 - **The title row:** the card's name, its **?**, and a chip when
-  something limits the reading.
+  something limits that reading alone.
 - **The figure row:** the big figure, with its ± and unit.
 - **The controls row:** the card's controls, or a small chart.
 
@@ -114,7 +114,8 @@ or noisy take. A wrong beat rate gives readings far out, or none.
 | 7 | **Save** | The Save menu: Unsorted Takes, Keep in a Watch, Save in a Folder…. Hidden while a watch's take records into it, and for a test, set up or running. | See [Stop and Save](02-your-first-take.md#stop-and-save). |
 | 8 | Length and state | The take's length, and its state: Not Started, Ready (a test set up, waiting for Start Test), Listening, Stopped, Opening or Opened. | To see how much has been heard. |
 | 9 | **Average Over** | How many seconds of beats each reading covers: 2, 4, 8, 10, 12, 20, 30 or 60 s. 10 s unless changed. | See [Choosing Average Over](#choosing-average-over). |
-| | **Wind** | Beside Average Over: when the watch was last fully wound, as "Full 2.0 h ago", counting up. Its menu sets it: **Full Wind Now**, **Full Wind [ ] h ago**, or **Not Given**. | So each take is saved with its hours since full wind. See [Wind](#wind). |
+| 16 | **Wind** | Beside Average Over: when the watch was last fully wound, as "Full 2.0 h ago", counting up. Its menu sets it: **Full Wind Now**, **Full Wind [ ] h ago**, or **Not Given**. | So each take is saved with its hours since full wind. See [Wind](#wind). |
+| 17 | **Headphones** | Plays what the microphone hears. | See [Hearing the Watch](03-setting-up-the-microphone.md#hearing-the-watch). |
 
 ### Choosing Average Over
 
@@ -163,7 +164,7 @@ for a take opened, or "Wind not given" until it is set.
 
 | Mark | Part | What it shows |
 | --- | --- | --- |
-| 10 | **Rate** | Seconds a day gained (+) or lost (−), with its ±. |
+| 10 | **Rate** | Seconds a day gained (+) or lost (−), with its ±. With a beat rate set, the line under it gives the beat rate heard and how far that is from the one set. |
 | 11 | Sparkline | The reading over the take so far, in the reading's colour. |
 | 12 | **?** | The card's help: hover for a line, click for the whole explanation. |
 | 13 | **Amplitude** | The balance's swing, in whole degrees: the average of the Tick and Tock swings. |
@@ -191,8 +192,8 @@ Rest the pointer on a figure to see what stands behind it.
 | **Amplitude** | The amplitude of the Ticks and of the Tocks, apart. |
 | **Beat Error** | First its **BE Angle**, the beat error as an angle of the balance's swing: "That's a BE Angle of 1.7 ± 0.2° of the balance's swing, at 302° amplitude". The ms grow as the amplitude falls; the degrees stay the same (M5). Then the beat error timed from the drop, beside the big figure's, timed from the unlock; a co-axial has none from the drop. |
 
-- **Jitter** is how far single beats land from the steady line the rate
-  is fitted to, in microseconds: the spread of the dots across the strip.
+- **Jitter** is how far single beats land from a steady line within 10 s
+  windows, in microseconds: the spread of the dots across the strip.
   Noise, a muffled sound and the stand add to it as well as the watch.
 - **A stopped or opened take** adds the **whole take** in the current
   position, with the settling left out: the rate over every beat, the
@@ -240,8 +241,9 @@ and the [optical comparisons and their limits](../research/validation.md#optical
 
 ### Chips
 
-A chip beside a card's ? names, as a plain fact, something the ± can't
-show. Its hover gives the whole sentence; with several, the chip shows
+A chip names, as a plain fact, something the ± can't show. One that
+limits a single reading is in that card's title row; one that limits them
+all is in the status bar. Its hover gives the whole sentence; with several, the chip shows
 the first and how many more ("12 s of Beats +1").
 
 | Chip | Means | What to do |
@@ -259,6 +261,7 @@ the first and how many more ("12 s of Beats +1").
 | **Co-axial Escapement Estimate (beta)** (Amplitude) | The calibre is a co-axial, read in beta: the amplitude uses the Swiss lever's formula and hasn't been checked against a reference. At narrower widths, **Co-axial Estimate (beta)**, then **Beta**. | Treat it as an estimate (chapter 24). |
 | **Co-axial (beta)** (Beat Error) | The beat error is the unlock's alone; a co-axial has none from the drop. At narrow widths, **Beta**. When none is given, the chip says why: **Co-axial: Unlock Not Found**, or **Co-axial: the Unlock's Signs Disagree Beyond Their Spread**. | Nothing while a figure shows. With Unlock Not Found, help the quiet unlock be heard, as for Beat Error From the Drop. |
 | **Amplitude Read From 4 of 15 Windows** | Under 60% of the short readings in the stretch could be used. | Treat the figure as resting on less than its span. |
+| **1 Faint Side Left Out**, **2 Sides Left Out, Drop Not Distinct** | Beats whose unlock was too faint, or whose drop ran into another sound, are left out ([M4](m4-amplitude-and-lift-angle.md)). | Nothing for a few. For many, improve the contact. |
 | **First 12 s Left Out** | Noise before the watch was heard is left out of a whole take's reading. | Nothing. |
 
 On a stopped or opened take, a card may show **21600 bph Heard** where its
@@ -270,9 +273,8 @@ the opened take. [M6](m6-averaging-windows-and-cuts.md) says what is left out.
 
 In the first 10 s after Listen starts, and after a break, the timing
 can't yet tell a watch from the stand's noise. Masked seconds don't
-count toward the 10 s. The
-figures show there only when the beats' sound already shows a watch.
-When it can't tell yet, the cards show no figures, only **Listening**.
+count toward the 10 s. The figures show there only when the beats' sound
+already shows a watch. When it can't tell yet, the cards show no figures, only **Listening**.
 Where a settle is running, the cards say **Settling** instead.
 
 On a stopped take or an opened recording, **Too Few Beats in a Row**
@@ -282,8 +284,9 @@ read. Unmask some of it, or pick another Average Over.
 ### No Regular Beat Found
 
 When the beats found don't come at regular intervals, the cards show no
-figures, only **No regular beat found**, with the timing scatter: for
-example "(timing scatter 8.6 ms, 5.2% of a beat)".
+figures, only **No Regular Beat**. The hover gives the timing scatter: for
+example "(timing scatter 8.6 ms, 5.2% of a beat)". With no beats at all,
+such as a silent watch, they say **Waiting for Beats**.
 
 - **The rule:** over 10 s or more, a scatter of 2% of a beat or more is
   not a watch.
@@ -297,7 +300,7 @@ example "(timing scatter 8.6 ms, 5.2% of a beat)".
 When you put a watch on the stand after the app has been listening to
 the room, its first seconds are judged together with the noise before
 them. So while a regular beat is first heard, the cards say **Finding
-the Beat**, not No regular beat found, for up to 20 s, until the time
+the Beat**, not No Regular Beat, for up to 20 s, until the time
 they judge holds only the watch.
 
 ## Compact Readings

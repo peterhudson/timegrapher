@@ -215,6 +215,9 @@ struct State {
     /// The template a short window gave, to read the chunk the watch is
     /// first heard in with in place of that chunk's own ([`State::chunk`]).
     lock_try: Option<Template>,
+    /// The rate listening holds as the chunk's sound is in ([`HeldRates`]),
+    /// read at on Auto until a watch is heard, in place of a guess.
+    held: Option<u32>,
     /// Whether the chunk the watch was first heard in is read with the
     /// template a short window gave ([`BeatLog::lock_template_kept`]).
     lock_template_kept: bool,
@@ -456,7 +459,7 @@ impl State {
     /// where the chunk holds no sound.
     fn first_beats(&mut self, env: &[f32]) -> Option<(Vec<Beat>, bool, Option<beats::Carried>)> {
         let a = &self.cfg.analysis;
-        let f = first_beats_in(env, self.fs, a.bph.or(a.bph_heard_longest), a)?;
+        let f = first_beats_in(env, self.fs, a.bph.or(a.bph_heard_longest).or(self.held), a)?;
         self.bph = f.bph;
         let mut heard_first = false;
         let mut found = f.beats;
@@ -815,7 +818,46 @@ fn analyze_fed(
     feed: impl FnOnce(&mut dyn FnMut(&[f32]) -> bool) -> Result<(), AudioError> + Send,
     progress: impl FnMut(f64),
 ) -> Result<BeatLog, AudioError> {
-    analyze_fed_seen(sample_rate, cfg, threads, feed, progress, |_| {}, false)
+    analyze_fed_seen(
+        sample_rate,
+        cfg,
+        threads,
+        feed,
+        progress,
+        |_| {},
+        Default::default(),
+    )
+}
+
+/// The samples fed before a beat rate, or none, was held ([`HeldRates`]).
+type HeldFrom = (usize, Option<u32>);
+
+/// The beat rate listening held as the sound was fed, for a take kept
+/// while it is recorded (Norm on #4048): each rate, or none, with the
+/// samples fed before it, noted before the sound it was held at the start
+/// of is fed, so a chunk finds the same one however fast it is read.
+#[derive(Clone, Default)]
+pub(crate) struct HeldRates(std::sync::Arc<std::sync::Mutex<Vec<HeldFrom>>>);
+
+impl HeldRates {
+    /// `bph` is held after `fed` samples.
+    pub(crate) fn note(&self, fed: usize, bph: Option<u32>) {
+        (self.0.lock().unwrap_or_else(|e| e.into_inner())).push((fed, bph));
+    }
+
+    /// The rate held as the sound up to sample `end` came in.
+    fn at(&self, end: usize) -> Option<u32> {
+        let held = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        held.iter().rev().find(|h| h.0 < end)?.1
+    }
+}
+
+/// How a take is read as it is listened to: nothing of it for a file.
+#[derive(Default)]
+pub(crate) struct Listened {
+    pub held: HeldRates,
+    /// Each chunk's amplitude windows found before the next chunk is read.
+    pub in_step: bool,
 }
 
 /// A chunk just analysed, in order, as [`analyze_fed_seen`] shows it: its
@@ -871,11 +913,11 @@ pub(crate) fn analyze_fed_seen(
     feed: impl FnOnce(&mut dyn FnMut(&[f32]) -> bool) -> Result<(), AudioError> + Send,
     progress: impl FnMut(f64),
     seen: impl FnMut(Seen),
-    in_step: bool,
+    how: Listened,
 ) -> Result<BeatLog, AudioError> {
     let fs = sample_rate as f64;
     let from = (State::new(sample_rate, cfg), Cutter::new(fs, cfg));
-    let (st, total) = read_fed(from, threads, feed, progress, seen, in_step)?;
+    let (st, total) = read_fed(from, threads, feed, progress, seen, how)?;
     Ok(st.finish(sample_rate, total))
 }
 
@@ -890,7 +932,7 @@ fn read_fed(
     feed: impl FnOnce(&mut dyn FnMut(&[f32]) -> bool) -> Result<(), AudioError> + Send,
     mut progress: impl FnMut(f64),
     mut seen: impl FnMut(Seen),
-    in_step: bool,
+    how: Listened,
 ) -> Result<(State, usize), AudioError> {
     use std::sync::mpsc::sync_channel;
     let threads = threads.max(1);
@@ -928,7 +970,7 @@ fn read_fed(
             &job_tx,
             &mut progress,
             &mut seen,
-            in_step,
+            &how,
         );
         drop(job_tx);
         cutter.join().expect("the cutting thread panicked")
@@ -1026,13 +1068,14 @@ fn in_order(
     jobs: &std::sync::mpsc::SyncSender<(AmpJob, Prepared)>,
     progress: &mut impl FnMut(f64),
     seen: &mut impl FnMut(Seen),
-    in_step: bool,
+    how: &Listened,
 ) {
     let mut ready = std::collections::BTreeMap::new();
     let mut next = st.chunks;
     for (i, c) in rx {
         ready.insert(i, c);
         while let Some(c) = ready.remove(&next) {
+            st.held = how.held.at(c.x0 + c.x.len());
             let job = st.chunk(&c);
             next += 1;
             st.keep_first(c.core_b);
@@ -1066,7 +1109,7 @@ fn in_order(
             if job.is_some_and(|job| jobs.send((job, c)).is_err()) {
                 return;
             }
-            while in_step && !st.amp_out.is_empty() {
+            while how.in_step && !st.amp_out.is_empty() {
                 let Ok(found) = wins.recv() else { return };
                 st.windows_found(found);
             }
@@ -1215,6 +1258,7 @@ impl State {
             cfg: cfg.clone(),
             template: None,
             lock_try: None,
+            held: None,
             lock_template_kept: false,
             locks: LockWatch::default(),
             level: None,
@@ -2734,7 +2778,7 @@ mod tests {
                 fed,
                 |_| {},
                 |s| last = Some(s.rate_guessed),
-                false,
+                Default::default(),
             )
             .unwrap();
             assert_eq!(log.rate_guessed, guessed, "{what}");
