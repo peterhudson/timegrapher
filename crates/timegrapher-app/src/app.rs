@@ -3169,9 +3169,10 @@ impl TimegrapherApp {
             .frame(bar.inner_margin(egui::Margin::symmetric(14, 5)))
             .show(ctx, |ui| self.status_bar(ui));
         // The menus' shortcuts, Cmd+1 and Cmd+2 before the bare digits
-        // are read.
+        // are read. While a sheet is open only Quit runs.
+        let top = theme::takes_keys(ctx, egui::LayerId::background());
         for c in menus::MenuCommand::WITH_KEYS {
-            let key = menus::menu_shortcut(c);
+            let key = menus::menu_shortcut(c).filter(|_| top || c == menus::MenuCommand::Quit);
             if key.is_some_and(|k| ctx.input_mut(|i| i.consume_shortcut(&k))) {
                 self.run_menu_command(ctx, c);
             }

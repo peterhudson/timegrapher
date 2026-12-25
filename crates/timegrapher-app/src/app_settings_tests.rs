@@ -2248,3 +2248,80 @@ fn a_moved_watches_folder_or_a_new_station_is_saved_at_once() {
     super::keep_tests::one_window_frame(&mut app);
     assert!(app.settings_were.is_some());
 }
+
+/// A key goes to the window on top and to nothing behind it (#4230):
+/// Return in Settings, opened over Edit Watch, neither saves nor closes
+/// the form, and a menu's shortcut runs nothing behind a sheet. A sheet
+/// that opens by itself takes the keyboard from the field behind.
+#[test]
+fn a_key_never_reaches_the_window_behind_the_one_on_top() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    (app.setup_sheet, app.setup_tried) = (false, true);
+    let ctx = themed();
+    let run = |app: &mut TimegrapherApp, key: Option<(egui::Key, egui::Modifiers)>| {
+        let input = egui::RawInput {
+            events: key
+                .map(|(key, modifiers)| egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                })
+                .into_iter()
+                .collect(),
+            modifiers: key.map_or(egui::Modifiers::NONE, |k| k.1),
+            ..screen()
+        };
+        let mut frame = eframe::Frame::_new_kittest();
+        ctx.run(input, |ctx| eframe::App::update(app, ctx, &mut frame))
+    };
+    let enter = Some((egui::Key::Enter, egui::Modifiers::NONE));
+    let watches = Some((egui::Key::Num2, egui::Modifiers::COMMAND));
+    // Nothing can be saved here: a Save asked for leaves its error.
+    app.watches_view.watch_form = Some(watches::Form {
+        watch: library::Watch::new("Reverso"),
+        new: true,
+        error: None,
+    });
+    let saved = |app: &TimegrapherApp| match &app.watches_view.watch_form {
+        Some(f) => f.error.is_some(),
+        None => true,
+    };
+    run(&mut app, None);
+    run(&mut app, None);
+    app.open_settings(app.settings_last);
+    for _ in 0..3 {
+        run(&mut app, None);
+    }
+    run(&mut app, enter);
+    run(&mut app, None);
+    assert!(app.settings_tab.is_some(), "Settings stays");
+    assert!(!saved(&app), "Return in Settings saved the form behind it");
+    app.settings_tab = None;
+    run(&mut app, None);
+    run(&mut app, None);
+    let view = app.watches_view.view;
+    assert!(view == View::Bench);
+    run(&mut app, watches);
+    assert!(app.watches_view.view == view, "the view behind changed");
+    let quit = Some((egui::Key::Q, egui::Modifiers::COMMAND));
+    let asked = run(&mut app, quit).viewport_output;
+    let closes = |v: &egui::ViewportOutput| v.commands.contains(&egui::ViewportCommand::Close);
+    assert!(asked.values().any(closes), "Quit works everywhere");
+    run(&mut app, enter);
+    assert!(saved(&app), "Return on the form itself is Save");
+    app.watches_view.watch_form = None;
+    run(&mut app, None);
+    run(&mut app, None);
+    run(&mut app, watches);
+    assert!(app.watches_view.view == View::Watches, "nothing on top");
+
+    app.watches_view.watch_search_focus = true;
+    run(&mut app, None);
+    run(&mut app, None);
+    assert!(ctx.wants_keyboard_input(), "the search has the keyboard");
+    app.setup_sheet = true;
+    run(&mut app, None);
+    assert!(!ctx.wants_keyboard_input(), "typing goes on behind");
+}
