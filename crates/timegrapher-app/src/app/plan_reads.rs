@@ -120,11 +120,7 @@ impl TimegrapherApp {
     /// which no step follows (Norm 263 on #3469).
     fn cycle_under_way(&self) -> Option<CycleStep> {
         let r = self.bench.test.plan_run.as_ref()?;
-        let i = r
-            .run
-            .steps
-            .iter()
-            .position(|s| s.began.is_some() && s.ended.is_none())?;
+        let i = r.run.under_way()?;
         let step = r.run.plan.steps.get(i)?;
         let Step::Cycle { until, .. } = step else {
             return None;

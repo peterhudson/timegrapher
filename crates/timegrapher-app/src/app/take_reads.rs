@@ -295,7 +295,11 @@ impl TimegrapherApp {
             .session
             .positions_read(self.bench.take.position)
             .len();
-        crate::watches::whole_named(Some(self.bench.take.position.core()), read)
+        crate::watches::whole_named(
+            Some(self.bench.take.position.core()),
+            read,
+            self.position_names,
+        )
     }
 
     /// The whole take as kept (`Ok`), or what it is to be read from
@@ -315,6 +319,15 @@ impl TimegrapherApp {
             }
         }
         Some(Err(key))
+    }
+
+    /// A cycled run's turns and settlings, in the time its whole take is
+    /// read in: the sound's own for one just stopped.
+    fn whole_turns(&self) -> Vec<(f64, f64)> {
+        match self.stopped_take() {
+            Some(_) => self.cycle_settles_kept(),
+            None => self.cycle_settles(f64::MAX),
+        }
     }
 
     /// What the whole take is read from (see [`Self::whole_read`]): none
@@ -346,7 +359,15 @@ impl TimegrapherApp {
         read.sort_by(|a, b| a.0.total_cmp(&b.0));
         let key = WholeKey {
             beats: live.beats().len(),
-            spans: within(self.current_spans()),
+            // A cycled run is one stretch, its turns and settlings inside
+            // it: read as the stretches between them, as a watch moved by
+            // hand is. Only cut there, a first position too short for two
+            // clean windows was left out as noise before the watch (#3969).
+            spans: timegrapher_core::live::spans_outside(
+                &within(self.current_spans()),
+                &self.whole_turns(),
+                end,
+            ),
             read,
             masked: stopped.map_or_else(|| self.bench.take.masked.clone(), |s| s.masked().to_vec()),
             rev: self.bench.take.rev,
@@ -456,11 +477,7 @@ impl TimegrapherApp {
         if let (Some(&(from, _)), Some(&(_, to))) = (spans.first(), spans.last()) {
             cut.extend(every.iter().filter(|s| s.1 <= from || s.0 >= to));
         }
-        // A cycled run is one stretch, its turns and settlings inside it.
-        let turns = match self.stopped_take() {
-            Some(_) => self.cycle_settles_kept(),
-            None => self.cycle_settles(f64::MAX),
-        };
+        let turns = self.whole_turns();
         let heard =
             |live: &LiveAnalyzer, masked: &[(f64, f64)]| log_over(live, masked, &turns, cut);
         let ppm = self.bench.recording.clock.as_ref().map(|c| c.ppm);
@@ -595,11 +612,19 @@ impl TimegrapherApp {
     pub(super) fn free_marks(&self, t: &guided::FreeTable) -> guided::FreeMarks {
         guided::FreeMarks {
             settling: self.row_settle(t),
+            uncounted: self.settle_uncounted(),
             ended: self.rows_ended_in_settle(),
             settle_s: self.bench.session.settle_len(),
             stand_notes: self.bench.take.stand_notes.clone(),
             opened_test: self.opened_test(),
         }
+    }
+
+    /// Whether a settle isn't counted down yet: the stand is held by the
+    /// E-STOP, or the card's still turns the watch.
+    fn settle_uncounted(&self) -> bool {
+        let test = &self.bench.test;
+        test.e_stop_from.is_some() || test.card_turn.is_some()
     }
 
     /// The position the watch settles in while listening with no guided
@@ -628,9 +653,9 @@ impl TimegrapherApp {
         if let Some(left) = self.settle_count().filter(|_| held.is_none()) {
             // Held, or the stand turning, the whole Settle is to come: no
             // count that starts again and again (#3460).
-            let test = &self.bench.test;
-            let masked = test.e_stop_from.is_some() || test.card_turn.is_some();
-            let whole = masked.then(|| self.bench.session.settle_len());
+            let whole = self
+                .settle_uncounted()
+                .then(|| self.bench.session.settle_len());
             return Some((p, whole.unwrap_or(left)));
         }
         let (from, to) = match visits {

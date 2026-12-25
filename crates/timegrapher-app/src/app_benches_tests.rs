@@ -1452,6 +1452,59 @@ fn a_move_keeps_what_its_station_has_not_saved() {
     }
 }
 
+/// Keep Analysis Only on a take its station, on show or not, has changes
+/// for saves them into it first, so the analysis kept has the lift angle
+/// set last. Where they can't be saved, it says so, the take keeps its
+/// sound and the station its change (#3983).
+#[test]
+fn keep_analysis_only_saves_what_its_station_has_not_saved() {
+    for (station, fails) in [(0, false), (1, false), (1, true)] {
+        let what = format!("station {station}, fails {fails}");
+        let b = base(&format!("keep-unsaved-{station}-{fails}"));
+        let (root, _) = daytona_and_reverso(&b);
+        let mut app = two_benches();
+        app.use_library(Some(root.clone()));
+        let tx = listening(&mut app, station, &b);
+        send_watch(&tx, 28_800, 12.0);
+        let daytona = root.join("Daytona").join(library::TAKES);
+        app.with_bench(station, |a| {
+            while a.poll_for(Duration::from_secs(5)) > 0 {}
+            a.bench.take.watch = "Daytona".into();
+            a.stop();
+            a.save_into(&daytona);
+            a.wait_for_save();
+            a.bench.results.bg.stop_read = None;
+            a.set_lift(53.0);
+            assert!(a.metadata_unsaved(), "{what}");
+            if fails {
+                // The recorder's own sound is gone: nothing to save from.
+                let _ = std::fs::remove_dir_all(a.recording_dir().unwrap());
+            }
+        });
+        let take = takes_of(&root, "Daytona").remove(0);
+        assert_eq!(filed(&take).2, 52.0, "{what}");
+        app.message = None;
+        app.answer_take_ask(watches::Ask::Keep {
+            take: take.clone(),
+            bytes: 0,
+            sound: 0,
+        });
+        assert_eq!(app.bench.keeping.take_keep.is_none(), fails, "{what}");
+        let began = Instant::now();
+        while app.bench.keeping.take_keep.is_some() && began.elapsed().as_secs() < 120 {
+            app.poll_take_keep();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let said = app.message.clone().unwrap();
+        assert_eq!(said.1, fails, "{what}: {said:?}");
+        assert_eq!(checkpoint::is_kept(&take), !fails, "{what}: {said:?}");
+        assert_eq!(filed(&take).2, if fails { 52.0 } else { 53.0 }, "{what}");
+        let left = app.with_bench(station, |a| a.metadata_unsaved());
+        assert_eq!(left, Some(fails), "{what}");
+        let _ = std::fs::remove_dir_all(&b);
+    }
+}
+
 /// After such a move the take ends with its new watch's settings however
 /// it goes on: listened to again and stopped, listened to again and quit,
 /// quit while it is being saved, moved with nothing unsaved but its file

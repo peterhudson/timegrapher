@@ -374,6 +374,12 @@ fn a_handled_opening_is_not_a_position_the_whole_reading_names() {
         }
         assert_eq!(app.bench.session.stretches().len(), 2, "opening {opening}");
         assert_eq!(app.whole_named(), want, "opening {opening}");
+        // Named as Position Names has it (#3858).
+        if opening > SETTLE_S {
+            app.bench.take.position = Position::CrownDown;
+            app.position_names = super::position::Names::Pendant;
+            assert_eq!(app.whole_named(), "all of Pendant Down");
+        }
     }
 }
 

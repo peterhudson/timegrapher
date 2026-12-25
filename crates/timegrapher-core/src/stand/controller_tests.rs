@@ -1518,6 +1518,103 @@ fn a_pause_after_the_servo_answers_isnt_a_stall() {
     });
 }
 
+/// Everything sent to a stand, one entry a command.
+type Sent = Arc<Mutex<Vec<Vec<u8>>>>;
+
+/// [`OnItsWay`], the app frozen past the move's limit 0.2 s after the servo
+/// was sent to its goal: before a check is sent, or once it is and before
+/// its answer is taken in (`answered`). What is sent after goes to `sent`.
+struct Frozen {
+    inner: OnItsWay,
+    answered: bool,
+    waits: bool,
+    done: bool,
+    sent: Sent,
+}
+
+impl Frozen {
+    fn freezes(&mut self) {
+        std::thread::sleep(Duration::from_millis(1200));
+        self.done = true;
+    }
+}
+
+impl ByteStream for Frozen {
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let under_way = (self.inner.sent).is_some_and(|s| s.elapsed().as_secs_f64() > 0.2);
+        let check = bytes[4..6] == [0x02, register::PRESENT_POSITION];
+        let now = !self.done && under_way && check;
+        if now && !self.answered {
+            self.freezes();
+        }
+        self.waits = now && self.answered;
+        if self.done {
+            self.sent.lock().unwrap().push(bytes.to_vec());
+        }
+        self.inner.write_all(bytes)
+    }
+    fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        if std::mem::take(&mut self.waits) {
+            self.freezes();
+        }
+        self.inner.read_exact(buf)
+    }
+    fn clear_input(&mut self) -> io::Result<()> {
+        self.inner.clear_input()
+    }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.inner.set_reply_wait(wait)
+    }
+}
+
+/// #3898: the app freezes for longer than a move may take, and the servo
+/// goes on meanwhile. Resting at its goal, it has arrived. Resting short
+/// of it, still moving as it passes the goal, or said to move, it hasn't,
+/// and either way nothing sends it anywhere again.
+#[test]
+fn a_move_frozen_past_its_limit_has_arrived_only_where_the_servo_rests_at_its_goal() {
+    let ways: [(&str, AtTime, Option<u16>); 4] = [
+        (
+            "there",
+            |s| (on((30.0 * s).min(20.0)), s < 0.7),
+            Some(on(20.0)),
+        ),
+        ("short", |s| (on((30.0 * s).min(17.0)), s < 0.6), None),
+        ("passing", |s| (on(6.0 + 10.0 * s), false), None),
+        ("said to move", |s| (on((30.0 * s).min(20.0)), true), None),
+    ];
+    for (what, way, at) in ways {
+        for answered in [false, true] {
+            // Not checked for arrival after: the look itself must tell.
+            let sent = Sent::default();
+            let bus = sim(1000);
+            let mut c = Controller::new(Box::new(Frozen {
+                inner: OnItsWay {
+                    inner: bus.clone(),
+                    id: ROTATION,
+                    way: Box::new(way),
+                    sent: None,
+                },
+                answered,
+                waits: false,
+                done: false,
+                sent: Arc::clone(&sent),
+            }));
+            c.limit = Duration::from_secs(1);
+            let end = c.run(ROTATION, &to(on(20.0)), Pace::Turn);
+            match (&end, at) {
+                (Ok(n), Some(at)) => assert_eq!(*n, at, "{what}, {answered}"),
+                (Err(ControlError::NotArrived { id: ROTATION }), None) => {}
+                _ => panic!("{what}, {answered}: {end:?}"),
+            }
+            assert_eq!(bus.bus().torque_on(ROTATION), Some(false), "{what}");
+            let sent = sent.lock().unwrap();
+            let goal = |b: &&Vec<u8>| b[4] == 0x03 && b[5] == register::GOAL_POSITION;
+            assert_eq!(sent.iter().filter(goal).count(), 0, "{what}, {answered}");
+        }
+    }
+}
+
 /// The Stand pane reads a stand no one holds open on its own (#3510): a
 /// turn, or Set Up, that opens the controller meanwhile waits for the
 /// read's port to close, where a real one would be refused as in use.

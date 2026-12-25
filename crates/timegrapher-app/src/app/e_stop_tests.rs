@@ -1124,11 +1124,23 @@ fn live_and_held_the_cards_say_masked_then_count_one_settle() {
     for _ in 0..30 {
         hear(&mut app, 1);
         assert_eq!(title(&app), Wait::Masked.title());
-        let row = app.free_marks(&table).settling;
-        assert_eq!(row.map(|r| r.1), Some(app.bench.session.settle_len()));
+        let m = app.free_marks(&table);
+        let whole = app.bench.session.settle_len();
+        assert_eq!(m.settling.map(|r| r.1), Some(whole));
+        // Its hover promises no reading in so many seconds (#3975).
+        assert_eq!(
+            m.settling_hover(whole),
+            timegrapher_core::measure::SETTLE_NOT_COUNTED
+        );
     }
     app.all_clear();
     hear(&mut app, 1);
+    let m = app.free_marks(&table);
+    let left = m.settling.expect("settling").1;
+    assert_eq!(
+        m.settling_hover(left),
+        Wait::Settling { left_s: left }.text()
+    );
     let mut left = f64::INFINITY;
     while let Some(now) = app.settle_count() {
         assert!(now < left, "{now} s after {left} s");

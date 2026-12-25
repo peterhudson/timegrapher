@@ -909,11 +909,18 @@ impl TimegrapherApp {
         &self,
         ctx: &egui::Context,
     ) -> Option<timegrapher_core::time_of_day::WallClock> {
+        (self.bench.panes_view.strip.clock)
+            .then(|| self.take_wall(ctx))
+            .flatten()
+    }
+
+    /// [`Self::strip_wall`]'s clock, whether Time of Day is on or off.
+    pub(super) fn take_wall(
+        &self,
+        ctx: &egui::Context,
+    ) -> Option<timegrapher_core::time_of_day::WallClock> {
         use timegrapher_core::breaks::{Break, Unlisted};
         use timegrapher_core::time_of_day::WallClock;
-        if !self.bench.panes_view.strip.clock {
-            return None;
-        }
         if self.bench.recording.input != Input::File {
             let r = self.bench.session.recorder.as_ref()?;
             let breaks: Vec<Break> = r

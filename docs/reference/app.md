@@ -739,7 +739,9 @@ Linux),
 lift angle and beat rate it had, #3506), **Set Wind**,
 **Note…** and **Delete…** (asking
 first, with its size; it can't be undone; deleting the take on show
-leaves the window empty, as at the start). Keep Analysis Only…, Move To
+leaves the window empty, as at the start). Keep Analysis Only… first saves
+into the take what its station changed since its last save, a lift angle
+say; where that fails, the take keeps its sound (#3983). Keep Analysis Only…, Move To
 and Delete… are greyed out on the take the Bench is
 recording into. On one another station is recording, the status bar
 names the station to press Stop on, and on one being played says to
@@ -1137,7 +1139,12 @@ Listen card.", or, while Start Plan is greyed, why, after a warning mark, in
 the words of its hover ("Pick the watch in Watches first: a plan keeps each
 step's take with it."; #3530), or, while another test runs, "Another test is
 running on this station. Once it ends, New Test sets the plan up." (#3431). A step waiting on its Until says so under its row, with
-**Continue** for Until Continue (also on the status bar). Plans are made
+**Continue** for Until Continue (also on the status bar). While the plan
+waits to start a step, its station's stand is listed every 2 s
+(`stand::pairing::LIST_EVERY_S`, which opens no port), and one unplugged is
+said under the plan's title, after a warning mark, and on the status bar:
+"Station 1's stand isn't connected. Step 2 needs it." It goes once the
+stand is plugged in again (#3863). Plans are made
 and changed in **Settings › Test Plans** (`app/plan_cards.rs`): a card per
 plan, 700 points wide, up to three across and centred (one card takes
 the width below that), then a **New Plan** tile.
@@ -1401,7 +1408,9 @@ positions test:
   "Settling, 1 s", never "Not marked". A position already read keeps its
   figures; only its Duration counts down. A 45° stop is listed from its
   mark. Stopped or opened there is no countdown, and a guided test's row
-  keeps its own "Settling…" (#2966).
+  keeps its own "Settling…" (#2966). While the stand still turns, or is held
+  by the E-STOP, the row shows the whole Settle and its hover says the
+  settle isn't counted yet (core `measure::SETTLE_NOT_COUNTED`, #3975).
 - **A run turned through positions on a stand** settles after each turn as
   a move does, the first turn from Start Test too (#3484, #3720): from the
   turn's start to the end of the Settle the
@@ -1628,7 +1637,8 @@ card's position stays where the stand is until Start Test); Start Test on the Li
 starts it. Cancel Test, or the test's take thrown away, puts the card
 back to the position and the 6 or 10 it had before New Test; with a stand,
 to the position the stand has the watch in now (#3447). The toolbar has **View** first (**Plot**, **Dial** and **Balance**, each
-lit or not, those lit side by side where there is room, kept between runs), then New Test, then, with a watch picked in Watches, **Wind** and **Compare With** (below), then Settle and Each Position, the Positions Test's own,
+lit or not, those lit side by side where there is room, kept between runs), then New Test, then, with a watch picked in Watches, **Wind** and **Compare With** (below), then Settle and Each Position, the Positions Test's own
+(an opened test's take shows its own times, as words, #3905),
 then **Copy** and Export…, with **Info** at the right. The banner works as
 the Positions Test's, naming each stop by the hour at the top ("Done:
 Crown Down (9H, 1 of 8)", "Turn the watch 45°, to 7:30 Up (7H30) at the top",
@@ -1865,7 +1875,9 @@ readings)". Hovering a point gives its figure. **Info** shows core's
 note on the method and the ±, in short paragraphs. The key under the
 plots drops whole parts, last first, where the pane is narrow; over the
 table, the plots keep a fixed height so the table shows under them.
-Copy writes the watch, the position, the table and the findings.
+Copy writes the watch, when the test began, its settling and measuring
+times, the position, the table and the findings; from an opened take the
+three times are the take's own, left out where it doesn't say (#3904).
 
 **A stand turns the watch.** With a stand picked for the station and set
 up (Set Up a stand, below), Start Test on a Positions Test or a Dynamic

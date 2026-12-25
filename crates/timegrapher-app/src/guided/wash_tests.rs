@@ -190,6 +190,7 @@ fn a_settling_stop_listed_from_its_mark_is_washed() {
     let stop = session::Position::HALF_HOURS[2];
     let marks = FreeMarks {
         settling: Some((stop, 7.5)),
+        uncounted: false,
         ended: Vec::new(),
         settle_s: 20.0,
         stand_notes: Vec::new(),

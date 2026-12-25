@@ -173,7 +173,7 @@ impl TimegrapherApp {
     pub(super) fn listen_icons(&self) -> ListenIcons {
         let testing = self.ready_test().is_some() || self.test_listening();
         let mic = self.bench.recording.input == Input::Microphone;
-        let quick = self.bench.recording.quick_listen;
+        let quick = self.holds_quick_listen();
         let save = !testing
             && if mic {
                 quick
@@ -511,7 +511,7 @@ impl TimegrapherApp {
     /// Whether the Save menu offers Unsorted Takes: a Quick Listen not
     /// saved yet goes there, as File > Save puts it.
     pub(super) fn saves_into_unsorted(&self) -> bool {
-        self.bench.recording.quick_listen
+        self.holds_quick_listen()
             && self.bench.session.saved_to().is_none()
             && self.watch_takes_dir().is_some()
     }
@@ -540,7 +540,7 @@ impl TimegrapherApp {
         // is no Save Again.
         let recording_in = self.streams().then(|| self.kept_place());
         let watches = self.keep_rows();
-        let into_watch = self.addable_take().is_some() || self.bench.recording.quick_listen;
+        let into_watch = self.addable_take().is_some() || self.holds_quick_listen();
         let into_unsorted = can && self.saves_into_unsorted();
         let listening = self.running();
         // A take opened with painting or masks changed: kept in its folder.
@@ -1380,6 +1380,7 @@ impl TimegrapherApp {
         } else if kind == NewTake::TestPlan {
             // A plan set up anew: the run shown before is let go. Its
             // steps' timings were put back as each ended or it stopped.
+            self.write_stop_again();
             self.bench.test.plan_run = None;
             self.bench.test.run_down = None;
             self.reveal_pane(Pane::TestPlan);

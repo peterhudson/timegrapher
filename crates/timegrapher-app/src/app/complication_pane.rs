@@ -52,6 +52,13 @@ const TIME_MARKS: f32 = 6.0;
 const KEY_GAP: f32 = 14.0;
 const KEY_MARK_W: f32 = 2.0 * RING_R + 8.0;
 
+/// The one length of `lengths`, to the second; None where they differ or
+/// there are none.
+fn one_length(lengths: &[f64]) -> Option<f64> {
+    let first = lengths.first()?.round();
+    lengths.iter().all(|l| l.round() == first).then_some(first)
+}
+
 /// One stretch on the plots: its middle, seconds from the test's start,
 /// and its measurement.
 struct Point<'a> {
@@ -88,11 +95,13 @@ impl TimegrapherApp {
         let m: Option<Manifest> = std::fs::read_to_string(dir.join(MANIFEST))
             .ok()
             .and_then(|t| toml::from_str(&t).ok());
+        let settled = self.settled_lengths().first().copied();
+        let times = (self.opened_test_began_s(), settled);
         self.bench.test.complication_saved = m
             .as_ref()
             .and_then(complication::saved_stretches)
             .and_then(|(p, spans)| Some((Position::of_core(p)?, spans)))
-            .and_then(|(p, spans)| guided::Test::saved_complication(p, &spans));
+            .and_then(|(p, spans)| guided::Test::saved_complication(p, &spans, times));
         if self.bench.test.complication_saved.is_some() {
             self.reveal_pane(Pane::Complication);
         }
@@ -187,12 +196,31 @@ impl TimegrapherApp {
             false,
             nothing,
         ) {
-            let about = self.guided_about();
-            if let Some(t) = self.complication_shown() {
-                ui.ctx().copy_text(guided::export_text(t, &about, '\t'));
+            if let Some(text) = self.complication_export(ui.ctx(), '\t') {
+                ui.ctx().copy_text(text);
                 self.info_msg("Copied the Complication table".to_string());
             }
         }
+    }
+
+    /// The test the pane shows as text, fields split by `sep`. An opened
+    /// take's says when it began and its lengths by the marks the take
+    /// kept, and leaves out what they don't say (#3904).
+    pub(super) fn complication_export(&self, ctx: &egui::Context, sep: char) -> Option<String> {
+        let about = self.guided_about();
+        if let Some(t) = self.complication_test() {
+            return Some(guided::export_text(t, &about, sep));
+        }
+        let t = self.complication_shown()?;
+        let began = self
+            .opened_test_began_s()
+            .zip(self.take_wall(ctx))
+            .map(|(s, wall)| wall.unix_at(s));
+        let each: Vec<f64> = t.stretches().iter().map(|s| s.2 - s.1).collect();
+        let lengths = (one_length(&self.settled_lengths()), one_length(&each));
+        Some(guided::opened_complication_text(
+            t, &about, began, lengths, sep,
+        ))
     }
 
     /// The pane's toolbar, with the Info toggle pinned at its right.

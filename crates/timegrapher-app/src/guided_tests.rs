@@ -3373,3 +3373,17 @@ fn an_e_stop_then_a_changed_set_up_measures_the_position_whole_from_the_last_set
     assert_eq!(t.tick(130.1), Phase::Turn);
     assert_eq!(t.stretches()[0].1..t.stretches()[0].2, 10.0..130.0);
 }
+
+/// A Complication Test opened with its take is drawn by the take's own
+/// times, never the app's: its start, settling and stretch, with no
+/// settling where the take kept no marks (#3904).
+#[test]
+fn a_saved_complication_test_has_the_takes_own_times() {
+    let spans = [(15.0, 35.0), (45.0, 65.0), (75.0, 95.0)];
+    let times = |marks| {
+        let t = Test::saved_complication(Position::DialUp, &spans, marks).unwrap();
+        (t.began_s(), t.settle_s, t.measure_s)
+    };
+    assert_eq!(times((Some(2.0), Some(5.0))), (Some(2.0), 5.0, 20.0));
+    assert_eq!(times((None, None)), (Some(15.0), 0.0, 20.0));
+}

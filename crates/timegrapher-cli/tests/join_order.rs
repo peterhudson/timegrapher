@@ -24,6 +24,7 @@ fn files_joined_out_of_their_written_order_are_noted() {
         .unwrap();
     let stderr = |command: &str, files: &[&str]| {
         let run = Command::new(env!("CARGO_BIN_EXE_timegrapher"))
+            .current_dir(&dir)
             .arg(command)
             .args(files.iter().map(|f| dir.join(f)))
             .output()
@@ -46,5 +47,26 @@ fn files_joined_out_of_their_written_order_are_noted() {
         let said = stderr(command, &["."]);
         assert!(said.contains(note), "{command}: {said}");
     }
+    // Two others named are read with nothing said of the files beside them
+    // (#3881).
+    std::fs::remove_file(dir.join("session.toml")).unwrap();
+    for name in ["DU.wav", "DD.wav"] {
+        timegrapher_core::audio::write_wav(&dir.join(name), &a).unwrap();
+    }
+    let said = stderr("session", &["DU.wav", "DD.wav"]);
+    assert!(
+        said.contains("DU.wav") && !said.contains("written before"),
+        "{said}"
+    );
+    // A file gone back to for another position is read once in the order.
+    std::fs::write(
+        dir.join("session.toml"),
+        "[[recording]]\nfile = \"b.wav\"\nposition = \"DU\"\nend_s = 15.0\n\n\
+         [[recording]]\nfile = \"a.wav\"\nposition = \"CD\"\n\n\
+         [[recording]]\nfile = \"b.wav\"\nposition = \"DD\"\nstart_s = 15.0\n",
+    )
+    .unwrap();
+    let said = stderr("session", &["session.toml"]);
+    assert!(!said.contains("written before"), "{said}");
     std::fs::remove_dir_all(&dir).ok();
 }

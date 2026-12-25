@@ -42,6 +42,7 @@
 //! The command line's changes take the same lock, but for adding a
 //! take ([`Library::open_to_add`]), which needs none.
 
+use crate::position_names::PositionNames;
 use crate::session::{Manifest, Position};
 use crate::stand::note::{self, StandNote};
 use crate::take;
@@ -751,15 +752,25 @@ impl Take {
             .at_end
             .as_ref()
             .map(|a| (a.rate(), a.amplitude_deg, a.beat_error_ms));
-        self.facts_with(test, figures)
+        self.facts_with(test, figures, PositionNames::Crown)
     }
 
     /// [`Take::facts`] with the figures of the take's own reading
     /// ([`reading`]) in place of the ones the app showed when it saved
     /// it: none when it has no reading, nor for a test, as there.
     pub fn facts_read(&self, test: Option<TakeTest>, reading: Option<&Reading>) -> Vec<String> {
+        self.facts_read_in(test, reading, PositionNames::Crown)
+    }
+
+    /// [`Take::facts_read`], its positions named in `names`.
+    pub fn facts_read_in(
+        &self,
+        test: Option<TakeTest>,
+        reading: Option<&Reading>,
+        names: PositionNames,
+    ) -> Vec<String> {
         let figures = reading.map(|r| (r.rate_s_per_day, r.amplitude_deg, r.beat_error_ms));
-        self.facts_with(test, figures)
+        self.facts_with(test, figures, names)
     }
 
     /// The facts with `figures`: rate, amplitude and signed beat error.
@@ -767,6 +778,7 @@ impl Take {
         &self,
         test: Option<TakeTest>,
         figures: Option<(Option<f64>, Option<f64>, Option<f64>)>,
+        names: PositionNames,
     ) -> Vec<String> {
         let mut parts: Vec<String> = Vec::new();
         if let Some(k) = test {
@@ -791,19 +803,19 @@ impl Take {
             parts.push("Power Reserve".into());
             parts.push("Its results can't be read".into());
         }
-        let names: Vec<String> = self
+        let positions: Vec<String> = self
             .positions
             .iter()
             .map(|p| match Position::parse(p) {
                 // The stops as the Dynamic Poise pane names them: the hour
                 // at the top (#2002).
                 Some(x) if test == Some(TakeTest::Poise) => x.code().to_string(),
-                Some(x) => x.name().to_string(),
+                Some(x) => x.words_in(names),
                 None => p.clone(),
             })
             .collect();
-        if !names.is_empty() {
-            parts.push(names.join(", "));
+        if !positions.is_empty() {
+            parts.push(positions.join(", "));
         }
         if let Some(d) = self.duration_s.filter(|_| self.power_reserve.is_none()) {
             parts.push(crate::take_length::length_text(d));
