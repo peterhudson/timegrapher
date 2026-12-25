@@ -1585,12 +1585,14 @@ impl TimegrapherApp {
         self.calibre_rate_not_read_at()
             .filter(|_| self.take_shows_rate_and_lift())
             .map(|(cb, read)| {
+                let to_do = if self.kept_running() {
+                    RATE_KEPT.to_string()
+                } else {
+                    format!("Pick the calibre again to read the take at {cb} bph.")
+                };
                 (
                     format!("{calibre} is {cb} bph"),
-                    format!(
-                        "The {calibre} beats at {cb} bph. This take is {read}. Pick the \
-                         calibre again to read the take at {cb} bph."
-                    ),
+                    format!("The {calibre} beats at {cb} bph. This take is {read}. {to_do}"),
                 )
             })
             .into_iter()
@@ -2488,6 +2490,7 @@ impl TimegrapherApp {
         // Waiting won't read a watch at another rate than the one set
         // (#3743).
         let below = match named.filter(|_| self.running()) {
+            Some(_) if self.kept_running() => RATE_KEPT.to_string(),
             Some(heard) => format!(
                 "To read it, set the beat rate to {heard} on the Calibre card, or check \
                  that the right watch is picked there."

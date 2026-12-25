@@ -1454,11 +1454,7 @@ impl TimegrapherApp {
         // is the one it is read at.
         let heard = (self.bench.recording.live.as_ref()).and_then(|l| l.bph());
         if self.kept_running() && bph != self.bench.take.bph && (bph.is_none() || bph != heard) {
-            return self.info_msg(
-                "An Analysis Only test is read at the beat rate it started with: stop the test \
-                 to change it."
-                    .into(),
-            );
+            return self.info_msg(RATE_KEPT.into());
         }
         self.bench.take.auto_picked = bph.is_none();
         let shown = (!self.running() && !self.bench.recording.opening)
