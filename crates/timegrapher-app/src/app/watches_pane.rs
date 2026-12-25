@@ -1532,10 +1532,13 @@ impl TimegrapherApp {
     pub(super) fn read_on_show_again(&mut self, take: &Path) {
         let masked = self.bench.take.masked.clone();
         let was = self.bench.take.carried_positions.clone();
-        self.bench.take.carried_positions = Some((
-            self.positions_now(),
-            self.bench.take.opened_positions.clone(),
-        ));
+        // Still opening, it has none yet: the reading takes its file's.
+        if was.is_some() || self.bench.recording.batch.is_none() {
+            self.bench.take.carried_positions = Some((
+                self.positions_now(),
+                self.bench.take.opened_positions.clone(),
+            ));
+        }
         self.bench.take.reread_with = Some(self.watch_setup());
         if !self.analyse_whole(take, None) {
             self.bench.take.carried_positions = was;
