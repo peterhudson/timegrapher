@@ -943,6 +943,56 @@ fn kept_clocks_of_other_microphones_are_counted_under_the_grid() {
     assert_eq!(placed(&out, "Clock").len(), 3);
 }
 
+/// Once another microphone is picked after Stop, the card's Clock and its
+/// Forget are that one's, and the one it last listened to is among the
+/// others (#4174). The system default keeps the input it was heard as.
+#[test]
+fn a_cards_clock_is_that_of_the_microphone_picked() {
+    let ctx = themed();
+    let mut app = three();
+    let mut store = clockstore::ClockStore::default();
+    for (id, name, ppm) in [
+        ("coreaudio:a", "A Mic", 20.0),
+        ("coreaudio:b", "B Mic", -7.0),
+    ] {
+        store.set(clockstore::DeviceClock {
+            device: name.into(),
+            id: Some(id.into()),
+            ppm,
+            ppm_sd: None,
+            span_s: 1500.0,
+            measured_utc: "2026-12-20T00:00:00Z".into(),
+            source: "set".into(),
+        });
+    }
+    app.kept_clocks = Ok(store);
+    app.bench.recording.clock_track = Some(ClockTrack {
+        device: "A Mic".into(),
+        id: Some("coreaudio:a".into()),
+        shown: "A Mic".into(),
+        tracker: timegrapher_core::clock::ClockTracker::new(48_000),
+        next_s: CLOCK_MEASURE_S,
+        fit: None,
+    });
+    let ppm = |app: &TimegrapherApp| app.station_kept(0).unwrap().map(|c| c.ppm);
+    assert_eq!(ppm(&app), Some(20.0));
+    app.bench.recording.device = Some("coreaudio:b".into());
+    assert_eq!(ppm(&app), Some(-7.0));
+    let out = settled(&mut app, &ctx, 2560.0, 1440.0);
+    let forget = placed(&out, "Forget");
+    assert_eq!(forget.len(), 1, "{}", painted_text(&out));
+    click(&mut app, &ctx, forget[0].center(), (2560.0, 1440.0));
+    assert_eq!(
+        app.forget_ask.take().map(|c| c.device).as_deref(),
+        Some("B Mic")
+    );
+    // One with no clock kept has none, not the last one's.
+    app.bench.recording.device = Some("coreaudio:c".into());
+    assert_eq!(ppm(&app), None);
+    app.bench.recording.device = None;
+    assert_eq!(ppm(&app), Some(20.0));
+}
+
 /// A clock kept by a name two inputs share shows on no card, so it is
 /// listed under the grid, with its Forget (Vernon 340 on #3246).
 #[test]

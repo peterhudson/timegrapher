@@ -66,6 +66,8 @@ pub(super) struct Recording {
     /// The microphone's clock timed against the computer's as its audio
     /// arrives: offered to keep once it has run long enough.
     pub(super) clock_track: Option<ClockTrack>,
+    /// The microphone picked when `clock_track` began.
+    pub(super) timed_as: Option<String>,
     /// A take kept as its analysis alone as it records (#1514).
     pub(super) kept_live: kept_analysis::Kept,
     /// The jumps in the live sound's beats as of the last pass, to see a
@@ -157,6 +159,7 @@ impl Default for Recording {
             hearing: Default::default(),
             clock: None,
             clock_track: None,
+            timed_as: None,
             kept_live: Default::default(),
             jumps_seen: Vec::new(),
             rebuild_seen: RebuildSeen::default(),
