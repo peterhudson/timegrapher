@@ -59,9 +59,10 @@ less than 0.6% of a beat, and not at a whole fraction of the watch's
 rate) or where every guess names it for 6 s. While it waits, a guess at
 any other rate, the watch's own too, is passed over if under 2 in 5 of
 its beats are there. Another watch put on in the same listen can wait a
-minute or more that way if it beats very unevenly: start a new listen,
-or set the rate, and it needn't. After a pause, the lock that read the
-watch is put back. A rate set by hand is never let go.
+minute or more that way if it beats very unevenly, or go back to the
+first watch's rate: start a new listen, or set the rate, and it needn't.
+After a pause, the lock that read the watch is put back. A rate set by
+hand is never let go.
 
 **A rate is shown only once it is heard.** On Auto, the Calibre card
 gives a beat rate where listening locked on to it, or where a watch is
