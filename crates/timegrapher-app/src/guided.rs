@@ -1387,34 +1387,35 @@ impl Test {
     /// Its positions' figures as `timegrapher session` reads the take's
     /// sound as saved (#1958): `saved`, one for each position measured,
     /// in order, its seconds measured, beat rate and measurement, from
-    /// core's read of each entry of its session file. One masked under the
-    /// 10 s a reading needs has none there: it keeps its row, which has no
-    /// figures and says why (#4209). False, and nothing changed, when
-    /// `saved` doesn't hold one for each, or has none for a row with a
-    /// figure.
-    pub fn finish_saved(&mut self, saved: Vec<impl Into<Option<(f64, u32, Measurement)>>>) -> bool {
-        let Some(was) = self.readings.as_ref() else {
-            return false;
-        };
-        let saved: Vec<Option<_>> = saved.into_iter().map(Into::into).collect();
+    /// core's read of each entry of its session file. One left under the
+    /// 10 s a reading needs, by a mask, has core's words for that there:
+    /// it keeps its row, which has no figures and says why (#4209). Why
+    /// not, and nothing changed, when `saved` doesn't hold one for each,
+    /// or has no reading for a row with a figure.
+    pub fn take_saved(&mut self, saved: Vec<SavedEntry>) -> Result<(), String> {
+        let other = || "its session file lists other stretches than the test measured".to_string();
+        let was = (self.readings.as_ref())
+            .filter(|_| saved.len() == self.spans.len())
+            .ok_or_else(other)?;
         let read_at = saved.iter().flatten().next().map(|s| s.1);
         let readings = (saved.into_iter().enumerate()).map(|(i, s)| match s {
-            Some((seconds, bph, m)) => self.reading_of(i, seconds, bph, m),
-            None => {
-                let mut r = was.get(i).filter(|r| !has_figure(&r.measurement))?.clone();
+            Ok((seconds, bph, m)) => self.reading_of(i, seconds, bph, m).ok_or_else(other),
+            Err(why) => {
+                let blank = was.get(i).filter(|r| !has_figure(&r.measurement));
+                let mut r = blank.cloned().ok_or(why)?;
                 (r.bph_set, r.bph) = (self.bph_set, read_at.unwrap_or(r.bph));
-                Some(r)
+                Ok(r)
             }
         });
-        let Some(readings) = readings.collect::<Option<Vec<_>>>() else {
-            return false;
-        };
-        if readings.len() != self.spans.len() {
-            return false;
-        }
-        self.readings = Some(readings);
+        self.readings = Some(readings.collect::<Result<_, String>>()?);
         self.saved_read = SavedRead::Read;
-        true
+        Ok(())
+    }
+
+    /// [`Self::take_saved`] of a take with a reading for every position.
+    #[cfg(test)]
+    pub fn finish_saved(&mut self, saved: Vec<(f64, u32, Measurement)>) -> bool {
+        self.take_saved(saved.into_iter().map(Ok).collect()).is_ok()
     }
 
     /// Whether its finished figures are the listening's, not yet (or not)
@@ -1562,6 +1563,10 @@ impl Test {
         })
     }
 }
+
+/// A position read from a saved take: its seconds measured, beat rate and
+/// measurement, or core's words for one too short to read.
+pub type SavedEntry = Result<(f64, u32, Measurement), String>;
 
 /// Whether `m` gives a rate, an amplitude or a beat error.
 fn has_figure(m: &Measurement) -> bool {

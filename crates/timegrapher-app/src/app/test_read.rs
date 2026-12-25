@@ -13,10 +13,9 @@ use timegrapher_core::stop::Stop;
 use timegrapher_core::take::{self, EntryError, NoReading};
 use timegrapher_core::test_marks::{self, Mark, Marked, TestMarks};
 
-/// What a test's read again gives: for each position measured, in order,
-/// its seconds measured, beat rate and measurement, none for one left
-/// under the 10 s a reading needs, by a mask; or why it failed.
-pub(super) type Saved = Result<Vec<Option<(f64, u32, Measurement)>>, String>;
+/// What a test's read again gives: each position measured, in order; or
+/// why it failed.
+pub(super) type Saved = Result<Vec<guided::SavedEntry>, String>;
 
 /// The status bar once a finished test's saved take is analysed again
 /// (Hugh 5 on #2067).
@@ -41,8 +40,8 @@ pub(super) struct TestRead {
 }
 
 /// Each entry of the take saved in `dir`, read as `timegrapher session`
-/// reads it on `settings`; one it leaves out as too short is none here, and
-/// the others are read all the same (#4209).
+/// reads it on `settings`; one it leaves out as too short says so here,
+/// and the others are read all the same (#4209).
 pub(super) fn read_entries(dir: &Path, m: &Manifest, settings: &take::EntrySettings) -> Saved {
     timegrapher_core::take_context::measure_entries(
         dir,
@@ -54,8 +53,8 @@ pub(super) fn read_entries(dir: &Path, m: &Manifest, settings: &take::EntrySetti
     )
     .into_iter()
     .map(|r| match r {
-        Ok(r) => Ok(Some((r.stop_s - r.start_s, r.log.bph, r.measurement))),
-        Err(EntryError::NoReading(NoReading::Short { .. })) => Ok(None),
+        Ok(r) => Ok(Ok((r.stop_s - r.start_s, r.log.bph, r.measurement))),
+        Err(EntryError::NoReading(why @ NoReading::Short { .. })) => Ok(Err(why.to_string())),
         Err(e) => Err(e.to_string()),
     })
     .collect()
@@ -68,10 +67,7 @@ pub(super) fn read_saved(
     m: &Manifest,
     settings: &take::EntrySettings,
 ) -> Result<Vec<(f64, u32, Measurement)>, String> {
-    read_entries(dir, m, settings)?
-        .into_iter()
-        .map(|r| r.ok_or_else(|| "a position too short to read".into()))
-        .collect()
+    read_entries(dir, m, settings)?.into_iter().collect()
 }
 
 impl TimegrapherApp {
@@ -229,12 +225,7 @@ impl TimegrapherApp {
         else {
             return;
         };
-        let read = saved.and_then(|s| {
-            t.finish_saved(s).then_some(()).ok_or_else(|| {
-                "its session file lists other stretches than the test measured".into()
-            })
-        });
-        match read {
+        match saved.and_then(|s| t.take_saved(s)) {
             Ok(()) if as_saved => self.done_msg(SAVED_READ_DONE.into()),
             Ok(()) => {}
             Err(why) => t.saved_read = guided::SavedRead::Failed(why),
