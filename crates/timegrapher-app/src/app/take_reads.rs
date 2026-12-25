@@ -244,9 +244,11 @@ impl TimegrapherApp {
         let stopped = self.stopped_take();
         let live = stopped.map_or(live, |s| &s.live);
         if let (Some(end), Some(Ok(Some(w)))) = (self.opened_end_s(), self.whole_read()) {
-            let r = live.reading_at(end, average).at_whole_end(&w.m, average);
-            if r.whole_take {
-                return r;
+            if LiveReading::may_be_whole(&w.m, end, average) {
+                let r = live.reading_at(end, average).at_whole_end(&w.m, average);
+                if r.whole_take {
+                    return r;
+                }
             }
         }
         let (at, r) = live.stopped_reading_at(average).unwrap_or_else(|| {
