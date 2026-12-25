@@ -921,8 +921,12 @@ impl TimegrapherApp {
                     dir.display(),
                     size_text(size)
                 ));
+                // Read already, or being read from its sound, it stays so.
+                let test = self.bench.test.guided.as_ref();
+                if test.is_some_and(|t| t.saved_read == guided::SavedRead::Pending) {
+                    self.read_test_again(&dir, Streamed::No);
+                }
                 self.bench.keeping.analysis_kept_to = Some((dir, job.total_s));
-                self.test_kept_without_sound();
             }
             Err(e) => self.error(format!("Keeping the analysis failed: {e}")),
         }

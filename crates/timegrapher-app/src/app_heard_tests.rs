@@ -865,6 +865,8 @@ fn a_rate_named_while_listening_is_never_said_unheard() {
         let samples = samples.to_vec();
         tx.send(Event::Audio(Block { samples, at })).unwrap();
         while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+        // Read here, not when a busy machine's background read ends.
+        (app.bench.recording.live.as_mut().unwrap()).read_as_file_now();
         let limits = app.status_limits();
         let Some(r) = app.card_reading() else {
             continue;
@@ -895,9 +897,8 @@ fn a_rate_named_while_listening_is_never_said_unheard() {
         named > 5 && beatless > 0,
         "{named} named, {beatless} beatless"
     );
-    // "Listening" is the first 10 s of any listen.
     let seen: Vec<_> = seen.into_iter().collect();
-    assert_eq!(seen, ["28800 bph Heard", "Listening"]);
+    assert_eq!(seen, ["28800 bph Heard"]);
     let end = app.strip_end_s();
     app.put_masked(vec![(end - 1.0, end + 1.0)]);
     let mut r = app.card_reading().unwrap_or_else(|| panic!("a reading"));

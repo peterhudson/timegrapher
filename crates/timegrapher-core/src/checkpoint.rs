@@ -21,7 +21,7 @@ use crate::amplitude::{self, AmplitudeWindow};
 use crate::analysis_take::{self, Header, Stored, StretchProfiles};
 use crate::archive::sha256_hex;
 use crate::beats::Beat;
-use crate::stream::{self, Seen, StreamConfig};
+use crate::stream::{Seen, StreamConfig};
 use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
 use std::io;
@@ -107,6 +107,8 @@ pub(crate) struct Writer {
     dir: PathBuf,
     take: PathBuf,
     every_s: f64,
+    /// How long an amplitude window is, seconds.
+    window_s: f64,
     partial: Partial,
     /// Beats, profiles and side swaps of the reading written so far.
     beats: usize,
@@ -158,6 +160,7 @@ impl Writer {
             dir: w.take.join(DIR),
             take: w.take.to_path_buf(),
             every_s: w.every_s,
+            window_s: w.cfg.analysis.amplitude_window_s,
             partial: Partial {
                 format: FORMAT.into(),
                 header,
@@ -241,21 +244,11 @@ impl Writer {
             .copied()
             .filter(|&t| from_s <= t && t < to_s)
             .collect();
-        let mut windows: Vec<(usize, AmplitudeWindow)> = seen
-            .windows
-            .iter()
-            .flat_map(|(k, ws)| ws.iter().map(move |w| (*k, w.clone())))
-            .filter(|(_, w)| from_s <= w.start_s && w.start_s < to_s)
-            .collect();
-        // In chunk order, as the windows are put together.
-        windows.sort_by_key(|w| w.0);
-        let windows: Vec<AmplitudeWindow> = windows
-            .into_iter()
-            .map(|(k, mut w)| {
-                stream::swap_found(&mut w, k, seen.swaps);
-                w
-            })
-            .collect();
+        let here = |w: &AmplitudeWindow| from_s <= w.start_s && w.start_s < to_s;
+        // Whole chunks, as a side is faint against its own chunk's (#2878).
+        let chunks = seen.windows.iter().filter(|c| c.1.iter().any(here));
+        let mut windows = crate::keeper::windows_as_kept(chunks, seen.swaps, self.window_s);
+        windows.retain(here);
         let n_profiles = profiles[self.profiles..].partition_point(|p| p.end_s <= to_s);
         let profiles = &profiles[self.profiles..self.profiles + n_profiles];
         let i = self.partial.parts.len();
@@ -750,6 +743,52 @@ mod tests {
             .remove("not_apart");
         std::fs::write(&list, json.to_string()).unwrap();
         assert!(apart(&take).unwrap().iter().all(|a| *a == [None, None]));
+        let _ = std::fs::remove_dir_all(take);
+    }
+
+    /// The parts leave out a side too faint in its chunk, as a save does
+    /// (#2878), told from the whole chunk and not the part's own windows:
+    /// here Tick is faint through most of the first part.
+    #[test]
+    fn a_part_leaves_out_the_sides_a_save_does() {
+        let take = std::env::temp_dir().join(format!("tg-checkpoint-faint-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&take);
+        std::fs::create_dir_all(&take).unwrap();
+        let mut w = Writer::new(Writing {
+            take: &take,
+            every_s: 12.0,
+            sample_rate: 48_000,
+            bytes_per_frame: 2,
+            cfg: &StreamConfig::default(),
+            software: serde_json::json!({"name": "timegrapher", "version": "test"}),
+            status: Arc::new(Mutex::new(Checkpointed::default())),
+        });
+        let window = |i: usize| AmplitudeWindow {
+            start_s: 2.0 * i as f64,
+            end_s: 2.0 * i as f64 + 2.0,
+            even_deg: Some(250.0),
+            odd_deg: Some(250.0),
+            beat_error_ms: Some(0.1),
+            beat_error_unlock_ms: Some(0.1),
+            even_unlock_ms: Some(-10.0),
+            odd_unlock_ms: Some(-10.0),
+            even_drop_ms: Some(0.0),
+            odd_drop_ms: Some(0.0),
+            extra: None,
+            sound_1: [if i < 5 { 0.1 } else { 1.0 }, 1.0],
+        };
+        let windows = vec![(0, (0..12).map(window).collect::<Vec<_>>())];
+        let of_part = Seen {
+            windows: &windows,
+            ..seen(24.0)
+        };
+        w.after_chunk(&of_part, &[], 24.0);
+        let back = read(&take).unwrap().stored.log.amplitude_windows;
+        let unlocks: Vec<_> = (back.iter())
+            .map(|w| (w.even_unlock_ms.is_some(), w.odd_unlock_ms.is_some()))
+            .collect();
+        let want: Vec<_> = (0..12).map(|i| (i >= 5, true)).collect();
+        assert_eq!(unlocks, want);
         let _ = std::fs::remove_dir_all(take);
     }
 

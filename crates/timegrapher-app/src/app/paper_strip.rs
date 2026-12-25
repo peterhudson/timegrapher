@@ -781,8 +781,12 @@ impl TimegrapherApp {
         // once the beats stop mid take (#2125). With beats that keep no
         // rate in a take that is over, nothing more will come (#2777).
         let over = guessing && !self.running();
+        // Silent since its Settle, nothing is read (#4090).
+        let silent =
+            self.settling_left().is_none() && self.settle_left_at(self.settle_asked_s()).is_some();
         let wait = reading
             .and_then(|r| self.waiting(Some(&r)))
+            .or_else(|| silent.then(|| self.waiting(None)).flatten())
             .map(|(title, _)| title)
             .or_else(|| over.then(|| "No regular beat was found anywhere in this take".into()));
         let dots = dots_in_view(candidates, end - self.bench.panes_view.strip.span_s, end);

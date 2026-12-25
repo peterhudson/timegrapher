@@ -48,7 +48,14 @@ pub fn arriving(fitted_ends: Option<(f64, f64)>, end_s: f64) -> bool {
 /// beats or more. With no fit there are no figures to give, so nothing to
 /// withhold here. Every reader of a reading over 10 s or more asks this.
 pub fn enough(average_s: f64, fitted_ends: Option<(f64, f64)>) -> bool {
-    average_s < SHORT_SPAN_S || fitted_ends.is_none_or(|(a, b)| b - a >= LEAST_FIT_SPAN_S)
+    enough_s(average_s, fitted_ends.map(|(a, b)| b - a))
+}
+
+/// [`enough`] of a reading fitted in pieces between its cuts, on
+/// `fitted_s` seconds of beats in all
+/// ([`crate::timing::fitted_span_s`]).
+pub fn enough_s(average_s: f64, fitted_s: Option<f64>) -> bool {
+    average_s < SHORT_SPAN_S || fitted_s.is_none_or(|s| s >= LEAST_FIT_SPAN_S)
 }
 
 #[cfg(test)]

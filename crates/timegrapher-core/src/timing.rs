@@ -208,7 +208,8 @@ pub(crate) fn one_side_filled(beats: &[Beat], bph: u32, span_s: f64) -> Option<i
 
 /// Whether the beats `beats` (numbered at `bph`) over `span_s` seconds are
 /// a watch's at each side alone, the mirror of [`one_side_filled`] (Norm
-/// 262 on #3538). Each side's good beats
+/// 262 on #3538). Each side's beats, those over
+/// [`crate::beats::JUMP_QUALITY`] of their own side's median quality,
 /// - fill at least half of its slots, and are as many as a fit is solved
 ///   over; and
 /// - scatter about their own median at the fitted period (their robust SD)
@@ -216,7 +217,10 @@ pub(crate) fn one_side_filled(beats: &[Beat], bph: u32, span_s: f64) -> Option<i
 ///   beat error is no scatter.
 ///
 /// Between the beats of a watch at half of `bph` there is only noise, which
-/// lands anywhere, while a quieter side is still on time.
+/// lands anywhere, while a quieter side is still on time. So a side is held
+/// to its own strength, not to both sides': 12 dB down, every one of its
+/// beats fell just short of a good one ([`Beat::is_good`]), and the watch
+/// was read at half its rate (Norm 269 on #4051).
 pub(crate) fn both_sides_beat(beats: &[Beat], bph: u32, span_s: f64) -> bool {
     let Some((coef, _)) = fit_coef(beats) else {
         return false;
@@ -224,8 +228,11 @@ pub(crate) fn both_sides_beat(beats: &[Beat], bph: u32, span_s: f64) -> bool {
     let half_filled = crate::beats::expected_beats(span_s, bph) / 4.0;
     let most = crate::beats::NOISE_DOUBT_FRACTION * 3600.0 / bph as f64;
     [0, 1].into_iter().all(|side| {
-        let off: Vec<f64> = (beats.iter())
-            .filter(|b| b.is_good() && b.index.rem_euclid(2) == side)
+        let own = || beats.iter().filter(move |b| b.index.rem_euclid(2) == side);
+        let typical = crate::dsp::median_of(own().map(|b| f64::from(b.quality))).unwrap_or(0.0);
+        let least = f64::from(crate::beats::JUMP_QUALITY) * typical;
+        let off: Vec<f64> = own()
+            .filter(|b| f64::from(b.quality) > least)
             .map(|b| residual(b, &coef))
             .collect();
         off.len() >= FIT_MIN_BEATS && off.len() as f64 >= half_filled && robust_sd(&off) < most
@@ -455,6 +462,27 @@ pub fn fit_pieces(beats: &[Beat], bph: u32, cuts: &[f64]) -> Option<TimingFit> {
         jitter_us: mean(&|f| f.jitter_us),
         beats_used: n,
     })
+}
+
+/// The seconds of beats that [`fit_pieces`] over `beats` rests on: from the
+/// first to the last that each stretch's fit keeps, over the stretches it
+/// reads (Norm 119 on #2833). None where there is no fit.
+fn fitted_span_s(beats: &[Beat], cuts: &[f64]) -> Option<f64> {
+    (pieces(beats, cuts).into_iter())
+        .filter(|p| cuts.is_empty() || whole(p))
+        .filter_map(crate::measure::fit_span::fitted_ends)
+        .map(|(a, b)| b - a)
+        .reduce(|a, b| a + b)
+}
+
+/// Whether [`fit_pieces`] over `beats`, a reading over `over_s` seconds,
+/// rests on enough of them to give its figures
+/// ([`crate::measure::fit_span::enough_s`]): the one rule every reader of a
+/// saved stretch asks, as live asks it of its own fit (#2833).
+pub(crate) fn rests_on_enough(beats: &[Beat], cuts: &[f64], over_s: f64) -> bool {
+    // Fitted again only where the rule can apply.
+    over_s < crate::measure::SHORT_SPAN_S
+        || crate::measure::fit_span::enough_s(over_s, fitted_span_s(beats, cuts))
 }
 
 /// The rate over a run, s/d: the time the watch gained over the time it
@@ -1305,6 +1333,13 @@ mod tests {
         assert!(both_sides_beat(&quieter(30), 43_200, 10.0));
         assert!(!both_sides_beat(&quieter(29), 43_200, 10.0));
         assert!(!both_sides_beat(&quieter(5), 43_200, 1.0));
+        // One side's beats too weak to be good ones but for a few, though on
+        // time and alike: a side is held to its own strength (#4051).
+        let mut weak = late.clone();
+        for b in weak.iter_mut().filter(|b| b.index % 2 == 1) {
+            b.quality = if b.index % 20 == 1 { 0.42 } else { 0.35 };
+        }
+        assert!(both_sides_beat(&weak, 43_200, 10.0));
     }
 
     /// Noise that fills every slot between a 21,600 watch's beats is still

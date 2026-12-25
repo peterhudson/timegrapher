@@ -43,12 +43,8 @@ impl TimegrapherApp {
                 Some(b) => b.recording.own_mic(),
                 None => s.mic.as_deref(),
             };
-            s.mic = own.map(
-                |m| match self.stands.pairing.read_mics.iter().any(|r| r == m) {
-                    true => m.to_string(),
-                    false => capture::kept_id(m),
-                },
-            );
+            s.mic = own.map(|m| self.stands.pairing.mic_kept(m, s.mic_sure));
+            s.mic_sure = false;
             if let Some(b) = self.bench_of_station(i) {
                 s.panes = Some(b.panes_view.kept());
             }
@@ -115,6 +111,9 @@ impl TimegrapherApp {
         self.stands.pairing.read_mics = (self.stations.iter())
             .filter_map(|s| s.mic.clone())
             .collect();
+        for s in &mut self.stations {
+            s.mic_sure = s.mic.as_deref().is_some_and(capture::kept_by_port);
+        }
         // Kept as Green, no station's colour now (#3273): taken afresh.
         for s in &mut self.stations {
             s.colour = s.colour.filter(|c| Tape::ALL.contains(c));
@@ -207,19 +206,20 @@ impl TimegrapherApp {
     }
 
     /// Station `i`'s microphone was picked by hand: it stands in for no
-    /// other (#4046).
+    /// other (#4046), and is surely the one meant (#4116).
     fn picked_by_hand(&mut self, i: usize) {
         let benches = std::iter::once(&mut self.bench).chain(&mut self.hidden);
         for b in benches.filter(|b| b.listens_for(i)) {
             b.recording.unplugged = None;
         }
+        self.mic_sure(i);
     }
 
     /// Whether station `j` listens on another while `id`, its own, was
     /// unplugged: still its own (#4046).
     fn waits_for(&self, j: usize, id: &str) -> bool {
         let own = self.bench_of_station(j).and_then(|b| b.recording.away());
-        own.is_some_and(|own| own == id || own == capture::kept_id(id))
+        own == Some(id)
     }
 
     /// The bench's microphone, as its menu names it.

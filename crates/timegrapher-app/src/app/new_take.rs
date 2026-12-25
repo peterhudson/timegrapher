@@ -148,6 +148,12 @@ impl TimegrapherApp {
         }
     }
 
+    /// Whether the Bench is a test's: set up, under way, or ended and Keep
+    /// This … Test? asked.
+    pub(super) fn in_a_test(&self) -> bool {
+        self.ready_test().is_some() || self.test_listening() || self.test_to_keep().is_some()
+    }
+
     /// What the strip shows, for the status line: the take's name, its
     /// watch and its state.
     pub(super) fn status_words(&self) -> String {

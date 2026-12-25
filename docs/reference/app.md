@@ -368,7 +368,7 @@ positions or masks have changed, the menu offers **Save Changes** first
 and the status bar says "Changes not saved". The Save icon is hidden for a
 watch's own take, which records into its folder as it goes (below). Beside them are the take's
 length ("12:48"), live while listening and the whole take for one
-opened, and its state under it (Listening, Stopped, Opened, or 0:00 and
+opened, from the moment it starts opening (#2129), and its state under it (Listening, Stopped, Opened, or 0:00 and
 Not Started). The status bar no longer gives the length. Under them
 **Average Over** and its pop-up ("10 s"), the time the readings are
 fitted over. **Rate**, **Amplitude** and **Beat Error** have no
@@ -391,7 +391,8 @@ off.
 
 **Calibre** says which watch is on the microphone, and holds what the
 readings are worked out for, in one place. Its title is the **Watch
-line**: the watch picked, or **No Watch (Quick Listen)**, with ⏷. It is
+line**: the watch picked, or **No Watch (Quick Listen)**, with ⏷; in a
+test with none picked, set up or running, **No Watch** alone (#2127). It is
 the one place on the Bench that says which watch a take goes into. Its
 menu has **No Watch (Quick Listen)**, then under **Recent** up to five
 watches, the one with the newest take first, then **New Watch…** and
@@ -423,7 +424,8 @@ the whole sentence on hover.
 **Narrower windows.** Current Position, Listen and Calibre keep their
 full width first, since Rate, Amplitude and Beat Error need room only
 for their figures, which take a smaller form (the ± over the unit
-beside them) where they are narrower. Then Listen, Current Position and
+beside them, or in the figure's hover alone where even that has no room,
+#825) where they are narrower. Then Listen, Current Position and
 Calibre take compact forms in turn, down to the 800-point minimum, the
 reading cards always keeping room for their captions whole: at the
 narrowest they go without their "?", and the caption carries the same
@@ -990,7 +992,11 @@ ending at the strip's newest edge. The strip's own label says when
 the status bar stays live. Under 10 s, amplitude and the unlock beat error
 are read over the last 10 s instead, since a shorter span holds too few
 lift readings; rate and the drop beat error keep the time chosen, and the
-Amplitude and Beat Error hovers say so (#1951). The big amplitude is the average of the two
+Amplitude and Beat Error hovers say so (#1951). Where fewer than 60% of
+those 2 s windows found the amplitude or the unlock, that figure is read
+over the last minute instead, or since the latest break or mask, its hover
+saying how far back; where fewer than 3 of those found it, it isn't shown,
+and the beat error is the drop's (#3977). The big amplitude is the average of the two
 swings, in whole degrees, with a ± figure: the standard error of the
 median of its 2 s windows, estimated from successive window differences
 and widened for the windows' lag-one correlation.
@@ -1076,7 +1082,11 @@ the beats were miscounted), **No regular beat found (the beats found are too
 scattered to time)**. Where the beats were regular but no run of them
 between pauses lasted 10 s, they show **No regular beat found (the beats
 were regular, but no run of them lasted the 10 s a reading needs)**
-(core's `measure::too_short`, #2257). When nothing in the take has
+(core's `measure::too_short`, #2257). On Auto, where listening never
+locked on and the rate was only guessed, a scatter of 0.35% of a beat or
+more shows **No regular beat found (the beat rate was only guessed, and
+the beats found are too uneven to tell from noise)** (core's
+`NoWatchReason::RateGuessed`, #3894). When nothing in the take has
 had a regular beat after its first few seconds, the strip shows the
 sounds that might be beats as faint dots, under the line **No regular
 beat found yet. The faint dots are sounds that might be beats.** Once
@@ -1220,7 +1230,9 @@ held in a single position among them, as a Power Reserve Test
 the wait and not saved (a lift angle set on the last take, masks on a take
 opened from the Watches folder) is saved before the next step starts, with
 no question, as nobody may be there; one to the plan's own take that can't
-be saved stops the plan and stays on the Bench. Masks on a recording that
+be saved stops the plan and stays on the Bench. One to another take that
+can't be saved is let go, and the status bar says why as the step starts
+(#4133). Masks on a recording that
 is no take in the Watches folder aren't saved, and nothing is written
 beside it (#3915). Each step
 keeps its own take in the watch the plan was started on, even where
@@ -1353,7 +1365,9 @@ to yet.
 Start Test starts listening and brings the pane to the front. While it
 runs the status bar reads, for instance, "Positions Test · Dial Down
 (DD), 2 of 6".
-A banner at the top of the pane names the position and shows a progress
+A banner at the top of the pane, held there while the charts and the table
+scroll under it (#2153, #2180) unless the window is too short to show some
+of them below it, names the position and shows a progress
 bar while the watch settles and is measured. A small drawing at its left
 shows the watch as it should be seen: the dial or, for Dial Down, the case
 back, the hour at the top written over it, and the crown on its side. While
@@ -1626,12 +1640,10 @@ the banner was, outside the table's scrolling, says "Analysing the saved
 take: these figures may change."; if it fails, the table keeps
 the listening's figures and that line says "These are the figures heard while listening: the saved take couldn't be
 analysed again (why). Opened again, the take may read
-differently.", and `positions-test.json` says `listened: true`. A take
-kept by Save Analysis Only is not read again: its figures stay the
-listening's, the line at the top of the pane says "These are the figures heard while
-listening: the take was saved without its sound, so it couldn't be
-analysed again. Opened again, the take may read differently.",
-and its file says `listened: true` too.
+differently.", and `positions-test.json` says `listened: true`. After Save
+Analysis Only it is read again the same way, from the analysis kept, and
+its results are written into that folder; a full save after that reads it
+from the sound (#2070).
 A test stopped before any position was measured has nothing to read
 again: whatever comes of the read, that line says "The test was stopped
 before any position was measured." ("The test was stopped before
@@ -1690,7 +1702,8 @@ and ± is `timegrapher session`'s (#3775). Beside it, or under it on a narrow pa
 drawn at its hour with its ± (one standard error) in magenta, on a line
 from 12H to 12H with a mark every 45°, or round a watch face, further out
 when faster, and the average as a dotted ring,
-named "Average" with its rate. Once five stops are in, core's `poise::fit` draws the once-round wave in grey
+named "Average" with its rate, where the stops go evenly round the dial:
+elsewhere it isn't the middle of the wave (#2126). Once five stops are in, core's `poise::fit` draws the once-round wave in grey
 with a line to its fastest hour, and the line over the picture is its
 `short_text`, with, near 219.5°, a grey chip saying why the heavy spot is
 not stated: the stop nearest 219.5° among those within reach of it, and its
@@ -1702,7 +1715,12 @@ time measured at each position that would give one ("The 8 positions hold
 20 rate readings, and a ± needs 30, which 50 s measured at each position
 would give."); where a position holds fewer than its own least, it names
 the fewest too ("… as few as 2 at one position. A ± needs 3 at each
-position and 30 in all, which 50 s …"). The heavy spot is a row under the headline,
+position and 30 in all, which 50 s …"). Stops in more than one
+recording don't fill a ±'s readings together, so there `timegrapher session`
+and the MCP server, which read each recording by itself, name the length a
+stop alone needs ("The shortest recording holds 22 of the 30 rate
+readings a ± needs, which 5:05 measured at each position would give, or
+50 s at each in one take.", #2963). The heavy spot is a row under the headline,
 core's `heavy_spot_row` ("Heavy spot", "6H at the top, 180 ± 12°", or
 "Not stated"), with any trial's **Trial** row under it: the headline, the
 grey chip and these rows start at one left edge, the headline's top level
@@ -1779,8 +1797,8 @@ spot's rows' place and on their edge, core's two rows, `Comparison::heavy_rows`:
 heavy spot fits both waves", "one heavy spot does not fit both waves", or
 "can't compare: " and why); the plot and
 the dial draw both at one scale (`poise_picture::scale_of`), each wave
-with its own dotted mean, and without the Fastest names, which the lines
-give; with two tests, each mean's name keeps off both waves' lines and
+with its own dotted mean where its stops go evenly round, and without the
+Fastest names, which the lines give; with two tests, each mean's name keeps off both waves' lines and
 fastest lines too. Info's third paragraph is core's whole
 `Comparison::text`, after this test's fit and the 219.5° note. Core
 names each test by its hours since full wind where given, else the
@@ -2210,7 +2228,9 @@ the silences of 30 s or more inside the run), `times` (below) and
 1, 2, ...), `span_s` (true seconds, 3,600 but for the last),
 `rate_s_per_day`, `amplitude_deg`, `beat_error_ms` (signed, from the
 unlock) and `read_s` (seconds of whole 10 s readings), each value null
-when not read. A cycled run's also holds `hours_read`, `whole_rounds`: each
+when not read. An hour's `no_watch` caveat at a rate only guessed is kept
+as `"rate_guessed": true` with no `reason`, so that v1.2.1 can read the
+file (#4115). A cycled run's also holds `hours_read`, `whole_rounds`: each
 hour is the mean of its positions over whole rounds (above).
 Every time in it, a cycle's visits' too, is in seconds of the take's own
 sound, which leaves out sound the app lost, and `times`, `sound`, says so
@@ -3063,7 +3083,8 @@ light or dark setting; Light and Dark override it.
 supports, which briefly opens it and can disturb another program recording
 from the same microphone (a long take running beside the app, say). So the
 app lists them only when a microphone menu opens, **Rescan** in it is
-picked or listening starts; until then the menu names the microphone kept from
+picked, listening starts, or a station's card opens a USB microphone whose
+name on Linux may be another's now (#4116); until then the menu names the microphone kept from
 last time, or System Default. Analysing a recording never touches an
 input. Once the microphone is set up, the app starts listening as it
 opens (see Sessions, below), unless Listen When the App Opens is off.
@@ -3204,6 +3225,11 @@ Every Input, else "(not connected)" after it once the inputs are listed, kept
 while no other microphone is free (#3456); while another stands in for it,
 the menu names that one, and the station's own is still kept, greyed for
 the other stations, and used again when it is back (#4046);
+a USB microphone on Linux goes by the port it was in when last listed,
+even unplugged since, and never by a name its twin may have now (#4116);
+its caption warns "Its own microphone isn't connected. This one stands in.",
+or, for one kept by a name two may have, that it may be the wrong one, until
+one is picked in the menu;
 an input that won't open, or stops, says its cause in one line, as
 core words it (`capture::error_cause`: "This microphone isn't
 connected.", "This input is busy or missing.", "The computer fell behind reading this input.", "The sound
@@ -3882,8 +3908,9 @@ failed, or whose folder has gone, is (#4117). Cancel calls the whole quit off,
 and a take still recording goes on (#4091). For a Power Reserve Test with
 Analysis Only, Save ends the test and keeps its take, and a quit that can't ask
 (below) does so too. Quitting ends any other Power Reserve Test as well, on
-every tab, and its run is kept with its sound (#4124). Until sound is
-saved it is kept in a folder of the app's own (`timegrapher/unsaved`
+every tab, and its run is kept with its sound (#4124), also in a folder it was
+saved in at the question just before (#4131), unless Quit Without Saving
+lets it go. Until sound is saved it is kept in a folder of the app's own (`timegrapher/unsaved`
 under `~/.local/share` on Linux, `~/Library/Application Support` on a
 Mac, `%LOCALAPPDATA%` on Windows), which the system doesn't clear. When
 the app quits without asking (on a Mac, Cmd+Q and Quit in the app menu or
@@ -3965,8 +3992,9 @@ the full sentence in the hover, saying what the figures need and, where
 it can, when reading starts: "Settling, 20 s" counting down while the watch settles
 after a move, or in a guided test's first position (no figure is shown
 in either); "Waiting for Beats" while listening with no beat heard at
-all, or, where only a watch at another rate than the one set is heard,
-that rate as in Watches above (#4059); "Waiting for More Beats" on a card whose figure needs more beats
+all, or none since a Settle that ended 2 s ago or more (#4090), or, where
+only a watch at another rate than the one set is heard, that rate as in
+Watches above (#4059); "Waiting for More Beats" on a card whose figure needs more beats
 than a short stretch holds yet ("More Beats" where those words don't
 fit at the card's size); "Waiting for Start" while a test is set up;
 "Analysing" while a recording is read; "Not Listening" when nothing is

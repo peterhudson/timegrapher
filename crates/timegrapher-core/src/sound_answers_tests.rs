@@ -70,6 +70,9 @@ fn evened(samples: &[f32], off: f64) -> BeatLog {
     }
     out.settle(log.duration_s, &log.beats, how);
     log.sound_answers = out.into_answers();
+    // As where listening locked on: at a guess, beats this uneven are no
+    // watch whatever their sound says (#3894).
+    log.rate_guessed = false;
     log
 }
 
