@@ -413,6 +413,8 @@ fn a_drifting_watchs_line_and_chip_give_one_number() {
     }
     app.poll();
     app.refresh_trend();
+    let base = std::env::temp_dir().join(format!("tg-drifting-line-{}", std::process::id()));
+    let _tx = super::tests::queued_capture(&mut app, &base);
     let ctx = themed();
     for average in [10.0, 60.0] {
         app.bench.take.average_s = average;
@@ -423,6 +425,10 @@ fn a_drifting_watchs_line_and_chip_give_one_number() {
             _ => None,
         });
         assert_eq!(named, Some(m.whole()), "{average} s: {r:?}");
+        // Listening, its rate is read, so its figures stay (Vernon 412 on
+        // #4069).
+        assert!(app.running() && r.rate_s_per_day.is_some());
+        assert_eq!(app.cards_unheard(), None, "{average} s: its figures stay");
         let texts = drawn(&mut app, &ctx, 2560.0, None);
         let line = timegrapher_core::figure_text::true_minus(&heard_line_text(&m, 28_800));
         assert!(
@@ -437,6 +443,7 @@ fn a_drifting_watchs_line_and_chip_give_one_number() {
             all(&texts)
         );
     }
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// The hover's advice, followed in the take `app`, reads it: its
