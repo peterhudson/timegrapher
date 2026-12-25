@@ -356,6 +356,8 @@ pub struct Change {
     pub lift: Option<f64>,
     /// A custom calibre's beat rate, typed in its panel.
     pub bph: Option<u32>,
+    /// A custom calibre's escapement, picked in its panel.
+    pub escapement: bool,
 }
 
 impl Calibres {
@@ -568,14 +570,29 @@ impl Calibres {
     }
 
     /// Add a calibre a take's session file names with its wheels, when
-    /// neither the table nor the user has one by that name.
-    pub fn adopt(&mut self, name: &str, wheels: &[(String, f64)]) {
+    /// neither the table nor the user has one by that name. Whether it was.
+    pub fn adopt(&mut self, name: &str, wheels: &[(String, f64)]) -> bool {
         if self.find(name).is_some() || wheels.is_empty() {
-            return;
+            return false;
         }
         self.user
             .put_custom(custom(name, wheels.iter().map(|(n, p)| (n.as_str(), *p))));
         self.save();
+        true
+    }
+
+    /// Give a calibre just added ([`Self::adopt`]) the escapement `x` its
+    /// take was saved with, so its card names what the take is read for.
+    pub fn adopt_escapement(
+        &mut self,
+        name: &str,
+        x: Option<timegrapher_core::escapement::Escapement>,
+    ) {
+        let added = self.user.custom.iter_mut().find(|c| c.name == name);
+        if let (Some(c), Some(x)) = (added, x.filter(|x| x.is_co_axial())) {
+            c.escapement = calibres::Escapement::added_by_you(x.key());
+            self.save();
+        }
     }
 
     /// Whether `c` is on the short list: the list's common and modern
@@ -2138,6 +2155,7 @@ impl Calibres {
             },
         );
         escapement_row(ui, c, place);
+        change.escapement = c.escapement != before.escapement;
         let renamed = typed_name.map_or_else(|| before.name.clone(), |t| t.trim().to_string());
         if renamed != before.name {
             self.user.custom[i].name = before.name.clone();

@@ -43,6 +43,23 @@ impl Escapement {
         take.or(calibre).unwrap_or_default()
     }
 
+    /// The escapement a take of the calibre `name`, which gives
+    /// `calibre`, keeps in its session file beside the name, as it keeps
+    /// its lift angle: that of a calibre of the user's own, which can be
+    /// renamed or deleted after the take is made (#4263). None for a table
+    /// row, whose name is always found, and for a Swiss lever.
+    pub fn kept(name: &str, calibre: Option<Self>) -> Option<Self> {
+        calibre.filter(|_| crate::calibres::find(name).is_none())
+    }
+
+    /// Its name in a session file's `escapement`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::SwissLever => "swiss lever",
+            Self::CoAxial => "co-axial",
+        }
+    }
+
     pub fn is_swiss_lever(&self) -> bool {
         *self == Self::SwissLever
     }
@@ -217,5 +234,9 @@ mod tests {
         let s: S = toml::from_str("escapement = \"swiss lever\"").unwrap();
         assert_eq!(s.escapement, Escapement::SwissLever);
         assert!(toml::from_str::<S>("escapement = \"detent\"").is_err());
+        for e in [Escapement::SwissLever, Escapement::CoAxial] {
+            let s: S = toml::from_str(&format!("escapement = \"{}\"", e.key())).unwrap();
+            assert_eq!(s.escapement, e);
+        }
     }
 }
