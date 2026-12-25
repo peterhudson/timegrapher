@@ -514,7 +514,7 @@ pub(crate) struct SwapSteps {
 }
 
 const SWAP_ON_DISK: SwapSteps = SwapSteps {
-    rename: |from, to| fs::rename(from, to),
+    rename: crate::recorder::rename_settled,
     remove_all: |p| fs::remove_dir_all(p),
 };
 
@@ -1673,7 +1673,8 @@ impl Library {
         stays_readable(take, "move it again")?;
         fs::create_dir_all(&takes).map_err(|e| format!("{}: {e}", takes.display()))?;
         let to = unused_dir(&takes, &file_name(take));
-        fs::rename(take, &to).map_err(|e| format!("Moving {}: {e}", take.display()))?;
+        crate::recorder::rename_settled(take, &to)
+            .map_err(|e| format!("Moving {}: {e}", take.display()))?;
         self.scan();
         Ok(to)
     }
@@ -2192,7 +2193,7 @@ pub fn move_library(from: &Path, to: &Path) -> Result<Option<String>, String> {
     // Checked, then let go of: Windows renames no folder with a file in
     // it held open.
     drop(lock(from).map_err(|e| format!("The Watches folder can't be moved: {e}"))?);
-    if fs::rename(from, to).is_ok() {
+    if crate::recorder::rename_settled(from, to).is_ok() {
         return Ok(None);
     }
     let held = lock(from).map_err(|e| format!("The Watches folder can't be moved: {e}"))?;
@@ -2850,7 +2851,7 @@ pub use reading::*;
 
 #[cfg(test)]
 #[path = "library_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 #[path = "library_take_over_tests.rs"]
