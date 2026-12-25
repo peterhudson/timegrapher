@@ -477,7 +477,14 @@ impl TimegrapherApp {
         let knew = self.saved_copy_gone();
         // A take recording into its folder takes its last seconds too.
         let streamed = self.streams();
+        // A Power Reserve Test under way ends here too, its run in what is
+        // saved or kept below (#4124).
+        let run = (self.bench.test.reserve.as_mut()).filter(|t| t.running());
+        let runs = run.map(|t| t.stop()).is_some();
         self.stop();
+        if runs {
+            self.finish_reserve();
+        }
         // A save being written finishes first: quitting part way would
         // leave half a take, and the sound it copies is let go below.
         // So does a take kept as its analysis alone.
@@ -491,6 +498,9 @@ impl TimegrapherApp {
         } else if !answered {
             self.save_last_seconds();
         }
+        if !answered {
+            self.wait_for_run();
+        }
         // A plan stopped by this notes its take while it is still held.
         self.finish_stop();
         self.write_stop_again();
@@ -502,6 +512,7 @@ impl TimegrapherApp {
         // offer back: on macOS, Cmd+Q and Quit in the app menu or the Dock
         // quit without the window's close being asked first, uncancellable.
         if self.exit_keeps(answered) {
+            self.keep_run_results();
             self.bench.session.keep_recording();
         } else {
             self.take_thrown_away();
