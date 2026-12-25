@@ -392,7 +392,7 @@ fn the_measured_waves_se_covers_the_true_wave() {
 
 /// Noise alone, eight stops of a watch with nothing to find: a heavy spot,
 /// a fastest hour and the amplitude's own wave are each named in about 1
-/// test in 22, as anything else is past 2 of its ±, and not in 1 in 8, as
+/// test in 22, as anything else is past 2 of its ±, and not in 1 in 7, as
 /// a size past 2 of its ± would be (#4302).
 #[test]
 fn noise_alone_names_a_heavy_spot_in_about_one_test_in_22() {
