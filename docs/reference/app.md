@@ -1216,7 +1216,9 @@ held in a single position among them, as a Power Reserve Test
 the wait and not saved (a lift angle set on the last take, masks on a take
 opened from the Watches folder) is saved before the next step starts, with
 no question, as nobody may be there; one to the plan's own take that can't
-be saved stops the plan and stays on the Bench. Masks on a recording that
+be saved stops the plan and stays on the Bench. One to another take that
+can't be saved is let go, and the status bar says why as the step starts
+(#4133). Masks on a recording that
 is no take in the Watches folder aren't saved, and nothing is written
 beside it (#3915). Each step
 keeps its own take in the watch the plan was started on, even where

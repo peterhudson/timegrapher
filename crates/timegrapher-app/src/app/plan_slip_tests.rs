@@ -1645,6 +1645,11 @@ fn masks_that_cant_be_saved_to_another_take_stop_no_plan() {
         another_take(&mut b, &old);
         masked_in_the_wait(&mut b, &old);
         std::fs::write(old.join(MANIFEST), "not = [a session file").unwrap();
+        b.until(T0 + 24.0 * H, "the second half began", |a| {
+            a.guided_running()
+        });
+        let said = message(&b);
+        assert!(said.contains("masked stretches"), "{said} (#4133)");
         second_half_runs(&mut b);
         assert!(b.run().stopped.is_none(), "same name {same_name}");
     }
@@ -1676,9 +1681,10 @@ fn a_change_that_cant_be_saved_to_another_take_stops_no_plan() {
         "the change being saved"
     );
     b.app.wait_for_save();
-    let said = message(&b);
+    let said = message(&b).to_string();
     assert!(said.starts_with("Saving the recording failed"), "{said}");
     b.until(due, "the second half began", |a| a.guided_running());
+    assert_eq!(message(&b), said, "still to be read (#4133)");
     assert!(b.run().stopped.is_none());
 }
 
