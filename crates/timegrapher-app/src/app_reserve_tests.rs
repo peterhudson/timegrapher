@@ -3370,6 +3370,24 @@ fn an_analysis_only_tests_take_keeps_a_change_made_after_stop() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// #4058: Save Again right after a lift angle is put right writes an
+/// Analysis Only test's table at that lift too.
+#[test]
+fn an_analysis_only_tests_table_follows_a_lift_angle_saved_at_once() {
+    let (mut app, base, _, _tx) = analysis_only_heard("ao-lift");
+    app.stop_listening();
+    let take = kept_take(&mut app);
+    let first = run_kept(&take);
+    app.set_lift(app.bench.take.lift_deg - 8.0);
+    app.save_again();
+    assert!(!app.needs_save_confirmation(), "{:?}", app.message);
+    let right = run_shown(&app);
+    assert_ne!(right.hours, first.hours);
+    assert_eq!(in_the_sound(&app, Some(right)), Some(run_kept(&take)));
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Save Again writes nothing into an Analysis Only take in a Watches
 /// folder this copy can only read, or one being moved: it says so, and
 /// the change stays unsaved (Vernon 412 on #4065).
