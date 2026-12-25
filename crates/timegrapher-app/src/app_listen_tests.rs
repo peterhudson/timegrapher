@@ -2032,6 +2032,22 @@ fn quit_asks_about_a_take_whose_folder_went_from_any_tab() {
     }
 }
 
+/// A station listening on another tab is drawn by the second, so its lost
+/// microphone shows with the pointer still (#4157).
+#[test]
+fn a_station_listening_on_another_tab_is_drawn_each_second() {
+    let (mut app, base, _, tx) = recording_into_its_take("other-tab-drawn", |_| {});
+    app.add_station();
+    assert_eq!(app.add_bench(1), Some(1));
+    app.show_bench(1);
+    let second = std::time::Duration::from_secs(1);
+    assert_eq!(app.repaint_every(), Some(second));
+    app.with_bench(0, |a| a.stop());
+    assert_ne!(app.repaint_every(), Some(second), "no longer listening");
+    drop(tx);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// So too a take whose last save failed, with every second still here
 /// (Felix 89 on #4067): asked about from any tab, before it is stopped.
 /// Nobody asked, as a Mac's Cmd+Q goes, its sound is kept.

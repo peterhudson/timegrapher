@@ -12,6 +12,8 @@ const LIVE_EVERY: Duration = Duration::from_millis(100);
 /// The least wait between draws while the window isn't the one in use:
 /// what it shows still moves twice a second.
 const BEHIND_EVERY: Duration = Duration::from_millis(500);
+/// How often while only a plan's wait or a station on another tab goes on.
+const EACH_SECOND: Duration = Duration::from_secs(1);
 
 /// Whether the shared cursor's change from `was` to `next` draws again at
 /// once: when the pointer `moved` or left, or anything else moved it with
@@ -32,7 +34,9 @@ impl TimegrapherApp {
     /// reading a take, and while work on its own thread is under way, so
     /// what it gives shows (and a take kept as its analysis only lets its
     /// sound go, #1221) without waiting for the pointer to move. A test
-    /// plan waiting for a step's time moves on by the second (#3424).
+    /// plan waiting for a step's time moves on by the second (#3424), and
+    /// a station listening on another tab shows when its input is lost
+    /// (#4157).
     pub(super) fn repaint_every(&self) -> Option<Duration> {
         let working = self.bench.results.sound_job.is_some()
             || self.bench.results.scope_job.is_some()
@@ -62,7 +66,7 @@ impl TimegrapherApp {
         } else {
             working
                 .then_some(Duration::from_millis(100))
-                .or_else(|| self.plan_running().then_some(Duration::from_secs(1)))
+                .or_else(|| (self.plan_running() || self.any_running()).then_some(EACH_SECOND))
                 .or_else(|| self.reserve_retry_in().or(self.kept_retry_in()))
                 .or_else(|| self.stop_retry_in())
         }
