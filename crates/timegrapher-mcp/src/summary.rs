@@ -382,6 +382,7 @@ fn take(doc: &Value) -> String {
     if let (Some(f), Some(e)) = (c["beats_found"].as_u64(), c["beats_expected"].as_u64()) {
         lines.push(format!("{f} of {e} expected beats were found."));
     }
+    lines.extend(crate::caveats::notes(doc));
     if let Some(n) = c["clipping"]["beats"].as_u64() {
         let pct = c["clipping"]["beat_fraction"].as_f64().unwrap_or(0.0) * 100.0;
         lines.push(if n == 0 {
@@ -1212,6 +1213,25 @@ mod tests {
         assert_eq!(
             lead(&doc).unwrap(),
             "Recorded Dial Up (DU) for 40 s. Heard at 21600 bph, not at the beat rate set."
+        );
+    }
+
+    /// Another watch heard in the take is named beside the beats, which
+    /// leave it out (#4007).
+    #[test]
+    fn a_check_names_another_watch_left_out() {
+        let doc = json!({
+            "schema": "timegrapher.record/3",
+            "position": "DU", "seconds": 300.0,
+            "check": { "from_s": 20.0, "to_s": 300.0, "watch_heard": true,
+                "bph": 28800, "beats_found": 801, "beats_expected": 883,
+                "caveats": [{ "code": "other_rate_heard", "heard": 21600,
+                    "from_s": 130.0, "to_s": 300.0 }] },
+        });
+        let s = lead(&doc).unwrap();
+        assert!(
+            s.contains("801 of 883 expected beats were found. From 2:10 to 5 min beats were heard at 21600 bph"),
+            "{s}"
         );
     }
 

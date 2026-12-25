@@ -258,10 +258,7 @@ pub(super) fn measure_take_with(
     }
     let Some((e, read)) = found else {
         return Err(unread.unwrap_or_else(|| {
-            format!(
-                "{}: no recording listed with anything to read",
-                dir.join(crate::take::MANIFEST).display()
-            )
+            crate::take::nothing_to_read(&dir.join(crate::take::MANIFEST), None)
         }));
     };
     // A position listed as more than one entry (a take kept as one file

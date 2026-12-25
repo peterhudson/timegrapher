@@ -74,6 +74,40 @@ fn analysis_of(files: &[(String, Vec<u8>)], dir: &Path) -> analysis_take::Stored
     analysis_take::read(dir).unwrap()
 }
 
+/// A take that is all settling, which `long` gives no figures of, still
+/// has its report, with its beats, and the reason `long`'s are left out
+/// (Felix 91 on #4042).
+#[test]
+fn a_take_that_is_all_settling_has_its_report() {
+    let dir = scratch("settling");
+    let take = dir.join("take");
+    std::fs::create_dir_all(&take).unwrap();
+    watch_wav(&take.join("a.wav"), 40.0);
+    std::fs::write(
+        take.join("session.toml"),
+        "settle_s = 40\n[[recording]]\nfile = \"a.wav\"\nposition = \"DU\"\n",
+    )
+    .unwrap();
+    let files = report(&dir, &[take.to_str().unwrap(), "--span", "20"]);
+    let n = names(&files);
+    assert!(n.contains(&"audio/excerpt.flac"), "{n:?}");
+    assert!(!n.contains(&"results/long-whole.json"), "{n:?}");
+    let s = analysis_of(&files, &dir.join("unpacked"));
+    assert!(s.log.beats.len() > 250, "{} beats", s.log.beats.len());
+    let manifest = &files.iter().find(|(p, _)| p == "manifest.json").unwrap().1;
+    let manifest: serde_json::Value = serde_json::from_slice(manifest).unwrap();
+    let left_out: Vec<_> = (manifest["left_out"].as_array().unwrap().iter())
+        .map(|l| l.as_str().unwrap())
+        .filter(|l| l.starts_with("results/long-whole.json: "))
+        .collect();
+    assert_eq!(left_out.len(), 1, "{manifest}");
+    assert!(
+        left_out[0].ends_with("a settle_s of 40 s leaves nothing of its 40 s stretch to read; give it a shorter settle_s"),
+        "{left_out:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A recording's report holds its beats and windows beside the excerpt,
 /// whole, its profiles too, as a minute fits; `--no-analysis` leaves it
 /// out and says so.
