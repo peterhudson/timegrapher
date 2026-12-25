@@ -117,20 +117,21 @@ impl TimegrapherApp {
         // take alone (#2040) is no longer there: the saved take is read
         // where it holds all the sound (#3799). One that no longer holds
         // this take's hours is not read: it may be another take put in its
-        // place (#2650), and the session's folder lacks them, so the read
-        // says its fault; but while a move has them on their way, it waits
-        // for its end. A kept take listened to again since, as a guided
-        // test's last position measured again is (#3012), is whole in
-        // neither: the cards read the live engine then, on the
-        // clock its clock log gives (`live_usb::heard_clock`, #3895).
+        // place (#2650). Nor is the session's folder, which lacks them: the
+        // rest, read alone, would be timed from 0:00 (#4112). The cards
+        // say so; but while a move has them on their way, it waits for its
+        // end. A kept take listened to again since, as a guided test's last
+        // position measured again is (#3012), is whole in neither too: the
+        // cards read the live engine then, on the clock its clock log gives
+        // (`live_usb::heard_clock`, #3895).
         let duration_s = r.duration_s();
-        let here = r.segment_paths().iter().all(|p| p.starts_with(r.dir()));
         let reachable = r.hours_reachable();
+        let here = reachable && r.segment_paths().iter().all(|p| p.starts_with(r.dir()));
         let session = r.dir().to_path_buf();
         let saved = (self.bench.session.saved_copy())
             .filter(|(through_s, _)| *through_s == duration_s)
             .map(|(_, take)| take.to_path_buf())
-            .filter(|_| !(here && reachable))
+            .filter(|_| !here)
             .filter(|take| reachable || self.moving_holds(take));
         let hold = Arc::new(());
         let dir = match saved {
@@ -140,6 +141,9 @@ impl TimegrapherApp {
                     r.hold_hours_for(&hold);
                 }
                 session
+            }
+            None if !reachable => {
+                return self.stop_read_failed("the take no longer holds its earlier part")
             }
             None => return,
         };

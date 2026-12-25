@@ -311,6 +311,38 @@ fn an_unsaved_take_asked_about_leaves_the_microphones_session() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// Sound found unsaved at the start stays offered while a question is
+/// asked before it opens, and after Cancel there; it goes once it has
+/// opened (#4106).
+#[test]
+fn unsaved_sound_is_offered_until_it_has_opened() {
+    let base = std::env::temp_dir().join(format!("tg-kept-offer-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let scratch = base.join("scratch");
+    crate::take_readings::clock_take(&scratch.join("2026-12-24 10.00"), 8000);
+    let on_show = base.join("take");
+    crate::take_readings::clock_take(&on_show, 8000);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.last_run.kept = super::unsaved::kept_sounds(&scratch);
+    assert_eq!(app.last_run.kept.len(), 1);
+    app.bench.keeping.opened_path = on_show.display().to_string();
+    app.bench.take.opened_masks = Some(Vec::new());
+    app.bench.take.masked = vec![(1.0, 2.0)];
+    let k = app.last_run.kept[0].clone();
+    app.open_kept(&k, &k.dir);
+    assert!(matches!(app.confirm, Some(Confirm::Open { .. })), "asked");
+    // Cancel.
+    app.confirm = None;
+    assert_eq!(app.last_run.kept.len(), 1, "still offered");
+    app.open_kept(&k, &k.dir);
+    let c = app.confirm.take().unwrap();
+    app.confirmed(c, &egui::Context::default());
+    assert!(app.bench.recording.batch.is_some(), "{:?}", app.message);
+    assert!(app.last_run.kept.is_empty(), "opened");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A recording with no session file, opened over a plan's take that a
 /// stand flagged, is no take of the plan's and has no flags: its masks
 /// saved, its new session file names no run (#3968).

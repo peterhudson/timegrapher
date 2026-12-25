@@ -47,6 +47,9 @@ pub(super) struct LastRun {
     pub(super) crash_shown: bool,
     /// Sound kept from earlier sessions, offered back one at a time.
     pub(super) kept: Vec<KeptSound>,
+    /// The recording Open was pressed for on the notice, and the folder of
+    /// the sound it offers, which leaves [`Self::kept`] once it opens.
+    pub(super) kept_opening: Option<(PathBuf, PathBuf)>,
     /// The kept sound Delete… is asking about.
     pub(super) kept_delete_ask: Option<PathBuf>,
 }
@@ -90,8 +93,8 @@ impl KeptSound {
                 ""
             };
             format!(
-                "Open Timegrapher stopped while \"{}\" was recording into its folder, and the \
-                 take there {lacks}. A copy with that sound is kept here{long}, {size}.{last} Open the \
+                "The recording of \"{}\" into its folder was cut off, and the take \
+                 there {lacks}. A copy with that sound is kept here{long}, {size}.{last} Open the \
                  copy, move it into a folder of your own, or delete it?",
                 take_name(take)
             )
@@ -156,9 +159,10 @@ impl TimegrapherApp {
     /// Open the first unsaved take, `k`, from `path` (its take, or its own
     /// sound) on the tab of the station that recorded it, else on the
     /// bench on show (#3532). A station that listens, or has a test set
-    /// up, is left at it.
+    /// up, is left at it. It is offered until it has opened, so Cancel at a
+    /// question asked first leaves it (#4106).
     pub(super) fn open_kept(&mut self, k: &KeptSound, path: &Path) {
-        self.last_run.kept.remove(0);
+        self.last_run.kept_opening = Some((path.to_path_buf(), k.dir.clone()));
         let own = self.kept_station(k);
         if let Some(s) = own.filter(|&s| self.station_busy(s).is_none()) {
             self.show_station(s);
@@ -166,6 +170,16 @@ impl TimegrapherApp {
         // Its tab shows it, not Watches (#3992).
         self.watches_view.view = View::Bench;
         self.open_recording(path, true);
+    }
+
+    /// `path` has opened: the sound it was opened for, on the notice, is
+    /// offered no more.
+    pub(super) fn kept_opened(&mut self, path: &Path) {
+        let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let opening = &mut self.last_run.kept_opening;
+        if let Some((_, dir)) = opening.take_if(|(p, _)| real(p) == real(path)) {
+            self.last_run.kept.retain(|k| k.dir != dir);
+        }
     }
 
     /// What leads the notice of the unsaved take `k`: how many are left to

@@ -1629,11 +1629,10 @@ impl TimegrapherApp {
         self.calibre_rate_not_read_at()
             .filter(|_| self.take_shows_rate_and_lift())
             .map(|(cb, read)| {
-                let to_do = if self.kept_running() {
-                    RATE_KEPT.to_string()
-                } else {
-                    format!("Pick the calibre again to read the take at {cb} bph.")
-                };
+                let to_do = self.rate_kept().map_or_else(
+                    || format!("Pick the calibre again to read the take at {cb} bph."),
+                    str::to_string,
+                );
                 (
                     format!("{calibre} is {cb} bph"),
                     format!("The {calibre} beats at {cb} bph. This take is {read}. {to_do}"),

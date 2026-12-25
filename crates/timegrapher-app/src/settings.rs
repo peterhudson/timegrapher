@@ -601,6 +601,46 @@ impl From<PoiseViews> for KeptPoiseViews {
     }
 }
 
+/// The stations as [`Settings::stations`] lists `all` of them: none for one
+/// that `device`, `mic_set_up` and `setup_declined` hold whole, called by
+/// its number, in the first colour and on no stand.
+pub fn stations_listed(all: Vec<Station>) -> Vec<Station> {
+    let plain = |s: &Station| {
+        s.name == Station::default().name
+            && s.stand.is_none()
+            && s.colour.is_none_or(|c| c == Tape::ALL[0])
+    };
+    match all.as_slice() {
+        [only] if plain(only) => Vec::new(),
+        _ => all,
+    }
+}
+
+impl Settings {
+    /// These with every station in the list, one alone too.
+    pub fn with_every_station(&self) -> Settings {
+        let mut s = self.clone();
+        if s.stations.is_empty() {
+            s.stations.push(Station {
+                mic: s.device.clone(),
+                mic_set_up: s.mic_set_up,
+                setup_declined: s.setup_declined,
+                ..Station::default()
+            });
+        }
+        s
+    }
+
+    /// Hold the stations `all`, the first in its own keys too.
+    pub fn put_stations(&mut self, all: Vec<Station>) {
+        if let Some(first) = all.first() {
+            self.device = first.mic.clone();
+            (self.mic_set_up, self.setup_declined) = (first.mic_set_up, first.setup_declined);
+        }
+        self.stations = stations_listed(all);
+    }
+}
+
 /// The settings whole, as they are kept.
 pub type Whole = serde_json::Map<String, serde_json::Value>;
 

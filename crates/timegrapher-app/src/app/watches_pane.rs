@@ -734,6 +734,8 @@ impl TimegrapherApp {
             self.bench.take.lift_context = (l, true);
         }
         let bph = w.take_bph(&self.cal.user);
+        // Without its sound, its beats stay at the rate they were read at.
+        let bph = bph.filter(|&b| self.rate_refused(Some(b)).is_none());
         if bph.is_some() && !self.set_live_bph(bph) {
             self.bench.recording.anchor = None;
             self.clear_trends();
@@ -1508,17 +1510,13 @@ impl TimegrapherApp {
     /// with the settings and masks as they are now, since its readings
     /// were worked out at the old one; one opening is read at it anyway.
     pub(super) fn change_bph(&mut self, bph: Option<u32>) {
-        // Its take is read at the rate it started with as its sound comes,
-        // and there is no sound to read again (#4021). The rate Auto found
-        // here can be set: the take is read the same with it (#4048).
-        let heard = (self.bench.recording.live.as_ref()).and_then(|l| l.bph());
-        if self.kept_running() && bph != self.bench.take.bph && (bph.is_none() || bph != heard) {
-            return self.info_msg(RATE_KEPT.into());
+        if let Some(why) = self.rate_refused(bph) {
+            return self.info_msg(why.into());
         }
         self.bench.take.auto_picked = bph.is_none();
-        let shown = (!self.running() && !self.bench.recording.opening)
-            .then(|| self.take_on_show())
-            .flatten();
+        let rereads =
+            !self.running() && !self.bench.recording.opening && self.rate_kept().is_none();
+        let shown = rereads.then(|| self.take_on_show()).flatten();
         if !self.set_live_bph(bph) || shown.is_some() {
             self.bench.recording.anchor = None;
             self.clear_trends();

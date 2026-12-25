@@ -3489,7 +3489,7 @@ fn later_goes_on(streamed: bool) {
     let drawn = draw(&mut app, None);
     has(&drawn, "Unsaved Take Found…");
     let notice = match streamed {
-        true => "Open Timegrapher stopped while \"Take\"",
+        true => "The recording of \"Take\" into its folder was cut off",
         false => "Sound from an earlier session",
     };
     has(

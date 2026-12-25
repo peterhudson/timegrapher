@@ -2124,6 +2124,31 @@ fn settings_that_cannot_be_saved_are_said_until_they_are() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The app open twice: what each copy changed is there at the next start,
+/// whichever quits last (#4027).
+#[test]
+fn two_copies_of_the_app_keep_each_others_settings() {
+    use bench_layout_tests::Kept;
+    let dir = std::env::temp_dir().join(format!("otg-two-copies-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let file = dir.join("settings.json");
+    let opened = || {
+        let kept = crate::settings_file::open(Some(&Kept(None)), Some(file.clone()), None);
+        TimegrapherApp::opened(None, kept)
+    };
+    eframe::App::save(&mut opened(), &mut Kept(None));
+    let (mut one, mut two) = (opened(), opened());
+    one.add_station();
+    eframe::App::save(&mut one, &mut Kept(None));
+    two.no_beat_stop_min = 17;
+    for app in [&mut two, &mut one] {
+        eframe::App::save(app, &mut Kept(None));
+    }
+    let next = opened();
+    assert_eq!((next.stations.len(), next.no_beat_stop_min), (2, 17));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// #4036: the Watches folder moved, a station added or removed, or
 /// Settings closed is saved with that frame, not with the first one drawn
 /// 30 s on; a frame that changes none of them saves nothing.

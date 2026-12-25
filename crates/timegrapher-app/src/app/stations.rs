@@ -81,16 +81,7 @@ impl TimegrapherApp {
     /// keys hold whole, in the first colour and on a stand (#3225).
     pub(super) fn stations_written(&self) -> (Station, Vec<Station>) {
         let kept = self.stations_kept();
-        let first = kept[0].clone();
-        let plain = |s: &Station| {
-            s.name == Station::default().name
-                && s.stand.is_none()
-                && s.colour.is_none_or(|c| c == Tape::ALL[0])
-        };
-        match kept.as_slice() {
-            [only] if plain(only) => (first, Vec::new()),
-            _ => (first, kept),
-        }
+        (kept[0].clone(), crate::settings::stations_listed(kept))
     }
 
     /// Put back the stations `kept`, and how the microphone was heard
@@ -230,10 +221,10 @@ impl TimegrapherApp {
     /// How station `station`'s menu names its microphone, one rule for
     /// every station: as the menu offers it; a microphone listed only
     /// under Show Every Input by its name and id; before the inputs are
-    /// listed, the one kept by its ALSA name where its id is one (Core
-    /// Audio's and WASAPI's are not). Listed and gone, it is "(not
-    /// connected)" (Walter 180, #3456). None: the bench listens to the
-    /// System Default.
+    /// listed, the one kept by its ALSA name where its id gives one (Core
+    /// Audio's and WASAPI's don't, nor a USB port with nothing in it).
+    /// Listed and gone, it is "(not connected)" (Walter 180, #3456). None:
+    /// the bench listens to the System Default.
     pub(super) fn mic_label(&self, station: usize) -> String {
         let bench = Some(station) == self.shown_station();
         let rec = &self.bench.recording;
@@ -250,7 +241,10 @@ impl TimegrapherApp {
         if let Some(d) = rec.devices.iter().find(|d| d.id == id) {
             return format!("{} ({})", d.name, d.id);
         }
-        let name = match (id.strip_prefix("alsa:"), bench) {
+        // One kept by its USB port, by the card in that port now (#4066).
+        let card = capture::card_id(id);
+        let name = card.as_deref().unwrap_or(id).strip_prefix("alsa:");
+        let name = match (name.filter(|n| !n.starts_with("usb:")), bench) {
             (Some(name), _) => name,
             (None, true) => "The Microphone Used Last",
             (None, false) => "The Microphone Kept",
@@ -1090,6 +1084,11 @@ mod tests {
         assert_eq!(app.mic_label(0), "The Microphone Used Last");
         app.stations[1].mic = Some("alsa:hw:CARD=Gone,DEV=0".into());
         assert_eq!(app.mic_label(1), "hw:CARD=Gone,DEV=0");
+        // Kept by a USB port with nothing in it: never the port (#4066).
+        app.stations[1].mic = Some("alsa:usb:99-9.9,DEV=0".into());
+        assert_eq!(app.mic_label(1), "The Microphone Kept");
+        app.bench.recording.devices_listed = true;
+        assert_eq!(app.mic_label(1), "The Microphone Kept (not connected)");
         // Listed, but offered only under Show Every Input.
         let mut app = TimegrapherApp::with_devices(
             vec![
