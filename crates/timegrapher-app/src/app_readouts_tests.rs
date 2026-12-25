@@ -127,6 +127,9 @@ fn two_microphones_alike_each_have_their_own_automatic_gain() {
         assert_eq!(m.before, None);
         assert!(m.error.is_some());
     }
+    // The system default names none: the only one plugged in is it.
+    let m = usb_agc_of(vec![mic(0x1420_0000, true)], &inputs[..1], None);
+    assert_eq!(m.map(|m| m.before), Some(Some(true)));
     let built_in = Some("coreaudio:BuiltInMicrophoneDevice");
     assert!(usb_agc_of(both(), &[], built_in).is_none());
     // Nor between two with one serial number, which share an id; one
