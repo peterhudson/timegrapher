@@ -41,12 +41,22 @@ pub fn length_text(length_s: f64) -> String {
     library::length_text(length_s)
 }
 
-/// [`length_text`] of a take read less the stretches `masked` (start and
-/// end, s), with how long they are together, `5:00 (1:05 left out)`: its
-/// length alone where they are less than one reading needs
-/// ([`crate::measure::SHORT_SPAN_S`]), as the bit before a first beat is.
-pub fn length_read_text(length_s: f64, masked: &[(f64, f64)]) -> String {
-    let left_out_s: f64 = crate::session::masked_within(masked, 0.0, length_s);
+/// [`length_text`] of a take read only in the stretches `read` (all of it
+/// where none are given) less those `masked` (each start and end, s), with
+/// how long what is left out is together, each second once (#4013),
+/// `5:00 (1:05 left out)`: its length alone where that is less than one
+/// reading needs ([`crate::measure::SHORT_SPAN_S`]), as the bit before a
+/// first beat is.
+pub fn length_read_text(
+    length_s: f64,
+    read: Option<&[(f64, f64)]>,
+    masked: &[(f64, f64)],
+) -> String {
+    let whole = [(0.0, length_s)];
+    let read = crate::session::with_holes(read.unwrap_or(&whole), &[]);
+    let masked = crate::session::with_holes(masked, &[]);
+    let kept = |&(a, b): &(f64, f64)| b - a - crate::session::masked_within(&masked, a, b);
+    let left_out_s = length_s - read.iter().map(kept).sum::<f64>();
     let length = length_text(length_s);
     if left_out_s < crate::measure::SHORT_SPAN_S {
         return length;
@@ -101,9 +111,22 @@ mod tests {
     /// it is under 10 s.
     #[test]
     fn a_length_says_what_was_left_out_of_it() {
-        let text = |masked: &[(f64, f64)]| length_read_text(300.0, masked);
+        let text = |masked: &[(f64, f64)]| length_read_text(300.0, None, masked);
         assert_eq!(text(&[]), "5:00");
         assert_eq!(text(&[(0.0, 9.9)]), "5:00");
         assert_eq!(text(&[(0.0, 60.0), (295.0, 400.0)]), "5:00 (1:05 left out)");
+        // The time outside the stretches read, and the masks inside them:
+        // one that reaches past a stretch, or over another, counts once.
+        let read = [(20.0, 80.0), (120.0, 200.0)];
+        let text = |masked: &[(f64, f64)]| length_read_text(300.0, Some(&read), masked);
+        assert_eq!(text(&[]), "5:00 (2:40 left out)");
+        assert_eq!(
+            text(&[(0.0, 30.0), (150.0, 170.0), (160.0, 180.0)]),
+            "5:00 (3:20 left out)"
+        );
+        assert_eq!(
+            length_read_text(300.0, Some(&[]), &[]),
+            "5:00 (5:00 left out)"
+        );
     }
 }

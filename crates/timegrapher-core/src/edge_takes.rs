@@ -94,8 +94,8 @@ fn first_takes() -> Vec<EdgeTake> {
         EdgeTake {
             id: "edge_sleep_jump",
             summary: "the computer slept 1,283 s at 60 s, shown by the clock log alone, \
-                      and a 0.4 s step at 30 s under the break rule",
-            caveats: &[&["clock_unknown", "breaks", "sides_by_count"]],
+                      and a 0.4 s step at 30 s, which the log shows too (#4040)",
+            caveats: &[&["breaks", "sides_by_count"]],
             truth: Some(MADE),
             known: None,
         },

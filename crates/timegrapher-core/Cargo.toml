@@ -32,6 +32,10 @@ name = "wheel_lines"
 name = "every_reader_stale_files"
 
 [[test]]
+name = "kept_input_opens"
+required-features = ["capture"]
+
+[[test]]
 name = "library_reading_inputs"
 
 [[test]]
@@ -98,6 +102,11 @@ windows = { version = "0.62", features = [
     "Win32_UI_Shell_PropertiesSystem",
 ] }
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+
+# Named by the code `#[implement]` writes, for the stand-in audio parts in
+# `usbagc`'s Windows test.
+[target.'cfg(windows)'.dev-dependencies]
+windows-core = "0.62"
 
 [features]
 # Sound input devices (links ALSA on Linux, CoreAudio, WASAPI).

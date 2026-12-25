@@ -120,9 +120,11 @@ struct Check {
     beat_error_source: Option<session::BeatErrorSource>,
     clipping: Clipping,
     /// Why no regular beat is heard: `no_watch` with its reason, and the
-    /// beat rate heard where the one set disagrees with it (#3472). Empty
-    /// where one is heard, and where the reason is the beats' own sound
-    /// (`no_beat_sound`), for which the check states its scatter.
+    /// beat rate heard where the one set disagrees with it (#3472). None of
+    /// them where one is heard, nor where the reason is the beats' own sound
+    /// (`no_beat_sound`), for which the check states its scatter. And, a
+    /// watch heard or not, another watch left out of the beats
+    /// (`other_rate_heard`, #4007).
     caveats: Vec<Caveat>,
 }
 
@@ -264,13 +266,8 @@ fn place(o: &mut Options) -> Result<Placed, String> {
         ));
     }
     let lib = hold(&root)?;
-    let e = lib.find(&name).ok_or_else(|| {
-        format!(
-            "there is no watch called \"{}\" in {}: add it in the app, or give the session \
-             FOLDER",
-            name.trim(),
-            root.display()
-        )
+    let e = lib.named(&name).map_err(|e| {
+        format!("give the name of a watch in the app's Watches, or the session FOLDER: {e}")
     })?;
     let w = &e.watch;
     o.watch = Some(w.name.clone());
@@ -439,7 +436,7 @@ fn record_in(
     };
     write_take_manifest(&dir, pos, &set, Some("clock.csv"))?;
     let reserve = if o.power_reserve {
-        let (ending, test_bph) = ending.unwrap_or((power_reserve::Ending::ByHand, set.bph));
+        let (ending, test_bph) = ending.unwrap_or((power_reserve::Ending::ByHand, [set.bph; 2]));
         Some(reserve_results(
             &dir,
             &started,
@@ -647,14 +644,13 @@ fn resolved(
 }
 
 /// The take's station, its source, its sample rate, how a Power Reserve
-/// Test ended and the rate it read its beats at ([`StopWatch::ended`]),
+/// Test ended and the rates it read its beats at ([`StopWatch::ended`]),
 /// and whether `--stop-file` ended it early.
 type Captured = (Station, String, u32, Option<TestEnd>, bool);
 
-/// How a Power Reserve Test ended, and the rate it read its beats at:
-/// the rate given, else the one the watch was heard at last
-/// ([`power_reserve::TestRate`]).
-type TestEnd = (power_reserve::Ending, Option<u32>);
+/// How a Power Reserve Test ended, and the rates it read its hours and its
+/// runs at ([`power_reserve::TestRate`]).
+type TestEnd = (power_reserve::Ending, [Option<u32>; 2]);
 
 /// The take recorded through a station of core's ([`Station`]), as the
 /// app's benches will record: the input, the take's writer and clock log,
@@ -780,10 +776,10 @@ impl<'a> StopFile<'a> {
 struct StopWatch {
     live: LiveAnalyzer,
     next_s: f64,
-    /// Reads the beats at the test's one rate, each only once (#1892,
+    /// Reads the beats at the test's own rates, each only once (#1892,
     /// #2496).
     rate: power_reserve::TestRate,
-    /// The rate the test reads its beats at: the rate given, else as
+    /// The rate the test's hours are read at: the rate given, else as
     /// [`power_reserve::TestRate::hold`] holds it.
     bph: Option<u32>,
 }
@@ -822,20 +818,20 @@ impl StopWatch {
     }
 
     /// How the test ended when the recording did (by hand unless the
-    /// watch had stopped or the limit was reached), and the rate it read
-    /// its beats at: what its results are read at (#2543).
+    /// watch had stopped or the limit was reached), and the rates it read
+    /// its hours and its runs at: what its results are read at (#2543).
     fn ended(&mut self) -> TestEnd {
         let ending = self.ending().unwrap_or(power_reserve::Ending::ByHand);
-        (ending, self.bph)
+        (ending, [self.bph, self.rate.run_bph()])
     }
 }
 
 /// A Power Reserve Test's results from its take `dir`, read from the
 /// sound as `session` reads it, on the take's clock log: the stop, the run
 /// time and each hour. `bph` is the rate given (`None` on Auto) and
-/// `test_bph` the rate the test read its beats at
-/// ([`power_reserve::TestRate`]): the run and its hours are read at it,
-/// as the live check and the app read them (#2543). It ended as `ending`
+/// `test_bph` and `run_bph` the rates the test read its hours and its runs
+/// at ([`power_reserve::TestRate`]): both are read at them again, as the
+/// live check and the app read them (#2543). It ended as `ending`
 /// says, as decided while it listened, unless the take read at its own
 /// rate contradicts a stop ([`power_reserve::of_test`], #2502). The take
 /// is opened as `session` opens it, with the calibre's row and for the
@@ -844,7 +840,7 @@ fn reserve_results(
     dir: &Path,
     started: &str,
     pos: Position,
-    (set, test_bph): (&Settings, Option<u32>),
+    (set, [test_bph, run_bph]): (&Settings, [Option<u32>; 2]),
     ending: power_reserve::Ending,
 ) -> Result<power_reserve::Results, String> {
     // Opened as every command opens a take (core's `TakeContext::open` on
@@ -888,6 +884,7 @@ fn reserve_results(
     };
     power_reserve::of_test(
         at_rate,
+        run_bph,
         &own,
         ctx.clock.as_ref(),
         &ctx.breaks,
@@ -1239,13 +1236,12 @@ fn check(dir: &Path, set: &Settings) -> Result<Check, String> {
             measure::rate_given(set.bph.is_some(), r.rate_guessed, r.watch_heard, r.awaiting)
                 .then_some(bph);
         // Why no watch is heard, from the stretch read. Where it is the
-        // beats' own sound, the check states its scatter instead.
-        let why = |c: &&Caveat| {
-            !watch_heard
-                && match c {
-                    Caveat::NoWatch { reason } => *reason != NoWatchReason::NoBeatSound,
-                    c => matches!(c, Caveat::SetRateDisagrees { .. }),
-                }
+        // beats' own sound, the check states its scatter instead. Another
+        // watch heard is always named: the beats leave it out (#4007).
+        let why = |c: &&Caveat| match c {
+            Caveat::OtherRateHeard { .. } => true,
+            Caveat::NoWatch { reason } => !watch_heard && *reason != NoWatchReason::NoBeatSound,
+            c => !watch_heard && matches!(c, Caveat::SetRateDisagrees { .. }),
         };
         let caveats = r.caveats.iter().filter(why).cloned().collect();
         let m = m.filter(|_| heard);
@@ -1261,10 +1257,11 @@ fn check(dir: &Path, set: &Settings) -> Result<Check, String> {
             bph: given,
             beats_found,
             // At the rate given: none where it would be a rate guessed
-            // from noise (Norm 148 on #2943).
+            // from noise (Norm 148 on #2943). Over the seconds measured,
+            // as the beats found are (#4007).
             beats_expected: given
-                .filter(|_| counted)
-                .map(|b| beats::expected_beats(to_s - from_s, b).round() as usize),
+                .zip(m.filter(|_| counted))
+                .map(|(b, m)| beats::expected_beats(m.measured_s(), b).round() as usize),
             rate_s_per_day: m.and_then(|m| m.rate_s_per_day),
             measured: m.and_then(|m| m.measured(bph)),
             amplitude_deg: m.and_then(|m| m.amplitude_deg),
@@ -1526,6 +1523,9 @@ fn facts(c: &Check) -> Vec<String> {
             c.timing_scatter_ms.map(|ms| ms * 1000.0),
             c.bph_set,
         ));
+    } else {
+        let other = |c: &&Caveat| matches!(c, Caveat::OtherRateHeard { .. });
+        f.extend(c.caveats.iter().filter(other).filter_map(|c| c.long(None)));
     }
     if c.clipping.beats > 0 {
         f.push(format!(
@@ -2125,7 +2125,7 @@ mod tests {
             &dir,
             "2026-10-27T18:00:00Z",
             Position::parse("DU").unwrap(),
-            (&reserve_set(Some(28800)), Some(28800)),
+            (&reserve_set(Some(28800)), [Some(28800); 2]),
             power_reserve::Ending::ByHand,
         )
         .unwrap();
@@ -2148,7 +2148,7 @@ mod tests {
             &dir,
             "2026-10-27T18:00:00Z",
             Position::parse("DU").unwrap(),
-            (&reserve_set(Some(28800)), Some(28800)),
+            (&reserve_set(Some(28800)), [Some(28800); 2]),
             power_reserve::Ending::ByHand,
         )
         .unwrap();
@@ -2802,7 +2802,7 @@ mod tests {
             dir,
             "2026-11-28T09:00:00Z",
             du,
-            (&reserve_set(None), None),
+            (&reserve_set(None), [None; 2]),
             ending,
         )
         .unwrap()

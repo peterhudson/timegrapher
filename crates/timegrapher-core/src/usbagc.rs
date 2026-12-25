@@ -267,9 +267,9 @@ pub fn endpoint_agc(name: Option<&str>, set: Option<bool>) -> Result<Vec<Endpoin
 
 #[cfg(windows)]
 mod win {
-    //! Through the endpoint's device topology: from the endpoint's
-    //! connector back along the capture path, the first part that offers
-    //! IAudioAutoGainControl.
+    //! Through the endpoint's device topology: from the adapter's connector
+    //! the sound comes in by, along the capture path towards the computer,
+    //! the first part that offers IAudioAutoGainControl.
 
     use super::EndpointAgc;
     use windows::core::Interface;
@@ -352,9 +352,15 @@ mod win {
     unsafe fn agc_of(device: &IMMDevice) -> Option<IAudioAutoGainControl> {
         let topology: IDeviceTopology = device.Activate(CLSCTX_ALL, None).ok()?;
         let connector = topology.GetConnector(0).ok()?;
-        let start: IPart = connector.GetConnectedTo().ok()?.cast().ok()?;
-        // Upstream from the adapter's side of the endpoint, breadth first;
-        // a topology is small, and the count bounds a looped one.
+        agc_from(connector.GetConnectedTo().ok()?.cast().ok()?)
+    }
+
+    /// The first automatic gain control from `start`, the connector the
+    /// sound enters the adapter by. Nothing is incoming to it: the capture
+    /// path is its outgoing side.
+    unsafe fn agc_from(start: IPart) -> Option<IAudioAutoGainControl> {
+        // Breadth first; a topology is small, and the count bounds a
+        // looped one.
         let mut queue = vec![start];
         let mut seen = 0;
         while !queue.is_empty() && seen < 64 {
@@ -368,15 +374,134 @@ mod win {
             {
                 return Some(IAudioAutoGainControl::from_raw(p));
             }
-            if let Ok(incoming) = part.EnumPartsIncoming() {
-                for k in 0..incoming.GetCount().unwrap_or(0) {
-                    if let Ok(q) = incoming.GetPart(k) {
+            if let Ok(outgoing) = part.EnumPartsOutgoing() {
+                for k in 0..outgoing.GetCount().unwrap_or(0) {
+                    if let Ok(q) = outgoing.GetPart(k) {
                         queue.push(q);
                     }
                 }
             }
         }
         None
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::ffi::c_void;
+        use windows::core::{implement, Ref, Result, BOOL, GUID, PWSTR};
+        use windows::Win32::Foundation::{ERROR_NOT_FOUND, E_NOINTERFACE, E_NOTIMPL};
+        use windows::Win32::Media::Audio::{
+            IAudioAutoGainControl_Impl, IControlChangeNotify, IControlInterface, IPart_Impl,
+            IPartsList, IPartsList_Impl, PartType,
+        };
+
+        /// A part with the parts after it, and its automatic gain switch.
+        /// Nothing is incoming, as Windows answers for a capture input's
+        /// connector.
+        #[implement(IPart)]
+        struct Part(Vec<IPart>, Option<bool>);
+        #[implement(IPartsList)]
+        struct Parts(Vec<IPart>);
+        #[implement(IAudioAutoGainControl)]
+        struct Agc(bool);
+
+        #[allow(non_snake_case)]
+        impl IPart_Impl for Part_Impl {
+            fn GetName(&self) -> Result<PWSTR> {
+                Err(E_NOTIMPL.into())
+            }
+            fn GetLocalId(&self) -> Result<u32> {
+                Err(E_NOTIMPL.into())
+            }
+            fn GetGlobalId(&self) -> Result<PWSTR> {
+                Err(E_NOTIMPL.into())
+            }
+            fn GetPartType(&self) -> Result<PartType> {
+                Err(E_NOTIMPL.into())
+            }
+            fn GetSubType(&self) -> Result<GUID> {
+                Err(E_NOTIMPL.into())
+            }
+            fn GetControlInterfaceCount(&self) -> Result<u32> {
+                Err(E_NOTIMPL.into())
+            }
+            fn GetControlInterface(&self, _: u32) -> Result<IControlInterface> {
+                Err(E_NOTIMPL.into())
+            }
+            fn EnumPartsIncoming(&self) -> Result<IPartsList> {
+                Err(ERROR_NOT_FOUND.to_hresult().into())
+            }
+            fn EnumPartsOutgoing(&self) -> Result<IPartsList> {
+                Ok(Parts(self.0.clone()).into())
+            }
+            fn GetTopologyObject(&self) -> Result<IDeviceTopology> {
+                Err(E_NOTIMPL.into())
+            }
+            fn Activate(&self, _: u32, iid: *const GUID, out: *mut *mut c_void) -> Result<()> {
+                match self.1 {
+                    Some(on) if unsafe { *iid } == IAudioAutoGainControl::IID => {
+                        let agc: IAudioAutoGainControl = Agc(on).into();
+                        unsafe { *out = agc.into_raw() };
+                        Ok(())
+                    }
+                    _ => Err(E_NOINTERFACE.into()),
+                }
+            }
+            fn RegisterControlChangeCallback(
+                &self,
+                _: *const GUID,
+                _: Ref<IControlChangeNotify>,
+            ) -> Result<()> {
+                Err(E_NOTIMPL.into())
+            }
+            fn UnregisterControlChangeCallback(&self, _: Ref<IControlChangeNotify>) -> Result<()> {
+                Err(E_NOTIMPL.into())
+            }
+        }
+
+        #[allow(non_snake_case)]
+        impl IPartsList_Impl for Parts_Impl {
+            fn GetCount(&self) -> Result<u32> {
+                Ok(self.0.len() as u32)
+            }
+            fn GetPart(&self, k: u32) -> Result<IPart> {
+                let part = self.0.get(k as usize).cloned();
+                part.ok_or_else(|| ERROR_NOT_FOUND.to_hresult().into())
+            }
+        }
+
+        #[allow(non_snake_case)]
+        impl IAudioAutoGainControl_Impl for Agc_Impl {
+            fn GetEnabled(&self) -> Result<BOOL> {
+                Ok(self.0.into())
+            }
+            fn SetEnabled(&self, _: BOOL, _: *const GUID) -> Result<()> {
+                Err(E_NOTIMPL.into())
+            }
+        }
+
+        /// The parts of the USB microphone in #4002: the connector, the ADC,
+        /// then two ways on, one with the switch after its volume. That way
+        /// is put second here, so a walk down the first alone misses it.
+        #[test]
+        fn the_switch_is_found_along_the_capture_path() {
+            let part = |next: Vec<IPart>, agc| -> IPart { Part(next, agc).into() };
+            let mic = |agc| {
+                let mix = part(vec![], None);
+                let volume = part(vec![part(vec![mix.clone()], agc)], None);
+                let ways = vec![
+                    part(vec![part(vec![mix], None)], None),
+                    part(vec![volume], None),
+                ];
+                part(vec![part(ways, None)], None)
+            };
+            unsafe {
+                let agc = agc_from(mic(Some(true))).expect("the switch");
+                assert!(agc.GetEnabled().unwrap().as_bool());
+                assert!(agc_from(mic(None)).is_none());
+            }
+        }
     }
 }
 

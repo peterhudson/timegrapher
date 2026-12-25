@@ -1220,6 +1220,41 @@ fn half_the_rate_is_heard_only_where_its_window_is_whole() {
     assert_eq!(timing_heard_rate(&peaks(true), 43_200, to, &none), None);
 }
 
+/// A 21,600 watch with one side at 0.35 of the other, 30 dB over the
+/// noise, keeps its rate from the lock on, wherever listening starts: a
+/// read of half a second holds three beats, two of the quiet side in one
+/// and one in the next, and graded by the read's median alone the quiet
+/// side was good at the same place once a second, so places seemed
+/// skipped and the rate went (Norm 268 on #4031).
+#[test]
+fn a_watch_with_one_quiet_side_keeps_its_rate() {
+    let mut watch = SynthConfig {
+        duration_s: 90.0,
+        bph: 21_600,
+        snr_db: 30.0,
+        seed: 2,
+        ..Default::default()
+    };
+    watch.odd_gains = Some(watch.sounds.each_ref().map(|s| s.gain * 0.35));
+    let sound = generate(&watch, |_| 280.0, |_| 0.0);
+    let fs = sound.sample_rate;
+    for start_s in [0.0, 3.7, 11.3, 22.9] {
+        let from = (start_s * fs as f64) as usize;
+        let samples = &sound.samples[from..from + 60 * fs as usize];
+        listen_with(samples, fs, None, &mut |live, at| {
+            // At 10 s the beats read span 9 s, too few for any watch's rate.
+            if at >= 11.0 {
+                let rate = live.reading(10.0).rate_s_per_day;
+                let rate = rate.unwrap_or_else(|| panic!("no rate {at} s after {start_s}"));
+                assert!(
+                    (rate - SYNTH_RATE).abs() < RATE_MARGIN,
+                    "{rate} s/d at {at} s"
+                );
+            }
+        });
+    }
+}
+
 /// Vernon 399's mutant M8 on #3369: Norm 88's watch near the floor, at
 /// 9 dB on noise seed 1, read over 2 s from 55 to 58 s, as it comes and
 /// stopped, on Auto and set. The verdict there finds no watch, though a
@@ -1243,4 +1278,52 @@ fn a_no_watch_verdict_near_the_floor_is_not_a_beat_being_found() {
             assert!(!s.finding_beat, "{bph:?} stopped at {t} s: {s:?}");
         }
     }
+}
+
+/// A 21,600 watch put on 8 s after a 28,800 one, both at 14 dB, keeps its
+/// rate through its second read (#3994). There it is locked on to at 43,200
+/// and then by its timing at 21,600, from sound the first lock had settled:
+/// with those beats' numbers it read over 10,000 s/d out, its lock was off
+/// every standard rate, and it had no rate from then on.
+#[test]
+fn a_watch_relocked_at_its_own_rate_keeps_its_rate() {
+    let watch = |bph, seed, duration_s, amplitude: f64| {
+        let cfg = SynthConfig {
+            bph,
+            seed,
+            duration_s,
+            snr_db: 14.0,
+            rate_s_per_day: 5.0,
+            ..Default::default()
+        };
+        generate(&cfg, |_| amplitude, |_| 5.0).samples
+    };
+    let first = watch(28_800, 1, 46.0, 280.0);
+    let second = watch(21_600, 41, 180.0, 230.0);
+    let mut level: Vec<f32> = first[..48_000 * 4].iter().map(|x| x.abs()).collect();
+    level.sort_by(f32::total_cmp);
+    let noise = f64::from(level[level.len() / 2]) / 0.6745;
+    crate::cores::on_every_core(&[5u64, 10], |&seed| {
+        let mut r = crate::synth::Rng::new(seed * 7919 + 13);
+        let quiet = (0..48_000 * 8).map(|_| (r.normal() * noise) as f32);
+        let mut sound = first.clone();
+        sound.extend(quiet);
+        sound.extend(&second[..48_000 * 96]);
+        let mut l = LiveAnalyzer::new(48_000, LiveConfig::default());
+        let mut rated = 0;
+        for (k, c) in sound.chunks(48_000).enumerate() {
+            l.push(c);
+            if k < 80 || k % 2 == 1 {
+                continue;
+            }
+            let case = format!("quiet {seed}, {} s", k + 1);
+            assert!(!l.lock_off_standard(l.settled_to), "{case}");
+            if let Some(rate) = l.reading(10.0).rate_s_per_day {
+                assert!((rate - 10.0).abs() < 0.5, "{case}: {rate}");
+                rated += 1;
+            }
+        }
+        assert!(l.template_switch_s().is_some(), "quiet {seed}: read again");
+        assert!(rated >= 28, "quiet {seed}: a rate at {rated} of 35");
+    });
 }

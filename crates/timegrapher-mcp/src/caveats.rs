@@ -135,7 +135,7 @@ fn reading_name(r: &Value) -> String {
     }
 }
 
-/// What limits the readings in an `analyze` or `session` document, as
+/// What limits the readings in an `analyze`, `record` or `session` document, as
 /// `[{where, text}]`: `where` names the session positions a sentence is
 /// about, or is null for a single recording (or every position). Empty for
 /// any other document. A recording its take's session file lists is read as
@@ -205,6 +205,16 @@ pub fn limits(doc: &Value) -> Vec<Value> {
             .and_then(|fraction| timegrapher_core::measure::Caveat::Clipped { fraction }.long(None))
             .map(|text| json!({ "where": null, "text": text }))
             .into_iter()
+            .collect();
+    }
+    // `record`'s check with a watch heard says which other watch its beats
+    // leave out (#4007); with none heard, its lead says why.
+    let check = &doc["check"];
+    if schema.starts_with("timegrapher.record/") && check["watch_heard"] == true {
+        let caveats = check["caveats"].as_array().into_iter().flatten();
+        return caveats
+            .filter_map(|c| fact(c, lift))
+            .map(|text| json!({ "where": null, "text": text }))
             .collect();
     }
     if !schema.starts_with("timegrapher.session/") {

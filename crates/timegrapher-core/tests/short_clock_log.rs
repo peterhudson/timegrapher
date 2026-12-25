@@ -152,8 +152,10 @@ fn an_opened_take_judges_its_clock_log_after_its_listed_breaks() {
     assert_eq!(fit.ppm, -20.0);
     assert_eq!(fit.withheld.unwrap().reason, "unsure");
 
-    // A step of 0.2 s there: unsure as one line, sure once it is cut.
-    let stepped = lines(&|i| if i < 10 { 0.0 } else { 0.2 });
+    // A step of 0.2 s with 3 lines after it, too few to show it: unsure as
+    // one line, sure once it is cut.
+    let short_break = r#"{"audio_s": 165.0, "gap_s": 0.0}"#;
+    let stepped = lines(&|i| if i < 17 { 0.0 } else { 0.2 });
     assert!(!corrects(&stepped));
     let whole = open(&stepped, "");
     assert_eq!(whole.clock_from, Some(ClockFrom::LogRatedByCorrection));

@@ -741,6 +741,12 @@ impl TimegrapherApp {
             self.rate_named().unwrap_or(fact)
         };
         if let Some(r) = r {
+            // Listening, no rate to show and another beat rate heard than
+            // the one set: no wait, as on the strip (#4059).
+            let wrong = self.rate_wrong_words(r);
+            if let Some(words) = wrong.filter(|_| r.rate_s_per_day.is_none()) {
+                return Some(words);
+            }
             // Another watch's beats, heard at another rate (#3450).
             let other = r.other_rate().filter(|_| !self.cards_masked());
             return no_beat(r).then(|| wait_words(other.unwrap_or(quiet)));
@@ -789,6 +795,33 @@ impl TimegrapherApp {
             _ => None,
         });
         named.or_else(|| self.other_rate_wanted().map(|_| measure::Wait::Analysing))
+    }
+
+    /// While listening, the beat rate the reading `r` heard where it isn't
+    /// the one set, and what to do: waiting won't read the watch (#3743).
+    /// None at a masked moment, which a position not known is too.
+    fn set_rate_wrong(&self, r: &LiveReading) -> Option<(u32, String)> {
+        let heard = r.caveats.iter().find_map(|c| match *c {
+            Caveat::SetRateDisagrees { heard } => Some(heard),
+            _ => None,
+        });
+        let reads = self.running() && !self.cards_masked();
+        let heard = heard.filter(|_| reads)?;
+        let to_do = match self.kept_running() {
+            true => RATE_KEPT.to_string(),
+            false => format!(
+                "To read it, set the beat rate to {heard} on the Calibre card, or check \
+                 that the right watch is picked there."
+            ),
+        };
+        Some((heard, to_do))
+    }
+
+    /// [`Self::set_rate_wrong`] as the cards say it in a figure's place.
+    fn rate_wrong_words(&self, r: &LiveReading) -> Option<(String, String)> {
+        let (heard, to_do) = self.set_rate_wrong(r)?;
+        let read_at = r.bph.unwrap_or_default();
+        Some((measure::Wait::OtherRate { heard, read_at }.title(), to_do))
     }
 
     /// Whether the moment the cards show is masked: the strip's newest
@@ -921,6 +954,8 @@ impl TimegrapherApp {
                 timegrapher_core::measure::FINDING_TITLE.to_string(),
                 timegrapher_core::measure::finding_text(self.bench.take.average_s),
             )
+        } else if let Some(words) = r.as_ref().and_then(|r| self.rate_wrong_words(r)) {
+            words
         } else if let Some(w) = self.rate_named() {
             wait_words(w)
         } else {
@@ -1181,7 +1216,8 @@ impl TimegrapherApp {
         let colour = theme::pal(ui).trace_rate;
         // Keep takes the trend's place there, too narrow for both.
         if !(on_trend && clock.as_ref().is_some_and(ClockNote::ready)) {
-            sparkline::draw(ui, spark, place, &c.spark, &sparkline::RATE, colour);
+            let trend = (&c.spark[..], r.and_then(rate_figure).is_some());
+            sparkline::draw(ui, spark, place, trend, &sparkline::RATE, colour);
         }
         figure_row(
             ui,
@@ -1387,8 +1423,8 @@ impl TimegrapherApp {
         let stated = |j: &f64| timegrapher_core::beats::scatter_stated(*j, r.bph_set);
         if let Some(j) = r.jitter_us.filter(stated) {
             t += &format!(
-                "\n\nJitter {j:.0} µs: how far single beats land from the \
-                 rate's straight line, the spread of the dots across the strip."
+                "\n\nJitter {j:.0} µs: how far single beats land from a \
+                 straight line within 10 s windows, the spread of the dots across the strip."
             );
         }
         t
@@ -1482,7 +1518,8 @@ impl TimegrapherApp {
         let caption = steady::title(SeriesKind::Amplitude);
         let spark = trend_chip(ui, spark, caption, &facts, c.short || low);
         let colour = theme::pal(ui).trace_amplitude;
-        sparkline::draw(ui, spark, place, &c.spark, &sparkline::AMPLITUDE, colour);
+        let trend = (&c.spark[..], amplitude.is_some());
+        sparkline::draw(ui, spark, place, trend, &sparkline::AMPLITUDE, colour);
         figure_row(
             ui,
             fig,
@@ -1565,7 +1602,8 @@ impl TimegrapherApp {
         let (fig, spark, place) = sparkline::lay(rows.inner, rows.figure, rows.controls);
         let spark = trend_chip(ui, spark, caption, &be_facts, c.short || low);
         let colour = theme::pal(ui).trace_beat_error;
-        sparkline::draw(ui, spark, place, &c.spark, &sparkline::BEAT_ERROR, colour);
+        let trend = (&c.spark[..], be.is_some());
+        sparkline::draw(ui, spark, place, trend, &sparkline::BEAT_ERROR, colour);
         figure_row(
             ui,
             fig,
@@ -2005,12 +2043,23 @@ impl TimegrapherApp {
             );
             popover(&resp, &mut |ui| self.crash_notice(ui));
         }
+        if let Some(why) = &self.settings_unsaved {
+            let resp = status_item(
+                ui,
+                "Settings Not Saved…",
+                Some(theme::Alert::Bad),
+                "Click for the whole message",
+            );
+            popover(&resp, &mut |ui| {
+                notice(ui, Some(theme::Alert::Bad), &settings_unsaved(why), |_| {});
+            });
+        }
         let error = self.bench.session.recording_fault().is_some()
             || matches!(self.message, Some((_, true)));
         if error && !self.setup_sheet {
-            let short = match (self.bench.session.recording_fault(), &self.message) {
+            let short = match (self.bench.session.recording_fault(), self.message_here()) {
                 (Some(_), _) => "Recording Stopped…".to_string(),
-                (None, Some((m, _))) => error_short(m),
+                (None, Some((m, _))) => error_short(&m),
                 _ => String::new(),
             };
             let resp = status_item(
@@ -2141,8 +2190,8 @@ impl TimegrapherApp {
             }
         }
         // Errors are a notice at the right instead.
-        if let Some((m, false)) = &self.message {
-            passing(ui, m);
+        if let Some((m, false)) = self.message_here() {
+            passing(ui, &m);
         }
     }
 
@@ -2234,6 +2283,11 @@ impl TimegrapherApp {
                     "Not saved".to_string(),
                     pal.text_secondary,
                     QUICK_GOES.to_string(),
+                ),
+                None if self.kept_hover().is_some() => (
+                    "Not saved".to_string(),
+                    pal.text_secondary,
+                    self.kept_hover().unwrap_or_default().to_string(),
                 ),
                 None => (
                     "Not saved".to_string(),
@@ -2472,7 +2526,11 @@ impl TimegrapherApp {
         &self,
         reading: Option<&LiveReading>,
     ) -> (String, String, Option<String>) {
-        if let Some((title, text)) = reading.and_then(|r| self.waiting(Some(r))) {
+        let named = reading.and_then(|r| self.set_rate_wrong(r));
+        // A stretch with no beat at the rate set is no wait once another is
+        // named (#4059).
+        let waits = reading.filter(|_| named.is_none());
+        if let Some((title, text)) = waits.and_then(|r| self.waiting(Some(r))) {
             return (title, text, None);
         }
         if let Some(w) = self.rate_named() {
@@ -2483,22 +2541,7 @@ impl TimegrapherApp {
             no_regular_beat,
         );
         let hover = reading.and_then(no_watch_why);
-        let named = reading.and_then(|r| {
-            r.caveats.iter().find_map(|c| match c {
-                Caveat::SetRateDisagrees { heard } => Some(*heard),
-                _ => None,
-            })
-        });
-        // Waiting won't read a watch at another rate than the one set
-        // (#3743).
-        let below = match named.filter(|_| self.running()) {
-            Some(_) if self.kept_running() => RATE_KEPT.to_string(),
-            Some(heard) => format!(
-                "To read it, set the beat rate to {heard} on the Calibre card, or check \
-                 that the right watch is picked there."
-            ),
-            None => no_watch_below(self.running()).to_string(),
-        };
+        let below = named.map_or_else(|| no_watch_below(self.running()).to_string(), |n| n.1);
         (line, below, hover)
     }
 
@@ -3138,6 +3181,14 @@ pub(super) fn error_short(m: &str) -> String {
     } else {
         format!("{first}…")
     }
+}
+
+/// What the status bar's Settings Not Saved… opens (#4057).
+fn settings_unsaved(why: &str) -> String {
+    format!(
+        "Your settings couldn't be saved, so changes to them may be missing at the next start. \
+         The app keeps trying while it is open.\n{why}"
+    )
 }
 
 /// The recording's state once the take it was saved in was found no

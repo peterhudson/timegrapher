@@ -211,3 +211,46 @@ fn a_failed_session_write_at_a_clock_line_keeps_recording() {
     assert!(sound_on_disk_s(&dir).unwrap() >= said_s);
     let _ = fs::remove_dir_all(&parent);
 }
+
+/// A take that couldn't be written for a while lacks far more than its
+/// last few seconds (#4032): each hour left in the recording folder is
+/// measured against the same hour in the take, as its WAV or its FLAC, an
+/// hour kept in the take alone counting for nothing.
+#[test]
+fn what_the_take_lacks_is_measured_hour_by_hour() {
+    let parent = parent("not-in");
+    let wav = |dir: &str, name: &str, seconds: usize| {
+        let dir = parent.join(dir);
+        fs::create_dir_all(&dir).unwrap();
+        let sound = crate::audio::Audio {
+            sample_rate: 8000,
+            samples: vec![0.25; 8000 * seconds],
+        };
+        crate::audio::write_wav(&dir.join(name), &sound).unwrap();
+        dir
+    };
+    // The first hour is in the take alone (#2040).
+    let left = wav("left", "audio-002.wav", 60);
+    let listed = serde_json::json!({"segments": ["audio-001.wav", "audio-002.wav"]});
+    fs::write(left.join(take::RECORD), listed.to_string()).unwrap();
+    let take = wav("take", "audio-001.wav", 90);
+    assert_eq!(sound_not_in(&left, &take), NotIn::Lacks(60.0));
+    wav("take", "audio-002.wav", 20);
+    assert_eq!(sound_not_in(&left, &take), NotIn::Lacks(40.0));
+    wav("take", "audio-002.wav", 55);
+    assert_eq!(sound_not_in(&left, &take), NotIn::Seconds);
+    // The take longer than what was left lacks nothing.
+    wav("take", "audio-002.wav", 70);
+    assert_eq!(sound_not_in(&left, &take), NotIn::Seconds);
+    // Kept as FLAC on either side, it is the same hour.
+    for dir in [&take, &left] {
+        let w = dir.join("audio-002.wav");
+        crate::flac::encode_wav(&w, &crate::flac::flac_path(&w)).unwrap();
+        fs::remove_file(&w).unwrap();
+        assert_eq!(sound_not_in(&left, &take), NotIn::Seconds, "{dir:?}");
+    }
+    // Sound left that can't be read is never said to be in the take.
+    fs::write(left.join("audio-002.flac"), "torn").unwrap();
+    assert_eq!(sound_not_in(&left, &take), NotIn::Unknown);
+    let _ = fs::remove_dir_all(&parent);
+}

@@ -413,10 +413,12 @@ impl TimegrapherApp {
     fn relist_inputs(&mut self) {
         self.stands.pairing.inputs_at = Some(Instant::now());
         if let Some(devices) = (self.stands.pairing.inputs)() {
-            let open = (self.bench.running()).then(|| self.bench.recording.device.clone());
+            let rec = &self.bench.recording;
+            let open = (self.bench.running()).then(|| (rec.device.clone(), rec.unplugged.clone()));
             self.inputs_listed(devices);
-            if let Some(device) = open {
-                self.bench.recording.device = device;
+            if let Some(open) = open {
+                let rec = &mut self.bench.recording;
+                (rec.device, rec.unplugged) = open;
             }
         }
     }

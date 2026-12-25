@@ -1786,6 +1786,78 @@ fn an_ordinary_take_of_the_six_positions_loads_to_compare_with() {
     let _ = std::fs::remove_dir_all(base);
 }
 
+/// The take set against in Compare With is read again once the lift on
+/// show changes, while it is read too, or a mask is saved in it (#2915):
+/// before, it kept the lift and the masks it was first read with until it
+/// was picked again. One moved since keeps its figures.
+#[test]
+fn a_take_set_against_is_read_again_once_changed() {
+    let stops = &guided::Kind::Positions.order()[..3];
+    let (mut app, base) = super::poise_tests::saved_and_opened("again2915", stops);
+    let dir = PathBuf::from(&app.bench.keeping.opened_path);
+    super::poise_tests::keep_watch_and_lift(&dir, "W", 49.0);
+    app.bench.take.watch = "W".into();
+    let ctx = egui::Context::default();
+    // Frames until none is being read: what it is set against.
+    let land = |app: &mut TimegrapherApp| {
+        let t = Instant::now();
+        app.compare_with_each_frame(&ctx);
+        while app.bench.test.compare_take.is_some() {
+            assert!(t.elapsed().as_secs() < 300, "never read");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            app.compare_with_each_frame(&ctx);
+        }
+        let full = app.bench.test.guided_earlier.clone();
+        full.unwrap_or_else(|| panic!("{:?}", app.message))
+    };
+    let of = |f: &guided::FullWind| (f.lift_angle_deg, f.positions[0].amplitude_deg.unwrap());
+    app.read_compare_take(dir.clone());
+    let lift = app.bench.take.lift_deg;
+    let first = of(&land(&mut app));
+    assert_eq!(first.0, Some(lift));
+    app.set_lift(lift - 7.0);
+    let lower = of(&land(&mut app));
+    assert_eq!(lower.0, Some(lift - 7.0));
+    assert!(lower.1 < first.1 - 10.0, "{lower:?} from {first:?}");
+    // Another watch on the Bench, the lift the same: at the take's own.
+    app.bench.take.watch = "Another".into();
+    assert_eq!(land(&mut app).lift_angle_deg, Some(49.0));
+    app.bench.take.watch = "W".into();
+    assert_eq!(of(&land(&mut app)), lower);
+    app.set_lift(lift - 3.0);
+    app.compare_with_each_frame(&ctx);
+    assert!(app.bench.test.compare_take.is_some(), "being read");
+    app.set_lift(lift);
+    assert_eq!(of(&land(&mut app)), first);
+    // A mask saved in it, over all of its first position.
+    let at = land(&mut app).positions.len();
+    let ends = app.bench.session.stretches()[1].0;
+    app.mask(0.0, ends);
+    app.save_marks();
+    assert!(!app.marks_unsaved(), "{:?}", app.message);
+    assert_eq!(land(&mut app).positions.len(), at - 1);
+    // A test running against it is left alone.
+    app.bench.test.guided = Some(guided::Test::new());
+    app.set_lift(lift - 1.0);
+    app.compare_with_each_frame(&ctx);
+    assert!(app.bench.test.compare_take.is_none());
+    app.bench.test.guided = None;
+    app.set_lift(lift);
+    // Set against none: another lift doesn't bring it back.
+    app.set_compare_with(None, false);
+    app.set_lift(lift - 1.0);
+    app.compare_with_each_frame(&ctx);
+    assert!(app.bench.test.compare_take.is_none());
+    app.set_lift(lift);
+    app.read_compare_take(dir.clone());
+    land(&mut app);
+    // Moved: what was read stays.
+    std::fs::rename(&dir, base.join("aside")).unwrap();
+    app.set_lift(lift - 7.0);
+    assert_eq!(land(&mut app).lift_angle_deg, Some(lift));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Each kept row has the ±s the take's own table reads it with
 /// (`FigureSes::of` of that row's reading), and one is not none, so the
 /// Full Wind side writes them (Vernon 211 on #2995).

@@ -336,7 +336,8 @@ pub(super) struct StepRow {
     pub(super) mark: Option<&'static str>,
     /// The step running now, where its length is known: how far through.
     pub(super) progress: Option<f32>,
-    /// The visits a Cycle left out, a line each, under its settings.
+    /// The visits a Cycle left out, or the positions a test's stand turned
+    /// back to, a line each, under its settings.
     pub(super) left_out: Vec<String>,
 }
 

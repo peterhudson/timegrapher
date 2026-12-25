@@ -196,7 +196,7 @@ fn daytona_and_reverso(base: &Path) -> (PathBuf, PathBuf, [String; 2]) {
 }
 
 /// One frame of the whole window, through the app's own update.
-fn one_window_frame(app: &mut TimegrapherApp) {
+pub(super) fn one_window_frame(app: &mut TimegrapherApp) {
     let ctx = super::tests::themed();
     let mut frame = eframe::Frame::_new_kittest();
     let _ = ctx.run(
@@ -3504,6 +3504,103 @@ fn later_goes_on(streamed: bool) {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A take that couldn't be written for a while before the app stopped
+/// lacks far more than its last few seconds (#4032): the copy left is then
+/// offered as the only one, with what the take lacks, never as sound the
+/// take holds.
+#[test]
+fn a_copy_that_holds_far_more_than_its_take_is_offered_as_the_only_one() {
+    let base = std::env::temp_dir().join(format!("tg-app-longer-copy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let record = |at: PathBuf, secs: usize| {
+        let mut r = Recorder::start(&at, app.info("Kept", 8000, 16)).unwrap();
+        r.write(&timegrapher_core::capture::Block {
+            samples: vec![0.0; 8000 * secs],
+            at: std::time::SystemTime::now(),
+        })
+        .unwrap();
+        r.flush().unwrap();
+        r.dir().to_path_buf()
+    };
+    let note = timegrapher_core::recorder::STREAMED_TO;
+    let left = |take_s: usize| {
+        let take = record(base.join(format!("take {take_s}")), take_s);
+        let own = base.join(format!("left {take_s}"));
+        let copy = record(own.clone(), 52);
+        std::fs::write(copy.join(note), take.to_string_lossy().as_bytes()).unwrap();
+        kept_sounds(&own)
+    };
+    let (short, whole) = (left(16), left(48));
+    let ctx = super::tests::themed();
+    let drawn = |app: &mut TimegrapherApp, ask: bool| {
+        app.last_run.kept_delete_ask = ask.then(|| app.last_run.kept[0].dir.clone());
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            let out = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| match ask {
+                    true => app.kept_delete_dialog(ctx),
+                    false => app.kept_notice(ui),
+                });
+            });
+            texts = (out.shapes.iter())
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+        }
+        app.last_run.kept_delete_ask = None;
+        texts.join("\n")
+    };
+    app.last_run.kept = whole;
+    let said = drawn(&mut app, false);
+    assert!(
+        said.contains("holds all but its last few seconds"),
+        "{said}"
+    );
+    assert!(said.contains("Open Take"), "{said}");
+
+    app.last_run.kept = short;
+    let copy = app.last_run.kept[0].dir.clone();
+    let said = drawn(&mut app, false);
+    assert!(
+        said.contains("the take there lacks 0:36 of its sound"),
+        "{said}"
+    );
+    assert!(said.contains("kept here, 0:52 long"), "{said}");
+    for wrong in [
+        "last few seconds",
+        "only the last part",
+        "Open Take",
+        "Delete Copy",
+    ] {
+        assert!(!said.contains(wrong), "{wrong}: {said}");
+    }
+    let said = drawn(&mut app, true);
+    assert!(said.contains("Its take lacks 0:36 of its sound"), "{said}");
+    assert!(!said.contains("last few seconds"), "{said}");
+    // A copy whose sound can't be read is never taken for one of a whole
+    // take.
+    let own = base.join("left 48");
+    let copy_48 = kept_sounds(&own).remove(0).dir;
+    std::fs::write(copy_48.join("audio-001.wav"), "torn").unwrap();
+    assert_eq!(
+        kept_sounds(&own)[0].take_lacks.as_deref(),
+        Some("may lack some of its sound")
+    );
+    // Moved, it is no longer the copy of a take.
+    let own = base.join("my own");
+    std::fs::create_dir_all(&own).unwrap();
+    app.move_kept_into(&copy, &own, "sound");
+    assert!(app.last_run.kept.is_empty(), "{:?}", app.message);
+    let moved = own.join(copy.file_name().unwrap());
+    assert!(moved.join("audio-001.wav").is_file());
+    assert!(!moved.join(note).exists());
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// An unsaved take's notice names no station where the take gives no
 /// input, though a station has none set either, or with one station
 /// (#3453).
@@ -3519,6 +3616,7 @@ fn an_unsaved_take_names_no_station_it_cannot_tell() {
         duration_s: None,
         bytes: 0,
         streamed_to: None,
+        take_lacks: None,
         parts: false,
         partial: false,
         device_id: Some("coreaudio:b".into()),
@@ -3742,4 +3840,26 @@ fn a_watch_that_cant_be_read_is_named_in_the_list() {
     let right = drawn(&mut app);
     assert!(right.contains("Alpha") && !right.contains(line), "{right}");
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Open on an unsaved take's notice leaves Watches for the tab that shows
+/// the take (#3992).
+#[test]
+fn an_unsaved_take_opened_from_watches_shows_its_tab() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let k = KeptSound {
+        dir: std::env::temp_dir().join("otg-unsaved-from-watches-none"),
+        started: None,
+        duration_s: None,
+        bytes: 0,
+        streamed_to: None,
+        take_lacks: None,
+        parts: false,
+        partial: false,
+        device_id: None,
+    };
+    app.last_run.kept.push(k.clone());
+    app.watches_view.view = View::Watches;
+    app.open_kept(&k, &k.dir);
+    assert_eq!(app.watches_view.view, View::Bench);
 }

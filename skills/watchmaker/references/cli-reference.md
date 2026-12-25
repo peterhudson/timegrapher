@@ -32,9 +32,9 @@ gives, per position, the change in beat error between states of wind.
 
 **Tick and Tock.** When talking to people, call the two sides of the
 beat the **Tick** (the even beats) and the **Tock** (the odd beats), never
-"A" and "B". The program can't tell which is physically the tick (that
-depends on where in the swing the recording started), so Tick simply means
-the even beats. Machine fields keep their own names: `even`/`odd` in
+"A" and "B". The program can't tell which pallet stone is which: Tick is
+the side that comes late over the first few seconds, or the first beat
+heard where the beat error is nearer zero than 0.1 ms. Machine fields keep their own names: `even`/`odd` in
 `analyze` and `shape`, `a`/`b` in `profile`, where `a` is the Tick and `b`
 the Tock.
 
@@ -254,10 +254,10 @@ given), `session_file`, `position`, `wind_h`,
 `seconds` (the sound recorded), `source`, `sample_rate`, `check` (`watch_heard`,
 `timing_scatter_ms`, `timing_scatter_fraction`, `bph` (null where no
 regular beat is heard and no rate was set), `beats_found` (0 where no
-regular beat is heard), `beats_expected` (null where no beats are counted), `rate_s_per_day`, `amplitude_deg`, `beat_error_ms`,
+regular beat is heard), `beats_expected` (in the seconds measured; null where no beats are counted), `rate_s_per_day`, `amplitude_deg`, `beat_error_ms`,
 `beat_error_source` (`unlock` or `drop`), `clipping`, `caveats[]`: where no watch is heard, `no_watch` with its
 `reason` (none for `no_beat_sound`), and `set_rate_disagrees` with the rate `heard` where the take
-beats at another rate than the one set), and `input.settings.lift_from` says where the lift angle
+beats at another rate than the one set, and, a watch heard or not, `other_rate_heard`, another watch left out of the beats), and `input.settings.lift_from` says where the lift angle
 came from: `given`, `take` (the session file's, for a later take),
 `calibre` or `default`. When no regular beat was found or the ticks clipped, record
 that position again. `--bph` or `--lift` that disagree with the

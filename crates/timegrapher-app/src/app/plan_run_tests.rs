@@ -1539,6 +1539,11 @@ fn opened_after_a_crash(from: &Path, to: &Path) -> TimegrapherApp {
             std::fs::copy(e.path(), to.join(e.file_name())).unwrap();
         }
     }
+    opened_in_place(to)
+}
+
+/// The take in `to`, opened in an app of its own.
+fn opened_in_place(to: &Path) -> TimegrapherApp {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.start_batch(to);
     let began = Instant::now();
@@ -2845,11 +2850,13 @@ fn hear_until_at(
         ..Default::default()
     };
     let ticks = generate(&cfg, |_| deg, |_| 0.0).samples;
+    // The blocks' clock carries on from what the take has heard.
+    let from_s = b.app.heard_s().round() as u64;
     for (k, chunk) in ticks.chunks(48_000).enumerate() {
         if done(&b.app) {
             return true;
         }
-        let at = b.clock + std::time::Duration::from_secs(k as u64);
+        let at = b.clock + std::time::Duration::from_secs(from_s + k as u64);
         if tx
             .send(Event::Audio(timegrapher_core::capture::Block {
                 samples: chunk.to_vec(),
@@ -5648,3 +5655,6 @@ fn takes_kept(b: &Bench) -> usize {
 
 #[path = "plan_slip_tests.rs"]
 mod slip;
+
+#[path = "plan_again_tests.rs"]
+mod again_tests;

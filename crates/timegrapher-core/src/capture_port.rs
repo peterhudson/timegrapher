@@ -16,7 +16,7 @@
 //! rather than trust it (#3220, "Sure and unsure").
 
 use super::{card_of, hw_parts, InputDevice};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// How a kept id starts when it names a USB card by its port path.
 const USB_PREFIX: &str = "alsa:usb:";
@@ -43,24 +43,50 @@ pub(super) fn kept_id_in(sys: &Path, id: &str) -> String {
     }
 }
 
+/// The direct input (`alsa:hw:CARD=…`) that the USB port path `kept`
+/// ([`kept_id`]) stands for now, by its card's name, for a build that
+/// reads no port path (v1.2, #4017). None for any other id, and while
+/// nothing is plugged in there.
+pub fn card_id(kept: &str) -> Option<String> {
+    card_id_in(Path::new("/sys"), kept)
+}
+
+/// [`card_id`] with sysfs at `sys`.
+fn card_id_in(sys: &Path, kept: &str) -> Option<String> {
+    let (port, dev) = kept.strip_prefix(USB_PREFIX)?.split_once(",DEV=")?;
+    let dir = cards(sys)
+        .find(|(_, dir)| port_of(dir).as_deref() == Some(port))?
+        .1;
+    Some(format!("alsa:hw:CARD={},DEV={dev}", card_name(&dir)?))
+}
+
+/// The ALSA cards sysfs lists, each its number and its directory.
+fn cards(sys: &Path) -> impl Iterator<Item = (String, PathBuf)> {
+    let listed = std::fs::read_dir(sys.join("class/sound"));
+    listed.into_iter().flatten().flatten().filter_map(|e| {
+        let n = e.file_name().to_str()?.strip_prefix("card")?.to_string();
+        Some((n, e.path()))
+    })
+}
+
+/// The name of the card at `dir`: `Device_1`.
+fn card_name(dir: &Path) -> Option<String> {
+    let name = std::fs::read_to_string(dir.join("id")).ok()?;
+    Some(name.trim().to_string()).filter(|n| !n.is_empty())
+}
+
 /// The USB port path of the ALSA card `card` (its name, `Device_1`, or
-/// its number, `1`), as sysfs gives it: the USB interface the card's
-/// device is (`1-2.3:1.0`) without its configuration and interface.
-/// None for a card that isn't on USB (built-in sound is on PCI) or isn't
-/// there.
+/// its number, `1`), as sysfs gives it ([`port_of`]). None for a card
+/// that isn't there.
 fn card_port(sys: &Path, card: &str) -> Option<String> {
-    let cards = std::fs::read_dir(sys.join("class/sound")).ok()?;
-    let dir = cards.flatten().map(|e| e.path()).find(|p| {
-        let Some(n) = p
-            .file_name()
-            .and_then(|n| n.to_str())
-            .and_then(|n| n.strip_prefix("card"))
-        else {
-            return false;
-        };
-        let name = std::fs::read_to_string(p.join("id")).unwrap_or_default();
-        n == card || name.trim() == card
-    })?;
+    let named = |dir: &Path| card_name(dir).as_deref() == Some(card);
+    port_of(&cards(sys).find(|(n, dir)| n == card || named(dir))?.1)
+}
+
+/// The USB port path of the card at `dir`: the USB interface the card's
+/// device is (`1-2.3:1.0`) without its configuration and interface.
+/// None for a card that isn't on USB (built-in sound is on PCI).
+fn port_of(dir: &Path) -> Option<String> {
     let link = std::fs::read_link(dir.join("device")).ok()?;
     let interface = link.file_name()?.to_str()?;
     let (port, _) = interface.split_once(':')?;
@@ -87,11 +113,17 @@ fn kept_input_by<'a>(
     kept: &str,
     key: impl Fn(&str) -> String,
 ) -> Option<&'a InputDevice> {
-    (devices.iter().find(|d| d.id == kept)).or_else(|| {
-        kept.starts_with(USB_PREFIX)
-            .then(|| devices.iter().find(|d| key(&d.id) == kept))
-            .flatten()
-    })
+    devices.iter().find(|d| is_kept_by(&d.id, kept, &key))
+}
+
+/// Whether the input `id` is the one kept as `kept` ([`kept_input`]).
+#[cfg_attr(not(feature = "capture"), allow(dead_code))]
+pub(super) fn is_kept(id: &str, kept: &str) -> bool {
+    is_kept_by(id, kept, kept_id)
+}
+
+fn is_kept_by(id: &str, kept: &str, key: impl Fn(&str) -> String) -> bool {
+    id == kept || (kept.starts_with(USB_PREFIX) && key(id) == kept)
 }
 
 /// Whether the microphone kept as `kept` is surely the one listed in
@@ -151,7 +183,6 @@ fn named_twice(devices: &[InputDevice], name: &str) -> bool {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
-    use std::path::PathBuf;
 
     fn dev(id: &str, name: &str) -> InputDevice {
         InputDevice {
@@ -250,6 +281,33 @@ mod tests {
             k("alsa:plughw:CARD=Device,DEV=0"),
             "alsa:plughw:CARD=Device,DEV=0"
         );
+        let _ = std::fs::remove_dir_all(&sys);
+    }
+
+    /// A port path is given back as the card in that port now, its device
+    /// kept, to a build that reads no port path (#4017).
+    #[test]
+    fn a_port_path_names_the_card_in_it_now() {
+        let sys = sysfs(
+            "card",
+            &[
+                (0, "PCH", "0000:00:1f.3"),
+                (1, "Device", "1-2.3:1.0"),
+                (2, "Device_1", "1-2:1.0"),
+            ],
+        );
+        for id in ["alsa:hw:CARD=Device,DEV=1", "alsa:hw:CARD=Device_1,DEV=0"] {
+            let kept = kept_id_in(&sys, id);
+            assert!(kept.starts_with(USB_PREFIX), "{kept}");
+            assert_eq!(card_id_in(&sys, &kept).as_deref(), Some(id));
+        }
+        for id in [
+            "alsa:usb:1-4,DEV=0",
+            "alsa:default",
+            "alsa:hw:CARD=PCH,DEV=0",
+        ] {
+            assert_eq!(card_id_in(&sys, id), None, "{id}");
+        }
         let _ = std::fs::remove_dir_all(&sys);
     }
 

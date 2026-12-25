@@ -1665,6 +1665,11 @@ fn a_save_that_cant_read_the_take_again_keeps_the_other_copys_positions() {
     std::fs::rename(take.join("take.wav"), &away).unwrap();
     b.save_marks();
     assert!(b.bench.recording.batch.is_none(), "{:?}", b.message);
+    assert_eq!(masks_on_disk(&take)[..1], [[20.0, 22.0]]);
+    // Its own mask, taken out again, goes from the file too.
+    b.set_masked(Vec::new());
+    b.save_marks();
+    assert!(masks_on_disk(&take).is_empty());
     std::fs::rename(&away, take.join("take.wav")).unwrap();
     let before = std::fs::read(take.join(MANIFEST)).unwrap();
     b.bench.take.brush = Some(Position::CrownDown);
@@ -1801,13 +1806,39 @@ fn a_refused_reading_leaves_nothing_carried() {
 fn a_second_change_refused_keeps_the_positions() {
     let take = two_position_take("second-refused");
     let mut app = reopened(&take);
+    // Painted and not saved, so not to be had from the file.
+    app.bench.take.brush = Some(Position::CrownDown);
+    app.paint_position(20.0, 30.0);
     let before = app.positions_now();
     app.change_bph(Some(21600));
-    std::fs::rename(take.join("take.wav"), take.join("take.gone")).unwrap();
+    // Its sound stays where it is: the first reading may not have it yet.
+    let file = std::fs::read(take.join(MANIFEST)).unwrap();
+    std::fs::write(take.join(MANIFEST), "[[").unwrap();
     app.change_bph(Some(28800));
-    std::fs::rename(take.join("take.gone"), take.join("take.wav")).unwrap();
+    std::fs::write(take.join(MANIFEST), file).unwrap();
     assert!(app.bench.recording.batch.is_some());
     read_whole(&mut app);
     let _ = std::fs::remove_dir_all(&take);
     assert_eq!(app.positions_now(), before, "{:?}", app.message);
+    assert!(app.marks_unsaved());
+}
+
+/// The beat rate changed while the take is still opening: it has the
+/// positions of its session file, and those painted next are to be saved
+/// (#4078).
+#[test]
+fn a_rate_change_while_a_take_opens_keeps_its_positions() {
+    let take = two_position_take("opening-rate");
+    let mut app = reopened(&take);
+    let before = app.positions_now();
+    assert!(app.start_batch(&take));
+    app.change_bph(Some(21600));
+    assert!(app.bench.recording.batch.is_some());
+    read_whole(&mut app);
+    assert_eq!(app.positions_now(), before);
+    assert!(!app.marks_unsaved());
+    app.bench.take.brush = Some(Position::CrownDown);
+    app.paint_position(20.0, 30.0);
+    assert!(app.marks_unsaved());
+    let _ = std::fs::remove_dir_all(&take);
 }

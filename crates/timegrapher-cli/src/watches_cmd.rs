@@ -149,12 +149,7 @@ pub fn show(name: &str, library: Option<&Path>, json: bool) -> Result<(), String
     let e = if name.trim().eq_ignore_ascii_case(UNSORTED) {
         &lib.unsorted
     } else {
-        lib.find(name).ok_or_else(|| {
-            format!(
-                "there is no watch called \"{}\" in the library",
-                name.trim()
-            )
-        })?
+        lib.named(name)?
     };
     let readings = readings(e);
     if json {

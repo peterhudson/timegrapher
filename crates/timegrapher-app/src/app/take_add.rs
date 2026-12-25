@@ -716,4 +716,33 @@ mod tests {
         assert_eq!(app.own_watch_add(), None);
         let _ = std::fs::remove_dir_all(&base);
     }
+
+    /// A take compared with is read on the watch open, by its folder, on
+    /// its wind as Watches lists it, and on whether the lift is known: each
+    /// changed alone, it is read again (#2915, #4028).
+    #[test]
+    fn a_compared_takes_basis_follows_the_folder_the_wind_and_a_known_lift() {
+        let (mut app, base, id, from) = with_take("basis");
+        let l = lib(&mut app);
+        let take = l
+            .find("Pepsi")
+            .unwrap()
+            .dir
+            .join(library::TAKES)
+            .join("One");
+        std::fs::create_dir_all(&take).unwrap();
+        std::fs::copy(from.join("session.toml"), take.join("session.toml")).unwrap();
+        l.scan();
+        let none_open = app.read_basis(&take);
+        app.watches_view.watch_open = Some(id);
+        let open = app.read_basis(&take);
+        assert_ne!(open, none_open, "its watch's folder");
+        lib(&mut app).watches[0].takes[0].wind_h = Some(24.0);
+        let wound = app.read_basis(&take);
+        assert_ne!(wound, open, "its wind");
+        let known = &mut app.bench.take.lift_context;
+        *known = (app.bench.take.lift_deg, !known.1);
+        assert_ne!(app.read_basis(&take), wound, "the lift known");
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

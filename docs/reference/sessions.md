@@ -28,7 +28,7 @@ table as the app's **Save as CSV…** writes it (core `csv_report`,
 with a byte-order mark, given in the JSON (without the mark) in
 `csv_reports`. In every CSV file, a name
 or other text that starts as a spreadsheet formula does (`=`, `+`, `-`,
-`@`), at its start or after a semicolon, has a `'` before it, so it opens
+`@`), at its start or after a semicolon or a line break, has a `'` before it, so it opens
 as text; numbers are written as they are. Into a folder an
 earlier run wrote (`--out`), a text or CSV report this run does not
 write is taken out, so the folder holds only the reports `summary.json`
@@ -247,8 +247,11 @@ differently unseen.
 is step 2 (counted from 1) of a Test Plan run on its watch: the run's file
 is `plan-runs/<run>.json` in the watch's folder, naming each step's take,
 when it began and ended, any stop, and in `left_out` the position of each
-Cycle visit left out and why (`moved` or `not_read`, #3415; absent when
-none, and an older build can't read a file with it). The app writes it as a plan's step
+reading left out and why (`moved` or `not_read`, #3415; absent when
+none, and an older build can't read a file with it). A Cycle's visit left
+out is missing from the run. A Positions Test's or Dynamic Poise's position
+was measured again (#3855) and has the figure of its second reading, or none
+if the plan stopped there. The app writes it as a plan's step
 begins its take, and keeps it when the take is saved again. Absent, no
 plan made the take. A run id is 16 hex digits; any other is never read as
 a path. Older builds refuse a session file with the key.
@@ -675,8 +678,9 @@ Each reading is:
   (median of the 2 s windows); this is the value the report shows first.
   The beat error from the drop (the same fit as the rate) is
   shown beside it, and used when no unlock is found. Both are shown as a
-  size. Which beat is longer is not shown: Tick is the first beat the
-  analysis locks on, so the sign can change from one run to the next.
+  size. Which beat is longer is not shown: Tick is the side that comes
+  late over the first few seconds, or the first beat heard where the beat
+  error is nearer zero than 0.1 ms, so a take starts positive.
   `summary.json` keeps the signed values;
 - amplitude, the median of the 2 s windows, with Tick and Tock beside it
   (the two kinds of beat, one per pallet stone, since the sound can't
@@ -684,9 +688,10 @@ Each reading is:
   and Tock `amplitude_odd_deg`);
 - jitter, and the median and the 5th to 95th percentile of rate in 10 s
   windows: how steady the rate is. A 10 s window is used only when each
-  2 s of it holds a good beat (one the fit times from) and it reaches
-  into no cut (#1432); it needs no beat at
-  or after its end, so a stretch of exactly 10 s has one. The headline rate covers
+  2 s of it holds a good beat (one the fit times from), no two good beats
+  in it are more than 1 s apart with none between (#3936; it still counts
+  as a window the stretch could hold), and it reaches
+  into no cut (#1432); it needs no beat at or after its end, so a stretch of exactly 10 s has one. The headline rate covers
   the whole reading (each stretch between cuts, as above), the average the
   hands keep; where the rate wanders with dips (the Yacht-Master crown
   left), the 10 s median sits a few s/d above it, as tg's median reading

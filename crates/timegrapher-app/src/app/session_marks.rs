@@ -28,6 +28,14 @@ impl FileMarks {
         self.positions == other.positions
     }
 
+    /// These masks, with the positions `was` held.
+    pub(super) fn with_positions_of(self, was: &FileMarks) -> FileMarks {
+        FileMarks {
+            positions: was.positions.clone(),
+            ..self
+        }
+    }
+
     /// `mine` with what was masked in the file since it was `was` masked
     /// too, and what was brought back there brought back.
     pub(super) fn masks_onto(&self, was: &FileMarks, mine: &[(f64, f64)]) -> Vec<(f64, f64)> {

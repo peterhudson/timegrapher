@@ -81,6 +81,16 @@ impl LiveAnalyzer {
         self.logged_bph = Some(bph);
         let from = judged_from.max(off + 0.25);
         let locks = self.locks.len();
+        // Beats settled past where it starts are kept where they were
+        // numbered at its rate. At another rate their numbers mean nothing
+        // to it, so it hears that sound afresh (#3994).
+        let aside = if self.locks.held_bph().is_some_and(|b| b != bph) {
+            let kept = self.beats.partition_point(|b| b.time < from);
+            self.beats.split_off(kept)
+        } else {
+            Vec::new()
+        };
+        let afresh = !aside.is_empty();
         self.note_lock(from, &env);
         self.gather_rebuild_from(first);
         self.settled_to = from;
@@ -92,8 +102,17 @@ impl LiveAnalyzer {
             .beats
             .last()
             .is_some_and(|b| b.time >= from - FILLED_GAP_BEATS * beat);
-        if !self.take_heard(x, &env, &d.beats, (off, None), (from, to), (bph, true)) {
+        let taken = self.take_pass(
+            x,
+            &env,
+            &d.beats,
+            (off, None),
+            (from, to),
+            (bph, true, afresh),
+        );
+        if !taken {
             // No beats were taken at it: no lock.
+            self.beats.extend(aside);
             self.locks.truncate(locks);
             self.let_go_of_lock();
             self.settled_to = to;
