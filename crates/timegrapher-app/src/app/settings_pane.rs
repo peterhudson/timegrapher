@@ -757,13 +757,17 @@ impl TimegrapherApp {
 
     /// Act on what was changed for the calibre `name`: a custom one renamed
     /// or deleted is followed in every watch of it (core
-    /// `Library::follow_calibre`, #3556) and in Edit Watch where it is open
+    /// `Library::follow_calibre`, #3556), its takes keeping its escapement
+    /// (`Library::keep_escapements`, #4263), and in Edit Watch where it is open
     /// (#4204), then on every bench set to it.
     pub(super) fn calibre_changed(&mut self, name: &str, change: &calibre_ui::Change) {
         if let (Some(was), Ok(Some(lib))) = (&change.was, &mut self.library) {
+            let takes = lib.keep_escapements(was);
             let failed = lib.follow_calibre(was, change.renamed.as_deref());
-            if !failed.is_empty() {
-                self.error(not_followed_words(&failed));
+            let said = [not_followed_words(&failed), not_kept_words(&takes)];
+            let said: Vec<String> = said.into_iter().flatten().collect();
+            if !said.is_empty() {
+                self.error(said.join("\n"));
             }
         }
         if let (Some(was), Some(f)) = (&change.was, &mut self.watches_view.watch_form) {
@@ -1073,10 +1077,11 @@ impl TimegrapherApp {
 
 /// What the status bar says of the watches a calibre renamed or deleted
 /// couldn't be followed in, each with why: the watches, then each reason
-/// once on a line of its own (Hugh 211 on #3556).
-fn not_followed_words(failed: &[(String, String)]) -> String {
+/// once on a line of its own (Hugh 211 on #3556). None where there is none.
+fn not_followed_words(failed: &[(String, String)]) -> Option<String> {
     let names: Vec<&str> = failed.iter().map(|f| f.0.as_str()).collect();
-    let mut words = match names[..] {
+    let words = match names[..] {
+        [] => return None,
         [one] => format!("Couldn't update {one}'s calibre"),
         _ => format!(
             "Couldn't update the calibre of {} watches: {}",
@@ -1084,6 +1089,28 @@ fn not_followed_words(failed: &[(String, String)]) -> String {
             names.join(", ")
         ),
     };
+    Some(with_reasons(words, failed))
+}
+
+/// What the status bar says of the watches, or Unsorted Takes, with a take
+/// that couldn't be given the escapement of its co-axial calibre, renamed
+/// or deleted (#4263), as [`not_followed_words`] does. None where there is
+/// none.
+fn not_kept_words(failed: &[(String, String)]) -> Option<String> {
+    let place = |name: &str| match name {
+        timegrapher_core::library::UNSORTED => "Unsorted Takes".to_string(),
+        _ => name.to_string(),
+    };
+    let places: Vec<String> = failed.iter().map(|f| place(&f.0)).collect();
+    let words = format!(
+        "Couldn't keep every take a co-axial's in {}",
+        places.join(", ")
+    );
+    (!failed.is_empty()).then(|| with_reasons(words, failed))
+}
+
+/// `words`, then each reason in `failed` once on a line of its own.
+fn with_reasons(mut words: String, failed: &[(String, String)]) -> String {
     let mut said: Vec<&str> = Vec::new();
     for (_, why) in failed {
         if !said.contains(&why.as_str()) {

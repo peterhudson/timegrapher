@@ -365,30 +365,30 @@ fn a_take_keeps_the_escapement_of_a_calibre_renamed_or_deleted() {
     let lock = std::fs::File::create(root.join("Speedy/takes/recorded.lock")).unwrap();
     lock.lock().unwrap();
 
-    let file = root.join("Speedy/watch.toml");
-    let watch = std::fs::read(&file).unwrap();
     lib.scan();
-    assert_eq!(lib.follow_calibre(&mine(false), Some("Mine")), []);
+    assert_eq!(lib.keep_escapements(&mine(false)), []);
     for (at, was) in &takes {
         assert_eq!(&read(at), was, "a Swiss lever: {at}");
     }
-    for now in [Some("Mine too"), None] {
-        write();
-        lib.scan();
-        assert_eq!(lib.follow_calibre(&mine(true), now), []);
-        for (i, (at, was)) in takes.iter().enumerate() {
-            let text = read(at);
-            if i > 4 {
-                assert_eq!(&text, was, "{at}, {now:?}");
-                continue;
-            }
-            assert_eq!(text.replace("escapement = \"co-axial\"\n", ""), *was);
-            let m = toml::from_str(&text).unwrap();
-            let cfg = timegrapher_core::take::stream_settings(&m, None, Default::default());
-            assert!(cfg.analysis.amplitude.escapement.is_co_axial(), "{at}");
+    // A library that can only be read: nothing is written, and where a take
+    // needed it is said.
+    let names = |failed: Vec<(String, String)>| failed.into_iter().map(|f| f.0).collect::<Vec<_>>();
+    let kept = Library::read(&root).unwrap().keep_escapements(&mine(true));
+    assert_eq!(names(kept), ["Other", "Speedy", "Unsorted"]);
+    for (at, was) in &takes {
+        assert_eq!(&read(at), was, "only read: {at}");
+    }
+    assert_eq!(lib.keep_escapements(&mine(true)), []);
+    for (i, (at, was)) in takes.iter().enumerate() {
+        let text = read(at);
+        if i > 4 {
+            assert_eq!(&text, was, "{at}");
+            continue;
         }
-        // The watch goes back for the next.
-        std::fs::write(&file, &watch).unwrap();
+        assert_eq!(text.replace("escapement = \"co-axial\"\n", ""), *was);
+        let m = toml::from_str(&text).unwrap();
+        let cfg = timegrapher_core::take::stream_settings(&m, None, Default::default());
+        assert!(cfg.analysis.amplitude.escapement.is_co_axial(), "{at}");
     }
 
     // One that can't be read is said by its watch's name, once, and the
@@ -398,9 +398,7 @@ fn a_take_keeps_the_escapement_of_a_calibre_renamed_or_deleted() {
     for at in broken {
         std::fs::write(root.join(at).join(MANIFEST), "calibre = ").unwrap();
     }
-    let failed = lib.follow_calibre(&mine(true), None);
-    let names: Vec<&str> = failed.iter().map(|f| f.0.as_str()).collect();
-    assert_eq!(names, ["Speedy"], "{failed:?}");
+    assert_eq!(names(lib.keep_escapements(&mine(true))), ["Speedy"]);
     for at in ["Speedy/takes/old", "Speedy/takes/old/take-DU"] {
         assert!(read(at).contains("escapement = \"co-axial\""), "{at}");
     }

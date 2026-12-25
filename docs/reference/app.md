@@ -3778,8 +3778,8 @@ says why as Listen starts, and so does the hover on "Not saved" (#3844). The Wat
         `Library::follow_calibre`, #3556). Where it is a co-axial, each
         take of it in the Watches folder keeps that in its session file, as
         a take saved since #4263 does from the start, so its figures stay. A
-        watch that can't be written, or has a take that can't, is named in
-        the status bar, with why.
+        watch that can't be written is named in the status bar, with why,
+        and so is one, or Unsorted Takes, with a take that can't.
     - **A narrow window.** When the table and the details don't both fit,
       the table takes the whole width, and choosing a calibre shows its
       details in its place with **‹ All Calibres** to go back.

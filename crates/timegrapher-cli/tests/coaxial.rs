@@ -342,3 +342,41 @@ fn doctor_reads_at_the_takes_beat_rate_and_lift() {
     assert_eq!(given["bph"], 21_600, "the one given");
     assert_eq!(given["beat_error_source"], "unlock", "{given}");
 }
+
+/// `record` keeps the escapement of a co-axial calibre of the user's own in
+/// the take's `session.json` too, which a take cut off is opened from
+/// (#4263); a table row's is left to the table.
+#[test]
+fn record_keeps_your_own_calibres_escapement_in_session_json() {
+    let (d, wav) = take("record-kept", None);
+    let custom = serde_json::json!({
+        "schema": "timegrapher.user-calibres/1",
+        "custom": [{"name": "Mine", "bph": 21600, "wheels": [],
+                    "escapement": {"kind": "co-axial", "source": "Added by you"}}],
+    });
+    std::fs::write(d.join("calibres.json"), custom.to_string()).unwrap();
+    for (calibre, kept) in [("Mine", Some("co-axial")), ("3861", None)] {
+        let folder = d.join(calibre);
+        let file = format!("--file={}", wav.display());
+        let to = folder.to_str().unwrap();
+        run(
+            &d,
+            &[
+                "record",
+                to,
+                "--position",
+                "DU",
+                "--seconds",
+                "14",
+                "--calibre",
+                calibre,
+                &file,
+            ],
+        );
+        let made = std::fs::read_dir(&folder).unwrap();
+        let made = made.map(|e| e.unwrap().path()).find(|p| p.is_dir());
+        let text = std::fs::read_to_string(made.unwrap().join("session.json")).unwrap();
+        let saved: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(saved["escapement"].as_str(), kept, "{calibre}: {text}");
+    }
+}

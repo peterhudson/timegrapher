@@ -712,6 +712,73 @@ fn a_reading_under_way_is_for_the_escapement_on_show() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A co-axial calibre deleted, one take of it in a watch and one in
+/// Unsorted Takes with files that can't be read: the status bar says it is
+/// takes that couldn't be kept, not the watch's calibre (Vernon 412 on
+/// #4285), and says both where both failed.
+#[test]
+fn a_take_that_cant_keep_its_escapement_is_said_as_a_take() {
+    use timegrapher_core::library::{Library, Watch};
+    let base = std::env::temp_dir().join(format!("tg-not-kept-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("Watches");
+    let mut w = Watch::new("Speedy");
+    w.calibre = Some("Bench CA".into());
+    Library::create(&root).unwrap().add(&w).unwrap();
+    let files = ["Speedy/takes/old", "Unsorted/takes/old"].map(|at| {
+        std::fs::create_dir_all(root.join(at)).unwrap();
+        std::fs::write(root.join(at).join("session.json"), "{}").unwrap();
+        root.join(at).join("session.toml")
+    });
+    // Listed, then broken.
+    const OLD: &str = "calibre = \"Bench CA\"\n\n[[recording]]\nfile = \".\"\n";
+    let write = |text: &str| {
+        for f in &files {
+            std::fs::write(f, text).unwrap();
+        }
+    };
+    write(OLD);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.use_library(Some(root.clone()));
+    write("calibre = ");
+    let mut was = crate::calibre_ui::custom("Bench CA", [("balance", 1.0 / 3.0)]);
+    was.escapement = timegrapher_core::calibres::Escapement::added_by_you("co-axial");
+    let deleted = crate::calibre_ui::Change {
+        deleted: true,
+        was: Some(was),
+        ..Default::default()
+    };
+    const TAKES: &str = "Couldn't keep every take a co-axial's in Speedy, Unsorted Takes";
+    app.calibre_changed("Bench CA", &deleted);
+    let (said, _) = app.message.take().expect("said");
+    let lines: Vec<&str> = said.lines().collect();
+    assert_eq!(lines[0], TAKES);
+    assert!(!said.contains("Couldn't update"), "{said}");
+    assert!(lines[1].contains("session.toml"), "why: {said}");
+
+    // The watch's own file can't be written either.
+    let mut w = Watch::read(&root.join("Speedy")).unwrap();
+    assert_eq!(w.calibre, None, "its calibre was updated");
+    w.calibre = Some("Bench CA".into());
+    write(OLD);
+    match &mut app.library {
+        Ok(Some(l)) => l.update(&w).unwrap(),
+        _ => panic!("no library"),
+    }
+    let file = root.join("Speedy/watch.toml");
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    write("calibre = ");
+    app.calibre_changed("Bench CA", &deleted);
+    let (said, _) = app.message.take().expect("said");
+    assert!(
+        said.starts_with("Couldn't update Speedy's calibre\n"),
+        "{said}"
+    );
+    assert!(said.contains(TAKES), "{said}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A take of a co-axial calibre of the user's own keeps its escapement in
 /// its session files (#4263): renamed, deleted or gone when it is opened,
 /// it is read as a co-axial. Another calibre picked, or the calibre's own

@@ -1559,10 +1559,9 @@ impl Library {
     /// Follow the user's calibre `was`, renamed `now` or, with none,
     /// deleted, in the file of every watch of it
     /// ([`Watch::follow_calibre`]). Each file is read again
-    /// first, so nothing else in it changes. A take of it saved with no
-    /// escapement keeps the calibre's first ([`hold_escapement`]). Gives
-    /// each watch that couldn't be written, or a take of it, by name, and
-    /// why; the others are still done.
+    /// first, so nothing else in it changes. Its takes keep its escapement
+    /// by [`Self::keep_escapements`], called with it. Gives each watch that
+    /// couldn't be written, by name, and why; the others are still done.
     pub fn follow_calibre(
         &mut self,
         was: &crate::calibre_store::CustomCalibre,
@@ -1576,14 +1575,13 @@ impl Library {
         if let Err(e) = self.writable() {
             return dirs.into_iter().map(|(n, _)| (n, e.clone())).collect();
         }
-        let mut failed = self.hold_escapements(was);
+        let mut failed = Vec::new();
         for (name, dir) in dirs {
             let done = Watch::read(&dir).and_then(|mut w| match w.follow_calibre(was, now) {
                 true => w.write(&dir),
                 false => Ok(()),
             });
             if let Err(e) = done {
-                failed.retain(|(n, _)| *n != name);
                 failed.push((name, e));
             }
         }
@@ -1591,13 +1589,17 @@ impl Library {
         failed
     }
 
-    /// [`hold_escapement`] for every take listed, whatever watch it is in
-    /// now, and for the folders in it: one `timegrapher record` filed has
+    /// The user's calibre `was` renamed or deleted: [`hold_escapement`] for
+    /// every take listed, whatever watch it is in now, and for the folders in it: one `timegrapher record` filed has
     /// its sound in a folder of its own, with its own session file, which
-    /// the app opens. The first that couldn't be written in each watch, by
-    /// the watch's name, and why; the others are still done. None is looked
-    /// at where `was` is a Swiss lever.
-    fn hold_escapements(&self, was: &crate::calibre_store::CustomCalibre) -> Vec<(String, String)> {
+    /// the app opens. Gives each watch, or [`UNSORTED`], with a take that
+    /// needed it and couldn't be written, by name, and why for the first;
+    /// the others are still done. None is looked at where `was` is a Swiss
+    /// lever.
+    pub fn keep_escapements(
+        &self,
+        was: &crate::calibre_store::CustomCalibre,
+    ) -> Vec<(String, String)> {
         let gave = crate::calibre_store::Entry::Custom(was).escapement();
         let Some(gave) = gave.and_then(|x| x.read_for()) else {
             return Vec::new();
@@ -1607,7 +1609,7 @@ impl Library {
                 let takes = e.takes.iter().map(|t| e.take_dir(t));
                 let dirs = takes.flat_map(|t| subfolders(&t).into_iter().chain([t]));
                 let failed: Vec<String> = dirs
-                    .filter_map(|d| hold_escapement(&d, was, gave).err())
+                    .filter_map(|d| hold_escapement(&d, was, gave, self.writable()).err())
                     .collect();
                 Some((e.watch.name.clone(), failed.into_iter().next()?))
             })
@@ -2792,11 +2794,13 @@ pub fn keep_take_lift(take: &Path, lift: f64, known: bool) -> Result<(), String>
 /// of the take in `take` where it is of that calibre and names no
 /// escapement, as one saved before takes kept it (#4263): once the calibre
 /// is renamed or deleted it can't be looked up, and the take would be read
-/// as a Swiss lever's. One being recorded is written by its recorder.
+/// as a Swiss lever's. One being recorded is written by its recorder. Why
+/// not, where it can't be written: `writable`'s reason, where that is one.
 fn hold_escapement(
     take: &Path,
     was: &crate::calibre_store::CustomCalibre,
     gave: crate::escapement::Escapement,
+    writable: Result<(), String>,
 ) -> Result<(), String> {
     let file = take.join(take::MANIFEST);
     let Some((_, mut doc)) = session_doc(&file)? else {
@@ -2809,6 +2813,7 @@ fn hold_escapement(
     {
         return Ok(());
     }
+    writable?;
     doc["escapement"] = toml_edit::value(gave.key());
     write_atomic(&file, doc.to_string().as_bytes())
 }
