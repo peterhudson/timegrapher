@@ -338,7 +338,9 @@ fn positions_count_from_the_first_sound_left() {
 }
 
 /// An hour starts an hour after the one before, or where the pause that
-/// closed that one early was; sound lost within an hour starts none.
+/// closed that one early was; sound lost within an hour starts none. A
+/// test's hours since full wind, where given, are those where the sound
+/// left begins (#4220).
 #[test]
 fn the_hours_gone_are_counted_by_their_length() {
     let dir = parent("gone-hours");
@@ -354,6 +356,23 @@ fn the_hours_gone_are_counted_by_their_length() {
     for (left, gone_s) in [(4, 8600.0), (3, 5000.0), (2, 3600.0), (1, 0.0)] {
         fs::write(dir.join(name(left)), "").unwrap();
         assert_eq!(gone_before_s(&dir), Some(gone_s), "from {left} on");
+        if left == 3 {
+            let entry = |wind_h| crate::session::RecordingEntry {
+                file: ".".into(),
+                wind_h,
+                ..Default::default()
+            };
+            let mut m = crate::session::Manifest {
+                recordings: vec![entry(Some(2.0)), entry(None)],
+                ..Default::default()
+            };
+            let file = dir.join(take::MANIFEST);
+            fs::write(&file, SO_FAR.to_string() + &toml::to_string(&m).unwrap()).unwrap();
+            mend_positions(&dir).unwrap();
+            m = toml::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+            let wind: Vec<_> = m.recordings.iter().map(|e| e.wind_h).collect();
+            assert_eq!(wind, [Some(3.4), None]);
+        }
     }
     let _ = fs::remove_dir_all(&dir);
 }

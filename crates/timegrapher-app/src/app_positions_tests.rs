@@ -515,6 +515,54 @@ fn the_last_part_of_a_take_opens_with_its_positions_on_their_own_sound() {
     }
 }
 
+/// The words for an hour gone from the middle are for a watch that moved.
+/// One that never did keeps its position, and sound whole but begun in no
+/// position says nothing of an hour gone (#4167).
+#[test]
+fn only_a_watch_that_moved_loses_its_positions_with_an_hour() {
+    for gone in [true, false] {
+        let name = format!("tg-app-unmoved-{gone}-{}", std::process::id());
+        let base = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&base);
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        let mut info = app.info("test", 48_000, 16);
+        info.position = if gone { "DD".into() } else { String::new() };
+        let mut r = Recorder::start(&base, info).unwrap();
+        let cfg = SynthConfig {
+            duration_s: 9.0,
+            ..Default::default()
+        };
+        let sound = generate(&cfg, |_| 280.0, |_| 0.0).samples;
+        let began = std::time::SystemTime::now();
+        for (i, s) in sound.chunks(3 * 48_000).take(3).enumerate() {
+            r.write(&timegrapher_core::capture::Block {
+                samples: s.to_vec(),
+                at: began + Duration::from_secs(3 * (i as u64 + 1)),
+            })
+            .unwrap();
+            r.pause().unwrap();
+            r.resume("test");
+        }
+        let dir = r.finish_as_flac(None).unwrap();
+        if gone {
+            std::fs::remove_file(dir.join("audio-002.flac")).unwrap();
+        }
+        app.start_batch(&dir);
+        let t = Instant::now();
+        while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
+            app.poll();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(app.names_no_position(), !gone);
+        if gone {
+            assert_eq!(app.bench.take.position, Position::DialDown);
+        }
+        let said = app.message.clone().unwrap().0;
+        assert!(!said.contains("positions aren't known"), "{said}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 /// A Positions Test or a Dynamic Poise Test saved part way, then quit
 /// without saving the rest: the take keeps the positions finished by then,
 /// as Stop Test would (#4191).

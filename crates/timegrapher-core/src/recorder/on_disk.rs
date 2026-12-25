@@ -136,8 +136,9 @@ pub const SO_FAR: &str = "# A test so far: its times count from the start of the
 /// Bring the session file a guided test kept beside its sound in `dir`
 /// ([`SO_FAR`]), left by a program that stopped, to the sound still there:
 /// its positions and masks moved back by what is gone before it
-/// ([`gone_before_s`]), once. The file goes where none of its positions
-/// is left, or where they can't be placed.
+/// ([`gone_before_s`]), and its hours since full wind on by as much
+/// (#4220), once. The file goes where none of its positions is left, or
+/// where they can't be placed.
 pub fn mend_positions(dir: &Path) -> io::Result<()> {
     let file = dir.join(take::MANIFEST);
     let gone_s = gone_before_s(dir);
@@ -158,6 +159,8 @@ pub fn mend_positions(dir: &Path) -> io::Result<()> {
         e.end_s = e.end_s.map(back);
         e.masked.iter_mut().flatten().for_each(|t| *t = back(*t));
         e.masked.retain(|[from, to]| to > from);
+        e.wind_h = crate::steadiness::hours_since_wind(e.wind_h, gone_s / 3600.0)
+            .map(crate::full_wind::to_tenth);
         true
     });
     if m.recordings.is_empty() {
