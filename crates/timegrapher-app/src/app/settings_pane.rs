@@ -942,17 +942,27 @@ impl TimegrapherApp {
         }
         // The watch settings only; `set_info` keeps the device's.
         let info = self.info("", 0, 0);
+        let settle_s = self.settle_taken_with();
         // Kept in memory and written next time if this write fails; the
         // last good session.json stays as it was (#1639).
-        let written = self
-            .bench
-            .session
-            .recorder
-            .as_mut()
-            .map(|r| r.set_info(info));
+        let written = self.bench.session.recorder.as_mut().map(|r| {
+            r.set_settle_s(settle_s);
+            r.set_info(info)
+        });
         if let Some(Err(e)) = written {
             self.session_write_failed(&e);
         }
+    }
+
+    /// The Settle the take on show is taken with: its test's own, or its
+    /// cycled run's, which the pane's can differ from by the time the take
+    /// is saved; else the pane's.
+    fn settle_taken_with(&self) -> f64 {
+        let test = &self.bench.test;
+        let cycle = test.reserve.as_ref().and_then(|t| t.cycle.as_ref());
+        (test.guided.as_ref().map(|t| t.settle_s))
+            .or_else(|| cycle.map(|c| c.settle_s()))
+            .unwrap_or_else(|| self.bench.session.settle_read())
     }
 }
 

@@ -601,7 +601,7 @@ impl TimegrapherApp {
             .into_iter()
             .map(|(a, b, p)| (a, b, guided::position_label(p)))
             .collect();
-        guided::mark_ended_in_settle(&mut t, &ended, self.bench.session.settle_len());
+        guided::mark_ended_in_settle(&mut t, &ended, self.bench.session.settle_read());
         t
     }
 
@@ -614,7 +614,7 @@ impl TimegrapherApp {
             settling: self.row_settle(t),
             uncounted: self.settle_uncounted(),
             ended: self.rows_ended_in_settle(),
-            settle_s: self.bench.session.settle_len(),
+            settle_s: self.bench.session.settle_read(),
             stand_notes: self.bench.take.stand_notes.clone(),
             opened_test: self.opened_test(),
         }

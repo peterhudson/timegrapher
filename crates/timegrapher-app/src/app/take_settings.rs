@@ -66,6 +66,9 @@ pub(super) struct TakeSettings {
     /// Where entries of that session file that say different things meet
     /// ([`super::session_marks::joins`]), to load with them.
     pub(super) pending_joins: Vec<f64>,
+    /// The Settle the take being opened was taken with, as it keeps it
+    /// (core `recorder::settle_kept`).
+    pub(super) pending_settle_s: Option<f64>,
     /// Where the positions of the recording being opened stop being read,
     /// as its session file ends them, to load with them.
     pub(super) pending_ends: session::Ends,
@@ -143,6 +146,7 @@ impl Default for TakeSettings {
             carried_positions: None,
             pending_recorded: None,
             pending_joins: Vec::new(),
+            pending_settle_s: None,
             pending_ends: Default::default(),
             take_clock: None,
             take_clock_source: None,

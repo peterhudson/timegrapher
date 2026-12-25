@@ -329,6 +329,13 @@ note. A take saved by a development build of 1.3 may keep the finished
 words as `stand_note` on its entry here instead; they are read too, but
 versions before 1.3 refuse that take.
 
+The take's `session.json` also keeps `settle_s`, the Settle it was taken
+with, or the one set since on the opened take, in seconds (#3889). This
+file lists only where each position is read from, which the next move can
+cut short. The app shows it as the opened
+take's Settle where every settling in the take was cut short; no reading
+rests on it. Versions before 1.3 pass over it.
+
 A Complication Test's take lists its three stretches as recordings in one
 position, each with `complication = "off"` or `complication = "on"`, in
 the order Off, On, Off (#1620). The app reads them again when the take is

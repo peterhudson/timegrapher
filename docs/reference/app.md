@@ -2687,7 +2687,9 @@ the strip runs down):
   keep it), so nothing there changes what the test measured (#2263); on
   any other opened take the field starts at the settling that take was
   read with, counted, as a new one is, from where the stand's masked turn
-  ended (#3750). A change painted with the Position Brush starts at the
+  ended (#3750); where every settling in it was cut short, at the Settle
+  it was taken with (#3889). In a settling cut short by the next move or
+  by Stop, the cards count to where it would have ended. A change painted with the Position Brush starts at the
   fade. The plot behind the beats takes the same at a sixth of the
   strength.
 - Masked stretches are grey hatching over it, named "Masked", or
