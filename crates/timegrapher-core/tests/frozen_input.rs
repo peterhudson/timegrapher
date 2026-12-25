@@ -161,6 +161,11 @@ fn hear(block_s: f64, arrivals: &[(f64, f64)], told: Told) -> Heard {
 /// `want` (audio seconds, gap), the time is right to 0.25 s and the
 /// reopened clock to 3 ppm.
 fn check(what: &str, freezes: &[Freeze], want: &[(f64, f64)]) {
+    check_to(3.0, what, freezes, want);
+}
+
+/// [`check`], with the reopened clock right to `ppm`.
+fn check_to(ppm: f64, what: &str, freezes: &[Freeze], want: &[(f64, f64)]) {
     for block_s in [0.1, 0.02] {
         let h = hear(block_s, &arrivals(block_s, freezes), None);
         let lost = h.lost();
@@ -173,7 +178,7 @@ fn check(what: &str, freezes: &[Freeze], want: &[(f64, f64)]) {
         assert!(h.ahead_s.abs() < 0.25, "{what}: {} s ahead", h.ahead_s);
         let fit = h.reopened();
         assert!(fit.withheld.is_none(), "{what}: {:?}", fit.withheld);
-        assert!((fit.ppm - CARD_PPM).abs() < 3.0, "{what}: {} ppm", fit.ppm);
+        assert!((fit.ppm - CARD_PPM).abs() < ppm, "{what}: {} ppm", fit.ppm);
         // A line left out as late is counted as left out.
         assert_eq!(fit.points + fit.rejected, h.log.len(), "{what}");
     }
@@ -361,4 +366,48 @@ fn the_log_alone_puts_a_break_at_the_first_line_after_it() {
     assert_eq!(fit.breaks[0].audio_s, first);
     assert!((fit.breaks[0].gap_s - 9.0).abs() < 0.25, "{:?}", fit.breaks);
     assert!((fit.ppm - CARD_PPM).abs() < 3.0, "{} ppm", fit.ppm);
+}
+
+/// A stall of 4 s that kept `kept` seconds of its sound, which then comes at
+/// once, at twice real time and in lumps (#3841).
+fn short_stalls(kept: f64) -> [Freeze; 3] {
+    let f = freeze(4.0, kept);
+    [f, Freeze { speed: 2.0, ..f }, Freeze { lump: 0.5, ..f }]
+}
+
+#[test]
+fn a_short_stall_that_kept_most_of_its_sound_is_one_break_of_the_rest() {
+    for f in short_stalls(3.0) {
+        check_to(12.0, "4 s, 3 s kept", &[f], &[(AT_S, 1.0)]);
+        // A second stall soon after, its sound all kept, is no break. One
+        // that starts within about 1 s is still judged with the first.
+        let second = Freeze {
+            at: AT_S + 5.6,
+            ..freeze(2.0, 2.0)
+        };
+        let what = "4 s, 3 s kept, then 2 s";
+        check_to(12.0, what, &[f, second], &[(AT_S, 1.0)]);
+    }
+}
+
+#[test]
+fn a_short_stall_that_kept_all_its_sound_is_no_break() {
+    for f in short_stalls(4.0) {
+        check("4 s, all kept", &[f], &[]);
+    }
+}
+
+#[test]
+fn an_input_that_ends_during_a_short_stalls_late_sound_is_judged_by_half() {
+    // All kept, at twice real time: what is still missing at the end is only
+    // late, so it is a break from half the rise up, as before #3841.
+    let block_s = 0.02;
+    let a = arrivals(block_s, &[short_stalls(4.0)[1]]);
+    let first = a.iter().position(|b| b.0 > AT_S).unwrap();
+    for (heard_s, breaks) in [(0.5, 1), (5.0, 0), (6.0, 0), (7.0, 0)] {
+        let n = first + (heard_s / block_s) as usize;
+        let h = hear(block_s, &a[..n], None);
+        assert_eq!(h.blocks, n, "{heard_s} s heard: blocks lost");
+        assert_eq!(h.lost().len(), breaks, "{heard_s} s heard: {:?}", h.lost());
+    }
 }
