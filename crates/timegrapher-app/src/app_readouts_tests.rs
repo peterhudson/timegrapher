@@ -120,6 +120,15 @@ fn two_microphones_alike_each_have_their_own_automatic_gain() {
         assert_eq!(m.before, None);
         assert!(m.error.is_some());
     }
+    // Nor is one taken for an input that isn't listed, by the name in its
+    // id: with one plugged in, that may be its twin.
+    for list in [both(), vec![mic(0x1420_0000, false)]] {
+        let m = usb_agc_of(list, &[], Some(&elsewhere[0].id)).expect("said, not hidden");
+        assert_eq!(m.before, None);
+        assert!(m.error.is_some());
+    }
+    let built_in = Some("coreaudio:BuiltInMicrophoneDevice");
+    assert!(usb_agc_of(both(), &[], built_in).is_none());
     // Nor between two with one serial number, which share an id; one
     // microphone's two switches aren't two microphones.
     let same = |m: mixer::UsbAgc| mixer::UsbAgc {

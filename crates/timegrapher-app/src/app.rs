@@ -1059,34 +1059,33 @@ fn calibre_figure(ui: &mut egui::Ui, text: &str, colour: Color32) -> egui::Respo
 /// The USB microphone behind the picked input, for its automatic gain
 /// switch on macOS: the one plugged in where the input's id says, else the
 /// one of its name. Where two answer to that id (one serial number on
-/// both), or two inputs have that name, none is guessed: the switch is
-/// unread, and says why (#4168).
+/// both), two inputs have that name, or the input isn't listed, none is
+/// guessed: the switch is unread, and says why (#4168).
 fn usb_agc_of(
     mut list: Vec<mixer::UsbAgc>,
     inputs: &[InputDevice],
     picked: Option<&str>,
 ) -> Option<mixer::UsbAgc> {
     let own = |m: &mixer::UsbAgc| picked.is_some_and(|id| m.is_input(id));
-    let (mut found, twins) = match list.iter().position(own) {
+    let (mut found, unsure) = match list.iter().position(own) {
         Some(i) => {
             let at = list[i].location;
-            let twins = list.iter().any(|m| own(m) && m.location != at);
-            (list.swap_remove(i), twins)
+            let unsure = list.iter().any(|m| own(m) && m.location != at);
+            (list.swap_remove(i), unsure)
         }
         None => {
             let name = (inputs.iter())
                 .find(|d| Some(d.id.as_str()) == picked)
                 .map(|d| d.name.as_str());
-            let twins = name.is_some_and(|n| inputs.iter().filter(|d| d.name == n).count() > 1);
+            let alone = |n| inputs.iter().filter(|d| d.name == n).count() == 1;
+            let unsure = picked.is_some() && !name.is_some_and(alone);
             let found = usb_agc_for(list, picked.map(|id| name.unwrap_or(id)))?;
-            (found, twins)
+            (found, unsure)
         }
     };
-    if twins {
+    if unsure {
         found.before = None;
-        found.error = Some(
-            "two microphones have this name, and the app can't tell which of them this is".into(),
-        );
+        found.error = Some("the app can't tell which USB microphone this is".into());
     }
     Some(found)
 }
