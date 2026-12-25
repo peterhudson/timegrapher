@@ -1286,12 +1286,14 @@ impl ClockFit {
     }
 
     /// The clock's error over audio `from_s..to_s`, ppm fast: its mapping's
-    /// slope there.
+    /// slope there with the gaps taken out. Time lost is no error of the
+    /// card's: a gap right at `to_s` read as a rate of -83,613 s/d (#4098).
     pub fn ppm_over(&self, from_s: f64, to_s: f64) -> f64 {
         if to_s - from_s < 1e-6 {
             return self.ppm;
         }
-        ppm_of_scale((self.map(to_s) - self.map(from_s)) / (to_s - from_s))
+        let at = |x: f64| self.map_gapless(x - self.origin.0);
+        ppm_of_scale((at(to_s) - at(from_s)) / (to_s - from_s))
     }
 
     /// A hash of everything [`ClockFit::map`] rests on: two fits with the
@@ -1841,6 +1843,22 @@ mod tests {
         let mut live = ClockTracker::new(48_000);
         live.pairs = stepped_log(2400.0, 0.3, 900.0, 1);
         assert!(live.fit().unwrap().breaks.is_empty());
+    }
+
+    #[test]
+    fn a_gap_is_no_error_of_the_card() {
+        // A 60 s pause right at a 2 s window's end, inside it and before it.
+        let mut fit = ClockFit::new(&noisy_log(60, 10.0, -20.0, 0.0, 30, 60.0, 1)).unwrap();
+        fit.place_breaks(&[Break {
+            audio_s: 300.125,
+            gap_s: 60.0,
+        }]);
+        assert_eq!(fit.breaks[0].audio_s, 300.125);
+        for from in [298.125, 299.0, 300.125, 100.0] {
+            let ppm = fit.ppm_over(from, from + 2.0);
+            assert!((ppm + 20.0).abs() < 0.1, "from {from}: {ppm}");
+        }
+        assert!((fit.correct_rate(5.0, 298.125, 300.125) - 6.728).abs() < 0.01);
     }
 
     #[test]
