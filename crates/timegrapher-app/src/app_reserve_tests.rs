@@ -2066,6 +2066,29 @@ fn save_in_the_question_writes_the_analysis_of_a_run_that_keeps_no_sound() {
     }
 }
 
+/// Save on a run that keeps no sound leaves it running, writes it once it
+/// has ended, answering where to keep it, and waits for a write under way.
+#[test]
+fn save_leaves_a_run_that_keeps_no_sound_going_and_answers_where_it_goes() {
+    let (mut app, base, _, _tx) = analysis_only_heard("ao-save");
+    app.save_again();
+    assert!(app.running() && app.kept_running(), "still going");
+    app.watches_view.pick(watches_view::Picked::UNSORTED);
+    app.end_reserve();
+    assert!(app.bench.test.test_keep.is_some(), "asked where it goes");
+    app.save_again();
+    assert!(
+        app.bench.test.test_keep.is_none(),
+        "answered: Unsorted Takes"
+    );
+    app.save_again();
+    let said = app.message.as_ref().unwrap().0.clone();
+    assert!(said.starts_with("Writing the test's take"), "{said}");
+    app.wait_for_kept();
+    assert!(!app.kept_waits());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Remove Without Saving takes the station, its analysis written or not
 /// (Vernon 416 on #3985).
 #[test]

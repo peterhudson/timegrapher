@@ -1462,9 +1462,10 @@ fn a_change_to_the_last_take_is_saved_as_the_next_step_starts() {
 #[test]
 fn a_change_to_the_last_take_that_cant_be_saved_stops_the_plan() {
     let (mut b, take, lift) = lift_changed("not-kept");
-    let takes = take.parent().unwrap();
-    std::fs::rename(takes, takes.with_extension("away")).unwrap();
-    std::fs::write(takes, "in its way").unwrap();
+    // Its session file can't be written: a folder is in its place. (Windows
+    // moves no folder with a file open in it, as the take's read again.)
+    std::fs::remove_file(take.join(MANIFEST)).unwrap();
+    std::fs::create_dir(take.join(MANIFEST)).unwrap();
     b.until(T0 + 24.5 * H, "the plan stopped", |a| !a.plan_running());
     assert!(message(&b).contains("couldn't be saved"), "{}", message(&b));
     let run = b.run();
