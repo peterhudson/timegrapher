@@ -270,7 +270,8 @@ pub fn keep_settle(dir: &Path, s: f64) -> Result<(), String> {
 }
 
 /// Put `key` as `value` in the `session.json` in `dir`: as the first key,
-/// the rest of the file as it was, or in place of the value it had. A take
+/// the rest of the file as it was, or in place of the value it had, every
+/// other value kept and the keys then in alphabetical order. A take
 /// with no `session.json`, or one that says so already, is left as it is;
 /// one that isn't a JSON object is refused. Whether it was written now.
 pub(crate) fn put_key(dir: &Path, key: &str, value: serde_json::Value) -> Result<bool, String> {

@@ -706,8 +706,19 @@ fn a_settle_cut_short_counts_to_its_full_time_opened_too() {
         opened.bench.session.resettle(3.0);
         opened.save_marks();
         assert_eq!(timegrapher_core::recorder::settle_kept(&dir), Some(3.0));
-        let again = opened_take(&dir);
-        let _ = std::fs::remove_dir_all(&base);
+        let mut again = opened_take(&dir);
         assert_eq!(again.bench.session.settle_read(), 3.0, "{what}, saved");
+        // A session.json cut off half way holds no positions back.
+        let about = dir.join(timegrapher_core::take::RECORD);
+        let half = "{\"lift_deg\": 52.0, ";
+        std::fs::write(&about, half).unwrap();
+        again.bench.session.resettle(4.0);
+        assert!(again.marks_unsaved());
+        again.save_marks();
+        assert!(!again.marks_unsaved(), "{what}: {:?}", again.message);
+        assert_eq!(std::fs::read_to_string(&about).unwrap(), half, "as it was");
+        let toml = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(toml.contains(&format!("start_s = {:.1}", ends[1] - 16.0)));
     }
 }

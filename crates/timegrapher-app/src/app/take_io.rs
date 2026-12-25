@@ -700,22 +700,16 @@ impl TimegrapherApp {
             .map_or_else(|| read_manifest(&path), Err)
         {
             Ok(Some(_)) => {
-                // The Settle first: where it can't be written, neither is.
-                let settle = (positions.as_ref()).and_then(|_| self.bench.session.settle_reset());
-                (settle.zip(take_dir(&path)))
-                    .map_or(Ok(()), |(s, dir)| {
-                        timegrapher_core::recorder::keep_settle(dir, s)
-                    })
-                    .and_then(|()| {
-                        let recorded = self.opened_recorded();
-                        save_marks_to_take(&path, &masked, positions.as_ref(), &recorded)
-                    })
+                save_marks_to_take(&path, &masked, positions.as_ref(), &self.opened_recorded())
             }
             Ok(None) => self.new_take_file(&path, &masked),
             Err(e) => Err(e),
         };
         match saved {
             Ok(file) => {
+                if positions.is_some() {
+                    self.keep_settle_set(&path);
+                }
                 self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
                 self.bench.take.opened_positions = Some(self.positions_now());
                 self.info_msg(format!("Saved {what} to {}.", file.display()));
@@ -724,6 +718,17 @@ impl TimegrapherApp {
                 self.scan_library();
             }
             Err(e) => self.error(format!("Couldn't save {what}: {e}")),
+        }
+    }
+
+    /// Keep a Settle set anew with the take at `path`, its positions saved.
+    /// No reading rests on it, so a `session.json` that can't be read or
+    /// written is left as it is, which goes to the log (Felix 89 on #4018).
+    fn keep_settle_set(&self, path: &Path) {
+        let set = self.bench.session.settle_reset().zip(take_dir(path));
+        let kept = set.map(|(s, dir)| timegrapher_core::recorder::keep_settle(dir, s));
+        if let Some(Err(e)) = kept {
+            applog::warn(&format!("the take's Settle wasn't kept: {e}"));
         }
     }
 
