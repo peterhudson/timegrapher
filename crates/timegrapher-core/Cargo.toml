@@ -99,6 +99,11 @@ windows = { version = "0.62", features = [
 ] }
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 
+# Named by the code `#[implement]` writes, for the stand-in audio parts in
+# `usbagc`'s Windows test.
+[target.'cfg(windows)'.dev-dependencies]
+windows-core = "0.62"
+
 [features]
 # Sound input devices (links ALSA on Linux, CoreAudio, WASAPI).
 capture = ["dep:cpal"]
