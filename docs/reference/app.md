@@ -4107,6 +4107,9 @@ session does; after New Session it can be dismissed, and the next Start
 clears it. Those files may
 contain incomplete audio or clock information. Save and Save Again
 are unavailable for that session so an earlier saved take stays unchanged.
+With the take in its own folder already, the warning names that folder and how
+far the take is saved, and says how much is only in the scratch folder where
+that is more than the last 5 s (#3868).
 This is different from an input disconnect alone, after which the take can
 still be saved. A Power Reserve Test whose sound input fails (unplugged, or no
 sound arriving) ends there as Stop would end it, its take kept with its
@@ -4127,7 +4130,8 @@ failed write does, its sound so far kept in the folder shown.
 Copy the folder shown in the warning to a location outside the app's
 folder for unsaved sound before attempting manual recovery or cleanup; do
 not treat it as a complete saved take. The next start also offers it back
-as unsaved sound. The app attempts to leave a
+as unsaved sound; with the take in its own folder, it says that this is a copy
+of it, or what of the sound the take lacks. The app attempts to leave a
 `RECORDING-ERROR.txt` note there and reports if even that write fails. New
 Session, opening another recording, and quitting leave the faulted folder on
 disk. After resolving the storage problem, start a new session.

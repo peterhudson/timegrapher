@@ -241,6 +241,7 @@ fn says_where_it_is_saved(app: &TimegrapherApp, saved: &Path) {
     let there = format!("The take is saved up to 0:01 in {}.", saved.display());
     assert!(says.contains(&there), "{says}");
     assert!(!says.contains("cannot Resume or Save"), "{says}");
+    assert!(!says.contains("only in those files"), "{says}");
     for (what, title) in [
         (Confirm::NewTake(NewTake::TestPlan), "Start a new take?"),
         (Confirm::Quit, "Quit?"),
@@ -271,6 +272,10 @@ fn a_failed_recording_whose_take_lacks_sound_still_says_without_saving() {
         .confirm_says(&Confirm::Quit, Some(&says), false, false)
         .0;
     assert_eq!(title, "Quit without saving?");
+    assert!(
+        says.ends_with("may be incomplete. The last 0:06 are only in those files."),
+        "{says}"
+    );
     app.new_session();
     std::fs::remove_dir_all(base).unwrap();
 }

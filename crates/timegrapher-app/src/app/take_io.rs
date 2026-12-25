@@ -625,7 +625,7 @@ impl TimegrapherApp {
 
     /// Whether more is unsaved than the last seconds let go unasked.
     pub(super) fn more_than_seconds_unsaved(&self) -> bool {
-        self.unsaved_s() > 5.0
+        session::more_than_seconds(self.unsaved_s())
     }
 
     /// Unsaved sound from Quick Listen goes without a question: listening

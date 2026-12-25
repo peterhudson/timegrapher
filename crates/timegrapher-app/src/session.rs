@@ -101,6 +101,8 @@ pub struct RecordingFault {
     /// The take in its own folder already, and how many seconds of the
     /// sound it holds, when the recording failed (#3868).
     pub saved: Option<(f64, PathBuf)>,
+    /// The seconds after those, only in `recovery_dir`.
+    pub only_here_s: f64,
     pub marker_error: Option<String>,
 }
 
@@ -122,6 +124,12 @@ impl RecordingFault {
                 self.reason, self.recovery_dir.display()
             ),
         };
+        if self.saved.is_some() && more_than_seconds(self.only_here_s) {
+            text.push_str(&format!(
+                " The last {} are only in those files.",
+                timegrapher_core::take_length::length_text(self.only_here_s)
+            ));
+        }
         if let Some(error) = &self.marker_error {
             text.push_str(&format!(
                 " Couldn't write the recording-error marker: {error}."
@@ -129,6 +137,11 @@ impl RecordingFault {
         }
         text
     }
+}
+
+/// Whether `unsaved_s` is more than the last seconds, which go unasked.
+pub fn more_than_seconds(unsaved_s: f64) -> bool {
+    unsaved_s > 5.0
 }
 
 /// Where a session is in its life.
@@ -1434,6 +1447,7 @@ impl Session {
             saved: (self.saved_copy())
                 .filter(|(_, take)| take.is_dir())
                 .map(|(through_s, take)| (through_s, take.to_path_buf())),
+            only_here_s: self.unsaved_s(),
             marker_error: None,
         };
         if let Err(e) = std::fs::write(
