@@ -369,6 +369,19 @@ fn a_test_cut_short_shows_its_last_positions_own_figures() {
             "{hover}"
         );
     }
+    // Each sound pane is drawn there: masked, it names the moment.
+    app.bench.take.masked = Vec::from([(55.0, 71.0)]);
+    let panes: [fn(&mut TimegrapherApp, &mut egui::Ui); 2] =
+        [TimegrapherApp::sound_pane, TimegrapherApp::scope_pane];
+    for pane in panes {
+        let out = super::tests::themed().run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| pane(&mut app, ui));
+        });
+        let drawn = super::tests::painted_text(&out);
+        let at = format!("Masked at {}", length_text(end));
+        assert!(drawn.contains(&at), "{at}: {drawn}");
+    }
+    app.bench.take.masked.clear();
     app.bench.panes_view.strip_end = Some(50.0);
     assert_eq!(app.read_to_before_end(), None);
     assert_eq!(app.sound_end_s(), 50.0);

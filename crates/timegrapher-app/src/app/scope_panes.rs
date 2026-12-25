@@ -229,8 +229,8 @@ impl TimegrapherApp {
         Some(format!("{}, set by the Paper Strip.", self.sound_moment()?))
     }
 
-    /// The Tick Tock profiles for the window ending at `end`, the strip's
-    /// newest edge ([`Self::sound_shown_at`]); or, while the reading cards
+    /// The Tick Tock profiles for the window ending at `end`, the moment
+    /// on show ([`Self::sound_shown_at`]); or, while the reading cards
     /// show no figures, none: the profiles describe the same beats as the
     /// readings, so their shapes and facts are withheld whenever the
     /// cards' figures are, by the cards' one verdict
