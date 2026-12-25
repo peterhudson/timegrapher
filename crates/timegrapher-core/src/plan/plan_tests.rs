@@ -1355,3 +1355,31 @@ fn a_visit_left_out_is_kept_with_its_step() {
     );
     assert_eq!(serde_json::from_str::<StepRun>(&kept).unwrap(), step);
 }
+
+/// A measurement a test's stand slipped in is said on its row as measured
+/// again, and a Cycle's visit as left out (#3855).
+#[test]
+fn a_tests_row_says_where_its_stand_turned_back() {
+    use crate::power_reserve::LeftOut;
+    let plan = Plan {
+        name: "Rows".into(),
+        steps: vec![
+            Step::positions_test(Wind::FullWind),
+            Step::hold("DD", Some(1.0)),
+        ],
+    };
+    let at = "2026-12-10T09:00:00.000Z";
+    let mut run = Run::new("0123456789abcdef".into(), "w", &plan, at, None).unwrap();
+    for i in 0..2 {
+        run.leave_out(i, "DD", LeftOut::Moved).unwrap();
+    }
+    let lines = |i| words::left_out_lines(&run, i, PositionNames::HourDown);
+    assert_eq!(
+        lines(0),
+        ["Turned back to measure Dial Down again: the stand moved during it"]
+    );
+    assert_eq!(
+        lines(1),
+        ["Left out a Dial Down visit: the stand moved during it"]
+    );
+}

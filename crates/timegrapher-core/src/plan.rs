@@ -674,7 +674,8 @@ pub struct StepRun {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skipped_deg: Option<f64>,
     /// The visits a Cycle left out, in order: each position's common code
-    /// and why (#3415).
+    /// and why (#3415). In a test, the measurements not used because the
+    /// stand moved, each position measured again (#3855).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<(String, crate::power_reserve::LeftOut)>,
 }
@@ -860,8 +861,9 @@ impl Run {
         Ok(())
     }
 
-    /// Step `i`, a Cycle under way, left out its visit in `position` (a
-    /// common code) for `why` (#3415).
+    /// Step `i` under way left out its visit in `position` (a common
+    /// code) for `why`: a Cycle's (#3415), or a test's first measurement
+    /// there (#3855).
     pub fn leave_out(
         &mut self,
         i: usize,

@@ -1906,7 +1906,13 @@ position was measured (#3357); after, it ends as Stop Test ends it, the position
 keeping their rows, and says "The Positions Test stopped" over the same
 second line. Listening that stops under the test stops it the same way,
 the input's own error kept on the status bar. Under a plan the plan
-stops, saying why. The Complication Test stays in one position and
+stops, saying why. Under a plan nobody is asked (#3855): each position
+waits for its read-back, and one either servo ends, or starts, more than 2°
+from is given up whole, the stand turned back to it and settled, and it is
+measured again, once. The plan step's row says "Turned back to measure
+{position} again: the stand moved during it", kept in the run's
+`left_out`. A second slip before a position has held, a servo that can't be
+read, or a turn that fails stops the plan, that position with no figure. The Complication Test stays in one position and
 doesn't move the stand.
 
 **Confirm once** (plan #3198 step 3, `app/stand_turn.rs`, core

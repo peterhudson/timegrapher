@@ -97,6 +97,32 @@ pub fn left_out_text(position: &str, why: LeftOut, names: PositionNames) -> Stri
     format!("Left out a {named} visit: {}", why.text())
 }
 
+/// A plan's test turned its stand back to `position` (its common code),
+/// the first measurement there not used, and why, in `names` (#3855). The
+/// step's row and the status bar say this.
+pub fn turned_back_text(position: &str, why: LeftOut, names: PositionNames) -> String {
+    let named = Position::parse(position).map_or_else(|| position.into(), |p| p.words_in(names));
+    format!("Turned back to measure {named} again: {}", why.text())
+}
+
+/// Why a plan's stand turns no more once a measurement in `position` isn't
+/// used and the plan can't go on, `reason` as the stand gives it (#3855).
+pub fn position_fault_text(
+    position: &str,
+    why: LeftOut,
+    reason: &str,
+    names: PositionNames,
+) -> String {
+    let named = Position::parse(position).map_or_else(|| position.into(), |p| p.words_in(names));
+    match why {
+        LeftOut::Moved => {
+            let reason = reason.trim_end_matches('.');
+            format!("The stand moved during {named}: {reason}.")
+        }
+        LeftOut::NotRead => visit_fault_text(why, reason),
+    }
+}
+
 impl LeftOut {
     /// Why, in the words every surface says it with.
     pub fn text(self) -> &'static str {

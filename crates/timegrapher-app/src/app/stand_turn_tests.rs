@@ -253,11 +253,18 @@ impl Drive for Fake {
     }
     fn reading_starts(&mut self) -> Result<(), String> {
         self.log.lock().unwrap().push("start".into());
+        self.faulted(&format!("starts {}", self.at))?;
         self.refuse_start.clone().map_or(Ok(()), Err)
     }
     fn reading_ends(&mut self) -> Option<note::Fault> {
         self.log.lock().unwrap().push("end".into());
         (self.noted == Some(self.at.as_str())).then_some(NOTED)
+    }
+    fn reading_held(&mut self, whole: bool) -> Result<Option<note::Fault>, String> {
+        let fault = self.reading_ends();
+        self.faulted(&format!("ends {}", self.at))?;
+        self.slips *= u32::from(!whole);
+        Ok(fault)
     }
     fn visit_starts(&mut self) -> Result<(), String> {
         let what = format!("starts {}", self.at);
@@ -503,6 +510,25 @@ fn a_reading_the_stand_moved_during_is_noted() {
     let log = log.lock().unwrap().clone();
     assert_eq!(&log[log.len() - 2..], ["start", "end"], "given up");
     assert_eq!(test_of(&app).stand_notes().count(), 1);
+}
+
+/// A plan's position measured in one go, its measuring never seen under
+/// way, is read as it ends all the same: only then does the stand turn on
+/// (#3855).
+#[test]
+fn a_plans_position_heard_in_one_go_is_still_read_back() {
+    let log = Log::default();
+    let test = guided::Test::new().timed(0.5, 2.0);
+    let (mut app, _gone) = bench_with(test, fake(&log), "one-go");
+    app.bench.test.guided.as_mut().unwrap().unattended = true;
+    let stand = app.bench.test.stand.as_ref().unwrap();
+    stand.flags.unattended.store(true, Ordering::SeqCst);
+    follow_until(&mut app, 100.0, |a| !moving(a));
+    app.follow_stand_at(Some(100.0));
+    follow_until(&mut app, 102.6, |a| test_of(a).step == 1);
+    let turns = guided::ORDER.map(|p| format!("turn {}", p.core().code()));
+    let asked = log.lock().unwrap().clone();
+    assert_eq!(asked, [&*turns[0], "start", "end", &*turns[1]]);
 }
 
 /// A step's note goes with its reading: measured again, it is gone, and

@@ -140,6 +140,8 @@ pub(crate) enum Check {
     /// As a cycled run's visit starts or ends, the same (Norm 262 on
     /// #3415).
     Visit,
+    /// As a plan's reading ends, the same (Norm 262 on #3855).
+    Measured,
 }
 
 /// Why the stand didn't turn the watch, or a reading couldn't be read
@@ -301,6 +303,9 @@ fn missed_words(miss: &Miss) -> String {
             Check::Visit => {
                 format!("not at {goal} where this position holds it, so the visit is left out")
             }
+            Check::Measured => {
+                format!("not at {goal} where this position holds it, so its measurement isn't used")
+            }
         };
         return format!(
             "the stand's {servo} servo is outside its limits, {then}. Jog it back between its \
@@ -327,6 +332,10 @@ fn missed_words(miss: &Miss) -> String {
         Check::Visit => format!(
             "the stand's {servo} servo is at {at}, more than {REST_DEG:.0}° from {goal} where \
              this position holds it, so the visit is left out"
+        ),
+        Check::Measured => format!(
+            "the stand's {servo} servo is at {at}, more than {REST_DEG:.0}° from {goal} where \
+             this position holds it, so its measurement isn't used"
         ),
     }
 }
@@ -396,7 +405,7 @@ impl ReadBack {
     }
 }
 
-/// Raw counts of both servos as a reading started.
+/// Raw counts of both servos as a reading started, or ended.
 #[derive(Debug, Clone, Copy)]
 struct Start {
     tilt: u16,
@@ -422,10 +431,10 @@ pub struct Turner {
     id: Option<StandId>,
     /// Told what both servos read as it turns (the Stand pane, #3510).
     live: Option<Live>,
-    /// Whether the last turn or visit's read found a servo off its goal
+    /// Whether the last turn, visit's or reading's read found a servo off its goal
     /// ([`Turner::moved`]).
     slipped: bool,
-    /// How many such slips since a visit last held.
+    /// How many such slips since a visit or a reading last held.
     slips: u32,
 }
 
@@ -614,7 +623,7 @@ impl Turner {
             .map_err(|e| self.lost(e).in_names(names).to_string())
     }
 
-    /// Whether the last turn or visit's read failed because a servo was found
+    /// Whether the last turn or read of a visit or reading failed because a servo was found
     /// off where it was sent, rather than one that couldn't be
     /// driven or read.
     pub fn moved(&self) -> bool {
@@ -624,7 +633,7 @@ impl Turner {
     /// Whether an unattended run carries on after the failure just given,
     /// its stand turning on with nobody asked (the owner's pick on #3415,
     /// which changes #3184 for these runs): only after a slip
-    /// ([`Turner::moved`]), the first since a visit held, with both
+    /// ([`Turner::moved`]), the first since a visit or reading held, with both
     /// servos read inside their limits now. A slip isn't a lost angle, and
     /// the next turn is checked on arrival as any is.
     pub fn carries_on(&mut self) -> bool {
@@ -643,7 +652,9 @@ impl Turner {
     /// A reading starts ([`Turner::begin_reading`]). One that fails to
     /// start can't be read back, so [`Turner::reading_ends`] flags it.
     pub fn reading_starts(&mut self) -> Result<(), String> {
-        self.begin_reading().map_err(|e| self.lost(e).to_string())
+        let begun = self.begin_reading();
+        self.slipped = matches!(begun, Err(TurnError::Missed(_)));
+        begun.map_err(|e| self.lost(e).to_string())
     }
 
     /// The reading ends ([`Turner::end_reading`]): its fault when it is
@@ -663,6 +674,27 @@ impl Turner {
                 why: self.lost(e).to_string(),
             }),
         }
+    }
+
+    /// The reading of a test nobody watches, a plan's, ends (Norm 262 on
+    /// #3855): judged in place as a visit is ([`Turner::visit_ends`]). A
+    /// drift that ends in place gives its fault, and the stand isn't asked
+    /// about; else why nothing of the reading may be used. `whole`, not one
+    /// given up part way: one that held means the next slip is again a
+    /// single one ([`Turner::carries_on`]).
+    pub fn reading_held(&mut self, whole: bool) -> Result<Option<Fault>, String> {
+        let read = match (self.reading.take(), self.at.clone()) {
+            (Some(start), Some((position, planned))) => self
+                .in_place(planned, Check::Measured)
+                .map(|end| self.read_back(position, planned, start, end)),
+            _ => Err(TurnError::NoReading),
+        };
+        self.slipped = matches!(read, Err(TurnError::Missed(_)));
+        let back = read.map_err(|e| self.lost(e).to_string())?;
+        if whole {
+            self.slips = 0;
+        }
+        Ok(back.fault())
     }
 
     fn id(&self, role: Role) -> u8 {
@@ -892,21 +924,29 @@ impl Turner {
         else {
             return Err(TurnError::NoReading);
         };
-        let tilt = self.bench.controller().read(self.tilt_id)?;
-        let rotation = self.bench.controller().read(self.rotation_id)?;
+        let end = Start {
+            tilt: self.bench.controller().read(self.tilt_id)?,
+            rotation: self.bench.controller().read(self.rotation_id)?,
+        };
+        Ok(self.read_back(position, planned, start, end))
+    }
+
+    /// The reading in `position`, planned at `planned`: both servos' raw
+    /// counts as it started and as it ended.
+    fn read_back(&self, position: Stop, planned: Angles, start: Start, end: Start) -> ReadBack {
         let tilt_axis = self.stand.axis(Role::Tilt);
         let rot_axis = self.stand.axis(Role::Rotation);
         // Against the planned angles, not only the start (Norm 200 on #3182).
         let off = |axis: &Axis, raw: u16, deg: f64| inside(axis, raw).map(|d| (d - deg).abs());
-        let off_plan_deg = off(tilt_axis, tilt, planned.tilt_deg)
-            .zip(off(rot_axis, rotation, planned.rotation_deg))
+        let off_plan_deg = off(tilt_axis, end.tilt, planned.tilt_deg)
+            .zip(off(rot_axis, end.rotation, planned.rotation_deg))
             .map(|(t, r)| t.max(r));
-        Ok(ReadBack {
+        ReadBack {
             position,
-            tilt_moved_deg: moved(tilt_axis, start.tilt, tilt),
-            rotation_moved_deg: moved(rot_axis, start.rotation, rotation),
+            tilt_moved_deg: moved(tilt_axis, start.tilt, end.tilt),
+            rotation_moved_deg: moved(rot_axis, start.rotation, end.rotation),
             off_plan_deg,
-        })
+        }
     }
 
     /// Torque off on both servos where the stand is: Stop, quit or an

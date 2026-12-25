@@ -113,6 +113,9 @@ you press nothing between positions.
   under its table again when you open it.
   That position's figures still count in the Average and the Largest
   Difference, and in a Dynamic Poise result, as any other's do.
+  **In a test plan**, with nobody there to ask, a stand found more than
+  2° from the position turns back and measures it again
+  ([chapter 20d](20d-test-plans.md#if-something-goes-wrong)).
 - **Stop Test**, the test's end and quitting stop a move where the stand
   is, torque off.
 - **If the stand can't turn the watch**, such as a position outside its

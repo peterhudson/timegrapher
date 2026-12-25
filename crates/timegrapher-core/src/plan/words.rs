@@ -514,14 +514,18 @@ where
     lines.join("\n")
 }
 
-/// The visits step `i` of `run` left out, one line each under its row
-/// ([`crate::power_reserve::cycle::left_out_text`]), in `names` (Hugh 211
-/// on #3415).
+/// The visits step `i` of `run`, a Cycle, left out, one line each under
+/// its row ([`crate::power_reserve::cycle::left_out_text`]), in `names`
+/// (Hugh 211 on #3415); for a test, the positions its stand turned back to
+/// ([`crate::power_reserve::cycle::turned_back_text`], #3855).
 pub fn left_out_lines(run: &Run, i: usize, names: PositionNames) -> Vec<String> {
+    use crate::power_reserve::cycle::{left_out_text, turned_back_text};
     let kept = run.steps.get(i).map_or(&[][..], |s| &s.left_out);
-    (kept.iter())
-        .map(|(p, why)| crate::power_reserve::cycle::left_out_text(p, *why, names))
-        .collect()
+    let text = match run.plan.steps.get(i) {
+        Some(Step::Cycle { .. }) => left_out_text,
+        _ => turned_back_text,
+    };
+    (kept.iter()).map(|(p, why)| text(p, *why, names)).collect()
 }
 
 /// Why a Cycle the watch stopped hadn't ended: "before the verticals
