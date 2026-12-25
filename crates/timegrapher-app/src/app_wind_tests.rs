@@ -1,6 +1,8 @@
 //! The watch's wind on the Listen card and in its takes (#1665, #1915).
 
-use super::super::tests::{painted_text, queued_capture, save_failure_fixture};
+use super::super::tests::{
+    append_save_test_second, painted_text, queued_capture, save_failure_fixture,
+};
 use super::*;
 
 /// An app with a library holding the watch `name`, picked, in `base`.
@@ -1156,5 +1158,109 @@ fn the_edit_watch_form_leaves_a_wind_let_go_meanwhile() {
     assert_eq!(watch.full_wind, None);
     assert_eq!(watch.balance_kept, Some(balance));
     drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// [`with_watch`] with a take begun on it, and a second station's bench on
+/// the same watch.
+fn two_on_one_watch(tag: &str) -> (TimegrapherApp, PathBuf) {
+    let (mut app, base) = with_watch(tag, "Pepsi");
+    app.set_wound(Some(guided::unix_now() - 5.0 * 3600.0));
+    begin_take(&mut app, &base.join("live"));
+    app.add_station();
+    assert_eq!(app.add_bench(1), Some(1));
+    let id = app.open_watch().unwrap().watch.id.clone();
+    app.with_bench(1, |a| a.pick_watch(&id)).unwrap();
+    (app, base)
+}
+
+/// A take of a second begun on the bench shown, its recording in `dir`.
+fn begin_take(app: &mut TimegrapherApp, dir: &Path) {
+    app.reset_session(48000, "test".into());
+    app.bench.session.listen();
+    let info = app.info("test", 48000, 16);
+    app.bench.session.recorder = Some(Recorder::start(dir, info).unwrap());
+    append_save_test_second(app, 1);
+}
+
+/// Every entry's hours since full wind, as the take would be saved now.
+fn winds(app: &TimegrapherApp) -> Vec<Option<f64>> {
+    let m = app.take_manifest();
+    assert!(!m.recordings.is_empty());
+    m.recordings.iter().map(|r| r.wind_h).collect()
+}
+
+/// A take keeps the wind it began with, whatever another station, Edit
+/// Watch or the command line sets for its watch since: on its card and in
+/// each save (Walter 303 on #4187). The next take starts from the watch's.
+#[test]
+fn a_take_keeps_its_wind_when_its_watch_is_wound_elsewhere() {
+    type Set = fn(&mut TimegrapherApp);
+    let ways: [(&str, Set); 4] = [
+        ("start-test", |a| a.started_from_full_wind(true)),
+        ("full-wind-now", |a| a.pick_wind(WindPick::Now)),
+        ("hours-ago", |a| a.pick_wind(WindPick::HoursAgo(9.0))),
+        ("not-given", |a| a.pick_wind(WindPick::NotGiven)),
+    ];
+    for (way, set) in ways {
+        let (mut app, base) = two_on_one_watch(&format!("4187-{way}"));
+        app.save_into(&base.join("saved"));
+        app.wait_for_save();
+        let saved = app.bench.session.saved_to().expect("saved").to_path_buf();
+        let before = app.wound_unix();
+        app.with_bench(1, set).unwrap();
+        assert_ne!(app.wound_unix(), before, "{way}: the watch's");
+        let words = app.wind_field().words.value;
+        assert_eq!(words, "Began 5.0 h after full", "{way}");
+        assert_eq!(app.take_wind_h(), Some(5.0), "{way}");
+        assert!(winds(&app).iter().all(|h| *h == Some(5.0)), "{way}");
+        // Saved again, as with a lift angle set since.
+        append_save_test_second(&mut app, 2);
+        app.save_into(&base.join("saved"));
+        app.wait_for_save();
+        let (m, _) = read_manifest(&saved).unwrap().unwrap();
+        assert_eq!(full_wind::take_wind_h(&m), Some(5.0), "{way}");
+        // The next take is the watch's.
+        let watchs = app.wound_unix();
+        begin_take(&mut app, &base.join("next"));
+        assert_eq!(app.take_wound(), watchs, "{way}: the next take");
+        app.bench.session.discard_recording();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// The take's own Wind field still changes it, and the watch's with it,
+/// but never a wind the watch was given elsewhere since (#4187). A watch found
+/// stopped is let down, its take's wind kept.
+#[test]
+fn a_takes_wind_field_leaves_a_later_wind_of_the_watch() {
+    let (mut app, base) = two_on_one_watch("4187-field");
+    app.pick_wind(WindPick::HoursBefore(3.0));
+    assert_eq!(app.take_wind_h(), Some(3.0));
+    assert_eq!(app.wound_unix(), app.take_wound(), "the watch's too");
+    app.with_bench(1, |a| a.pick_wind(WindPick::Now)).unwrap();
+    let later = app.wound_unix();
+    app.pick_wind(WindPick::HoursBefore(7.0));
+    assert_eq!(app.take_wind_h(), Some(7.0));
+    assert_eq!(app.wound_unix(), later, "the later one stays");
+    // Found stopped, the watch is let down; the take keeps its wind.
+    app.wind_let_down();
+    assert_eq!((app.wound_unix(), app.take_wind_h()), (None, Some(7.0)));
+    app.bench.session.discard_recording();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A test thrown away puts the wind back only where its own Start's still
+/// stands: the watch wound for another station's test since keeps that
+/// (#4187).
+#[test]
+fn a_thrown_away_test_leaves_a_later_wind_of_the_watch() {
+    let (mut app, base) = two_on_one_watch("4187-thrown");
+    app.begin_reserve();
+    app.with_bench(1, |a| a.pick_wind(WindPick::HoursAgo(1.0)))
+        .unwrap();
+    let later = app.wound_unix();
+    app.new_session();
+    assert_eq!(app.wound_unix(), later);
     let _ = std::fs::remove_dir_all(&base);
 }
