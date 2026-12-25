@@ -1,7 +1,8 @@
 //! A Positions Test's results, read again from its take where the take is
 //! read at another lift angle or beat rate now than they were: moved to a
 //! watch with another, say. The Watches list's row (#3691), and the pane
-//! of a 24 hour half or a test of My List's opened (#3696), show these.
+//! of a 24 hour half or a test of My List's opened (#3696), show these; the
+//! pane follows a lift angle picked on the Calibre card too (#4211).
 //! `positions-test.json` stays as the test wrote it.
 
 use super::*;
@@ -14,7 +15,7 @@ pub(super) struct ResultsAgain {
 }
 
 /// The results the test kept in the take folder `dir`.
-fn kept(dir: &Path) -> Result<guided::FullWind, String> {
+pub(super) fn kept(dir: &Path) -> Result<guided::FullWind, String> {
     let file = dir.join(guided::RESULTS_FILE);
     std::fs::read_to_string(&file)
         .map_err(|e| e.to_string())
@@ -64,20 +65,24 @@ pub(super) fn read_again(
     Ok(full)
 }
 
-/// [`read_again`] on the take's own settings.
-fn read_own(dir: &Path) -> Result<guided::FullWind, String> {
+/// [`read_again`] on the take's own settings, at `lift` where one is given.
+fn read_own(dir: &Path, lift: Option<f64>) -> Result<guided::FullWind, String> {
     let (m, _) = read_manifest(dir)?.ok_or("it has no session file")?;
-    read_again(dir, &m, &library::own_settings(&m)?)
+    let mut settings = library::own_settings(&m)?;
+    if let Some(lift) = lift {
+        settings.stream.analysis.amplitude.lift_deg = lift;
+    }
+    read_again(dir, &m, &settings)
 }
 
 impl TimegrapherApp {
     /// Read the results of the take opened from `dir` again for its pane,
-    /// on a thread of their own.
-    pub(super) fn read_results_again(&mut self, dir: &Path) {
+    /// on a thread of their own, at `lift` where one is given.
+    pub(super) fn read_results_again(&mut self, dir: &Path, lift: Option<f64>) {
         let (tx, rx) = std::sync::mpsc::channel();
         let base = dir.to_path_buf();
         std::thread::spawn(move || {
-            let _ = tx.send(read_own(&base));
+            let _ = tx.send(read_own(&base, lift));
         });
         let dir = dir.to_path_buf();
         self.bench.results.bg.results_again = Some(ResultsAgain { dir, rx });
@@ -87,24 +92,50 @@ impl TimegrapherApp {
     /// can't be, the status bar says why and its pane shows This Take.
     pub(super) fn poll_results_again(&mut self) {
         use std::sync::mpsc::TryRecvError;
-        let read = match &self.bench.results.bg.results_again {
-            Some(r) => match r.rx.try_recv() {
-                Err(TryRecvError::Empty) => return,
-                Err(TryRecvError::Disconnected) => Err("it stopped part way".into()),
-                Ok(read) => read,
-            },
-            None => return,
+        let Some(r) = &self.bench.results.bg.results_again else {
+            return self.read_results_at_lift();
         };
+        let read = match r.rx.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("it stopped part way".into()),
+            Ok(read) => read,
+        };
+        let dir = r.dir.clone();
         self.bench.results.bg.results_again = None;
         match read {
-            Ok(full) => self.bench.test.guided_saved = Some(full),
+            Ok(full) => {
+                self.bench.test.guided_saved = Some(full);
+                self.saved_test_wind(&dir);
+                // Another lift picked while they were read.
+                self.read_results_at_lift();
+            }
             Err(why) => self.error(format!("The test's results couldn't be read again: {why}")),
         }
     }
 
-    /// Whether the opened take's results are being read again.
+    /// Whether the opened take's results on show were read at another lift
+    /// angle than the take is on show at (#4211).
+    pub(super) fn results_at_old_lift(&self) -> bool {
+        let read_at = (self.bench.test.guided_saved.as_ref()).and_then(|f| f.lift_angle_deg);
+        self.take_on_show().is_some() && read_at.is_some_and(|l| l != self.bench.take.lift_deg)
+    }
+
+    /// Read them again at that one, where they were.
+    fn read_results_at_lift(&mut self) {
+        if !self.results_at_old_lift() {
+            return;
+        }
+        if let Some(take) = self.take_on_show() {
+            let dir = take_dir(&take).unwrap_or(&take);
+            self.bench.test.guided_saved = None;
+            self.read_results_again(dir, Some(self.bench.take.lift_deg));
+        }
+    }
+
+    /// Whether the opened take's results are being read again, or about to
+    /// be.
     pub(super) fn results_reading(&self) -> bool {
-        self.bench.results.bg.results_again.is_some()
+        self.bench.results.bg.results_again.is_some() || self.results_at_old_lift()
     }
 
     /// Whether they are, from a take in `root`: its sound is open.
@@ -153,7 +184,7 @@ mod tests {
         };
         let file = dir.join(guided::RESULTS_FILE);
         std::fs::write(&file, empty.to_json()).unwrap();
-        let full = read_own(dir).unwrap();
+        let full = read_own(dir, None).unwrap();
         std::fs::write(&file, full.to_json()).unwrap();
         full
     }
@@ -224,6 +255,56 @@ mod tests {
         assert_eq!(failed.0, None);
         let why = failed.1.expect("said").0;
         assert!(why.contains("lists other stretches"), "{why}");
+    }
+
+    /// An opened test's table follows a lift angle picked on the card, as
+    /// the take reopens at it: none at the old lift from the pick on, and
+    /// the last pick's where another came while it was read (#4211). Its
+    /// kept results stay as the test wrote them.
+    #[test]
+    fn an_opened_tests_table_follows_a_lift_picked() {
+        let dir = std::env::temp_dir().join(format!("otg-again-lift-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mine = guided::FullWind {
+            stops: ["DU", "DD"]
+                .map(|p| {
+                    timegrapher_core::session::Position::parse(p)
+                        .unwrap()
+                        .into()
+                })
+                .to_vec(),
+            ..finished(&dir)
+        };
+        let file = dir.join(guided::RESULTS_FILE);
+        std::fs::write(&file, mine.to_json()).unwrap();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.open_recording(&dir, false);
+        let read = |app: &mut TimegrapherApp| {
+            let began = Instant::now();
+            while app.results_reading() || app.bench.recording.batch.is_some() {
+                assert!(began.elapsed().as_secs() < 300, "never read");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                app.poll();
+            }
+            app.positions_saved().cloned()
+        };
+        assert_eq!(read(&mut app).as_ref(), Some(&mine), "as the test kept it");
+        app.pick_lift(50.0);
+        assert!(app.positions_saved().is_none() && app.results_reading());
+        app.poll();
+        app.pick_lift(53.0);
+        let at_53 = read(&mut app).expect("read again");
+        assert_eq!(at_53, read_own(&dir, Some(53.0)).unwrap());
+        assert_eq!(at_53.lift_angle_deg, Some(53.0));
+        for (now, was) in at_53.positions.iter().zip(&mine.positions) {
+            let (now, was) = (now.amplitude_deg.unwrap(), was.amplitude_deg.unwrap());
+            assert!(now > was + 20.0, "{was} {now}");
+        }
+        app.pick_lift(46.0);
+        assert_eq!(read(&mut app).as_ref(), Some(&mine), "picked back");
+        assert_eq!(kept(&dir).unwrap(), mine, "its file");
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// While an opened test's results are read again, its pane says so and

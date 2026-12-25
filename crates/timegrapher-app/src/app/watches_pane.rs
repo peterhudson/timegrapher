@@ -734,6 +734,8 @@ impl TimegrapherApp {
             self.bench.take.lift_context = (l, true);
         }
         let bph = w.take_bph(&self.cal.user);
+        // Without its sound, its beats stay at the rate they were read at.
+        let bph = bph.filter(|&b| self.rate_refused(Some(b)).is_none());
         if bph.is_some() && !self.set_live_bph(bph) {
             self.bench.recording.anchor = None;
             self.clear_trends();
@@ -1040,7 +1042,10 @@ impl TimegrapherApp {
                 _ => None,
             };
             if let Some((p, name)) = went {
-                self.watches_view.pick(p);
+                match p.watch.clone() {
+                    Some(id) => self.pick_with_wind(&id),
+                    None => self.watches_view.pick(p),
+                }
                 // The take as saved names that watch now (#3043).
                 if saved_here {
                     self.bench.session.watch_moved(&name);
@@ -1415,8 +1420,7 @@ impl TimegrapherApp {
             self.confirm = Some(Confirm::PickWatch(Some(id.to_string())));
             return;
         }
-        self.watches_view
-            .pick(watches_view::Picked::watch(id.to_string()));
+        self.pick_with_wind(id);
         self.forget_quick_wind();
         // The watch picked shows, not the list left over from before.
         self.watches_view.list_for = None;
@@ -1522,16 +1526,14 @@ impl TimegrapherApp {
     /// were worked out at the old one; one opening is read at it anyway. One
     /// whose last read failed is read again too (#4061).
     pub(super) fn change_bph(&mut self, bph: Option<u32>) {
-        // Its take is read at the rate it started with as its sound comes,
-        // and there is no sound to read again (#4021). The rate Auto found
-        // here can be set: the take is read the same with it (#4048).
-        let heard = (self.bench.recording.live.as_ref()).and_then(|l| l.bph());
-        if self.kept_running() && bph != self.bench.take.bph && (bph.is_none() || bph != heard) {
-            return self.info_msg(RATE_KEPT.into());
+        if let Some(why) = self.rate_refused(bph) {
+            return self.info_msg(why.into());
         }
         self.bench.take.auto_picked = bph.is_none();
-        let shown = (!self.running() && !self.bench.recording.opening)
-            .then(|| self.take_on_show().or_else(|| self.bench.take_not_read()))
+        let rereads =
+            !self.running() && !self.bench.recording.opening && self.rate_kept().is_none();
+        let shown = rereads
+            .then(|| self.take_on_show().or_else(|| self.take_to_read_again()))
             .flatten();
         if !self.set_live_bph(bph) || shown.is_some() {
             self.bench.recording.anchor = None;
@@ -2038,6 +2040,7 @@ impl TimegrapherApp {
         // have wound it or let it down since the form opened (#4024).
         let now = (self.library.as_ref().ok().and_then(Option::as_ref))
             .and_then(|l| l.watches.iter().find(|e| e.watch.id == w.id));
+        let renamed = now.is_some_and(|e| e.watch.name != w.name);
         if let Some(e) = now {
             w.full_wind = e.watch.full_wind.clone();
             w.balance_kept = e.watch.balance_kept.clone();
@@ -2051,6 +2054,17 @@ impl TimegrapherApp {
         match done {
             Ok(()) => {
                 self.watches_view.watch_form = None;
+                if renamed {
+                    // Each take of it on a Bench has the name its card
+                    // shows (#4205).
+                    self.any_bench(|a| {
+                        if a.card_watch().is_some_and(|e| e.watch.id == w.id) {
+                            a.bench.take.watch = w.name.clone();
+                            a.note_settings();
+                        }
+                        None::<()>
+                    });
+                }
                 if f.new && std::mem::take(&mut self.bench.keeping.add_after_form) {
                     // Add to Watches…: the take opened copied into it.
                     let said = format!("Added {}; this take copied into it.", w.name);

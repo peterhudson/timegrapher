@@ -103,7 +103,7 @@ fn session(c: &Case) {
     assert_eq!(r["measurement"]["watch_heard"], false, "{}", c.at());
     assert_eq!(r["bph"], want(c.set), "session reading bph, {}", c.at());
     assert_eq!(doc["bph"], want(c.set), "session bph, {}", c.at());
-    assert_eq!(doc["schema"], "timegrapher.session/5");
+    assert_eq!(doc["schema"], "timegrapher.session/6");
     assert_eq!(r["measurement"]["beats"], 0, "session beats, {}", c.at());
     assert_eq!(
         r["measurement"]["clean_fraction"],

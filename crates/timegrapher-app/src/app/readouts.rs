@@ -33,6 +33,8 @@ struct CardCtx<'a> {
     /// "at hh:mm:ss, set by the Paper Strip", for the figures' hovers,
     /// when the strip is moved back: the strip's own label says it.
     moment: Option<String>,
+    /// Where the big figures end, for [`whole_text`].
+    ends: String,
     /// The reading cards go without their "?" ([`cards_short`]).
     short: bool,
 }
@@ -623,17 +625,17 @@ fn floored_stretch(over_s: Option<f64>, average_s: f64) -> Option<String> {
 
 /// The whole take's figure for a card's hover, after the big figure's
 /// own stretch, `big`: "the stretch of Average Over", or for a figure
-/// read over at least 10 s, "the last 10 s" (#1951).
+/// read over at least 10 s, "the last 10 s" (#1951); and where it ends.
 fn whole_text(
     whole_breaks: &str,
     figure: String,
     spread: Option<String>,
-    (span, big): (f64, &str),
+    (span, big, ends): (f64, &str, &str),
 ) -> String {
     let spread = spread.map_or_else(String::new, |s| format!(", {s}"));
     format!(
         "\n\nWhole take {figure}{spread} over {}. The big figure is {big} \
-         ending at the strip's newest edge; this is the take in this position, settling left out, read \
+         ending {ends}; this is the take in this position, settling left out, read \
          as the command line reads it.{whole_breaks}",
         length_text(span)
     )
@@ -1069,6 +1071,10 @@ impl TimegrapherApp {
                 .filter(|r| !no_beat(r))
                 .map_or_else(Vec::new, |r| self.spark_trend(r)),
             moment: self.moment_hover(),
+            ends: self.read_to_before_end().map_or_else(
+                || "at the strip's newest edge".into(),
+                |s| format!("at {}, where the reading stops", length_text(s)),
+            ),
             short: cards_short(
                 ui,
                 &[
@@ -1164,7 +1170,7 @@ impl TimegrapherApp {
                 &c.whole_breaks,
                 true_minus(&format!("{} s/d", with_pm(v, se, base::RATE, true))),
                 spread,
-                (w.span, &big_stretch(None)),
+                (w.span, &big_stretch(None), &c.ends),
             );
         }
         // In the unit's place: what the reading waits on, as every card
@@ -1288,6 +1294,32 @@ impl TimegrapherApp {
             Some(_) => self.reading_at_time(self.strip_end_s()),
             None => self.reading(),
         }
+    }
+
+    /// Where the cards' position stops being read, with the strip at a
+    /// stopped take's end and sound after it that is none of the
+    /// position's: a test cut short and opened (#4186), or a take stopped
+    /// inside a settle.
+    pub(super) fn read_to_before_end(&self) -> Option<f64> {
+        if self.running() || self.bench.panes_view.strip_end.is_some() {
+            return None;
+        }
+        self.stopped_in_settle().or_else(|| {
+            let live = self.bench.recording.live.as_ref()?;
+            // One just stopped reads to its end.
+            let opened = self.stopped_take().is_none();
+            let end = self.opened_end_s().filter(|_| opened)?;
+            (end < live.duration_s()).then_some(end)
+        })
+    }
+
+    /// The moment the sound panes show: the strip's newest edge, or just
+    /// before the cards' position stops being read, as the cards are read:
+    /// the turn after it is masked from that very moment.
+    pub(super) fn sound_end_s(&self) -> f64 {
+        let end = self.strip_end_s();
+        self.read_to_before_end()
+            .map_or(end, |s| s.next_down().min(end))
     }
 
     /// With the strip at a stopped or opened take's end, its reading where
@@ -1441,11 +1473,12 @@ impl TimegrapherApp {
         let whole = c.whole;
         let compact = c.compact;
         let empty = r.and_then(|r| r.amplitude_deg).is_none();
-        // Out of range is said in the figure's place, so not in a chip too.
+        // Why there is none is said in the figure's place, so not in a chip
+        // too.
         let out = amplitude_out_words(caveats, empty, lift_now);
         let chips: Vec<Caveat> = caveats
             .iter()
-            .filter(|c| out.is_none() || !matches!(c, Caveat::AmplitudeOutOfRange { .. }))
+            .filter(|c| out.is_none() || no_amplitude(c).is_none())
             .copied()
             .collect();
         let facts = reading_limits(
@@ -1485,6 +1518,12 @@ impl TimegrapherApp {
         if let Some(note) = r.and_then(|_| measure::amplitude_over_note(over_s, average_s)) {
             behind += &format!(" {note}");
         }
+        // Too few of its windows found it, where the card doesn't say why
+        // it is empty itself (#4161).
+        let few = r.and_then(|r| r.amplitude_not_found);
+        if let Some(few) = few.filter(|_| !amplitude_said(caveats)) {
+            behind += &format!(" {}", few.text());
+        }
         let whole_amplitude = whole.as_ref().and_then(|w| Some((w, w.m.amplitude_deg?)));
         if let Some((w, v)) = whole_amplitude {
             let se = w.m.confidence.and_then(|c| c.amplitude.se);
@@ -1493,8 +1532,9 @@ impl TimegrapherApp {
                 format!("2 s windows {}° to {}°", deg(a), deg(b))
             });
             let text = format!("{}°", with_pm(v, se, base::AMPLITUDE, false));
-            let big = big_stretch(floored_stretch(over_s, average_s));
-            behind += &whole_text(&c.whole_breaks, text, spread, (w.span, &big));
+            let read_over_s = over_s.or(few.map(|f| f.over_s));
+            let big = big_stretch(floored_stretch(read_over_s, average_s));
+            behind += &whole_text(&c.whole_breaks, text, spread, (w.span, &big, &c.ends));
         }
         // Out of Range's own sentence names the lift (Walter 86, Hugh 67).
         if out.is_none() {
@@ -1582,7 +1622,7 @@ impl TimegrapherApp {
             let text = format!("{} ms", with_pm(v, se, base::BEAT_ERROR, false));
             // The unlock's stretch where it gives the figure (#1951).
             let big = big_stretch(unlock.and_then(|_| floored_stretch(over_s, average_s)));
-            from += &whole_text(&c.whole_breaks, text, None, (w.span, &big));
+            from += &whole_text(&c.whole_breaks, text, None, (w.span, &big, &c.ends));
             if w.m.caveats.contains(&Caveat::BeatErrorAsSize) {
                 from += &format!(
                     " The {WHOLE_AS_SIZES}, so the sizes either side are combined \
@@ -1627,11 +1667,10 @@ impl TimegrapherApp {
         self.calibre_rate_not_read_at()
             .filter(|_| self.take_shows_rate_and_lift())
             .map(|(cb, read)| {
-                let to_do = if self.kept_running() {
-                    RATE_KEPT.to_string()
-                } else {
-                    format!("Pick the calibre again to read the take at {cb} bph.")
-                };
+                let to_do = self.rate_kept().map_or_else(
+                    || format!("Pick the calibre again to read the take at {cb} bph."),
+                    str::to_string,
+                );
                 (
                     format!("{calibre} is {cb} bph"),
                     format!("The {calibre} beats at {cb} bph. This take is {read}. {to_do}"),
@@ -1925,7 +1964,10 @@ impl TimegrapherApp {
         // A masked moment has no readings to limit: the cards say Masked,
         // not that its beats span too little (#3303).
         let shown = self.shown_on_cards().filter(|_| !self.cards_masked());
-        let r = shown.as_ref().filter(|r| heard(Some(r)));
+        // Nor has one with no watch heard, its beat rate known or not
+        // ([`heard`] passes one with none): no share of a watch's beats is
+        // found in noise (#2968).
+        let r = shown.as_ref().filter(|r| r.watch_heard);
         let amplitude_empty = r.and_then(|r| r.amplitude_deg).is_none();
         let mut caveats = self.shown_caveats(r);
         let set_rate = |c: &&Caveat| matches!(c, Caveat::SetRateDisagrees { .. });
@@ -2022,7 +2064,7 @@ impl TimegrapherApp {
             );
             popover(&resp, &mut |ui| self.update_notice(ui));
         }
-        if let Some(k) = self.last_run.kept.first() {
+        if let Some(k) = self.kept_offered() {
             // Named by what the first one offered is (Hugh on #1806).
             let tip = match k.parts {
                 true => {
@@ -3032,37 +3074,43 @@ pub(super) fn take_limits(
 
 /// Whether a caveat on the Amplitude card already says why it has no
 /// figure, so it waits for nothing ([`card_wait`]): sides too faint to
-/// read ([`empties`]), or every side read out of range at the lift
-/// angle in use (core's [`Caveat::AmplitudeOutOfRange`], #2578).
+/// read ([`empties`]), or core's own reason for none ([`no_amplitude`]).
 pub(super) fn amplitude_said(caveats: &[Caveat]) -> bool {
-    caveats.iter().any(|c| {
-        empties(c) == Some(Scope::Amplitude) || matches!(c, Caveat::AmplitudeOutOfRange { .. })
-    })
+    (caveats.iter()).any(|c| empties(c) == Some(Scope::Amplitude) || no_amplitude(c).is_some())
+}
+
+/// What the Amplitude card says in its figure's place for a caveat that
+/// is why there is none: its sides read out of range at the lift angle in
+/// use (#2578), or its unlock too faint to read (#2822).
+fn no_amplitude(c: &Caveat) -> Option<measure::Wait> {
+    match c {
+        Caveat::AmplitudeOutOfRange(_) => Some(measure::Wait::OutOfRange),
+        Caveat::UnlockTooFaint(_) => Some(measure::Wait::UnlockTooFaint),
+        _ => None,
+    }
 }
 
 /// What the Amplitude card says in its figure's place where it is
-/// `empty` because every side read out of range at the lift angle
-/// `lift_deg`: core's "Out of Range", with the caveat's sentence, which
-/// names the lift and the range, as its hover (#2578).
+/// `empty` for a reason core gives ([`no_amplitude`]): "Out of Range" at
+/// the lift angle `lift_deg`, or "Unlock Too Faint", with the caveat's
+/// sentence as its hover.
 pub(super) fn amplitude_out_words(
     caveats: &[Caveat],
     empty: bool,
     lift_deg: f64,
 ) -> Option<(String, String)> {
-    let c = caveats
-        .iter()
-        .find(|c| matches!(c, Caveat::AmplitudeOutOfRange { .. }))
+    let (c, w) = (caveats.iter())
+        .find_map(|c| Some((c, no_amplitude(c)?)))
         .filter(|_| empty)?;
-    let w = measure::Wait::OutOfRange;
     Some((
         w.title(),
         c.long(Some(lift_deg)).unwrap_or_else(|| w.text()),
     ))
 }
 
-/// The Amplitude hover's paragraph for a whole take with no amplitude
-/// because its sides read out of range at the lift angle `lift_deg`, in
-/// core's sentence, where the stretch shown doesn't say so itself (#2875).
+/// The Amplitude hover's paragraph for a whole take with no amplitude, at
+/// the lift angle `lift_deg`, and why, in core's sentence, where the
+/// stretch shown doesn't say so itself (#2875).
 /// Empty for any other whole take.
 pub(super) fn whole_out_text(w: &WholeTake, lift_deg: f64) -> String {
     amplitude_out_words(&w.m.caveats, w.m.amplitude_deg.is_none(), lift_deg).map_or_else(

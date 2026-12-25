@@ -25,14 +25,14 @@ REQUIRED_JOBS = (
     "regress (mcp)",
     "regress (engine)",
 )
-# macOS's two test halves. On a push to main whose tree a pull request's
+# macOS's three test jobs on main. On a push to main whose tree a pull request's
 # full run already passed, or soon after they last passed on main, they skip
 # and `test (macos-latest)` passes without them (.github/ci/tested_at.py).
 # A pass on main was at an earlier commit, and the pull request ran macOS
 # without the pure-maths tests main adds there (.config/nextest.toml). A
 # release needs a run in which they ran: start CI on main by hand, which
 # never skips them.
-MACOS_HALVES = ("test (macos-latest 1/2)", "test (macos-latest 2/2)")
+MACOS_JOBS = ("test (macos-latest 1/3)", "test (macos-latest 2/3)", "test (macos-latest 3/3)")
 # The job that runs the equivalence step: the last of REQUIRED_JOBS.
 EQUIVALENCE_JOB = "regress (engine)"
 EQUIVALENCE_STEP = "Required real-recording analyze/session equivalence"
@@ -137,7 +137,7 @@ def validate_jobs(run, jobs):
                 raise GateError(f"{name}: required real-recording equivalence step "
                                 "must be present and completed/success")
         accepted.append(name)
-    for name in MACOS_HALVES:
+    for name in MACOS_JOBS:
         matches = [job for job in jobs if job.get("name") == name]
         if (len(matches) != 1 or matches[0].get("run_attempt") != attempt
                 or matches[0].get("head_sha") != run["head_sha"]

@@ -1992,6 +1992,7 @@ fn take_lines(t: &serde_json::Value) -> Vec<String> {
         "Take         {} lists this file; `timegrapher session` reads it:",
         t["session_file"].as_str().unwrap_or("")
     )];
+    use timegrapher_core::complication;
     for r in t["readings"].as_array().into_iter().flatten() {
         let m = &r["measurement"];
         let at = |k: &str| m[k].as_f64().map_or("-".into(), |x| fixed_text(x, 0));
@@ -2000,7 +2001,10 @@ fn take_lines(t: &serde_json::Value) -> Vec<String> {
             Some(run) => run.to_string(),
             None => format!("from {} to {} s", at("start_s"), at("end_s")),
         };
-        let position = position_label(&r["position"]);
+        let position = complication::named(
+            position_label(&r["position"]),
+            complication::Stretch::from_saved(r["complication"].as_str()),
+        );
         lines.push(format!("             {position} {over}: {said}"));
     }
     for l in t["left_out"].as_array().into_iter().flatten() {
@@ -2068,7 +2072,7 @@ fn run_devices(json: bool) -> Result<(), String> {
         if key != d.id {
             println!("    kept as {key}");
         } else if !kept_mic_sure(&devs, &key, &[]) {
-            println!("    kept by a name another input shares");
+            println!("    kept by a name another input may take");
         }
         for c in &d.supported {
             let rate = if c.min_sample_rate == c.max_sample_rate {

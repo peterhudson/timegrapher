@@ -354,6 +354,8 @@ pub struct Change {
     pub was: Option<CustomCalibre>,
     /// A custom calibre's lift angle, typed in its panel.
     pub lift: Option<f64>,
+    /// A custom calibre's beat rate, typed in its panel.
+    pub bph: Option<u32>,
 }
 
 impl Calibres {
@@ -2107,6 +2109,7 @@ impl Calibres {
                     // 0 or an emptied box clears it (#2516); the balance
                     // follows it unless typed (core).
                     c.set_bph((b > 0.0).then_some(b.round() as u32));
+                    change.bph = c.bph;
                 }
                 ui.label("bph");
             },
@@ -2394,7 +2397,6 @@ fn slot_shown(
         Entry::Custom(c) if s.name == "balance" => Some(c),
         _ => None,
     };
-    let rate = balance.and_then(|c| c.balance_from_rate().zip(c.bph));
     let clear = if balance.is_some_and(|c| c.rate_balance_s().is_some()) {
         "Go back to the beat rate's period"
     } else if s.shipped_period_s.is_some() {
@@ -2402,16 +2404,9 @@ fn slot_shown(
     } else {
         "Forget the period typed in"
     };
-    match rate {
-        Some((p, bph)) => (
-            Slot {
-                period_s: Some(p),
-                ..s.clone()
-            },
-            format!("From the beat rate, {bph} bph"),
-            None,
-        ),
-        None => (s.clone(), slot_tip(s, worked), Some(clear)),
+    match s.origin {
+        Origin::BeatRate => (s.clone(), slot_tip(s, None), None),
+        _ => (s.clone(), slot_tip(s, worked), Some(clear)),
     }
 }
 
@@ -2428,7 +2423,7 @@ fn slot_tip(s: &Slot, worked: Option<&train::Worked>) -> String {
     // Read here, its papers are named, not pointed to (#3505).
     let basis = s.basis.as_deref().map(without_pointers);
     match s.origin {
-        Origin::Counts => basis.unwrap_or_default(),
+        Origin::Counts | Origin::BeatRate => basis.unwrap_or_default(),
         Origin::Shipped => format!(
             "From the list: {}",
             basis.unwrap_or_else(|| "no basis given".into())

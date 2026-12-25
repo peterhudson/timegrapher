@@ -1525,6 +1525,17 @@ fn the_beat_rate_box_moves_the_balance_with_it() {
     assert_eq!(kept_balance(&c), [0.3]);
 }
 
+/// A beat rate typed for a calibre is handed on, for the tabs set to it
+/// (#4202).
+#[test]
+fn a_beat_rate_typed_is_handed_on() {
+    let mut c = Calibres::in_memory();
+    let name = c.new_custom("Bench 28");
+    let t = Typing::new();
+    t.type_into(&mut c, &name, "custom bph", "28800");
+    assert_eq!(t.enter(&mut c, &name).bph, Some(28800));
+}
+
 /// Return on an emptied Beat Rate or Lift Angle box clears it just as 0
 /// does, and the balance from the rate goes with the rate (#2516).
 #[test]

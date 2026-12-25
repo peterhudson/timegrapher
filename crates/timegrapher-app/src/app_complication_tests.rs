@@ -131,6 +131,8 @@ fn a_complication_test_finds_the_drop_with_it_on() {
     let kept = app.complication_test().expect("the table stays");
     let readings = kept.readings.as_ref().unwrap();
     assert_eq!(readings.len(), 3);
+    let of: Vec<_> = readings.iter().map(|r| r.complication).collect();
+    assert_eq!(of, complication::ORDER.map(Some));
     let m: Vec<_> = readings.iter().map(|r| r.measurement.clone()).collect();
     let amp = complication::change(SeriesKind::Amplitude, &m).unwrap();
     assert!(
@@ -683,6 +685,12 @@ fn a_new_lift_rereads_it(again: &mut TimegrapherApp) {
     }
 }
 
+/// The test's stretches as read.
+fn measurements(test: &guided::Test) -> Vec<timegrapher_core::session::Measurement> {
+    let read = test.readings.as_ref().unwrap().iter();
+    read.map(|r| r.measurement.clone()).collect()
+}
+
 /// A Complication Test saved with its take and the take opened again in
 /// a fresh app (#1620): the session file says which stretch is Off and
 /// which On, the stretches are read again from the sound, and the pane
@@ -739,13 +747,7 @@ fn a_saved_complication_take_opened_again_shows_its_results() {
     let copied = app.complication_export(&egui::Context::default(), '\t');
     let began = format!("\nTest Began (UTC)\t{}\n", before.began_utc());
     assert!(copied.is_some_and(|t| t.contains(&began)), "{began:?}");
-    let first: Vec<_> = before
-        .readings
-        .as_ref()
-        .unwrap()
-        .iter()
-        .map(|r| r.measurement.clone())
-        .collect();
+    let first = measurements(before);
     app.save_into(&base.join("saved"));
     app.wait_for_save();
     let saved = app.bench.session.saved_to().expect("saved").to_path_buf();
@@ -775,15 +777,8 @@ fn a_saved_complication_take_opened_again_shows_its_results() {
         "{texts:?}"
     );
     // The same stretches read the same way as at the end of the run.
-    let saved = again.bench.test.complication_saved.as_ref();
-    let kept = saved.expect("its test");
-    let back: Vec<_> = kept
-        .readings
-        .as_ref()
-        .unwrap()
-        .iter()
-        .map(|r| r.measurement.clone())
-        .collect();
+    let kept = again.bench.test.complication_saved.as_ref();
+    let back = measurements(kept.expect("its test"));
     for q in [SeriesKind::Amplitude, SeriesKind::Rate] {
         let (a, b) = (
             complication::change(q, &first).unwrap().on_less_off.value,
@@ -791,8 +786,75 @@ fn a_saved_complication_take_opened_again_shows_its_results() {
         );
         assert!((a - b).abs() < 0.05, "{q:?}: {a} then {b}");
     }
+    session_finds_the_same(&again, &saved, &back);
     a_new_lift_rereads_it(&mut again);
+    a_test_stopped_early_shows_what_it_measured(&saved, &back);
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The same take as a test stopped before its last Off, then before its On,
+/// saves it: opened again, its rows are the stretches it measured, and
+/// there is no On less Off (Walter 303 on #4181).
+fn a_test_stopped_early_shows_what_it_measured(
+    take: &std::path::Path,
+    whole: &[timegrapher_core::session::Measurement],
+) {
+    let (mut m, _) = read_manifest(take).unwrap().unwrap();
+    for names in [&["Off", "On"][..], &["Off"]] {
+        m.recordings.truncate(names.len());
+        std::fs::write(take.join(MANIFEST), toml::to_string_pretty(&m).unwrap()).unwrap();
+        let mut app = super::tests::reopened(take);
+        let texts: Vec<String> = draw_at(&mut app, Vec2::new(1280.0, 900.0))
+            .into_iter()
+            .map(|(t, _)| t)
+            .collect();
+        let shown = app.complication_shown().expect("its rows");
+        let figures = |m: &[timegrapher_core::session::Measurement]| -> Vec<_> {
+            let of = |m: &timegrapher_core::session::Measurement| {
+                (m.rate_s_per_day, m.amplitude_deg, m.beat_error_ms)
+            };
+            m.iter().map(of).collect()
+        };
+        let read = figures(&measurements(shown));
+        assert_eq!(read, figures(&whole[..names.len()]), "{names:?}");
+        for name in names {
+            assert!(texts.iter().any(|t| t == name), "{name}: {texts:?}");
+        }
+        assert!(
+            !texts.iter().any(|t| t.contains("with the complication on")),
+            "{texts:?}"
+        );
+        let copied = app.complication_export(&egui::Context::default(), '\t');
+        let copied = copied.expect("something to copy");
+        assert!(!copied.contains("On less Off"), "{copied}");
+    }
+}
+
+/// `session` reads each stretch by its entry, and from those the pane's
+/// words, ± included (Norm 263 on #3945).
+fn session_finds_the_same(
+    app: &TimegrapherApp,
+    take: &std::path::Path,
+    pane: &[timegrapher_core::session::Measurement],
+) {
+    use timegrapher_core::complication;
+    let (m, _) = read_manifest(take).unwrap().unwrap();
+    let read: Vec<_> = timegrapher_core::take_context::measure_entries(
+        take,
+        &m,
+        &app.entry_settings(&m),
+        timegrapher_core::take::usb,
+        |first| timegrapher_core::take::correction_for(&m, first, None, None),
+        |_, _| {},
+    )
+    .into_iter()
+    .map(|r| r.unwrap().measurement)
+    .collect();
+    for q in complication::SHOWN {
+        let words =
+            |m| complication::finding_text(q, complication::change(q, m).unwrap().on_less_off);
+        assert_eq!(words(&read), words(pane), "{q:?}");
+    }
 }
 
 /// The app set to measure 30 s, the take measured 60 s a stretch: on an

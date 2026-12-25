@@ -691,6 +691,31 @@ fn the_window_says_analysing_until_the_other_rate_is_heard() {
     let _ = std::fs::remove_dir_all(base);
 }
 
+/// Noise with no watch in it, its beat rate left on Auto, has no limits
+/// said of its readings: the cards show none, and no share of a watch's
+/// beats is found in it (#2968).
+#[test]
+fn noise_with_no_watch_says_nothing_of_beats_found() {
+    let base = folder("noise-no-share");
+    let mut audio = a_minute_at_28_800();
+    let mut at = 1u32;
+    for x in &mut audio.samples {
+        at = at.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        *x = (f64::from(at) / f64::from(u32::MAX) - 0.5) as f32 * 0.02;
+    }
+    let mut app = stopped_listened(&base, &audio, |_| ());
+    let mut short = 0;
+    for average_s in timegrapher_core::live::AVERAGES {
+        app.bench.take.average_s = average_s;
+        let r = app.shown_on_cards().expect("a reading");
+        assert!(!r.watch_heard && r.bph.is_none(), "{average_s}: {r:?}");
+        short += usize::from((r.caveats.iter()).any(|c| matches!(c, Caveat::BeatsMissing { .. })));
+        assert_eq!(app.status_limits(), [], "{average_s}");
+    }
+    assert!(short > 0, "no reading counts its beats");
+    let _ = std::fs::remove_dir_all(base);
+}
+
 /// Another watch heard in a stretch masked, or between the take's own
 /// stretches (another position), is not the one named (#3566).
 #[test]
@@ -865,6 +890,8 @@ fn a_rate_named_while_listening_is_never_said_unheard() {
         let samples = samples.to_vec();
         tx.send(Event::Audio(Block { samples, at })).unwrap();
         while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+        // Read here, not when a busy machine's background read ends.
+        (app.bench.recording.live.as_mut().unwrap()).read_as_file_now();
         let limits = app.status_limits();
         let Some(r) = app.card_reading() else {
             continue;
@@ -895,9 +922,8 @@ fn a_rate_named_while_listening_is_never_said_unheard() {
         named > 5 && beatless > 0,
         "{named} named, {beatless} beatless"
     );
-    // "Listening" is the first 10 s of any listen.
     let seen: Vec<_> = seen.into_iter().collect();
-    assert_eq!(seen, ["28800 bph Heard", "Listening"]);
+    assert_eq!(seen, ["28800 bph Heard"]);
     let end = app.strip_end_s();
     app.put_masked(vec![(end - 1.0, end + 1.0)]);
     let mut r = app.card_reading().unwrap_or_else(|| panic!("a reading"));

@@ -122,6 +122,9 @@ fn a_crash_after_a_slip_leaves_the_visit_out() {
     let rec = b.app.bench.session.recorder.as_mut().unwrap();
     rec.flush().unwrap();
     let kept = rec.dir().to_path_buf();
+    // A save copies that file, and writes none of its own over it.
+    let files = b.app.results_files().unwrap();
+    assert!(files.iter().all(|(n, _)| *n != core_reserve::FILE));
     let app = opened_after_a_crash(&kept, &b.base.join("crashed"));
     assert_eq!(app.reserve_visits(), Some(&visits[..]));
     let t = app.bench.test.reserve.as_ref().unwrap();

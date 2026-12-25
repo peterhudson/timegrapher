@@ -730,13 +730,17 @@ impl TimegrapherApp {
 
     /// Act on what was changed for the calibre `name`: a custom one renamed
     /// or deleted is followed in every watch of it (core
-    /// `Library::follow_calibre`, #3556), then on every bench set to it.
+    /// `Library::follow_calibre`, #3556) and in Edit Watch where it is open
+    /// (#4204), then on every bench set to it.
     pub(super) fn calibre_changed(&mut self, name: &str, change: &calibre_ui::Change) {
         if let (Some(was), Ok(Some(lib))) = (&change.was, &mut self.library) {
             let failed = lib.follow_calibre(was, change.renamed.as_deref());
             if !failed.is_empty() {
                 self.error(not_followed_words(&failed));
             }
+        }
+        if let (Some(was), Some(f)) = (&change.was, &mut self.watches_view.watch_form) {
+            f.watch.follow_calibre(was, change.renamed.as_deref());
         }
         self.any_bench(|a| {
             a.bench_calibre_changed(name, change);
@@ -761,6 +765,18 @@ impl TimegrapherApp {
         if let Some(l) = change.lift {
             self.set_lift(l);
             self.bench.take.lift_context = (l, true);
+        }
+        // A take on the Bench keeps the beat rate it is read at (#4202).
+        let taken = self.bench.recording.live.is_some()
+            || self.take_on_show().is_some()
+            || self.bench.take_not_read().is_some();
+        // One out of range is set aside, as when the calibre is picked.
+        if let Some(b) = change
+            .bph
+            .and_then(|_| self.cal.bph(name))
+            .filter(|_| !taken)
+        {
+            self.change_bph(Some(b));
         }
         // The calibre's wheels changed: the steadiness tests name them
         // afresh.
@@ -888,6 +904,9 @@ impl TimegrapherApp {
         if let Some(l) = self.bench.recording.live.as_mut() {
             l.set_lift(lift);
         }
+        // The Stop read's engine too, before a table is worked out from it
+        // or a save writes its figures (#4195).
+        self.poll_stop_read();
         // The guided test follows at once, the charts once they are read
         // again in the background ([`Self::refresh_trend_shown`]).
         self.reread_guided();
@@ -943,6 +962,9 @@ impl TimegrapherApp {
         breaks: Option<Vec<timegrapher_core::breaks::Break>>,
         unlisted: Option<timegrapher_core::breaks::Unlisted>,
     ) {
+        if breaks.is_none() {
+            self.bench.take.recordings = Vec::new();
+        }
         self.bench.take.take_breaks = breaks;
         self.bench.take.take_unlisted = unlisted;
         self.bench.take.rev.breaks += 1;
