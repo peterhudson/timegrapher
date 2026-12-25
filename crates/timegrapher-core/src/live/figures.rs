@@ -12,6 +12,7 @@ use crate::session::{floor_figures, window_figures, WindowFigures};
 pub(super) struct WindowsHeld<'a> {
     pub wins: Vec<&'a AmplitudeWindow>,
     pub cells: usize,
+    /// Never before the first sound.
     pub from_s: f64,
 }
 

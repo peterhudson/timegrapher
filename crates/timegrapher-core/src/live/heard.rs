@@ -509,7 +509,7 @@ impl LiveAnalyzer {
         super::figures::WindowsHeld {
             wins: crate::session::stretch_windows(holes, self.amp_within(from, end_s), from, end_s),
             cells: crate::session::window_cells(holes, self.duration_s(), part, from, end_s),
-            from_s: from,
+            from_s: from.max(0.0),
         }
     }
 

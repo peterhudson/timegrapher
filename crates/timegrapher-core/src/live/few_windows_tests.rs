@@ -208,6 +208,24 @@ fn a_reading_rests_on_the_minute() {
     assert_eq!(on(270.0), on(270.0));
 }
 
+/// A take of 20 s holds no minute, and two of its ten windows are over a
+/// tenth: still no figure from two, and one from three.
+#[test]
+fn two_windows_of_a_short_take_give_no_figure_and_three_do() {
+    for found in 1..=3 {
+        let r = minute(|k| (k < found).then_some(FALSE)).reading_at(20.0, 20.0);
+        let given = four(&r).map(|f| f.is_some());
+        assert_eq!(given, [found == 3; 4], "{found}: {r:?}");
+        assert_eq!((r.amplitude_over_s, r.unlock_over_s), (None, None));
+    }
+    // Over 10 s, the take's 20 s are read, and that is what is said.
+    let r = minute(|k| (k < 6).then_some(TRUE)).reading_at(20.0, 10.0);
+    assert_eq!(
+        (r.amplitude_deg, r.amplitude_over_s),
+        (Some(270.0), Some(20.0))
+    );
+}
+
 /// A side read outside the range in most windows, with two of a short
 /// stretch's inside it, says that three are needed.
 #[test]
