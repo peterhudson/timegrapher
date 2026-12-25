@@ -3892,7 +3892,7 @@ it), Delete… and Later. Opened, it reads to its last part, is named
 take wasn't saved: the app stopped while recording. It recorded 41 h
 10 min. The watch may have run on after that."; the Power Reserve pane
 reads it as the test, "Power reserve at least 41 h 09 min … The
-recording failed while the watch still ran", unless the watch's stop was
+recording was cut off while the watch still ran", unless the watch's stop was
 already heard. What was recorded runs to the last part's end; the run,
 from the first beat heard to the last in true time, is no longer. Keep Analysis Only… refuses
 such a take: it has no sound to keep. A folder

@@ -611,7 +611,7 @@ fn a_plan_cycles_running_title_counts_from_the_wind() {
     t.wind_s = 24.0 * 3600.0;
     let from_wind = run_title(&t);
     assert!(
-        from_wind.starts_with("24 h 00 min \u{b7} Running"),
+        from_wind.starts_with("24 h 00 min from the wind \u{b7} Running"),
         "{from_wind}"
     );
     let info = info_lines(&t, "", &[]);
@@ -631,7 +631,10 @@ fn a_plan_cycles_running_title_counts_from_the_wind() {
     r.wind_s = 24.0 * 3600.0;
     t.results = Some(r);
     let from_wind = run_title(&t);
-    assert!(from_wind.starts_with("Ran 24 h 00 min"), "{from_wind}");
+    assert!(
+        from_wind.starts_with("Ran 24 h 00 min from the wind \u{b7} "),
+        "{from_wind}"
+    );
     // And its Info line says the figure is from the plan's wind.
     let info = info_lines(&t, "", &[]);
     assert!(
