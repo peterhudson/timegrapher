@@ -6,6 +6,7 @@ use super::tests::{
     opened_recording, painted_text, save_failure_fixture, screen, synthetic, themed,
 };
 use super::*;
+use timegrapher_core::synth::{generate, SynthConfig};
 
 /// The first launch asks which microphone; once one is set up (or has
 /// opened), every launch starts Quick Listen, unless Listen When the
@@ -1575,6 +1576,130 @@ fn the_strips_readings_follow_the_clock_and_the_average() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// 100 s of a synthetic watch opened from its file, and the same just
+/// stopped, each with no run for the strip.
+fn opened_and_just_stopped(name: &str) -> [(TimegrapherApp, PathBuf); 2] {
+    let cfg = SynthConfig {
+        duration_s: 100.0,
+        rate_s_per_day: 20.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    let base = |how: &str| {
+        let dir = std::env::temp_dir().join(format!("otg-{name}-{how}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    };
+    let (dir, live) = (base("opened"), base("stopped"));
+    let file = dir.join("take.wav");
+    timegrapher_core::audio::write_wav(&file, &audio).unwrap();
+    let opened = super::tests::reopened(&file);
+    assert!(opened.stopped_take().is_none());
+    let stopped = super::whole_tests::stopped_listened(&live, &audio, |_| {});
+    let mut both = [(opened, dir), (stopped, live)];
+    for (app, _) in &mut both {
+        assert!(!app.running());
+        app.bench.results.trend.clear();
+    }
+    both
+}
+
+/// Dragged back a step, a stopped or opened take works out only the one
+/// reading come into view: the others stand, and are what working every
+/// one out again gives. All of the window's again at each step left the
+/// strip of a long take jerking behind the mouse (#4295).
+#[test]
+fn dragged_back_a_stopped_take_keeps_the_readings_still_in_view() {
+    for (mut app, dir) in opened_and_just_stopped("dragged") {
+        let average_s = app.bench.take.average_s;
+        let (first, step) = app.strip_trend(60.0, 85.0, average_s);
+        // Marked, so one worked out again shows.
+        for (p, _) in &mut app.bench.results.strip_points.as_mut().unwrap().1 {
+            p.amplitude_deg = Some(-1.0);
+        }
+        let (back, _) = app.strip_trend(60.0 - step, 85.0 - step, average_s);
+        assert_eq!(back.len(), first.len());
+        assert_ne!(back[0].amplitude_deg, Some(-1.0));
+        assert!(back[1..].iter().all(|p| p.amplitude_deg == Some(-1.0)));
+        // Unmarked, they are what working every one out again gives.
+        app.bench.results.strip_points = None;
+        let _ = app.strip_trend(60.0, 85.0, average_s);
+        let (kept, _) = app.strip_trend(60.0 - step, 85.0 - step, average_s);
+        app.bench.results.strip_points = None;
+        let (fresh, _) = app.strip_trend(60.0 - step, 85.0 - step, average_s);
+        assert_eq!(kept, fresh);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// Whatever the readings rest on, changed between two steps of a drag, on
+/// a take opened and one just stopped: the strip shows the new ones at
+/// once, and again once the take is read at it, never one kept from before
+/// (#4295).
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test's clock fixture, not a take being opened"
+)]
+fn each_change_to_a_stopped_take_shows_on_the_strip_at_once() {
+    type Change = (&'static str, fn(&mut TimegrapherApp));
+    let changes: [Change; 8] = [
+        ("Average Over", |a| a.set_average(20.0)),
+        ("lift angle", |a| a.set_lift(45.0)),
+        ("mask", |a| a.set_masked(vec![(65.0, 72.0)])),
+        ("mask off", |a| a.set_masked(Vec::new())),
+        ("clock", |a| {
+            let clock = timegrapher_core::clock::ClockFit::fixed(50.0, 40.0);
+            a.put_take_clock(Some(clock), None);
+        }),
+        ("Length", |a| a.bench.panes_view.strip.span_s = 250.0),
+        ("calibre", |a| a.set_calibre("ETA 2892-A2".into())),
+        ("beat rate", |a| a.change_bph(Some(21_600))),
+    ];
+    for (mut app, dir) in opened_and_just_stopped("changed") {
+        app.bench.panes_view.strip.span_s = 25.0;
+        // The strip's readings a step of a drag further back, which are
+        // what working every one out again gives.
+        let mut end = 90.0;
+        let mut drag = |app: &mut TimegrapherApp, name: &str| {
+            app.bench.results.trend.clear();
+            end -= 1.0;
+            let from = end - app.bench.panes_view.strip.span_s;
+            let average_s = app.bench.take.average_s;
+            let kept = app.strip_trend(from, end, average_s);
+            app.bench.results.strip_points = None;
+            let fresh = app.strip_trend(from, end, average_s);
+            assert_eq!(format!("{kept:?}"), format!("{fresh:?}"), "{name}");
+            fresh
+        };
+        let mut was = drag(&mut app, "as read");
+        for (name, change) in changes {
+            // A stopped take's clock comes with its own read.
+            if name == "clock" && app.stopped_take().is_some() {
+                continue;
+            }
+            change(&mut app);
+            drag(&mut app, name);
+            let start = Instant::now();
+            loop {
+                app.poll();
+                app.poll_stop_read();
+                if app.bench.recording.batch.is_none() && app.stop_read_waits().is_none() {
+                    break;
+                }
+                assert!(start.elapsed() < Duration::from_secs(120), "{name}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let now = drag(&mut app, name);
+            let same = |p: &TrendPoint| was.0.iter().any(|w| w == p);
+            let moved = now.0.iter().any(|p| p.t > 64.0 && !same(p));
+            assert!(moved || now.1 != was.1, "{name} moves nothing here");
+            was = now;
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 /// Listening for 100 s of a synthetic watch, with no run for the strip.
 fn listening_with_a_sparse_run(name: &str) -> (TimegrapherApp, std::path::PathBuf, impl Sized) {
     let mut app = synthetic(100.0, 20.0);
@@ -2253,4 +2378,99 @@ fn a_moved_watches_folder_or_a_new_station_is_saved_at_once() {
     app.settings_were = None;
     super::keep_tests::one_window_frame(&mut app);
     assert!(app.settings_were.is_some());
+}
+
+/// A key goes to the window on top and to nothing behind it (#4230):
+/// Return in Settings, opened over Edit Watch, neither saves nor closes
+/// the form, and a menu's shortcut runs nothing behind a sheet.
+#[test]
+fn a_key_never_reaches_the_window_behind_the_one_on_top() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    (app.setup_sheet, app.setup_tried) = (false, true);
+    let ctx = themed();
+    let run = |app: &mut TimegrapherApp, key: Option<(egui::Key, egui::Modifiers)>| {
+        let input = egui::RawInput {
+            events: key
+                .map(|(key, modifiers)| egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                })
+                .into_iter()
+                .collect(),
+            modifiers: key.map_or(egui::Modifiers::NONE, |k| k.1),
+            ..screen()
+        };
+        let mut frame = eframe::Frame::_new_kittest();
+        ctx.run(input, |ctx| eframe::App::update(app, ctx, &mut frame))
+    };
+    let enter = Some((egui::Key::Enter, egui::Modifiers::NONE));
+    let watches = Some((egui::Key::Num2, egui::Modifiers::COMMAND));
+    // Nothing can be saved here: a Save asked for leaves its error.
+    app.watches_view.watch_form = Some(watches::Form {
+        watch: library::Watch::new("Reverso"),
+        new: true,
+        error: None,
+    });
+    let saved = |app: &TimegrapherApp| match &app.watches_view.watch_form {
+        Some(f) => f.error.is_some(),
+        None => true,
+    };
+    run(&mut app, None);
+    run(&mut app, None);
+    app.open_settings(app.settings_last);
+    for _ in 0..3 {
+        run(&mut app, None);
+    }
+    run(&mut app, enter);
+    run(&mut app, None);
+    assert!(app.settings_tab.is_some(), "Settings stays");
+    assert!(!saved(&app), "Return in Settings saved the form behind it");
+    app.settings_tab = None;
+    run(&mut app, None);
+    run(&mut app, None);
+    let view = app.watches_view.view;
+    assert!(view == View::Bench);
+    run(&mut app, watches);
+    assert!(app.watches_view.view == view, "the view behind changed");
+    let quit = Some((egui::Key::Q, egui::Modifiers::COMMAND));
+    let asked = run(&mut app, quit).viewport_output;
+    let closes = |v: &egui::ViewportOutput| v.commands.contains(&egui::ViewportCommand::Close);
+    assert!(asked.values().any(closes), "Quit works everywhere");
+    run(&mut app, enter);
+    assert!(saved(&app), "Return on the form itself is Save");
+    app.watches_view.watch_form = None;
+    run(&mut app, None);
+    run(&mut app, None);
+    run(&mut app, watches);
+    assert!(app.watches_view.view == View::Watches, "nothing on top");
+}
+
+/// A beat rate typed on the Calibre card and not entered is kept when a
+/// sheet opens over it, as when anywhere else is clicked (Felix 91 on
+/// #4251).
+#[test]
+fn a_beat_rate_typed_is_kept_when_a_sheet_opens_over_it() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    (app.setup_sheet, app.setup_tried) = (false, true);
+    let ctx = themed();
+    let run = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
+        let input = egui::RawInput { events, ..screen() };
+        let mut frame = eframe::Frame::_new_kittest();
+        let _ = ctx.run(input, |ctx| eframe::App::update(app, ctx, &mut frame));
+    };
+    run(&mut app, vec![]);
+    ctx.memory_mut(|m| m.request_focus(crate::fields::bph_field_id("bph")));
+    run(&mut app, vec![]);
+    run(&mut app, vec![]);
+    run(&mut app, vec![egui::Event::Text("21600".into())]);
+    assert_eq!(app.bench.take.bph, None, "not entered yet");
+    app.setup_sheet = true;
+    for _ in 0..3 {
+        run(&mut app, vec![]);
+    }
+    assert_eq!(app.bench.take.bph, Some(21_600));
+    assert!(!ctx.wants_keyboard_input(), "typing goes on behind");
 }

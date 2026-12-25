@@ -889,9 +889,10 @@ fn a_reading_rests_on_its_own_recording() {
     let two = laid(&[window(0), window(0), window(1)]);
     let at: Vec<_> = two
         .iter()
-        .map(|r| (r.file.to_str().unwrap(), r.start_s, r.end_s))
+        .map(|r| (r.file.as_path(), r.start_s, r.end_s))
         .collect();
-    assert_eq!(at, [("take/a.wav", 0.0, 80.0), ("take/b.wav", 80.0, 160.0)]);
+    let (a, b) = (Path::new("take/a.wav"), Path::new("take/b.wav"));
+    assert_eq!(at, [(a, 0.0, 80.0), (b, 80.0, 160.0)]);
 
     let stops = [(20.0, 40.0), (50.0, 80.0 + 1e-10), (100.0, 160.0)];
     // The end of the settling its recording starts with is no cut; one after

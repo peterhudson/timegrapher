@@ -320,7 +320,9 @@ Stands, Find Pairs, each Stand menu and Remove Station (#3420) are
 greyed, saying why, and so is Start Test on a held station (#3458), as
 it is for a Complication Test, or a Power Reserve Test in one position,
 until the station's stand has finished turning to the position picked
-(#3629); a Stand menu is greyed too while a test, plan or turn has its stand. Each
+(#3629); a Stand menu is greyed too while a test, plan or turn has its stand, a
+plan's waits between its steps included (#4219), and the Microphone menu
+for as long as a plan runs on the station (#4241). Each
 held stand is read back. Takes keep recording; what is heard from the stop until All
 Clear is masked, and a Positions Test or Dynamic Poise measuring, or a
 cycled Power Reserve Test's visit, is held: its step says **Held by
@@ -418,7 +420,9 @@ it sets as text (Edit… on the watch changes them), the calibre in the
 figure's size. A watch with no calibre the table knows reads "No
 Calibre" there, its Lift and beat rate set on the card, and what is set
 there is saved to the watch, that figure alone (#4200), as Edit Watch
-would ("Saved to Seiko 6R15 Diver." in their hovers). Lines too long for the card end in "…", with
+would ("Saved to Seiko 6R15 Diver." in their hovers). A watch changed in either place
+changes for every tab where a take or a test of it hasn't started yet
+(#4201). Lines too long for the card end in "…", with
 the whole sentence on hover.
 
 **Narrower windows.** Current Position, Listen and Calibre keep their
@@ -649,7 +653,8 @@ under it its calibre, beat rate, lift angle and added fields, with
   entry in it read together, as the Bench reads the whole take there
   (core's `library::reading`, #2121); worked out from the take's sound the first
   time the list shows it (about a minute for a 9 hour take, the row
-  blank until then, its hover saying it is being read), then kept. A take
+  blank until then, its hover saying it is being read), then kept. The
+  takes of the watch picked are read ahead of any other watch's (#4271). A take
   read with no figure to give shows a dim "—" in each of the three, its hover
   saying why ("Heard at 21600 bph, not at the beat rate set", #3744). The
   take opened shows the same reading on its cards at its end, to the last
@@ -679,7 +684,8 @@ under it its calibre, beat rate, lift angle and added fields, with
   figures its table shows ("Mean of the six positions" in the row's hover, or
   "the mean of 5 of the 6 positions measured" where one gave no reading),
   worked out again from the take, blank meanwhile, where the take is read
-  at another lift angle or beat rate now than the test's results were, as
+  at another lift angle, beat rate or escapement now than the test's results
+  were, or with other masks (#4223), as
   after a move to another watch (`positions-test.json` stays as it was),
   and a Power Reserve Test's shows its run time as its Length and a dim
   "—" for the figures, which are hour by hour in the take ("open it", the
@@ -882,10 +888,13 @@ passes drops to the app (Windows, macOS and X11; not Wayland).
 However it is opened, a watch's take opens as that watch's, whichever was
 picked in Watches: the bar, the cards and Watches change to it, and a
 calibre, lift angle or beat rate set then goes to it and to no other
-(#3662). A lift angle picked on the card is written to the take's
-`session.toml` too, so it reopens and lists with it (#4190). The table of a
-test kept in it is read again at that lift too, "Reading the take…"
-meanwhile (#4211). One in Unsorted Takes opens there. A recording that isn't
+(#3662). A lift angle, beat rate (Auto too) or calibre picked on the card is
+written to the take's `session.toml` too, so it reopens and lists with it
+(#4190, #4225); its `session.json` then says that a beat rate was set, or
+Auto. A take `timegrapher record` made is in a session folder that lists it:
+that folder's `session.toml` and its other takes' get the pick too. The table of a
+test kept in it is read again at that lift or beat rate too, "Reading the
+take…" meanwhile (#4211). One in Unsorted Takes opens there. A recording that isn't
 in the watches leaves the watch picked as it was, to be kept in it (#1966),
 or with **Just Open It** picks none; nothing set on the cards is saved to a
 watch.
@@ -1098,7 +1107,10 @@ were regular, but no run of them lasted the 10 s a reading needs)**
 locked on and the rate was only guessed, a scatter of 0.35% of a beat or
 more shows **No regular beat found (the beat rate was only guessed, and
 the beats found are too uneven to tell from noise)** (core's
-`NoWatchReason::RateGuessed`, #3894). When nothing in the take has
+`NoWatchReason::RateGuessed`, #3894). With no beat rate and beats found,
+the hover ends with what helps, whichever the reason: "If a watch is
+running, set its beat rate, or bring the microphone closer." (#4143).
+When nothing in the take has
 had a regular beat after its first few seconds, the strip shows the
 sounds that might be beats as faint dots, under the line **No regular
 beat found yet. The faint dots are sounds that might be beats.** Once
@@ -1403,7 +1415,8 @@ as the take can carry on listening: listening carries on in the same
 take, the last position's measured stretch and the time since the test
 ended are marked Not Used, and that position settles and is measured
 again, the test then ending by itself as before. A new take, a take
-opened, or anything else that ends the session takes the banner away.
+opened, or anything else that ends the session takes the banner away,
+and so does a test plan for as long as it runs, its waits included (#4246).
 The Dynamic Poise Test does the same; the Complication Test does not.
 Each banner button keeps its own place, as wide as
 the widest it holds, so none moves as the test moves on. Only
@@ -1613,10 +1626,17 @@ test's results as `positions-test.json` too, with `wind_h` and `against`
 (below), so the take opens on This Test, N h After Full Wind, the
 Full Wind Against N Hours table and the Full Wind table again (with no
 Remove, as nothing is loaded), built from the saved figures alone, and Watches lists it as a Positions Test (#1347). Moved to a watch
-with another lift angle or beat rate, its own figures are worked out again
-from the take first, the pane saying "Reading the take…" (#3696); the
+with another lift angle or beat rate, or saved with other masks (#4223),
+its own figures are worked out again
+from the take first, the pane saying "Reading the take…" (#3696), a
+position with under 10 s left having none; the
 full-wind test's stay as they were. Compare With
-never offers such a file, and Load Full Wind… refuses one.
+never offers such a file, and Load Full Wind… refuses one. A full-wind test
+picked in Compare With, loaded from its take's folder, or paired by a
+plan's 24 Hours After step is likewise read again first where its take is
+read otherwise now than its results were, and again when that changes
+before Start Test (#4224); a plan's step starts meanwhile and
+goes on against the new figures.
 
 `positions-test.json` (format `timegrapher.positions-test/1`; later
 versions add keys) holds `format`, `began_utc` and `began_unix` (when the
@@ -1630,7 +1650,8 @@ CR, as in `session.toml`), `rate_s_per_day`, `amplitude_deg` and
 only on a reading a motorised stand flagged (#3053): the faults, as
 [`session.json` keeps them](sessions.md), with no stretch. Core's words for
 them show under the saved table and under the Full Wind table of a test
-set against it.
+set against it. `masked` holds the masks the reading was made with, as
+`session.toml` lists them, only where there were any (#4223).
 Files saved before
 `bph`, `lift_angle_deg`, `settle_s` and `measure_s` were kept still load.
 A 24 hours after test's file adds `wind_h` (the hours since the
@@ -1656,10 +1677,17 @@ differently.", and `positions-test.json` says `listened: true`. After Save
 Analysis Only it is read again the same way, from the analysis kept, and
 its results are written into that folder; a full save after that reads it
 from the sound (#2070).
+A position masked down to under 10 s has no figures there, as `session`
+leaves it out; the others have the saved take's (#4209).
 A lift angle, mask, beat rate or calibre with another escapement set
 after that has the table read from the saved take the same way, one
 reading at a time, with the same line meanwhile; the take's files keep
-what was saved until the next save (#4166). A beat rate or
+what was saved until the next save (#4166). Where that take can't be read,
+as when its folder has gone, the line says the figures are those heard
+while listening, as above, or, after another beat rate or escapement,
+"These figures are from before the beat rate or escapement was changed:
+the saved take couldn't be analysed again (why)."; the next save reads it
+again (#4196). A beat rate or
 escapement set before the take is saved counts once it is (#4188). While the
 saved take is read, the pane's Save and Copy buttons are greyed, saying
 "Analysing the saved take: wait for its figures".
@@ -2038,7 +2066,8 @@ first, Keep Measuring the default, then ends the test, keeping the run so
 far. The run ends at the last beat heard before 10 minutes with none
 (a beat heard is one matching the beat's sound with a quality over 0.4,
 in a run of at least eight such beats each within one and a half beats of
-the last, so a lone click is not the watch); beats that come back sooner
+the last, or, where one side is silent, each two beats after the last to
+within 2% of a beat, so a lone click is not the watch; #4134); beats that come back sooner
 join the run, and each silence of 30 s or more inside it is counted as a
 stop on the way. Silence is counted over sound listened to: seconds the
 app lost (the computer asleep, an input stall) are none of it (core
@@ -2810,7 +2839,9 @@ the app (rate magenta, amplitude violet, beat error amber), so a second line
 of the same reading is told apart by its dashes: amplitude from the ticks
 dashes violet over blue and from the tocks violet over deep orange, and beat
 error from the drop is a fainter dashed amber; the key and the box at the
-pointer draw them the same way. The Amplitude and Beat Error charts
+pointer draw them the same way. Where a chart shows more readings than eight to a
+pixel, the lines and their marks are solid instead: Tick's blue and Tock's deep
+orange, under the average. The Amplitude and Beat Error charts
 each carry the key to their own lines at their top right. Each chart labels its vertical scale at two marks or more,
 in small text, however short the chart; a long time at the right end of
 the time axis is left out rather than cut in half. The charts always
@@ -2829,7 +2860,7 @@ and each chart's lane, the strip above its plot, reads every line's value
 there. Their time axes move together:
 the mouse wheel, a swipe or dragging pans time, never past the take's
 start or its latest reading, Cmd or Ctrl and the wheel (or a pinch) zooms it
-around the pointer, and zoomed out to the whole take it shows the whole
+around the pointer, down to two seconds, and zoomed out to the whole take it shows the whole
 session again; the
 vertical scale fits the lines on its own. A double click fits the whole
 session again and, while listening, follows new beats as they come in.
@@ -3572,7 +3603,10 @@ says why as Listen starts, and so does the hover on "Not saved" (#3844). The Wat
   each card's direct device, marked "(direct)", which goes straight to
   the card but can't open while the desktop sound server holds it. With a
   USB timegrapher microphone set as the desktop's input, choose the system
-  default. **Show every input** lists everything the system offers, with
+  default. Two microphones alike have the same name: each line then adds
+  the card's name on Linux and, on macOS and Windows, the part of its id
+  that is its own, such as "(14200000)", on a Mac the USB port it is in or
+  its serial number (#4176). **Show every input** lists everything the system offers, with
   ids, as `timegrapher devices` does (the switch is in Settings under
   Microphone). With more than one station a microphone menu that offers
   the system default says it may be one of these microphones. If the input can't be opened, stops,
@@ -3650,10 +3684,12 @@ says why as Listen starts, and so does the hover on "Not saved" (#3844). The Wat
   input it sets the switch to match, since a stand turns it back on each
   time it is plugged in, and it reads it back: where the microphone
   reports otherwise, the row's caption says so in place of the warning to
-  keep it off. On a Mac the
-  request reaches every USB microphone's switch at once, so it is sent
-  only when the input's own switch needs changing. The switch is hidden
-  for an input without one, such as a built-in microphone.
+  keep it off. On a Mac the switch is that of the microphone plugged in
+  where the input's id says (`UsbAgc::is_input`), or else the only one of
+  its name, and no other microphone's is changed; where two have the name
+  and the id tells neither, two have one serial number, or the input isn't
+  listed, it is left alone and the station says so (#4168). The switch is hidden for an input
+  without one, such as a built-in microphone.
 - **Calibre.** Not Set, a calibre from the list (`timegrapher_core::calibres`,
   some 4,500 of them, each with its sources), or one of your own.
   - **The menu.** On the Calibre card with no watch picked, and in the
@@ -3805,7 +3841,9 @@ says why as Listen starts, and so does the hover on "Not saved" (#3844). The Wat
     (beta)"), and its lift angle shows on the card and is set just as a
     lever's is. Its hovers and `timegrapher calibres` say how its takes
     are read (the beat error is the unlock's alone; the amplitude is an
-    estimate). A pin lever or detent calibre is not measured yet: "Not
+    estimate). The Positions table, the saved CSV of a test and
+    `timegrapher session` say once, under the figures, that the amplitude
+    is an estimate, in the Amplitude card's words (#4226). A pin lever or detent calibre is not measured yet: "Not
     supported yet" stands in its menu line, in the table's Lift Angle
     column and on the card in place of Lift, and its hover says
     Open Timegrapher measures Swiss lever escapements only (#1872, #2331).

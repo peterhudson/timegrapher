@@ -711,3 +711,37 @@ fn a_reading_under_way_is_for_the_escapement_on_show() {
     assert!(app.bench.recording.batch.is_none(), "no third reading");
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// The Positions Test table says a co-axial's amplitudes are estimates,
+/// once, in the Amplitude card's words, under This Take too; a lever's
+/// says nothing (Walter 303, #4226).
+#[test]
+fn the_positions_table_says_a_co_axials_amplitude_is_an_estimate() {
+    use timegrapher_core::measure::COAXIAL_ESTIMATE_LONG;
+    let (mut app, base) =
+        super::poise_tests::saved_and_opened("coaxial4226", guided::Kind::Positions.order());
+    let mut said = |calibre: &str| {
+        app.pick_calibre(calibre.into());
+        // The sound's own, whatever the calibre beats at.
+        app.pick_bph(None);
+        app.set_lift(52.0);
+        let start = std::time::Instant::now();
+        app.keep_escapement();
+        while app.bench.recording.batch.is_some() {
+            app.poll();
+            app.keep_escapement();
+            assert!(start.elapsed().as_secs() < 300, "never read");
+        }
+        let t = app.free_table(&egui::Context::default()).expect("a table");
+        assert!(t.mean[1].is_some(), "{calibre}: an amplitude");
+        let drawn = super::poise_tests::draw(&mut app, Pane::PositionsTest);
+        let drawn = drawn.split_whitespace().collect::<Vec<_>>().join(" ");
+        (
+            t.estimate_note,
+            drawn.matches(COAXIAL_ESTIMATE_LONG).count(),
+        )
+    };
+    assert_eq!(said("Omega 3861"), (Some(COAXIAL_ESTIMATE_LONG), 1));
+    assert_eq!(said("ETA 2824-2"), (None, 0));
+    let _ = std::fs::remove_dir_all(base);
+}

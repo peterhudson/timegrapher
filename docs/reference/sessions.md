@@ -109,7 +109,10 @@ shown by `calibres`, using one resolved catalogue snapshot per invocation.
 Session flags win over manifest values/context; catalogue values fill only
 missing fields, then existing defaults apply. A custom name without a lift
 value does not make the default lift known. An explicit unknown `--calibre`
-fails; an unknown manifest name remains a descriptive label. Named selections
+fails, and so does one several calibres share, with those it names; an
+unknown manifest name remains a descriptive label, and a shared one is read
+as the first in the table, with a note. So is the calibre in a library
+watch's file, for `record --watch`. Named selections
 report malformed catalogue errors before reading audio.
 
 A new `record` session stores effective numeric BPH/lift and lift context,
@@ -194,7 +197,7 @@ the app's picker, `calibres` and `long --calibre` use; "3235", "2824-2" and
 where the session file leaves them out, and the train's wheels in the cycle
 search. A name the table does not know is only a label. `--calibre NAME`
 picks a calibre from the table in its place (an unknown name lists the
-known ones). `--bph` and `--lift`, then the session file's `bph`, a lift
+known ones, and one several calibres share is an error that lists those). `--bph` and `--lift`, then the session file's `bph`, a lift
 it supplied, and `escape_teeth`, win over the calibre's (an assumed lift,
 `lift_known = false`, gives way to the calibre's); where they disagree with it,
 `session` says so (`note: the Dandong 4130's lift angle is 52°, the session
@@ -265,7 +268,7 @@ Co-axial reading is in beta (#2313): the beat error is the unlock's or
 none, never the drop's (on a co-axial the two sides' last sounds are
 different events), the unlock's is found whatever the lift angle, and the
 amplitude, read with the Swiss lever's formula, carries the
-`coaxial_estimate` caveat. Each reading carries `coaxial_beat_error`, with
+`coaxial_estimate` caveat, said once under the table. Each reading carries `coaxial_beat_error`, with
 `why` when it has no beat error. A reading where too few windows read
 both its sides inside 100° × lift / 70 (what the unlock search reaches
 at its lift angle) to 380° for an amplitude

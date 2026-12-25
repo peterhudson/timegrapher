@@ -546,6 +546,37 @@ fn a_heard_reading_stops_as_the_whole_take_hears_none() {
     assert!(r.beat_error_ms.is_none(), "{r:?}");
 }
 
+/// A reading the whole take can't speak for, asked without working it out
+/// (`LiveReading::may_be_whole`), is left just as it is by
+/// `at_whole_end`; and one it speaks for is never passed over (#4274):
+/// a watch heard, none heard, and a whole that ends before the sound does.
+#[test]
+fn a_reading_the_whole_cannot_speak_for_stands() {
+    let watch = put_back_after(40.0, 0.0, 0.0);
+    let log = saved_log(&watch, Some(28_800));
+    let l = opened(&log, Some(28_800));
+    let end = l.duration_s();
+    let heard = saved_read(&log, 0.0, end);
+    let short = saved_read(&log, 0.0, 30.0);
+    let mut none = heard.clone();
+    none.watch_heard = false;
+    for (name, w, says) in [
+        ("heard", &heard, vec![60.0]),
+        ("none", &none, AVERAGES.to_vec()),
+        ("short", &short, Vec::new()),
+    ] {
+        for avg in AVERAGES {
+            let live = l.reading_at(end, avg);
+            let before = format!("{live:?}");
+            let r = live.at_whole_end(w, avg);
+            let may = LiveReading::may_be_whole(w, end, avg);
+            assert_eq!(may, says.contains(&avg), "{name}, {avg} s");
+            assert_eq!(r.whole_take, may, "{name}, {avg} s");
+            assert!(may || format!("{r:?}") == before, "{name}, {avg} s");
+        }
+    }
+}
+
 /// A mask over the noise is no pause: the watch runs on through it, so
 /// the run after it is not arriving, and live reads it with figures from
 /// 9 s after the mask at every Average Over, set and Auto (Vernon on #2311;

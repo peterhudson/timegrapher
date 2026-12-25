@@ -8,14 +8,13 @@
 //! while it ran (#1957).
 
 use super::*;
-use timegrapher_core::session::Measurement;
 use timegrapher_core::stop::Stop;
-use timegrapher_core::take;
+use timegrapher_core::take::{self, EntryError};
 use timegrapher_core::test_marks::{self, Mark, Marked, TestMarks};
 
-/// What a test's read again gives: for each position measured, in order,
-/// its seconds measured, beat rate and measurement; or why it failed.
-pub(super) type Saved = Result<Vec<(f64, u32, Measurement)>, String>;
+/// What a test's read again gives: each position measured, in order; or
+/// why it failed.
+pub(super) type Saved = Result<Vec<guided::SavedEntry>, String>;
 
 /// The status bar once a finished test's saved take is analysed again
 /// (Hugh 5 on #2067).
@@ -41,7 +40,11 @@ pub(super) struct TestRead {
 
 /// Each entry of the take saved in `dir`, read as `timegrapher session`
 /// reads it on `settings`.
-pub(super) fn read_saved(dir: &Path, m: &Manifest, settings: &take::EntrySettings) -> Saved {
+pub(super) fn read_entries(
+    dir: &Path,
+    m: &Manifest,
+    settings: &take::EntrySettings,
+) -> Vec<Result<take::EntryRead, EntryError>> {
     timegrapher_core::take_context::measure_entries(
         dir,
         m,
@@ -50,12 +53,29 @@ pub(super) fn read_saved(dir: &Path, m: &Manifest, settings: &take::EntrySetting
         |first| take::correction_for(m, first, None, None),
         |_, _| {},
     )
-    .into_iter()
-    .map(|r| {
-        let r = r.map_err(|e| e.to_string())?;
-        Ok((r.stop_s - r.start_s, r.log.bph, r.measurement))
+}
+
+/// [`read_entries`] for a finished test: one `session` leaves out, as too
+/// short with its masks, says so in its place, and the others are read all
+/// the same (#4209).
+pub(super) fn read_test(dir: &Path, m: &Manifest, settings: &take::EntrySettings) -> Saved {
+    let read = read_entries(dir, m, settings).into_iter();
+    read.map(|r| match r {
+        Ok(r) => Ok(Ok((r.stop_s - r.start_s, r.log.bph, r.measurement))),
+        Err(EntryError::NoReading(why)) => Ok(Err(why.to_string())),
+        Err(EntryError::Failed(why)) => Err(why),
     })
     .collect()
+}
+
+/// [`read_test`] of a take whose every entry has a reading.
+#[cfg(test)]
+pub(super) fn read_saved(
+    dir: &Path,
+    m: &Manifest,
+    settings: &take::EntrySettings,
+) -> Result<Vec<(f64, u32, timegrapher_core::session::Measurement)>, String> {
+    read_test(dir, m, settings)?.into_iter().collect()
 }
 
 impl TimegrapherApp {
@@ -81,8 +101,10 @@ impl TimegrapherApp {
             return;
         }
         let reads = (self.bench.test.guided.as_ref()).is_some_and(|t| match t.saved_read {
-            guided::SavedRead::Pending | guided::SavedRead::Reading => true,
-            guided::SavedRead::Read | guided::SavedRead::Failed(_) => t.from_kept,
+            guided::SavedRead::Pending
+            | guided::SavedRead::Reading
+            | guided::SavedRead::Failed(_) => true,
+            guided::SavedRead::Read => t.from_kept,
             guided::SavedRead::NotRead => false,
         });
         if reads {
@@ -92,7 +114,9 @@ impl TimegrapherApp {
 
     /// A finished test read from its saved take whose lift or masks have
     /// changed since: read from that take again on those now on show, as
-    /// reopening it would, one reading at a time (#4166).
+    /// reopening it would, one reading at a time (#4166). Where that take
+    /// can't be read, its figures are the listening's, and its table says
+    /// so, until the next save (#4196).
     fn read_changed_test(&mut self) {
         let Some(t) = (self.bench.test.guided.as_mut()).filter(|t| t.saved_read_due) else {
             return;
@@ -102,22 +126,28 @@ impl TimegrapherApp {
         if t.saved_read != guided::SavedRead::Pending {
             return;
         }
-        let kept = t.from_kept;
+        if let Err(why) = self.read_saved_as_shown() {
+            if let Some(t) = self.bench.test.guided.as_mut() {
+                t.saved_read = guided::SavedRead::Failed(why);
+            }
+        }
+    }
+
+    /// Start reading the finished test again from its saved take on what is
+    /// now on show, or why that can't be.
+    fn read_saved_as_shown(&mut self) -> Result<(), String> {
+        const GONE: &str = "it isn't where it was saved";
+        let kept = (self.bench.test.guided.as_ref()).is_some_and(|t| t.from_kept);
         let keeping = &self.bench.keeping;
         let dir = match keeping.analysis_kept_to.as_ref().filter(|_| kept) {
             Some((dir, _)) => dir.clone(),
-            None => match self.bench.session.saved_to() {
-                Some(dir) => dir.to_path_buf(),
-                None => return,
-            },
+            None => (self.bench.session.saved_to()).ok_or(GONE)?.to_path_buf(),
         };
-        let Ok(Some((mut m, _))) = read_manifest(&dir) else {
-            return;
-        };
+        let (mut m, _) = read_manifest(&dir)?.ok_or(GONE)?;
         // The calibre, its escapement and the masks as the next save has them.
         let shown = self.take_manifest();
         if shown.recordings.len() != m.recordings.len() {
-            return;
+            return Err("it doesn't hold all that was heard".into());
         }
         for (e, now) in m.recordings.iter_mut().zip(&shown.recordings) {
             e.masked.clone_from(&now.masked);
@@ -128,6 +158,7 @@ impl TimegrapherApp {
             ..shown
         };
         self.start_test_read(&dir, m, false);
+        Ok(())
     }
 
     /// Read the finished test on the Bench from the take in `dir`, as
@@ -146,7 +177,7 @@ impl TimegrapherApp {
         let spawned = std::thread::Builder::new()
             .name("test read again".into())
             .spawn(move || {
-                let _ = tx.send(read_saved(&read_dir, &m, &settings));
+                let _ = tx.send(read_test(&read_dir, &m, &settings));
             });
         if let Err(e) = spawned {
             t.saved_read = guided::SavedRead::Failed(e.to_string());
@@ -213,12 +244,7 @@ impl TimegrapherApp {
         else {
             return;
         };
-        let read = saved.and_then(|s| {
-            t.finish_saved(s).then_some(()).ok_or_else(|| {
-                "its session file lists other stretches than the test measured".into()
-            })
-        });
-        match read {
+        match saved.and_then(|s| t.take_saved(s)) {
             Ok(()) if as_saved => self.done_msg(SAVED_READ_DONE.into()),
             Ok(()) => {}
             Err(why) => t.saved_read = guided::SavedRead::Failed(why),

@@ -20,7 +20,9 @@ stretch left out, these included, and a take in positions'
 `input.settings.stretches` gives its runs, each from its first heard
 instant to its last: an unheard stretch inside a run is left out as a
 mask is, so the run keeps its time, and only changes of position are
-joined.
+joined. Where no three readings together hear a watch and the whole take
+reads as none, nothing is left out and it says no regular beat was found
+(#4248).
 
 Each series' headline leads with the first of these that the tests
 detect, and adds a sentence for the others:
@@ -29,7 +31,7 @@ detect, and adds a sentence for the others:
 |---|---|
 | two levels | the two levels and how often the series switches between them (the two-state finder in `twostate.rs`) |
 | two levels on one side only | the same, and which side carries them: "Tick windows fall in two clusters; Tock windows do not", or that the beat error from the unlock jumps between the levels while the one from the drop does not |
-| a cycle | its period, the wheel whose turn it matches, and its size peak to peak. When the tests find a cycle but can't size one period, the headline still says so: "Amplitude drops to a low level and back on a cycle of about 78 s." when the two-level finder sees the dips ("of about" only when it times them), otherwise "Amplitude repeats on a cycle." |
+| a cycle | its period, the wheel whose turn it matches, and its size peak to peak. When the tests find a cycle but can't size one period, the headline still says so: "Amplitude drops to a low level and back on a cycle of about 78 s." when the two-level finder sees the dips ("of about" only when it times them), otherwise "Amplitude repeats on a cycle." A level change under the cycle, or else a trend, is a sentence after it: "The rate also slides from +6.4 s/d to +10.4 s/d over the take." |
 | level changes | the number of changes and the level of each stretch; beyond three changes, the number, the range, and the first and last levels (every stretch is in `changes.segments[]`, and the text output lists each with its start and end) |
 | a trend | the start and end level and the change per hour |
 | correlation between readings | the lag-1 correlation, the Ljung–Box p, how long the correlation lasts, and the Allan excess |

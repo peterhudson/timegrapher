@@ -607,7 +607,7 @@ pub(super) fn move_kept(dir: &Path, parent: &Path) -> Result<PathBuf, String> {
     let name = dir.file_name().ok_or("The kept sound has no folder name")?;
     let to = library::unused_dir(parent, &name.to_string_lossy());
     timegrapher_core::recorder::remove_stale_lock(dir);
-    if std::fs::rename(dir, &to).is_ok() {
+    if timegrapher_core::recorder::rename_settled(dir, &to).is_ok() {
         return Ok(to);
     }
     match copy_tree(dir, &to) {
@@ -701,5 +701,26 @@ mod tests {
         assert_eq!(kept[0].duration_s, None, "{kept:?}");
         assert!(!kept[0].notice().contains(" long"), "{}", kept[0].notice());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Kept sound moved while a virus scan holds it is waited for, not
+    /// copied, which would make its files anew (#4258).
+    #[cfg(windows)]
+    #[test]
+    fn kept_sound_held_open_for_a_moment_is_moved_not_copied() {
+        let base = std::env::temp_dir().join(format!("otg-kept-held-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (dir, to) = (base.join("kept"), base.join("mine"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        let sound = dir.join("audio-001.wav");
+        std::fs::write(&sound, "sound").unwrap();
+        let made = |p: &Path| std::fs::metadata(p).unwrap().created().unwrap();
+        let first = made(&sound);
+        let held = crate::settings_file::tests::held_for_a_moment(&sound, 1);
+        let moved = move_kept(&dir, &to).unwrap();
+        held.join().unwrap();
+        assert_eq!(made(&moved.join("audio-001.wav")), first);
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }

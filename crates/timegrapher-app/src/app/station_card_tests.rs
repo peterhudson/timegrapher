@@ -935,6 +935,11 @@ fn kept_clocks_of_other_microphones_are_counted_under_the_grid() {
     click(&mut app, &ctx, more[0].center(), (2560.0, 1440.0));
     let out = settled(&mut app, &ctx, 2560.0, 1440.0);
     assert_eq!(placed(&out, "Forget").len(), 3, "{}", painted_text(&out));
+    // Open, the line ends in a mark the app's font has (#4184).
+    let open = "Kept clocks of 2 other microphones ⏷";
+    assert_eq!(placed(&out, open).len(), 1, "{}", painted_text(&out));
+    let font = egui::FontId::proportional(theme::CAPTION_PT);
+    assert!(ctx.fonts_mut(|f| f.has_glyphs(&font, open)));
     // Every microphone a station's: nothing under the grid.
     app.add_station();
     app.add_station();
@@ -942,6 +947,108 @@ fn kept_clocks_of_other_microphones_are_counted_under_the_grid() {
     let out = settled(&mut app, &ctx, 2560.0, 1440.0);
     assert!(!painted_text(&out).contains("other microphone"));
     assert_eq!(placed(&out, "Clock").len(), 3);
+}
+
+/// Once another microphone is picked after Stop, the card's Clock and its
+/// Forget are that one's, and the one it last listened to is among the
+/// others (#4174). The system default keeps the input it was heard as.
+#[test]
+fn a_cards_clock_is_that_of_the_microphone_picked() {
+    let ctx = themed();
+    let mut app = three();
+    let mut store = clockstore::ClockStore::default();
+    for (id, name, ppm) in [
+        ("coreaudio:a", "A Mic", 20.0),
+        ("coreaudio:b", "B Mic", -7.0),
+    ] {
+        store.set(clockstore::DeviceClock {
+            device: name.into(),
+            id: Some(id.into()),
+            port: None,
+            ppm,
+            ppm_sd: None,
+            span_s: 1500.0,
+            measured_utc: "2026-12-20T00:00:00Z".into(),
+            source: "set".into(),
+        });
+    }
+    app.kept_clocks = Ok(store);
+    app.bench.recording.clock_track = Some(ClockTrack {
+        device: "A Mic".into(),
+        id: Some("coreaudio:a".into()),
+        port: None,
+        shown: "A Mic".into(),
+        tracker: timegrapher_core::clock::ClockTracker::new(48_000),
+        next_s: CLOCK_MEASURE_S,
+        fit: None,
+    });
+    let ppm = |app: &TimegrapherApp| app.station_kept(0).unwrap().map(|c| c.ppm);
+    assert_eq!(ppm(&app), Some(20.0));
+    app.bench.recording.device = Some("coreaudio:b".into());
+    assert_eq!(ppm(&app), Some(-7.0));
+    let out = settled(&mut app, &ctx, 2560.0, 1440.0);
+    let forget = placed(&out, "Forget");
+    assert_eq!(forget.len(), 1, "{}", painted_text(&out));
+    click(&mut app, &ctx, forget[0].center(), (2560.0, 1440.0));
+    assert_eq!(
+        app.forget_ask.take().map(|c| c.device).as_deref(),
+        Some("B Mic")
+    );
+    // One with no clock kept has none, not the last one's.
+    app.bench.recording.device = Some("coreaudio:c".into());
+    assert_eq!(ppm(&app), None);
+    app.bench.recording.device = None;
+    assert_eq!(ppm(&app), Some(20.0));
+}
+
+/// While a station listens, its card's clock is that of the microphone
+/// heard, though another is named by then (#4174).
+#[test]
+fn a_listening_cards_clock_is_that_of_the_microphone_heard() {
+    let base = std::env::temp_dir().join(format!("otg-card-heard-{}", std::process::id()));
+    let mut app = three();
+    let (mut capture, _tx) = quiet_input(&base);
+    capture.is_file = false;
+    let rec = &mut app.bench.recording;
+    rec.capture = Some(capture);
+    rec.timed_as = rec.device.replace("coreaudio:b".into());
+    rec.clock_track = Some(ClockTrack {
+        device: "A Mic".into(),
+        id: Some("coreaudio:a".into()),
+        port: None,
+        shown: "A Mic".into(),
+        tracker: timegrapher_core::clock::ClockTracker::new(48_000),
+        next_s: CLOCK_MEASURE_S,
+        fit: None,
+    });
+    let id = |app: &TimegrapherApp| app.station_input(0).unwrap().id;
+    assert_eq!(id(&app).as_deref(), Some("coreaudio:a"));
+    app.bench.recording.capture = None;
+    assert_eq!(id(&app).as_deref(), Some("coreaudio:b"), "after Stop");
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// The system default was heard, then that same input is picked by its
+/// own id: the clock is still that of the input as it was heard, under the
+/// name it was timed by (#4174).
+#[test]
+fn an_input_heard_as_the_default_keeps_its_clock_when_picked() {
+    let mut app = three();
+    let rec = &mut app.bench.recording;
+    rec.timed_as = None;
+    rec.device = Some("coreaudio:b".into());
+    rec.clock_track = Some(ClockTrack {
+        device: "B Mic, as heard".into(),
+        id: Some("coreaudio:b".into()),
+        port: None,
+        shown: "System default".into(),
+        tracker: timegrapher_core::clock::ClockTracker::new(48_000),
+        next_s: CLOCK_MEASURE_S,
+        fit: None,
+    });
+    let input = app.station_input(0).unwrap();
+    assert_eq!(input.id.as_deref(), Some("coreaudio:b"));
+    assert_eq!(input.name, "B Mic, as heard");
 }
 
 /// A clock kept by a name two inputs share shows on no card, so it is
@@ -1648,6 +1755,31 @@ mod alike {
         let heard = app.bench.recording.clock_track.as_ref().unwrap();
         assert_eq!(heard.id.as_deref(), Some("alsa:hw:CARD=1,DEV=0"));
         assert_eq!(heard.id, app.bench.recording.device);
+    }
+
+    /// Two alike swap names after Stop, and the other is picked: the card
+    /// goes by the pick, not by the one last listened to, whose old name
+    /// the pick has now (#4174).
+    #[test]
+    fn a_pick_after_two_swap_names_is_not_the_one_last_listened_to() {
+        let mut app = two();
+        let rec = &mut app.bench.recording;
+        rec.timed_as = rec.device.clone();
+        rec.clock_track = Some(ClockTrack {
+            device: "USB PnP Sound Device".into(),
+            id: rec.device.clone(),
+            port: Some(port(1)),
+            shown: String::new(),
+            tracker: timegrapher_core::clock::ClockTracker::new(48_000),
+            next_s: 0.0,
+            fit: None,
+        });
+        app.inputs_listed(plugged(&[2, 1]));
+        let on_card = |app: &TimegrapherApp| app.station_input(0).unwrap().id;
+        let id = |n: usize| Some(format!("alsa:hw:CARD={n},DEV=0"));
+        assert_eq!(on_card(&app), id(1), "its own, by its new name");
+        app.bench.recording.device = id(0);
+        assert_eq!(on_card(&app), id(0));
     }
 
     /// The one microphone moved to another port is still the station's:

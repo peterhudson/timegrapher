@@ -1466,13 +1466,13 @@ fn setup_sheet_buttons(ui: &mut egui::Ui) -> (bool, bool) {
 
 /// The answer to Keep This Test?: `Some(Some(watch))` to keep it, in
 /// Unsorted when `watch` is `None`; `Some(None)` to throw it away.
-type TestKeepAnswer = Option<Option<Option<String>>>;
+pub(super) type TestKeepAnswer = Option<Option<Option<String>>>;
 
 /// Keep This Test?'s button row, as a dialog's (see
 /// theme::dialog_buttons), with a menu of `watches` on Keep in a Watch…:
 /// the default at the right, Throw Away at the far left. Sets `answer`,
 /// or `new` when New Watch… is picked.
-fn test_keep_buttons(
+pub(super) fn test_keep_buttons(
     ui: &mut egui::Ui,
     watches: &[(String, String)],
     answer: &mut TestKeepAnswer,
@@ -1500,21 +1500,23 @@ fn test_keep_buttons(
                      ran with; the watch's own apply to its next take.",
                 );
             egui::Popup::menu(&keep).show(|ui| {
-                for (id, name) in watches {
-                    if ui.button(name).clicked() {
-                        *answer = Some(Some(Some(id.clone())));
+                theme::long_menu(ui, |ui| {
+                    for (id, name) in watches {
+                        if ui.button(name).clicked() {
+                            *answer = Some(Some(Some(id.clone())));
+                        }
                     }
-                }
-                if !watches.is_empty() {
-                    ui.separator();
-                }
-                if ui
-                    .button("New Watch…")
-                    .on_hover_text("Add a watch, and keep the take in it when you add it")
-                    .clicked()
-                {
-                    *new = true;
-                }
+                    if !watches.is_empty() {
+                        ui.separator();
+                    }
+                    if ui
+                        .button("New Watch…")
+                        .on_hover_text("Add a watch, and keep the take in it when you add it")
+                        .clicked()
+                    {
+                        *new = true;
+                    }
+                });
             });
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 if ui

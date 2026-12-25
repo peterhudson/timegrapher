@@ -604,18 +604,23 @@ impl TimegrapherApp {
     }
 
     /// Station `i`'s microphone as its clock is kept: the input its bench
-    /// last listened to, as it was timed (the system default's own
-    /// endpoint, say); else its microphone by its id, and its name as the
-    /// system lists it. One kept by its USB port goes by the card in it,
-    /// as clocks do, also before the inputs are listed (#4141).
+    /// listens to, as it is timed (the system default's own endpoint,
+    /// say), or last did, until another is picked (#4174); else its
+    /// microphone by its id, and its name as the system lists it. One kept
+    /// by its USB port goes by the card in it, as clocks do, also before
+    /// the inputs are listed (#4141).
     pub(super) fn station_input(&self, i: usize) -> Option<clockstore::InputId> {
-        let heard = self
-            .bench_of_station(i)
-            .and_then(|b| b.recording.clock_track.as_ref());
+        let mic = self.station_mic(i);
+        let heard = self.bench_of_station(i).and_then(|b| {
+            let rec = &b.recording;
+            let listening = rec.capture.as_ref().is_some_and(|c| !c.is_file);
+            let same = listening || rec.timed_as.as_deref() == mic;
+            (rec.clock_track.as_ref()).filter(|t| same || t.id.as_deref() == mic)
+        });
         if let Some(t) = heard {
             return Some(t.input());
         }
-        let id = self.station_mic(i)?;
+        let id = mic?;
         let card = recording::inputs::card_id(id);
         let id = card.as_deref().unwrap_or(id);
         let name = (self.bench.recording.devices.iter())
@@ -676,14 +681,14 @@ pub(super) fn fault_face(f: &str) -> String {
     })
 }
 
-/// "Kept clocks of n other microphones ›", "‹" once open.
+/// "Kept clocks of n other microphones ›", "⏷" once open.
 fn other_clocks_words(n: usize, open: bool) -> String {
     let what = match n {
         1 => "Kept clock of 1 other microphone".to_string(),
         n => format!("Kept clocks of {n} other microphones"),
     };
     match open {
-        true => format!("{what} ⌄"),
+        true => format!("{what} ⏷"),
         false => format!("{what} ›"),
     }
 }

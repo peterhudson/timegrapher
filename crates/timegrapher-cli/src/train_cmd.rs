@@ -24,7 +24,7 @@ pub fn run(o: &Options) -> Result<(), String> {
     };
     let cat = Catalog::new(&user);
     let entry = match &o.calibre {
-        Some(n) => Some(cat.find(n).ok_or_else(|| {
+        Some(n) => Some(cat.typed(n)?.ok_or_else(|| {
             format!(
                 "'{n}' is not in the table; `timegrapher calibres --search \"{n}\"` looks wider"
             )

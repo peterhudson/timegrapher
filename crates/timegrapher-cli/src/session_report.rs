@@ -816,6 +816,9 @@ fn readings_section(sn: &Session) -> String {
     let mut body = String::new();
     body.push_str("<h2>Readings</h2>");
     body.push_str(&readings_table(sn));
+    for l in crate::session_cmd::coaxial_notes(sn) {
+        let _ = write!(body, r#"<p class="note">{}</p>"#, esc(&l));
+    }
     if let Some(n) = sn.report.run_note {
         let _ = write!(body, r#"<p class="note">{}</p>"#, esc(n));
     }

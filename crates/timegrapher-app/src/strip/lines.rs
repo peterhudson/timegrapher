@@ -51,7 +51,8 @@ pub(crate) fn most_whole(along: f64) -> f64 {
 /// highest and the last, each where it was read, so the line covers what
 /// it covered and one odd reading still shows. A gap ([`gap_before`]) or a
 /// reading missing is one with no value (NaN) in its place, as what is
-/// left is no longer evenly spaced ([`runs_thinned`]).
+/// left is no longer evenly spaced ([`runs_thinned`]); one no longer than
+/// a column is too short to see and isn't kept.
 pub(crate) fn thinned(points: &[[f64; 2]], column_s: f64) -> Vec<[f64; 2]> {
     let mut out = Vec::new();
     // The points of the column so far that show, by where they are.
@@ -67,17 +68,20 @@ pub(crate) fn thinned(points: &[[f64; 2]], column_s: f64) -> Vec<[f64; 2]> {
             }
         }
     };
+    let (mut before, mut broken) = (f64::NEG_INFINITY, false);
     for (i, p) in points.iter().enumerate() {
-        let missing = !p[1].is_finite();
-        if missing || gap_before(points, i) {
+        broken |= gap_before(points, i);
+        if !p[1].is_finite() {
+            broken = true;
+            continue;
+        }
+        if std::mem::take(&mut broken) && p[0] - before > column_s {
             close(&mut column, &mut out);
-            if out.last().is_some_and(|l| l[1].is_finite()) {
+            if !out.is_empty() {
                 out.push([p[0], f64::NAN]);
             }
         }
-        if missing {
-            continue;
-        }
+        before = p[0];
         let at = (p[0] / column_s).floor() as i64;
         if column.is_some_and(|(c, _)| c != at) {
             close(&mut column, &mut out);

@@ -523,7 +523,7 @@ pub(crate) struct SwapSteps {
 }
 
 const SWAP_ON_DISK: SwapSteps = SwapSteps {
-    rename: |from, to| fs::rename(from, to),
+    rename: crate::recorder::rename_settled,
     remove_all: |p| fs::remove_dir_all(p),
 };
 
@@ -1041,6 +1041,31 @@ pub fn size_text(n: u64) -> String {
     }
 }
 
+impl Take {
+    /// When it started, for its order and the watch's last take (#4266):
+    /// its `started_utc`, else its `named_start`, which has no zone, read
+    /// in this computer's. None when neither says.
+    pub fn start(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        self.start_in(&chrono::Local)
+    }
+
+    /// [`Take::start`] in the time zone `tz`.
+    fn start_in<Tz: chrono::TimeZone>(&self, tz: &Tz) -> Option<chrono::DateTime<chrono::Utc>> {
+        if let Some(s) = &self.started_utc {
+            return Some(chrono::DateTime::parse_from_rfc3339(s).ok()?.to_utc());
+        }
+        let named =
+            chrono::NaiveDateTime::parse_from_str(self.named_start.as_ref()?, "%Y-%m-%dT%H:%M")
+                .ok()?;
+        // A minute the clocks here skip going forward is read as the hour
+        // after: it was a real one where the take was made.
+        [0, 1].into_iter().find_map(|h| {
+            let t = (named + chrono::Duration::hours(h)).and_local_timezone(tz.clone());
+            Some(t.earliest()?.to_utc())
+        })
+    }
+}
+
 /// One watch and its takes, newest first.
 #[derive(Debug, Clone)]
 pub struct WatchEntry {
@@ -1062,6 +1087,11 @@ impl WatchEntry {
 
     pub fn take_dir(&self, take: &Take) -> PathBuf {
         self.dir.join(TAKES).join(&take.name)
+    }
+
+    /// When its newest take started ([`Take::start`]).
+    pub fn last_start(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        self.takes.iter().filter_map(Take::start).max()
     }
 }
 
@@ -1441,7 +1471,7 @@ impl Library {
             takes.push(take);
         }
         // Newest first: by when each started, then by name.
-        takes.sort_by(|a, b| (&b.started_utc, &b.name).cmp(&(&a.started_utc, &a.name)));
+        takes.sort_by_cached_key(|t| std::cmp::Reverse((t.start(), t.name.clone())));
         takes
     }
 
@@ -1687,15 +1717,17 @@ impl Library {
         stays_readable(take, "move it again")?;
         make_dir_in_place(&takes).map_err(|e| format!("{}: {e}", takes.display()))?;
         let to = unused_dir(&takes, &file_name(take));
-        fs::rename(take, &to).map_err(|e| format!("Moving {}: {e}", take.display()))?;
+        crate::recorder::rename_settled(take, &to)
+            .map_err(|e| format!("Moving {}: {e}", take.display()))?;
         self.scan();
         Ok(to)
     }
 
     /// Copy the image files `files` into the `photos/` of the watch of id
     /// `watch_id`, each keeping its name, with a number added where the
-    /// watch has a photo of that name. A copy that fails leaves nothing
-    /// behind. Returns the copies.
+    /// watch has a photo of that name. All or none (#4269): when a copy
+    /// fails, those already in are taken out again, and the error names
+    /// any that couldn't be. Returns the copies.
     pub fn add_photos(
         &mut self,
         watch_id: &str,
@@ -1729,7 +1761,13 @@ impl Library {
                 Ok(()) => added.push(to),
                 Err(e) => {
                     let _ = fs::remove_file(&part);
-                    failed = Some(format!("Copying {}: {e}", f.display()));
+                    let mut why = format!("Copying {}: {e}", f.display());
+                    for p in &added {
+                        if let Err(e) = fs::remove_file(p) {
+                            why += &format!("; {} is still in: {e}", p.display());
+                        }
+                    }
+                    failed = Some(why);
                     break;
                 }
             }
@@ -2206,7 +2244,7 @@ pub fn move_library(from: &Path, to: &Path) -> Result<Option<String>, String> {
     // Checked, then let go of: Windows renames no folder with a file in
     // it held open.
     drop(lock(from).map_err(|e| format!("The Watches folder can't be moved: {e}"))?);
-    if fs::rename(from, to).is_ok() {
+    if crate::recorder::rename_settled(from, to).is_ok() {
         return Ok(None);
     }
     let held = lock(from).map_err(|e| format!("The Watches folder can't be moved: {e}"))?;
@@ -2761,22 +2799,183 @@ pub fn unname_take(take: &Path) -> Result<(), String> {
     let Some((_, mut doc)) = session_doc(&file)? else {
         return Ok(());
     };
-    match doc.remove("watch") {
-        Some(_) => write_atomic(&file, doc.to_string().as_bytes()),
-        None => Ok(()),
+    match take_out(&mut doc, "watch") {
+        true => write_atomic(&file, doc.to_string().as_bytes()),
+        false => Ok(()),
     }
 }
 
-/// The lift angle picked for the take in `take`, opened, and whether it is
-/// `known`, put into its session file: the take reopens and lists with it
-/// (#4190).
-pub fn keep_take_lift(take: &Path, lift: f64, known: bool) -> Result<(), String> {
-    let file = take.join(take::MANIFEST);
-    let Some((_, mut doc)) = session_doc(&file)? else {
-        return Ok(());
+/// Take `key` out of the session file `doc`, the comment lines above it
+/// left for what comes next. Whether it was there.
+fn take_out(doc: &mut toml_edit::DocumentMut, key: &str) -> bool {
+    let next = |doc: &toml_edit::DocumentMut| {
+        let after = doc.iter().skip_while(|(k, _)| *k != key).skip(1);
+        let mut values = after.filter(|(_, i)| i.is_value());
+        values.next().map(|(k, _)| k.to_string())
     };
-    set_lift(&mut doc, lift, known);
-    write_atomic(&file, doc.to_string().as_bytes())
+    let next = next(doc);
+    let above = (doc.key(key))
+        .and_then(|k| k.leaf_decor().prefix()?.as_str())
+        .unwrap_or_default()
+        .to_string();
+    if doc.remove(key).is_none() {
+        return false;
+    }
+    if above.trim().is_empty() {
+        return true;
+    }
+    let under = |decor: &mut toml_edit::Decor| {
+        let own = decor.prefix().and_then(|p| p.as_str()).unwrap_or_default();
+        decor.set_prefix(format!("{above}{own}"));
+    };
+    if let Some(mut k) = next.and_then(|k| doc.key_mut(&k)) {
+        under(k.leaf_decor_mut());
+        return true;
+    }
+    // The last key of its own: over the first table, else at the end.
+    let first = doc.iter_mut().find_map(|(_, i)| match i {
+        toml_edit::Item::Table(t) => Some(t),
+        toml_edit::Item::ArrayOfTables(a) => a.get_mut(0),
+        _ => None,
+    });
+    match first {
+        Some(t) => under(t.decor_mut()),
+        None => {
+            let end = doc.trailing().as_str().unwrap_or_default().to_string();
+            doc.set_trailing(format!("{above}{end}"));
+        }
+    }
+    true
+}
+
+/// What was picked for a take, opened: each set where it was.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TakePick<'a> {
+    /// The calibre, empty for none.
+    pub calibre: Option<&'a str>,
+    /// The lift angle, and whether it is known rather than assumed.
+    pub lift: Option<(f64, bool)>,
+    /// The beat rate, none inside for Auto.
+    pub bph: Option<Option<u32>>,
+}
+
+/// `pick` put into the session file of the take in `take`: it reopens and
+/// lists with it (#4190, #4225). A take `timegrapher record` made is read
+/// from the session folder it is in, whose takes agree on how they are
+/// measured, so that folder's file and each of its takes' get it too
+/// ([`session_folders`]). Auto is a take's as it was recorded
+/// ([`crate::set_rate::keep_picked_rate`]); one that can't say so, and whose
+/// calibre gives a beat rate, is refused. Refused, nothing is written.
+pub fn keep_take_pick(
+    take: &Path,
+    pick: &TakePick,
+    user: &crate::calibre_store::UserCalibres,
+) -> Result<(), String> {
+    let mut edits = Vec::new();
+    for dir in session_folders(take)? {
+        let file = dir.join(take::MANIFEST);
+        if let Some((_, mut doc)) = session_doc(&file)? {
+            put_pick(&mut doc, &dir, pick, user)?;
+            edits.push((dir, file, doc.to_string()));
+        }
+    }
+    for (dir, file, text) in edits {
+        write_atomic(&file, text.as_bytes())?;
+        if let Some(bph) = pick.bph {
+            crate::set_rate::keep_picked_rate(&dir, bph)?;
+        }
+    }
+    Ok(())
+}
+
+/// The folders whose session files say how the take in `take` is read:
+/// itself, and where the folder it is in lists it, as `timegrapher record`
+/// makes them, that folder and the others it lists.
+fn session_folders(take: &Path) -> Result<Vec<PathBuf>, String> {
+    let alone = || vec![take.to_path_buf()];
+    let (Some(session), Some(name)) = (take.parent(), take.file_name()) else {
+        return Ok(alone());
+    };
+    if !session.join(take::MANIFEST).is_file() {
+        return Ok(alone());
+    }
+    // Each a folder in it, by its name alone.
+    let mut listed: Vec<String> = Vec::new();
+    for e in manifest_of(session)?.recordings {
+        let mut parts = Path::new(&e.file).components();
+        let one = matches!(
+            (parts.next(), parts.next()),
+            (Some(std::path::Component::Normal(_)), None)
+        );
+        if one && !listed.contains(&e.file) && session.join(&e.file).is_dir() {
+            listed.push(e.file);
+        }
+    }
+    if !listed.iter().any(|f| Path::new(f) == Path::new(name)) {
+        return Ok(alone());
+    }
+    let takes = listed.iter().map(|f| session.join(f));
+    Ok(takes.chain([session.to_path_buf()]).collect())
+}
+
+/// `pick` put into the session file `doc` of the folder `dir`.
+fn put_pick(
+    doc: &mut toml_edit::DocumentMut,
+    dir: &Path,
+    pick: &TakePick,
+    user: &crate::calibre_store::UserCalibres,
+) -> Result<(), String> {
+    if let Some(c) = pick.calibre {
+        set_calibre(doc, c, user);
+    }
+    if let Some((lift, known)) = pick.lift {
+        set_lift(doc, lift, known);
+    }
+    match pick.bph {
+        Some(Some(b)) => doc["bph"] = toml_edit::value(i64::from(b)),
+        Some(None) => {
+            let calibre = doc.get("calibre").and_then(|i| i.as_str());
+            let rate = calibre
+                .and_then(|c| take::calibre_named(c, user))
+                .and_then(|c| crate::set_rate::calibre_rate(&c));
+            if let Some(b) = rate.filter(|_| crate::recorder::recorded_setup(dir).is_none()) {
+                return Err(format!(
+                    "{} has no {} that can be read to say Auto in, so it is read at its \
+                     calibre's {b} bph",
+                    dir.display(),
+                    take::RECORD
+                ));
+            }
+            take_out(doc, "bph");
+        }
+        None => {}
+    }
+    Ok(())
+}
+
+/// Put the calibre `name` into the session file `doc`, with its own wheels
+/// for one of the user's; empty takes it out.
+fn set_calibre(
+    doc: &mut toml_edit::DocumentMut,
+    name: &str,
+    user: &crate::calibre_store::UserCalibres,
+) {
+    use crate::calibre_store::{Catalog, Entry};
+    doc.remove("wheels");
+    if name.is_empty() {
+        take_out(doc, "calibre");
+        return;
+    }
+    doc["calibre"] = toml_edit::value(name);
+    if let Some(Entry::Custom(custom)) = Catalog::new(user).find(name) {
+        if !custom.wheels.is_empty() {
+            let mut t = toml_edit::Table::new();
+            for wheel in &custom.wheels {
+                t.insert(&wheel.name, toml_edit::value(wheel.period_s));
+            }
+            doc["wheels"] = toml_edit::Item::Table(t);
+        }
+    }
 }
 
 /// A take's session file, as written and to edit; none where it has none.
@@ -2798,7 +2997,6 @@ pub fn settings_of(
     w: &Watch,
     user: &crate::calibre_store::UserCalibres,
 ) -> bool {
-    use crate::calibre_store::{Catalog, Entry};
     let number = |doc: &toml_edit::DocumentMut, key: &str| {
         doc.get(key)
             .and_then(|i| i.as_float().or(i.as_integer().map(|n| n as f64)))
@@ -2806,17 +3004,7 @@ pub fn settings_of(
     let mut changed = false;
     if let Some(c) = w.calibre.as_deref().filter(|c| !c.is_empty()) {
         if doc.get("calibre").and_then(|i| i.as_str()) != Some(c) {
-            doc["calibre"] = toml_edit::value(c);
-            doc.remove("wheels");
-            if let Some(Entry::Custom(custom)) = Catalog::new(user).find(c) {
-                if !custom.wheels.is_empty() {
-                    let mut t = toml_edit::Table::new();
-                    for wheel in &custom.wheels {
-                        t.insert(&wheel.name, toml_edit::value(wheel.period_s));
-                    }
-                    doc["wheels"] = toml_edit::Item::Table(t);
-                }
-            }
+            set_calibre(doc, c, user);
             changed = true;
         }
     }
@@ -2864,7 +3052,7 @@ pub use reading::*;
 
 #[cfg(test)]
 #[path = "library_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 #[path = "library_take_over_tests.rs"]

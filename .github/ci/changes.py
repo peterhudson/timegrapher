@@ -1,11 +1,14 @@
 """Decide what a CI run needs: the full build and tests, part of them, or
 only the offline tests.
 
-  changes.py EVENT BASE HEAD [--regress CHECK]
+  changes.py EVENT BASE HEAD [--regress CHECK | --quick PART]
       prints full=true or full=false, then pages=true or pages=false, then
       packages= and the nextest/cargo package arguments (blank for the whole
       workspace). With --regress CHECK (engine, app or mcp), full is true only
-      when that corpus check is needed.
+      when that corpus check is needed. With --quick PART (1 or 2, a draft's
+      two quick jobs), also prints partition= and nextest's argument for that
+      half of the tests when they are the app's, which take too long for one
+      job; other tests all run in part 1, so full is then false in part 2.
 
 For a pull request CI checks out GitHub's merge commit, so BASE is HEAD^1
 (the base branch) and HEAD is HEAD: their diff is what merging would change.
@@ -96,6 +99,7 @@ NARROW = {
     "crates/timegrapher-mcp/": (("timegrapher-mcp", "timegrapher-cli"), ("mcp",)),
 }
 CHECKS = ("engine", "app", "mcp")
+QUICK_PARTS = ("1", "2")
 # Files of a narrow crate that another crate's code or tests read: a change
 # to one tests the whole workspace. Core's chart_scale.rs reads the app's
 # marks cases (the MCP renderer, which always runs, reads them too).
@@ -154,29 +158,36 @@ def changed(base, head):
     return rows
 
 
-def plan(event, changes, check=None):
+def plan(event, changes, check=None, part=None):
     """The lines changes.py prints, as {name: value}."""
     full = event != "pull_request" or not light(changes)
     scope = narrow(changes) if full and event == "pull_request" else None
     if check is not None and scope is not None:
         full = check in scope[1]
     packages = " ".join(f"-p {p}" for p in scope[0]) if scope else ""
-    return {"full": "true" if full else "false",
-            "pages": "true" if pages(changes) else "false",
-            "packages": packages}
+    lines = {"pages": "true" if pages(changes) else "false",
+             "packages": packages}
+    if part is not None:
+        split = "timegrapher-app" in packages
+        full = full and (split or part == QUICK_PARTS[0])
+        lines["partition"] = f"--partition slice:{part}/{len(QUICK_PARTS)}" if split else ""
+    return {"full": "true" if full else "false", **lines}
 
 
 def main(argv):
     args = argv[1:]
-    check = None
+    check = part = None
     if len(args) == 5 and args[3] == "--regress" and args[4] in CHECKS:
         check = args[4]
+        args = args[:3]
+    elif len(args) == 5 and args[3] == "--quick" and args[4] in QUICK_PARTS:
+        part = args[4]
         args = args[:3]
     if len(args) != 3:
         raise SystemExit(__doc__)
     event, base, head = args
     changes = changed(base, head) if event == "pull_request" else []
-    for name, value in plan(event, changes, check).items():
+    for name, value in plan(event, changes, check, part).items():
         print(f"{name}={value}")
 
 

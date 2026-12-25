@@ -151,6 +151,12 @@ impl Sheet {
 /// in the order they opened.
 const SHEETS_OPEN: &str = "sheets open";
 
+/// Whether a key pressed is for `layer`: as with a click, not while a
+/// sheet is open over it (#4230).
+pub fn takes_keys(ctx: &egui::Context, layer: egui::LayerId) -> bool {
+    ctx.memory(|m| m.allows_interaction(layer))
+}
+
 /// A masked stretch is hatched in the faint text colour: on the track at
 /// full strength, down the plot at [`MASK_WASH`] of it.
 pub const MASK_WASH: f32 = 0.35;
@@ -1474,11 +1480,11 @@ fn menu_was_open(ui: &Ui) -> bool {
 
 /// Return on a dialog's button row presses its default button. While a
 /// drop-down or menu is open Return is the menu's, and never reaches the
-/// dialog (#2377). Esc is the E-STOP alone (#3285): it never reaches a
-/// dialog.
+/// dialog (#2377); nor does it reach one behind another. Esc is the
+/// E-STOP alone (#3285): it never reaches a dialog.
 pub fn dialog_keys(ui: &Ui, buttons: &[DialogButton<'_>]) -> Option<usize> {
     let menu_was_open = menu_was_open(ui);
-    let free = ui.memory(|m| m.focused().is_none());
+    let free = ui.memory(|m| m.focused().is_none()) && takes_keys(ui.ctx(), ui.layer_id());
     let find = |role| {
         buttons
             .iter()
@@ -3271,26 +3277,55 @@ pub fn info_text(ui: &mut Ui, id: egui::Id, (caption, lines): (&str, &[String]),
     });
 }
 
-/// An Info panel's scrolling body, `id` its own: no taller than `max_h`,
-/// the room on screen, its bar always showing so what is below the edge
-/// is not missed, and opening at its top again whenever it was not drawn
-/// the pass before.
-pub fn info_scroll(ui: &mut Ui, id: egui::Id, max_h: f32, body: impl FnOnce(&mut Ui)) {
+/// A menu that lists every watch: `items` as tall as they are, or, in a
+/// window too low for them all, scrolled inside it, with a bar at rest to
+/// say there are more. It opens at its top each time.
+pub fn long_menu<R>(ui: &mut Ui, items: impl FnOnce(&mut Ui) -> R) -> R {
+    let margins = Frame::menu(ui.style()).total_margin().sum().y;
+    let room = ui.ctx().content_rect().height() - margins;
+    // egui keeps a menu to the height it first opened at; this lets it
+    // grow, as when a watch is added.
+    ui.set_max_height(room);
+    ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+    // Each item on one line, the menu as wide as its longest and the bar:
+    // a watch's name broke at its hyphen (#2129).
+    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+    // Items stop at the menu's own edge: one cut there, reaching past it,
+    // opened its submenu over the menu, having no room beside it.
+    ui.visuals_mut().clip_rect_margin = 0.0;
+    let id = ui.id().with("long menu");
+    let area = scroll(egui::ScrollArea::vertical())
+        .id_salt(id)
+        .max_height(room);
+    from_the_top(ui, id, area).show(ui, items).inner
+}
+
+/// `area`, kept as `id`, at its top again whenever it was not drawn the
+/// pass before.
+fn from_the_top(ui: &Ui, id: egui::Id, area: egui::ScrollArea) -> egui::ScrollArea {
     let pass = ui.ctx().cumulative_pass_nr();
     let last = ui.ctx().data_mut(|d| {
         let last = d.get_temp::<u64>(id);
         d.insert_temp(id, pass);
         last
     });
-    let mut area = scroll(egui::ScrollArea::vertical())
+    match last {
+        Some(l) if l + 1 >= pass => area,
+        _ => area.vertical_scroll_offset(0.0),
+    }
+}
+
+/// An Info panel's scrolling body, `id` its own: no taller than `max_h`,
+/// the room on screen, its bar always showing so what is below the edge
+/// is not missed, and opening at its top again whenever it was not drawn
+/// the pass before.
+pub fn info_scroll(ui: &mut Ui, id: egui::Id, max_h: f32, body: impl FnOnce(&mut Ui)) {
+    let area = scroll(egui::ScrollArea::vertical())
         .id_salt(id)
         .max_height(max_h)
         .auto_shrink([false, true])
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible);
-    if last.is_none_or(|l| l + 1 < pass) {
-        area = area.vertical_scroll_offset(0.0);
-    }
-    area.show(ui, body);
+    from_the_top(ui, id, area).show(ui, body);
 }
 
 /// Where an open Info panel drawn over a pane's body starts, in a pane

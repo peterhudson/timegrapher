@@ -393,3 +393,42 @@ fn a_test_cut_short_shows_its_last_positions_own_figures() {
     assert_eq!(app.read_to_before_end(), None);
     assert_eq!(app.sound_end_s(), app.strip_end_s());
 }
+
+/// What an opened take's last reading rests on, changed one after the
+/// other with the cards already read: the cards give the new figures at
+/// once, those of an engine that kept nothing (#4274). Another beat rate
+/// reads the sound again, tested with the takes just stopped.
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a clock made up for the test, not a take's"
+)]
+fn each_change_to_an_opened_take_shows_on_its_cards_at_once() {
+    let dir = take("changed", &entry("DU", ""));
+    let mut app = reopened(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    app.bench.take.average_s = 10.0;
+    type Change = (&'static str, fn(&mut TimegrapherApp));
+    let changes: [Change; 6] = [
+        ("Average Over", |a| a.bench.take.average_s = 20.0),
+        ("lift angle", |a| a.set_lift(45.0)),
+        ("mask", |a| a.set_masked(vec![(60.0, 100.0)])),
+        ("clock", |a| {
+            let clock = timegrapher_core::clock::ClockFit::fixed(50.0, 40.0);
+            a.put_take_clock(Some(clock), None);
+        }),
+        ("mask off", |a| a.set_masked(Vec::new())),
+        ("clock off", |a| a.put_take_clock(None, None)),
+    ];
+    let mut was = format!("{:?}", app.card_reading().expect("a reading"));
+    for (name, change) in changes {
+        change(&mut app);
+        let now = format!("{:?}", app.card_reading().expect("a reading"));
+        assert_ne!(now, was, "{name} moves nothing here");
+        let mut fresh = app.bench.recording.live.clone().unwrap();
+        fresh.set_max_beats(fresh.config().max_beats);
+        let fresh = app.stopped_reading(&fresh, app.bench.take.average_s);
+        assert_eq!(now, format!("{fresh:?}"), "{name}");
+        was = now;
+    }
+}

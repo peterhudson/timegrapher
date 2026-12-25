@@ -73,7 +73,7 @@ impl Options {
             calibre: m.calibre.as_deref(),
             escape_teeth: m.escape_teeth,
         }
-        .resolve_label_with(user)?;
+        .resolve_label_with(user);
         let manifest_name = inherited.calibre.as_ref().map(|c| c.name.clone());
         let train = if self.calibre.is_some() {
             Train {
@@ -82,6 +82,14 @@ impl Options {
             }
             .resolve_with(user)
             .map_err(|e| {
+                // A name several share is refused with those it names.
+                if self
+                    .calibre
+                    .as_deref()
+                    .is_some_and(|n| take::calibre_typed(n, user).is_err())
+                {
+                    return e;
+                }
                 // Retain the session command's existing actionable known-name list.
                 format!(
                     "{e}; known: {}",
@@ -1817,6 +1825,25 @@ pub(crate) fn set_rate_lines(s: &Session) -> Vec<String> {
     caveat_lines(s, |c| matches!(c, Caveat::SetRateDisagrees { .. }))
 }
 
+/// What a co-axial's columns are, in core's words (#4226): its amplitudes
+/// are estimates; its beat error is never the drop's; and each position
+/// and recording with no beat error, and why.
+pub(crate) fn coaxial_notes(s: &Session) -> Vec<String> {
+    use timegrapher_core::measure::Caveat;
+    let heard = s.readings.iter().filter(|r| r.measurement.watch_heard);
+    let caveats = || heard.clone().flat_map(|r| &r.measurement.caveats);
+    let whole = |c: &&Caveat| matches!(c, Caveat::CoaxialBeatError { why: None });
+    let mut lines: Vec<String> = timegrapher_core::measure::coaxial_estimate_note(caveats())
+        .map(String::from)
+        .into_iter()
+        .collect();
+    lines.extend(caveats().find(whole).and_then(|c| c.long(None)));
+    lines.extend(caveat_lines(s, |c| {
+        matches!(c, Caveat::CoaxialBeatError { why: Some(_) })
+    }));
+    lines
+}
+
 /// The `kept` caveats of the readings a watch was heard in, a line each:
 /// the position and recording, then core's sentence.
 fn caveat_lines(s: &Session, kept: fn(&timegrapher_core::measure::Caveat) -> bool) -> Vec<String> {
@@ -1851,6 +1878,9 @@ fn print_notes(s: &Session) {
     println!(
         "Readings leave out the settling time at the start of each position, as record's quick check does. That check uses the session file's settle_s (20 s when the file has none, as this summary does) and none of --settle, --bph, --lift, --calibre, a reading's own settle_s, measure_s, start_s, end_s, a clock log, card_ppm_fast or a restart in listening, so a reading that uses one of these can differ from it."
     );
+    for l in coaxial_notes(s) {
+        println!("{l}");
+    }
     if s.readings.iter().any(|r| r.measurement.calibrated) {
         println!("The sound card's clock is corrected in every reading not marked (card clock).");
     }
@@ -2863,6 +2893,7 @@ mod tests {
         let heard = Heard {
             first_s: Some(2.0),
             last_s: Some(2.0 + 151_200.0),
+            one_side: false,
             pauses: Vec::new(),
             lost: Vec::new(),
         };
