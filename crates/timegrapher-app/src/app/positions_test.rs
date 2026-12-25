@@ -743,7 +743,7 @@ impl TimegrapherApp {
         let lengths: Vec<f64> = if kind == guided::Kind::Complication {
             let t = self.bench.test.complication_saved.as_ref()?;
             t.stretches().iter().map(|s| s.2 - s.1).collect()
-        } else if !self.bench.test.positions_take {
+        } else if !self.bench.test.positions_take && !self.opened_poise_test() {
             // A plain take: the toolbar keeps the settings, for the next
             // test; its lengths are in the table's Duration (Hugh on
             // #1969: a 67 h take showed "67:29:10" as Each Position).

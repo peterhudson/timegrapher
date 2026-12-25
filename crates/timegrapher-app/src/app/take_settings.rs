@@ -46,6 +46,9 @@ pub(super) struct TakeSettings {
     /// masked when it was opened or last saved to, so a change can be
     /// asked about before it is thrown away. None for a microphone session.
     pub(super) opened_masks: Option<Vec<(f64, f64)>>,
+    /// The marks its session file held then, to tell whether another copy
+    /// of the app has changed them since (#3999). None where not known.
+    pub(super) file_marks: Option<super::session_marks::FileMarks>,
     /// The strip's Mask tool is on: dragging along it masks a stretch, and
     /// a click on a masked one brings it back.
     pub(super) masking: bool,
@@ -63,6 +66,9 @@ pub(super) struct TakeSettings {
     /// Where entries of that session file that say different things meet
     /// ([`super::session_marks::joins`]), to load with them.
     pub(super) pending_joins: Vec<f64>,
+    /// The Settle the take being opened was taken with, as it keeps it
+    /// (core `recorder::settle_kept`).
+    pub(super) pending_settle_s: Option<f64>,
     /// Where the positions of the recording being opened stop being read,
     /// as its session file ends them, to load with them.
     pub(super) pending_ends: session::Ends,
@@ -134,11 +140,13 @@ impl Default for TakeSettings {
             masked: Vec::new(),
             not_known: None,
             opened_masks: None,
+            file_marks: None,
             masking: false,
             opened_positions: None,
             carried_positions: None,
             pending_recorded: None,
             pending_joins: Vec::new(),
+            pending_settle_s: None,
             pending_ends: Default::default(),
             take_clock: None,
             take_clock_source: None,

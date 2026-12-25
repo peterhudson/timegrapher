@@ -351,6 +351,39 @@ impl TimegrapherApp {
         }
     }
 
+    /// The take a stopped session with no sound of its own was kept in:
+    /// none once it was listened on after, as no save holds what was heard
+    /// then (Felix 89 on #4065).
+    pub(super) fn kept_without_sound(&self) -> Option<PathBuf> {
+        let s = &self.bench.session;
+        let whole = !self.running() && s.unsaved_s() <= 0.0;
+        let none = whole && (s.recorder.as_ref()).is_some_and(|r| !r.keeps_sound());
+        s.saved_to().filter(|_| none).map(Path::to_path_buf)
+    }
+
+    /// Save Again on a session kept in `take` as its analysis alone: what
+    /// was changed since goes into its files, its analysis left as it is
+    /// (#4047). There is no sound to copy.
+    pub(super) fn save_kept_changes(&mut self, take: &Path) {
+        if self.moving_refuses(take) {
+            return;
+        }
+        let metadata = self.bench.session.metadata_snapshot(self.save_metadata());
+        self.note_settings();
+        self.keep_stand_notes();
+        let saved = (self.only_reads(take))
+            .map_or_else(|| self.kept_companions(), Err)
+            .and_then(|files| analysis_take::save_changes(take, &files));
+        if let Err(e) = saved {
+            return self.error(format!("Saving the changes failed: {e}"));
+        }
+        let secs = (self.bench.session.recorder.as_ref()).map_or(0.0, |r| r.duration_s());
+        self.done_msg(format!("Saved the changes in {}", take.display()));
+        self.run_after_save_command(take);
+        (self.bench.session).mark_saved(secs, take.to_path_buf(), metadata);
+        self.scan_library();
+    }
+
     /// Write the take `from` gives, on a thread of its own.
     fn write_kept(
         &mut self,
@@ -672,17 +705,22 @@ impl Kept {
 
 /// Keep block `b` in `session`'s recording: its sound written, and read
 /// as it comes by `kept`'s reading when the take is kept as its analysis
-/// alone.
+/// alone, at `bph` where that is the beat rate the Bench holds and no
+/// watch is heard in it yet.
 pub(super) fn keep_block(
     session: &mut crate::session::Session,
     kept: &Kept,
     b: &timegrapher_core::capture::Block,
+    bph: Option<u32>,
 ) -> Result<(), CaptureFailure> {
     // An error stops the queued sound being processed, and no later
     // input error replaces it.
     if let Some(r) = session.recorder.as_mut() {
         r.write(b)
             .map_err(|e| CaptureFailure::Recording(e.to_string()))?;
+    }
+    if let Some(k) = &kept.run {
+        k.held(bph);
     }
     match &kept.run {
         Some(k) if !k.push(&b.samples) => Err(CaptureFailure::Recording(

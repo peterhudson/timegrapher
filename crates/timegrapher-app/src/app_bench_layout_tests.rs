@@ -102,7 +102,7 @@ fn a_station_layout_that_cannot_be_read_costs_nothing_else() {
 }
 
 /// The settings as eframe keeps them: one string under a key.
-struct Kept(Option<String>);
+pub(super) struct Kept(pub(super) Option<String>);
 
 impl eframe::Storage for Kept {
     fn get_string(&self, _key: &str) -> Option<String> {

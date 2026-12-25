@@ -1,6 +1,7 @@
 //! Several benches (#1862, M6): each station's bench records, locks on to
 //! its own watch's beat and guards its own take, whether it shows or not.
 
+use super::keep_tests::one_window_frame;
 use super::tests::quiet_input;
 use super::*;
 use std::sync::mpsc::Sender;
@@ -1449,6 +1450,130 @@ fn a_move_keeps_what_its_station_has_not_saved() {
             assert!(toml.contains("CU") && toml.contains("2.5"), "{toml}");
         }
         assert_eq!(takes_of(&root, "Daytona"), [] as [PathBuf; 0]);
+        let _ = std::fs::remove_dir_all(&b);
+    }
+}
+
+/// The Keep Analysis Only just asked for waits while `station` saves,
+/// the window drawing on by itself to go on with it once that ends.
+fn waits_for_its_save(app: &mut TimegrapherApp, station: usize) {
+    // The save's end isn't read yet, so it is still being written.
+    app.keep_when_saved();
+    let ask = app.watches_view.keep_waiting.take();
+    assert!(ask.is_some() && app.bench.keeping.take_keep.is_none());
+    app.with_bench(station, |a| a.wait_for_save());
+    // Till the readings are done too: nothing else draws the window then.
+    let began = Instant::now();
+    while app.repaint_every().is_some() {
+        assert!(began.elapsed().as_secs() < 60, "still drawing by itself");
+        one_window_frame(app);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    app.watches_view.keep_waiting = ask;
+    assert!(app.repaint_every().is_some());
+}
+
+/// Keep Analysis Only saves sound a failed save left out of the take
+/// first, with no setting changed (#3983).
+#[test]
+fn keep_analysis_only_saves_the_sound_left_out_first() {
+    let b = base("keep-left-out");
+    let (root, _) = daytona_and_reverso(&b);
+    let mut app = two_benches();
+    app.use_library(Some(root.clone()));
+    let tx = listening(&mut app, 1, &b);
+    send_watch(&tx, 28_800, 6.0);
+    let daytona = root.join("Daytona").join(library::TAKES);
+    let hear = |a: &mut TimegrapherApp| while a.poll_for(Duration::from_secs(5)) > 0 {};
+    app.with_bench(1, |a| {
+        hear(a);
+        a.bench.take.watch = "Daytona".into();
+        a.save_into(&daytona);
+        a.wait_for_save();
+    });
+    let take = takes_of(&root, "Daytona").remove(0);
+    send_watch(&tx, 28_800, 9.0);
+    app.with_bench(1, |a| {
+        hear(a);
+        a.stop();
+        a.save_failed(Streamed::No, &take, "No space left".into());
+        a.bench.results.bg.stop_read = None;
+        assert!(a.unsaved_s() > 8.0 && !a.metadata_unsaved());
+    });
+    app.answer_take_ask(watches::Ask::Keep {
+        take: take.clone(),
+        bytes: 0,
+        sound: 0,
+    });
+    waits_for_its_save(&mut app, 1);
+    assert_eq!(app.with_bench(1, |a| a.unsaved_s()), Some(0.0));
+    one_window_frame(&mut app);
+    assert!(app.watches_view.keep_waiting.is_none());
+    assert!(app.bench.keeping.take_keep.is_some(), "{:?}", app.message);
+    let began = Instant::now();
+    while app.bench.keeping.take_keep.is_some() && began.elapsed().as_secs() < 120 {
+        app.poll_take_keep();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(checkpoint::is_kept(&take), "{:?}", app.message);
+    let _ = std::fs::remove_dir_all(&b);
+}
+
+/// Keep Analysis Only on a take its station, on show or not, has changes
+/// for saves them into it first, so the analysis kept has the lift angle
+/// set last. Where they can't be saved, it says so, the take keeps its
+/// sound and the station its change (#3983).
+#[test]
+fn keep_analysis_only_saves_what_its_station_has_not_saved() {
+    for (station, fails) in [(0, false), (1, false), (1, true)] {
+        let what = format!("station {station}, fails {fails}");
+        let b = base(&format!("keep-unsaved-{station}-{fails}"));
+        let (root, _) = daytona_and_reverso(&b);
+        let mut app = two_benches();
+        app.use_library(Some(root.clone()));
+        let tx = listening(&mut app, station, &b);
+        send_watch(&tx, 28_800, 12.0);
+        let daytona = root.join("Daytona").join(library::TAKES);
+        app.with_bench(station, |a| {
+            while a.poll_for(Duration::from_secs(5)) > 0 {}
+            a.bench.take.watch = "Daytona".into();
+            a.stop();
+            a.save_into(&daytona);
+            a.wait_for_save();
+            a.bench.results.bg.stop_read = None;
+            a.set_lift(53.0);
+            assert!(a.metadata_unsaved(), "{what}");
+            if fails {
+                // The recorder's own sound is gone: nothing to save from.
+                let _ = std::fs::remove_dir_all(a.recording_dir().unwrap());
+            }
+        });
+        let take = takes_of(&root, "Daytona").remove(0);
+        assert_eq!(filed(&take).2, 52.0, "{what}");
+        app.message = None;
+        app.answer_take_ask(watches::Ask::Keep {
+            take: take.clone(),
+            bytes: 0,
+            sound: 0,
+        });
+        assert!(app.watches_view.keep_waiting.is_some(), "{what}");
+        if !fails {
+            waits_for_its_save(&mut app, station);
+        }
+        one_window_frame(&mut app);
+        assert!(app.watches_view.keep_waiting.is_none(), "{what}");
+        assert_eq!(app.bench.keeping.take_keep.is_none(), fails, "{what}");
+        let began = Instant::now();
+        while app.bench.keeping.take_keep.is_some() && began.elapsed().as_secs() < 120 {
+            app.poll_take_keep();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let said = app.message.clone().unwrap();
+        assert_eq!(said.1, fails, "{what}: {said:?}");
+        assert_eq!(checkpoint::is_kept(&take), !fails, "{what}: {said:?}");
+        assert_eq!(filed(&take).2, if fails { 52.0 } else { 53.0 }, "{what}");
+        let left = app.with_bench(station, |a| a.metadata_unsaved());
+        assert_eq!(left, Some(fails), "{what}");
         let _ = std::fs::remove_dir_all(&b);
     }
 }

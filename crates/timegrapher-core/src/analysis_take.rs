@@ -1661,6 +1661,24 @@ pub fn save(dest: &Path, companions: &[(String, Vec<u8>)], stored: &Stored) -> i
     save_with(dest, companions, stored, &disk)
 }
 
+/// Put `files`, the session files of the take `take` kept with [`save`],
+/// in place of those there, each whole and only where it differs; its
+/// `analysis/` stays as it is (#4047). A note written on the take since
+/// stays, as at every save ([`crate::take_note::carried`]).
+pub fn save_changes(take: &Path, files: &[(String, Vec<u8>)]) -> Result<(), String> {
+    for (name, bytes) in files {
+        let file = take.join(name);
+        let bytes = match name == crate::take::MANIFEST {
+            true => crate::take_note::carried(take, bytes).map_err(|e| e.to_string())?,
+            false => bytes.clone(),
+        };
+        if !fs::read(&file).is_ok_and(|b| b == bytes) {
+            crate::library::write_atomic(&file, &bytes)?;
+        }
+    }
+    Ok(())
+}
+
 /// [`save`], writing to the disk with `sync`.
 fn save_with(
     dest: &Path,
@@ -1677,7 +1695,7 @@ fn save_with(
     let parent = dest
         .parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no folder to save in"))?;
-    fs::create_dir_all(parent)?;
+    crate::library::make_dir_in_place(parent)?;
     let name = dest
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no name to save under"))?;
@@ -2335,6 +2353,10 @@ mod tests {
                 },
             ),
         ];
+        // A watch that went is not made again (#3989).
+        let gone = dir.join("a watch");
+        assert!(save(&gone.join("takes").join("kept"), &companions, &s).is_err());
+        assert!(!gone.exists());
         for (what, sync) in cases {
             let dest = dir.join(format!("kept-{}", what.replace(' ', "-")));
             let err = save_with(&dest, &companions, &s, &sync).unwrap_err();

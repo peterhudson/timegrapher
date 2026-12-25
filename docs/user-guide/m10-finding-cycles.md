@@ -55,9 +55,11 @@ and its cycle is what Cycle folds (chapter 12).
    simulated range".
 
 5. **Listed** when the false-alarm chance is under 1% across the whole
-   search (the dashed line in Periods), the cycle explains at least 0.5%
-   of the series' variation, and it passes Holm's correction with every
-   other test of the take (M9).
+   search (the dashed line in Periods) and it passes Holm's correction
+   with every other test of the take (M9). An amplitude or beat error
+   cycle must also explain at least 0.5% of the series' variation; a rate
+   cycle must be big enough not to read as 0: 0.05 s/d, or 0.0005 ms of
+   beat timing when it is under 30 s.
 
 6. **Fold and take off.** The strongest period is refined, the series is
    folded at it (the median at each point of the turn), that average

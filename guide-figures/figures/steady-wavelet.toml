@@ -6,7 +6,7 @@ actions = [["sleep", 150]]
 
 # 1 bursts along one period, 2 the empty edge, 3 bright cells at long
 # periods, 4 the key, 5 a wheel's name.
-marks = [[1, 1110, 510], [2, 200, 300], [3, 1290, 210], [4, 535, 1009], [5, 1793, 420]]
+marks = [[1, 1110, 510], [2, 200, 300], [3, 1180, 232], [4, 535, 1009], [5, 1793, 425]]
 
 layout = "SteadyWavelet"
 

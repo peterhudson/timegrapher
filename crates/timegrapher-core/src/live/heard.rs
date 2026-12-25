@@ -483,10 +483,10 @@ impl LiveAnalyzer {
         } else {
             0.0
         };
-        let clipped_beats = self.clipped.partition_point(|&t| t <= end_s)
+        let clipped_beats = self.clipped.partition_point(|&t| t < end_s)
             - self
                 .clipped
-                .partition_point(|&t| t < self.beats.get(lo).map_or(end_s, |b| b.time));
+                .partition_point(|&t| t < self.beats.get(lo).map_or(end_s, |b| b.time.min(end_s)));
         Stretch {
             holes,
             listened_s,

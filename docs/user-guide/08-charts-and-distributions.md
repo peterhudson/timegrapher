@@ -122,8 +122,8 @@ and a low amplitude, or a rate that jumps between two values.
 A pane too short for every plot names those it leaves out in a grey chip under the first plot's title, such as "Beat Error not shown: no room"; hover the chip for what to do.
 
 **In the picture** are the first 12 hours of the run in the Charts
-picture: 4317 rate readings, median −67.4 s/d, the middle 80% from
-−77.5 to −56.3 s/d. From the bottom to about the 90% line the points
+picture: 4317 rate readings, median −67.5 s/d, the middle 80% from
+−77.4 to −56.4 s/d. From the bottom to about the 90% line the points
 lie along the dashed line: one steady rate with random scatter. Above
 it they bend away to the right: a tail of fast readings that one steady
 state doesn't give. Readings Over Time (chapter 10) shows where much of
