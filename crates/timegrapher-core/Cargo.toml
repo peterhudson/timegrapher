@@ -32,6 +32,10 @@ name = "wheel_lines"
 name = "every_reader_stale_files"
 
 [[test]]
+name = "kept_input_opens"
+required-features = ["capture"]
+
+[[test]]
 name = "library_reading_inputs"
 
 [[test]]

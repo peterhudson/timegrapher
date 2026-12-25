@@ -716,6 +716,63 @@ fn a_chart_labels_no_time_before_the_start() {
     assert_eq!(chart_time_label(9.4, 0.2, &r), "0:09.4");
 }
 
+/// A move of the Watches folder that fails says why under its button too,
+/// not only in the status bar behind Settings, until another is pressed
+/// (#3908).
+#[test]
+fn a_failed_move_is_said_under_its_button() {
+    let base = std::env::temp_dir().join(format!("tg-app-move-failed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (root, full) = (base.join("here"), base.join("full"));
+    drop(library::Library::create(&root).unwrap());
+    std::fs::create_dir_all(&full).unwrap();
+    std::fs::write(full.join("notes.txt"), "mine").unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.use_library(Some(root.clone()));
+    app.open_settings(Tab::General);
+    let ctx = themed();
+    let text = |app: &mut TimegrapherApp| {
+        // A window tall enough for the whole page.
+        let input = egui::RawInput::default;
+        let _ = ctx.run(input(), |ctx| app.settings_window(ctx));
+        let out = ctx.run(input(), |ctx| app.settings_window(ctx));
+        format!("{:?}", out.shapes)
+    };
+    app.move_library(root.clone(), full);
+    let t = Instant::now();
+    while app.library_moving.is_some() && t.elapsed().as_secs() < 30 {
+        app.poll_library_move(&ctx);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(library::Library::is_library(&root), "left where it was");
+    let failed = "Your watches couldn't be moved: ";
+    let drawn = text(&mut app);
+    assert!(drawn.contains(failed), "{drawn}");
+    // Pressed again, and refused for a take being read: no folder is asked.
+    app.watches_view.take_readings.set_now(Some(root.join("t")));
+    app.library_action(settings_window::LibraryAction::Move);
+    app.watches_view.take_readings.set_now(None);
+    assert!(!text(&mut app).contains(failed));
+    // Nor is it there when Settings is opened again.
+    app.library_move_failed = Some(failed.into());
+    app.open_settings(Tab::General);
+    assert!(!text(&mut app).contains(failed));
+    // A move that left something behind says so there too, and so does one
+    // that stopped.
+    for left in [Some("Some of it is still there."), None] {
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.library_moving = Some((root.clone(), rx));
+        if let Some(why) = left {
+            tx.send(Ok(Some(why.into()))).unwrap();
+        }
+        drop(tx);
+        app.poll_library_move(&ctx);
+        let why = left.unwrap_or("Moving your watches stopped without finishing.");
+        assert!(text(&mut app).contains(why), "{why}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Settings' Library section reads the library at the folder chosen,
 /// draws what it holds, moves it and keeps using it where it went,
 /// and the choice is kept between runs.
@@ -2075,6 +2132,52 @@ fn the_apps_own_settings_file_is_kept_and_opened() {
     let after = drawn(Vec::new());
     assert!(!after.contains("couldn't be read"), "{after}");
     assert!(after.contains("Set Up the Microphone"), "{after}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// While the settings can't be saved the status bar says so, and why once
+/// clicked; it goes with the first save that works (#4057).
+#[test]
+fn settings_that_cannot_be_saved_are_said_until_they_are() {
+    use bench_layout_tests::Kept;
+    let dir = std::env::temp_dir().join(format!("otg-refused-settings-{}", std::process::id()));
+    let _ = std::fs::remove_file(&dir);
+    std::fs::write(&dir, "in its folder's place").unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.settings_file = Some(dir.join("settings.json"));
+    let ctx = themed();
+    let bar = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
+        let input = egui::RawInput { events, ..screen() };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.status_notices(ui));
+        });
+        painted_at(&out)
+    };
+    let chip = "Settings Not Saved…";
+    let shown = |drawn: &[(String, egui::Pos2)], s: &str| drawn.iter().any(|(t, _)| t.contains(s));
+    assert!(!shown(&bar(&mut app, Vec::new()), chip));
+    eframe::App::save(&mut app, &mut Kept(None));
+    let drawn = bar(&mut app, Vec::new());
+    let pos = drawn.iter().find(|(t, _)| t == chip).expect("said").1 + Vec2::splat(4.0);
+    let button = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    bar(
+        &mut app,
+        vec![egui::Event::PointerMoved(pos), button(true), button(false)],
+    );
+    bar(&mut app, Vec::new());
+    let drawn = bar(&mut app, Vec::new());
+    assert!(
+        shown(&drawn, "may be missing at the next start"),
+        "{drawn:?}"
+    );
+    std::fs::remove_file(&dir).unwrap();
+    eframe::App::save(&mut app, &mut Kept(None));
+    assert!(!shown(&bar(&mut app, Vec::new()), chip), "saved since");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

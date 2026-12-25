@@ -70,6 +70,7 @@ fn a_note_is_refused_on_a_take_being_kept_and_a_failed_write_says_so() {
     let (mut app, base, take) = with_take("refused");
     app.bench.keeping.take_keep = Some((
         take.clone(),
+        String::new(),
         AnalysisSave {
             rx: std::sync::mpsc::channel().1,
             progress: Default::default(),

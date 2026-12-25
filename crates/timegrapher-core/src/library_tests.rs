@@ -1380,7 +1380,10 @@ fn takes_are_moved_deleted_added_and_replaced() {
     )
     .unwrap();
     fs::write(kept.join("session.toml"), "audio = false\n").unwrap();
-    assert!(lib.put_kept(&second, &kept).unwrap().is_none());
+    assert!(lib
+        .put_kept(&second, &kept, &take_stamp(&second))
+        .unwrap()
+        .is_none());
     assert!(crate::analysis_take::is_analysis_only(&second));
     assert!(!kept.exists());
     assert_eq!(fs::read_dir(b.join(TAKES)).unwrap().count(), 2);
@@ -1658,10 +1661,33 @@ fn only_a_kept_take_beside_it_replaces_a_take() {
     let not_kept = t.with_file_name(".not-kept");
     fs::create_dir_all(&not_kept).unwrap();
     for kept in [&elsewhere, &not_kept] {
-        let e = lib.put_kept(&t, kept).unwrap_err();
+        let e = lib.put_kept(&t, kept, &take_stamp(&t)).unwrap_err();
         assert!(e.contains("is not a kept take beside it"), "{e}");
         assert!(t.join("take_part01-001.flac").is_file() && kept.exists());
     }
+    // So is a take changed since it was read, its session file or its
+    // sound, and one put in its place: nothing of it is deleted (#4094).
+    let session = fs::read_to_string(t.join("session.toml")).unwrap();
+    let whole = crate::analysis_take::kept_beside(&t);
+    let changes: [&dyn Fn(); 3] = [
+        &|| fs::write(t.join("session.toml"), format!("{session}# Noted.\n")).unwrap(),
+        &|| fs::write(t.join("take_part01-001.flac"), "other sound").unwrap(),
+        &|| {
+            fs::rename(&t, elsewhere.join("moved")).unwrap();
+            take(&t, &[("other.flac", "DD")], 1, "2026-10-21T17:00:00Z");
+        },
+    ];
+    for change in changes {
+        let read = take_stamp(&t);
+        kept_at(&whole);
+        change();
+        let now = reading_stamp(&t);
+        let e = lib.put_kept(&t, &whole, &read).unwrap_err();
+        assert!(e.contains("while its sound was read"), "{e}");
+        assert!(reading_stamp(&t) == now && !whole.exists());
+    }
+    fs::remove_dir_all(&t).unwrap();
+    fs::rename(elsewhere.join("moved"), &t).unwrap();
     // A take outside the library is refused though its kept take is
     // beside it, and neither is touched.
     let outside = elsewhere.join("2026-10-20 10.00 Dial Up");
@@ -1673,7 +1699,9 @@ fn only_a_kept_take_beside_it_replaces_a_take() {
     );
     let beside = elsewhere.join(".kept");
     kept_at(&beside);
-    let e = lib.put_kept(&outside, &beside).unwrap_err();
+    let e = lib
+        .put_kept(&outside, &beside, &take_stamp(&outside))
+        .unwrap_err();
     assert!(e.contains("is not a take of these watches"), "{e}");
     assert!(outside.join("take_part01-001.flac").is_file() && beside.exists());
     assert!(!is_positions_test(&t));
@@ -1999,7 +2027,7 @@ fn a_failed_swap_never_loses_the_sound_or_hides_where_it_is() {
     let sound = |p: &Path| p.join("take_part01-001.flac").is_file();
     let run = |lib: &mut Library, fail: &[usize]| {
         FAIL.with(|f| *f.borrow_mut() = (fail.to_vec(), 0));
-        lib.put_kept_with(&t, &kept, &failing())
+        lib.put_kept_with(&t, &kept, &take_stamp(&t), &failing())
     };
 
     // Steps: 1 the take aside, 2 the kept take in, 3 the old sound deleted.
@@ -2027,7 +2055,7 @@ fn a_failed_swap_never_loses_the_sound_or_hides_where_it_is() {
     assert!(e.ends_with(&step), "{e}");
     assert!(!t.exists() && sound(&aside) && kept.exists());
     // A retry deletes nothing and names the folder again.
-    let e = lib.put_kept(&t, &kept).unwrap_err();
+    let e = lib.put_kept(&t, &kept, &take_stamp(&t)).unwrap_err();
     assert!(e.contains(&aside.display().to_string()), "{e}");
     assert!(
         e.ends_with(&format!("Move that folder back to {} first.", t.display())),
@@ -2037,7 +2065,7 @@ fn a_failed_swap_never_loses_the_sound_or_hides_where_it_is() {
     // Moved back by hand, the swap goes through.
     fs::rename(&aside, &t).unwrap();
     lib.scan();
-    assert_eq!(lib.put_kept(&t, &kept).unwrap(), None);
+    assert_eq!(lib.put_kept(&t, &kept, &take_stamp(&t)).unwrap(), None);
     assert!(crate::analysis_take::is_analysis_only(&t) && !aside.exists() && !kept.exists());
 
     // Deleting the old sound fails: the kept take is in place, and what's
@@ -2638,7 +2666,7 @@ fn a_take_being_recorded_is_not_renamed_moved_deleted_or_replaced() {
     )
     .unwrap();
     fs::write(kept.join("session.toml"), "audio = false\n").unwrap();
-    refused(lib.put_kept(&t, &kept).unwrap_err());
+    refused(lib.put_kept(&t, &kept, &take_stamp(&t)).unwrap_err());
     assert!(!crate::analysis_take::is_analysis_only(&t));
     assert_eq!(files(&t), before);
     assert!(lib.find("Daytona").unwrap().takes.is_empty());
@@ -2704,7 +2732,7 @@ fn a_crashed_recordings_lock_file_goes_with_its_take() {
     fs::create_dir_all(&analysis).unwrap();
     fs::write(analysis.join(crate::analysis_take::HEADER), "{}").unwrap();
     fs::write(kept.join("session.toml"), "audio = false\n").unwrap();
-    assert_eq!(lib.put_kept(&t, &kept).unwrap(), None);
+    assert_eq!(lib.put_kept(&t, &kept, &take_stamp(&t)).unwrap(), None);
     assert_eq!(locks(&a), 0, "replaced");
     lib.delete_take(&t).unwrap();
 

@@ -58,7 +58,8 @@ class DraftRule(unittest.TestCase):
             if name in summaries:
                 # It reads the build's result and the parts', which are
                 # "skipped" on a draft: run there, it would fail on them.
-                self.assertEqual(rule, "${{ !cancelled() && needs.mode.outputs.full == 'true' }}")
+                full = "windows" if name == "test-windows-result" else "full"
+                self.assertEqual(rule, "${{ !cancelled() && needs.mode.outputs.%s == 'true' }}" % full)
                 self.assertRegex(text, r"(?m)^    needs: \[mode, ")
                 continue
             if name in parts:
@@ -74,10 +75,24 @@ class DraftRule(unittest.TestCase):
                                        " && needs.mode.outputs.macos_tested_at == '' }}")
                 self.assertRegex(text, r"(?m)^    needs: mode$", name)
                 continue
+            if name == "test-windows-build":
+                # The full-suite rule, and when started for Windows alone.
+                self.assertEqual(rule, FULL.replace("outputs.full", "outputs.windows"))
+                self.assertRegex(text, r"(?m)^    needs: mode$", name)
+                continue
             # A job with no `if`, or one that reads the event's draft
             # state, would run on a draft.
             self.assertIn(rule, ("*full-suite", f"&full-suite {FULL}"), name)
             self.assertRegex(text, r"(?m)^    needs: mode$", name)
+
+    def test_only_a_run_by_hand_can_ask_for_windows_alone(self):
+        # Off by default; a pull request and a push have no inputs, so
+        # there both outputs are the script's `full`.
+        self.assertIn("      windows_only:\n        description: Only Windows's tests\n"
+                      "        type: boolean\n        default: false\n", WORKFLOW)
+        mode = jobs()["mode"]
+        self.assertIn("      full: ${{ !inputs.windows_only && steps.mode.outputs.full }}\n", mode)
+        self.assertIn("      windows: ${{ steps.mode.outputs.full }}\n", mode)
 
     def test_mode_reads_the_pull_request_live(self):
         # The event's draft state and head can be a few seconds old (#2368):

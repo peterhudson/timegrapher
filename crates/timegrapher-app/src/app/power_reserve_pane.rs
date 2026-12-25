@@ -10,6 +10,13 @@ const RESERVE_INFO_HINT: &str = "Info: the run in full, where its take is kept, 
 /// A run's hours to be read, here or in the background.
 pub(super) type ReadHours = Box<dyn FnOnce() -> Option<power_reserve::Results> + Send>;
 
+/// The beats, clock and breaks a run is read on.
+type ReserveInputs = (
+    BeatLog,
+    Option<timegrapher_core::clock::ClockFit>,
+    Vec<timegrapher_core::breaks::Break>,
+);
+
 impl TimegrapherApp {
     /// The Power Reserve pane's toolbar: its settings, its "?" naming the
     /// position card as captioned, and its Info button pinned at the right.
@@ -402,7 +409,7 @@ impl TimegrapherApp {
             return;
         }
         self.bench.test.reserve_read_s = now;
-        let beat_s = power_reserve::beat_s(self.reserve_bph());
+        let beat_s = self.reserve_beat_s();
         let Some(live) = self.bench.recording.live.as_ref() else {
             return;
         };
@@ -465,14 +472,17 @@ impl TimegrapherApp {
         }
     }
 
-    /// The beat rate the running test reads its beats at, held in the
-    /// test from the session's locks ([`reserve::Test::hold_bph`], #2496).
-    fn reserve_bph(&mut self) -> Option<u32> {
-        let t = self.bench.test.reserve.as_mut()?;
-        match self.bench.recording.live.as_ref() {
-            Some(live) => t.hold_bph(live.beats(), live.bph()),
-            None => t.bph,
+    /// One beat, seconds, as the running test's runs are read
+    /// ([`reserve::Test::run_beat_s`]), its rates held from the session's
+    /// locks first ([`reserve::Test::hold_bph`], #2496).
+    fn reserve_beat_s(&mut self) -> f64 {
+        let Some(t) = self.bench.test.reserve.as_mut() else {
+            return power_reserve::beat_s(None);
+        };
+        if let Some(live) = self.bench.recording.live.as_ref() {
+            t.hold_bph(live.beats(), live.bph());
         }
+        t.run_beat_s()
     }
 
     /// What a running Power Reserve Test is read on: its beats at the
@@ -481,16 +491,14 @@ impl TimegrapherApp {
     /// chart's hours and a plan Cycle's visits read the same (Norm 246).
     /// An opened take, or one just stopped once read whole, is on the clock
     /// its cards are, never one left from listening (Norm 263 on #4069).
-    pub(super) fn reserve_inputs(
-        &self,
-    ) -> Option<(
-        BeatLog,
-        Option<timegrapher_core::clock::ClockFit>,
-        Vec<timegrapher_core::breaks::Break>,
-    )> {
+    pub(super) fn reserve_inputs(&self) -> Option<ReserveInputs> {
+        self.reserve_inputs_of(self.bench.recording.live.as_ref()?)
+    }
+
+    /// [`Self::reserve_inputs`] from `live`'s beats.
+    pub(super) fn reserve_inputs_of(&self, live: &LiveAnalyzer) -> Option<ReserveInputs> {
         let bph = self.bench.test.reserve.as_ref().and_then(|t| t.bph);
-        let log = (self.bench.recording.live.as_ref())
-            .and_then(|l| steady::log_of_at(l, bph.or(l.bph())))?;
+        let log = steady::hours_log(live, bph.or(live.bph()))?;
         let whole = self.bench.take.take_breaks.is_some() || self.stopped_take().is_some();
         let fit = (self.bench.recording.clock_track.as_ref())
             .filter(|_| !whole)
@@ -721,7 +729,7 @@ impl TimegrapherApp {
 
     /// The ended test's results, hour by hour as `timegrapher session`
     /// reads each stretch, with room in the pane for its charts and table.
-    fn finish_reserve(&mut self) {
+    pub(super) fn finish_reserve(&mut self) {
         self.reserve_stand_ends();
         if let Some(e) = self.bench.test.reserve.as_ref().and_then(|t| t.ending) {
             applog::info(&format!("power reserve test ended: {}", e.text()));
@@ -780,7 +788,7 @@ impl TimegrapherApp {
     /// of the watch. The one rule for a failed recording, a failed input
     /// (#1380, #1882) and a stand that can't turn the watch back (#3738).
     fn reserve_ended_by(&mut self, ending: power_reserve::Ending) {
-        let beat_s = power_reserve::beat_s(self.reserve_bph());
+        let beat_s = self.reserve_beat_s();
         let Some(t) = self.bench.test.reserve.as_mut() else {
             return;
         };
@@ -893,10 +901,19 @@ impl TimegrapherApp {
         let Some(t) = self.bench.test.reserve.as_mut() else {
             return;
         };
-        (t.unwritten, t.owed) = (None, false);
         let Some(r) = t.results.clone() else {
+            (t.unwritten, t.owed) = (None, false);
             return;
         };
+        self.write_run_into(take, r);
+    }
+
+    /// [`Self::write_reserve_into`] of `r`, the run as `take` has it.
+    pub(super) fn write_run_into(&mut self, take: PathBuf, r: power_reserve::Results) {
+        let Some(t) = self.bench.test.reserve.as_mut() else {
+            return;
+        };
+        (t.unwritten, t.owed, t.new_run) = (None, false, false);
         let r = r.on_sound(|s| self.bench.session.sound_of(s));
         match power_reserve::write(&take, &r) {
             Ok(()) => {

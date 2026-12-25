@@ -45,7 +45,13 @@ on:
     # The default three, plus marking a draft ready, which starts the full
     # suite. Not converted_to_draft (the comment above).
     types: [opened, synchronize, reopened, ready_for_review]
+  # By hand, on a branch: everything, or Windows's tests alone.
   workflow_dispatch:
+    inputs:
+      windows_only:
+        description: Only Windows's tests
+        type: boolean
+        default: false
 
 # A newer push to a PR cancels that PR's run still in progress, so runners go
 # to the PR's newest head only. Main's push run is never cancelled: it
@@ -66,7 +72,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      full: ${{ steps.mode.outputs.full }}
+      full: ${{ !inputs.windows_only && steps.mode.outputs.full }}
+      # As `full`, and also when started by hand for Windows alone.
+      windows: ${{ steps.mode.outputs.full }}
       quick: ${{ steps.mode.outputs.quick }}
       linux_regress: ${{ steps.runner.outputs.regress }}
       linux_regress_heavy: ${{ steps.runner.outputs.heavy }}
@@ -153,10 +161,8 @@ jobs:
       matrix:
         os: [windows-latest]
         part: [build]
-    # Every job below but `quick` runs only off a draft (the comment at the
-    # top), and this anchor names the rule for all of them.
     needs: mode
-    if: &full-suite ${{ needs.mode.outputs.full == 'true' }}
+    if: ${{ needs.mode.outputs.windows == 'true' }}
     runs-on: ${{ matrix.os }}
     # Time limits count from when a runner starts the job, not the queue, and
     # sit well above the slowest run so a hung job fails within the hour
@@ -408,7 +414,7 @@ jobs:
   test-windows-result:
     name: test (${{ matrix.os }} ${{ matrix.half }})
     needs: [mode, test-windows-build, test-windows]
-    if: ${{ !cancelled() && needs.mode.outputs.full == 'true' }}
+    if: ${{ !cancelled() && needs.mode.outputs.windows == 'true' }}
     strategy:
       matrix:
         os: [windows-latest]
@@ -440,8 +446,10 @@ jobs:
       matrix:
         os: [ubuntu-24.04]
         part: [build]
+    # Every job but `quick` runs only off a draft (the comment at the
+    # top), and this anchor names the rule for all but Windows's.
     needs: mode
-    if: *full-suite
+    if: &full-suite ${{ needs.mode.outputs.full == 'true' }}
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read

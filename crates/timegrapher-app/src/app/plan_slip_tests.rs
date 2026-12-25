@@ -257,6 +257,43 @@ fn a_timed_cycle_whose_turn_fails_stops_the_plan() {
     assert!(visits[0].counts());
 }
 
+/// A Dynamic Poise step whose stand can't reach a stop stops the plan: the
+/// card's own 6 is back, though it shows ten positions while the watch is
+/// at the 45° stop the stand left it at, and six once another is picked
+/// (Walter 297 on #4107).
+#[test]
+fn a_poise_steps_failed_turn_puts_the_cards_6_back() {
+    let poise = super::super::plan_cards::kinds((5.0, 20.0))
+        .into_iter()
+        .find(|s| matches!(s, Step::DynamicPoise { .. }))
+        .unwrap();
+    let plan = Plan {
+        name: "Poise".into(),
+        steps: vec![poise],
+    };
+    let mut b = bench("poise-fails", &[plan]);
+    open_fakes_failing_at(&b.log, Position::CrownLeft.core());
+    b.app.start_plan_at(T0);
+    b.until(T0, "the test began", |a| a.guided_running());
+    assert!(b.app.bench.test.ten_positions, "at 10 for its stops");
+    for _ in 0..200 {
+        if !b.app.running() {
+            break;
+        }
+        hear_run(&mut b, 1, 0, T0);
+        b.app.guided_follow();
+        b.app.follow_stand();
+    }
+    stopped(&mut b);
+    assert!(message(&b).starts_with("The plan stopped\nThe stand couldn't turn the watch: "));
+    assert!(!b.app.bench.test.ten_positions, "its own 6 is back");
+    assert!(!b.app.settings().ten_positions);
+    assert_eq!(b.app.shown_position(), Position::Up7h30);
+    assert!(b.app.card_ten(), "a place for the 45° stop it shows");
+    b.app.pick_position(Position::DialUp);
+    assert!(!b.app.card_ten(), "six again");
+}
+
 /// Until the watch stops, two slips in a row end the turns but not the
 /// run: its running time stays true (Hugh 211, ruling 1).
 #[test]
