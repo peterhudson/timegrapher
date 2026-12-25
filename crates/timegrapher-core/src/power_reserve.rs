@@ -414,7 +414,12 @@ pub fn beat_s(bph: Option<u32>) -> f64 {
 /// make no runs and an old run ends the test as stopped. So the test keeps
 /// the rate under which the watch was heard last: the rate given, else
 /// the first lock, moved to a new lock only when the beats read at it have
-/// a later latest run than at the rate held (a tie keeps the held rate).
+/// a later latest run than at the rate held, or as late a one and all the
+/// beats so far come nearer to one beat apart at it (#4074: a watch's beats
+/// make runs at slower rates than its own too, one guessed from handling
+/// it among them). Else the held rate stays. Another watch put on in the
+/// test, heard for longer than the first, can take the rate over so: no
+/// one rate is right for such a test (Norm 262 on #4074).
 /// With no lock (Auto let go after a stop, #1394) the held rate stays.
 /// It reads the beats at both rates as they come in, each only once
 /// (#1892).
@@ -439,16 +444,17 @@ impl TestRate {
         if held.is_none() {
             *held = lock;
         }
-        let at_held = self.at_held.update(beats, beat_s(*held));
+        let at_held = self.at_held.carried(beats, beat_s(*held));
         if let Some(l) = lock.filter(|&l| Some(l) != *held) {
-            let at_lock = self.at_lock.update(beats, beat_s(Some(l)));
-            if at_lock.last_s > at_held.last_s {
+            let at_lock = self.at_lock.carried(beats, beat_s(Some(l)));
+            let (to_lock, to_held) = (at_lock.closed.last_s, at_held.closed.last_s);
+            if to_lock > to_held || to_lock == to_held && at_lock.off < at_held.off {
                 *held = Some(l);
                 std::mem::swap(&mut self.at_held, &mut self.at_lock);
-                return (*held, at_lock);
+                return (*held, at_lock.closed);
             }
         }
-        (*held, at_held)
+        (*held, at_held.closed)
     }
 }
 
@@ -479,6 +485,9 @@ pub struct Hearing {
     closed: Heard,
     /// The run still open: its first and last good beats, and how many.
     run: Option<(f64, f64, usize)>,
+    /// How far the good beats are from one beat after the one before, in
+    /// beats, added up: one that starts a run counts as a whole beat.
+    off: f64,
 }
 
 impl Hearing {
@@ -492,6 +501,11 @@ impl Hearing {
     /// What the beats heard in `beats` (in time order) at `beat_s` seconds
     /// a beat put the run at, as [`heard`] reads it.
     pub fn update(&mut self, beats: &[Beat], beat_s: f64) -> Heard {
+        self.carried(beats, beat_s).closed
+    }
+
+    /// [`Self::update`], all it holds with every beat read.
+    fn carried(&mut self, beats: &[Beat], beat_s: f64) -> Hearing {
         let time = |b: &Beat| b.time;
         let last = self.settled.checked_sub(1).and_then(|i| beats.get(i));
         let kept = self.beat_s == beat_s
@@ -514,7 +528,7 @@ impl Hearing {
         let mut out = self.clone();
         out.read(&beats[to..]);
         close(out.run, &mut out.closed);
-        out.closed
+        out
     }
 
     /// Carry the runs on through `beats`, the next ones in time order.
@@ -528,8 +542,12 @@ impl Hearing {
                 continue;
             }
             self.run = match self.run {
-                Some((a, l, n)) if b.time - l <= gap => Some((a, b.time, n + 1)),
+                Some((a, l, n)) if b.time - l <= gap => {
+                    self.off += ((b.time - l) / self.beat_s - 1.0).abs();
+                    Some((a, b.time, n + 1))
+                }
                 open => {
+                    self.off += 1.0;
                     close(open, &mut self.closed);
                     Some((b.time, b.time, 1))
                 }
@@ -1956,6 +1974,140 @@ mod tests {
         let b = beats(0.0, 700.0, 0.125, 1.0);
         let locks = [(Some(28_800), 400.0), (Some(14_400), 699.0)];
         assert_eq!(held_through(&b, &locks), [Some(28_800); 2]);
+    }
+
+    /// A first lock guessed from knocks at a slower rate than the watch's
+    /// gives way once more of the beats are the watch's (#4074), though the
+    /// watch's beats make runs at it too; and a later lock on noise doesn't
+    /// move it back.
+    #[test]
+    fn a_first_lock_slower_than_the_watch_gives_way_to_it() {
+        for (slow, step) in [(14_400, 0.25), (19_800, 2.0 / 11.0), (21_600, 1.0 / 6.0)] {
+            // 20 s of knocks heard under the slow lock, then the watch at
+            // 28,800.
+            let mut b = beats(0.0, 20.0, step, 1.0);
+            b.extend(beats(20.0, 720.0, 0.125, 1.0));
+            // Its beats make runs at the slow rate to the end.
+            assert_eq!(heard(&b, beat_s(Some(slow))).last_s, Some(719.875));
+            let locks = [
+                (Some(slow), 19.0),
+                (Some(28_800), 60.0),
+                (None, 400.0),
+                (Some(slow), 719.0),
+            ];
+            let held = held_through(&b, &locks);
+            assert_eq!(held[0], Some(slow));
+            assert_eq!(held[1..], [Some(28_800); 3], "after {slow}");
+        }
+    }
+
+    /// A watch heard poorly keeps its own rate against a slower lock its
+    /// beats make runs at as well: with 3 gaps in 10 a beat short, and with
+    /// noise in 4 gaps in 10 (Norm 262 on #4074).
+    #[test]
+    fn a_watch_heard_poorly_keeps_its_own_rate() {
+        let (watch, slow) = (Some(28_800), Some(21_600));
+        // 30 beats, then 12 with a beat short before each, 20 times over.
+        let every = beats(0.0, 1_100.0, 0.125, 1.0);
+        let short = |i: usize| i % 54 >= 30 && i.is_multiple_of(2);
+        let missed: Vec<Beat> = (every.iter().enumerate())
+            .filter(|(i, _)| *i < 54 * 20 + 30 && !short(*i))
+            .map(|(_, b)| *b)
+            .collect();
+        let gaps = missed.windows(2).map(|w| w[1].time - w[0].time);
+        let share = gaps.filter(|g| *g > 0.2).count() as f64 / missed.len() as f64;
+        assert!((0.27..0.3).contains(&share), "{share}");
+        let mut noisy = every[..1000].to_vec();
+        let between = |b: &Beat| Beat {
+            time: b.time + 0.05,
+            ..*b
+        };
+        noisy.extend((0..999).filter(|i| i % 5 < 2).map(|i| between(&every[i])));
+        noisy.sort_by(|a, b| a.time.total_cmp(&b.time));
+        for b in [missed, noisy] {
+            let run_to = |bph| heard(&b, beat_s(bph)).last_s;
+            assert_eq!(run_to(slow), run_to(watch), "a tie");
+            let (mut rate, mut held) = (TestRate::default(), watch);
+            assert_eq!(rate.hold(&mut held, slow, &b).0, watch);
+        }
+    }
+
+    /// Ten minutes at the watch's rate aren't given up for a lock on noise
+    /// of a minute, whose own beats come at the noise's rate.
+    #[test]
+    fn a_minute_of_noise_does_not_move_a_long_run() {
+        for (noise, step) in [(21_600, 1.0 / 6.0), (36_000, 0.1)] {
+            let mut b = beats(0.0, 600.0, 0.125, 1.0);
+            b.extend(beats(600.0, 660.0, step, 1.0));
+            let (mut rate, mut held) = (TestRate::default(), None);
+            for at in 1..=660 {
+                let upto = &b[..b.partition_point(|x| x.time <= f64::from(at))];
+                let lock = if at <= 602 { 28_800 } else { noise };
+                let (bph, _) = rate.hold(&mut held, Some(lock), upto);
+                assert_eq!(bph, Some(28_800), "{noise} at {at} s");
+            }
+        }
+    }
+
+    /// A rate given stays, though the watch beats at another its beats fit
+    /// better: listening then locks at none but the one given.
+    #[test]
+    fn a_rate_given_never_moves() {
+        let sound = crate::synth::generate(&Default::default(), |_| 280.0, |_| 0.0).samples;
+        let mut cfg = crate::live::LiveConfig::default();
+        cfg.analysis.bph = Some(21_600);
+        let mut live = crate::live::LiveAnalyzer::new(48_000, cfg);
+        let (mut rate, mut held) = (TestRate::default(), Some(21_600));
+        for s in sound.chunks(48_000) {
+            live.push(s);
+            let (bph, _) = rate.hold(&mut held, live.bph(), live.beats());
+            assert_eq!(bph, Some(21_600));
+        }
+    }
+
+    /// A beat that starts a run is a whole beat off at any rate, and two
+    /// rates the beats fit as well keep the one held, none heard yet among
+    /// them (Vernon 412 on #4074).
+    #[test]
+    fn a_break_is_a_beat_off_and_an_equal_sum_keeps_the_rate() {
+        let mut b = beats(0.0, 1.0, 0.125, 1.0);
+        b.extend(beats(10.0, 11.0, 0.125, 1.0));
+        for (step, off) in [(0.125, 2.0), (0.25, 2.0 + 14.0 * 0.5)] {
+            assert_eq!(Hearing::default().carried(&b, step).off, off);
+        }
+        let (mut rate, mut held) = (TestRate::default(), Some(28_800));
+        for lock in [21_600, 36_000] {
+            assert_eq!(rate.hold(&mut held, Some(lock), &[]).0, Some(28_800));
+        }
+    }
+
+    /// How far the beats are from a beat apart is the same read as they
+    /// come in as in one go: the newest timed again each time, a stretch
+    /// dropped, and the oldest dropped (Norm 262 on #4074).
+    #[test]
+    fn beats_off_their_step_add_up_the_same_a_piece_at_a_time() {
+        let window_s = crate::live::LiveConfig::default().window_s;
+        for step in [0.125, 1.0 / 6.0, 0.25] {
+            let all = beats(0.0, 200.0, 0.125, 1.0);
+            let mut h = Hearing::default();
+            let mut same = |b: &[Beat], what: &str| {
+                let whole = Hearing::default().carried(b, step);
+                assert_eq!(h.carried(b, step).off, whole.off, "{what}");
+                whole.off
+            };
+            for now in (2..200).step_by(2).map(f64::from) {
+                let mut b = all[..all.partition_point(|b| b.time < now)].to_vec();
+                for x in b.iter_mut().filter(|x| x.time > now - window_s) {
+                    x.time += 1e-3 * (now + x.time).sin();
+                }
+                same(&b, "timed again");
+            }
+            let mut holed = all.clone();
+            holed.retain(|b| !(50.0..100.0).contains(&b.time));
+            let (off, on) = (same(&all, "all"), same(&holed, "a stretch dropped"));
+            assert_ne!(off, on);
+            same(&holed[16..], "the oldest dropped");
+        }
     }
 
     /// After a real stop Auto lets go (#1394): the rate stays held and the

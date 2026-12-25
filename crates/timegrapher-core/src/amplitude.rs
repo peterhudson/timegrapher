@@ -54,7 +54,7 @@ pub fn amplitude_deg(unlock_to_drop_s: f64, osc_period_s: f64, lift_deg: f64) ->
 /// The start of a template the noise floor is read on, seconds: its
 /// median is the floor and its spread the noise, and sound 1 is looked for
 /// only after it.
-const FLOOR_S: f64 = 0.003;
+pub(crate) const FLOOR_S: f64 = 0.003;
 
 /// Landmarks of one template, in samples from its start.
 #[derive(Debug, Clone, Copy)]
@@ -212,7 +212,8 @@ fn climb(t: &[f32], mut i: usize) -> usize {
 /// sound beat timing calls the drop is not the top of its own sound: the
 /// walk stops at the valley, never crossing into the louder lump, and the
 /// edge is where the drop's own rise crosses halfway from the valley to
-/// the peak (#2641, Norm 71's ruling as amended by Norm 89).
+/// the peak (#2641, Norm 71's ruling as amended by Norm 89). None where
+/// that is before the template or not before the peak.
 fn drop_edge(
     t: &[f32],
     peak: usize,
@@ -241,12 +242,12 @@ fn drop_edge(
         }
         i -= 1;
     }
-    if i > start {
-        let (y0, y1) = (t[i - 1], t[i]);
-        Some(((i - 1) as f64 + ((half - y0) / (y1 - y0)) as f64, false))
-    } else {
-        Some((crossing(start, peak + 1, half)?, false))
-    }
+    // Still over half its height where the search ends, the sound's line
+    // can meet half height anywhere: before the template, or at the peak
+    // or past the end, is no edge (#4045).
+    let y0 = t[i.checked_sub(1)?];
+    let edge = (i - 1) as f64 + ((half - y0) / (t[i] - y0)) as f64;
+    (0.0..peak as f64).contains(&edge).then_some((edge, false))
 }
 
 /// [`edges`] on a template of a few beats, with sound 1 looked for from
@@ -1802,6 +1803,48 @@ mod tests {
         assert!((drop_ms + 1.0).abs() < 0.15, "drop at {drop_ms} ms");
         let unlock_ms = (e.unlock - origin as f64) / fs * 1000.0;
         assert!((unlock_ms + 7.0).abs() < 0.15, "unlock at {unlock_ms} ms");
+    }
+
+    /// The walk back from the drop's peak ends 2 ms before it: a rise in
+    /// the last pair of samples there is timed between the two, and one
+    /// earlier, out of reach, is not (#4045).
+    #[test]
+    fn the_last_rise_in_reach_of_the_drop_is_its_edge() {
+        let (peak, reach) = (300, 96);
+        let edge = |rise: usize| {
+            let mut t = vec![0.0f32; 400];
+            t[rise..=peak].fill(0.8);
+            t[peak] = 1.0;
+            drop_edge(&t, peak, 0.0, reach, |_, _, _| None)
+        };
+        let (at, not_apart) = edge(peak - reach).unwrap();
+        assert!(
+            (at - (peak - reach - 1) as f64 - 0.625).abs() < 1e-6,
+            "{at}"
+        );
+        assert!(!not_apart);
+        assert_eq!(edge(peak - reach - 1), None);
+    }
+
+    /// A sound still over half the drop's height where the search for its
+    /// rise ends, 2 ms before the peak, has no edge there to time: no edges,
+    /// and never one drawn outside the two samples (#4045). Falling that
+    /// slowly, the line through them met half height past the end.
+    #[test]
+    fn a_sound_with_no_rise_in_reach_of_the_drop_gives_no_edge() {
+        let fs = 48_000.0;
+        let origin = (PRE_S * fs).round() as usize;
+        let len = origin + (0.01 * fs) as usize;
+        let reach = (0.002 * fs) as usize;
+        // From the peak back: level or falling towards it, never under half.
+        for slope in [0.0, -1e-4, 1e-4] {
+            let mut t = vec![0.01f32; len];
+            for (i, v) in t[origin - 2 * reach..=origin].iter_mut().enumerate() {
+                *v = 0.8 + slope * i as f32;
+            }
+            t[origin] = 1.0;
+            assert!(edges(&t, fs, origin, 0.02).is_none(), "{slope}");
+        }
     }
 
     #[test]

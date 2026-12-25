@@ -521,12 +521,7 @@ pub(crate) fn take_of(
     lift: Option<f64>,
     calibre: Option<String>,
 ) -> Option<serde_json::Value> {
-    let dir = file.parent()?;
-    let dir = if dir.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        dir
-    };
+    let dir = timegrapher_core::take_path::folder(file)?;
     let session_file = dir.join(take::MANIFEST);
     if !session_file.is_file() {
         return None;
@@ -543,10 +538,7 @@ pub(crate) fn take_of(
 /// entries naming the file, and the folder they are read from: none when
 /// there is no session file or no entry names the file.
 pub(crate) fn listing_of(file: &Path) -> Result<Option<(Manifest, PathBuf)>, String> {
-    let dir = match file.parent() {
-        Some(d) if !d.as_os_str().is_empty() => d,
-        _ => Path::new("."),
-    };
+    let dir = timegrapher_core::take_path::folder(file).unwrap_or(file);
     let session_file = dir.join(take::MANIFEST);
     if !session_file.is_file() {
         return Ok(None);
@@ -1474,44 +1466,22 @@ fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) 
     let flat = readings.iter().any(|r| r.position.is_horizontal());
     let poise = readings.iter().any(|r| r.position.is_poise_only());
     let (mut text, mut csv) = (Vec::new(), Vec::new());
-    // A take holding typed angles (#3062, step A1d2) is reported as a
-    // list of its stops in the order read, each its own row, as the app
-    // reports a test of positions picked; a test not of the six, over the
-    // positions it was of (#3727); any other, over the six.
-    let tested = s.report.test_positions.as_ref();
-    let listed = tested.is_some() || readings.iter().any(|r| r.position.is_typed());
-    if flat || listed || !poise {
-        let figures = text_report::figures(&readings);
-        let mut list: Vec<Position> = tested.cloned().unwrap_or_default();
-        for r in readings.iter().filter(|_| listed && tested.is_none()) {
-            if !list.contains(&r.position) {
-                list.push(r.position);
-            }
+    // A test not of the six is reported over the positions it was of
+    // (#3727); any other take over the six, as the JSON is, each typed
+    // angle a row under them (#3062, #4055).
+    let tested = s.report.test_positions.as_deref();
+    let list = tested.unwrap_or(&Position::ALL);
+    let mut rows = list.to_vec();
+    for r in readings.iter().filter(|r| r.position.is_typed()) {
+        if tested.is_none() && !rows.contains(&r.position) {
+            rows.push(r.position);
         }
-        let (text_of, csv_of) = if listed {
-            (
-                text_report::positions_listed(
-                    &header,
-                    &figures,
-                    earlier,
-                    (&list, &list),
-                    &readings,
-                ),
-                csv_report::positions_listed(
-                    &head,
-                    &figures,
-                    &readings,
-                    earlier,
-                    (&list, &list),
-                    ',',
-                ),
-            )
-        } else {
-            (
-                text_report::positions(&header, &readings, earlier),
-                csv_report::positions(&head, &figures, &readings, earlier, &Position::ALL, ','),
-            )
-        };
+    }
+    if flat || rows != Position::ALL || !poise {
+        let figures = text_report::figures(&readings);
+        let over = (&rows[..], list);
+        let text_of = text_report::positions_listed(&header, &figures, earlier, over, &readings);
+        let csv_of = csv_report::positions_listed(&head, &figures, &readings, earlier, over, ',');
         text.push(TextReport {
             file: text_report::POSITIONS_FILE,
             text: text_of,

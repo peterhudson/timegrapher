@@ -237,9 +237,17 @@ pub fn fit_unless_short(
     }
 }
 
-/// Whether the clock log takes a line for a block that arrived at `at`,
+/// How late the block that ended a take's first `frames` at `rate` Hz
+/// arrived, against any other of the take: its arrival less its sound, in
+/// whole parts of `1 / rate` ns, so blocks on time tie exactly.
+fn lateness(at: SystemTime, frames: u64, rate: u32) -> i128 {
+    let ns = at.duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+    ns as i128 * i128::from(rate) - i128::from(frames) * 1_000_000_000
+}
+
+/// Whether the clock log takes a line at a block that arrived at `at`,
 /// with `audio_s` of the take written by its end, when the last line on
-/// the regular cadence was for a block that arrived at `last` (`None`: no
+/// the regular cadence was taken at a block that arrived at `last` (`None`: no
 /// line yet, or a break since): every [`CLOCK_EVERY_S`], or
 /// [`CLOCK_EARLY_EVERY_S`] over the first [`CLOCK_EARLY_S`].
 pub fn clock_line_due(audio_s: f64, last: Option<SystemTime>, at: SystemTime) -> bool {
@@ -284,6 +292,9 @@ pub struct Recorder {
     logged: Option<SystemTime>,
     /// The latest block's arrival and the frames written by then.
     last_block: Option<(SystemTime, u64)>,
+    /// The least late block since the clock log's last line, as
+    /// `last_block`, and its lateness ([`lateness`]).
+    least_late: Option<(i128, SystemTime, u64)>,
     /// Paused: the host time of the last frame before the pause, until
     /// listening carries on.
     paused_at: Option<SystemTime>,
@@ -441,6 +452,7 @@ impl Recorder {
             last_clock: None,
             logged: None,
             last_block: None,
+            least_late: None,
             paused_at: None,
             lost_s: None,
             late: false,
@@ -672,8 +684,12 @@ impl Recorder {
         }
         let due = clock_line_due(self.duration_s(), self.last_clock, b.at);
         self.last_block = Some((b.at, self.frames));
+        let late = lateness(b.at, self.frames, self.info.sample_rate);
+        if self.least_late.is_none_or(|l| late <= l.0) {
+            self.least_late = Some((late, b.at, self.frames));
+        }
         if due {
-            self.log_last_block()?;
+            self.log_block(self.least_late.map(|l| (l.1, l.2)))?;
             // Keep the WAV header valid in case the program stops abruptly.
             if let Some(w) = self.writer.as_mut() {
                 w.flush().map_err(io_err)?;
@@ -691,13 +707,21 @@ impl Recorder {
         Ok(())
     }
 
-    /// A clock log line for the latest block, unless the last line is
-    /// already for it: every 10 s, and wherever the sound stops (a pause,
-    /// a save, the end), so a take of a few seconds still has two lines
-    /// to read its clock from. None for a block that came late
-    /// ([`Recorder::lost_at`]).
+    /// A clock log line for the latest block, wherever the sound stops (a
+    /// pause, a save, the end), so a take of a few seconds still has two
+    /// lines to read its clock from.
     fn log_last_block(&mut self) -> io::Result<()> {
-        if let Some((at, frames)) = self.last_block.filter(|_| !self.late) {
+        self.log_block(self.last_block)
+    }
+
+    /// A clock log line for `block`, unless the last line is already for
+    /// it. Every 10 s it is the least late block since the last line: a
+    /// block can be late, never early, so on a busy computer the log
+    /// still follows the sound card (#3923). None while the sound comes late
+    /// ([`Recorder::lost_at`]).
+    fn log_block(&mut self, block: Option<(SystemTime, u64)>) -> io::Result<()> {
+        self.least_late = None;
+        if let Some((at, frames)) = block.filter(|_| !self.late) {
             if self.logged != Some(at) {
                 let unix = at.duration_since(UNIX_EPOCH).unwrap_or_default();
                 writeln!(
@@ -894,6 +918,7 @@ impl Recorder {
     pub fn sound_lost(&mut self, gap_s: f64) {
         self.lost_s = Some(self.lost_s.unwrap_or(0.0) + gap_s);
         self.last_clock = None;
+        self.least_late = None;
     }
 
     /// [`Recorder::sound_lost`] at a glitch, its loss not known: unless a

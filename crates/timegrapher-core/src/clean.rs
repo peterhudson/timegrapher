@@ -70,6 +70,22 @@ fn count_gaps(beats: &[Beat]) -> Vec<f64> {
         .collect()
 }
 
+/// The `windows` whose rate is a figure: those with no count gap between
+/// two of their `beats` (on true time, sorted), across which a step would
+/// read as rate, as no fit counts across one (#3936). What is said or
+/// drawn of the 10 s rates, and the noise of the rate's ±, read these;
+/// whether a watch is heard is judged on every window
+/// ([`crate::session::scatter_jitter_us`]), since at a wrong beat rate set
+/// most have a gap and the watch is still there.
+pub(crate) fn counted(mut windows: Vec<WindowFit>, beats: &[Beat]) -> Vec<WindowFit> {
+    windows.retain(|w| {
+        let lo = beats.partition_point(|b| b.time < w.start_s);
+        let hi = beats.partition_point(|b| b.time < w.end_s);
+        count_gaps(&beats[lo..hi]).is_empty()
+    });
+    windows
+}
+
 /// Whether good beat `b` comes so long after good beat `a` that the count
 /// across is a guess: more than [`COUNT_GAP_S`]. The one rule for
 /// [`count_gaps`] and the watch's last beat (`beats::last_watch_beat_s`).

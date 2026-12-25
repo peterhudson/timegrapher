@@ -358,8 +358,8 @@ pub enum Wait {
     EndedInSettle,
     /// The beats at the moment shown were heard at `heard`, another beat
     /// rate than the `read_at` the take is read at: another watch's
-    /// ([`Caveat::OtherRateHeard`], #3450), or those of a stopped or opened
-    /// take set to a rate no watch is heard at
+    /// ([`Caveat::OtherRateHeard`], #3450), or those of a watch read at a
+    /// rate set that isn't its own
     /// ([`Caveat::SetRateDisagrees`], #3566).
     OtherRate { heard: u32, read_at: u32 },
     /// The moment the cards show is masked: nothing in a masked stretch

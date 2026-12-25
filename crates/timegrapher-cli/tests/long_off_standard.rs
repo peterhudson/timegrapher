@@ -316,3 +316,26 @@ fn long_and_series_on_noise_give_no_figures() {
         assert_eq!(s["readings"], 0, "{}", s["series"]);
     }
 }
+
+/// Near the limit a take read in stretches is judged on the card's clock:
+/// `long` gives the rate `session` gives (#4012).
+#[test]
+fn long_judges_a_corrected_take_as_session_does() {
+    let dir = Dir(std::env::temp_dir().join(format!("tg-long-ppm-{}", std::process::id())));
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let (wav, out) = (dir.0.join("watch.wav"), dir.0.join("out"));
+    let (w, d) = (wav.as_os_str(), dir.0.as_os_str());
+    let (secs, rate) = ("--duration=120".as_ref(), "--rate=997".as_ref());
+    tg(&["synth".as_ref(), w, secs, rate]);
+    let manifest = "card_ppm_fast = 80.0\nsettle_s = 20\n[[recording]]\nfile = 'watch.wav'\n\
+                    position = 'DU'\n";
+    std::fs::write(dir.0.join("session.toml"), manifest).unwrap();
+    let j = "--json".as_ref();
+    let session = json(&["session".as_ref(), d, j]);
+    let long = json(&["long".as_ref(), d, "--out".as_ref(), out.as_os_str(), j]);
+    let of = &session["readings"][0]["measurement"]["rate_s_per_day"];
+    for r in [of, &long["overall"]["rate_s_per_day"]] {
+        assert!(r.as_f64().is_some_and(|r| (r - 1004.0).abs() < 0.5), "{r}");
+    }
+    assert!(off_standard(&long).is_none());
+}

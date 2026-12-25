@@ -205,7 +205,7 @@ impl TimegrapherApp {
                 }
                 Ok(Err(e)) => {
                     self.bench.test.run_down = None;
-                    self.message = Some((format!("Couldn't read the run-down: {e}"), true));
+                    self.say(format!("Couldn't read the run-down: {e}"), true);
                 }
                 Err(_) => return None,
             }

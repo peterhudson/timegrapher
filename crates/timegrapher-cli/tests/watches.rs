@@ -687,3 +687,34 @@ fn a_complication_tests_take_has_no_one_reading() {
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(config_dir());
 }
+
+/// `watches show` of a watch whose file is damaged says it is there and
+/// can't be read, and `edit` the same, not that there is no such watch
+/// (#4076).
+#[test]
+fn a_damaged_watch_is_not_said_to_be_missing() {
+    let root = library("damaged");
+    let lib = root.to_string_lossy();
+    std::fs::write(root.join("Pepsi").join("watch.toml"), "name = [").unwrap();
+    for args in [
+        &["watches", "show", "Pepsi", "--library", &lib][..],
+        &[
+            "watches",
+            "edit",
+            "Pepsi",
+            "--notes",
+            "x",
+            "--library",
+            &lib,
+        ],
+    ] {
+        let out = run(args);
+        assert_eq!(out.status.code(), Some(1));
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            err.contains("\"Pepsi\" is there but can't be read: "),
+            "{err}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}

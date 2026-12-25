@@ -32,9 +32,9 @@ gives, per position, the change in beat error between states of wind.
 
 **Tick and Tock.** When talking to people, call the two sides of the
 beat the **Tick** (the even beats) and the **Tock** (the odd beats), never
-"A" and "B". The program can't tell which is physically the tick (that
-depends on where in the swing the recording started), so Tick simply means
-the even beats. Machine fields keep their own names: `even`/`odd` in
+"A" and "B". The program can't tell which pallet stone is which: Tick is
+the side that comes late over the first few seconds, or the first beat
+heard where the beat error is nearer zero than 0.1 ms. Machine fields keep their own names: `even`/`odd` in
 `analyze` and `shape`, `a`/`b` in `profile`, where `a` is the Tick and `b`
 the Tock.
 

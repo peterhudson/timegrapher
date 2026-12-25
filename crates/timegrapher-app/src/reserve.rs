@@ -55,6 +55,16 @@ pub const RUN_BEATS_KEPT: usize =
 /// no position the cycle names (Hugh 167 on #3114).
 const CYCLE_LOST: &str = "no named position, where the stand stopped turning it";
 
+/// What an ended run was read on, to read it again where that changes
+/// (#4058): the settings on show and the stretches masked by hand.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReadOn {
+    pub lift_deg: f64,
+    pub bph: Option<u32>,
+    pub escapement: timegrapher_core::escapement::Escapement,
+    pub masked: Vec<(f64, f64)>,
+}
+
 /// A test under way or finished.
 #[derive(Debug, Clone)]
 pub struct Test {
@@ -78,6 +88,10 @@ pub struct Test {
     pub ending: Option<Ending>,
     /// Its results, once it has ended and the stop was found.
     pub results: Option<Results>,
+    /// What they were read on; none yet for an opened take's.
+    pub read_on: Option<ReadOn>,
+    /// Read again and not yet in its take.
+    pub owed: bool,
     /// While it runs, its hours so far, the newest still filling.
     pub so_far: Vec<power_reserve::Hour>,
     /// How many of those hours no later round can change, for a run
@@ -133,6 +147,8 @@ impl Test {
             now_s: began_s,
             ending: None,
             results: None,
+            read_on: None,
+            owed: false,
             so_far: Vec::new(),
             settled: None,
             saved: None,
@@ -177,6 +193,17 @@ impl Test {
     pub fn hold_bph(&mut self, beats: &[Beat], lock: Option<u32>) -> Option<u32> {
         let from = beats.partition_point(|b| b.time < self.began_s);
         self.rate.hold(&mut self.bph, lock, &beats[from..]).0
+    }
+
+    /// The ended run's beats at another beat rate, `bph`, in the session's
+    /// `beats` with no sound in the stretches `lost`: its results are then
+    /// those of [`Test::finish`] again.
+    pub fn read_at(&mut self, beats: &[Beat], bph: Option<u32>, lost: &[(f64, f64)]) {
+        self.bph = bph;
+        self.hearing = power_reserve::Hearing::default();
+        self.hearing.without(lost);
+        let from = beats.partition_point(|b| b.time < self.began_s);
+        self.heard = (self.hearing).update(&beats[from..], power_reserve::beat_s(bph));
     }
 
     /// End it by hand.
