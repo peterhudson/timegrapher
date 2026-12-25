@@ -32,7 +32,7 @@ fn frame(app: &mut TimegrapherApp, ctx: &egui::Context, events: Vec<egui::Event>
 }
 
 /// `typed` typed into the Calibre card's Beat Rate field, then Return.
-fn type_rate(app: &mut TimegrapherApp, ctx: &egui::Context, typed: &str) {
+pub(super) fn type_rate(app: &mut TimegrapherApp, ctx: &egui::Context, typed: &str) {
     frame(app, ctx, vec![]);
     ctx.memory_mut(|m| m.request_focus(crate::fields::bph_field_id("bph")));
     frame(app, ctx, vec![]);

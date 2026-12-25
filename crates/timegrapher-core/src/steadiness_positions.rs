@@ -94,7 +94,7 @@ fn by_stretches(
                 position: p.into(),
                 visits: own.iter().filter(|s| read_in(&heard, s.0, s.1)).count(),
                 curve: isochronism_curve(&heard, &only_in(paired, &own), noise, cfg),
-                walk: walk_over(rate, amp, cfg.wind_h, Spans::Visits(&own)),
+                walk: walk_over(rate, amp, cfg.wind_h, Spans::Visits(&own)).map(|w| w.on_take(cfg)),
             }
         })
         .collect()

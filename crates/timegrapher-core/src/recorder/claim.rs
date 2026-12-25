@@ -22,8 +22,10 @@ impl Recorder {
     /// is given it before the first save writes there. A copy already
     /// given its folder in `parent` (a first save that failed, tried
     /// again, or the copy saved there before) keeps it and makes no
-    /// other. Returns the copy's folder.
+    /// other. Returns the copy's folder. Refused, and none made, where
+    /// the recording keeps no sound to copy.
     pub fn claim_first_copy(&mut self, parent: &Path, base: &str) -> io::Result<PathBuf> {
+        self.check_sound()?;
         fs::create_dir_all(parent)?;
         let canonical = fs::canonicalize(parent)?;
         let name = match self.kept_in(&canonical) {

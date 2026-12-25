@@ -2818,15 +2818,12 @@ fn the_window_draws_ended_in_settle_hovers_and_a_test_draws_none() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// A Positions Test stopped while it measured Dial Down, opened again: the
-/// session file ends with Dial Up, so no position's stretch holds Dial
-/// Down's settle. The strip still names it, as the cards count it down
-/// (Walter 297 on #3650).
-#[test]
-fn a_settle_past_an_opened_takes_last_position_is_named_on_the_strip() {
+/// A Positions Test's take, stopped while it measured Dial Down: Dial Up
+/// is measured from 5 to 25 s, and the session file adds `masked`.
+fn stopped_in_dial_down(name: &str, masked: &str) -> std::path::PathBuf {
     use timegrapher_core::synth::{generate, SynthConfig};
     use timegrapher_core::test_marks::{Mark, Marked, Test, TestMarks, FILE};
-    let dir = std::env::temp_dir().join(format!("otg-settle-off-track-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("otg-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let cfg = SynthConfig {
@@ -2836,8 +2833,10 @@ fn a_settle_past_an_opened_takes_last_position_is_named_on_the_strip() {
     };
     let audio = generate(&cfg, |_| 280.0, |_| 0.0);
     timegrapher_core::audio::write_wav(&dir.join("audio-001.wav"), &audio).unwrap();
-    let toml = "settle_s = 0.0\n[[recording]]\nfile = \"audio-001.wav\"\n\
-                position = \"DU\"\nstart_s = 5.0\nend_s = 25.0\n";
+    let toml = format!(
+        "settle_s = 0.0\n[[recording]]\nfile = \"audio-001.wav\"\n\
+         position = \"DU\"\nstart_s = 5.0\nend_s = 25.0\n{masked}"
+    );
     std::fs::write(dir.join("session.toml"), toml).unwrap();
     let marks = [
         (0.0, 5.0, Mark::Settling),
@@ -2852,6 +2851,16 @@ fn a_settle_past_an_opened_takes_last_position_is_named_on_the_strip() {
     });
     let marks = TestMarks::new(Test::Positions, marks.to_vec(), vec![(5.0, 25.0)]);
     std::fs::write(dir.join(FILE), marks.to_json()).unwrap();
+    dir
+}
+
+/// A Positions Test stopped while it measured Dial Down, opened again: the
+/// session file ends with Dial Up, so no position's stretch holds Dial
+/// Down's settle. The strip still names it, as the cards count it down
+/// (Walter 297 on #3650).
+#[test]
+fn a_settle_past_an_opened_takes_last_position_is_named_on_the_strip() {
+    let dir = stopped_in_dial_down("settle-off-track", "");
     let mut app = super::whole_tests::opened_take(&dir);
     assert!(app.marks_opened(), "{:?}", app.message);
     app.bench.panes_view.strip.span_s = 20.0;
@@ -2871,6 +2880,28 @@ fn a_settle_past_an_opened_takes_last_position_is_named_on_the_strip() {
     let want = "Settling, 20 s: not read";
     assert!(said.iter().any(|h| h == want), "{said:?}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The stand begins to turn the moment a position's measuring ends, and that
+/// turn is masked: the take opened again reads up to there, as one with no
+/// such mask, never "No Beats Heard" over its beats (Walter 299, #3970).
+#[test]
+fn a_mask_where_the_last_position_ends_leaves_its_reading() {
+    let read = |name: &str, masked: &str| {
+        let dir = stopped_in_dial_down(name, masked);
+        let app = super::whole_tests::opened_take(&dir);
+        let live = app.bench.recording.live.as_ref().unwrap();
+        let said = [2.0, 10.0, 20.0, 60.0].map(|average| {
+            let r = app.stopped_reading(live, average);
+            assert!(r.watch_heard, "{name}, over {average} s: {r:?}");
+            (r.rate_s_per_day, r.amplitude_deg, r.beat_error_ms)
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        said
+    };
+    let plain = read("turn-unmasked", "");
+    assert_eq!(read("turn-masked", "masked = [[25.0, 25.2]]\n"), plain);
+    assert_eq!(read("end-masked", "masked = [[25.0, 70.0]]\n"), plain);
 }
 
 /// Each hover the pane `draw` shows over a piece of its text that is one

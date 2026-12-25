@@ -253,6 +253,7 @@ fn a_take_recorded_on_a_bench_not_on_show_is_read_once_it_stops() {
         duration_s: Some(1.0),
         positions: vec!["DU".into()],
         by_position: false,
+        complication_test: None,
         at_end: None,
         power_reserve: None,
         wind_h: None,
