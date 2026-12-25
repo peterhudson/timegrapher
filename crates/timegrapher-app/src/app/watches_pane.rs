@@ -230,6 +230,17 @@ impl TimegrapherApp {
         }
     }
 
+    /// Why the watch picked doesn't take the session's sound as it is
+    /// heard: this copy of the app can only read the library. None with no
+    /// watch picked, and for a Quick Listen, which says its own.
+    pub(super) fn watch_only_read(&self) -> Option<&str> {
+        let picked = !self.bench.recording.quick_listen && self.open_watch().is_some();
+        match &self.library {
+            Ok(Some(l)) if picked => l.read_only.as_deref(),
+            _ => None,
+        }
+    }
+
     /// The library's watches, or what stands in for them.
     fn watch_list_card(&mut self, ui: &mut egui::Ui) {
         let pal = theme::pal(ui);
