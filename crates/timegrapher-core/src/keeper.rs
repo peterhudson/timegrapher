@@ -45,6 +45,35 @@ enum Fed {
 /// slow moment, few enough to hold little.
 const QUEUED_BLOCKS: usize = 256;
 
+/// The amplitude windows `found` (each chunk's whole, in any order) as the
+/// kept log has them: in chunk order, each swapped by the side `swaps` made
+/// after its chunk ([`stream::swap_found`]), then their faint sides
+/// withheld ([`crate::amplitude::withhold_faint_by_chunk`] on the grid of
+/// [`stream::amplitude_chunk_of`] for windows `window_s` long).
+pub(crate) fn windows_as_kept<'a>(
+    found: impl Iterator<Item = &'a (usize, Vec<AmplitudeWindow>)>,
+    swaps: &[(usize, f64)],
+    window_s: f64,
+) -> Vec<AmplitudeWindow> {
+    let mut chunks: Vec<_> = found.collect();
+    chunks.sort_by_key(|c| c.0);
+    chunks.dedup_by_key(|c| c.0);
+    let mut windows: Vec<AmplitudeWindow> = chunks
+        .into_iter()
+        .flat_map(|(k, wins)| {
+            wins.iter().map(move |w| {
+                let mut w = w.clone();
+                stream::swap_found(&mut w, *k, swaps);
+                w
+            })
+        })
+        .collect();
+    crate::amplitude::withhold_faint_by_chunk(&mut windows, |s| {
+        stream::amplitude_chunk_of(s, window_s)
+    });
+    windows
+}
+
 /// [`analysis_take::measure`]'s second reading, fed the sound in order:
 /// the profiles of each [`PROFILE_EVERY_S`] stretch once its beats are
 /// known, the first [`usbclock::MAX_DURATION_S`] for the USB-line clock,
@@ -129,15 +158,10 @@ impl SecondReading {
         }
     }
 
-    /// The amplitude windows found so far, `found` (each chunk's whole,
-    /// in any order), as the kept log has them: in chunk order, each
-    /// swapped by the side `swaps` made after its chunk
-    /// ([`stream::swap_found`]), then their faint sides withheld
-    /// ([`crate::amplitude::withhold_faint_by_chunk`] on the grid of
-    /// [`stream::amplitude_chunk_of`] for windows `window_s` long), so a
-    /// profile is cut on the template it is cut on after (#2853). Read
-    /// again whenever a chunk or a swap comes in, as a swap can start
-    /// within a chunk already taken.
+    /// The amplitude windows found so far, `found`, as the kept log has
+    /// them ([`windows_as_kept`]), so a profile is cut on the template it
+    /// is cut on after (#2853). Read again whenever a chunk or a swap comes
+    /// in, as a swap can start within a chunk already taken.
     pub(crate) fn windows_found(
         &mut self,
         found: &[(usize, Vec<AmplitudeWindow>)],
@@ -148,22 +172,7 @@ impl SecondReading {
             return;
         }
         self.windows_from = (found.len(), swaps.len());
-        let mut chunks: Vec<&(usize, Vec<AmplitudeWindow>)> = found.iter().collect();
-        chunks.sort_by_key(|c| c.0);
-        chunks.dedup_by_key(|c| c.0);
-        self.windows = chunks
-            .into_iter()
-            .flat_map(|(k, wins)| {
-                wins.iter().map(move |w| {
-                    let mut w = w.clone();
-                    stream::swap_found(&mut w, *k, swaps);
-                    w
-                })
-            })
-            .collect();
-        crate::amplitude::withhold_faint_by_chunk(&mut self.windows, |s| {
-            stream::amplitude_chunk_of(s, window_s)
-        });
+        self.windows = windows_as_kept(found.iter(), swaps, window_s);
     }
 
     /// Every amplitude window of the take, read whole beforehand.
