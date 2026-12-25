@@ -2072,7 +2072,7 @@ fn run_devices(json: bool) -> Result<(), String> {
         if key != d.id {
             println!("    kept as {key}");
         } else if !kept_mic_sure(&devs, &key, &[]) {
-            println!("    kept by a name another input shares");
+            println!("    kept by a name another input may take");
         }
         for c in &d.supported {
             let rate = if c.min_sample_rate == c.max_sample_rate {

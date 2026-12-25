@@ -329,7 +329,7 @@ impl LiveAnalyzer {
     /// its own beats, never live's own (#2731).
     pub(super) fn own_reading(&self, end_s: f64, average_s: f64, fit_span: bool) -> LiveReading {
         let window_from = end_s - average_s;
-        let masked_s = crate::session::masked_within(&self.masked, window_from, end_s);
+        let masked_s = crate::session::masked_within(&self.by_hand, window_from, end_s);
         let st = self.stretch_at(window_from, end_s);
         let (from, span_s) = (st.from, st.span_s);
         let holes = &st.holes;
@@ -561,8 +561,8 @@ impl LiveAnalyzer {
         }
     }
 
-    /// A reading's caveats of its window: the seconds masked in it, and
-    /// the rebuild's, where it kept its lock template.
+    /// A reading's caveats of its window: the seconds masked by hand in
+    /// it, and the rebuild's, where it kept its lock template.
     fn window_caveats(&self, caveats: &mut Vec<Caveat>, masked_s: f64, end_s: f64) {
         if masked_s > 0.0 {
             measure::add(caveats, Caveat::Masked { seconds: masked_s });

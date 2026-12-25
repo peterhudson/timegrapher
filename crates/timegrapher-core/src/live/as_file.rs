@@ -391,6 +391,7 @@ impl LiveAnalyzer {
         v.rate_clock = self.rate_clock.clone();
         v.clock_known = self.clock_known;
         v.masked = self.masked.clone();
+        v.by_hand = self.by_hand.clone();
         let caller: Vec<f64> = self.given_breaks().collect();
         if !caller.is_empty() {
             v.set_breaks(caller);

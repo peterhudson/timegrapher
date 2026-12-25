@@ -491,12 +491,15 @@ impl TimegrapherApp {
         let mut picked = None;
         row.add_enabled_ui(field.settable, |ui| {
             // Open while its hours are typed: a pick closes it.
-            arrows(egui::ComboBox::from_id_salt("card wind"))
+            let menu = arrows(egui::ComboBox::from_id_salt("card wind"))
                 .width(ui.available_width())
                 .selected_text(RichText::new(form.wind(&field.words)).color(colour))
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                .show_ui(ui, |ui| picked = self.wind_menu(ui))
-                .response
+                .show_ui(ui, |ui| picked = self.wind_menu(ui));
+            if menu.inner.is_none() {
+                self.bench.take.wind.ago = None;
+            }
+            menu.response
         })
         .inner
         .on_hover_text(if form.arrows || field.says_click {
