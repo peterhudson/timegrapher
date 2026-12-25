@@ -435,8 +435,8 @@ fn a_real_tock_of_two_like_sounds_is_timed_on_one() {
 /// the last 30 s of a real 8500, whose Tock ends in two like sounds 2 ms
 /// apart, in takes from twelve places before it. The start used to decide
 /// which of the two was the drop, so the rate moved by 0.07 s/d, and from
-/// two of the places no amplitude was given. Its size isn't compared: the
-/// Tock's edge sits on either lobe of the drop (#4110).
+/// two of the places no amplitude was given. The amplitude moved too, as the
+/// Tock's edge went from the drop to a small sound before it (#4110).
 #[test]
 fn a_co_axial_reads_the_same_wherever_it_starts() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -453,7 +453,8 @@ fn a_co_axial_reads_the_same_wherever_it_starts() {
         let x = &a.samples[(from * fs) as usize..];
         let log = analyze_samples(x, a.sample_rate, &c);
         let m = timegrapher_core::session::measure(&log, None, 20.0 - from, 50.0 - from);
-        assert!(m.amplitude_deg.is_some(), "from {from} s: no amplitude");
+        let amplitude = m.amplitude_deg;
+        let amplitude = amplitude.unwrap_or_else(|| panic!("from {from} s: no amplitude"));
         // A take of 30 s has it too (Norm on #4148).
         let short = analyze_samples(&x[..(30.0 * fs) as usize], a.sample_rate, &c);
         let m30 = timegrapher_core::session::measure(&short, None, 0.0, 30.0);
@@ -466,6 +467,7 @@ fn a_co_axial_reads_the_same_wherever_it_starts() {
         (
             m.rate_s_per_day.unwrap(),
             m.beat_error_unlock_ms.unwrap().abs(),
+            amplitude,
         )
     });
     let apart = |x: [f64; 12]| {
@@ -476,6 +478,11 @@ fn a_co_axial_reads_the_same_wherever_it_starts() {
     assert!(
         beat_error < 0.015,
         "beat errors {beat_error} ms apart: {read:?}"
+    );
+    let amplitude = apart(read.map(|r| r.2));
+    assert!(
+        amplitude < 3.0,
+        "amplitudes {amplitude} degrees apart: {read:?}"
     );
 }
 
