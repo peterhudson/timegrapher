@@ -182,8 +182,8 @@ pub fn placed_to_s(dir: &Path, text: &str, m: &crate::session::Manifest) -> Opti
 /// Keep the positions of the session file `m`, read from `text` in `dir`,
 /// to the sound they are of ([`placed_to_s`], #4254): one that runs past it
 /// ends there, and nothing is read of one after it
-/// ([`crate::session::Manifest::sound_gone`]). Every reader of a session
-/// file does this.
+/// ([`crate::session::Manifest::sound_gone`]). Every reader that puts a
+/// session file's times on its sound does this.
 pub fn keep_placed(dir: &Path, text: &str, m: &mut crate::session::Manifest) {
     let Some(to_s) = placed_to_s(dir, text, m) else {
         return;

@@ -444,6 +444,8 @@ fn positions_after_an_hour_gone_from_the_middle_are_not_known() {
     here(&[name(1), name(4)]);
     let to = [("DU", 3000.0), ("DD", 3600.0), ("under", 3600.0)];
     assert_eq!(read(), to);
+    let kept = crate::analysis_take::plan_keep(&dir, &Default::default());
+    assert_eq!(kept.err().as_deref(), Some(MIDDLE_GONE));
     here(&[name(2), name(4)]);
     assert_eq!(read(), [], "its first gone too");
     write(OF_SOUND_LEFT, &four);
