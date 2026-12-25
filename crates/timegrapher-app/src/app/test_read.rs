@@ -58,10 +58,11 @@ pub(super) fn read_saved(dir: &Path, m: &Manifest, settings: &take::EntrySetting
 impl TimegrapherApp {
     /// Once a take is saved into `dir`, not streamed there: a finished
     /// test whose figures are still the listening's is read again from
-    /// that sound as saved, in the background. A save again while it is
-    /// read starts the reading over on what that save wrote (Vernon on
-    /// #2067), and a full save after Save Analysis Only reads it from the
-    /// sound that one keeps (Hugh 5 on #2080).
+    /// that take as saved, its sound or its analysis alone (#2070), in the
+    /// background. A save again while it is read starts the reading over on
+    /// what that save wrote (Vernon on #2067), and a full save after Save
+    /// Analysis Only reads it from the sound that one keeps (Hugh 5 on
+    /// #2080).
     pub(super) fn read_test_again(&mut self, dir: &Path, streamed: super::Streamed) {
         if streamed != super::Streamed::No {
             return;
@@ -77,13 +78,11 @@ impl TimegrapherApp {
             return;
         }
         let settings = self.entry_settings(&m);
-        let Some(t) = self.bench.test.guided.as_mut().filter(|t| {
-            matches!(
-                t.saved_read,
-                guided::SavedRead::Pending
-                    | guided::SavedRead::Reading
-                    | guided::SavedRead::NoSound
-            )
+        let kept = self.bench.keeping.analysis_kept_to.is_some();
+        let Some(t) = (self.bench.test.guided.as_mut()).filter(|t| match t.saved_read {
+            guided::SavedRead::Pending | guided::SavedRead::Reading => true,
+            guided::SavedRead::Read | guided::SavedRead::Failed(_) => kept,
+            guided::SavedRead::NotRead => false,
         }) else {
             return;
         };
@@ -172,25 +171,13 @@ impl TimegrapherApp {
         self.write_results_into(&dir);
     }
 
-    /// A finished test's take kept by Save Analysis Only: with no sound to
-    /// read it again from, its table says its figures are the listening's
-    /// (#2070). One read again already, or under way, is left as it is.
-    pub(super) fn test_kept_without_sound(&mut self) {
-        if let Some(t) = self
-            .bench
-            .test
-            .guided
-            .as_mut()
-            .filter(|t| t.saved_read == guided::SavedRead::Pending)
-        {
-            t.saved_read = guided::SavedRead::NoSound;
-        }
-    }
-
     /// Where a test read again from the take saved in `read` writes its
     /// results: where the take is now, which may have moved while it was
-    /// read (Desmond on #2067).
+    /// read (Desmond on #2067); its analysis alone is a take of its own.
     pub(super) fn results_dir(&self, read: PathBuf) -> PathBuf {
+        if timegrapher_core::analysis_take::is_analysis_only(&read) {
+            return read;
+        }
         self.bench
             .session
             .saved_to()

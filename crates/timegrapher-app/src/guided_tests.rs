@@ -2052,7 +2052,6 @@ fn a_test_stopped_with_nothing_measured_says_so_not_a_fault() {
         SavedRead::Pending,
         SavedRead::Reading,
         failed.clone(),
-        SavedRead::NoSound,
     ];
     for (mut t, line) in [
         (
