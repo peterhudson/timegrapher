@@ -296,7 +296,7 @@ impl TimegrapherApp {
         let failure = self.queued_blocks();
         let held = self.finish_gaps();
         self.bench.recording.due.extend(held);
-        let taken = self.take_due();
+        let taken = self.take_all_due();
         reads(self, false);
         if let Err(CaptureFailure::Recording(e)) = taken {
             return self.recording_failed(e);
@@ -2395,16 +2395,17 @@ impl TimegrapherApp {
         self.bench.keeping.save_said = self.message.as_ref().map(|(m, _)| m.clone());
     }
 
-    /// Say that a stand's failure stopped what listened, and why.
+    /// Say that a stand's failure stopped what listened, and why, or that
+    /// the reading crashed as listening ended (#4097).
     pub(super) fn stand_error(&mut self, m: String) {
         self.error(m);
         self.stand_said = self.message.as_ref().map(|(m, _)| m.clone());
     }
 
-    /// Say that the take is saved, or its test read again. Why a stand
-    /// stopped it stays while it is on the status bar, `m` under it in
-    /// place of any such line before (#3742). Any other message goes: a
-    /// save that works puts right the one that failed.
+    /// Say that the take is saved, or its test read again. What
+    /// [`Self::stand_error`] said stays while it is on the status bar, `m`
+    /// under it in place of any such line before (#3742). Any other message
+    /// goes: a save that works puts right the one that failed.
     pub(super) fn done_msg(&mut self, m: String) {
         let shown = self.message.as_ref().filter(|(_, error)| *error);
         let why = (self.stand_said.clone())
@@ -2748,7 +2749,7 @@ impl TimegrapherApp {
     /// Take in what core's gap rule let through, each off the list as it is
     /// taken: a crash in one leaves the rest for the next block's turn, or for
     /// the stop (#3755).
-    fn take_due(&mut self) -> Result<(), CaptureFailure> {
+    pub(super) fn take_due(&mut self) -> Result<(), CaptureFailure> {
         while let Some(l) = self.bench.recording.due.pop_front() {
             self.take_live(l)?;
         }
