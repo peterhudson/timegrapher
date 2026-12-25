@@ -788,7 +788,7 @@ fn an_opened_take_stopped_after_a_turn_says_its_figures_are_from_before() {
         // The sound panes end there with the cards (#4186).
         assert_eq!(
             app.sound_end_s(),
-            moved.unwrap_or(app.strip_end_s()),
+            moved.map_or(app.strip_end_s(), f64::next_down),
             "{what}"
         );
         assert_eq!(app.shown_position(), Position::CrownLeft, "{what}");

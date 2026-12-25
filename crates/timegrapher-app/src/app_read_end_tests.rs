@@ -341,16 +341,28 @@ fn a_take_whose_read_failed_goes_when_another_watch_is_picked() {
 /// that sound says where it is (#4186).
 #[test]
 fn a_test_cut_short_shows_its_last_positions_own_figures() {
-    let dir = take("cut", &entry("DU", "end_s = 70.0"));
+    // The turn after it masked, as a test's take has it.
+    let times = "end_s = 70.0\nmasked = [[70.0, 70.3]]";
+    let dir = take("cut", &entry("DU", times));
     let mut app = reopened(&dir);
-    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(app.bench.take.masked, [(70.0, 70.3)]);
     assert_eq!(app.bench.take.position, Position::DialUp);
     assert!(app.strip_end_s() > 90.0);
     let r = app.card_reading().expect("a reading");
     assert!(r.time_s <= 70.0, "{}", r.time_s);
     assert!(r.rate_s_per_day.expect("a rate").abs() < 2.0);
     assert_eq!(app.read_to_before_end(), Some(70.0));
-    assert_eq!(app.sound_end_s(), 70.0);
+    let end = app.sound_end_s();
+    assert_eq!(end, 70f64.next_down());
+    let started = std::time::Instant::now();
+    let mut shown = app.profiles_at(end);
+    while shown.line.is_some() && started.elapsed().as_secs() < 60 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        shown = app.profiles_at(end);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(shown.line, None, "the sound up to 1:10");
+    assert!(shown.profiles.iter().all(Option::is_some));
     for hover in super::whole_tests::whole_hovers(&mut app) {
         assert!(
             hover.contains("ending at 1:10, where the reading stops;"),

@@ -1313,11 +1313,13 @@ impl TimegrapherApp {
         })
     }
 
-    /// The moment the sound panes show: the strip's newest edge, or where
-    /// the cards' position stops being read before it.
+    /// The moment the sound panes show: the strip's newest edge, or just
+    /// before the cards' position stops being read, as the cards are read:
+    /// the turn after it is masked from that very moment.
     pub(super) fn sound_end_s(&self) -> f64 {
         let end = self.strip_end_s();
-        self.read_to_before_end().map_or(end, |s| s.min(end))
+        self.read_to_before_end()
+            .map_or(end, |s| s.next_down().min(end))
     }
 
     /// With the strip at a stopped or opened take's end, its reading where
