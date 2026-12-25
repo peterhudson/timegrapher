@@ -3524,7 +3524,9 @@ it, `2026-10-20 14.32 Dial Up`).
 without changing it ([agent-interface.md](agent-interface.md#watches)),
 and `timegrapher record --watch NAME` records a test into a watch's
 takes while the app doesn't have the Watches folder open
-([agent-interface.md](agent-interface.md#record)). Nothing in
+([agent-interface.md](agent-interface.md#record)). A watch's folder copied
+by hand is a watch of its own, with its own page, takes and changes, called
+as the first is until it is given another name (#4260). Nothing in
 it records where it is, so it can be moved, synced or copied whole; a
 take with sound files missing is listed as incomplete and never changed.
 Settings' **Watches Folder** group, on General (#3240), shows where it is and how many watches and

@@ -435,22 +435,31 @@ impl Watch {
     }
 }
 
+/// Whether two names are one watch's: case and spaces at either end aside.
+fn same_name(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+/// 16 hex digits of the hash of `bytes`.
+fn hex_id(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)[..8]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 /// 16 hex digits from the time, the process and a counter, hashed.
 pub(crate) fn new_id() -> String {
-    use sha2::{Digest, Sha256};
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNT: AtomicU64 = AtomicU64::new(0);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
-    let mut h = Sha256::new();
-    h.update(now.as_nanos().to_le_bytes());
-    h.update(std::process::id().to_le_bytes());
-    h.update(COUNT.fetch_add(1, Ordering::Relaxed).to_le_bytes());
-    h.finalize()[..8]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    let mut of = now.as_nanos().to_le_bytes().to_vec();
+    of.extend(std::process::id().to_le_bytes());
+    of.extend(COUNT.fetch_add(1, Ordering::Relaxed).to_le_bytes());
+    hex_id(&of)
 }
 
 /// Write `bytes` to a file beside `p`, then move it over `p`, so a reader
@@ -1161,6 +1170,10 @@ struct Cache {
     /// ([`Clocks::Later`]): each is read again at the next scan.
     #[serde(default)]
     clocks_unread: std::collections::BTreeSet<String>,
+    /// The folder of the watch each id in a `watch.toml` is, by the id: it
+    /// stays that watch's when the folder is copied ([`Library::part_copies`]).
+    #[serde(default)]
+    ids: BTreeMap<String, String>,
 }
 
 impl Library {
@@ -1376,6 +1389,7 @@ impl Library {
                 plan_runs,
             });
         }
+        self.part_copies(&old, &mut cache);
         self.unsorted = unsorted_entry(&self.root);
         if self.unsorted_dir().is_ok() {
             let dir = self.unsorted.dir.clone();
@@ -1386,6 +1400,34 @@ impl Library {
         // A cache that can't be written is only slower next time.
         if let (None, Ok(b)) = (&self.read_only, serde_json::to_vec(&cache)) {
             let _ = write_atomic(&cache_path, &b);
+        }
+    }
+
+    /// Give each watch an id of its own where folders share one, as a
+    /// folder copied by hand does with the one it was copied from (#4260),
+    /// so a change by id goes to the watch it was made on. The id stays
+    /// with the folder that had it at the last scan, else with the one of
+    /// the shortest name: a copy's adds to it. Another's is made from its
+    /// folder's name, the same at every scan, and only
+    /// [`Library::update`] writes it into its file.
+    fn part_copies(&mut self, old: &Cache, cache: &mut Cache) {
+        let mut taken: std::collections::BTreeSet<String> =
+            self.watches.iter().map(|w| w.watch.id.clone()).collect();
+        let mut watches: Vec<&mut WatchEntry> = self.watches.iter_mut().collect();
+        watches.sort_by_cached_key(|w| {
+            let folder = file_name(&w.dir);
+            let had = old.ids.get(&w.watch.id) == Some(&folder);
+            (!had, folder.len(), folder)
+        });
+        for w in watches {
+            let (id, folder) = (&mut w.watch.id, file_name(&w.dir));
+            if !cache.ids.contains_key(id) {
+                cache.ids.insert(id.clone(), folder);
+                continue;
+            }
+            while !taken.insert(id.clone()) {
+                *id = hex_id(format!("{id}/{folder}").as_bytes());
+            }
         }
     }
 
@@ -1476,18 +1518,30 @@ impl Library {
 
     /// The watch named `name`, ignoring case and spaces at either end.
     pub fn find(&self, name: &str) -> Option<&WatchEntry> {
-        let key = name.trim().to_lowercase();
-        self.watches
-            .iter()
-            .find(|w| w.watch.name.trim().to_lowercase() == key)
+        self.watches.iter().find(|w| same_name(&w.watch.name, name))
     }
 
     /// [`Library::find`], or why there is none to give: a watch that can't
     /// be read is not said to be missing. Such a watch is known only by its
     /// folder, which keeps the first name it had, so a name that matches no
-    /// folder may still be one of theirs.
+    /// folder may still be one of theirs. Nor is one of two watches of the
+    /// name, a folder and its copy, picked for the caller (#4260).
     pub fn named(&self, name: &str) -> Result<&WatchEntry, String> {
-        self.find(name).ok_or_else(|| {
+        let found = self.find(name);
+        let other = found.and_then(|w| {
+            let mut rest = self.watches.iter().filter(|o| o.dir != w.dir);
+            Some((w, rest.find(|o| same_name(&o.watch.name, name))?))
+        });
+        if let Some((a, b)) = other {
+            return Err(format!(
+                "there is more than one watch called \"{}\", in the folders \"{}\" and \"{}\": \
+                 give one another name in the app first",
+                name.trim(),
+                file_name(&a.dir),
+                file_name(&b.dir)
+            ));
+        }
+        found.ok_or_else(|| {
             let unread: Vec<_> = (self.unreadable.iter())
                 .filter(|u| u.dir.parent() == Some(&*self.root))
                 .collect();
@@ -1542,15 +1596,17 @@ impl Library {
             return Err("A watch needs a name".into());
         }
         unsorted_name(name)?;
-        if self.find(name).is_some_and(|w| w.watch.id != watch.id) {
-            return Err(format!("There is already a watch called \"{name}\""));
-        }
-        let dir = self
+        let now = self
             .watches
             .iter()
             .find(|w| w.watch.id == watch.id)
-            .map(|w| w.dir.clone())
             .ok_or_else(|| format!("\"{name}\" is no longer in your watches"))?;
+        // A folder's copy has its name until it is given another, and its
+        // other details can be changed meanwhile (#4260).
+        if !same_name(&now.watch.name, name) && self.find(name).is_some() {
+            return Err(format!("There is already a watch called \"{name}\""));
+        }
+        let dir = now.dir.clone();
         watch.write(&dir)?;
         self.scan();
         Ok(())
