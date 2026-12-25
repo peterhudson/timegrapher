@@ -4410,6 +4410,10 @@ fn a_step_whose_take_cant_be_saved_stops_the_plan() {
         assert_eq!(rows.stopped_why.as_deref(), Some(&*why), "{tag}");
         assert_eq!(rows.rows[0].mark, None, "{tag}: never a tick");
         assert!(b.app.take_lags(), "{tag}: still on the Bench");
+        // A save that works then puts that right.
+        assert_eq!(b.app.message.as_ref().unwrap().0, why, "{tag}");
+        b.app.done_msg("Saved it".into());
+        assert_eq!(b.app.message, Some(("Saved it".into(), false)), "{tag}");
     }
 }
 
@@ -4429,6 +4433,10 @@ fn an_input_lost_part_way_through_a_test_stops_the_plan() {
     let said = stopped_after_first(&mut b, T0 + 6.0);
     assert!(said.starts_with(INPUT_WENT), "{said}");
     assert!(said.contains("microphone unplugged"), "{said}");
+    // Its test read again from the saved take is said under why (#4158).
+    let read = crate::app::test_read::SAVED_READ_DONE;
+    b.app.done_msg(read.into());
+    assert_eq!(b.app.message, Some((format!("{said}\n{read}"), true)));
 }
 
 /// A Cycle in one position, a vertical, counts each stretch there as a

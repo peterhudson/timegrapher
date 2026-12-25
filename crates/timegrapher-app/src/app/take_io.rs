@@ -2442,7 +2442,7 @@ impl TimegrapherApp {
     }
 
     /// Say that a stand's or the input's failure stopped what listened,
-    /// and why, or that the reading crashed as listening ended (#4097).
+    /// and why, or that a test plan stopped (#4158), or that the reading crashed as listening ended (#4097).
     pub(super) fn stand_error(&mut self, m: String) {
         self.error(m);
         self.stand_said = self.message.as_ref().map(|(m, _)| m.clone());
