@@ -1686,8 +1686,30 @@ impl LiveAnalyzer {
         env: &[f32],
         local: &[Beat],
         (off, silence_to): (f64, Option<f64>),
-        (from, to): (f64, f64),
+        span: (f64, f64),
         (bph, by_timing): (u32, bool),
+    ) -> bool {
+        self.take_pass(
+            x,
+            env,
+            local,
+            (off, silence_to),
+            span,
+            (bph, by_timing, false),
+        )
+    }
+
+    /// [`Self::take_heard`], and with `afresh`, once the beats are to be
+    /// taken, what was made at another rate from the span's start on let go
+    /// ([`Self::afresh_from`]).
+    fn take_pass(
+        &mut self,
+        x: &[f32],
+        env: &[f32],
+        local: &[Beat],
+        (off, silence_to): (f64, Option<f64>),
+        (from, to): (f64, f64),
+        (bph, by_timing, afresh): (u32, bool, bool),
     ) -> bool {
         let beat = 3600.0 / bph as f64;
         // Number this pass's beats on from the last settled beat.
@@ -1718,6 +1740,9 @@ impl LiveAnalyzer {
             // Counted from the first beat kept.
             anchor_t = numbered[anchor].time + off;
             count_off = beats::count_on(anchor_t, self.beats.last(), beat).1;
+        }
+        if afresh {
+            self.afresh_from(from);
         }
         // A hole the beats taken now fill is no stretch too quiet to follow.
         let gap = self.beats.last().map_or(0.0, |l| anchor_t - l.time);
@@ -2007,6 +2032,10 @@ impl LiveAnalyzer {
         for x in &mut self.beats[first..] {
             let near = settled.iter().find(|y| y.index == x.index);
             if let Some(y) = near.filter(|y| (y.time + off - x.time).abs() < beats::PRE_S) {
+                // Its clipped mark, noted at its time, moves with it.
+                if let Ok(c) = (self.clipped).binary_search_by(|c| c.total_cmp(&x.time)) {
+                    self.clipped[c] = y.time + off;
+                }
                 x.time = y.time + off;
             }
         }
@@ -2395,9 +2424,10 @@ impl LiveAnalyzer {
                 |a, _| {
                     let a = a.max(since);
                     let beats = self.beats_from(st, a);
-                    let mut w = st
+                    let w = st
                         .holes
                         .windows(beats, b, a, run_from, RATE_W, RATE_STEP, GAP_S);
+                    let mut w = crate::clean::counted(w, beats);
                     w.extend_from_slice(run);
                     w
                 },

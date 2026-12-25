@@ -2027,3 +2027,96 @@ fn calibres_is_wide_from_a_1600_window() {
     assert!(wide(1600.0));
     assert!(!wide(1599.0));
 }
+
+/// The app keeps its settings in its own file too, and opens on them with
+/// nothing in eframe's; where none could be read it says so (#4001).
+#[test]
+fn the_apps_own_settings_file_is_kept_and_opened() {
+    use bench_layout_tests::Kept;
+    let dir = std::env::temp_dir().join(format!("otg-own-settings-{}", std::process::id()));
+    let file = dir.join("settings.json");
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.settings_file = Some(file.clone());
+    app.bench.test.ten_positions = true;
+    eframe::App::save(&mut app, &mut Kept(None));
+    let kept = crate::settings_file::open(Some(&Kept(None)), Some(file.clone()), None);
+    let back = TimegrapherApp::opened(None, kept);
+    assert!(back.bench.test.ten_positions && back.settings_unread.is_none());
+    assert_eq!(back.settings_file, Some(file.clone()));
+    std::fs::write(&file, "").unwrap();
+    let kept = crate::settings_file::open(Some(&Kept(None)), Some(file), None);
+    let mut back = TimegrapherApp::opened(None, kept);
+    // Said before Set Up the Microphone asks, which waits for OK.
+    (back.setup_sheet, back.setup_tried) = (true, true);
+    let ctx = themed();
+    let mut drawn = |keys: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            events: keys,
+            ..screen()
+        };
+        let mut frame = eframe::Frame::_new_kittest();
+        let out = ctx.run(input, |ctx| eframe::App::update(&mut back, ctx, &mut frame));
+        let texts: Vec<String> = painted_at(&out).into_iter().map(|(t, _)| t).collect();
+        texts.join("|")
+    };
+    drawn(Vec::new());
+    let said = drawn(Vec::new());
+    assert!(said.contains("Your settings couldn't be read"), "{said}");
+    assert!(said.contains("settings unread "), "{said}");
+    assert!(!said.contains("Set Up the Microphone"), "{said}");
+    drawn(vec![egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }]);
+    drawn(Vec::new());
+    let after = drawn(Vec::new());
+    assert!(!after.contains("couldn't be read"), "{after}");
+    assert!(after.contains("Set Up the Microphone"), "{after}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #4036: the Watches folder moved, a station added or removed, or
+/// Settings closed is saved with that frame, not with the first one drawn
+/// 30 s on; a frame that changes none of them saves nothing.
+#[test]
+fn a_moved_watches_folder_or_a_new_station_is_saved_at_once() {
+    use bench_layout_tests::Kept;
+    /// Holds what it was given, and gives back only what is flushed.
+    struct Disk(Kept, Kept);
+    impl eframe::Storage for Disk {
+        fn get_string(&self, key: &str) -> Option<String> {
+            self.1.get_string(key)
+        }
+        fn set_string(&mut self, key: &str, value: String) {
+            self.0.set_string(key, value);
+        }
+        fn flush(&mut self) {
+            self.1 = Kept(self.0 .0.clone());
+        }
+    }
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let mut saved = |change: fn(&mut TimegrapherApp)| -> Option<Settings> {
+        change(&mut app);
+        let mut disk = Disk(Kept(None), Kept(None));
+        app.save_settings_that_cannot_wait(Some(&mut disk));
+        crate::settings::load(&disk)
+    };
+    assert!(saved(|_| {}).is_none(), "the first frame");
+    let moved = saved(|a| a.library_dir = Some("/moved/Watches".into())).unwrap();
+    assert_eq!(moved.library, Some("/moved/Watches".into()));
+    assert_eq!(saved(|a| a.add_station()).unwrap().stations.len(), 2);
+    // One station alone is kept without a list, as v1.2 reads it.
+    assert!(saved(|a| a.remove_station(1)).unwrap().stations.is_empty());
+    assert!(saved(|a| a.settings_tab = Some(a.settings_last)).is_none());
+    assert!(saved(|_| {}).is_none(), "Settings open");
+    assert!(saved(|a| a.settings_tab = None).is_some());
+    assert!(saved(|_| {}).is_none());
+    // Each frame of the window looks. (eframe gives a test's frame no
+    // storage, so what is saved is asked of the look itself, above.)
+    app.settings_were = None;
+    super::keep_tests::one_window_frame(&mut app);
+    assert!(app.settings_were.is_some());
+}

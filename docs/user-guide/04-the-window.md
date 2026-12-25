@@ -42,8 +42,8 @@ covers timing several watches at once.
 and **Listen**, then **Rate**, **Amplitude** and **Beat Error**.
 
 - Each card has a title row, a big figure and a row of controls.
-- Each has a **?** for its help, and a chip beside it when something
-  limits the reading, such as **6 s of Beats** or **3% Clipped**.
+- Each has a **?** for its help, and a chip in its title row when something
+  limits that reading alone, such as **3% Clipped**.
 - Rest the pointer on a figure to see what stands behind it.
 
 [Chapter 5](05-the-readings-cards.md) covers every card.
@@ -124,6 +124,8 @@ Every other pane starts hidden.
   watch · Listening**, or a file's name and **Opened**.
 - While listening: whether the take is saved, the input, and the
   **signal** (chapter 3).
+- A chip for anything that limits all the readings, such as **6 s of
+  Beats** ([Chips](05-the-readings-cards.md#chips)).
 - The latest message, such as "Analysed the whole recording".
 
 **On the right, notices:** a short phrase for each thing that needs you.
@@ -151,7 +153,7 @@ On a Mac the menus are in the system's menu bar, with one more,
 | **About Open Timegrapher** | Shows the version. |
 | **Settings…** (Cmd+,) | Opens Settings. On a Mac it is here, not in Edit. |
 | **Hide Open Timegrapher**, **Hide Others**, **Show All** | The usual Mac window commands. |
-| **Quit Open Timegrapher** (Cmd+Q) | Closes the app, asking about unsaved sound as Quit does below. On a Mac it is here, not in File. |
+| **Quit Open Timegrapher** (Cmd+Q) | Closes the app, asking about unsaved sound and changes as Quit does below. On a Mac it is here, not in File. |
 
 The tables below are the menus on Windows and Linux. On a Mac, File has
 no Quit and Edit has only Remove All Masks….
@@ -167,7 +169,7 @@ no Quit and Edit has only Remove All Masks….
 | **Save As…** (Ctrl+Shift+S) | Saves the take as a new take in a folder you choose. Save Again then goes there. Dimmed until the take has been saved once. | To make a copy somewhere else. |
 | **Save Analysis Only…** | Keeps the take's readings without its sound, in a new folder. Stop listening first. | For a long take whose sound would fill the disk. |
 | **New Session** | Clears everything and starts again. Listening carries on into the new session. Unsaved sound is asked about first, except a Quick Listen take's. | For the next watch or position. |
-| **Quit** (Ctrl+Q) | Closes the app. Unsaved sound is asked about first, except a Quick Listen take's. | |
+| **Quit** (Ctrl+Q) | Closes the app. Unsaved sound, except a Quick Listen take's, and unsaved changes are asked about first on every tab, one tab at a time. | |
 
 ### Edit
 

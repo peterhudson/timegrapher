@@ -684,6 +684,7 @@ fn completed_guided_metadata_is_unsaved_until_the_required_file_succeeds() {
 fn successful_save_keeps_the_callers_path_for_messages_and_save_again() {
     let (mut app, base) = save_failure_fixture("caller-path");
     let parent = base.join("saved").join("..").join("saved");
+    std::fs::create_dir_all(base.join("saved")).unwrap();
     app.save_into(&parent);
     app.wait_for_save();
     let dest = app.bench.session.saved_to().unwrap();

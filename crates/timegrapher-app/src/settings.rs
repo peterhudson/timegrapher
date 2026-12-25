@@ -11,6 +11,7 @@ use crate::steady;
 use crate::strip::StripView;
 use eframe::egui::ThemePreference;
 use serde::{Deserialize, Serialize};
+use timegrapher_core::capture;
 use timegrapher_core::plan::{picks, RunDownPositions};
 use timegrapher_core::stand::pairing::StandId;
 use timegrapher_core::stop::Stop;
@@ -18,7 +19,7 @@ use timegrapher_core::stop::Stop;
 /// Where every build's settings sit in eframe's storage. v1.2 reads the
 /// layout there strictly, and one pane it doesn't know costs it every
 /// setting (#3800), so [`LAYOUT_KEYS`] are left out.
-const KEY: &str = "timegrapher-settings";
+pub const KEY: &str = "timegrapher-settings";
 
 /// Where the settings sit whole, layout included. v1.2 never touches
 /// this entry, so what it doesn't know is still here after it has
@@ -27,6 +28,11 @@ const WHOLE_KEY: &str = "timegrapher-settings-whole";
 
 /// The layout in [`PaneSettings`]: the tree, and what goes with its tiles.
 const LAYOUT_KEYS: [&str; 3] = ["panes", "panes_dragged", "layout"];
+
+/// Under [`WHOLE_KEY`], beside the settings: the card name each
+/// microphone kept by its USB port has under [`KEY`], as v1.2 reads no
+/// port and listens on the default microphone instead (#4017).
+const CARDS_KEY: &str = "mic_cards";
 
 /// The period marks' switches as the settings keep them (#1764).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -595,38 +601,131 @@ impl From<PoiseViews> for KeptPoiseViews {
     }
 }
 
+/// The settings whole, as they are kept.
+pub type Whole = serde_json::Map<String, serde_json::Value>;
+
 /// The settings kept last time, if any could be read: those under
 /// [`KEY`], which the build that ran last wrote, and from [`WHOLE_KEY`]
 /// the layout and whatever that build didn't know. Settings kept before
 /// [`WHOLE_KEY`] are all under [`KEY`], layout included.
 pub fn load(storage: &dyn eframe::Storage) -> Option<Settings> {
-    let entry = |key| -> Option<serde_json::Map<String, serde_json::Value>> {
-        serde_json::from_str(&storage.get_string(key)?).ok()
+    let last = entry(storage, KEY)?;
+    match entry(storage, WHOLE_KEY) {
+        Some(all) => joined(last, all),
+        None => serde_json::from_value(last.into()).ok(),
+    }
+}
+
+/// The settings in `whole`, the app's own file ([`crate::settings_file`]),
+/// which wins unless v1.2 ran last: that changes [`KEY`] in `storage` and
+/// not [`WHOLE_KEY`], so where it isn't what goes with that ([`shared`]),
+/// or there is no whole entry, what [`KEY`] holds is newer and goes over
+/// `whole`.
+pub fn load_over(storage: Option<&dyn eframe::Storage>, mut whole: Whole) -> Option<Settings> {
+    let entries = storage.map(|s| (entry(s, KEY), entry(s, WHOLE_KEY)));
+    let (last, mut all) = entries.unwrap_or_default();
+    match last.filter(|last| all.as_ref().map(shared).as_ref() != Some(last)) {
+        Some(last) => {
+            let cards = all.as_mut().and_then(|all| all.remove(CARDS_KEY));
+            whole.insert(CARDS_KEY.into(), cards.unwrap_or_default());
+            joined(last, whole)
+        }
+        None => serde_json::from_value(whole.into()).ok(),
+    }
+}
+
+/// Whether v1.2 wrote `storage` from nothing: its own entry is there and
+/// the whole one isn't.
+pub fn by_v1_2_alone(storage: &dyn eframe::Storage) -> bool {
+    entry(storage, KEY).is_some() && entry(storage, WHOLE_KEY).is_none()
+}
+
+fn entry(storage: &dyn eframe::Storage, key: &str) -> Option<Whole> {
+    serde_json::from_str(&storage.get_string(key)?).ok()
+}
+
+/// What goes under [`KEY`] with `whole` under [`WHOLE_KEY`]: no layout, and
+/// each microphone by its card.
+fn shared(whole: &Whole) -> Whole {
+    let mut all = without_layout(whole.clone());
+    let cards = all.remove(CARDS_KEY).unwrap_or_default();
+    let by_card = |mic: &mut serde_json::Value| {
+        if let Some(card) = mic.as_str().and_then(|mic| cards.get(mic)) {
+            *mic = card.clone();
+        }
     };
-    let mut last = entry(KEY)?;
-    let Some(mut all) = entry(WHOLE_KEY) else {
-        return serde_json::from_value(last.into()).ok();
-    };
+    all.get_mut("device").into_iter().for_each(by_card);
+    let stations = all.get_mut("stations").and_then(|s| s.as_array_mut());
+    let mics = stations.into_iter().flatten();
+    mics.filter_map(|s| s.get_mut("mic")).for_each(by_card);
+    all
+}
+
+fn without_layout(mut all: Whole) -> Whole {
+    all.retain(|k, _| !LAYOUT_KEYS.contains(&k.as_str()));
+    all
+}
+
+/// The settings in `all` with those in `last`, which the build that ran
+/// last wrote, over them; the layout stays `all`'s.
+fn joined(last: Whole, mut all: Whole) -> Option<Settings> {
     let whole: Settings = serde_json::from_value(all.clone().into()).unwrap_or_default();
-    last.retain(|k, _| !LAYOUT_KEYS.contains(&k.as_str()));
-    all.extend(last);
+    let cards = all.remove(CARDS_KEY).unwrap_or_default();
+    all.extend(without_layout(last));
     let mut s: Settings = serde_json::from_value(all.into()).ok()?;
+    s.mics_by_port(&whole, &cards);
     s.stations_whole(whole.stations);
     Some(s)
 }
 
-/// Keep the settings: whole for this build, and without the layout for
-/// one that can't read it.
+/// Keep the settings: whole for this build, and for one that can't read
+/// them all without the layout and with each microphone by its card.
 pub fn store(storage: &mut dyn eframe::Storage, s: &Settings) {
-    let Ok(serde_json::Value::Object(mut all)) = serde_json::to_value(s) else {
+    store_with(storage, s, capture::card_id);
+}
+
+/// [`store`], with the card in a USB port now as `card_of` gives it.
+fn store_with(
+    storage: &mut dyn eframe::Storage,
+    s: &Settings,
+    card_of: impl Fn(&str) -> Option<String>,
+) {
+    let Ok(serde_json::Value::Object(mut whole)) = serde_json::to_value(s) else {
         return;
     };
-    storage.set_string(WHOLE_KEY, serde_json::Value::from(all.clone()).to_string());
-    all.retain(|k, _| !LAYOUT_KEYS.contains(&k.as_str()));
-    storage.set_string(KEY, serde_json::Value::from(all).to_string());
+    let mics = s.stations.iter().map(|s| &s.mic).chain([&s.device]);
+    let card = |mic: &String| Some((mic.clone(), card_of(mic)?.into()));
+    let cards: Whole = mics.flatten().filter_map(card).collect();
+    whole.insert(CARDS_KEY.into(), cards.into());
+    storage.set_string(KEY, serde_json::Value::from(shared(&whole)).to_string());
+    storage.set_string(WHOLE_KEY, serde_json::Value::from(whole).to_string());
 }
 
 impl Settings {
+    /// Give each station, and the microphone kept beside them, the USB
+    /// port it has in `whole` where it still has the card name `cards`
+    /// says was written for that port. Any other is what v1.2 changed it
+    /// to, and stays.
+    fn mics_by_port(&mut self, whole: &Settings, cards: &serde_json::Value) {
+        let back = |mic: &mut Option<String>, was: &Option<String>| {
+            let card = was.as_ref().and_then(|port| cards.get(port)?.as_str());
+            if card.is_some() && mic.as_deref() == card {
+                mic.clone_from(was);
+            }
+        };
+        back(&mut self.device, &whole.device);
+        for s in &mut self.stations {
+            // A lone "Station 1" is in no list: its microphone is `device`.
+            let was = whole.stations.iter().find(|w| w.name == s.name);
+            let first = s.name == Station::default().name;
+            match was {
+                Some(w) => back(&mut s.mic, &w.mic),
+                None if first => back(&mut s.mic, &whole.device),
+                None => {}
+            }
+        }
+    }
+
     /// Give each station back the colour and layout it has in `whole`,
     /// by its name, and a stand v1.2 can't read ([`by_usb_port`]): v1.2
     /// keeps none of them, nor a list at all for one station named
@@ -847,11 +946,76 @@ mod tests {
             s.mic_set_up = true;
             let mut kept = Entries::default();
             store(&mut kept, &s);
+            let json = |s: &Settings| serde_json::to_value(s).unwrap();
+            // The app's own file (#4001), which v1.2 doesn't know.
+            let own = json(&s).as_object().unwrap().clone();
             run_v1_2(&mut kept);
             let back = load(&kept).unwrap();
             s.keep_awake = false;
-            let json = |s: &Settings| serde_json::to_value(s).unwrap();
             assert_eq!(json(&back), json(&s));
+            let over = |kept: &Entries| json(&load_over(Some(kept), own.clone()).unwrap());
+            assert_eq!(over(&kept), json(&s));
+            // Started on an empty file, v1.2 leaves its own entry alone.
+            kept.0.remove(WHOLE_KEY);
+            assert_eq!(over(&kept), json(&s));
+        }
+    }
+
+    /// A microphone kept by its USB port (#4017): v1.2, which reads no
+    /// port, finds it by its card's name. This build has the port again,
+    /// though the card may have another name by then, unless v1.2 picked
+    /// another microphone. One not plugged in is written as it is.
+    #[test]
+    fn a_mic_kept_by_its_usb_port_is_found_by_v1_2_and_keeps_its_port() {
+        let port = |n: u8| Some(format!("alsa:usb:1-2.{n},DEV=0"));
+        let card = |n: u8| Some(format!("alsa:hw:CARD=Device_{n},DEV=0"));
+        let gone = port(9);
+        let card_of = |kept: &str| {
+            let n = kept.strip_prefix("alsa:usb:1-2.")?.strip_suffix(",DEV=0")?;
+            card(n.parse().ok()?).filter(|_| n != "9")
+        };
+        let on = |n: usize, mic: &Option<String>| Station {
+            mic: mic.clone(),
+            ..Station::named(n)
+        };
+        let three = vec![on(1, &port(1)), on(2, &port(2)), on(3, &gone)];
+        for stations in [Vec::new(), three] {
+            let s = Settings {
+                device: port(1),
+                ..newer(stations)
+            };
+            let mut kept = Entries::default();
+            store_with(&mut kept, &s, card_of);
+            let shared: Settings = serde_json::from_str(&kept.0[KEY]).unwrap();
+            assert_eq!(shared.device, card(1));
+            let mics = |s: &Settings| s.stations.iter().map(|s| s.mic.clone()).collect::<Vec<_>>();
+            let by_card = [card(1), card(2), gone.clone()];
+            assert_eq!(mics(&shared), by_card[..s.stations.len()]);
+            // The app's own file (#4001), changed since: v1.2 hasn't run, so
+            // it wins, though the two entries name a microphone differently.
+            let mut own = serde_json::to_value(&s).unwrap();
+            own["library"] = "/newer".into();
+            let own = own.as_object().unwrap().clone();
+            let over = |kept: &Entries| load_over(Some(kept), own.clone()).unwrap();
+            assert_eq!(over(&kept).library, Some("/newer".into()));
+            assert_eq!(mics(&over(&kept)), mics(&s));
+            // As it was, whether v1.2 ran between or not.
+            assert_eq!(load(&kept).unwrap().device, s.device);
+            assert_eq!(mics(&load(&kept).unwrap()), mics(&s));
+            run_v1_2(&mut kept);
+            assert_eq!(over(&kept).library, Some("/watches".into()));
+            assert_eq!(over(&kept).device, s.device);
+            assert_eq!(mics(&over(&kept)), mics(&s));
+            assert_eq!(load(&kept).unwrap().device, s.device);
+            assert_eq!(mics(&load(&kept).unwrap()), mics(&s));
+            // v1.2 lists its first station once it has two.
+            let mut v: serde_json::Value = serde_json::from_str(&kept.0[KEY]).unwrap();
+            let listed = [on(1, &card(1)), on(2, &card(1))];
+            v["stations"] = serde_json::to_value(listed).unwrap();
+            kept.0.insert(KEY.into(), v.to_string());
+            // The second it gave another microphone, by its card.
+            let back = mics(&load(&kept).unwrap());
+            assert_eq!(back, [port(1), card(1)]);
         }
     }
 

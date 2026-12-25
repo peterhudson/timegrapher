@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 use timegrapher_core::session::Manifest;
 use timegrapher_core::stream::StreamConfig;
-use timegrapher_core::take::{self, EntrySettings};
+use timegrapher_core::take::{self, EntrySettings, NoReading};
 use timegrapher_core::take_context::{
     entry_layout, in_files, masks_in_take, EntryWindow, FilePart, Masks, TakeContext,
 };
@@ -400,7 +400,7 @@ fn a_takes_holes_are_the_gaps_its_stretches_leave() {
         |_, _| {},
     )
     .unwrap();
-    let read = ctx.spans(&m).expect("two positions").read;
+    let read = ctx.spans(&m).unwrap().expect("two positions").read;
     let mut gaps = vec![(0.0, read[0].0)];
     gaps.extend(read.windows(2).map(|w| (w[0].1, w[1].0)));
     assert_eq!(ctx.holes(&m), gaps);
@@ -418,7 +418,7 @@ fn a_takes_holes_are_the_gaps_its_stretches_leave() {
 /// Stretches read and holes, take seconds.
 type Read = (Vec<(f64, f64)>, Vec<(f64, f64)>);
 
-fn spans_of(dir: &Path, toml: &str) -> Option<Read> {
+fn spans_of(dir: &Path, toml: &str) -> Result<Option<Read>, NoReading> {
     let m: Manifest = toml::from_str(toml).unwrap();
     let (ctx, _) = TakeContext::open(
         dir,
@@ -430,7 +430,7 @@ fn spans_of(dir: &Path, toml: &str) -> Option<Read> {
         |_, _| {},
     )
     .unwrap();
-    ctx.spans(&m).map(|s| (s.read, s.holes))
+    Ok(ctx.spans(&m)?.map(|s| (s.read, s.holes)))
 }
 
 /// The stretches `series` and `long` read are the entries' windows in
@@ -440,7 +440,7 @@ fn spans_of(dir: &Path, toml: &str) -> Option<Read> {
 #[test]
 fn a_takes_stretches_are_its_entries_windows() {
     let dir = synthetic_take("spans");
-    let spans = |toml: &str| spans_of(&dir, toml);
+    let spans = |toml: &str| spans_of(&dir, toml).unwrap();
     let s = take::SETTLE_S;
     let read = |r: &[(f64, f64)]| Some((r.to_vec(), Vec::new()));
     // One file in one position, from its settling.
@@ -549,6 +549,13 @@ fn a_takes_stretches_are_its_entries_windows() {
         two("start_s = 30.0\nmeasure_s = 0.0\n"),
         read(&[(5.0, 30.0)])
     );
+    // With nothing left of any entry, the first one's reason, never the
+    // whole take (#4010).
+    let none = spans_of(
+        &dir,
+        "settle_s = 60.0\n[[recording]]\nfile = \"a.wav\"\nposition = \"DU\"\n",
+    );
+    assert!(matches!(none, Err(NoReading::Unsettled { .. })), "{none:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

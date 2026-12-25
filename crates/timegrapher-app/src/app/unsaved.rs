@@ -19,8 +19,12 @@ pub(super) struct KeptSound {
     pub(super) duration_s: Option<f64>,
     pub(super) bytes: u64,
     /// The take it was recording into as it went, which holds all of it
-    /// but its last few seconds.
+    /// but its last few seconds, or lacks what `take_lacks` says.
     pub(super) streamed_to: Option<PathBuf>,
+    /// What that take lacks, in words, when it is more than its last few
+    /// seconds or can't be known: this is then the only place it is, and
+    /// is offered as sound never saved (#4032).
+    pub(super) take_lacks: Option<String>,
     /// A Power Reserve Test kept as its analysis alone: no sound, its
     /// analysis kept in parts up to `duration_s` ([`checkpoint::only`]).
     pub(super) parts: bool,
@@ -76,6 +80,21 @@ impl KeptSound {
                 "An unsaved Power Reserve Test was found (Analysis Only){started}{recorded}, \
                  {size}. Open it, move it to a folder of your own, or delete it?"
             )
+        } else if let (Some(take), Some(lacks)) = (&self.streamed_to, &self.take_lacks) {
+            let long = self
+                .duration_s
+                .map_or(String::new(), |d| format!(", {} long", length_text(d)));
+            let last = if self.partial {
+                " It holds only the last part of what was heard."
+            } else {
+                ""
+            };
+            format!(
+                "Open Timegrapher stopped while \"{}\" was recording into its folder, and the \
+                 take there {lacks}. A copy with that sound is kept here{long}, {size}.{last} Open the \
+                 copy, move it into a folder of your own, or delete it?",
+                take_name(take)
+            )
         } else if self.partial {
             format!(
                 "Sound from an earlier session wasn't saved{started}, {size}. Only its last part \
@@ -103,6 +122,25 @@ impl KeptSound {
     }
 }
 
+/// The take `take`'s name, as the start notice gives it.
+pub(super) fn take_name(take: &Path) -> String {
+    take.file_name().map_or_else(
+        || take.display().to_string(),
+        |n| n.to_string_lossy().into(),
+    )
+}
+
+/// What `take` lacks of the sound left in `dir`, for
+/// [`KeptSound::take_lacks`].
+fn take_lacks(dir: &Path, take: &Path) -> Option<String> {
+    use timegrapher_core::recorder::{sound_not_in, NotIn};
+    match sound_not_in(dir, take) {
+        NotIn::Seconds => None,
+        NotIn::Lacks(s) => Some(format!("lacks {} of its sound", length_text(s))),
+        NotIn::Unknown => Some("may lack some of its sound".to_string()),
+    }
+}
+
 /// Why the sound can't be saved once the hours its take held alone are
 /// gone: the refusal's second line, and the status bar's hover (#2052).
 pub(super) const HOURS_GONE: &str =
@@ -125,6 +163,8 @@ impl TimegrapherApp {
         if let Some(s) = own.filter(|&s| self.station_busy(s).is_none()) {
             self.show_station(s);
         }
+        // Its tab shows it, not Watches (#3992).
+        self.watches_view.view = View::Bench;
         self.open_recording(path, true);
     }
 
@@ -212,6 +252,26 @@ impl TimegrapherApp {
         self.bench.session.discard_recording();
     }
 
+    /// The take's folder that held the hours gone from it, while the rest
+    /// of the sound is still here: kept for the next start to offer back,
+    /// whatever was answered, as no save can keep it (#4033).
+    pub(super) fn rest_left(&self) -> Option<&Path> {
+        (self.bench.session.recorder.as_ref()).and_then(Recorder::rest_left)
+    }
+
+    /// What a question about that sound says in place of its being thrown
+    /// away (#4033).
+    pub(super) fn rest_left_text(&self) -> Option<String> {
+        self.rest_left().map(|from| {
+            format!(
+                "This sound can't be saved now. {HOURS_GONE} The rest of the sound is kept, and \
+                 offered again at the next start. To save it all, put the take's folder back \
+                 first: {}",
+                from.display()
+            )
+        })
+    }
+
     /// Refuse a save, saying why, when hours the session kept in its take
     /// alone are gone with it (Desmond on #2046): it can't be saved whole
     /// anywhere, and a save would fail part way. The first line is short
@@ -222,7 +282,7 @@ impl TimegrapherApp {
         }
         // The status bar says so too, not "Saved" beside it (#2052).
         self.look_at_saved_copy();
-        self.error(format!("This sound can't be saved\n{HOURS_GONE}"));
+        self.save_error(format!("This sound can't be saved\n{HOURS_GONE}"));
         true
     }
 
@@ -393,11 +453,13 @@ pub(super) fn kept_sounds(scratch: &Path) -> Vec<KeptSound> {
                 (false, false) => mended_length(&dir),
             };
             let streamed_to = take_io::streamed_to(&dir);
+            let take_lacks = streamed_to.as_deref().and_then(|t| take_lacks(&dir, t));
             Some(KeptSound {
                 started,
                 duration_s,
                 bytes: tree_bytes(&dir),
                 streamed_to,
+                take_lacks,
                 parts,
                 partial,
                 device_id: (about.as_ref())

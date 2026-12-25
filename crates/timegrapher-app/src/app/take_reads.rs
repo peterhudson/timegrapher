@@ -235,9 +235,8 @@ impl TimegrapherApp {
     /// hears the watch over a quiet stand's hiss, or at a short return
     /// after it that is still finding the beat (core's
     /// `LiveAnalyzer::stopped_reading_at`, #2081, #2330); with no run of
-    /// beats long enough for that, just stopped at its end, and opened at the
-    /// last beat with a watch heard, or, where that has no run to fit
-    /// either, at its end too, so both say one thing (#3698). One still finding the beat
+    /// beats long enough for that, at its end, so both say one thing (#3698,
+    /// Norm 262 on #3795). One still finding the beat
     /// there reads as the saved read of its own span (core's
     /// `LiveReading::read_as_saved`, Norm on #2311).
     pub(super) fn stopped_reading(&self, live: &LiveAnalyzer, average: f64) -> LiveReading {
@@ -251,16 +250,8 @@ impl TimegrapherApp {
             }
         }
         let (at, r) = live.stopped_reading_at(average).unwrap_or_else(|| {
-            let read = |at: f64| (at, live.reading_at(at, average));
-            let end = read(live.duration_s());
-            if stopped.is_some() {
-                return end;
-            }
-            let (at, r) = read(self.latest_s().min(self.last_heard_s()));
-            match self.found_as_saved(r.clone(), at, average).no_run {
-                true => end,
-                false => (at, r),
-            }
+            let end = live.duration_s();
+            (end, live.reading_at(end, average))
         });
         // Never in the sound after an opened take stops being read.
         let (at, r) = match self.opened_end_s() {
@@ -601,7 +592,7 @@ impl TimegrapherApp {
             .into_iter()
             .map(|(a, b, p)| (a, b, guided::position_label(p)))
             .collect();
-        guided::mark_ended_in_settle(&mut t, &ended, self.bench.session.settle_len());
+        guided::mark_ended_in_settle(&mut t, &ended, self.bench.session.settle_read());
         t
     }
 
@@ -612,11 +603,19 @@ impl TimegrapherApp {
     pub(super) fn free_marks(&self, t: &guided::FreeTable) -> guided::FreeMarks {
         guided::FreeMarks {
             settling: self.row_settle(t),
+            uncounted: self.settle_uncounted(),
             ended: self.rows_ended_in_settle(),
-            settle_s: self.bench.session.settle_len(),
+            settle_s: self.bench.session.settle_read(),
             stand_notes: self.bench.take.stand_notes.clone(),
             opened_test: self.opened_test(),
         }
+    }
+
+    /// Whether a settle isn't counted down yet: the stand is held by the
+    /// E-STOP, or the card's still turns the watch.
+    fn settle_uncounted(&self) -> bool {
+        let test = &self.bench.test;
+        test.e_stop_from.is_some() || test.card_turn.is_some()
     }
 
     /// The position the watch settles in while listening with no guided
@@ -645,9 +644,9 @@ impl TimegrapherApp {
         if let Some(left) = self.settle_count().filter(|_| held.is_none()) {
             // Held, or the stand turning, the whole Settle is to come: no
             // count that starts again and again (#3460).
-            let test = &self.bench.test;
-            let masked = test.e_stop_from.is_some() || test.card_turn.is_some();
-            let whole = masked.then(|| self.bench.session.settle_len());
+            let whole = self
+                .settle_uncounted()
+                .then(|| self.bench.session.settle_len());
             return Some((p, whole.unwrap_or(left)));
         }
         let (from, to) = match visits {
@@ -980,8 +979,10 @@ impl TimegrapherApp {
 
     /// The hours of a run kept before they were read over whole rounds,
     /// read again in the background once its take has opened and shown,
-    /// never written into the take (#3430).
-    fn old_hours_shown(&mut self, ctx: &egui::Context) {
+    /// never written into the take (#3430); and those of an ended test,
+    /// where what they were read on has changed since (#4058).
+    pub(super) fn old_hours_shown(&mut self, ctx: &egui::Context) {
+        self.reserve_follows();
         let key = self.bench.take.rev;
         let Some(read) = self.old_hours_reader() else {
             self.bench.results.bg.old_hours = None;
@@ -1001,8 +1002,13 @@ impl TimegrapherApp {
     /// Show the run `r`, its hours read again, with room for its charts.
     pub(super) fn old_hours_read(&mut self, r: power_reserve::Results) {
         let h = reserve::run_h(&r.hours, false, self.bench.panes_view.reserve_series);
+        let (outdated, read_on) = (self.reserve_outdated(), self.reserve_reads_on());
         if let Some(t) = self.bench.test.reserve.as_mut() {
             t.results = Some(r);
+            t.read_on = Some(read_on);
+        }
+        if outdated {
+            self.reserve_read_again();
         }
         grow_row(
             &mut self.bench.panes_view.panes.tiles,

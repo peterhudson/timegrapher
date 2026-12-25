@@ -604,9 +604,11 @@ fn live_and_saved_breaks(name: &str, arrive: &dyn Fn(usize) -> f64) -> Vec<(f64,
 
 /// The breaks seen live, as (audio s, gap s), and those of the take the
 /// recorder left, reopened: as [`live_and_saved_breaks`], with each
-/// `Live::Cut` listed only when `list_cuts` (a recorder from before cuts
-/// lists none), and the take's session.json removed before it is reopened
-/// unless `keep_list`, so its breaks come from the clock log alone.
+/// break listed as the recorder lists it now when `list_cuts` (one from
+/// before cuts listed a gap before the sound that came late with it, and
+/// no cut, and logged that sound's first line), and the take's session.json
+/// removed before it is reopened unless `keep_list`, so its breaks come
+/// from the clock log alone.
 fn record_and_reopen(
     name: &str,
     arrive: &dyn Fn(usize) -> f64,
@@ -662,34 +664,22 @@ fn record_and_reopen_glitching(
         }));
     }
     out.extend(watch.finish());
-    for l in out {
-        match l {
-            breaks::Live::Break(gap) => {
-                live.push((written as f64 / 8000.0, gap));
-                rec.sound_lost(gap);
-            }
-            breaks::Live::Block(b) => {
-                written += b.samples.len();
-                rec.write(&b).unwrap();
-            }
-            // As the app takes a drop: a break of the time lost.
-            breaks::Live::Dropped(gap) => {
-                live.push((written as f64 / 8000.0, gap));
-                rec.sound_lost(gap);
-            }
-            breaks::Live::Cut => {
-                live.push((written as f64 / 8000.0, 0.0));
-                if list_cuts {
-                    rec.sound_lost(0.0);
-                }
-            }
-            // As the app takes a glitch: a break of the time its blocks'
-            // arrival shows lost (#2605).
-            breaks::Live::Glitch => {
-                live.push((written as f64 / 8000.0, 0.0));
-                rec.sound_glitched();
-            }
+    if !list_cuts {
+        while let Some(late) = out.iter().position(|l| matches!(l, breaks::Live::Late)) {
+            let gap = |l: &breaks::Live| matches!(l, breaks::Live::Break(_));
+            let end = late + out[late..].iter().position(gap).expect("its break");
+            out[late..=end].rotate_right(1);
+            out.remove(late + 1);
         }
+    }
+    for l in out {
+        if let breaks::Live::Block(b) = l {
+            written += b.samples.len();
+            rec.write(&b).unwrap();
+            continue;
+        }
+        live.push((written as f64 / 8000.0, l.lost_s()));
+        rec.lost_at(&l);
     }
     let files = rec.segment_paths();
     let dir = rec.finish(None).unwrap();
@@ -798,14 +788,14 @@ fn a_suspend_the_input_resumes_from_unsaid_is_a_break_live_and_saved() {
             (30.0 + sleep_s).max(t + sleep_s)
         }
     });
-    // The break is found at the first late block, 29.7 s, but the sound
-    // jumps at the end of the backlog that came with it, 30.0 s: that
-    // backlog is culled, a break at each end.
+    // The gap is found at the first late block, 29.7 s, but the time was
+    // lost at the end of the backlog that came with it, 30.0 s (#3899):
+    // that backlog is culled, a break at each end.
     assert_eq!(found.len(), 2, "{found:?}");
     assert!((found[0].0 - 29.7).abs() < 1e-6, "{found:?}");
-    assert!((found[0].1 - sleep_s).abs() < 1e-3, "{found:?}");
+    assert_eq!(found[0].1, 0.0, "{found:?}");
     assert!((found[1].0 - 30.0).abs() < 1e-6, "{found:?}");
-    assert_eq!(found[1].1, 0.0, "{found:?}");
+    assert!((found[1].1 - sleep_s).abs() < 1e-3, "{found:?}");
     // No amplitude (2 s) or rate window that holds the jump reads across it.
     let cut: Vec<breaks::Break> = found
         .iter()
@@ -820,6 +810,33 @@ fn a_suspend_the_input_resumes_from_unsaid_is_a_break_live_and_saved() {
             );
         }
     }
+}
+
+/// #3899: the computer freezes for 80 s and the input keeps the first 46 s
+/// of it. The 34 s lost come after those, live and saved, also where the
+/// input glitched as they arrived: that glitch is not measured on them.
+#[test]
+fn a_long_freeze_lost_its_time_after_the_sound_it_kept() {
+    let arrive = |k: usize| {
+        let t = 0.1 * (k + 1) as f64;
+        match k {
+            0..300 => t,
+            300..760 => 110.0,
+            _ => t + 34.0,
+        }
+    };
+    let found = live_and_saved_breaks("frozen", &arrive);
+    let near = |f: (f64, f64), at: f64, gap: f64| {
+        assert!((f.0 - at).abs() < 1e-6 && (f.1 - gap).abs() < 1e-3, "{f:?}");
+    };
+    assert_eq!(found.len(), 2, "{found:?}");
+    near(found[0], 30.0, 0.0);
+    near(found[1], 76.0, 34.0);
+
+    let (_, saved) = record_and_reopen_glitching("frozen-glitch", &arrive, true, true, &[300], &[]);
+    assert_eq!(saved.len(), 2, "{saved:?}");
+    near((saved[0].audio_s, saved[0].gap_s), 30.0, 0.0);
+    near((saved[1].audio_s, saved[1].gap_s), 76.0, 34.0);
 }
 
 #[test]
@@ -909,8 +926,8 @@ fn a_list_of_breaks_left_unused_says_why() {
 /// A drop the input tells of at the first late block after a suspend,
 /// when nothing is held yet, hides neither the gap nor its backlog
 /// (#1051): live and saved, the sound stops for the suspend's 10 s and the
-/// 0.1 s dropped (one break where the sound jumps: the drop, and the 10 s
-/// found after it), and the backlog that came late with it is culled.
+/// 0.1 s dropped, each where it was lost: the drop before the backlog that
+/// came late with it, the 10 s after (#3899).
 #[test]
 fn a_drop_at_the_first_late_block_after_a_suspend_hides_no_gap() {
     // 10 s asleep before block 300; blocks 300 to 319 are a 2 s backlog
@@ -933,10 +950,13 @@ fn a_drop_at_the_first_late_block_after_a_suspend_hides_no_gap() {
     }
     assert_eq!(live.len(), 2, "{live:?}");
     assert!(
-        (live[0].0 - 30.0).abs() < 1e-6 && (live[0].1 - 10.1).abs() < 1e-3,
+        (live[0].0 - 30.0).abs() < 1e-6 && (live[0].1 - 0.1).abs() < 1e-3,
         "{live:?}"
     );
-    assert_eq!(live[1], (32.0, 0.0), "{live:?}");
+    assert!(
+        (live[1].0 - 32.0).abs() < 1e-6 && (live[1].1 - 10.0).abs() < 1e-3,
+        "{live:?}"
+    );
     assert_eq!(saved.len(), live.len(), "live {live:?} saved {saved:?}");
     for (l, s) in live.iter().zip(&saved) {
         assert!(
@@ -1073,13 +1093,10 @@ fn a_clock_log_reads_the_rate_across_glitches_that_lost_sound() {
             "{name}: {:?}",
             m.caveats
         );
-        // One line through 60-odd entries jittered by about 1.2 ms
-        // measures the card to about 0.9 ppm (0.08 s/d).
+        // One line through 60-odd entries, each the least late block of
+        // its 10 s, measures the card to within 1 ppm (#3923).
         assert!(clock.ppm_sd < 2.0, "{name}: {clock:?}");
-        assert!(
-            (clock.ppm + 20.0).abs() < 3.0 * clock.ppm_sd,
-            "{name}: {clock:?}"
-        );
+        assert!((clock.ppm + 20.0).abs() < 1.0, "{name}: {clock:?}");
         let rate = m.rate_s_per_day.unwrap();
         assert!((rate - 4.27).abs() < 0.25, "{name}: {rate}");
         assert!(

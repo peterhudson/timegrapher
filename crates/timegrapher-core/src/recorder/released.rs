@@ -321,6 +321,15 @@ impl Recorder {
         self.released.iter().all(|h| folders.holds(h))
     }
 
+    /// The folder of the copy that held the hours gone from it, while the
+    /// rest of the sound is still here (#4033).
+    pub fn rest_left(&self) -> Option<&Path> {
+        let mut folders = Folders::looking(&self.started_utc);
+        let gone = self.released.iter().find(|h| !folders.holds(h))?;
+        let here = self.segments.iter().any(|s| self.released_at(s).is_none());
+        gone.at.parent().filter(|_| here)
+    }
+
     /// Whether an hour checked in the copy is still kept here too, waiting
     /// to be kept as FLAC here first: [`Recorder::tidy`] lets it go.
     pub fn releasing(&self) -> bool {

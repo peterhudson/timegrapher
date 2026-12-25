@@ -40,7 +40,7 @@ take's reading covers each position's measured stretch.
 | **Mask** | A stretch you masked on the Paper Strip, or one the app masked: while a motorised stand turned the watch, was held by the E-STOP, or wasn't known to be in position. |
 | **Pause between beats** | More than 2 s with no beat. |
 | **New beat rate** | A second watch at another beat rate: while listening on Auto, and in a take you saved or opened. Two watches at the same beat rate can't be told apart this way: press **New Session** between them. |
-| **Clock step** | A step of 0.5 s or more in the clock log that no listed pause explains. |
+| **Clock step** | A step of 0.5 s or more in the clock log that no listed pause explains, or in a saved take one smaller step the log clearly shows. |
 
 Two rules cover them all:
 
@@ -50,7 +50,8 @@ Two rules cover them all:
   heard, the rate adds up the time gained in each); amplitude and
   the beat error from the unlock are the median over every 2 s window of
   every stretch.
-- **Nothing is filled in.** A window that reaches into a cut is left out.
+- **Nothing is filled in.** A window that reaches into a cut is left out,
+  and so is a 10 s rate window with more than 1 s and no good beat in it.
   A window short of a beat or two is made from the beats it has.
 
 **Settling.** After each change of position, the first seconds aren't

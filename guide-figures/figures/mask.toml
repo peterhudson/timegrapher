@@ -4,9 +4,9 @@ output = "mask.png"
 
 # 1 Mask, lit; 2 the masked stretch; 3 the amplitude line breaks there;
 # 4 the sparklines break too; 5 Changes not saved.
-marks = [[1, 690, 328], [2, 1205, 375], [3, 1150, 500], [4, 935, 200], [5, 595, 1030]]
+marks = [[1, 711, 328], [2, 1205, 375], [3, 1150, 500], [4, 935, 200], [5, 595, 1030]]
 
-actions = [["sleep", 20], ["click", 641, 238], ["drag", 1051, 433, 1261, 433], ["sleep", 2]]
+actions = [["sleep", 20], ["click", 662, 238], ["drag", 1051, 433, 1261, 433], ["sleep", 2]]
 
 layout = ["column", [0.615, "Strip"], [0.385, ["tabs", "Sound", "Scope"]]]
 

@@ -1696,3 +1696,57 @@ fn a_complication_tests_row_names_the_test_with_no_averaged_figures() {
     );
     assert!(!hover.contains("open it to see them"), "{hover}");
 }
+
+/// The line for a folder that can't be read says why in its hover, and a
+/// click on its words or its mark gives the folder to show (#4038).
+#[test]
+fn the_line_for_an_unread_folder_says_why_and_gives_the_folder() {
+    let unread = [Unread {
+        dir: PathBuf::from("Data/Alpha"),
+        name: "Alpha".into(),
+        why: "Data/Alpha/watch.toml: no name\n".into(),
+    }];
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    ctx.all_styles_mut(|s| {
+        s.interaction.tooltip_delay = 0.0;
+        s.interaction.show_tooltips_only_when_still = false;
+    });
+    let frame = |events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let mut picked = None;
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                picked = unread_lines(ui, &unread);
+            });
+        });
+        (picked, format!("{:?}", out.shapes))
+    };
+    assert_eq!(frame(vec![]).0, None);
+    // On its mark, and on its words.
+    for x in [15.0, 60.0] {
+        let pos = egui::pos2(x, 19.0);
+        // Off the line first: a click hides its hover until then.
+        for at in [egui::pos2(500.0, 500.0), pos] {
+            frame(vec![egui::Event::PointerMoved(at)]);
+        }
+        for _ in 0..3 {
+            frame(vec![]);
+        }
+        let (_, hover) = frame(vec![]);
+        assert!(hover.contains("no name"), "{hover}");
+        assert!(hover.contains("Click to show its folder."), "{hover}");
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(vec![press(true)]);
+        let (picked, _) = frame(vec![press(false)]);
+        assert_eq!(picked, Some(PathBuf::from("Data/Alpha")), "at {x}");
+    }
+}

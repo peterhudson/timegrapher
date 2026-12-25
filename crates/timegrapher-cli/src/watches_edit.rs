@@ -184,15 +184,6 @@ fn locked(lib: Library, to_add: bool) -> Result<Library, String> {
     }
 }
 
-fn watch<'a>(lib: &'a Library, name: &str) -> Result<&'a WatchEntry, String> {
-    lib.find(name).ok_or_else(|| {
-        format!(
-            "there is no watch called \"{}\" in the library",
-            name.trim()
-        )
-    })
-}
-
 /// `p` absolute, as the library's own folders are, to find it among them.
 fn absolute(p: &Path) -> PathBuf {
     std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf())
@@ -366,7 +357,7 @@ fn edit(
     remove: &[String],
 ) -> Result<Done, String> {
     let mut lib = open(library, false)?;
-    let mut w = watch(&lib, name)?.watch.clone();
+    let mut w = lib.named(name)?.watch.clone();
     if let Some(n) = rename {
         w.name = n.trim().to_string();
     }
@@ -388,7 +379,7 @@ fn add_take(
     move_it: bool,
 ) -> Result<Done, String> {
     let mut lib = open(library, true)?;
-    let id = watch(&lib, name)?.watch.id.clone();
+    let id = lib.named(name)?.watch.id.clone();
     let (to, left) = lib.add_take(&absolute(from), &id, !move_it)?;
     let how = if move_it { "moved" } else { "copied" };
     Ok(Done {
@@ -401,7 +392,7 @@ fn add_take(
 
 fn move_take(library: Option<&Path>, take: &Path, to: &str) -> Result<Done, String> {
     let mut lib = open(library, false)?;
-    let w = watch(&lib, to)?.watch.clone();
+    let w = lib.named(to)?.watch.clone();
     // Read before the move, so a calibre file that can't be read refuses it.
     let user = user_calibres()?;
     let moved = lib.move_take(&absolute(take), &w.id)?;
@@ -513,7 +504,7 @@ fn delete_take(library: Option<&Path>, take: &Path, yes: bool) -> Result<Done, S
 
 fn add_photos(library: Option<&Path>, name: &str, files: &[PathBuf]) -> Result<Done, String> {
     let mut lib = open(library, false)?;
-    let id = watch(&lib, name)?.watch.id.clone();
+    let id = lib.named(name)?.watch.id.clone();
     let files: Vec<PathBuf> = files.iter().map(|f| absolute(f)).collect();
     let added = lib.add_photos(&id, &files)?;
     Ok(Done {

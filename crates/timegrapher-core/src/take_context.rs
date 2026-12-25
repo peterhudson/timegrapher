@@ -391,18 +391,25 @@ impl TakeContext {
     /// the take's end.
     /// None, and the take read whole, when an entry names no position,
     /// when two entries' stretches overlap, or when the one stretch is the
-    /// whole take and holds no hole.
-    pub fn spans(&self, m: &Manifest) -> Option<Stretches> {
+    /// whole take and holds no hole. An error, the first entry's reason,
+    /// when not one entry has anything to read, as `session` gives it:
+    /// never the whole take, its settling with it (#4010).
+    pub fn spans(&self, m: &Manifest) -> Result<Option<Stretches>, NoReading> {
         if m.recordings.iter().any(|e| e.position.is_none()) {
-            return None;
+            return Ok(None);
         }
-        let out = stretches_of(self.windows_read(m))?;
+        let Some(out) = stretches_of(self.windows_read(m)) else {
+            return Ok(None);
+        };
         let total = self.length_s();
-        match out.read.as_slice() {
-            [] => None,
+        Ok(match out.read.as_slice() {
+            [] => {
+                let mut why = self.entries.iter().filter_map(|e| e.window.clone().err());
+                return Err(why.next().unwrap_or(NoReading::Nothing));
+            }
             [(a, b)] if *a <= 0.0 && *b >= total - EDGE_S && out.holes.is_empty() => None,
             _ => Some(out),
-        }
+        })
     }
 
     /// The settled stretches the take reads in position `p`, take seconds,

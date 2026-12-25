@@ -33,10 +33,11 @@ const PROFILE_MARGIN_S: f64 = 0.05;
 /// then, which can differ from the rate the whole reading settles on.
 const MAX_HELD_S: f64 = 600.0;
 
-/// What a [`Keeper`] is fed, in order: a block of sound, or a break
-/// before the next.
+/// What a [`Keeper`] is fed, in order: a block of sound, a break before
+/// the next, or the beat rate listening holds from the next on.
 enum Fed {
     Sound(Vec<f32>),
+    Held(Option<u32>),
     Break,
 }
 
@@ -460,6 +461,8 @@ pub struct Keeper {
     tx: Option<mpsc::SyncSender<Fed>>,
     worker: Option<std::thread::JoinHandle<Result<Stored, AudioError>>>,
     checkpointed: Arc<Mutex<Checkpointed>>,
+    /// The beat rate last passed to [`Keeper::held`].
+    held: std::cell::Cell<Option<u32>>,
 }
 
 /// What a [`Keeper`] keeps, besides the sound it is given.
@@ -500,6 +503,7 @@ impl Keeper {
             tx: Some(tx),
             worker: Some(worker),
             checkpointed,
+            held: Default::default(),
         }
     }
 
@@ -517,6 +521,17 @@ impl Keeper {
         self.tx
             .as_ref()
             .is_some_and(|tx| tx.send(Fed::Sound(block.to_vec())).is_ok())
+    }
+
+    /// The beat rate listening holds, `bph`, or none, as the next block
+    /// comes. On Auto each stretch is read at it until a watch is heard,
+    /// so the take is kept at the rate shown and not at one guessed from
+    /// the noise or knocks before the watch (Norm on #4048).
+    pub fn held(&self, bph: Option<u32>) {
+        if self.held.replace(bph) != bph {
+            // A reading that has stopped says why at the next block.
+            let _ = self.tx.as_ref().map(|tx| tx.send(Fed::Held(bph)));
+        }
     }
 
     /// A break before the next block: sound may have been lost there, so
@@ -616,6 +631,8 @@ fn keep(
     // Where each break falls, samples fed before it.
     let cuts = Arc::new(Mutex::new(Vec::new()));
     let cut_at = cuts.clone();
+    let held = stream::HeldRates::default();
+    let held_from = held.clone();
     let feed = move |push: &mut dyn FnMut(&[f32]) -> bool| {
         let mut fed = 0usize;
         for f in rx {
@@ -629,6 +646,7 @@ fn keep(
                         break;
                     }
                 }
+                Fed::Held(bph) => held_from.note(fed, bph),
                 Fed::Break => {
                     cut_at.lock().unwrap_or_else(|e| e.into_inner()).push(fed);
                     // The beats' reading starts its USB whine filter again
@@ -674,7 +692,10 @@ fn keep(
                 parts.after_chunk(&seen, profiles, to_s);
             }
         },
-        in_step(how),
+        stream::Listened {
+            held,
+            in_step: in_step(how),
+        },
     )?;
     for &at in cuts.lock().unwrap_or_else(|e| e.into_inner()).iter() {
         second.cut_at(at);
@@ -1225,6 +1246,57 @@ mod tests {
         for ((name, x), (_, y)) in a.iter().zip(&b) {
             assert!(x == y, "{name} differs");
         }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A take of `sound` kept in 100 ms blocks, the listening holding each
+    /// beat rate of `held` from its second on, `wait` between the blocks.
+    fn kept_held(sound: &[f32], held: &[(f64, Option<u32>)], wait: std::time::Duration) -> Stored {
+        let keeper = Keeper::start(KeepAs {
+            sample_rate: 48_000,
+            bytes_per_frame: 2,
+            cfg: StreamConfig::default(),
+            shapes: vec![None],
+            software: software(),
+            checkpoints: None,
+            in_step: true,
+        });
+        for (i, b) in sound.chunks(4800).enumerate() {
+            let at = i as f64 / 10.0;
+            keeper.held(held.iter().rev().find(|h| h.0 <= at).and_then(|h| h.1));
+            assert!(keeper.push(b));
+            std::thread::sleep(wait);
+        }
+        keeper.finish().unwrap()
+    }
+
+    /// Until a watch is heard, each chunk is read at the beat rate listening
+    /// holds as its sound is in (Norm on #4048): a wrong one held over the
+    /// knocks before the watch isn't kept, nor the one guessed from them.
+    /// The take is the same however fast its sound comes, and one of a
+    /// watch heard from the start is the same with the rate held as without.
+    #[test]
+    fn a_take_is_kept_at_the_rate_listening_holds() {
+        let dir = scratch("held");
+        let sound = |lead_s: f64| {
+            let paths = take_after(&dir, lead_s, 60.0, 1, 21_600);
+            audio::load(&paths[0]).unwrap().samples
+        };
+        let fast = std::time::Duration::ZERO;
+        let (after, held) = (sound(60.0), [(10.0, Some(14_400)), (64.0, Some(21_600))]);
+        let kept = kept_held(&after, &held, fast);
+        assert_eq!(kept.log.bph, 21_600);
+        let slow = kept_held(&after, &held, std::time::Duration::from_millis(3));
+        assert!(kept_files(&kept) == kept_files(&slow), "its pace shows");
+        // The rate held is what is read at, till a watch is heard at it.
+        let other = kept_held(&after, &[(0.0, Some(14_400))], fast);
+        assert_eq!(other.log.bph, 14_400);
+        let start = sound(0.0);
+        let with = kept_held(&start, &[(3.0, Some(21_600)), (50.0, Some(14_400))], fast);
+        assert!(kept_files(&with) == kept_files(&kept_held(&start, &[], fast)));
+        // A rate held and then let go is held no more (Vernon 412).
+        let gone = kept_held(&start, &[(0.0, Some(14_400)), (5.0, None)], fast);
+        assert!(kept_files(&gone) == kept_files(&with));
         let _ = std::fs::remove_dir_all(dir);
     }
 

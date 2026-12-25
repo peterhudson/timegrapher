@@ -255,7 +255,7 @@ pub fn read_take(
 ) -> LongReport {
     let map = clock.filter(|_| !on_clock);
     let mut r = analyse_read(log, map, clock, breaks, bph_set, cfg);
-    r.judge_lock(bph_set, log, map);
+    r.judge_lock(bph_set, log, map, cfg.lock_rate);
     r
 }
 
@@ -504,17 +504,25 @@ impl LongReport {
     /// The report of `log`'s beats judged as `session` judges the take's
     /// whole reading ([`crate::session::Measurement::judge_lock`], #2404):
     /// on Auto (`bph_set` none), where the lock is off every standard
-    /// rate ([`crate::analysis::lock_off_standard`]), no rate in s/d is
+    /// rate ([`crate::timing::OffStandard::of`]) at `lock_rate`, or with
+    /// none at the log's own ([`crate::analysis::lock_rate_of`]), no rate in s/d is
     /// given ([`Self::read_off_standard`]), and the caveat
     /// `off_standard_rate` is the whole reading's, read on `map`. The
     /// verdict is the lock's, never made again here. A run with no
     /// regular beat takes none: its whole reading has no rate to read off.
-    pub fn judge_lock(&mut self, bph_set: Option<u32>, log: &BeatLog, map: Option<&ClockFit>) {
-        if !crate::analysis::lock_off_standard(bph_set, log) {
+    fn judge_lock(
+        &mut self,
+        bph_set: Option<u32>,
+        log: &BeatLog,
+        map: Option<&ClockFit>,
+        lock_rate: Option<f64>,
+    ) {
+        let rate = lock_rate.or_else(|| crate::analysis::lock_rate_of(log));
+        if crate::timing::OffStandard::of(bph_set, log.bph, rate).is_none() {
             return;
         }
         let mut whole = whole_reading(log, map, &self.breaks);
-        whole.judge_lock(bph_set, log);
+        whole.read_off_standard(log.bph);
         if let Some(o) = crate::measure::off_standard(&whole.caveats) {
             self.read_off_standard(o);
         }

@@ -679,6 +679,24 @@ fn live_opened_and_saved_read_the_nh35_alike() {
     }
 }
 
+/// The NH35's 11 to 22 s holds six 2 s windows by their middles,
+/// whichever way the sound card is off: at 20 ppm slow it was given 6
+/// used of 5 possible (#3938). Runs where `TIMEGRAPHER_CORPUS` is set.
+#[test]
+fn the_nh35_uses_no_more_windows_than_it_could_hold() {
+    for path in corpus_takes(&["nh35_DU_34s"]) {
+        let log = analyze_file(&path, &StreamConfig::default(), |_| {}).unwrap();
+        let read = |ppm: f64| {
+            let at = |t: f64| (t, 1.79e9 + t * (1.0 + ppm * 1e-6));
+            let pairs: Vec<_> = (0..=3).map(|i| at(f64::from(i) * 10.0)).collect();
+            let clock = timegrapher_core::clock::ClockFit::new(&pairs).unwrap();
+            let c = timegrapher_core::session::measure(&log, Some(&clock), 11.0, 22.0).coverage;
+            (c.amplitude.windows_used, c.amplitude.windows_in_span)
+        };
+        assert_eq!([-20.0, 0.0, 20.0].map(read), [(6, 6); 3]);
+    }
+}
+
 /// [`live_opened_and_saved_read_the_nh35_alike`] for the NH35's sound
 /// `samples` at `rate`, read saved by `saved`.
 fn nh35_reads_alike(

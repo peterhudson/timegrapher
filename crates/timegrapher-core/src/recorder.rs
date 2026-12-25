@@ -56,9 +56,12 @@ mod session_file_tests;
 mod settle;
 use closed_hour::{open_closed_hour, open_in_place};
 pub use glitch_gap::{GLITCH_GAP_MIN_S, GLITCH_SPAN_S};
-pub use on_disk::{mend_stopped, sound_on_disk_s};
-pub(crate) use recorded::heard_longest;
-pub use recorded::{recorded_setup, saved_ranges, Moved, RecordedSetup, SavedRange, MOVED_TO};
+pub use on_disk::{mend_stopped, sound_not_in, sound_on_disk_s, NotIn};
+pub(crate) use recorded::{heard_longest, put_key};
+pub use recorded::{
+    keep_settle, recorded_setup, saved_ranges, settle_kept, Moved, RecordedSetup, SavedRange,
+    MOVED_TO,
+};
 use released::HeldWhole;
 pub use saved_flac::{holding_wav, keep_saved_as_flac, keep_saved_as_flac_unless};
 pub(crate) use settle::once_let_go;
@@ -157,6 +160,9 @@ struct SessionFile<'a> {
     /// The readings a motorised stand flagged (#3801).
     #[serde(skip_serializing_if = "<[StandNote]>::is_empty")]
     stand_notes: &'a [StandNote],
+    /// See [`Recorder::set_settle_s`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    settle_s: Option<f64>,
     /// Readings at the end, as the program saw them.
     result: Option<&'a serde_json::Value>,
 }
@@ -192,6 +198,11 @@ const SEGMENT_S: u64 = 3600;
 /// this much more has been heard ([`Recorder::begin_stream_save`]): a
 /// crash or a power cut costs no more.
 pub const STREAM_EVERY_S: f64 = 5.0;
+
+/// How far past what is heard an Analysis Only recording's file masks it
+/// while its stand hasn't reached the first position, seconds: the file is
+/// written again every half of this.
+pub const MASKED_AHEAD_S: f64 = 30.0;
 /// In a recording folder whose take records into its copy as it goes, the
 /// file naming that copy's folder: sound left here after a crash is
 /// already there, but for its last few seconds. Never copied with a save.
@@ -226,9 +237,17 @@ pub fn fit_unless_short(
     }
 }
 
-/// Whether the clock log takes a line for a block that arrived at `at`,
+/// How late the block that ended a take's first `frames` at `rate` Hz
+/// arrived, against any other of the take: its arrival less its sound, in
+/// whole parts of `1 / rate` ns, so blocks on time tie exactly.
+fn lateness(at: SystemTime, frames: u64, rate: u32) -> i128 {
+    let ns = at.duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+    ns as i128 * i128::from(rate) - i128::from(frames) * 1_000_000_000
+}
+
+/// Whether the clock log takes a line at a block that arrived at `at`,
 /// with `audio_s` of the take written by its end, when the last line on
-/// the regular cadence was for a block that arrived at `last` (`None`: no
+/// the regular cadence was taken at a block that arrived at `last` (`None`: no
 /// line yet, or a break since): every [`CLOCK_EVERY_S`], or
 /// [`CLOCK_EARLY_EVERY_S`] over the first [`CLOCK_EARLY_S`].
 pub fn clock_line_due(audio_s: f64, last: Option<SystemTime>, at: SystemTime) -> bool {
@@ -273,11 +292,19 @@ pub struct Recorder {
     logged: Option<SystemTime>,
     /// The latest block's arrival and the frames written by then.
     last_block: Option<(SystemTime, u64)>,
+    /// The least late block since the clock log's last line, as
+    /// `last_block`, and its lateness ([`lateness`]).
+    least_late: Option<(i128, SystemTime, u64)>,
     /// Paused: the host time of the last frame before the pause, until
     /// listening carries on.
     paused_at: Option<SystemTime>,
     /// Sound lost before the next block ([`Recorder::sound_lost`]).
     lost_s: Option<f64>,
+    /// The blocks written now came late, after a gap whose break is
+    /// listed after them ([`crate::breaks::Live::Late`]): none is a line of
+    /// the clock log, which would show the time lost before its break
+    /// (#3899).
+    late: bool,
     glitch: glitch_gap::GlitchGap,
     /// The input listened to after the pause, when it was named.
     resumed_on: Option<String>,
@@ -291,6 +318,8 @@ pub struct Recorder {
     notes: Vec<Note>,
     /// See [`Recorder::set_stand_notes`].
     stand_notes: Vec<StandNote>,
+    /// See [`Recorder::set_settle_s`].
+    settle_s: Option<f64>,
     /// The folder name the first copy was saved under, so Save Again lands
     /// in the same place.
     saved_name: Option<std::ffi::OsString>,
@@ -423,8 +452,10 @@ impl Recorder {
             last_clock: None,
             logged: None,
             last_block: None,
+            least_late: None,
             paused_at: None,
             lost_s: None,
+            late: false,
             glitch: Default::default(),
             resumed_on: None,
             device_id: None,
@@ -433,6 +464,7 @@ impl Recorder {
             breaks: Vec::new(),
             notes: Vec::new(),
             stand_notes: Vec::new(),
+            settle_s: None,
             saved_name: None,
             copies: Vec::new(),
             claimed: None,
@@ -652,8 +684,12 @@ impl Recorder {
         }
         let due = clock_line_due(self.duration_s(), self.last_clock, b.at);
         self.last_block = Some((b.at, self.frames));
+        let late = lateness(b.at, self.frames, self.info.sample_rate);
+        if self.least_late.is_none_or(|l| late <= l.0) {
+            self.least_late = Some((late, b.at, self.frames));
+        }
         if due {
-            self.log_last_block()?;
+            self.log_block(self.least_late.map(|l| (l.1, l.2)))?;
             // Keep the WAV header valid in case the program stops abruptly.
             if let Some(w) = self.writer.as_mut() {
                 w.flush().map_err(io_err)?;
@@ -671,12 +707,21 @@ impl Recorder {
         Ok(())
     }
 
-    /// A clock log line for the latest block, unless the last line is
-    /// already for it: every 10 s, and wherever the sound stops (a pause,
-    /// a save, the end), so a take of a few seconds still has two lines
-    /// to read its clock from.
+    /// A clock log line for the latest block, wherever the sound stops (a
+    /// pause, a save, the end), so a take of a few seconds still has two
+    /// lines to read its clock from.
     fn log_last_block(&mut self) -> io::Result<()> {
-        if let Some((at, frames)) = self.last_block {
+        self.log_block(self.last_block)
+    }
+
+    /// A clock log line for `block`, unless the last line is already for
+    /// it. Every 10 s it is the least late block since the last line: a
+    /// block can be late, never early, so on a busy computer the log
+    /// still follows the sound card (#3923). None while the sound comes late
+    /// ([`Recorder::lost_at`]).
+    fn log_block(&mut self, block: Option<(SystemTime, u64)>) -> io::Result<()> {
+        self.least_late = None;
+        if let Some((at, frames)) = block.filter(|_| !self.late) {
             if self.logged != Some(at) {
                 let unix = at.duration_since(UNIX_EPOCH).unwrap_or_default();
                 writeln!(
@@ -763,6 +808,14 @@ impl Recorder {
         self.stand_notes = notes;
     }
 
+    /// How long the watch is given to settle after every change of
+    /// position, as every `session.json` written from now on says (#3889):
+    /// `session.toml` lists only where each position is read from, which
+    /// the next move can cut short. Builds before v1.3 pass over the key.
+    pub fn set_settle_s(&mut self, s: f64) {
+        self.settle_s = Some(s);
+    }
+
     /// Update the settings saved with the recording (a new position, lift
     /// angle or calibre).
     pub fn set_info(&mut self, info: SessionInfo) -> io::Result<()> {
@@ -823,6 +876,7 @@ impl Recorder {
             notes: &self.notes,
             breaks: &breaks,
             stand_notes: &self.stand_notes,
+            settle_s: self.settle_s,
             result,
         };
         serde_json::to_string_pretty(&f).map_err(io::Error::other)
@@ -834,6 +888,7 @@ impl Recorder {
     /// starts a new file and a [`Break`].
     pub fn pause(&mut self) -> io::Result<()> {
         self.pause_here()?;
+        self.late = false;
         // Listening again starts a new hour, so this one is done: it is
         // kept as FLAC while paused, and a save then holds it so. A pause
         // that could not be noted leaves the hour as it is, for recovery.
@@ -863,6 +918,7 @@ impl Recorder {
     pub fn sound_lost(&mut self, gap_s: f64) {
         self.lost_s = Some(self.lost_s.unwrap_or(0.0) + gap_s);
         self.last_clock = None;
+        self.least_late = None;
     }
 
     /// [`Recorder::sound_lost`] at a glitch, its loss not known: unless a
@@ -876,13 +932,22 @@ impl Recorder {
     /// Note the sound lost at `l`, a break the gap rule gave back
     /// ([`crate::breaks::GapWatch`]): at a glitch as
     /// [`Recorder::sound_glitched`], any other as [`Recorder::sound_lost`]
-    /// of its gap. Nothing at a block.
+    /// of its gap. Nothing at a block. The sound from a
+    /// [`crate::breaks::Live::Late`] to the break after it came late, and
+    /// gives the clock log no line (#3899).
     pub fn lost_at(&mut self, l: &crate::breaks::Live) {
+        use crate::breaks::Live;
         match l {
-            crate::breaks::Live::Block(_) => {}
-            crate::breaks::Live::Glitch => self.sound_glitched(),
-            other => self.sound_lost(other.lost_s()),
+            Live::Block(_) => return,
+            Live::Glitch => return self.sound_glitched(),
+            Live::Late => {
+                self.late = true;
+                self.glitch.unmeasured();
+            }
+            Live::Break(_) => self.late = false,
+            Live::Dropped(_) | Live::Cut => {}
         }
+        self.sound_lost(l.lost_s());
     }
 
     /// Carry on after [`Recorder::pause`], listening to `device` at the
@@ -1084,7 +1149,7 @@ impl Recorder {
         if log_end {
             self.log_last_block()?;
         }
-        fs::create_dir_all(parent)?;
+        crate::library::make_dir_in_place(parent)?;
         let (dest, fresh) = self.copy_dest(parent, calibre)?;
         self.flush()?;
         if self.reap(false) {
@@ -1502,7 +1567,7 @@ impl PendingSave {
             if file == take::MANIFEST {
                 fs::write(
                     update.staged.join(file),
-                    crate::take_note::carried(&self.dest, bytes),
+                    crate::take_note::carried(&self.dest, bytes)?,
                 )?;
                 continue;
             }

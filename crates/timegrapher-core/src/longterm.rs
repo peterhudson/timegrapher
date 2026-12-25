@@ -73,6 +73,10 @@ pub struct LongConfig {
     /// Seconds of the log's time not read ([`crate::heard_read::HeardRead::unread_s`]),
     /// which hold no beats to expect.
     pub unread_s: f64,
+    /// The lock's rate on the sound card's clock, of a log joined on
+    /// another ([`crate::heard_read::HeardRead::lock_rate`]); none for the
+    /// log's own.
+    pub lock_rate: Option<f64>,
 }
 
 /// The slow change [`detrend`] takes out by default: a 30-minute running
@@ -90,6 +94,7 @@ impl Default for LongConfig {
             min_explained: 0.005,
             wheels: Vec::new(),
             unread_s: 0.0,
+            lock_rate: None,
         }
     }
 }

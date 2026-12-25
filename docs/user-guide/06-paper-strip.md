@@ -4,7 +4,7 @@ The Paper Strip draws one dot for every beat, the way a printing
 timegrapher marks its paper. It shows what the readings summarise: how
 steadily the watch keeps time, beat by beat.
 
-![The Paper Strip on an opened take, marks 1 to 15](images/paper-strip.png)
+![The Paper Strip on an opened take, marks 1 to 16](images/paper-strip.png)
 
 ## Reading the Strip
 
@@ -51,12 +51,12 @@ wrapped round a drum. So the strip's **Width** is its zoom.
 | 3 | **Length** | How much time fits along: picked from 10 s to three days; typed (`45`, `5 min`, `2h`, `1:30:00`) or zoomed, from 2 s up to 80 hours. | Short to follow the last few seconds; long to see a whole take. |
 | 4 | **Fit** | Shows the whole take along the strip, and keeps growing with it. | To see everything at once. Zooming or looking back turns it off; changing the width leaves it on. |
 | 5 | **Centre** and **Auto-Centre** | Centre puts the newest beats on the centre line once. Auto-Centre keeps them there. | To bring the trace back after it has wrapped or drifted. |
-| 6 | **Rate Line** and **Parallel Guides** | The Rate reading drawn as a magenta line over the beats it was fitted to, and faint lines at the same slope across the strip. Both on at first. | If the dots follow the line, the reading describes them well. The eye judges whether lines are parallel better than it judges a slope. |
+| 6 | **Rate Line** and **Parallel Guides** | The Rate reading drawn as a magenta line over the beats it was fitted to, and faint lines at the same slope across the strip. On when you listen, off when a take is opened. | If the dots follow the line, the reading describes them well. The eye judges whether lines are parallel better than it judges a slope. |
 | 7 | **Mask** | Leaves stretches out of the readings. See [Masking](#masking). | To take a knock or a handling stretch out of every reading. |
 | 8 | **Position Brush** | Marks a stretch as one position. See [The Position Brush](#the-position-brush). | To correct the position after the fact. |
 | 9 | **Direction** | **Across** (time left to right, the default) or **Down** (newest at the top, as on the open tg program). The arrow shows the way the paper runs, and a click turns it. | Down, if you're used to a printed strip: a gaining watch leans right as it rises. |
 | 15 | **Still Paper** | Off, the paper slides along under the pen, the newest beats at its edge. On, the paper stays put and the pen sweeps along it. See [Still Paper](#still-paper). Kept between runs. | To read a live trace without it moving under your eye. |
-| — | **Time of Day** | The time of day on this computer's clock under each of the strip's time labels. See [Time of Day](#time-of-day). Kept between runs. | To match the strip to when something happened. |
+| 16 | **Time of Day** | The time of day on this computer's clock under each of the strip's time labels. See [Time of Day](#time-of-day). Kept between runs. | To match the strip to when something happened. |
 | 10 | **Export** | Saves the strip as a PNG or SVG picture. | To share it, or put it in a report. |
 
 **Opening a take** turns Fit on and sets the width to the narrowest listed

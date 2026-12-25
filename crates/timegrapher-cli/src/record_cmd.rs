@@ -120,9 +120,11 @@ struct Check {
     beat_error_source: Option<session::BeatErrorSource>,
     clipping: Clipping,
     /// Why no regular beat is heard: `no_watch` with its reason, and the
-    /// beat rate heard where the one set disagrees with it (#3472). Empty
-    /// where one is heard, and where the reason is the beats' own sound
-    /// (`no_beat_sound`), for which the check states its scatter.
+    /// beat rate heard where the one set disagrees with it (#3472). None of
+    /// them where one is heard, nor where the reason is the beats' own sound
+    /// (`no_beat_sound`), for which the check states its scatter. And, a
+    /// watch heard or not, another watch left out of the beats
+    /// (`other_rate_heard`, #4007).
     caveats: Vec<Caveat>,
 }
 
@@ -264,13 +266,8 @@ fn place(o: &mut Options) -> Result<Placed, String> {
         ));
     }
     let lib = hold(&root)?;
-    let e = lib.find(&name).ok_or_else(|| {
-        format!(
-            "there is no watch called \"{}\" in {}: add it in the app, or give the session \
-             FOLDER",
-            name.trim(),
-            root.display()
-        )
+    let e = lib.named(&name).map_err(|e| {
+        format!("give the name of a watch in the app's Watches, or the session FOLDER: {e}")
     })?;
     let w = &e.watch;
     o.watch = Some(w.name.clone());
@@ -1239,13 +1236,12 @@ fn check(dir: &Path, set: &Settings) -> Result<Check, String> {
             measure::rate_given(set.bph.is_some(), r.rate_guessed, r.watch_heard, r.awaiting)
                 .then_some(bph);
         // Why no watch is heard, from the stretch read. Where it is the
-        // beats' own sound, the check states its scatter instead.
-        let why = |c: &&Caveat| {
-            !watch_heard
-                && match c {
-                    Caveat::NoWatch { reason } => *reason != NoWatchReason::NoBeatSound,
-                    c => matches!(c, Caveat::SetRateDisagrees { .. }),
-                }
+        // beats' own sound, the check states its scatter instead. Another
+        // watch heard is always named: the beats leave it out (#4007).
+        let why = |c: &&Caveat| match c {
+            Caveat::OtherRateHeard { .. } => true,
+            Caveat::NoWatch { reason } => !watch_heard && *reason != NoWatchReason::NoBeatSound,
+            c => !watch_heard && matches!(c, Caveat::SetRateDisagrees { .. }),
         };
         let caveats = r.caveats.iter().filter(why).cloned().collect();
         let m = m.filter(|_| heard);
@@ -1261,10 +1257,11 @@ fn check(dir: &Path, set: &Settings) -> Result<Check, String> {
             bph: given,
             beats_found,
             // At the rate given: none where it would be a rate guessed
-            // from noise (Norm 148 on #2943).
+            // from noise (Norm 148 on #2943). Over the seconds measured,
+            // as the beats found are (#4007).
             beats_expected: given
-                .filter(|_| counted)
-                .map(|b| beats::expected_beats(to_s - from_s, b).round() as usize),
+                .zip(m.filter(|_| counted))
+                .map(|(b, m)| beats::expected_beats(m.measured_s(), b).round() as usize),
             rate_s_per_day: m.and_then(|m| m.rate_s_per_day),
             measured: m.and_then(|m| m.measured(bph)),
             amplitude_deg: m.and_then(|m| m.amplitude_deg),
@@ -1526,6 +1523,9 @@ fn facts(c: &Check) -> Vec<String> {
             c.timing_scatter_ms.map(|ms| ms * 1000.0),
             c.bph_set,
         ));
+    } else {
+        let other = |c: &&Caveat| matches!(c, Caveat::OtherRateHeard { .. });
+        f.extend(c.caveats.iter().filter(other).filter_map(|c| c.long(None)));
     }
     if c.clipping.beats > 0 {
         f.push(format!(
@@ -1651,8 +1651,8 @@ fn say_break(lost: &breaks::Live) {
         breaks::Live::Glitch => {
             eprintln!("  {}", timegrapher_core::breaks::GLITCH_TEXT);
         }
-        // The end of a backlog culled after a break: said with the break.
-        breaks::Live::Block(_) | breaks::Live::Cut => {}
+        // The start of the sound that came late before a break: said with it.
+        breaks::Live::Block(_) | breaks::Live::Late | breaks::Live::Cut => {}
     }
 }
 

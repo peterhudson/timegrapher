@@ -1,13 +1,9 @@
-# Chapter 23: a take's menu (its …) in the Watches view.
+# Chapter 22: a take's menu (its …) in the Watches view.
 output = "take-menu.png"
-
-# 1 Open, 2 Show in File Manager, 3 Keep Analysis Only…, 4 Move to
-# Another Watch, 5 Delete….
-marks = [[1, 1580, 353], [2, 1580, 383], [3, 1580, 425], [4, 1580, 455], [5, 1580, 486]]
 
 layout = ["column", [0.615, "Strip"], [0.385, ["tabs", "Sound", "Scope"]]]
 
-actions = [["sleep", 3], ["click", 343, 19], ["sleep", 3], ["click", 79, 193], ["sleep", 40],
+actions = [["sleep", 3], ["click", 283, 19], ["sleep", 3], ["click", 79, 193], ["sleep", 40],
            ["click", 391, 437], ["sleep", 2], ["click", 1366, 254], ["sleep", 2]]
 
 [wait]

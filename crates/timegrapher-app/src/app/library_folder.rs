@@ -222,6 +222,7 @@ impl TimegrapherApp {
         if let Some(e) = failed.first() {
             let m = format!("Couldn't keep a saved hour as FLAC, so it stays a WAV: {e}");
             self.message = Some((m, true));
+            self.message_from = None;
         }
         self.read_library();
     }
@@ -342,6 +343,10 @@ impl TimegrapherApp {
         self.message
             .take_if(|(m, _)| why.is_some_and(|w| m.contains(&w)));
         applog::info("The other copy let go of the Watches folder: this one can change it now");
+        // What it saved in the takes open here shows here (#3999).
+        for i in 0..self.bench_count() {
+            self.with_bench(i, Self::show_marks_saved_elsewhere);
+        }
         if self.wav_keep.is_none() {
             self.keep_saved_wavs();
         }
@@ -804,8 +809,10 @@ mod tests {
             rx,
             open: Arc::default(),
         });
+        app.message_from = app.message_from.take().or(Some(Default::default()));
         app.poll_wav_keep();
         assert!(app.wav_keep.is_none());
+        assert_eq!(app.message_from, None, "no station's");
         let (m, bad) = app.message.clone().expect("said");
         assert!(bad && m.contains("stopped before it finished"), "{m}");
     }

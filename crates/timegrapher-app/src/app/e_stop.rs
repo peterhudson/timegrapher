@@ -938,6 +938,13 @@ impl TimegrapherApp {
                 // names none either (#3657).
                 let here = match a.stand_lost() || a.position_not_known() {
                     true => NOT_KNOWN.to_string(),
+                    // An opened take's position isn't the stand's (#3992).
+                    false if a.opened_position() => {
+                        let id = a.station().stand.as_ref();
+                        let motion = id.and_then(|id| a.stands.motions.get(id));
+                        (motion.and_then(|m| m.last_stop()))
+                            .map_or(NOT_KNOWN.to_string(), |s| s.words_in(names).to_string())
+                    }
                     false => card.to_string(),
                 };
                 let to = (held.as_ref().and_then(|h| h.to.as_ref())).map(|s| s.words_in(names));

@@ -350,7 +350,7 @@ fn held_rows(g: &mut theme::Group<'_>, l: &Library, moving: Option<&Path>, writi
             );
             for e in &l.unreadable {
                 ui.label(
-                    RichText::new(e)
+                    RichText::new(&e.why)
                         .small()
                         .color(theme::pal(ui).text_secondary),
                 );

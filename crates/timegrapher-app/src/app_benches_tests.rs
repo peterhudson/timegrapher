@@ -1,6 +1,7 @@
 //! Several benches (#1862, M6): each station's bench records, locks on to
 //! its own watch's beat and guards its own take, whether it shows or not.
 
+use super::keep_tests::one_window_frame;
 use super::tests::quiet_input;
 use super::*;
 use std::sync::mpsc::Sender;
@@ -1453,6 +1454,130 @@ fn a_move_keeps_what_its_station_has_not_saved() {
     }
 }
 
+/// The Keep Analysis Only just asked for waits while `station` saves,
+/// the window drawing on by itself to go on with it once that ends.
+fn waits_for_its_save(app: &mut TimegrapherApp, station: usize) {
+    // The save's end isn't read yet, so it is still being written.
+    app.keep_when_saved();
+    let ask = app.watches_view.keep_waiting.take();
+    assert!(ask.is_some() && app.bench.keeping.take_keep.is_none());
+    app.with_bench(station, |a| a.wait_for_save());
+    // Till the readings are done too: nothing else draws the window then.
+    let began = Instant::now();
+    while app.repaint_every().is_some() {
+        assert!(began.elapsed().as_secs() < 60, "still drawing by itself");
+        one_window_frame(app);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    app.watches_view.keep_waiting = ask;
+    assert!(app.repaint_every().is_some());
+}
+
+/// Keep Analysis Only saves sound a failed save left out of the take
+/// first, with no setting changed (#3983).
+#[test]
+fn keep_analysis_only_saves_the_sound_left_out_first() {
+    let b = base("keep-left-out");
+    let (root, _) = daytona_and_reverso(&b);
+    let mut app = two_benches();
+    app.use_library(Some(root.clone()));
+    let tx = listening(&mut app, 1, &b);
+    send_watch(&tx, 28_800, 6.0);
+    let daytona = root.join("Daytona").join(library::TAKES);
+    let hear = |a: &mut TimegrapherApp| while a.poll_for(Duration::from_secs(5)) > 0 {};
+    app.with_bench(1, |a| {
+        hear(a);
+        a.bench.take.watch = "Daytona".into();
+        a.save_into(&daytona);
+        a.wait_for_save();
+    });
+    let take = takes_of(&root, "Daytona").remove(0);
+    send_watch(&tx, 28_800, 9.0);
+    app.with_bench(1, |a| {
+        hear(a);
+        a.stop();
+        a.save_failed(Streamed::No, &take, "No space left".into());
+        a.bench.results.bg.stop_read = None;
+        assert!(a.unsaved_s() > 8.0 && !a.metadata_unsaved());
+    });
+    app.answer_take_ask(watches::Ask::Keep {
+        take: take.clone(),
+        bytes: 0,
+        sound: 0,
+    });
+    waits_for_its_save(&mut app, 1);
+    assert_eq!(app.with_bench(1, |a| a.unsaved_s()), Some(0.0));
+    one_window_frame(&mut app);
+    assert!(app.watches_view.keep_waiting.is_none());
+    assert!(app.bench.keeping.take_keep.is_some(), "{:?}", app.message);
+    let began = Instant::now();
+    while app.bench.keeping.take_keep.is_some() && began.elapsed().as_secs() < 120 {
+        app.poll_take_keep();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(checkpoint::is_kept(&take), "{:?}", app.message);
+    let _ = std::fs::remove_dir_all(&b);
+}
+
+/// Keep Analysis Only on a take its station, on show or not, has changes
+/// for saves them into it first, so the analysis kept has the lift angle
+/// set last. Where they can't be saved, it says so, the take keeps its
+/// sound and the station its change (#3983).
+#[test]
+fn keep_analysis_only_saves_what_its_station_has_not_saved() {
+    for (station, fails) in [(0, false), (1, false), (1, true)] {
+        let what = format!("station {station}, fails {fails}");
+        let b = base(&format!("keep-unsaved-{station}-{fails}"));
+        let (root, _) = daytona_and_reverso(&b);
+        let mut app = two_benches();
+        app.use_library(Some(root.clone()));
+        let tx = listening(&mut app, station, &b);
+        send_watch(&tx, 28_800, 12.0);
+        let daytona = root.join("Daytona").join(library::TAKES);
+        app.with_bench(station, |a| {
+            while a.poll_for(Duration::from_secs(5)) > 0 {}
+            a.bench.take.watch = "Daytona".into();
+            a.stop();
+            a.save_into(&daytona);
+            a.wait_for_save();
+            a.bench.results.bg.stop_read = None;
+            a.set_lift(53.0);
+            assert!(a.metadata_unsaved(), "{what}");
+            if fails {
+                // The recorder's own sound is gone: nothing to save from.
+                let _ = std::fs::remove_dir_all(a.recording_dir().unwrap());
+            }
+        });
+        let take = takes_of(&root, "Daytona").remove(0);
+        assert_eq!(filed(&take).2, 52.0, "{what}");
+        app.message = None;
+        app.answer_take_ask(watches::Ask::Keep {
+            take: take.clone(),
+            bytes: 0,
+            sound: 0,
+        });
+        assert!(app.watches_view.keep_waiting.is_some(), "{what}");
+        if !fails {
+            waits_for_its_save(&mut app, station);
+        }
+        one_window_frame(&mut app);
+        assert!(app.watches_view.keep_waiting.is_none(), "{what}");
+        assert_eq!(app.bench.keeping.take_keep.is_none(), fails, "{what}");
+        let began = Instant::now();
+        while app.bench.keeping.take_keep.is_some() && began.elapsed().as_secs() < 120 {
+            app.poll_take_keep();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let said = app.message.clone().unwrap();
+        assert_eq!(said.1, fails, "{what}: {said:?}");
+        assert_eq!(checkpoint::is_kept(&take), !fails, "{what}: {said:?}");
+        assert_eq!(filed(&take).2, if fails { 52.0 } else { 53.0 }, "{what}");
+        let left = app.with_bench(station, |a| a.metadata_unsaved());
+        assert_eq!(left, Some(fails), "{what}");
+        let _ = std::fs::remove_dir_all(&b);
+    }
+}
+
 /// After such a move the take ends with its new watch's settings however
 /// it goes on: listened to again and stopped, listened to again and quit,
 /// quit while it is being saved, moved with nothing unsaved but its file
@@ -1801,4 +1926,249 @@ fn a_crash_in_the_windows_own_frame_leaves_the_take_recording() {
         error && said.contains("still records after a crash"),
         "{said}"
     );
+}
+
+/// The window's close asked for: whether the app closes, rather than ask.
+pub(super) fn closes(app: &mut TimegrapherApp) -> bool {
+    let mut input = egui::RawInput::default();
+    let root = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+    root.events.push(egui::ViewportEvent::Close);
+    let out = egui::Context::default().run(input, |ctx| app.close_requests(ctx));
+    let sent = &out.viewport_output[&egui::ViewportId::ROOT].commands;
+    let stays = sent.contains(&egui::ViewportCommand::CancelClose);
+    assert_eq!(stays, app.confirm == Some(Confirm::Quit));
+    !stays
+}
+
+/// Quit's question on screen, its button `press` pressed: whether the app
+/// goes on to close.
+pub(super) fn quit_answer(app: &mut TimegrapherApp, press: &str) -> bool {
+    assert_eq!(app.confirm, Some(Confirm::Quit), "asked");
+    let ctx = super::tests::themed();
+    let mut draw = |events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            events,
+            ..super::tests::screen()
+        };
+        ctx.run(input, |ctx| app.confirm_dialog(ctx))
+    };
+    // A sheet sizes itself on its first frame and draws on the next.
+    let _ = draw(Vec::new());
+    let shapes = draw(Vec::new()).shapes;
+    let label = |s: &egui::epaint::ClippedShape| match &s.shape {
+        egui::Shape::Text(t) if t.galley.text() == press => Some(t.visual_bounding_rect().center()),
+        _ => None,
+    };
+    let pos = shapes.iter().find_map(label).expect(press);
+    let button = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let moved = egui::Event::PointerMoved(pos);
+    let out = draw(vec![moved, button(true), button(false)]);
+    let sent = &out.viewport_output[&egui::ViewportId::ROOT].commands;
+    sent.contains(&egui::ViewportCommand::Close)
+}
+
+/// #4091: a lift angle, watch name or mask changed after Stop on a tab not
+/// on show is asked about at Quit, that tab shown. Save writes it.
+#[test]
+fn quit_asks_about_a_stopped_take_changed_on_another_tab() {
+    let b = base("quit-changed");
+    let changes: [fn(&mut TimegrapherApp); 3] = [
+        |a| a.set_lift(44.0),
+        |a| a.bench.take.watch = "Reverso".into(),
+        |a| a.mask(2.0, 4.0),
+    ];
+    for (k, change) in changes.into_iter().enumerate() {
+        let b = b.join(k.to_string());
+        let mut app = two_benches();
+        let tx = listening(&mut app, 0, &b);
+        send_watch(&tx, 28_800, 12.0);
+        while app.poll_for(Duration::from_secs(5)) > 0 {}
+        app.stop();
+        app.save_into(&b.join("takes"));
+        app.wait_for_save();
+        let manifest = app.bench.session.saved_to().unwrap().join(MANIFEST);
+        let before = std::fs::read_to_string(&manifest).unwrap();
+        app.show_bench(1);
+        assert!(closes(&mut app), "{k}: nothing changed");
+        app.with_bench(0, change);
+        app.watches_view.view = View::Watches;
+        assert!(!closes(&mut app), "{k}: asks");
+        assert_eq!((app.shown_at, app.watches_view.view), (0, View::Bench));
+        quit_answer(&mut app, "Save…");
+        app.wait_for_save();
+        app.run_after_save();
+        assert!(!app.metadata_unsaved(), "{k}: {:?}", app.message);
+        assert_ne!(std::fs::read_to_string(&manifest).unwrap(), before, "{k}");
+    }
+    let _ = std::fs::remove_dir_all(&b);
+}
+
+/// #4091: a take recording into its folder on another tab isn't asked
+/// about: quitting stops it, and a mask made on it is saved with it.
+#[test]
+fn quit_saves_a_mask_on_a_take_recording_on_another_tab() {
+    let b = base("quit-recording");
+    let mut app = two_benches();
+    let tx = listening(&mut app, 0, &b);
+    send_watch(&tx, 28_800, 12.0);
+    while app.poll_for(Duration::from_secs(5)) > 0 {}
+    app.save_into(&b.join("takes"));
+    app.wait_for_save();
+    let take = app.bench.session.saved_to().unwrap().to_path_buf();
+    // Saved by hand, a test with no watch say, it is asked about.
+    app.mask(2.0, 4.0);
+    app.show_bench(1);
+    assert!(!closes(&mut app));
+    assert!(!quit_answer(&mut app, "Cancel"));
+    app.bench.recording.quick_listen = true;
+    assert!(app.streams(), "a kept Quick Listen");
+    app.show_bench(1);
+    assert!(closes(&mut app), "nothing is lost, so nothing is asked");
+    eframe::App::on_exit(&mut app, None);
+    let text = std::fs::read_to_string(take.join(MANIFEST)).unwrap();
+    let _ = std::fs::remove_dir_all(&b);
+    assert!(text.contains("masked"), "{text}");
+}
+
+/// Bench 0 on show listening to a take, and bench 1's take changed since it
+/// was saved: both saved under `b`.
+fn listening_beside_a_changed_take(b: &Path) -> (TimegrapherApp, Sender<Event>) {
+    let mut app = two_benches();
+    let mut last = None;
+    for i in [1, 0] {
+        app.show_bench(i);
+        let tx = listening(&mut app, i, &b.join(i.to_string()));
+        send_watch(&tx, 28_800, 12.0);
+        while app.poll_for(Duration::from_secs(5)) > 0 {}
+        if i == 1 {
+            app.stop();
+        }
+        app.save_into(&b.join(format!("takes{i}")));
+        app.wait_for_save();
+        last = Some(tx);
+    }
+    app.with_bench(1, |a| a.set_lift(44.0));
+    (app, last.unwrap())
+}
+
+/// #4091, Vernon 418: the other tabs are asked about before a take recording
+/// on the tab on show is stopped, so Cancel leaves it recording. Quit then,
+/// with its folder gone, its sound is kept for the next start.
+#[test]
+fn cancel_leaves_the_take_on_show_recording() {
+    let b = base("quit-cancel-recording");
+    let (mut app, _tx) = listening_beside_a_changed_take(&b);
+    app.bench.recording.quick_listen = true;
+    assert!(app.streams());
+    // A change its Stop saves isn't asked about.
+    app.set_lift(44.0);
+    let sound = app.recording_dir().unwrap();
+    assert!(!closes(&mut app));
+    assert_eq!(app.shown_at, 1);
+    assert!(!quit_answer(&mut app, "Cancel"));
+    assert_eq!(app.with_bench(0, |a| a.streams()), Some(true), "goes on");
+    app.show_bench(0);
+    std::fs::remove_dir_all(b.join("takes0")).unwrap();
+    std::fs::write(b.join("takes0"), "in its place").unwrap();
+    assert!(!closes(&mut app));
+    assert!(quit_answer(&mut app, "Quit Without Saving"));
+    eframe::App::on_exit(&mut app, None);
+    let kept = sound.exists();
+    let _ = std::fs::remove_dir_all(&b);
+    assert!(kept, "offered back at the next start");
+}
+
+/// #4091, Vernon 418: what a tab hears after its Save, while another tab is
+/// asked about, is added to its take as the app quits.
+#[test]
+fn sound_heard_after_save_at_quit_is_added_to_its_take() {
+    let b = base("quit-heard-after");
+    let (mut app, tx) = listening_beside_a_changed_take(&b);
+    app.set_lift(44.0);
+    assert!(app.running() && !app.streams());
+    assert!(!closes(&mut app));
+    assert_eq!(app.shown_at, 0);
+    quit_answer(&mut app, "Save…");
+    app.wait_for_save();
+    // The question's next frame, the save written.
+    let ctx = super::tests::themed();
+    let _ = ctx.run(super::tests::screen(), |ctx| app.confirm_dialog(ctx));
+    assert_eq!(app.shown_at, 1, "{:?}", app.message);
+    send_watch(&tx, 28_800, 30.0);
+    while app.pump_bench(0).unwrap() > 0 {}
+    assert!(quit_answer(&mut app, "Quit Without Saving"));
+    eframe::App::on_exit(&mut app, None);
+    let take = std::fs::read_dir(b.join("takes0")).unwrap().next();
+    let sound = timegrapher_core::audio::load(&take.unwrap().unwrap().path()).unwrap();
+    let _ = std::fs::remove_dir_all(&b);
+    let heard = sound.samples.len() as f64 / f64::from(sound.sample_rate);
+    assert!(heard > 41.0, "{heard} s");
+}
+
+/// #4091, Felix 91: sound never saved on another tab is asked about, so what
+/// the next start couldn't offer back with it, its masks and the positions
+/// painted on it, never goes unasked; Save keeps them.
+#[test]
+fn quit_asks_about_sound_never_saved_on_another_tab() {
+    let b = base("quit-never-saved");
+    let (root, _) = daytona_and_reverso(&b);
+    let mut app = two_benches();
+    app.use_library(Some(root));
+    let tx = listening(&mut app, 0, &b);
+    send_watch(&tx, 28_800, 12.0);
+    while app.poll_for(Duration::from_secs(5)) > 0 {}
+    app.stop();
+    app.mask(1.0, 2.0);
+    app.bench.take.brush = Some(Position::CrownDown);
+    app.paint_position(5.0, 9.0);
+    app.watches_view.pick(watches_view::Picked::UNSORTED);
+    app.show_bench(1);
+    assert!(!closes(&mut app));
+    assert_eq!(app.shown_at, 0);
+    quit_answer(&mut app, "Save…");
+    app.wait_for_save();
+    let take = app.bench.session.saved_to();
+    let take = take
+        .unwrap_or_else(|| panic!("{:?}", app.message))
+        .join(MANIFEST);
+    let text = std::fs::read_to_string(take).unwrap();
+    let _ = std::fs::remove_dir_all(&b);
+    assert!(text.contains("masked") && text.contains("CD"), "{text}");
+}
+
+/// #4091: "Quit Without Saving" lets go of the sound of the tab it was
+/// about, though another tab is asked about, and shown, after it.
+#[test]
+fn quit_without_saving_holds_for_a_tab_left_for_the_next_question() {
+    let b = base("quit-sound");
+    let mut app = two_benches();
+    for i in [1, 0] {
+        app.show_bench(i);
+        let tx = listening(&mut app, i, &b.join(i.to_string()));
+        send_watch(&tx, 28_800, 12.0);
+        while app.poll_for(Duration::from_secs(5)) > 0 {}
+        app.stop();
+    }
+    let sound = app.recording_dir().unwrap();
+    let save = |a: &mut TimegrapherApp| {
+        a.save_into(&b.join("takes"));
+        a.wait_for_save();
+        a.set_lift(44.0);
+    };
+    app.with_bench(1, save);
+    assert!(!closes(&mut app));
+    assert_eq!(app.shown_at, 0, "the tab on show first");
+    assert!(!quit_answer(&mut app, "Quit Without Saving"));
+    assert_eq!(app.shown_at, 1);
+    assert!(sound.exists());
+    assert!(quit_answer(&mut app, "Quit Without Saving"));
+    eframe::App::on_exit(&mut app, None);
+    let kept = sound.exists();
+    let _ = std::fs::remove_dir_all(&b);
+    assert!(!kept, "not offered back at the next start");
 }

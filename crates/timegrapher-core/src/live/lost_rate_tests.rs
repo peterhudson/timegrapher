@@ -121,6 +121,54 @@ fn only_even_beats_lock_at_once_and_not_at_half_the_rate() {
     }
 }
 
+/// `n` good beats of a watch at `bph`, in 4 s.
+fn beats_of(bph: u32, n: usize) -> Vec<Beat> {
+    let env = envelope(&watch(bph, 2)[..4 * FS], FS as f64, &Default::default());
+    let beats = beats::detect(&env, FS as f64, bph).0;
+    let good: Vec<Beat> = beats.into_iter().filter(Beat::is_good).take(n).collect();
+    assert_eq!(good.len(), n);
+    good
+}
+
+/// While passes name 19,800, one that guesses another rate and finds under
+/// 2 in 5 of its beats is passed over: it neither locks on at the watch's
+/// own rate nor starts the wait again. One that finds more does both, and
+/// with no other rate named the watch's own needs none (#3912).
+#[test]
+fn a_stray_guess_neither_locks_nor_starts_the_wait_again() {
+    let mut live = heard(&watch(21_600, 1)[..20 * FS], None).0;
+    // 22 beats of 19,800 in 4 s.
+    let named = beats_of(19_800, 9);
+    let mut after = |passes: usize, bph: u32, found: usize| {
+        live.let_go_of_lock();
+        for _ in 0..passes {
+            assert!(!live.may_lock(19_800, &named, 4.0));
+        }
+        let locks = live.may_lock(bph, &beats_of(bph, found), 4.0);
+        let more = (1..=20).find(|_| live.may_lock(19_800, &named, 4.0));
+        (locks, more)
+    };
+    // 24 beats of 21,600 in 4 s, and 20 of 18,000.
+    assert_eq!(after(6, 21_600, 9), (false, Some(6)));
+    assert_eq!(after(6, 18_000, 7), (false, Some(6)));
+    assert_eq!(after(6, 21_600, 10), (true, Some(12)));
+    assert_eq!(after(6, 18_000, 8), (false, Some(12)));
+    assert_eq!(after(0, 21_600, 0), (true, Some(12)));
+}
+
+/// A limping watch put on after another is guessed at the first one's rate
+/// now and then, with few beats found there: it is named all the same, and
+/// not as the first again (#3912).
+#[test]
+fn a_limping_second_watch_is_not_named_as_the_first() {
+    for seed in [3, 6] {
+        let next = uneven((25_200, seed, 40), (0.012, 0.020), (0.0, 0.0));
+        let (_, rates) = put_on(&next, seed);
+        assert_eq!(names(&rates), [21_600, 25_200], "{seed}");
+        assert!(rates[1].1 < 15.0, "{seed}: {} s", rates[1].1);
+    }
+}
+
 /// Another rate than the watch's waits until passes name it alone for 6 s;
 /// the watch's own never does, nor any with a rate set, nor any once a new
 /// listen starts.
@@ -128,10 +176,11 @@ fn only_even_beats_lock_at_once_and_not_at_half_the_rate() {
 fn another_rate_waits_only_after_a_watch_on_auto() {
     let mut live = heard(&watch(21_600, 1)[..20 * FS], None).0;
     assert_eq!(live.last_heard, Some(21_600));
-    // No beats found: nothing even.
+    // Too few beats found to be even, and enough to count.
+    let found = beats_of(19_800, 9);
     let passes = |l: &mut LiveAnalyzer, bph| {
         (1..=20)
-            .find(|_| l.may_lock(bph, &[], 4.0))
+            .find(|_| l.may_lock(bph, &found, 4.0))
             .map(|n| f64::from(n) * l.cfg.update_s)
     };
     let mut set = live.clone();
@@ -143,9 +192,9 @@ fn another_rate_waits_only_after_a_watch_on_auto() {
     for _ in 0..11 {
         assert!(!live.may_lock(19_800, &[], 4.0));
     }
-    assert!(!live.may_lock(18_000, &[], 4.0));
+    assert!(!live.may_lock(18_000, &beats_of(18_000, 8), 4.0));
     assert_eq!(passes(&mut live, 19_800), Some(6.0));
-    assert!(live.may_lock(21_600, &[], 4.0));
+    assert!(live.may_lock(21_600, &beats_of(21_600, 10), 4.0));
     live.restart();
     assert!(live.may_lock(19_800, &[], 4.0));
 }
