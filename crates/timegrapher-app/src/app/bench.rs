@@ -498,7 +498,7 @@ impl TimegrapherApp {
         if (streamed || asked) && self.kept_take() && !self.nothing_heard() {
             self.save_again();
             self.wait_for_save();
-        } else if !answered || runs && !self.needs_save_confirmation() {
+        } else if !answered || (runs && !self.needs_save_confirmation()) {
             self.save_last_seconds();
         }
         // A take saved while its test ran, at the question, lacks its run.
