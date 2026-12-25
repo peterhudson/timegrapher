@@ -56,7 +56,7 @@ except where said:
 
 | Left out | When | Chip |
 | --- | --- | --- |
-| A side out of range | It reads under the unlock search's reach, 100° × lift ÷ 70 (74° at 52°), or over 380°. Its edges are kept, so another lift angle can read it. | None. Where it leaves no amplitude, the card reads "Out of Range" and its hover names the lift and the range |
+| A side out of range | It reads under the unlock search's reach, 100° × lift ÷ 70 (74° at 52°), or over 380°. Its edges are kept, so another lift angle can read it. | None. Where it leaves no amplitude, and more sides read so than had an unlock too faint to find, the card reads "Out of Range" and its hover names the lift and the range |
 | A side that jumps alone | The side's amplitude is more than 5 robust standard deviations (at least 0.5°) from that side's neighbours' median within 60 s, while the other side moved under a quarter as much. Its edges stay. | None |
 | A faint unlock | The side's first sound is under 0.28 of the same side's in the same 47 s stretch. Left out of amplitude and beat error. | **2 Faint Sides Left Out**. Where it leaves no amplitude, the card reads "Unlock Too Faint" instead |
 | A drop not distinct | The drop runs into a louder sound before it, so its edge can't be placed. No amplitude; its unlock still counts. | **2 Sides Left Out, Drop Not Distinct** |

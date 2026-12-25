@@ -2118,6 +2118,47 @@ fn an_unlock_too_faint_is_said_in_the_amplitudes_place() {
     assert!(!text.contains("Out of Range"), "{text}");
 }
 
+/// A blank Amplitude card names the larger cause, drawn and hovered: one
+/// side out of range among windows that found none is "Unlock Too Faint",
+/// and more such sides than not are "Out of Range" (#4180, Ike 115's test
+/// to Norm 121's rule). It gives one reason, with no chip beside it.
+#[test]
+fn a_rare_window_out_of_range_is_not_why_the_card_is_blank() {
+    use timegrapher_core::live::{LiveAnalyzer, LiveConfig};
+    let cfg = SynthConfig {
+        duration_s: 90.0,
+        ..Default::default()
+    };
+    let sound = generate(&cfg, |_| 270.0, |_| 0.0);
+    let stream = timegrapher_core::stream::StreamConfig::default();
+    let log = timegrapher_core::stream::analyze_samples(&sound.samples, 48_000, &stream);
+    let faint = "of 30 windows the unlock sound was too faint to tell from noise";
+    let range = "No amplitude: at a lift angle of 52°";
+    // The last minute holds 30 windows of two sides each.
+    for (outside, title) in [(1, "Unlock"), (15, "Unlock"), (16, "Out of")] {
+        let mut log = log.clone();
+        let n = log.amplitude_windows.len();
+        for (k, w) in log.amplitude_windows.iter_mut().enumerate() {
+            (w.even_deg, w.odd_deg, w.beat_error_unlock_ms) = (None, None, None);
+            (w.even_unlock_ms, w.odd_unlock_ms) = (None, None);
+            (w.even_drop_ms, w.odd_drop_ms) = (None, None);
+            let side = Some([-20.0, 0.0]).filter(|_| k + outside >= n);
+            w.set_culled([side; 2]);
+        }
+        let mut app = synthetic(12.0, 0.0);
+        app.bench.recording.live = Some(LiveAnalyzer::from_log(log, LiveConfig::default()));
+        let drawn = cards_text(&app, &themed());
+        assert!(
+            !drawn.contains("Limit"),
+            "{outside}: a chip beside it: {drawn}"
+        );
+        let hover = super::tests::painted_over(title, |ctx| app.panels(ctx));
+        assert_eq!(hover.contains(faint), outside < 16, "{outside}: {hover}");
+        assert_eq!(hover.contains(range), outside == 16, "{outside}: {hover}");
+        assert!(!hover.contains("found it, and it needs"), "{hover}");
+    }
+}
+
 /// After New Session while stopped nothing is listened to: every reading
 /// card says "Not Listening", with why in its hover, never that it waits
 /// for beats. Once Listen runs on silence, they say "Waiting for Beats"
