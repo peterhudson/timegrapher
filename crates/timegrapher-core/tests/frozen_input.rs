@@ -511,3 +511,22 @@ fn an_input_that_ends_during_a_short_stalls_late_sound_is_judged_by_half() {
         assert_eq!(h.lost().len(), breaks, "{heard_s} s heard: {:?}", h.lost());
     }
 }
+
+#[test]
+fn time_lost_while_a_short_stalls_sound_still_comes_is_counted() {
+    // 4 s, all kept, coming at 1.2 times real time, and 3 s lost 0.3 s
+    // after: counted from the least late block, not from the first.
+    let first = Freeze {
+        speed: 1.2,
+        ..freeze(4.0, 4.0)
+    };
+    let second = Freeze {
+        at: AT_S + 4.3,
+        ..freeze(3.0, 0.0)
+    };
+    for block_s in [0.1, 0.02] {
+        let h = hear(block_s, &arrivals(block_s, &[first, second]), None);
+        assert_eq!(h.lost().len(), 1, "{:?}", h.lost());
+        assert!(h.ahead_s.abs() < 0.6, "{} s ahead", h.ahead_s);
+    }
+}

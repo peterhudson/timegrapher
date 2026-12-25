@@ -593,6 +593,73 @@ fn a_poise_test_stopped_with_nothing_measured_opens_as_it_stopped() {
     assert!(app.poise_kept(&egui::Context::default()).is_none());
 }
 
+/// An opened test's files are named by its take, whose name starts with
+/// when it began, not by when they are saved (#3908).
+#[test]
+fn an_opened_tests_files_are_named_by_its_take() {
+    let base = std::env::temp_dir().join(format!("otg-named-{}", std::process::id()));
+    let test = guided::Test::new().timed(5.0, 10.0);
+    let (_, saved) = stopped_and_saved(&base, test, 20, |_| {});
+    let app = reopened(&saved);
+    let _ = std::fs::remove_dir_all(&base);
+    let name = app.test_take_name(guided::Kind::Positions);
+    assert_eq!(name.as_deref(), saved.file_name().and_then(|n| n.to_str()));
+}
+
+/// Save as CSV… and Save as Text… on an opened Positions Test offer the
+/// name with when its take began (#3908).
+#[test]
+fn an_opened_tests_save_buttons_offer_its_takes_name() {
+    let base = std::env::temp_dir().join(format!("otg-offered-{}", std::process::id()));
+    let test = guided::Test::new().timed(5.0, 10.0);
+    let (_, saved) = stopped_and_saved(&base, test, 20, |_| {});
+    let take = saved.with_file_name("2026-01-02 03.04 Dial Up");
+    std::fs::rename(&saved, &take).unwrap();
+    let app = std::sync::Mutex::new(reopened(&take));
+    let ctx = super::tests::themed();
+    let run = |events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 820.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let mut app = app.lock().unwrap();
+                app.pane_tools(ui, Pane::PositionsTest);
+                app.positions_pane(ui);
+            });
+        });
+    };
+    for (button, ext) in [("/Save as CSV…", "csv"), ("/Save as Text…", "txt")] {
+        run(vec![]);
+        run(vec![]);
+        let tools = theme::tools_drawn_at(&ctx);
+        let at = tools.iter().find(|(k, _)| k.ends_with(button));
+        let pos = at.expect(button).1.center();
+        run(vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            run(vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            }]);
+        }
+        let mut offered = String::new();
+        assert!(crate::pick::answer(&app, |dialog, _| {
+            offered = format!("{dialog:?}");
+            Vec::new()
+        }));
+        let name = format!("Positions Test 2026-01-02 03.04.{ext}");
+        assert!(offered.contains(&name), "{offered}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// An opened Dynamic Poise Test's Each Position is its take's own, as
 /// words, not the time the app has for the next test (#3905).
 #[test]

@@ -8,6 +8,7 @@ impl TimegrapherApp {
         self.cal.drop_rate_preset();
         self.kept_clocks = clockstore::ClockStore::load();
         self.read_library();
+        self.library_move_failed = None;
         self.settings_tab = Some(tab);
     }
 

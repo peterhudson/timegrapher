@@ -89,7 +89,8 @@ pub enum Ending {
     /// heard, with no stop found yet ([`STOP_AFTER_S`] of silence not yet
     /// passed; [`Results::still_listening`]): the run so far.
     Listening,
-    /// The recording failed (a full disk, say) while the watch still ran:
+    /// The recording failed (a full disk, say), or the app stopped before
+    /// it was saved (#3871), while the watch still ran:
     /// the run is at least as long as heard, never a stop of the watch.
     RecordingFailed,
     /// The input failed (a microphone unplugged, or no sound arriving)
@@ -126,7 +127,9 @@ impl Ending {
             ),
             Ending::TakeEnded => "The take ended while the watch still ran".to_string(),
             Ending::Listening => "Still listening, no stop found yet".to_string(),
-            Ending::RecordingFailed => "The recording failed while the watch still ran".to_string(),
+            Ending::RecordingFailed => {
+                "The recording was cut off while the watch still ran".to_string()
+            }
             Ending::InputFailed => "The sound input failed while the watch still ran".to_string(),
             Ending::StopNotConfirmed => "Ended early while the watch still ran".to_string(),
         }
@@ -154,7 +157,7 @@ impl Ending {
             Ending::Limit => format!("Reached the {} limit", limit_text()),
             Ending::TakeEnded => "Take ended".to_string(),
             Ending::Listening => "Still listening".to_string(),
-            Ending::RecordingFailed => "Recording failed".to_string(),
+            Ending::RecordingFailed => "Recording cut off".to_string(),
             Ending::InputFailed => "Input failed".to_string(),
             Ending::StopNotConfirmed => "Ended early".to_string(),
         }
@@ -211,6 +214,16 @@ pub fn title(run_s: f64, ending: Ending, source: Source, restarts: usize) -> Str
         line += &format!(" \u{b7} {}", restarted_text(restarts));
     }
     line
+}
+
+/// A run's title `line`, saying that its time counts from the plan's full
+/// wind where it does (`wind_s` over 0), as the hours under it count from
+/// the step's own start (#3871): "1 h 29 min from the wind · Running".
+pub fn from_wind(line: String, wind_s: f64) -> String {
+    match wind_s > 0.0 {
+        true => line.replacen(" \u{b7} ", " from the wind \u{b7} ", 1),
+        false => line,
+    }
 }
 
 /// How many times the beats stopped and came back on the way, in a few
@@ -1779,8 +1792,9 @@ mod tests {
         assert_eq!(limit_text(), "80 h");
         assert_eq!(
             Ending::RecordingFailed.text(),
-            "The recording failed while the watch still ran"
+            "The recording was cut off while the watch still ran"
         );
+        assert_eq!(Ending::RecordingFailed.short(), "Recording cut off");
     }
 
     /// The last beat's time is the take's start on by the first beat and
@@ -1825,8 +1839,8 @@ mod tests {
     fn a_run_whose_recording_failed_reads_at_least() {
         assert_eq!(
             sentence(7260.0, Ending::RecordingFailed, Source::Test, "DU", None),
-            "Power reserve at least 2 h 01 min in DU. The recording failed while the watch \
-             still ran."
+            "Power reserve at least 2 h 01 min in DU. The recording was cut off while the \
+             watch still ran."
         );
         let v: serde_json::Value = serde_json::to_value(Ending::RecordingFailed).unwrap();
         assert_eq!(v, "recording_failed");

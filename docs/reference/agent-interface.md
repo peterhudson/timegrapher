@@ -468,8 +468,9 @@ same holds for a FOLDER that is one of a library watch's takes.
 `--seconds`: it records in the one position until the watch stops (the
 last beat heard before 10 minutes with none, as the app's Power Reserve
 pane finds it) or 80 hours pass, then reads the take's sound on the take's
-clock log at the rate the test held (the rate given, else the one the watch
-was heard at last, core `power_reserve::TestRate`), checks a stop against
+clock log at the rate given; on Auto, its hours at the rate all its good
+beats fit best, and its run and stop at the one the watch was heard at last
+(core `power_reserve::TestRate`), checks a stop against
 the take read as `session` reads it (core `power_reserve::of_test`,
 `confirmed`), and writes the run to the session folder's `power-reserve.json` (in the
 take's own folder instead when the session file doesn't list the take; see [app.md](app.md), Power Reserve: the
@@ -747,7 +748,7 @@ spaces, the note is removed. A note changes nothing the take is read
 from. `keep-analysis-only` reads the
 take's sound once more, keeps its analysis, checks it reads back and opens, and only
 then deletes the sound, as Keep Analysis Only does (it takes as long as
-reading the take twice; a take whose `session.toml` lists its sound files
+reading the take twice; one that changed meanwhile keeps its sound; a take whose `session.toml` lists its sound files
 by name, or holds a lift, beat rate, escape teeth or card correction out of
 range, is refused and left as it was). `delete-take` and `delete-photo` can't be undone and
 need `--yes`.

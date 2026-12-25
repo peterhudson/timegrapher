@@ -2850,11 +2850,13 @@ fn hear_until_at(
         ..Default::default()
     };
     let ticks = generate(&cfg, |_| deg, |_| 0.0).samples;
+    // The blocks' clock carries on from what the take has heard.
+    let from_s = b.app.heard_s().round() as u64;
     for (k, chunk) in ticks.chunks(48_000).enumerate() {
         if done(&b.app) {
             return true;
         }
-        let at = b.clock + std::time::Duration::from_secs(k as u64);
+        let at = b.clock + std::time::Duration::from_secs(from_s + k as u64);
         if tx
             .send(Event::Audio(timegrapher_core::capture::Block {
                 samples: chunk.to_vec(),
@@ -3815,6 +3817,8 @@ fn a_plan_started_while_held_begins_at_all_clear() {
     b.app.plan_tick_at(T0 + 600.0);
     assert_eq!(b.run().steps[0].began, None, "nothing begins while held");
     assert!(b.turns().is_empty(), "nothing turned");
+    let rows = b.app.running_rows_at(T0 + 600.0).unwrap().rows;
+    assert_eq!(rows[0].state.as_deref(), Some("After All Clear"));
     let cleared = T0 + 900.0;
     all_clear_at(&mut b, cleared);
     b.until(cleared, "listening in CL", |a| a.running());
@@ -5602,6 +5606,61 @@ fn a_plan_stopped_before_any_sound_leaves_no_take() {
     }
 }
 
+/// A plan's Dynamic Poise step puts the Position card at 10 for its own
+/// stops, and the card's own 6 is back once it ends or Stop Plan stops it,
+/// kept in the settings meanwhile. A press on 6 | 10 during a step is kept
+/// past it (#3871).
+#[test]
+fn the_cards_6_is_back_after_a_plans_dynamic_poise_step() {
+    let step = super::super::plan_cards::kinds((5.0, 20.0))
+        .into_iter()
+        .find(|s| matches!(s, Step::DynamicPoise { .. }))
+        .unwrap();
+    let plan = Plan {
+        name: "Poise".into(),
+        steps: vec![step],
+    };
+    let started = |name: &str| {
+        let mut b = bench(name, std::slice::from_ref(&plan));
+        assert!(!b.app.bench.test.ten_positions, "at 6 before");
+        b.app.start_plan_at(T0);
+        b.until(T0, "the test began", |a| a.guided_running());
+        assert!(b.app.bench.test.ten_positions, "at 10 for its stops");
+        assert!(!b.app.settings().ten_positions, "6 is what is kept");
+        b
+    };
+    let mut b = started("poise-six");
+    b.app.add_take_bench(Path::new("a take"));
+    let tab = &b.app.hidden.last().unwrap().test;
+    assert!(!tab.ten_positions, "a new tab opens at 6");
+    b.end_test(0, T0 + 600.0);
+    assert!(!b.app.bench.test.ten_positions, "6 is back");
+    b.app.bench.test.ten_positions = true;
+    assert!(b.app.settings().ten_positions, "its own again");
+
+    let mut b = started("poise-six-stopped");
+    b.hear_a_second();
+    b.app.stop_plan_at(T0 + 60.0);
+    b.until(T0 + 60.0, "the plan stopped", |a| {
+        a.bench
+            .test
+            .plan_run
+            .as_ref()
+            .unwrap()
+            .run
+            .stopped
+            .is_some()
+    });
+    assert!(!b.app.bench.test.ten_positions, "6 is back");
+
+    let mut b = started("poise-ten");
+    b.app.bench.test.ten_positions = false;
+    click_word(&mut b.app, "10", |a, ui| a.position_card(ui, false));
+    assert!(b.app.settings().ten_positions);
+    b.end_test(0, T0 + 600.0);
+    assert!(b.app.bench.test.ten_positions, "10, as pressed");
+}
+
 /// Nor does one whose app quits before any sound came (#3861).
 #[test]
 fn a_plan_quit_before_any_sound_leaves_no_take() {
@@ -5653,3 +5712,6 @@ fn takes_kept(b: &Bench) -> usize {
 
 #[path = "plan_slip_tests.rs"]
 mod slip;
+
+#[path = "plan_again_tests.rs"]
+mod again_tests;

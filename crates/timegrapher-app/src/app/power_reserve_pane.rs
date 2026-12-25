@@ -493,7 +493,7 @@ impl TimegrapherApp {
     )> {
         let bph = self.bench.test.reserve.as_ref().and_then(|t| t.bph);
         let log = (self.bench.recording.live.as_ref())
-            .and_then(|l| steady::log_of_at(l, bph.or(l.bph())))?;
+            .and_then(|l| steady::hours_log(l, bph.or(l.bph())))?;
         let whole = self.bench.take.take_breaks.is_some() || self.stopped_take().is_some();
         let fit = (self.bench.recording.clock_track.as_ref())
             .filter(|_| !whole)

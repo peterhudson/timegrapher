@@ -624,6 +624,52 @@ fn a_due_time_already_past_reads_after_the_step_before() {
     );
 }
 
+/// A Positions Test's length leaves out the stand's turns: past it, the
+/// row says how long so far, never "2:48 of 2:30" (#3871).
+#[test]
+fn a_row_never_counts_past_its_length() {
+    let row = |elapsed_s| {
+        words::row_state_utc(RowState::Now {
+            elapsed_s,
+            length_s: Some(150.0),
+        })
+    };
+    assert_eq!(row(140.0), "2:20 of 2:30");
+    assert_eq!(row(150.4), "2:30 of 2:30");
+    assert_eq!(row(168.0), "2:48 so far");
+}
+
+/// A step that would start now waits for All Clear while the E-STOP holds
+/// the stand, and says so; the steps after it say what they did (#3871).
+#[test]
+fn a_step_due_while_the_stand_is_held_waits_for_all_clear() {
+    let hold = || Step::hold("CL", Some(H));
+    let plan = Plan {
+        name: "Holds".into(),
+        steps: vec![hold(), hold(), hold()],
+    };
+    let mut run = run_of(&plan, None);
+    let rows = |run: &Run, h| [0, 1, 2].map(|i| row_state(run, i, at(h)));
+    run.hold(&utc(0.0));
+    assert_eq!(
+        rows(&run, 0.1),
+        [
+            Some(RowState::AfterAllClear),
+            Some(RowState::After(1)),
+            Some(RowState::After(2)),
+        ]
+    );
+    run.unhold(&utc(0.2));
+    assert_eq!(rows(&run, 0.3)[0], None);
+    run.begin(0, &utc(0.3), &[]).unwrap();
+    run.end(0, &utc(1.3), None).unwrap();
+    assert_eq!(rows(&run, 1.3)[1], Some(RowState::After(1)));
+    run.hold(&utc(1.3));
+    assert_eq!(rows(&run, 1.4)[1], Some(RowState::AfterAllClear));
+    assert_eq!(rows(&run, 1.4)[2], Some(RowState::After(2)));
+    assert_eq!(words::row_state(RowState::AfterAllClear), "After All Clear");
+}
+
 #[test]
 fn a_run_id_that_isnt_one_never_becomes_a_path() {
     let d = std::path::Path::new("watch");
@@ -1356,6 +1402,34 @@ fn a_visit_left_out_is_kept_with_its_step() {
         "{kept}"
     );
     assert_eq!(serde_json::from_str::<StepRun>(&kept).unwrap(), step);
+}
+
+/// A measurement a test's stand slipped in is said on its row as measured
+/// again, and a Cycle's visit as left out (#3855).
+#[test]
+fn a_tests_row_says_where_its_stand_turned_back() {
+    use crate::power_reserve::LeftOut;
+    let plan = Plan {
+        name: "Rows".into(),
+        steps: vec![
+            Step::positions_test(Wind::FullWind),
+            Step::hold("DD", Some(1.0)),
+        ],
+    };
+    let at = "2026-12-10T09:00:00.000Z";
+    let mut run = Run::new("0123456789abcdef".into(), "w", &plan, at, None).unwrap();
+    for i in 0..2 {
+        run.leave_out(i, "DD", LeftOut::Moved).unwrap();
+    }
+    let lines = |i| words::left_out_lines(&run, i, PositionNames::HourDown);
+    assert_eq!(
+        lines(0),
+        ["Turned back to measure Dial Down again: the stand moved during it"]
+    );
+    assert_eq!(
+        lines(1),
+        ["Left out a Dial Down visit: the stand moved during it"]
+    );
 }
 
 /// A run whose watch went is not written, nor its folder made again

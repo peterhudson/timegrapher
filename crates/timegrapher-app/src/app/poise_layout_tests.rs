@@ -13,6 +13,11 @@ use timegrapher_core::session::{Position as Core, Reading};
 /// Eight upright stops of a wave 20 s/d each way, fastest with 3H at
 /// the top, at 270°: core names a heavy spot.
 fn eight() -> Vec<Reading> {
+    eight_fastest(90.0)
+}
+
+/// [`eight`], fastest at `top`, degrees round from 12H.
+fn eight_fastest(top: f64) -> Vec<Reading> {
     let one = three_stops().remove(0);
     Core::UPRIGHT
         .iter()
@@ -20,7 +25,7 @@ fn eight() -> Vec<Reading> {
             let a = position.top_deg().unwrap_or_default();
             let mut r = one.clone();
             r.position = position;
-            r.measurement.rate_s_per_day = Some(5.0 + 20.0 * (a - 90.0).to_radians().cos());
+            r.measurement.rate_s_per_day = Some(5.0 + 20.0 * (a - top).to_radians().cos());
             r
         })
         .collect()
@@ -119,6 +124,37 @@ fn bezels(shapes: &[egui::Shape]) -> Vec<(egui::Pos2, f32)> {
 }
 
 const WIDE: Vec2 = Vec2::new(2400.0, 1300.0);
+
+/// Wherever the fitted wave is fastest, the Plot's key covers none of it
+/// (#3908): it sat over the top of one fastest near 10H30.
+#[test]
+fn the_plots_key_covers_none_of_the_wave() {
+    for top in (0..16).map(|i| f64::from(i) * 22.5) {
+        for size in [Vec2::new(1400.0, 900.0), Vec2::new(1000.0, 620.0)] {
+            let shapes = body(size, [true, false, false], &eight_fastest(top), None, None);
+            let t = texts(&shapes);
+            let key = at(&t, "Upright positions (8)").union(at(&t, "Fitted wave"));
+            // Its dot and line too, left of its words.
+            let key = key.with_min_x(key.left() - 20.0);
+            let wave = (shapes.iter())
+                .filter_map(|s| match s {
+                    egui::Shape::Path(p) => Some(&p.points),
+                    _ => None,
+                })
+                .max_by_key(|p| p.len())
+                .expect("the wave");
+            assert!(wave.len() > 50, "{} points", wave.len());
+            let under = wave.iter().find(|p| key.contains(**p));
+            assert_eq!(under, None, "fastest at {top}, {size:?}, key {key:?}");
+            // And stays between the plot's own sides.
+            let (left, right) = (wave[0].x, wave[wave.len() - 1].x);
+            assert!(
+                left < key.left() && key.right() < right,
+                "fastest at {top}, {size:?}, key {key:?} in {left} to {right}"
+            );
+        }
+    }
+}
 
 /// The headline, the facts row and the pictures' captions: one left edge
 /// for the words, their top level with the table's header, the captions
