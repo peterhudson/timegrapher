@@ -2633,3 +2633,35 @@ fn an_opened_take_set_to_another_rate_and_back_to_auto_brings_it_back() {
     let again = a.reading_at(30.0, 10.0);
     assert_eq!(again.rate_s_per_day, first.rate_s_per_day);
 }
+
+/// A clipped beat's mark stays at the beat's time where later passes move
+/// the beat, so a reading's share of clipped beats is never above one, and
+/// a reading with no beats counts none (#2990, #4014).
+#[test]
+fn a_clipped_mark_moves_with_its_beat() {
+    let cfg = SynthConfig {
+        duration_s: 60.0,
+        snr_db: 24.0,
+        gain_jitter: 0.4,
+        ..Default::default()
+    };
+    let mut l = LiveAnalyzer::new(48_000, LiveConfig::default());
+    for c in generate(&cfg, |_| 270.0, |_| 0.0).samples.chunks(4800) {
+        let loud: Vec<f32> = c.iter().map(|v| (v * 4.0).clamp(-1.0, 1.0)).collect();
+        l.push(&loud);
+        let on_a_beat = |t: &f64| l.beats().iter().any(|b| b.time == *t);
+        assert!(l.clipped_beats().iter().all(on_a_beat));
+    }
+    assert!(l.clipped_beats().len() > 100);
+    l.set_masked(&[(20.0, 40.0)]);
+    let mut empty = 0;
+    for step in 1..240 {
+        let r = l.reading_at(f64::from(step) * 0.25, 4.0);
+        assert!(r.clipped_fraction.is_none_or(|f| f <= 1.0));
+        if r.clipped_fraction.is_none() {
+            assert_eq!(r.clipped_beats, 0, "{step}");
+            empty += 1;
+        }
+    }
+    assert!(empty > 20, "readings inside the mask hold no beats");
+}

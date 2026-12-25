@@ -478,15 +478,14 @@ impl LiveAnalyzer {
         // The stretch's beats and windows as a saved reading takes them.
         let std::ops::Range { start: lo, end: hi } =
             crate::session::stretch_beats(&self.beats, from, end_s);
-        let span_s = if lo < hi {
-            end_s - self.beats[lo].time.max(from)
+        let (span_s, clipped_beats) = if lo < hi {
+            let (first, last) = (self.beats[lo].time, self.beats[hi - 1].time);
+            let clipped = self.clipped.partition_point(|&t| t <= last)
+                - self.clipped.partition_point(|&t| t < first);
+            (end_s - first.max(from), clipped)
         } else {
-            0.0
+            (0.0, 0)
         };
-        let clipped_beats = self.clipped.partition_point(|&t| t <= end_s)
-            - self
-                .clipped
-                .partition_point(|&t| t < self.beats.get(lo).map_or(end_s, |b| b.time));
         Stretch {
             holes,
             listened_s,
