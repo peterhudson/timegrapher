@@ -1656,7 +1656,9 @@ from the sound (#2070).
 A lift angle, mask, beat rate or calibre with another escapement set
 after that has the table read from the saved take the same way, one
 reading at a time, with the same line meanwhile; the take's files keep
-what was saved until the next save (#4166). A beat rate or
+what was saved until the next save (#4166). Where that take can't be read,
+as when its folder has gone, the line says the figures are those heard
+while listening, as above, and the next save reads it again (#4196). A beat rate or
 escapement set before the take is saved counts once it is (#4188). While the
 saved take is read, the pane's Save and Copy buttons are greyed, saying
 "Analysing the saved take: wait for its figures".

@@ -549,6 +549,46 @@ fn a_calibre_picked_after_a_test_reads_its_rows_for_its_escapement() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A finished test's saved take gone, its lift then changed: its table says
+/// that its figures are the listening's, and the next save, of the sound
+/// or of its analysis alone, reads it again (#4196).
+#[test]
+fn a_lift_changed_with_the_tests_saved_take_gone_says_so() {
+    for what in ["take-gone", "take-gone-kept"] {
+        let base = base(what);
+        let mut app = guided_stopped(&base, guided::Test::new());
+        app.save_into(&base.join("full"));
+        app.wait_for_save();
+        landed(&mut app);
+        let note = |app: &TimegrapherApp| {
+            let test = app.bench.test.guided.as_ref().unwrap();
+            test.saved_read_note()
+        };
+        assert_eq!(note(&app), None);
+        let dir = app.bench.session.saved_to().expect("saved").to_path_buf();
+        std::fs::rename(&dir, base.join("elsewhere")).unwrap();
+        app.set_lift(60.0);
+        landed(&mut app);
+        let said = note(&app).expect("it says so");
+        assert!(
+            said.contains("heard while listening") && said.contains("isn't where it was saved"),
+            "{said}"
+        );
+        assert_eq!(guided_rates(&app).len(), 2, "{what}");
+        if what == "take-gone" {
+            app.save_into(&base.join("again"));
+            app.wait_for_save();
+        } else {
+            analysis_kept(&mut app, &base);
+        }
+        landed(&mut app);
+        assert_eq!(note(&app), None, "{what}: read again");
+        let test = app.bench.test.guided.as_ref().unwrap();
+        assert_eq!(test.saved_read, guided::SavedRead::Read, "{what}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 /// Wait for the analysis asked for to be written, but not for the test to
 /// be read again from it: where it is.
 fn analysis_kept(app: &mut TimegrapherApp, parent: &Path) -> PathBuf {
