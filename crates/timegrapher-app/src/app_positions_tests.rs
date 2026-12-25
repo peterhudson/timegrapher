@@ -2250,7 +2250,7 @@ fn a_take_set_against_is_read_again_once_changed() {
     app.read_compare_take(dir.clone());
     land(&mut app);
     // Moved: what was read stays.
-    std::fs::rename(&dir, base.join("aside")).unwrap();
+    timegrapher_core::recorder::rename_settled(&dir, &base.join("aside")).unwrap();
     app.set_lift(lift - 7.0);
     assert_eq!(land(&mut app).lift_angle_deg, Some(lift));
     let _ = std::fs::remove_dir_all(&base);

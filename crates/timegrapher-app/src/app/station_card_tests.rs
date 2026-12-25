@@ -914,6 +914,7 @@ fn kept_clocks_of_other_microphones_are_counted_under_the_grid() {
     let clock = |id: &str, name: &str, ppm: f64| clockstore::DeviceClock {
         device: name.into(),
         id: Some(id.into()),
+        port: None,
         ppm,
         ppm_sd: None,
         span_s: 1500.0,
@@ -965,6 +966,7 @@ fn a_clock_kept_by_a_shared_name_is_listed_under_the_grid() {
     store.set(clockstore::DeviceClock {
         device: "USB Audio".into(),
         id: None,
+        port: None,
         ppm: -12.5,
         ppm_sd: None,
         span_s: 1500.0,
@@ -1184,6 +1186,7 @@ fn keep_on_a_card_keeps_that_stations_clock() {
         a.bench.recording.clock_track = Some(ClockTrack {
             device: "B Mic".into(),
             id: Some("coreaudio:b".into()),
+            port: None,
             shown: "B Mic".into(),
             tracker: timegrapher_core::clock::ClockTracker::new(48_000),
             next_s: CLOCK_MEASURE_S,
@@ -1437,6 +1440,58 @@ mod alike {
         }
     }
 
+    /// An unsaved take is its own station's at the next start, before the
+    /// inputs are listed and after, whichever has its card's name now. One
+    /// that names no port, from before v1.3, is no station's (#4165).
+    #[test]
+    fn an_unsaved_take_is_found_by_the_port_it_was_heard_in() {
+        let base = std::env::temp_dir().join(format!("tg-kept-port-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let name = |n: u32| Some(format!("alsa:hw:CARD={n},DEV=0"));
+        for (watch, card, usb) in [
+            ("a", 0, Some(port(1))),
+            ("b", 1, Some(port(2))),
+            ("c", 1, None),
+        ] {
+            let info = timegrapher_core::recorder::SessionInfo {
+                watch: watch.into(),
+                position: String::new(),
+                lift_deg: 52.0,
+                bph: None,
+                device: "USB PnP Sound Device".into(),
+                sample_rate: 48_000,
+                bits: 16,
+                software: String::new(),
+                calibre: String::new(),
+                escapement: None,
+            };
+            let mut r = Recorder::start(&base, info).unwrap();
+            r.on_endpoint(name(card), true).unwrap();
+            r.on_usb_port(usb).unwrap();
+            std::fs::write(r.dir().join("audio-001.wav"), "").unwrap();
+        }
+        let kept = crate::app::unsaved::kept_sounds(&base);
+        let kept_as = two().settings();
+        let mut app = three();
+        app.apply_settings(kept_as);
+        app.station_tabs_settled();
+        PORTS.set(Vec::new());
+        let found = |app: &TimegrapherApp| -> Vec<String> {
+            kept.iter().map(|k| app.kept_lead(k)).collect()
+        };
+        let own = [
+            "This take was recorded on Station 1. ",
+            "This take was recorded on Station 2. ",
+            "",
+        ];
+        assert_eq!(found(&app), own, "before the inputs are listed");
+        for ports in [&[1, 2][..], &[2, 1], &[2]] {
+            app.inputs_listed(plugged(ports));
+            assert_eq!(found(&app), own, "{ports:?}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// The names swapped while the app is open: each station follows its
     /// own microphone. One still unplugged is not taken for the twin that
     /// has its name.
@@ -1583,6 +1638,7 @@ mod alike {
         app.bench.recording.clock_track = Some(ClockTrack {
             device: String::new(),
             id: app.bench.recording.device.clone(),
+            port: None,
             shown: String::new(),
             tracker: timegrapher_core::clock::ClockTracker::new(48_000),
             next_s: 0.0,
@@ -1653,5 +1709,327 @@ mod alike {
         pick(&mut back);
         assert!(!shows(&mut back, "wrong microphone"));
         assert_eq!(back.stations_kept()[0].mic, Some(port(1)));
+    }
+
+    /// Each station's Reduce USB Whine, as its card shows it, and the
+    /// first's Automatic Gain.
+    fn switches(app: &TimegrapherApp) -> (Vec<bool>, bool) {
+        let whine = |i| app.whine_on(&app.card_whine_key(i).unwrap());
+        let whine = (0..app.stations.len()).map(whine).collect();
+        (whine, app.agc_wanted())
+    }
+
+    /// Reduce USB Whine turned on before the inputs are listed is still on
+    /// once Listen has listed them, reads the take, and is kept by the
+    /// USB port (#4144).
+    #[test]
+    fn a_switch_turned_on_before_the_first_listen_stays_on() {
+        use timegrapher_core::whine::UsbWhine;
+        let mut back = three();
+        back.bench.recording.devices.clear();
+        back.bench.recording.devices_listed = false;
+        PLUGGED_IN.set(plugged(&[1, 2]));
+        back.apply_settings(two().settings());
+        let ctx = themed();
+        let size = (2560.0, 1440.0);
+        let out = settled(&mut back, &ctx, size.0, size.1);
+        let name = placed(&out, "Reduce USB Whine")[0];
+        let right = placed(&out, "–")[0].right();
+        let at = egui::pos2(right - 14.0, name.bottom());
+        click(&mut back, &ctx, at, size);
+        assert_eq!(switches(&back).0, [true, false]);
+        crate::app::recording::opening::HOLD_OPEN.with(|h| h.set(true));
+        back.bench.recording.quick_listen = true;
+        back.start_microphone();
+        let dir = std::env::temp_dir().join(format!("otg-whine-port-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (mut capture, _tx) = quiet_input(&dir);
+        capture.device_id = Some("alsa:hw:CARD=0,DEV=0".into());
+        back.opened_with(capture);
+        back.poll();
+        crate::app::recording::opening::HOLD_OPEN.with(|h| h.set(false));
+        assert!(back.running(), "{:?}", back.message);
+        assert_eq!(switches(&back).0, [true, false]);
+        assert_eq!(back.bench.take.usb_whine, UsbWhine::V2);
+        assert_eq!(back.settings().usb_whine_on, [port(1)]);
+        // Off again, whatever it is kept under.
+        click(&mut back, &ctx, at, size);
+        assert!(back.settings().usb_whine_on.is_empty());
+        back.usb_whine_on = vec!["alsa:hw:CARD=0,DEV=0".into()];
+        assert_eq!(switches(&back).0, [true, false]);
+        click(&mut back, &ctx, at, size);
+        assert_eq!(switches(&back).0, [false, false], "kept by its name");
+        back.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The names swapped, while the app is open or closed, and a switch
+    /// kept by a card's name, as v1.2 keeps it: each stays with its
+    /// microphone (#4144).
+    #[test]
+    fn the_switches_stay_with_the_microphone_when_the_names_swap() {
+        let first = "alsa:hw:CARD=0,DEV=0".to_string();
+        for on in [port(1), first] {
+            let mut app = two();
+            app.usb_whine_on = vec![on.clone()];
+            app.agc_on = vec![on];
+            let own = (vec![true, false], true);
+            assert_eq!(switches(&app), own);
+            app.inputs_listed(plugged(&[1, 2]));
+            for ports in [&[2, 1][..], &[2], &[], &[1, 2]] {
+                app.inputs_listed(plugged(ports));
+                assert_eq!(switches(&app), own, "{ports:?}");
+            }
+            assert_eq!(app.settings().usb_whine_on, [port(1)]);
+            assert_eq!(app.settings().agc_on, [port(1)]);
+            assert_eq!(switches(&again(&mut app, &[2, 1])), own);
+        }
+        // The second station's, whose bench isn't on show.
+        let mut app = two();
+        app.usb_whine_on = vec![port(2)];
+        for ports in [&[1, 2][..], &[2, 1]] {
+            app.inputs_listed(plugged(ports));
+            assert_eq!(switches(&app).0, [false, true], "{ports:?}");
+        }
+    }
+
+    /// A station that only knows its microphone's name goes with the name,
+    /// and the switch stays with the microphone that is still in its port.
+    #[test]
+    fn a_switch_stays_in_its_port_when_a_station_goes_by_a_name() {
+        let mut kept = two().settings();
+        kept.device = Some("alsa:hw:CARD=0,DEV=0".into());
+        kept.stations.clear();
+        kept.usb_whine_on = vec![port(1)];
+        let mut app = three();
+        app.apply_settings(kept);
+        for (ports, on) in [(&[1, 2][..], true), (&[2, 1], false)] {
+            app.inputs_listed(plugged(ports));
+            assert_eq!(switches(&app).0, [on], "{ports:?}");
+            assert_eq!(app.usb_whine_on, [port(1)]);
+        }
+    }
+
+    /// Station 1 kept by a name in doubt, and only Station 2's plugged in,
+    /// given that name: it isn't counted as Station 1's, moved, and both
+    /// ports keep their switches (Vernon 419 on #4183).
+    #[test]
+    fn a_microphone_in_doubt_hands_its_switches_to_no_other() {
+        for on in [1, 2] {
+            let mut kept = two().settings();
+            kept.device = Some("alsa:hw:CARD=0,DEV=0".into());
+            kept.stations[0].mic = kept.device.clone();
+            kept.usb_whine_on = vec![port(on)];
+            kept.agc_on = vec![port(on)];
+            let mut app = three();
+            app.apply_settings(kept);
+            app.station_tabs_settled();
+            app.inputs_listed(plugged(&[1, 2]));
+            assert!(app.mic_unsure(0));
+            assert_eq!(app.station_mic(1), Some("alsa:hw:CARD=1,DEV=0"));
+            // What Station 1 heard, paused, stays the one in its port.
+            app.bench.recording.clock_track = Some(ClockTrack {
+                device: "USB PnP Sound Device".into(),
+                id: app.bench.recording.device.clone(),
+                port: Some(port(1)),
+                shown: String::new(),
+                tracker: timegrapher_core::clock::ClockTracker::new(48_000),
+                next_s: 0.0,
+                fit: None,
+            });
+            for ports in [&[2][..], &[1, 2], &[2, 1]] {
+                app.inputs_listed(plugged(ports));
+                assert_eq!(app.usb_whine_on, [port(on)], "{ports:?}");
+                assert_eq!(app.agc_on, [port(on)], "{ports:?}");
+                let heard = app.bench.recording.clock_track.as_ref().unwrap();
+                assert_eq!(heard.port, Some(port(1)), "{ports:?}");
+            }
+        }
+    }
+
+    /// The only microphone, moved to another port, has its switches there,
+    /// and not those of one that was in it before.
+    #[test]
+    fn the_switches_follow_a_microphone_to_another_port() {
+        for on in [true, false] {
+            let mut app = three();
+            app.bench.recording.device = None;
+            app.inputs_listed(plugged(&[1]));
+            let was = if on { port(1) } else { port(3) };
+            app.usb_whine_on = vec![was.clone(), port(5)];
+            app.agc_on = vec![was];
+            // The station keeps it beside its bench, as a paused take does.
+            app.stations[0].mic = app.bench.recording.device.clone();
+            assert!(app.stations[0].mic.is_some());
+            app.inputs_listed(plugged(&[3]));
+            assert_eq!(switches(&app), (vec![on], on));
+            let kept = app.settings().usb_whine_on;
+            assert_eq!(kept.contains(&port(3)), on);
+            assert!(!kept.contains(&port(1)) && kept.contains(&port(5)));
+        }
+    }
+
+    /// A clock kept for a card shows on the card of the station whose
+    /// microphone is in that USB port, before the inputs are listed
+    /// (#4141), by its id or by its name.
+    #[test]
+    fn a_kept_clock_shows_before_the_inputs_are_listed() {
+        for id in [Some("alsa:hw:CARD=0,DEV=0".to_string()), None] {
+            let app = two();
+            let mut store = clockstore::ClockStore::default();
+            store.set(clockstore::DeviceClock {
+                device: "hw:CARD=0,DEV=0".into(),
+                id,
+                port: None,
+                ppm: -12.5,
+                ppm_sd: None,
+                span_s: 1500.0,
+                measured_utc: "2026-10-20T00:00:00Z".into(),
+                source: "set".into(),
+            });
+            let mut back = three();
+            back.bench.recording.devices.clear();
+            back.bench.recording.devices_listed = false;
+            back.apply_settings(app.settings());
+            back.kept_clocks = Ok(store);
+            assert_eq!(back.station_mic(0), Some(port(1).as_str()));
+            let ppm = |i| back.station_kept(i).unwrap().map(|c| c.ppm);
+            assert_eq!([ppm(0), ppm(1)], [Some(-12.5), None]);
+        }
+    }
+
+    /// Resumed after the names swapped, the status bar names the card
+    /// that listens now (#4160).
+    #[test]
+    fn a_resume_names_the_card_that_listens() {
+        let dir = std::env::temp_dir().join(format!("otg-resume-names-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut app = two();
+        crate::app::recording::opening::HOLD_OPEN.with(|h| h.set(true));
+        app.bench.recording.quick_listen = true;
+        let mut said = Vec::new();
+        for (n, ports) in [[1, 2], [2, 1]].iter().enumerate() {
+            PLUGGED_IN.set(plugged(ports));
+            match n {
+                0 => app.start_microphone(),
+                _ => app.resume_microphone(),
+            }
+            let (mut capture, _tx) = quiet_input(&dir.join(n.to_string()));
+            capture.device_id = Some(format!("alsa:hw:CARD={n},DEV=0"));
+            capture.label = "USB PnP Sound Device".into();
+            app.opened_with(capture);
+            assert!(app.running(), "{:?}", app.message);
+            let label = app.mic_label(0);
+            let heard = &app.bench.recording.source_label;
+            assert!(heard.starts_with(&format!("{label} at ")), "{heard}");
+            said.push(label);
+            app.pause();
+        }
+        crate::app::recording::opening::HOLD_OPEN.with(|h| h.set(false));
+        assert_ne!(said[0], said[1]);
+        app.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Each card shows the clock timed in its microphone's USB port, with
+    /// the names swapped, while the app is open or closed, before the
+    /// inputs are listed or after, and unplugged; the list names each by
+    /// what its card is called now (#4164). Two alike with a clock kept
+    /// before there were ports: neither, and each card says why.
+    #[test]
+    fn a_kept_clock_goes_with_its_port() {
+        let clock = |id: usize, p: Option<u32>, ppm: f64| clockstore::DeviceClock {
+            device: "USB PnP Sound Device".into(),
+            id: Some(format!("alsa:hw:CARD={id},DEV=0")),
+            port: p.map(port),
+            ppm,
+            ppm_sd: None,
+            span_s: 1500.0,
+            measured_utc: "2026-12-25T00:00:00Z".into(),
+            source: "measure".into(),
+        };
+        let shown =
+            |app: &TimegrapherApp| [0, 1].map(|i| app.station_kept(i).map(|c| c.map(|c| c.ppm)));
+        let mut store = clockstore::ClockStore::default();
+        store.keep(clock(0, Some(1), -12.5), true);
+        let mut app = two();
+        app.kept_clocks = Ok(store.clone());
+        for ports in [&[1, 2][..], &[2, 1], &[], &[1, 2]] {
+            app.inputs_listed(plugged(ports));
+            assert_eq!(shown(&app), [Ok(Some(-12.5)), Ok(None)], "{ports:?}");
+        }
+        // Each timed under the one name its card had then.
+        store.keep(clock(0, Some(2), 3.0), true);
+        app.kept_clocks = Ok(store.clone());
+        app.inputs_listed(plugged(&[2, 1]));
+        assert_eq!(shown(&app), [Ok(Some(-12.5)), Ok(Some(3.0))]);
+        assert_eq!(app.kept_row_names(), [app.mic_label(0), app.mic_label(1)]);
+        let kept = app.settings();
+        let mut back = three();
+        back.bench.recording.devices.clear();
+        back.bench.recording.devices_listed = false;
+        back.apply_settings(kept);
+        back.kept_clocks = Ok(store);
+        assert_eq!(shown(&back), [Ok(Some(-12.5)), Ok(Some(3.0))]);
+
+        // One with no port isn't named as the input that has its own.
+        let mut store = clockstore::ClockStore::default();
+        store.keep(clock(1, Some(2), 3.0), true);
+        store.set(clock(0, None, -12.5));
+        app.kept_clocks = Ok(store);
+        let by_id = "USB PnP Sound Device (alsa:hw:CARD=0,DEV=0)";
+        assert_eq!(app.mic_label(1), app.kept_row_names()[0]);
+        assert_eq!(app.kept_row_names()[1], by_id);
+
+        let mut old = clockstore::ClockStore::default();
+        old.set(clock(0, None, -12.5));
+        app.kept_clocks = Ok(old);
+        let why = "The clock kept for \"USB PnP Sound Device\" isn't used: more than one input \
+                   has that name, and it doesn't say which one it was measured on.";
+        assert_eq!(shown(&app), [Err(why.into()), Err(why.into())]);
+    }
+
+    /// A paused take's microphone moved to another port: its clock, timed
+    /// on, is kept for the port it is in now.
+    #[test]
+    fn a_paused_takes_clock_is_kept_for_the_port_it_is_in() {
+        let mut app = three();
+        app.bench.recording.device = None;
+        app.inputs_listed(plugged(&[1]));
+        app.bench.recording.clock_track = Some(ClockTrack {
+            device: "USB PnP Sound Device".into(),
+            id: app.bench.recording.device.clone(),
+            port: Some(port(1)),
+            shown: String::new(),
+            tracker: timegrapher_core::clock::ClockTracker::new(48_000),
+            next_s: 0.0,
+            fit: None,
+        });
+        for (ports, now) in [(&[][..], 1), (&[3], 3)] {
+            app.inputs_listed(plugged(ports));
+            let heard = app.bench.recording.clock_track.as_ref().unwrap();
+            assert_eq!(heard.port, Some(port(now)), "{ports:?}");
+        }
+        // Resume's refusal names it as the menu does now (#4173).
+        let mut app = two();
+        app.bench.recording.clock_track = Some(ClockTrack {
+            device: "USB PnP Sound Device".into(),
+            id: app.bench.recording.device.clone(),
+            port: Some(port(1)),
+            shown: app.mic_label(0),
+            tracker: timegrapher_core::clock::ClockTracker::new(48_000),
+            next_s: 0.0,
+            fit: None,
+        });
+        for ports in [&[2, 1][..], &[], &[1, 2]] {
+            let was = app.mic_label(0);
+            app.inputs_listed(plugged(ports));
+            let heard = app.bench.recording.clock_track.as_ref().unwrap();
+            let want = match ports.is_empty() {
+                true => was,
+                false => app.mic_label(0),
+            };
+            assert_eq!(heard.shown, want, "{ports:?}");
+        }
     }
 }

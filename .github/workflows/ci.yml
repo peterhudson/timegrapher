@@ -99,16 +99,11 @@ jobs:
           EVENT_DRAFT: ${{ github.event.pull_request.draft }}
           EVENT_HEAD: ${{ github.event.pull_request.head.sha }}
         run: bash .github/ci/pr_mode.sh
-      # A push to main whose tree a pull request's full run already tested
-      # (.github/ci/tested_at.py): in 16 of 69 merges on 28-29 Nov, main's
-      # tree was the merged head's. macOS's test jobs then skip, as the
-      # Macs were main's longest wait. Linux, Windows and regress still run
-      # in full, so main still runs the pure-maths tests that pull requests
-      # leave out on macOS, on Windows and Linux. A later push to main that
-      # is not skipped runs them on macOS. They skip too when main's macOS
-      # jobs last passed less than MACOS_HOURS ago (tested_at.py): on
+      # On a push to main macOS's test jobs skip when they last passed there
+      # less than MACOS_HOURS ago (.github/ci/tested_at.py): on
       # 22 Dec main took a quarter of the five Macs' time while pull requests
-      # waited for one. On a pull request they skip only when Gates has just
+      # waited for one. A pull request's pass doesn't stand for main, as it
+      # leaves tests out (#3787). On a pull request they skip only when Gates has just
       # merged main into a head that passed everything (tested_at.py). Never on
       # a run started by hand. Any doubt runs everything.
       - name: Already tested
@@ -116,7 +111,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
-          SHA: ${{ github.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
           FULL: ${{ steps.mode.outputs.full }}
           REPO: ${{ github.repository }}
@@ -124,8 +118,8 @@ jobs:
 
   # Windows's and Linux's tests are built once and run in three parts, each on
   # a runner of its own (#3774). Until then each ran as two halves that both
-  # built everything, 12 to 15 of a job's 33 to 47 minutes. macOS's stay in
-  # two halves that build (test-macos below): a build of its own would wait
+  # built everything, 12 to 15 of a job's 33 to 47 minutes. macOS's jobs
+  # each build (test-macos below): a build of its own would wait
   # for one of the five Macs, and its parts for a Mac again.
   # The build job also runs what needs no part: the offline tests, fmt,
   # clippy, the doc tests and, on Linux, the checks of the dependencies.
@@ -261,9 +255,9 @@ jobs:
         env:
           TIMEGRAPHER_MCP_TEST_CLI: ${{ github.workspace }}/target/release/timegrapher
         # On a pull request, every OS leaves out the tests named `_on_main`
-        # (#3207), and macOS and Windows the heaviest pure-maths tests too,
-        # which Linux runs (.config/nextest.toml, #1755). Pushes to main run
-        # every test on all three.
+        # (#3207), Windows the heaviest pure-maths tests too (#1755), and
+        # macOS nearly every test of 8 s or more (#3787). Linux runs those
+        # (.config/nextest.toml). Pushes to main run every test on all three.
         # The parts are nextest's slice partition: the whole list of tests,
         # in order, taken alternately. count shares out each test program on
         # its own, so every program with one test or an odd number put its
@@ -273,7 +267,7 @@ jobs:
         # that run's tests share out 4,084 to 3,318 on Linux and 2,909 to
         # 2,800 on Windows (#2441).
         # A narrow run (the comment at the top) names its packages here.
-        run: cargo nextest run --locked --release --no-fail-fast ${{ steps.changes.outputs.packages }} --partition slice:${{ matrix.part }} ${{ github.event_name == 'pull_request' && '--profile pr-off-linux' || '' }}
+        run: cargo nextest run --locked --release --no-fail-fast ${{ steps.changes.outputs.packages }} --partition slice:${{ matrix.part }} ${{ github.event_name == 'pull_request' && '--profile pr-mac' || '' }}
       # Test times: nextest's JUnit report (.config/nextest.toml), kept for
       # 7 days, failed tests included, so each test's time on each platform
       # can be read later (#2490, for #2442). One artifact per job, named
@@ -458,23 +452,21 @@ jobs:
             test "$RESULT" = success
           fi
 
-  # macOS's tests on a pull request as two halves that each build, as
-  # `test (macos-latest 1/2)` and `2/2`, and off one, where every test runs,
-  # as three parts, `1/3` to `3/3`: on 25 Dec main's slower half took 58 and
-  # 57 of its 60 minutes (#3774). A pull request keeps to two, as the account
-  # has five Macs at once. A change of the names here goes in
-  # .github/scripts/release_ci_gate.py and .github/ci/tested_at.py too. Once Linux's were split it was the slowest job: on
-  # 25 Nov a pull request's test run took 25 to 27 minutes after a 7-minute
-  # build (35 minutes of 45), and main, which runs every test on macOS,
-  # took 39 at 0c63103. Only 1/2 runs fmt, clippy and the doc tests, and
-  # saves the rust cache.
+  # macOS's tests on a pull request as one job, `test (macos-latest 1/1)`,
+  # as the account has five Macs at once: it leaves out the slowest tests
+  # (.config/nextest.toml's pr-mac, #3787). Off a pull request, where every
+  # test runs, as three parts that each build, `1/3` to `3/3`: on 25 Dec
+  # main's slower half took 58 and 57 of its 60 minutes (#3774). A change of
+  # the names here goes in .github/scripts/release_ci_gate.py and
+  # .github/ci/tested_at.py too. Only the first part runs fmt, clippy and the
+  # doc tests, and saves the rust cache.
   test-macos:
     name: test (${{ matrix.os }} ${{ matrix.part }})
     strategy:
       fail-fast: false
       matrix:
         os: [macos-latest]
-        part: ${{ fromJSON(github.event_name == 'pull_request' && '["1/2", "2/2"]' || '["1/3", "2/3", "3/3"]') }}
+        part: ${{ fromJSON(github.event_name == 'pull_request' && '["1/1"]' || '["1/3", "2/3", "3/3"]') }}
     needs: mode
     # Not when an earlier pass stands for this push (the mode job's Already
     # tested step); test-macos-result then says where.

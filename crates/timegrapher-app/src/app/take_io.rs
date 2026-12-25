@@ -91,6 +91,7 @@ impl TimegrapherApp {
     pub(super) fn clear_trends(&mut self) {
         self.bench.results.strip_points = None;
         self.bench.results.trend.clear();
+        self.bench.results.trend_run += 1;
         self.bench.results.trend_read_to = None;
     }
 
@@ -229,6 +230,7 @@ impl TimegrapherApp {
             Ok(s) => s,
             Err(e) => return self.error(format!("Can't load the input's clock correction: {e}")),
         };
+        clocks.left_out.iter().for_each(|why| applog::warn(why));
         self.ensure_devices();
         self.stop();
         if let Some(s) = self.bench.take.mic_setup.take() {
@@ -2669,9 +2671,7 @@ impl TimegrapherApp {
                     .reduce(f64::min);
                 if let Some(j) = new {
                     // So does a run read meanwhile, which reaches across it.
-                    self.bench.results.bg.trend = None;
-                    self.bench.results.trend.retain(|p| p.t <= j);
-                    self.bench.results.sound_history.retain(|h| h.0 <= j);
+                    self.bench.results.let_go_past(j);
                 }
                 self.bench.recording.jumps_seen = jumps.to_vec();
             }
@@ -3209,7 +3209,8 @@ impl TimegrapherApp {
         match trend {
             Some(points) => self.put_trend(points),
             None => {
-                (self.bench.results.trend, self.bench.results.strip_points) = (Vec::new(), None)
+                (self.bench.results.trend, self.bench.results.strip_points) = (Vec::new(), None);
+                self.bench.results.trend_run += 1;
             }
         }
         self.bench.recording.source_label = label;

@@ -1273,6 +1273,7 @@ fn a_stopped_takes_rate_hover_names_its_clock_as_its_file_does() {
     let kept = DeviceClock {
         device: "short return".into(),
         id: None,
+        port: None,
         ppm: -20.0,
         ppm_sd: None,
         span_s: 600.0,
@@ -1514,7 +1515,7 @@ fn a_stopped_take_kept_is_read_again_from_its_saved_take() {
     assert_eq!(app.take_busy(&from, false), None);
     assert_eq!(app.move_wait(&base), None);
     let to = base.join("moved");
-    std::fs::rename(&from, &to).unwrap();
+    timegrapher_core::recorder::rename_settled(&from, &to).unwrap();
     app.take_moved(&from, &to);
     assert!(read_from(&app, &to));
     let mut second = library::Watch::new("Second");
@@ -1530,7 +1531,7 @@ fn a_stopped_take_kept_is_read_again_from_its_saved_take() {
     let (_moving, rx) = std::sync::mpsc::channel();
     app.library_moving = Some((to.clone(), rx));
     let last = base.join("last");
-    std::fs::rename(&to, &last).unwrap();
+    timegrapher_core::recorder::rename_settled(&to, &last).unwrap();
     app.change_bph(Some(21_600));
     for _ in 0..50 {
         app.poll_stop_read();

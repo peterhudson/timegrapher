@@ -44,6 +44,7 @@ pub fn run(a: Action, json: bool) -> Result<(), String> {
             let d = DeviceClock {
                 device,
                 id: None,
+                port: None,
                 ppm,
                 ppm_sd: None,
                 span_s: 0.0,
@@ -105,6 +106,7 @@ pub fn run(a: Action, json: bool) -> Result<(), String> {
 
 fn list(json: bool) -> Result<(), String> {
     let s = ClockStore::load()?;
+    s.left_out.iter().for_each(|why| eprintln!("{why}"));
     if json {
         return output::print(
             "clock",
@@ -190,20 +192,49 @@ fn from_log(log: &Path, recording: &Path) -> Result<ClockFit, String> {
     }
 }
 
+/// Whether, and as whose, a measured clock is stored.
+#[derive(Clone, Copy, PartialEq)]
+enum Keep {
+    No,
+    /// The input a person named.
+    Named,
+    /// The input listened to; whether another listed has its name.
+    #[cfg_attr(not(feature = "live"), allow(dead_code))]
+    Input {
+        twin: bool,
+    },
+}
+
+impl From<bool> for Keep {
+    fn from(save: bool) -> Keep {
+        match save {
+            true => Keep::Named,
+            false => Keep::No,
+        }
+    }
+}
+
 fn report(
     d: &DeviceClock,
     fit: &ClockFit,
-    save: bool,
+    keep: impl Into<Keep>,
     json: bool,
     input: Value,
 ) -> Result<(), String> {
-    let path = if save {
+    let keep = keep.into();
+    let path = if keep != Keep::No {
         // A correction too loose to correct a take's rates by is not stored
         // either, or it would correct every later take on the card.
         if let Some(w) = fit.unsure() {
             return Err(refusal(d, &w));
         }
-        let ((), _, p) = ClockStore::update(|s| s.set_named(d.clone()).map(drop))?;
+        let ((), _, p) = ClockStore::update(|s| match keep {
+            Keep::Input { twin } => {
+                s.keep(d.clone(), twin);
+                Ok(())
+            }
+            _ => s.set_named(d.clone()).map(drop),
+        })?;
         Some(p)
     } else {
         None
@@ -250,6 +281,15 @@ fn measure(device: Option<&str>, minutes: f64, save: bool, json: bool) -> Result
     let (dev, info) = capture::find(device)?;
     let seconds = minutes * 60.0;
     let (cap, rec, _) = capture::open_for_duration(&dev, &info, None, seconds)?;
+    let port = capture::usb_port(&info.id);
+    let keep = match save {
+        true => {
+            let listed = capture::list().unwrap_or_default();
+            let twin = capture::has_twin(&listed, Some(&info.id), &info.name);
+            Keep::Input { twin }
+        }
+        false => Keep::No,
+    };
     eprintln!(
         "timing '{}' against the system clock for {} min; the system clock must be kept by NTP. Nothing needs to be on the microphone.",
         info.name,
@@ -283,10 +323,11 @@ fn measure(device: Option<&str>, minutes: f64, save: bool, json: bool) -> Result
         .fit()
         .ok_or("too little audio to measure the clock; listen for longer")?;
     let d = DeviceClock::from_fit(&info.name, &fit, utc(SystemTime::now()), "measure")
-        .with_id(Some(info.id.clone()).filter(|i| !i.is_empty()));
+        .with_id(Some(info.id.clone()).filter(|i| !i.is_empty()))
+        .with_port(port);
     let input =
         json!({ "source": serde_json::to_value(&rec).unwrap_or(Value::Null), "minutes": minutes });
-    report(&d, &fit, save, json, input)
+    report(&d, &fit, keep, json, input)
 }
 
 #[cfg(not(feature = "live"))]

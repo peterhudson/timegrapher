@@ -3,7 +3,7 @@
 //! (2c of #1514), offered back at the next start.
 
 use super::*;
-use timegrapher_core::recorder::RecordedSetup;
+use timegrapher_core::recorder::{hours_gone, mend_positions, RecordedSetup};
 
 /// A session that was never saved or thrown away: the app quit without
 /// asking (on macOS, Cmd+Q and Quit in the app menu or the Dock), or was
@@ -32,8 +32,9 @@ pub(super) struct KeptSound {
     /// in the take it was recording into alone (#2040), and that take has
     /// since been moved or deleted. `duration_s` is then not given.
     pub(super) partial: bool,
-    /// The input it was heard on, its endpoint id, where its session.json
-    /// gives one: the station's microphone (#3453).
+    /// The input it was heard on, where its session.json gives one, as
+    /// the settings keep a station's microphone (#3453): its USB port, for
+    /// a card's name may be another's by now (#4165), else its endpoint id.
     pub(super) device_id: Option<String>,
 }
 
@@ -153,7 +154,10 @@ impl TimegrapherApp {
     /// The station the unsaved take `k` was recorded on, by its
     /// microphone, while a station still has it.
     fn kept_station(&self, k: &KeptSound) -> Option<usize> {
-        (self.stations.iter()).position(|s| s.mic.is_some() && s.mic == k.device_id)
+        let on = k.device_id.as_ref()?;
+        let kept = |m: &String, sure| self.stands.pairing.mic_kept(m, sure);
+        (self.stations.iter())
+            .position(|s| s.mic.as_ref().is_some_and(|m| kept(m, s.mic_sure) == *on))
     }
 
     /// Open the first unsaved take, `k`, from `path` (its take, or its own
@@ -502,10 +506,6 @@ pub(super) fn kept_sounds(scratch: &Path) -> Vec<KeptSound> {
                 n.ends_with(".wav") || n.ends_with(".flac")
             });
             let parts = !has_sound && checkpoint::only(&dir);
-            let names: Vec<String> = files
-                .iter()
-                .map(|f| f.file_name().to_string_lossy().to_lowercase())
-                .collect();
             if !has_sound && !parts {
                 return None;
             }
@@ -513,9 +513,9 @@ pub(super) fn kept_sounds(scratch: &Path) -> Vec<KeptSound> {
                 .ok()
                 .and_then(|b| serde_json::from_slice(&b).ok());
             let started = started_of(about.as_ref());
-            let partial = !parts && hours_missing(about.as_ref(), &names);
+            let partial = !parts && about.as_ref().is_some_and(|a| hours_gone(&dir, a));
             if partial {
-                if let Err(e) = timegrapher_core::recorder::mend_positions(&dir) {
+                if let Err(e) = mend_positions(&dir) {
                     applog::warn(&format!(
                         "couldn't bring {}'s positions to the sound left: {e}",
                         dir.display()
@@ -542,7 +542,7 @@ pub(super) fn kept_sounds(scratch: &Path) -> Vec<KeptSound> {
                 parts,
                 partial,
                 device_id: (about.as_ref())
-                    .and_then(|a| a["device_id"].as_str())
+                    .and_then(|a| a["device_port"].as_str().or(a["device_id"].as_str()))
                     .map(str::to_string),
                 dir,
             })
@@ -564,20 +564,6 @@ fn mended_length(dir: &Path) -> Option<f64> {
             dir.display()
         ));
         timegrapher_core::recorder::sound_on_disk_s(dir)
-    })
-}
-
-/// Whether a sound file the session file `about` lists is in none of
-/// `names` (the folder's files, in lower case), as itself or as the FLAC
-/// it was kept as: an hour kept in its take alone (#2040).
-fn hours_missing(about: Option<&serde_json::Value>, names: &[String]) -> bool {
-    let Some(listed) = about.and_then(|a| a["segments"].as_array()) else {
-        return false;
-    };
-    listed.iter().filter_map(|s| s.as_str()).any(|s| {
-        let s = s.to_lowercase();
-        let flac = timegrapher_core::flac::kept_name(Path::new(&s));
-        !names.contains(&s) && !names.iter().any(|n| Path::new(n) == flac)
     })
 }
 

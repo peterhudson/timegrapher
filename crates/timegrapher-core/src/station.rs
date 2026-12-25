@@ -101,6 +101,10 @@ impl Station {
             Recorder::start(parent, info).map_err(|e| format!("{}: {e}", parent.display()))?;
         if !self.input.is_file {
             rec.on_endpoint(self.input.device_id.clone(), self.input.twin)
+                .and_then(|()| {
+                    let id = self.input.device_id.as_deref();
+                    rec.on_usb_port(id.and_then(crate::capture::usb_port))
+                })
                 .map_err(|e| format!("{}: {e}", rec.dir().display()))?;
         }
         self.gaps = GapWatch::new(self.input.sample_rate);

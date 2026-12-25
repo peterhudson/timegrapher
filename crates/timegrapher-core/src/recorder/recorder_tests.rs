@@ -1683,6 +1683,26 @@ fn a_take_being_recorded_is_never_converted_from_under_its_recorder() {
     fs::remove_dir_all(&base).unwrap();
 }
 
+/// The USB port a take's input is in is in its `session.json`, from the
+/// start to the end, and is read back with the input (#4164).
+#[test]
+fn a_take_names_its_inputs_usb_port() {
+    let (mut r, base) = save_fixture("usb-port");
+    let session = |dir: &Path| -> serde_json::Value {
+        serde_json::from_str(&fs::read_to_string(dir.join(take::RECORD)).unwrap()).unwrap()
+    };
+    assert!(session(r.dir()).get("device_port").is_none());
+    let port = "alsa:usb:1-2.3,DEV=0";
+    r.on_usb_port(Some(port.into())).unwrap();
+    assert_eq!(session(r.dir())["device_port"], port);
+    r.pause().unwrap();
+    let done = r.finish(None).unwrap();
+    assert_eq!(session(&done)["device_port"], port);
+    let (read, _) = crate::clockstore::recorded_device(&done.join("audio-001.wav")).unwrap();
+    assert_eq!(read.port.as_deref(), Some(port));
+    let _ = fs::remove_dir_all(&base);
+}
+
 /// A take names its input's endpoint id beside its name, so it is told
 /// from another input of the same name when its clock correction is
 /// looked up; a take with none (a file) leaves the key out (#2406).

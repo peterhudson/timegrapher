@@ -50,6 +50,7 @@ impl ClockTrack {
     pub(in crate::app) fn input(&self) -> clockstore::InputId {
         clockstore::InputId {
             id: self.id.clone(),
+            port: self.port.clone(),
             name: self.device.clone(),
         }
     }
@@ -265,30 +266,32 @@ impl TimegrapherApp {
         self.no_marks_yet();
         // Read through the input's Reduce USB Whine as Listen starts, for
         // the whole take (Norm on #3015, Q4).
-        let key = c.device_id.clone().unwrap_or_else(|| self.whine_key());
-        self.bench.take.usb_whine = match self.usb_whine_on.contains(&key) {
+        let key = match &c.device_id {
+            Some(id) => self.switch_key(id),
+            None => self.whine_key(),
+        };
+        self.bench.take.usb_whine = match self.whine_on(&key) {
             true => timegrapher_core::whine::UsbWhine::V2,
             false => timegrapher_core::whine::UsbWhine::Off,
         };
-        self.reset_session(
-            c.sample_rate,
-            format!("{label} at {} Hz, {}-bit", c.sample_rate, c.bits),
-        );
+        self.reset_session(c.sample_rate, heard_from(&label, &c));
         self.bench.recording.input_opened();
         self.bench.session.listen();
         let input = clockstore::InputId {
             id: c.device_id.clone(),
+            port: c.device_id.as_deref().and_then(inputs::usb_port),
             name: c.label.clone(),
         };
         let twin = self.has_twin(&input);
         let kept = clocks.for_input(&input, twin);
         if kept == clockstore::Kept::Ambiguous {
-            applog::warn(&clockstore::ambiguous_text(&input));
+            applog::warn(&clockstore::unused_text(&input, twin));
         }
         self.put_input_clock(kept.clock().cloned());
         self.bench.recording.clock_track = Some(ClockTrack {
             device: c.label.clone(),
             id: c.device_id.clone(),
+            port: input.port.clone(),
             shown: label.clone(),
             tracker: timegrapher_core::clock::ClockTracker::new(c.sample_rate),
             next_s: CLOCK_MEASURE_S,
@@ -304,7 +307,10 @@ impl TimegrapherApp {
         match Recorder::start(&scratch_dir(), info) {
             Ok(mut r) => {
                 r.keep_saved_hours_in_copy(); // #2040
-                if let Err(e) = r.on_endpoint(c.device_id.clone(), twin) {
+                if let Err(e) = r
+                    .on_endpoint(c.device_id.clone(), twin)
+                    .and_then(|()| r.on_usb_port(input.port))
+                {
                     self.session_write_failed(&e);
                 }
                 self.bench.session.recorder = Some(r);
@@ -326,6 +332,7 @@ impl TimegrapherApp {
         let shown = self.device_label(&c, device);
         let input = clockstore::InputId {
             id: c.device_id.clone(),
+            port: None,
             name: c.label.clone(),
         };
         if let Some(why) = self.resume_refusal(&input, &shown, c.sample_rate) {
@@ -349,6 +356,8 @@ impl TimegrapherApp {
         // A settling begun at Resume is left out, too.
         self.mask_engine();
         self.bench.recording.input_opened();
+        // Its card may have another name since the pause (#4160).
+        self.bench.recording.source_label = heard_from(&shown, &c);
         self.bench.panes_view.strip_end = None;
         self.message = None;
         applog::info(&format!("microphone resumed at {} Hz", c.sample_rate));
@@ -358,6 +367,12 @@ impl TimegrapherApp {
         self.apply_agc();
         self.apply_whine_to_hearing();
     }
+}
+
+/// What the status bar says is listened to: `c`, which the microphone
+/// menu names `label`.
+fn heard_from(label: &str, c: &Capture) -> String {
+    format!("{label} at {} Hz, {}-bit", c.sample_rate, c.bits)
 }
 
 #[cfg(test)]
@@ -1026,6 +1041,7 @@ mod tests {
     fn track_input(id: &str) -> clockstore::InputId {
         clockstore::InputId {
             id: Some(id.into()),
+            port: None,
             name: "USB Audio".into(),
         }
     }
@@ -1083,6 +1099,71 @@ mod tests {
         app
     }
 
+    /// Two alike whose cards swapped names since their clocks were timed:
+    /// each is corrected by the one timed in its own USB port, its take
+    /// names the port, and Keep leaves the other's as it was (#4164).
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a timed clock for Keep, with no take to read it from"
+    )]
+    fn a_clock_stays_with_its_microphone_when_names_swap() {
+        let dir = base("clock-ports");
+        let port = |n: u8| format!("alsa:usb:1-{n},DEV=0");
+        let id = |n: u8| format!("alsa:hw:CARD={n},DEV=0");
+        let kept = |p: u8, c: u8, ppm: f64| clockstore::DeviceClock {
+            device: "USB Audio".into(),
+            id: Some(id(c)),
+            port: Some(port(p)),
+            ppm,
+            ppm_sd: Some(0.2),
+            span_s: 1200.0,
+            measured_utc: "2026-12-25T00:00:00Z".into(),
+            source: "measure".into(),
+        };
+        let mut store = clockstore::ClockStore::default();
+        store.keep(kept(1, 2, 20.0), true);
+        store.keep(kept(2, 1, -30.0), true);
+        inputs::PORTS.set(vec![(id(1), port(1)), (id(2), port(2))]);
+        for (n, ppm, other) in [(1, 20.0, -30.0), (2, -30.0, 20.0)] {
+            let (one, two) = (id(1), id(2));
+            let mut app = opened_among(store.clone(), &id(n), &dir, &[&one, &two]);
+            assert_eq!(app.bench.recording.clock.as_ref().map(|c| c.ppm), Some(ppm));
+            let r = app.bench.session.recorder.as_ref().unwrap();
+            let rec = r.dir().join(timegrapher_core::take::RECORD);
+            let json: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(rec).unwrap()).unwrap();
+            assert_eq!(json["device_port"], port(n));
+            assert_eq!(json["device_twin"], true);
+            let t = app.bench.recording.clock_track.as_mut().unwrap();
+            t.fit = Some(timegrapher_core::clock::ClockFit::fixed(5.0, 1200.0));
+            let keep = app.clock_to_keep().unwrap();
+            assert_eq!(keep.port, Some(port(n)));
+            let mut after = store.clone();
+            app.keep_in(&mut after, keep);
+            let mut left: Vec<f64> = after.devices.iter().map(|d| d.ppm).collect();
+            left.sort_by(f64::total_cmp);
+            let mut want = [5.0, other];
+            want.sort_by(f64::total_cmp);
+            assert_eq!(left, want);
+            app.stop();
+        }
+        // The second timed first, with the name the first has now: Keep on
+        // the first adds its own.
+        let mut store = clockstore::ClockStore::default();
+        store.keep(kept(2, 1, -30.0), true);
+        let (one, two) = (id(1), id(2));
+        let mut app = opened_among(store.clone(), &id(1), &dir, &[&one, &two]);
+        assert_eq!(app.bench.recording.clock, None);
+        let t = app.bench.recording.clock_track.as_mut().unwrap();
+        t.fit = Some(timegrapher_core::clock::ClockFit::fixed(5.0, 1200.0));
+        let keep = app.clock_to_keep().unwrap();
+        app.keep_in(&mut store, keep);
+        assert_eq!(store.devices.len(), 2);
+        app.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// Of two inputs of one name, each listened to is corrected by its own
     /// kept clock, timed as itself, and its take names its endpoint; a
     /// clock kept by the name alone corrects neither, since which one it
@@ -1097,6 +1178,7 @@ mod tests {
         let kept = |ppm: f64, id: Option<&str>| clockstore::DeviceClock {
             device: "USB Audio".into(),
             id: id.map(String::from),
+            port: None,
             ppm,
             ppm_sd: Some(0.2),
             span_s: 1200.0,
@@ -1177,6 +1259,7 @@ mod tests {
         app.bench.recording.clock_track = Some(ClockTrack {
             device: "Mic A".into(),
             id: None,
+            port: None,
             shown: "Mic A (default)".into(),
             tracker: timegrapher_core::clock::ClockTracker::new(48_000),
             next_s: CLOCK_MEASURE_S,
@@ -1184,6 +1267,7 @@ mod tests {
         });
         let input = |id: Option<&str>, name: &str| clockstore::InputId {
             id: id.map(String::from),
+            port: None,
             name: name.into(),
         };
         // Compared by the input's name, named as the microphone menu shows it.
@@ -1209,6 +1293,7 @@ mod tests {
         app.bench.recording.clock_track = Some(ClockTrack {
             device: "USB Audio".into(),
             id: Some("alsa:hw:CARD=Device,DEV=0".into()),
+            port: None,
             shown: "USB Audio (Device, direct)".into(),
             tracker: timegrapher_core::clock::ClockTracker::new(48_000),
             next_s: CLOCK_MEASURE_S,
@@ -1216,6 +1301,7 @@ mod tests {
         });
         let input = |id: &str| clockstore::InputId {
             id: Some(id.into()),
+            port: None,
             name: "USB Audio".into(),
         };
         let same = input("alsa:hw:CARD=Device,DEV=0");
@@ -1270,6 +1356,7 @@ mod tests {
         );
         let one = clockstore::InputId {
             id: Some("alsa:hw:CARD=Device,DEV=0".into()),
+            port: None,
             name: usb.into(),
         };
         assert!(!app.has_twin(&one), "one card under several ids");
@@ -1281,6 +1368,7 @@ mod tests {
         let kept = |id: Option<&str>| clockstore::DeviceClock {
             device: usb.into(),
             id: id.map(String::from),
+            port: None,
             ppm: 1.0,
             ppm_sd: None,
             span_s: 0.0,
@@ -1334,6 +1422,7 @@ mod tests {
         let kept = |id: &str, ppm: f64| clockstore::DeviceClock {
             device: "USB Audio".into(),
             id: Some(id.into()),
+            port: None,
             ppm,
             ppm_sd: Some(0.2),
             span_s: 1200.0,
@@ -1384,6 +1473,7 @@ mod tests {
         app.bench.recording.clock_track = Some(ClockTrack {
             device: "USB Audio".into(),
             id: Some("alsa:hw:A".into()),
+            port: None,
             shown: "USB Audio".into(),
             tracker: timegrapher_core::clock::ClockTracker::new(48_000),
             next_s: CLOCK_MEASURE_S,
@@ -1450,6 +1540,7 @@ mod tests {
         let kept = |id: &str, name: &str, ppm: f64, day: &str| clockstore::DeviceClock {
             device: name.into(),
             id: Some(id.into()),
+            port: None,
             ppm,
             ppm_sd: Some(0.2),
             span_s: 1200.0,

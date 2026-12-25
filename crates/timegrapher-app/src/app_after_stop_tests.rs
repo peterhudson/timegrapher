@@ -586,7 +586,7 @@ fn a_kept_analysis_moved_while_read_leaves_the_takes_results() {
     app.set_masked(Vec::from([(20.0, 24.0)]));
     let kept = analysis_kept(&mut app, &base.join("masked"));
     assert!(app.bench.results.bg.test_read.is_some(), "reading");
-    std::fs::rename(&kept, base.join("moved")).unwrap();
+    timegrapher_core::recorder::rename_settled(&kept, &base.join("moved")).unwrap();
     test_read_again(&mut app);
     assert_eq!(std::fs::read_to_string(&results).unwrap(), was);
     let _ = std::fs::remove_dir_all(&base);
@@ -970,6 +970,7 @@ fn a_paused_take_not_read_whole_counts_its_pause_once() {
             app.put_input_clock(Some(clockstore::DeviceClock {
                 device: "after stop".into(),
                 id: None,
+                port: None,
                 ppm: 40.0,
                 ppm_sd: None,
                 span_s: 600.0,

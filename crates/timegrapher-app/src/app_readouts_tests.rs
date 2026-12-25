@@ -1038,6 +1038,7 @@ fn clipping_shows_in_a_chip_and_the_true_clock_in_the_rate_hover() {
     app.bench.recording.clock = Some(clockstore::DeviceClock {
         device: "syn".into(),
         id: None,
+        port: None,
         ppm: 20.0,
         ppm_sd: None,
         span_s: 600.0,
