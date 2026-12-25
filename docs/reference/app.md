@@ -366,7 +366,7 @@ positions or masks have changed, the menu offers **Save Changes** first
 and the status bar says "Changes not saved". The Save icon is hidden for a
 watch's own take, which records into its folder as it goes (below). Beside them are the take's
 length ("12:48"), live while listening and the whole take for one
-opened, and its state under it (Listening, Stopped, Opened, or 0:00 and
+opened, from the moment it starts opening (#2129), and its state under it (Listening, Stopped, Opened, or 0:00 and
 Not Started). The status bar no longer gives the length. Under them
 **Average Over** and its pop-up ("10 s"), the time the readings are
 fitted over. **Rate**, **Amplitude** and **Beat Error** have no
@@ -389,7 +389,8 @@ off.
 
 **Calibre** says which watch is on the microphone, and holds what the
 readings are worked out for, in one place. Its title is the **Watch
-line**: the watch picked, or **No Watch (Quick Listen)**, with ⏷. It is
+line**: the watch picked, or **No Watch (Quick Listen)**, with ⏷; in a
+test with none picked, set up or running, **No Watch** alone (#2127). It is
 the one place on the Bench that says which watch a take goes into. Its
 menu has **No Watch (Quick Listen)**, then under **Recent** up to five
 watches, the one with the newest take first, then **New Watch…** and
@@ -421,7 +422,8 @@ the whole sentence on hover.
 **Narrower windows.** Current Position, Listen and Calibre keep their
 full width first, since Rate, Amplitude and Beat Error need room only
 for their figures, which take a smaller form (the ± over the unit
-beside them) where they are narrower. Then Listen, Current Position and
+beside them, or in the figure's hover alone where even that has no room,
+#825) where they are narrower. Then Listen, Current Position and
 Calibre take compact forms in turn, down to the 800-point minimum, the
 reading cards always keeping room for their captions whole: at the
 narrowest they go without their "?", and the caption carries the same
@@ -1349,7 +1351,8 @@ to yet.
 Start Test starts listening and brings the pane to the front. While it
 runs the status bar reads, for instance, "Positions Test · Dial Down
 (DD), 2 of 6".
-A banner at the top of the pane names the position and shows a progress
+A banner at the top of the pane, held there while the charts and the table
+scroll under it (#2153, #2180), names the position and shows a progress
 bar while the watch settles and is measured. A small drawing at its left
 shows the watch as it should be seen: the dial or, for Dial Down, the case
 back, the hour at the top written over it, and the crown on its side. While

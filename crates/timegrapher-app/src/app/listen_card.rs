@@ -119,9 +119,12 @@ impl TimegrapherApp {
     }
 
     /// The take's length as the Listen card and the strip's Listen hover
-    /// give it: its sound so far ([`timegrapher_core::take_length`], #2351).
+    /// give it: its sound so far ([`timegrapher_core::take_length`], #2351),
+    /// or, while a take opens, the whole length its file gives (#2129).
     pub(super) fn take_length_text(&self) -> String {
-        timegrapher_core::take_length::length_text(self.heard_s())
+        let opening = self.bench.recording.batch.as_ref();
+        let length = opening.and_then(|b| b.duration_s);
+        timegrapher_core::take_length::length_text(length.unwrap_or_else(|| self.heard_s()))
     }
 
     /// The Listen card's rows under its caption: Listen or Stop and Save,
@@ -647,7 +650,8 @@ impl TimegrapherApp {
     pub(super) fn watch_line(&mut self, ui: &mut egui::Ui, limits: &[(String, String)]) {
         let pal = theme::pal(ui);
         // The card at its narrowest (800 × 600): the title a step smaller,
-        // No Watch without its "(Quick Listen)".
+        // No Watch without its "(Quick Listen)"; so too in a test, which
+        // is no Quick Listen (#2127).
         let narrow = ui.available_width() < NARROW_TITLE_W;
         // A watch with no calibre whose Beat Rate field is hidden for
         // width: the beat rates head this menu.
@@ -659,7 +663,7 @@ impl TimegrapherApp {
             .as_ref()
             .map_or_else(|| NO_WATCH.to_string(), |w| w.0.clone());
         let title = match named {
-            None if narrow => NO_WATCH_SHORT,
+            None if narrow || self.in_a_test() => NO_WATCH_SHORT,
             _ => name.as_str(),
         };
         let hover = self.watch_line_hover();
