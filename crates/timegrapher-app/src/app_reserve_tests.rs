@@ -4098,6 +4098,44 @@ fn only_a_beat_rate_saved_since_makes_a_quit_wait() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// #4124: a quit while a Power Reserve Test runs, from another tab or by
+/// Cmd+Q on a Mac, ends the test: its take has the run, or, with no watch
+/// picked, the sound the next start offers back does.
+#[test]
+fn a_quit_while_a_test_runs_keeps_its_run() {
+    for (picked, answered) in [(true, false), (true, true), (false, false)] {
+        let prep: fn(&mut TimegrapherApp) = match picked {
+            true => |_| {},
+            false => |a| a.watches_view.watch_open = None,
+        };
+        let (mut app, base, _tx) = reserve_listening(&format!("runs-{picked}-{answered}"), prep);
+        assert!(app.reserve_running());
+        assert_eq!(app.streams(), picked);
+        let takes = app.watch_takes_dir();
+        app.bench_exit(answered);
+        let take = match takes {
+            Some(d) if picked => std::fs::read_dir(d)
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .path(),
+            _ => unsaved::kept_sounds(&base.join("unsaved"))[0].dir.clone(),
+        };
+        let run = run_kept(&take);
+        assert!(run.run_s > 55.0, "{run:?}");
+        assert_eq!(run.ending, power_reserve::Ending::ByHand);
+        drop(app);
+        let mut opened = TimegrapherApp::with_devices(Vec::new(), None);
+        opened.start_batch(&take);
+        read_through(&mut opened);
+        frames_until(&mut opened, |a| a.bench.recording.live.is_some());
+        assert_eq!(run_shown(&opened).run_s, run.run_s);
+        drop(opened);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 /// #4087: Save Analysis Only waits for the run of a take never saved too,
 /// here a test with no watch picked.
 #[test]

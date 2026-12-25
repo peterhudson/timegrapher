@@ -726,7 +726,7 @@ impl TimegrapherApp {
 
     /// The ended test's results, hour by hour as `timegrapher session`
     /// reads each stretch, with room in the pane for its charts and table.
-    fn finish_reserve(&mut self) {
+    pub(super) fn finish_reserve(&mut self) {
         self.reserve_stand_ends();
         if let Some(e) = self.bench.test.reserve.as_ref().and_then(|t| t.ending) {
             applog::info(&format!("power reserve test ended: {}", e.text()));
