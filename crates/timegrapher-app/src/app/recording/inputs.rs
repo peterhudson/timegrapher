@@ -10,7 +10,7 @@
 //! core's own error for that.
 
 #[cfg(not(test))]
-pub(in crate::app) use timegrapher_core::capture::{list, open_input};
+pub(in crate::app) use timegrapher_core::capture::{kept_id, list, open_input};
 
 use crate::away::Away;
 use timegrapher_core::capture::Capture;
@@ -22,6 +22,20 @@ thread_local! {
     /// The inputs a test has plugged in.
     pub(in crate::app) static PLUGGED_IN: std::cell::RefCell<Vec<InputDevice>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    /// What was asked to open last.
+    pub(in crate::app) static ASKED: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+    /// Where a test has them plugged in: each its id and what core's
+    /// `kept_id` makes of it.
+    pub(in crate::app) static PORTS: std::cell::RefCell<Vec<(String, String)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Where the input `id` is plugged in, by [`PORTS`].
+#[cfg(test)]
+pub(in crate::app) fn kept_id(id: &str) -> String {
+    let port = PORTS.with_borrow(|p| p.iter().find(|(i, _)| i == id).map(|(_, k)| k.clone()));
+    port.unwrap_or_else(|| id.to_string())
 }
 
 /// The inputs [`PLUGGED_IN`]: none, unless a test says.
@@ -36,6 +50,7 @@ pub(in crate::app) fn open_input(
     query: Option<&str>,
     _rate: Option<u32>,
 ) -> Result<Capture, String> {
+    ASKED.set(query.map(str::to_string));
     Err(capture::no_input_error(query))
 }
 
