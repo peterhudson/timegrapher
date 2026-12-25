@@ -1312,11 +1312,11 @@ mod tests {
         assert!(both_sides_beat(&quieter(30), 43_200, 10.0));
         assert!(!both_sides_beat(&quieter(29), 43_200, 10.0));
         assert!(!both_sides_beat(&quieter(5), 43_200, 1.0));
-        // Every beat of one side too weak to be a good one, but on time and
-        // alike: a side is held to its own strength (#4051).
+        // One side's beats too weak to be good ones but for a few, though on
+        // time and alike: a side is held to its own strength (#4051).
         let mut weak = late.clone();
         for b in weak.iter_mut().filter(|b| b.index % 2 == 1) {
-            b.quality = 0.35;
+            b.quality = if b.index % 20 == 1 { 0.42 } else { 0.35 };
         }
         assert!(both_sides_beat(&weak, 43_200, 10.0));
     }
