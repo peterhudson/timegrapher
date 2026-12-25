@@ -422,7 +422,7 @@ impl TimegrapherApp {
                     format!("{} photos", added.len())
                 }
             )),
-            Err(e) => self.error(format!("The photos couldn't all be added: {e}")),
+            Err(e) => self.error(format!("The photos couldn't be added: {e}")),
         }
     }
 

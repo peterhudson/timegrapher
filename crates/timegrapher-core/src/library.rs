@@ -1032,6 +1032,26 @@ pub fn size_text(n: u64) -> String {
     }
 }
 
+impl Take {
+    /// When it started, for its order and the watch's last take (#4266):
+    /// its `started_utc`, else its `named_start`, which has no zone, read
+    /// in this computer's. None when neither says.
+    pub fn start(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        if let Some(s) = &self.started_utc {
+            return Some(chrono::DateTime::parse_from_rfc3339(s).ok()?.to_utc());
+        }
+        let named =
+            chrono::NaiveDateTime::parse_from_str(self.named_start.as_ref()?, "%Y-%m-%dT%H:%M")
+                .ok()?;
+        // A minute the clocks here skip going forward is read as the hour
+        // after: it was a real one where the take was made.
+        [0, 1].into_iter().find_map(|h| {
+            let t = (named + chrono::Duration::hours(h)).and_local_timezone(chrono::Local);
+            Some(t.earliest()?.to_utc())
+        })
+    }
+}
+
 /// One watch and its takes, newest first.
 #[derive(Debug, Clone)]
 pub struct WatchEntry {
@@ -1053,6 +1073,11 @@ impl WatchEntry {
 
     pub fn take_dir(&self, take: &Take) -> PathBuf {
         self.dir.join(TAKES).join(&take.name)
+    }
+
+    /// When its newest take started ([`Take::start`]).
+    pub fn last_start(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        self.takes.iter().filter_map(Take::start).max()
     }
 }
 
@@ -1427,7 +1452,7 @@ impl Library {
             takes.push(take);
         }
         // Newest first: by when each started, then by name.
-        takes.sort_by(|a, b| (&b.started_utc, &b.name).cmp(&(&a.started_utc, &a.name)));
+        takes.sort_by_cached_key(|t| std::cmp::Reverse((t.start(), t.name.clone())));
         takes
     }
 
@@ -1680,8 +1705,9 @@ impl Library {
 
     /// Copy the image files `files` into the `photos/` of the watch of id
     /// `watch_id`, each keeping its name, with a number added where the
-    /// watch has a photo of that name. A copy that fails leaves nothing
-    /// behind. Returns the copies.
+    /// watch has a photo of that name. All or none (#4269): when a copy
+    /// fails, those already in are taken out again, and the error names
+    /// any that couldn't be. Returns the copies.
     pub fn add_photos(
         &mut self,
         watch_id: &str,
@@ -1715,7 +1741,13 @@ impl Library {
                 Ok(()) => added.push(to),
                 Err(e) => {
                     let _ = fs::remove_file(&part);
-                    failed = Some(format!("Copying {}: {e}", f.display()));
+                    let mut why = format!("Copying {}: {e}", f.display());
+                    for p in &added {
+                        if let Err(e) = fs::remove_file(p) {
+                            why += &format!("; {} is still in: {e}", p.display());
+                        }
+                    }
+                    failed = Some(why);
                     break;
                 }
             }

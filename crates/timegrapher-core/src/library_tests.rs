@@ -477,6 +477,61 @@ fn a_takes_folder_name_gives_its_start() {
     }
 }
 
+/// A take with no `session.json` takes its place, newest first, by the
+/// start its folder's name gives, in this computer's time, and counts as
+/// the watch's last take (#4266). One with no start at all is last.
+#[test]
+fn a_take_with_only_a_named_start_is_in_order() {
+    let root = scratch("named-order");
+    let mut lib = Library::create(&root).unwrap();
+    let dir = lib.add(&Watch::new("Pepsi")).unwrap().join(TAKES);
+    let utc = |minute: u32| {
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 7, 30).unwrap();
+        let t = day.and_hms_opt(16, minute, 0).unwrap();
+        let t = t.and_local_timezone(chrono::Local).unwrap().to_utc();
+        t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    };
+    // Names that would sort otherwise.
+    for (name, started) in [
+        ("a after", Some(utc(8))),
+        ("2026-07-30 16.07 Dial Up", None),
+        ("z before", Some(utc(6))),
+        ("zz copied", None),
+    ] {
+        let d = dir.join(name);
+        take(
+            &d,
+            &[("take.flac", "DU")],
+            1,
+            started.as_deref().unwrap_or(""),
+        );
+        if started.is_none() {
+            fs::remove_file(d.join("session.json")).unwrap();
+        }
+    }
+    lib.scan();
+    let names = |lib: &Library| -> Vec<String> {
+        lib.watches[0]
+            .takes
+            .iter()
+            .map(|t| t.name.clone())
+            .collect()
+    };
+    let order = [
+        "a after",
+        "2026-07-30 16.07 Dial Up",
+        "z before",
+        "zz copied",
+    ];
+    assert_eq!(names(&lib), order);
+    fs::remove_dir_all(dir.join("a after")).unwrap();
+    lib.scan();
+    let last = lib.watches[0].last_start().unwrap();
+    let last = last.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    assert_eq!(last, utc(7), "the named one is the last");
+    fs::remove_dir_all(&root).unwrap();
+}
+
 /// The last part of a take whose first hours are gone is as long as the
 /// sound left, not as the whole take its `session.json` still tells of
 /// (#4227). With every hour there, or no sound kept, that file says.
@@ -1286,6 +1341,16 @@ fn photos_are_copied_in_under_free_names_and_deleted_one_at_a_time() {
     fs::write(&txt, b"x").unwrap();
     assert!(lib.add_photos(&id, &[b.clone(), txt]).is_err());
     assert!(lib.add_photos("gone", std::slice::from_ref(&b)).is_err());
+    // One that can't be copied: the one before it is taken out again
+    // (#4269).
+    let gone = from.join("gone.jpg");
+    let err = lib.add_photos(&id, &[b.clone(), gone.clone()]).unwrap_err();
+    assert!(
+        err.starts_with(&format!("Copying {}: ", gone.display())),
+        "{err}"
+    );
+    assert!(!err.contains("still in"), "{err}");
+    assert_eq!(lib.watches[0].photos.len(), 3);
     assert_eq!(fs::read_dir(&photos).unwrap().count(), 3);
     // Deleting: only the library's own photos.
     assert!(lib.delete_photo(&b).is_err());
