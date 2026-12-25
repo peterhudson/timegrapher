@@ -696,7 +696,7 @@ impl TimegrapherApp {
     /// into it, the one on show first, and that take as the tab has it.
     /// Two tabs with one take would each save its marks over the other's
     /// ([`timegrapher_core::take_path::shares_marks`], #3943).
-    fn tab_with(&self, path: &Path) -> Option<(usize, PathBuf)> {
+    pub(super) fn tab_with(&self, path: &Path) -> Option<(usize, PathBuf)> {
         let on_show = std::iter::once(self.shown_at);
         on_show
             .chain((0..self.bench_count()).filter(|&i| i != self.shown_at))
