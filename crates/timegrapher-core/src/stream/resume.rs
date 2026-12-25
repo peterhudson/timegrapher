@@ -105,8 +105,15 @@ pub(super) fn read_samples(
             samples[at..].chunks(1 << 16).all(push);
             Ok(())
         };
-        read_fed(begin, prepare_threads(), fed, |_| {}, |_| {}, false)
-            .expect("sound held in memory reads without error")
+        read_fed(
+            begin,
+            prepare_threads(),
+            fed,
+            |_| {},
+            |_| {},
+            Default::default(),
+        )
+        .expect("sound held in memory reads without error")
     };
     if let Some(r) = from.filter(|r| r.fits(samples, sample_rate, cfg)) {
         // The cutter as the first chunk left it: the next chunk's own
