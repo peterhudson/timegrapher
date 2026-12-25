@@ -2962,7 +2962,8 @@ disk leaves the last ones whole; `app.ron`, the window library's own file,
 which can be left cut short there, holds a second copy and the window's
 size and place. `settings.json` is the one read, with what v1.2 changed in
 `app.ron` over it where v1.2 ran last; `app.ron` is read where a full disk
-took that and refused `settings.json`. A settings file that can't be read is kept beside it as
+took that and refused `settings.json`, or where `settings.json` could be
+neither read nor moved aside as the app opened. A settings file that can't be read is kept beside it as
 "settings unread" (or "app unread") and the time, never written over, and
 **Your settings couldn't be read** says so as the app opens, before Set Up
 the Microphone asks (#4001). They are written at Quit, about every 30 s

@@ -138,7 +138,9 @@ pub fn save(
     s: &Settings,
 ) -> Result<(), String> {
     let kept = file.map_or(Ok(()), |f| keep(f, s));
-    storage.set_string(AHEAD, kept.is_err().to_string());
+    // With no file of its own, too: one still in the way is older.
+    let ahead = file.is_none() || kept.is_err();
+    storage.set_string(AHEAD, ahead.to_string());
     settings::store(storage, s);
     kept
 }
@@ -293,6 +295,20 @@ mod tests {
         keep(&file, &named("Last")).unwrap();
         let o = open(Some(&eframes), Some(file), None);
         assert_eq!(second(&o), Some("Last"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The app's own file held by another program as the app opens: what is
+    /// changed in that run is in eframe's alone, and there at the next start.
+    #[test]
+    fn a_run_without_its_own_file_is_not_lost() {
+        let dir = folder("held");
+        let file = dir.join("settings.json");
+        let mut eframes = Entries::default();
+        save(&mut eframes, Some(&file), &named("Before")).unwrap();
+        save(&mut eframes, None, &named("Changed")).unwrap();
+        let o = open(Some(&eframes), Some(file), None);
+        assert_eq!(second(&o), Some("Changed"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
