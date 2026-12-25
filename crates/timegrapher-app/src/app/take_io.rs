@@ -1661,7 +1661,7 @@ impl TimegrapherApp {
         // Read again with the marks on show carried over: those are still
         // of the file as it was first opened.
         if self.bench.take.reread_with.is_none() {
-            self.bench.take.file_marks = Some(FileMarks::of(m, entries, layout));
+            self.bench.take.file_marks = Some(FileMarks::of(entries, layout));
         }
         let (out, settles) = manifest_positions(m, entries, duration_s, layout);
         // What was recorded under any painting, loaded with the positions.

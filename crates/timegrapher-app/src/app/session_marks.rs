@@ -12,26 +12,20 @@ pub(super) struct FileMarks {
     pub(super) masks: Vec<(f64, f64)>,
     /// Each entry's position, start, end and settling.
     positions: Vec<(Option<String>, [Option<f64>; 3])>,
-    recorded: Vec<RecordedPosition>,
 }
 
 impl FileMarks {
-    pub(super) fn of(
-        m: &Manifest,
-        entries: &[RecordingEntry],
-        layout: Option<&[EntryWindow]>,
-    ) -> FileMarks {
+    pub(super) fn of(entries: &[RecordingEntry], layout: Option<&[EntryWindow]>) -> FileMarks {
         FileMarks {
             masks: manifest_masks(entries, layout),
             positions: (entries.iter())
                 .map(|e| (e.position.clone(), [e.start_s, e.end_s, e.settle_s]))
                 .collect(),
-            recorded: m.recorded.clone(),
         }
     }
 
     pub(super) fn same_positions(&self, other: &FileMarks) -> bool {
-        (&self.positions, &self.recorded) == (&other.positions, &other.recorded)
+        self.positions == other.positions
     }
 
     /// `mine` with what was masked in the file since it was `was` masked
@@ -49,7 +43,7 @@ pub(super) fn marks_in(path: &Path) -> Option<FileMarks> {
     let (m, entries) = read_manifest(path).ok()??;
     let layout = folder_layout(path, &m, &entries);
     let windows = layout.as_ref().map(|l| l.1.as_slice());
-    Some(FileMarks::of(&m, &entries, windows))
+    Some(FileMarks::of(&entries, windows))
 }
 
 /// The stretches `spans` less what `cut` covers.

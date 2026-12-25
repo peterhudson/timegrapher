@@ -1581,6 +1581,15 @@ fn save_again_keeps_a_note_written_on_the_take() {
         "{text}"
     );
     assert_eq!(m.watch.as_deref(), Some("Save test"));
+    // One that can't be read, and may hold a note, is left as it is: the
+    // save is refused, naming it (#4004).
+    let damaged = "notes = \"Balance complete replaced\"\nbph = [\n";
+    fs::write(dest.join("session.toml"), damaged).unwrap();
+    append_second(&mut r, 3);
+    let e = r.save_copy_with_files(&parent, "", None, manifest);
+    assert!(e.unwrap_err().to_string().contains("session.toml"));
+    let kept = fs::read_to_string(dest.join("session.toml")).unwrap();
+    assert_eq!(kept, damaged);
     drop(r);
     let _ = fs::remove_dir_all(&base);
 }
