@@ -890,7 +890,7 @@ pub fn read_whole(dir: &std::path::Path) -> Result<Option<Results>, String> {
         let own = crate::library::manifest_of(dir).and_then(|m| ReadAt::own(&m));
         let moved = own.is_ok_and(|now| r.leave_out_unless(now));
         if moved || r.hours_left_out() {
-            if let Ok((_, ctx, log)) = crate::plan::run_down::whole_take(dir) {
+            if let Ok((_, ctx, log)) = crate::plan::run_down::whole_run(dir, &r.started_utc) {
                 r.read_hours_in(&ctx, &log);
             }
         }
@@ -920,7 +920,7 @@ impl ReadAt {
 
     /// What the take in `dir` was read at as its `session.json` was last
     /// saved, which a move to another watch leaves as it was; none without
-    /// that file, which only the app writes.
+    /// that file, as in a folder `timegrapher record` was given.
     fn recorded(dir: &std::path::Path) -> Option<ReadAt> {
         let was = crate::recorder::recorded_setup(dir)?;
         let m = crate::session::Manifest {
@@ -933,6 +933,11 @@ impl ReadAt {
             ..ReadAt::own(&m).ok()?
         })
     }
+}
+
+/// [`Results::read_at`], none where it isn't one this version knows.
+fn read_at_or_none<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<ReadAt>, D::Error> {
+    serde_json::Value::deserialize(d).map(|v| serde_json::from_value(v).ok())
 }
 
 /// Whether `v` is 0, so [`Results::wind_s`] is left out of the file.
@@ -971,8 +976,13 @@ pub struct Results {
     #[serde(default)]
     pub hours: Vec<Hour>,
     /// What its `hours` were read at (#4289); left out where not known, and
-    /// for a long take's, read as its readings are.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// for a long take's, read as its readings are. One a later version
+    /// wrote that can't be read here counts as not known.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_at_or_none"
+    )]
     pub read_at: Option<ReadAt>,
     /// What the results are read from; left out for a test.
     #[serde(default, skip_serializing_if = "Source::is_test")]
@@ -1088,6 +1098,7 @@ impl Results {
         let other = self.read_at.is_some_and(|at| at != now);
         if other {
             self.hours.clear();
+            self.read_at = None;
         }
         other
     }
@@ -1099,7 +1110,7 @@ impl Results {
         let visits = self.cycle.as_ref().map_or(&[][..], |c| &c.visits);
         let hours = hours_of_run(sound, run, 0, visits, rounds.as_ref());
         self.keep_hours(hours);
-        self.read_at = Some(ReadAt {
+        self.read_at = (!self.hours.is_empty()).then_some(ReadAt {
             lift_deg: sound.log.lift_deg,
             escapement: sound.log.escapement,
         });

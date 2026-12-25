@@ -519,7 +519,8 @@ it too, as `power_reserve`, whenever the folder holds `power-reserve.json`
 Its `read_at` is the `lift_deg` and `escapement` its `hours[]` were read at:
 the take's own, whatever `--lift` or `--calibre` gives. Where the file's were
 read at another, as after a move to another watch, they are read again from
-the take, never written into it; where they can't be, `hours` is empty.
+the take, never written into it; where they can't be, `hours` is empty and
+`read_at` left out.
 A run turned through several positions (its `cycle`) has `hours_read`
 `whole_rounds`: each of its `hours[]` is the mean of its positions over
 whole rounds, null in an hour with none ([app.md](app.md), Power Reserve). One kept before that has its

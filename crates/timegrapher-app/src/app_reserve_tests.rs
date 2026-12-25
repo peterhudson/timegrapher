@@ -4066,6 +4066,46 @@ fn a_moved_tests_table_reads_at_its_new_watchs_lift() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// The lift angle its hours were read at set again before those left out on
+/// opening are in, while the take still opens or just after: they are read
+/// at that one, never left out for good (#4289).
+#[test]
+fn a_moved_tests_table_comes_back_at_its_old_lift_too() {
+    let (mut app, base, take) = reserve_kept("moved-back", |a| a.set_lift(52.0));
+    let mut w = library::Watch::new("Pepsi");
+    w.lift = Some(44.0);
+    let id = {
+        let Ok(Some(lib)) = &mut app.library else {
+            panic!("no library")
+        };
+        lib.add(&w).unwrap();
+        lib.find("Pepsi").unwrap().watch.id.clone()
+    };
+    app.move_take(&take, &id);
+    let Ok(Some(lib)) = &app.library else {
+        panic!("no library")
+    };
+    let e = lib.watches.iter().find(|w| w.watch.id == id).unwrap();
+    let at = e.take_dir(&e.takes[0]);
+    for still_opening in [true, false] {
+        app.open_recording(&at, false);
+        assert!(run_shown(&app).hours.is_empty(), "left out on opening");
+        if still_opening {
+            assert!(app.bench.recording.batch.is_some());
+            app.set_lift(52.0);
+        }
+        read_through(&mut app);
+        assert!(run_shown(&app).hours.is_empty());
+        app.set_lift(52.0);
+        frames_until(&mut app, |a| !run_shown(a).hours.is_empty());
+        let amplitude = run_shown(&app).hours[0].amplitude_deg.unwrap();
+        assert!((amplitude - 280.0).abs() < 4.0, "{amplitude}");
+        assert!(app.old_hours_reader().is_none(), "read once");
+    }
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// #4058: a run heard at a beat rate set by mistake, which found no run of
 /// the watch, is read again once the right one is set, its length and its
 /// table too; saved before that is done, its take has them once it is,

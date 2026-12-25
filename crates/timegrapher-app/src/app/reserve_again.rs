@@ -24,15 +24,16 @@ impl TimegrapherApp {
         }
     }
 
-    /// Whether the pane's ended run was read on something else than now,
+    /// Whether the pane's ended run was read on something else than now, or
+    /// its hours were left out on opening ([`reserve::Test::hours_due`]),
     /// and there are beats to read it from: a take being read again at
     /// another beat rate has none yet.
     pub(super) fn reserve_outdated(&self) -> bool {
-        let read_on = (self.bench.test.reserve.as_ref())
+        let t = (self.bench.test.reserve.as_ref())
             .filter(|t| !t.running() && self.reserve_is_test())
-            .and_then(|t| t.read_on.as_ref());
+            .and_then(|t| Some((t.hours_due, t.read_on.as_ref()?)));
         let live = self.bench.recording.live.as_ref();
-        read_on.is_some_and(|on| *on != self.reserve_reads_on())
+        t.is_some_and(|(due, on)| due || *on != self.reserve_reads_on())
             && live.is_some_and(|l| !l.beats().is_empty())
     }
 

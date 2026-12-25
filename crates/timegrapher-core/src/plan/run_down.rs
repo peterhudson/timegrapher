@@ -442,6 +442,30 @@ pub fn take_dirs(watch_dir: &Path, plan: &Plan, run: &Run) -> Vec<PathBuf> {
 pub fn whole_take(dir: &Path) -> Result<(Manifest, TakeContext, BeatLog), String> {
     let (m, _) = crate::take_path::take_of(dir)?
         .ok_or_else(|| format!("{}: no {}", dir.display(), take::MANIFEST))?;
+    open_whole(dir, m)
+}
+
+/// The take in `dir` of the run started at `started_utc`, as [`whole_take`]
+/// opens it. A folder `timegrapher record` was given holds each recording in
+/// a folder of its own, listed under the time it started: the run's is
+/// opened, not one added since (#4289).
+pub fn whole_run(
+    dir: &Path,
+    started_utc: &str,
+) -> Result<(Manifest, TakeContext, BeatLog), String> {
+    if crate::take_path::take_of(dir)?.is_some() {
+        return whole_take(dir);
+    }
+    let mut m = crate::library::manifest_of(dir)?;
+    let runs = |e: &crate::session::RecordingEntry| e.date.as_deref() == Some(started_utc);
+    if m.recordings.iter().any(runs) {
+        m.recordings.retain(runs);
+    }
+    open_whole(dir, m)
+}
+
+/// The take of session file `m` in `dir`, opened whole on its own settings.
+fn open_whole(dir: &Path, m: Manifest) -> Result<(Manifest, TakeContext, BeatLog), String> {
     let settings = crate::library::own_settings(&m)?;
     let (ctx, log) = TakeContext::open(
         dir,
