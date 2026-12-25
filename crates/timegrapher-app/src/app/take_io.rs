@@ -137,6 +137,7 @@ impl TimegrapherApp {
         // read of it: gone with its sound, so no pane waits on it (#2329).
         *self.bench.results.free_job.borrow_mut() = None;
         *self.bench.results.free_table.borrow_mut() = None;
+        self.bench.keeping.stream_wait = None;
         self.bench.keeping.no_sound = None;
         self.bench.keeping.analysis_kept_to = None;
         self.bench.test.guided = None;
@@ -1049,6 +1050,7 @@ impl TimegrapherApp {
         };
         match s.thread.join() {
             Ok(Ok(copy)) => {
+                self.bench.keeping.stream_wait = None;
                 if let Some(r) = self.bench.session.recorder.as_mut() {
                     r.note_saved(&copy);
                     // Where the take is recording into, for the next start

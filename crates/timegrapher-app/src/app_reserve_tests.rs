@@ -2022,6 +2022,23 @@ fn a_station_stays_until_its_analysis_is_written() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// Remove Without Saving takes the station, its analysis written or not
+/// (Vernon 416 on #3985).
+#[test]
+fn a_station_removed_without_saving_goes_with_its_analysis_unwritten() {
+    let (mut app, base, _, _tx) = analysis_only_heard("ao-remove-answered");
+    let takes = app.reserve_takes_dir().unwrap();
+    let _ = std::fs::remove_dir_all(&takes);
+    std::fs::write(&takes, "in its place").unwrap();
+    app.add_station();
+    app.station_tabs_settled();
+    app.remove_station_asked(0);
+    app.confirm = None;
+    app.close_bench_now(true);
+    assert_eq!(app.stations.len(), 1, "{:?}", app.message);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A Power Reserve Test kept as its analysis only cuts its USB lines at a
 /// stall, as its saved take would be cut there (#2991): 7.3 ms of sound
 /// dropped 13 s in, before the 30 s the lines need, and the kept analysis

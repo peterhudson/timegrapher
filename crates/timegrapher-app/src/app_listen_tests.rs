@@ -1650,6 +1650,15 @@ fn a_take_that_couldnt_be_added_to_is_not_saved() {
     app.stream_tick();
     app.wait_for_save();
     assert_eq!(status_now(&app).0, "Saved", "{:?}", app.message);
+    // Saved whole by another save, a Stop's say (Vernon 416 on #3985).
+    app.bench.keeping.stream_wait = Some(std::time::Instant::now());
+    app.save_again();
+    app.wait_for_save();
+    assert_eq!(status_now(&app).0, "Saved", "{:?}", app.message);
+    // Nor does the next take start behind.
+    app.bench.keeping.stream_wait = Some(std::time::Instant::now());
+    app.reset_session(48000, String::new());
+    assert!(!app.take_lags());
     let _ = std::fs::remove_dir_all(&base);
 }
 
