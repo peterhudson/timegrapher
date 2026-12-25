@@ -881,11 +881,19 @@ impl LiveAnalyzer {
     }
 }
 
-/// Puts right why a reading with no watch heard gives no figures.
-///
-/// Finding the beat is a wait, never beside a verdict of no watch on the
-/// same sound (Norm 261, #3380). Beats that came regularly in a run too
-/// short to read are no such verdict, and are said (Norm 261 on #3371).
+/// Takes the verdict of no watch out of the `caveats` of a reading that is
+/// finding the beat: that is a wait, never beside a verdict on the same
+/// sound (Norm 261, #3380). Beats that came regularly in a run too short
+/// to read are no such verdict, and are said (Norm 261 on #3371).
+pub(super) fn drop_no_watch_verdict(caveats: &mut Vec<Caveat>) {
+    caveats.retain(|c| match c {
+        Caveat::NoWatch { reason } => reason.beats_were_regular(),
+        _ => true,
+    });
+}
+
+/// Puts right why a reading with no watch heard gives no figures: none
+/// said where the beat is being found ([`drop_no_watch_verdict`]).
 /// Withheld by the fit-span rule with no beat being found, its watch was
 /// lost early in its window: no watch heard over it, with
 /// [`NoWatchReason::StopsEarly`] (Norm 261 on #3375).
@@ -896,10 +904,7 @@ fn say_why_withheld(
     fit_waiting: bool,
 ) {
     if finding_beat {
-        caveats.retain(|c| match c {
-            Caveat::NoWatch { reason } => reason.beats_were_regular(),
-            _ => true,
-        });
+        drop_no_watch_verdict(caveats);
     } else if fit_waiting && !watch_heard {
         let reason = NoWatchReason::StopsEarly;
         measure::add(caveats, Caveat::NoWatch { reason });
