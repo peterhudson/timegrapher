@@ -223,7 +223,8 @@ impl Cycle {
     /// What to do at `now_s`, the audio second the beats in `heard` have
     /// been read to, with beats `beat_s` seconds apart (the test's rate,
     /// [`super::beat_s`]). The watch is heard while its last beat is no
-    /// more than [`RUN_GAP_BEATS`] beats old. Beats back after a pause that
+    /// more than [`RUN_GAP_BEATS`] beats old, or one more where only one
+    /// side is heard ([`Heard::one_side`], #4134). Beats back after a pause that
     /// ended in this visit (a run of [`super::RUN_BEATS`], as [`Heard`]
     /// takes it) make the next turn due at once.
     pub fn next(&self, heard: &Heard, now_s: f64, beat_s: f64) -> Next {
@@ -250,10 +251,8 @@ impl Cycle {
             return Next::Stay;
         }
         // By the clock: a watch not heard since sound was lost waits too.
-        if heard
-            .last_s
-            .is_none_or(|l| now_s - l > RUN_GAP_BEATS * beat_s)
-        {
+        let gap = RUN_GAP_BEATS + f64::from(heard.one_side);
+        if heard.last_s.is_none_or(|l| now_s - l > gap * beat_s) {
             return Next::Unheard;
         }
         Next::Turn(self.positions[to])

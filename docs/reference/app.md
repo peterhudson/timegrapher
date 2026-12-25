@@ -2015,7 +2015,8 @@ first, Keep Measuring the default, then ends the test, keeping the run so
 far. The run ends at the last beat heard before 10 minutes with none
 (a beat heard is one matching the beat's sound with a quality over 0.4,
 in a run of at least eight such beats each within one and a half beats of
-the last, so a lone click is not the watch); beats that come back sooner
+the last, or, where one side is silent, each two beats after the last to
+within 2% of a beat, so a lone click is not the watch; #4134); beats that come back sooner
 join the run, and each silence of 30 s or more inside it is counted as a
 stop on the way. Silence is counted over sound listened to: seconds the
 app lost (the computer asleep, an input stall) are none of it (core

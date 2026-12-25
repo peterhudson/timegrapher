@@ -2349,24 +2349,38 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
-    /// A watch that loses one side: the results are read at both of the
-    /// test's rates, its hours' and its runs' (#4081).
+    /// The results are read at both of the test's rates, its hours' and
+    /// its runs' (#4081): apart after another watch, and both the watch's
+    /// own when it only loses a side (#4134).
     #[test]
     fn a_test_whose_watch_loses_a_side_ends_with_both_rates() {
         use timegrapher_core::synth::{generate, SynthConfig};
-        let mut stop = StopWatch::new(48_000, &reserve_set(None));
-        for (duration_s, odd_gains) in [(60.0, None), (30.0, Some([0.0; 3]))] {
-            let cfg = SynthConfig {
-                duration_s,
-                odd_gains,
+        let ended = |then: SynthConfig| {
+            let mut stop = StopWatch::new(48_000, &reserve_set(None));
+            let first = SynthConfig {
+                duration_s: 60.0,
                 ..Default::default()
             };
-            for s in generate(&cfg, |_| 280.0, |_| 0.0).samples.chunks(48_000) {
-                assert_eq!(stop.push(s), None);
+            for cfg in [first, then] {
+                for s in generate(&cfg, |_| 280.0, |_| 0.0).samples.chunks(48_000) {
+                    assert_eq!(stop.push(s), None);
+                }
             }
-        }
-        let rates = [Some(28_800), Some(14_400)];
-        assert_eq!(stop.ended(), (power_reserve::Ending::ByHand, rates));
+            stop.ended()
+        };
+        let by_hand = |rates: [Option<u32>; 2]| (power_reserve::Ending::ByHand, rates);
+        let one_side = SynthConfig {
+            duration_s: 30.0,
+            odd_gains: Some([0.0; 3]),
+            ..Default::default()
+        };
+        assert_eq!(ended(one_side), by_hand([Some(28_800); 2]));
+        let slower = SynthConfig {
+            duration_s: 30.0,
+            bph: 18_000,
+            ..Default::default()
+        };
+        assert_eq!(ended(slower), by_hand([Some(28_800), Some(18_000)]));
     }
 
     /// The settings a Power Reserve Test is read with here: rate `bph`,

@@ -83,6 +83,24 @@ fn a_due_turn_waits_while_the_watch_is_unheard() {
     assert_eq!(c.next(&heard(&[], BEAT_S), 85.0, BEAT_S), Next::Unheard);
 }
 
+/// With one side heard alone the last beat is up to two beats old while
+/// the watch runs, so its turn may start one beat later (#4134).
+#[test]
+fn a_due_turn_comes_while_one_side_is_heard() {
+    let c = six(0.0);
+    let mut one_side = beats(&[(0.0, 85.0)]);
+    one_side.retain(|b| b.index % 2 == 0);
+    let h = heard(&one_side, BEAT_S);
+    let turn = Next::Turn(Position::CB);
+    assert_eq!(c.next(&h, 85.0 + 2.4 * BEAT_S, BEAT_S), turn);
+    assert_eq!(c.next(&h, 85.0 + 2.6 * BEAT_S, BEAT_S), Next::Unheard);
+    // Both sides back: by the shorter limit again.
+    let both = beats(&[(85.0, 87.0)]);
+    one_side.extend(&both[1..]);
+    let h = heard(&one_side, BEAT_S);
+    assert_eq!(c.next(&h, 87.0 + 1.6 * BEAT_S, BEAT_S), Next::Unheard);
+}
+
 /// After [`PAUSE_S`] of silence the position is held, whether or not a
 /// turn was due; fewer than [`super::super::RUN_BEATS`] beats back don't
 /// end the hold.
@@ -392,6 +410,7 @@ fn a_visit_held_by_the_e_stop_gets_its_time_back() {
     let heard = |now: f64| Heard {
         first_s: Some(0.0),
         last_s: Some(now),
+        one_side: false,
         pauses: Vec::new(),
         lost: Vec::new(),
     };
@@ -423,6 +442,7 @@ fn a_visit_held_while_set_up_changed_the_stand_measures_it_all_again() {
     let heard = |now: f64| Heard {
         first_s: Some(0.0),
         last_s: Some(now),
+        one_side: false,
         pauses: Vec::new(),
         lost: Vec::new(),
     };
