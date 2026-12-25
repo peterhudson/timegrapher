@@ -40,7 +40,8 @@ pub(super) fn outdated(dir: &Path) -> bool {
 
 /// The results kept with the take in `dir`, session file `m`, with each
 /// position's figures read again from its sound on `settings`, as the
-/// test read them once its take was saved ([`test_read::read_saved`]).
+/// test read them once its take was saved ([`test_read::read_entries`]);
+/// one masked under the 10 s a reading needs has none.
 pub(super) fn read_again(
     dir: &Path,
     m: &Manifest,
@@ -54,9 +55,18 @@ pub(super) fn read_again(
     if !same {
         return Err("its session file lists other stretches than the test measured".into());
     }
-    let read = test_read::read_saved(dir, m, settings)?;
-    for (row, (_, _, x)) in full.positions.iter_mut().zip(read) {
-        row.read(&x);
+    let read = test_read::read_entries(dir, m, settings)?;
+    for (row, x) in full.positions.iter_mut().zip(read) {
+        match x {
+            Some((_, _, x)) => row.read(&x),
+            None => {
+                *row = guided::KeptRow {
+                    position: std::mem::take(&mut row.position),
+                    stand_notes: std::mem::take(&mut row.stand_notes),
+                    ..Default::default()
+                }
+            }
+        }
     }
     let now = &settings.stream.analysis;
     full.lift_angle_deg = Some(now.amplitude.lift_deg);
@@ -224,6 +234,23 @@ mod tests {
         assert_eq!(failed.0, None);
         let why = failed.1.expect("said").0;
         assert!(why.contains("lists other stretches"), "{why}");
+    }
+
+    /// Read again at another lift angle, a take with one position masked
+    /// whole gives no figures there and the other's, not a failure (#4209).
+    #[test]
+    fn a_position_masked_whole_fails_no_other() {
+        let dir = std::env::temp_dir().join(format!("otg-again-mask-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let was = finished(&dir);
+        let entries = session(53.0, &["DU", "DD"]);
+        let masked = entries.replacen("end_s = 40\n", "end_s = 40\nmasked = [[0, 40]]\n", 1);
+        std::fs::write(dir.join(timegrapher_core::take::MANIFEST), masked).unwrap();
+        let read = read_own(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        let now = read.unwrap().positions;
+        assert_eq!(now[0], kept_row("DU"));
+        assert!(now[1].amplitude_deg > was.positions[1].amplitude_deg);
     }
 
     /// While an opened test's results are read again, its pane says so and

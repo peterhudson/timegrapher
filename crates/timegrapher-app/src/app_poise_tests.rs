@@ -2227,6 +2227,77 @@ fn a_lift_changed_after_a_test_reads_its_saved_take_again() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// One position of a finished test masked whole, or down to 5 s: its row
+/// alone has no figures, and the others have those `session` reads from
+/// the saved take, on the table and in the results saved. With the mask
+/// off, all six are read again (#4209).
+#[test]
+fn a_position_masked_whole_leaves_the_others_on_the_saved_take() {
+    let base = std::env::temp_dir().join(format!("tg-app-4209-{}", std::process::id()));
+    let mut app = guided_test_saved(&base, 960, (5.0, 30.0, 0.0), false, guided::Test::new());
+    let dir = app.bench.session.saved_to().expect("saved").to_path_buf();
+    let read = |app: &mut TimegrapherApp| {
+        let t = Instant::now();
+        while app.bench.test.guided.as_ref().unwrap().reads_saved() {
+            assert!(t.elapsed().as_secs() < 300, "never read");
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let test = app.bench.test.guided.as_ref().unwrap();
+        assert_eq!(test.saved_read, guided::SavedRead::Read);
+        assert_eq!(test.saved_read_note(), None);
+        test.readings.clone().unwrap()
+    };
+    let (_, from, to) = app.bench.test.guided.as_ref().unwrap().stretches()[1];
+    for (masks, unread) in [
+        (vec![(from, to)], Some(1)),
+        (vec![(from, to - 5.0)], Some(1)),
+        (Vec::new(), None),
+    ] {
+        app.set_masked(masks);
+        let shown = read(&mut app);
+        app.save_again();
+        app.wait_for_save();
+        let rows = read(&mut app);
+        assert_eq!(rows.len(), 6);
+        let kept = std::fs::read_to_string(dir.join(guided::RESULTS_FILE)).unwrap();
+        assert!(!kept.contains("listened"), "{kept}");
+        let kept = guided::FullWind::from_json(&kept).unwrap().positions;
+        // Read an entry at a time by core, as `session` reads them.
+        let (m, _) = read_manifest(&dir).unwrap().unwrap();
+        let s = app.entry_settings(&m);
+        let value = |m: &timegrapher_core::session::Measurement| serde_json::to_value(m).unwrap();
+        for (i, e) in m.recordings.iter().enumerate() {
+            let core = timegrapher_core::take::measure_entry(
+                &dir,
+                &m,
+                e,
+                &s,
+                timegrapher_core::take::usb,
+                |first| timegrapher_core::take::correction_for(&m, first, None, None),
+            );
+            let row = &rows[i].measurement;
+            assert_eq!(value(&shown[i].measurement), value(row), "{i}");
+            let figures = (row.rate_s_per_day, row.amplitude_deg, row.beat_error());
+            let saved = &kept[i];
+            let saved = (
+                saved.rate_s_per_day,
+                saved.amplitude_deg,
+                saved.beat_error_ms,
+            );
+            assert_eq!(figures, saved, "{i}");
+            if Some(i) == unread {
+                assert!(core.is_err(), "{i}: session reads none");
+                assert_eq!(figures, (None, None, None), "{i}");
+            } else {
+                assert_eq!(value(row), value(&core.unwrap().measurement), "{i}");
+                assert!(figures.0.is_some() && figures.1.is_some(), "{i}");
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A Positions Test that ends by itself and is kept, with nothing touched
 /// after: once its saved take is read again and its results written into
 /// it again, the take is still saved, and nothing asks before New Test

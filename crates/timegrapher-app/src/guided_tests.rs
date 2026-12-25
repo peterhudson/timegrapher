@@ -1420,6 +1420,31 @@ pub(crate) fn whole(t: Test, rate: Option<f64>, amplitude: Option<f64>) -> Test 
     t
 }
 
+/// A position the saved take has no reading of keeps a row with no
+/// figures, at the beat rate the others were read at; one with a figure
+/// heard while listening is never kept as the saved take's (#4209).
+#[test]
+fn a_position_with_no_saved_reading_keeps_no_listened_figure() {
+    let mut read: Vec<_> = (six_readings().into_iter())
+        .map(|r| Some((30.0, 21_600, r.measurement)))
+        .collect();
+    read[0] = None;
+    let mut heard = whole(Test::new(), Some(4.0), None);
+    let was = heard.readings.clone().unwrap();
+    assert!(!heard.finish_saved(read.clone()));
+    let rates = |rows: &[Reading]| -> Vec<_> {
+        (rows.iter().map(|r| (r.bph, r.measurement.rate_s_per_day))).collect()
+    };
+    assert_eq!(rates(heard.readings_so_far()), rates(&was), "unchanged");
+    let mut unread = whole(Test::new(), None, None);
+    let blank = &mut unread.readings.as_mut().unwrap()[0].measurement;
+    (blank.beat_error_ms, blank.beat_error_unlock_ms) = (None, None);
+    assert!(unread.finish_saved(read.clone()));
+    let rows = rates(unread.readings_so_far());
+    assert_eq!(rows[0], (21_600, None));
+    assert!(rows[1..].iter().all(|r| r.1.is_some()), "{rows:?}");
+}
+
 /// A test like `t` ended whole, with no beat to read its stops by.
 fn unread(t: Test) -> Test {
     let mut t = t.timed(1.0, 2.0);

@@ -1387,17 +1387,31 @@ impl Test {
     /// Its positions' figures as `timegrapher session` reads the take's
     /// sound as saved (#1958): `saved`, one for each position measured,
     /// in order, its seconds measured, beat rate and measurement, from
-    /// core's read of each entry of its session file. False, and nothing
-    /// changed, when `saved` doesn't hold one for each.
-    pub fn finish_saved(&mut self, saved: Vec<(f64, u32, Measurement)>) -> bool {
-        if saved.len() != self.spans.len() || self.readings.is_none() {
+    /// core's read of each entry of its session file. One masked under the
+    /// 10 s a reading needs has none there: it keeps its row, which has no
+    /// figures and says why (#4209). False, and nothing changed, when
+    /// `saved` doesn't hold one for each, or has none for a row with a
+    /// figure.
+    pub fn finish_saved(&mut self, saved: Vec<impl Into<Option<(f64, u32, Measurement)>>>) -> bool {
+        let Some(was) = self.readings.as_ref() else {
+            return false;
+        };
+        let saved: Vec<Option<_>> = saved.into_iter().map(Into::into).collect();
+        let read_at = saved.iter().flatten().next().map(|s| s.1);
+        let readings = (saved.into_iter().enumerate()).map(|(i, s)| match s {
+            Some((seconds, bph, m)) => self.reading_of(i, seconds, bph, m),
+            None => {
+                let mut r = was.get(i).filter(|r| !has_figure(&r.measurement))?.clone();
+                (r.bph_set, r.bph) = (self.bph_set, read_at.unwrap_or(r.bph));
+                Some(r)
+            }
+        });
+        let Some(readings) = readings.collect::<Option<Vec<_>>>() else {
+            return false;
+        };
+        if readings.len() != self.spans.len() {
             return false;
         }
-        let readings = saved
-            .into_iter()
-            .enumerate()
-            .filter_map(|(i, (seconds, bph, m))| self.reading_of(i, seconds, bph, m))
-            .collect();
         self.readings = Some(readings);
         self.saved_read = SavedRead::Read;
         true
@@ -1547,6 +1561,11 @@ impl Test {
             reference: None,
         })
     }
+}
+
+/// Whether `m` gives a rate, an amplitude or a beat error.
+fn has_figure(m: &Measurement) -> bool {
+    m.rate_s_per_day.is_some() || m.amplitude_deg.is_some() || m.beat_error().is_some()
 }
 
 /// The title for step `step`, with its buttons' code: "Crown Down (9H, 1
