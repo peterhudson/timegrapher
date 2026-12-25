@@ -46,6 +46,9 @@ pub(super) struct TakeSettings {
     /// masked when it was opened or last saved to, so a change can be
     /// asked about before it is thrown away. None for a microphone session.
     pub(super) opened_masks: Option<Vec<(f64, f64)>>,
+    /// The marks its session file held then, to tell whether another copy
+    /// of the app has changed them since (#3999). None where not known.
+    pub(super) file_marks: Option<super::session_marks::FileMarks>,
     /// The strip's Mask tool is on: dragging along it masks a stretch, and
     /// a click on a masked one brings it back.
     pub(super) masking: bool,
@@ -134,6 +137,7 @@ impl Default for TakeSettings {
             masked: Vec::new(),
             not_known: None,
             opened_masks: None,
+            file_marks: None,
             masking: false,
             opened_positions: None,
             carried_positions: None,

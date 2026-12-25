@@ -1291,3 +1291,207 @@ fn silence_after_a_mask_is_not_too_few_beats_in_a_row() {
     }
     let _ = std::fs::remove_dir_all(base);
 }
+
+/// A take of `seconds` in Unsorted Takes of a new Watches folder, opened
+/// by this copy of the app: the scratch folder, the Watches folder and the
+/// take's.
+fn take_in_watches(label: &str, seconds: f64) -> (PathBuf, PathBuf, PathBuf) {
+    let base = std::env::temp_dir().join(format!("tg-app-{label}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("Timegrapher Data");
+    drop(library::Library::create(&root).unwrap());
+    let take = (root.join(library::UNSORTED))
+        .join(library::TAKES)
+        .join("run");
+    std::fs::create_dir_all(&take).unwrap();
+    let cfg = SynthConfig {
+        duration_s: seconds,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    timegrapher_core::audio::write_wav(&take.join("take.wav"), &audio).unwrap();
+    let file = "lift = 52.0\n\n[[recording]]\nfile = \".\"\nposition = \"DU\"\n\
+                masked = [[2.0, 4.0]]\n";
+    std::fs::write(take.join(MANIFEST), file).unwrap();
+    (base, root, take)
+}
+
+fn opened_in(root: &Path, take: &Path) -> TimegrapherApp {
+    let mut app = reopened(take);
+    app.use_library(Some(root.to_owned()));
+    app
+}
+
+fn masks_on_disk(take: &Path) -> Vec<[f64; 2]> {
+    let (_, entries) = read_manifest(take).unwrap().unwrap();
+    entries[0].masked.clone()
+}
+
+/// `app` once it has found the Watches folder let go of twice running.
+fn taken_over(app: &mut TimegrapherApp) {
+    let ctx = egui::Context::default();
+    for _ in 0..2 {
+        app.take_over_asked = None;
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.take_over_library(ctx));
+    }
+    assert!(matches!(&app.library, Ok(Some(l)) if l.read_only.is_none()));
+}
+
+/// Read until the take being opened is on show.
+fn read_whole(app: &mut TimegrapherApp) {
+    let t = Instant::now();
+    while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
+        app.poll();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(app.bench.recording.live.is_some(), "{:?}", app.message);
+}
+
+/// Masks can't be saved on a take while Keep Analysis Only reads its
+/// sound, on any tab: the status bar says why, they stay unsaved, and
+/// they are saved into the kept take once it is done (#3998).
+#[test]
+fn masks_wait_while_only_the_analysis_is_kept() {
+    let (base, root, take) = take_in_watches("mask-in-keep", 30.0);
+    let mut app = opened_in(&root, &take);
+    app.answer_take_ask(watches::Ask::Keep {
+        take: take.clone(),
+        bytes: 0,
+        sound: 0,
+    });
+    assert!(app.bench.keeping.take_keep.is_some(), "{:?}", app.message);
+    let before = std::fs::read(take.join(MANIFEST)).unwrap();
+    app.mask(10.0, 12.0);
+    app.save_marks();
+    let (said, error) = app.message.clone().unwrap();
+    assert!(error && said.contains("sound is being removed"), "{said}");
+    assert!(app.marks_unsaved());
+    assert_eq!(std::fs::read(take.join(MANIFEST)).unwrap(), before);
+    let t = Instant::now();
+    while app.bench.keeping.take_keep.is_some() && t.elapsed().as_secs() < 120 {
+        app.poll_take_keep();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!take.join("take.wav").exists(), "{:?}", app.message);
+    app.save_marks();
+    assert!(!app.marks_unsaved(), "{:?}", app.message);
+    assert_eq!(masks_on_disk(&take), [[2.0, 4.0], [10.0, 12.0]]);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The same while a take from outside is copied into a watch: a mask is
+/// refused, then saved into the watch's copy, the original as it was
+/// (#4022).
+#[test]
+fn masks_wait_while_their_take_is_copied_into_a_watch() {
+    let (base, root, take) = take_in_watches("mask-in-copy", 30.0);
+    let from = base.join("outside");
+    std::fs::rename(&take, &from).unwrap();
+    let mut lib = library::Library::open(&root).unwrap();
+    lib.add(&library::Watch::new("Pepsi")).unwrap();
+    let id = lib.find("Pepsi").unwrap().watch.id.clone();
+    drop(lib);
+    let mut app = opened_in(&root, &from);
+    app.start_take_add(from.clone(), id, true);
+    assert!(app.bench.keeping.take_add.is_some(), "{:?}", app.message);
+    let before = std::fs::read(from.join(MANIFEST)).unwrap();
+    app.mask(10.0, 12.0);
+    app.save_marks();
+    let (said, error) = app.message.clone().unwrap();
+    assert!(error && said.contains("copied into a watch"), "{said}");
+    assert!(app.marks_unsaved());
+    let t = Instant::now();
+    while app.bench.keeping.take_add.is_some() && t.elapsed().as_secs() < 120 {
+        app.poll_take_add();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let copy = PathBuf::from(&app.bench.keeping.opened_path);
+    assert!(copy.starts_with(&root), "{copy:?}, {:?}", app.message);
+    assert!(app.marks_unsaved(), "not counted as saved");
+    app.save_marks();
+    assert_eq!(masks_on_disk(&copy), [[2.0, 4.0], [10.0, 12.0]]);
+    assert_eq!(std::fs::read(from.join(MANIFEST)).unwrap(), before);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Two copies of the app have a take open, and the one that could save
+/// ends. The other, with nothing changed on it, shows what was saved,
+/// masks and positions, on a tab not on show too (#3999).
+#[test]
+fn a_copy_that_takes_over_shows_what_the_other_saved() {
+    let (base, root, take) = take_in_watches("marks-shown", 30.0);
+    let mut a = opened_in(&root, &take);
+    let mut b = opened_in(&root, &take);
+    let mut c = TimegrapherApp::with_devices(Vec::new(), None);
+    c.use_library(Some(root.clone()));
+    c.open_take_tab(take.clone());
+    read_whole(&mut c);
+    c.tab_pressed(tabs::TabPress::Bench(0));
+    assert_eq!((c.bench_count(), c.shown_at), (2, 0));
+    a.set_masked(vec![(10.0, 12.0)]);
+    a.save_marks();
+    assert!(!a.marks_unsaved(), "{:?}", a.message);
+    drop(a);
+    taken_over(&mut b);
+    assert_eq!(b.bench.take.masked, [(10.0, 12.0)]);
+    assert!(!b.marks_unsaved() && b.bench.recording.batch.is_none());
+    b.bench.take.brush = Some(Position::CrownUp);
+    b.paint_position(15.0, 30.0);
+    b.save_marks();
+    assert!(!b.marks_unsaved(), "{:?}", b.message);
+    let painted = b.bench.session.stretches();
+    drop(b);
+    taken_over(&mut c);
+    assert!(c
+        .with_bench(1, |c| {
+            read_whole(c);
+            assert_eq!(c.bench.take.masked, [(10.0, 12.0)]);
+            assert_eq!(c.bench.session.stretches(), painted);
+            assert!(!c.marks_unsaved());
+        })
+        .is_some());
+    drop(c);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Marks changed in both copies: Save keeps the masks each added, and those
+/// each brought back stay brought back. Positions painted in both are
+/// refused with the reason and stay unsaved, nothing written (#3999).
+#[test]
+fn a_save_after_a_takeover_keeps_what_the_other_copy_saved() {
+    let (base, root, take) = take_in_watches("marks-joined", 30.0);
+    let mut a = opened_in(&root, &take);
+    let mut b = opened_in(&root, &take);
+    let mut c = opened_in(&root, &take);
+    b.set_masked(vec![(2.0, 4.0), (20.0, 22.0)]);
+    c.bench.take.brush = Some(Position::CrownDown);
+    c.paint_position(15.0, 30.0);
+    a.set_masked(vec![(10.0, 12.0)]);
+    a.save_marks();
+    drop(a);
+    taken_over(&mut b);
+    assert!(b.marks_unsaved(), "its own stay as they are");
+    b.save_marks();
+    let (said, error) = b.message.clone().unwrap();
+    assert!(!error && said.contains("another copy"), "{said}");
+    assert!(!b.marks_unsaved());
+    assert_eq!(masks_on_disk(&take), [[10.0, 12.0], [20.0, 22.0]]);
+    // Its next save has nothing of another's to say.
+    b.bench.take.brush = Some(Position::CrownUp);
+    b.paint_position(15.0, 30.0);
+    b.save_marks();
+    assert!(!b.message.clone().unwrap().0.contains("another copy"));
+    drop(b);
+    taken_over(&mut c);
+    let before = std::fs::read(take.join(MANIFEST)).unwrap();
+    c.save_marks();
+    let (said, error) = c.message.clone().unwrap();
+    assert!(
+        error && said.contains("Couldn't save the positions"),
+        "{said}"
+    );
+    assert!(c.marks_unsaved());
+    assert_eq!(std::fs::read(take.join(MANIFEST)).unwrap(), before);
+    drop(c);
+    let _ = std::fs::remove_dir_all(&base);
+}

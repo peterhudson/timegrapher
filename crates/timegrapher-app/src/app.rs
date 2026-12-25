@@ -149,7 +149,7 @@ use dock::{mend_tabs, put_in_place};
 use pane_export::PaneExport;
 use pane_room::keep_room;
 use readouts::day_of;
-use session_marks::save_marks_to_take;
+use session_marks::{marks_in, save_marks_to_take, FileMarks};
 use take_io::Opened;
 
 /// The A and B sides' sounds.

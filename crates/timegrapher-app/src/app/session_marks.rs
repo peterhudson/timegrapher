@@ -1,8 +1,68 @@
 //! Masks and positions saved into a take's session file.
 
-use super::take_io::{folder_layout, listed_in, manifest_positions};
+use super::take_io::{folder_layout, listed_in, manifest_masks, manifest_positions};
 use super::*;
 use timegrapher_core::take_context::{in_files, EntryWindow, FilePart};
+
+/// The marks a take's session file holds, to tell a change made by another
+/// copy of the app from one made here (#3999).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) struct FileMarks {
+    /// In the strip's seconds.
+    pub(super) masks: Vec<(f64, f64)>,
+    /// Each entry's position, start, end and settling.
+    positions: Vec<(Option<String>, [Option<f64>; 3])>,
+    recorded: Vec<RecordedPosition>,
+}
+
+impl FileMarks {
+    pub(super) fn of(
+        m: &Manifest,
+        entries: &[RecordingEntry],
+        layout: Option<&[EntryWindow]>,
+    ) -> FileMarks {
+        FileMarks {
+            masks: manifest_masks(entries, layout),
+            positions: (entries.iter())
+                .map(|e| (e.position.clone(), [e.start_s, e.end_s, e.settle_s]))
+                .collect(),
+            recorded: m.recorded.clone(),
+        }
+    }
+
+    pub(super) fn same_positions(&self, other: &FileMarks) -> bool {
+        (&self.positions, &self.recorded) == (&other.positions, &other.recorded)
+    }
+
+    /// `mine` with what was masked in the file since it was `was` masked
+    /// too, and what was brought back there brought back.
+    pub(super) fn masks_onto(&self, was: &FileMarks, mine: &[(f64, f64)]) -> Vec<(f64, f64)> {
+        let mut out = without(mine, &without(&was.masks, &self.masks));
+        out.extend(without(&self.masks, &was.masks));
+        out
+    }
+}
+
+/// The marks in the session file of the take at `path` now; None where it
+/// has none or it can't be read.
+pub(super) fn marks_in(path: &Path) -> Option<FileMarks> {
+    let (m, entries) = read_manifest(path).ok()??;
+    let layout = folder_layout(path, &m, &entries);
+    let windows = layout.as_ref().map(|l| l.1.as_slice());
+    Some(FileMarks::of(&m, &entries, windows))
+}
+
+/// The stretches `spans` less what `cut` covers.
+fn without(spans: &[(f64, f64)], cut: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut out = spans.to_vec();
+    for &(a, b) in cut {
+        out = (out.iter())
+            .flat_map(|&(x, y)| [(x, y.min(a)), (x.max(b), y)])
+            .filter(|(x, y)| x < y)
+            .collect();
+    }
+    out
+}
 
 /// Save `masked` to the entries for `path` in its take's session file,
 /// leaving the rest of the file as it was, comments and keys this app

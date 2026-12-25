@@ -741,7 +741,10 @@ lift angle and beat rate it had, #3506), **Set Wind**,
 first, with its size; it can't be undone; deleting the take on show
 leaves the window empty, as at the start). Keep Analysis Only… first saves
 into the take what its station changed since its last save, a lift angle
-say; where that fails, the take keeps its sound (#3983). Keep Analysis Only…, Move To
+say; where that fails, the take keeps its sound (#3983). While it
+works, and while a take is copied into a watch, Save refuses that take's
+masks and positions, says why and keeps them unsaved until it is done
+(#3998, #4022). Keep Analysis Only…, Move To
 and Delete… are greyed out on the take the Bench is
 recording into. On one another station is recording, the status bar
 names the station to press Stop on, and on one being played says to
@@ -805,7 +808,7 @@ to the front, so a take another program added meanwhile
 sync) is listed without a restart; only takes whose files changed are
 read again.
 Watches another copy of the app has open are read only until that copy
-closes or turns to another folder; this one then takes them over within a few seconds, with no click (#3491). Until then New Watch…, Edit…, Add Photos… and a photo's Delete… are
+closes or turns to another folder; this one then takes them over within a few seconds, with no click (#3491). A take open here then shows the masks and positions the other copy saved in it. Where some were changed here too, they stay unsaved, and Save keeps the masks added and brought back in both; positions painted in both are refused, with the reason (#3999). Until then New Watch…, Edit…, Add Photos… and a photo's Delete… are
 off, Save refuses masks and positions painted on a take there, says why and keeps them unsaved, the Listen icon says Quick Listen can't keep its take, and Save…
 asks where. **New Session**, in the File menu, clears what is shown,
 and lets go of a recording opened, listening or not (listening carries

@@ -501,6 +501,7 @@ impl TimegrapherApp {
         self.bench.take.not_known = None;
         self.put_masked(Vec::new());
         self.bench.take.opened_masks = None;
+        self.bench.take.file_marks = None;
         self.bench.take.opened_positions = None;
         self.put_take_clock(None, None);
         self.put_take_breaks(None, None);
@@ -670,10 +671,35 @@ impl TimegrapherApp {
     /// recorded here with the same settings would have, which makes its
     /// folder a take; refused where the folder holds other recordings, and
     /// in a Watches folder this copy of the app can only read (#3426).
+    /// Masks another copy added or removed since it was opened are added
+    /// and removed here too; positions changed in both are refused (#3999).
+    /// Refused too while a copy of the take is being made, which would lack
+    /// them ([`Self::copying`]).
     pub(super) fn save_marks(&mut self) {
         let path = PathBuf::from(&self.bench.keeping.opened_path);
         if self.moving_refuses(&path) {
             return;
+        }
+        if let Some(why) = self.any_bench(|a| a.copying(&path)) {
+            return self.error(format!("The changes are not saved yet: {why}"));
+        }
+        let theirs = match self.only_reads(&path) {
+            None => self.marks_changed_since(&path),
+            Some(_) => None,
+        };
+        let repainted = theirs
+            .as_ref()
+            .is_some_and(|(was, now)| !was.same_positions(now));
+        if repainted && self.positions_changed() {
+            return self.error(
+                "Couldn't save the positions: another copy of the app changed this take's \
+                 positions after it was opened here. Open the take again to see them, then \
+                 paint yours."
+                    .into(),
+            );
+        }
+        if let Some((was, now)) = &theirs {
+            self.set_masked(now.masks_onto(was, &self.bench.take.masked));
         }
         let masked: Vec<[f64; 2]> = self
             .bench
@@ -702,13 +728,70 @@ impl TimegrapherApp {
             Ok(file) => {
                 self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
                 self.bench.take.opened_positions = Some(self.positions_now());
-                self.info_msg(format!("Saved {what} to {}.", file.display()));
+                self.bench.take.file_marks = marks_in(&path);
+                // Its positions are read with the take.
+                if repainted {
+                    self.start_batch(&path);
+                }
+                let kept = match theirs {
+                    Some(_) => " What another copy of the app changed there is kept too.",
+                    None => "",
+                };
+                self.info_msg(format!("Saved {what} to {}.{kept}", file.display()));
                 // A take in a watch: its row in the Watches view reads what
                 // was saved.
                 self.scan_library();
             }
             Err(e) => self.error(format!("Couldn't save {what}: {e}")),
         }
+    }
+
+    /// Why nothing can be saved into the take at `path` for the moment: the
+    /// bench is copying it into a watch or keeping its analysis only, from
+    /// its session file as it was at the start, and may then delete it
+    /// (#3998, #4022).
+    fn copying(&self, path: &Path) -> Option<&'static str> {
+        use timegrapher_core::take_path::shares_marks;
+        let k = &self.bench.keeping;
+        if (k.take_add.as_ref()).is_some_and(|a| shares_marks(a.from(), path)) {
+            return Some("this take is being copied into a watch. Save again once that is done.");
+        }
+        let kept = k.take_keep.as_ref();
+        kept.is_some_and(|(t, _)| shares_marks(t, path))
+            .then_some("this take's sound is being removed. Save again once that is done.")
+    }
+
+    /// The marks of the take opened from `path`, as its session file held
+    /// them when it was opened or last saved to and as it holds them now,
+    /// where they differ: another copy of the app saved some since.
+    fn marks_changed_since(&self, path: &Path) -> Option<(FileMarks, FileMarks)> {
+        let was = self.bench.take.file_marks.clone()?;
+        let now = marks_in(path)?;
+        (was != now).then_some((was, now))
+    }
+
+    /// Show the marks another copy of the app saved in the take on show
+    /// since it was opened, once this copy can change the Watches folder.
+    /// Marks changed here too stay as they are: Save puts both together.
+    pub(super) fn show_marks_saved_elsewhere(&mut self) {
+        let path = PathBuf::from(&self.bench.keeping.opened_path);
+        if self.bench.session.mic() || path.as_os_str().is_empty() || self.marks_unsaved() {
+            return;
+        }
+        let Some((was, now)) = self.marks_changed_since(&path) else {
+            return;
+        };
+        if self.bench.recording.batch.is_some() || !was.same_positions(&now) {
+            self.start_batch(&path);
+        } else {
+            self.set_masked(now.masks.clone());
+            self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
+            self.bench.take.file_marks = Some(now);
+        }
+        self.info_msg(format!(
+            "\"{}\" now shows the masks and positions another copy of the app saved in it.",
+            capture_label(&path)
+        ));
     }
 
     /// A new session file for `path`, a lone file or a folder with none,
@@ -1530,6 +1613,11 @@ impl TimegrapherApp {
         }
         self.put_masked(manifest_masks(entries, layout));
         self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
+        // Read again with the marks on show carried over: those are still
+        // of the file as it was first opened.
+        if self.bench.take.reread_with.is_none() {
+            self.bench.take.file_marks = Some(FileMarks::of(m, entries, layout));
+        }
         let (out, settles) = manifest_positions(m, entries, duration_s, layout);
         // What was recorded under any painting, loaded with the positions.
         self.bench.take.pending_recorded = recorded_of(m);
@@ -1789,6 +1877,7 @@ impl TimegrapherApp {
     /// was never saved starts from the watch it was heard with (#2376).
     fn fresh_setup(&mut self, path: &Path, files: &[PathBuf]) {
         self.bench.take.opened_masks = Some(Vec::new());
+        self.bench.take.file_marks = Some(FileMarks::default());
         // No take of a plan's, nor flagged by a stand, whatever was on show
         // before (#3968).
         self.bench.take.plan_link = None;

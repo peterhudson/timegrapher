@@ -263,6 +263,7 @@ impl TimegrapherApp {
         // A new take: nothing of it masked yet.
         self.put_masked(Vec::new());
         self.bench.take.opened_masks = None;
+        self.bench.take.file_marks = None;
         self.bench.take.opened_positions = None;
         self.put_take_clock(None, None);
         self.put_take_breaks(None, None);
