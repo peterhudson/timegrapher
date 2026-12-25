@@ -1218,7 +1218,7 @@ impl Test {
     }
 
     /// Whether it ended whole: every position measured, and read.
-    fn ended_whole(&self) -> bool {
+    pub(crate) fn ended_whole(&self) -> bool {
         let n = self.order().len();
         self.readings.is_some() && self.step >= n && self.spans.len() == n
     }
@@ -1516,6 +1516,9 @@ impl Test {
             // Where the app's set rate came from is step 5's (#2224).
             bph_set_from: None,
             run: None,
+            complication: (self.kind == Kind::Complication)
+                .then(|| complication::ORDER.get(i).copied())
+                .flatten(),
             label: self.step_name(i),
             position: session::Position::parse(p.code())?,
             wind_h: self.wind_h(),
@@ -3617,6 +3620,7 @@ pub fn take_readings(
                     bph_set,
                     bph_set_from: None,
                     run: None,
+                    complication: None,
                     measurement: r.measurement.clone()?,
                     cycles: Vec::new(),
                     shape: None,

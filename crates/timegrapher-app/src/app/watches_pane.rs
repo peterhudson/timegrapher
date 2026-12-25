@@ -1531,7 +1531,7 @@ impl TimegrapherApp {
         }
         self.bench.take.auto_picked = bph.is_none();
         let shown = (!self.running() && !self.bench.recording.opening)
-            .then(|| self.take_on_show().or_else(|| self.bench.take_not_read()))
+            .then(|| self.take_on_show().or_else(|| self.take_to_read_again()))
             .flatten();
         if !self.set_live_bph(bph) || shown.is_some() {
             self.bench.recording.anchor = None;

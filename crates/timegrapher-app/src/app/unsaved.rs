@@ -247,6 +247,7 @@ impl TimegrapherApp {
         self.bench.keeping.let_go = None;
         if self.exit_keeps(answered) {
             applog::warn("sound its take lacks is kept for the next start");
+            self.keep_test_so_far(true);
             self.bench.session.keep_recording();
         }
         self.bench.session.discard_recording();
@@ -284,6 +285,46 @@ impl TimegrapherApp {
         self.look_at_saved_copy();
         self.save_error(format!("This sound can't be saved\n{HOURS_GONE}"));
         true
+    }
+
+    /// Keep a guided test's finished positions beside its sound, in a
+    /// session file as its take's, so a crash or a quit that can't ask
+    /// leaves them as they were measured, never with the turns between
+    /// (#4155): as each ends, and within a few seconds of a setting changed
+    /// since, or `now`. A save writes its own.
+    pub(super) fn keep_test_so_far(&mut self, now: bool) {
+        let done = (self.bench.test.guided.as_ref()).map_or(0, |t| t.stretches().len());
+        let last = self.bench.keeping.test_kept.as_ref();
+        let every = Duration::from_secs_f64(STREAM_EVERY_S);
+        let due = last.is_none_or(|(at, n, _)| now || *n != done || at.elapsed() >= every);
+        if !due || (done == 0 && last.is_none()) {
+            return;
+        }
+        if done == 0 {
+            return self.drop_test_so_far();
+        }
+        let text = toml::to_string_pretty(&self.take_manifest()).unwrap_or_default();
+        let same = !now && last.is_some_and(|(_, _, t)| *t == text);
+        if let Some(r) = self.bench.session.recorder.as_mut().filter(|_| !same) {
+            // The sound it lists is on the disk first.
+            let sound = r.flush().map_err(|e| e.to_string());
+            let file = r.dir().join(MANIFEST);
+            if let Err(e) = sound.and_then(|()| library::write_atomic(&file, text.as_bytes())) {
+                applog::warn(&format!("couldn't keep the test's positions so far: {e}"));
+            }
+        }
+        self.bench.keeping.test_kept = Some((Instant::now(), done, text));
+    }
+
+    /// That session file goes: its positions went, or a save writes its own,
+    /// which the recorder refuses while one is there.
+    pub(super) fn drop_test_so_far(&mut self) {
+        if self.bench.keeping.test_kept.take().is_none() {
+            return;
+        }
+        if let Some(r) = self.bench.session.recorder.as_ref() {
+            let _ = std::fs::remove_file(r.dir().join(MANIFEST));
+        }
     }
 
     /// While a kept take is heard, add its sound since the last save to

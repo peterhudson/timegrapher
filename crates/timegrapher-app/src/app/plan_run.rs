@@ -408,7 +408,8 @@ impl TimegrapherApp {
         // part way: nothing more is heard, so the plan stops saying why
         // (Vernon 265 on #3095, #3421), the take so far kept. Before its
         // stand, which stops too once nothing listens.
-        let went = self.guided_running() && self.plan_input_fault().is_some();
+        let went = (self.bench.test.guided.as_ref()).is_some_and(|t| !t.ended_whole())
+            && self.plan_input_fault().is_some();
         if (!begun || went) && self.plan_input_lost() {
             if begun {
                 self.plan_doing(Doing::Test { i });

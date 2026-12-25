@@ -152,6 +152,7 @@ impl TimegrapherApp {
         *self.bench.results.free_job.borrow_mut() = None;
         *self.bench.results.free_table.borrow_mut() = None;
         self.bench.keeping.stream_wait = None;
+        self.bench.keeping.test_kept = None;
         self.bench.keeping.no_sound = None;
         self.bench.keeping.analysis_kept_to = None;
         self.bench.test.guided = None;
@@ -870,10 +871,14 @@ impl TimegrapherApp {
 
     /// Show the marks another copy of the app saved in the take on show
     /// since it was opened, once this copy can change the Watches folder.
-    /// Marks changed here too stay as they are: Save puts both together.
+    /// Marks changed here too stay as they are: Save puts both together. A
+    /// take not read here that another tab has since is left to that tab.
     pub(super) fn show_marks_saved_elsewhere(&mut self) {
         let path = PathBuf::from(&self.bench.keeping.opened_path);
         if self.bench.session.mic() || path.as_os_str().is_empty() || self.marks_unsaved() {
+            return;
+        }
+        if self.bench.take_not_read().is_some() && self.take_to_read_again().is_none() {
             return;
         }
         let Some((was, now)) = self.marks_changed_since(&path) else {
@@ -1107,6 +1112,7 @@ impl TimegrapherApp {
         // The watch's name as it is now, for session.json and the folder.
         self.note_settings();
         self.keep_stand_notes();
+        self.drop_test_so_far();
         let Some(r) = self.bench.session.recorder.as_mut() else {
             return;
         };
@@ -2416,8 +2422,8 @@ impl TimegrapherApp {
         self.bench.keeping.save_said = self.message.as_ref().map(|(m, _)| m.clone());
     }
 
-    /// Say that a stand's failure stopped what listened, and why, or that
-    /// the reading crashed as listening ended (#4097).
+    /// Say that a stand's or the input's failure stopped what listened,
+    /// and why, or that the reading crashed as listening ended (#4097).
     pub(super) fn stand_error(&mut self, m: String) {
         self.error(m);
         self.stand_said = self.message.as_ref().map(|(m, _)| m.clone());
@@ -2476,6 +2482,9 @@ impl TimegrapherApp {
         self.bench.session.recording_failed(now, reason);
         self.bench.keeping.stream_wait = None;
         self.reserve_failed();
+        if self.guided_running() {
+            self.stop_test();
+        }
         self.scan_library();
         if let Some(fault) = self.bench.session.recording_fault() {
             self.error(fault.description());
@@ -2680,6 +2689,7 @@ impl TimegrapherApp {
         self.poll_saving();
         self.tidy_recording();
         self.stream_tick();
+        self.keep_test_so_far(false);
         self.poll_batch();
 
         self.hold_anchor();
@@ -2906,6 +2916,11 @@ impl TimegrapherApp {
                 .as_ref()
                 .is_some_and(|c| c.is_file);
             if ended && !self.reserve_input_failed(was_file) {
+                // A guided test ends as at Stop Test: its banner can't go
+                // on over an input that is gone (#4138).
+                if !was_file && self.guided_running() {
+                    self.stop_test();
+                }
                 self.stop();
                 if was_file {
                     self.info_msg("End of the recording.".into());
@@ -2920,7 +2935,8 @@ impl TimegrapherApp {
                     Some(fault) => format!("{}\n{error}", fault.description()),
                     None => error,
                 };
-                self.error(message);
+                // A test it ended is saved, and that doesn't cover why.
+                self.stand_error(message);
             }
         }
     }

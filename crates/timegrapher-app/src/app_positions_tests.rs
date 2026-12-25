@@ -269,6 +269,143 @@ fn a_recovered_take_opens_with_the_positions_it_was_moved_through() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A Positions Test with no watch picked, two positions measured and the
+/// third begun, the watch in the hand between them, recording under `base`:
+/// the app and the recording's folder.
+fn two_positions_measured(base: &Path) -> (TimegrapherApp, PathBuf) {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48_000, "test".into());
+    app.bench.session.set_settle_s(2.0);
+    app.bench.session.listen();
+    let info = app.info("test", 48_000, 16);
+    let r = Recorder::start(&base.join("unsaved"), info).unwrap();
+    let kept = r.dir().to_path_buf();
+    app.bench.session.recorder = Some(r);
+    let mut test = guided::Test::new().timed(2.0, 12.0);
+    test.tick(0.0);
+    app.bench.test.guided = Some(test);
+    // In the hand from 16 s to 26 s, 300 s/d fast.
+    let in_hand = |t: f64| {
+        if (16.0..26.0).contains(&t) {
+            300.0
+        } else {
+            0.0
+        }
+    };
+    let cfg = SynthConfig {
+        duration_s: 50.0,
+        ..Default::default()
+    };
+    let sound = generate(&cfg, |_| 280.0, in_hand).samples;
+    let began = std::time::SystemTime::now();
+    for (i, s) in sound.chunks(48_000).enumerate() {
+        let at = began + std::time::Duration::from_secs(i as u64 + 1);
+        let block = timegrapher_core::capture::Block {
+            samples: s.to_vec(),
+            at,
+        };
+        let r = app.bench.session.recorder.as_mut().unwrap();
+        r.write(&block).unwrap();
+        for b in s.chunks(960) {
+            app.bench.recording.live.as_mut().unwrap().push(b);
+        }
+        let now = (i + 1) as f64;
+        let test = app.bench.test.guided.as_mut().unwrap();
+        test.tick(now);
+        if now == 40.0 {
+            // Kept as the position ends, once the sound it lists is.
+            app.poll();
+            assert!(kept.join(MANIFEST).is_file());
+            let wav = std::fs::read_dir(&kept).unwrap().flatten();
+            let mut wav = wav.filter(|f| f.path().extension().is_some_and(|e| e == "wav"));
+            let wav = hound::WavReader::open(wav.next().unwrap().path()).unwrap();
+            assert_eq!(wav.duration(), 40 * 48_000);
+        }
+        let test = app.bench.test.guided.as_mut().unwrap();
+        if [26.0, 45.0].contains(&now) {
+            let next = test.next_position().unwrap();
+            test.advance(now);
+            app.change_position(next);
+        }
+    }
+    (app, kept)
+}
+
+/// A guided test with no watch picked, left by a crash or by a quit that
+/// can't ask: its finished positions open as they were measured, as its
+/// saved take's do, and nothing is read of the turns between, nor of the
+/// position it was cut short in (#4155). Before, each ran on to the next
+/// press.
+#[test]
+fn a_test_cut_short_opens_with_its_positions_as_measured() {
+    for name in ["crash", "quit", "new take"] {
+        let base = std::env::temp_dir().join(format!("tg-app-cut-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (mut app, kept) = two_positions_measured(&base);
+        let spans = app.bench.test.guided.as_ref().unwrap().stretches().to_vec();
+        assert_eq!(spans.len(), 2, "{spans:?}");
+        app.poll();
+        assert!(kept.join(MANIFEST).is_file(), "{name}");
+        let saved = base.join("saved");
+        app.set_lift(44.0);
+        if name == "quit" {
+            app.bench_exit(false);
+        } else if name == "new take" {
+            app.reset_session(48_000, "next".into());
+            assert!(app.bench.keeping.test_kept.is_none());
+        } else {
+            // A setting changed since is there within a few seconds.
+            let lift = || {
+                let text = std::fs::read_to_string(kept.join(MANIFEST)).unwrap();
+                toml::from_str::<Manifest>(&text).unwrap().lift
+            };
+            let looked = &mut app.bench.keeping.test_kept.as_mut().unwrap().0;
+            *looked = looked.checked_sub(Duration::from_secs(5)).unwrap();
+            app.poll();
+            assert_eq!(lift(), Some(44.0));
+            // Its positions gone, so is the file.
+            let test = app.bench.test.guided.take();
+            app.poll();
+            assert!(!kept.join(MANIFEST).exists());
+            app.bench.test.guided = test;
+            app.poll();
+            assert!(kept.join(MANIFEST).is_file());
+            // A save writes its own in its place, which the recorder
+            // refuses while this one is there, and the test goes on.
+            app.save_into(&saved);
+            app.wait_for_save();
+            assert_eq!(std::fs::read_dir(&saved).unwrap().count(), 1);
+            assert!(!kept.join(MANIFEST).exists());
+            app.poll();
+            std::mem::forget(app.bench.session.recorder.take());
+        }
+
+        let open = |path: &Path| {
+            let mut again = TimegrapherApp::with_devices(Vec::new(), None);
+            again.start_batch(path);
+            let t = Instant::now();
+            while again.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
+                again.poll();
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            let s = &again.bench.session;
+            let now = again.bench.take.position;
+            let read = |p| s.settled_spans(now, p);
+            let read = [Position::DialUp, Position::DialDown, Position::CrownDown].map(read);
+            assert!(again.bench.recording.live.is_some(), "{:?}", again.message);
+            (read, again.bench.take.lift_deg)
+        };
+        let (cut, lift) = open(&kept);
+        assert_eq!(lift, 44.0);
+        for take in std::fs::read_dir(&saved).into_iter().flatten().flatten() {
+            assert_eq!(open(&take.path()).0, cut);
+        }
+        let measured = |i: usize| vec![(spans[i].1, spans[i].2)];
+        assert_eq!(cut, [measured(0), measured(1), Vec::new()], "{name}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 /// A Positions Test begun with the watch already dial up: the strip
 /// marks Dial Up from the start, with the time before the test named,
 /// though the watch never moved.
@@ -782,6 +919,56 @@ fn a_positions_tests_stop_keeps_its_rows_and_stops_listening() {
     assert!(app.running() && app.position_editable());
     drop(tx);
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The microphone unplugged, or the disk full, in the middle of a
+/// Positions Test ends it as Stop Test does: the positions measured stay
+/// in the table, and no banner goes on measuring over an input that is
+/// gone (#4138). The status bar says why, its take's save under it.
+#[test]
+fn a_positions_test_whose_input_fails_ends_with_its_rows() {
+    for (tag, fails, why) in [
+        ("input", Some("device unplugged"), "Input stopped."),
+        ("disk", None, "no space left"),
+    ] {
+        let base = std::env::temp_dir().join(format!("tg-app-guided-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let mut app = synthetic(20.0, 0.0);
+        app.bench.session.listen();
+        let info = app.info("test", 48000, 16);
+        app.bench.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
+        let tx = queued_capture(&mut app, &base);
+        let end = app.bench.recording.live.as_ref().unwrap().duration_s();
+        let mut test = guided::Test::new().timed(0.5, 10.0);
+        test.tick(end - 15.0);
+        assert_eq!(test.tick(end - 4.0), guided::Phase::Turn, "{tag}");
+        test.advance(end - 4.0);
+        app.bench.test.guided = Some(test);
+        assert!(app.guided_running() && app.test_listening(), "{tag}");
+        match fails {
+            Some(e) => {
+                tx.send(timegrapher_core::capture::Event::Error(e.into()))
+                    .unwrap();
+                app.poll_for(std::time::Duration::from_millis(200));
+            }
+            None => app.recording_failed("no space left on device".into()),
+        }
+        assert!(app.bench.recording.capture.is_none(), "{tag}: let go");
+        assert!(!app.guided_running(), "{tag}: ended");
+        app.guided_tick(&egui::Context::default());
+        let kept = app.bench.test.guided.as_mut().expect("the table stays");
+        let phase = kept.tick(end);
+        assert!(!guided::shows_banner(kept, phase), "{tag}: {phase:?}");
+        assert_eq!(kept.readings.as_ref().map(|r| r.len()), Some(1), "{tag}");
+        if fails.is_some() {
+            app.done_msg("Saved it".into());
+        }
+        let said = app.message.as_ref().map(|m| m.0.clone()).unwrap();
+        assert!(said.contains(why), "{tag}: {said}");
+        drop(tx);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
 
 /// New Test sets the Positions Test up on the Bench and starts

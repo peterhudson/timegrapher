@@ -1486,6 +1486,12 @@ impl TimegrapherApp {
         if let Some(note) = r.and_then(|_| measure::amplitude_over_note(over_s, average_s)) {
             behind += &format!(" {note}");
         }
+        // Too few of its windows found it, where the card doesn't say why
+        // it is empty itself (#4161).
+        let few = r.and_then(|r| r.amplitude_not_found);
+        if let Some(few) = few.filter(|_| !amplitude_said(caveats)) {
+            behind += &format!(" {}", few.text());
+        }
         let whole_amplitude = whole.as_ref().and_then(|w| Some((w, w.m.amplitude_deg?)));
         if let Some((w, v)) = whole_amplitude {
             let se = w.m.confidence.and_then(|c| c.amplitude.se);
@@ -1494,7 +1500,8 @@ impl TimegrapherApp {
                 format!("2 s windows {}° to {}°", deg(a), deg(b))
             });
             let text = format!("{}°", with_pm(v, se, base::AMPLITUDE, false));
-            let big = big_stretch(floored_stretch(over_s, average_s));
+            let read_over_s = over_s.or(few.map(|f| f.over_s));
+            let big = big_stretch(floored_stretch(read_over_s, average_s));
             behind += &whole_text(&c.whole_breaks, text, spread, (w.span, &big));
         }
         // Out of Range's own sentence names the lift (Walter 86, Hugh 67).

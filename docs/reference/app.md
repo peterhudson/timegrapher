@@ -514,7 +514,9 @@ unsaved sound (#4032). A Positions or Power Reserve Test of a watch
 picked records into the watch the same way, and its results are written
 as it ends. One with no watch picked asks where it goes as it ends, so
 until then its sound is kept only on this computer, and it is offered
-back at the next start after a crash. Until it
+back at the next start after a crash. A guided test's finished positions are
+kept beside that sound as each ends, in a `session.toml` as a take's, so
+they open as they were measured, without the turns between (#4155). Until it
 is kept, its sound goes without a question when you quit, start another
 take or open a recording (once Unsorted Takes is clicked, opening one
 asks), and is not kept for the next start to offer back. Starting a take
@@ -996,7 +998,8 @@ Amplitude and Beat Error hovers say so (#1951). Where fewer than 60% of
 those 2 s windows found the amplitude or the unlock, that figure is read
 over the last minute instead, or since the latest break or mask, its hover
 saying how far back; where fewer than 3 of those found it, it isn't shown,
-and the beat error is the drop's (#3977). The big amplitude is the average of the two
+and the beat error is the drop's (#3977). The Amplitude hover then says how
+many of them found it and how many it needs (#4161). The big amplitude is the average of the two
 swings, in whole degrees, with a ± figure: the standard error of the
 median of its 2 s windows, estimated from successive window differences
 and widened for the windows' lag-one correlation.
@@ -3923,7 +3926,7 @@ way, its question saying so, and so does whatever starts a new session with
 no question about that sound, a test plan's next step too, #3897), and the next start says so in the status bar,
 **Unsaved Take Found…** (with more than one, their number, "3 Unsaved
 Takes Found…"), on every station's tab (#3685), which opens the message with when it started (in this computer's time), its length and
-size, and **Open** (analysed here with the calibre, escapement, lift angle, beat rate and position it was heard with, from its `session.json`, as the watch it was heard with, or as No Watch when none in Watches has that name, or more than one; sound kept by a version before #2396 has no calibre there, so opens with Calibre Not Set; offered again next time, #2376),
+size, and **Open** (analysed here with the calibre, escapement, lift angle, beat rate and position it was heard with, from its `session.json`, or a guided test's `session.toml` (#4155), as the watch it was heard with, or as No Watch when none in Watches has that name, or more than one; sound kept by a version before #2396 has no calibre there, so opens with Calibre Not Set; offered again next time, #2376),
 **Move To…** (the recording's folder moved into one you pick, to open
 with Open Folder…), **Delete…** (asking first) and **Later**, which leaves it for the next
 start. With more than one, the message says how many are left and goes on

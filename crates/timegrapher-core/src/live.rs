@@ -263,6 +263,10 @@ pub struct LiveReading {
     /// [`Self::amplitude_over_s`] for the unlock beat error.
     #[serde(skip)]
     pub unlock_over_s: Option<f64>,
+    /// Why there is no amplitude where too few 2 s windows found it, for its
+    /// hover (#4161). Not saved.
+    #[serde(skip)]
+    pub amplitude_not_found: Option<measure::AmplitudeNotFound>,
     /// What limits the readings, in `measure`'s order.
     pub caveats: Vec<Caveat>,
     /// Where the reading waits for its verdict
@@ -431,6 +435,7 @@ impl LiveReading {
             beat_error_unlock_error_ms: c.and_then(|c| c.beat_error.se),
             amplitude_over_s: None,
             unlock_over_s: None,
+            amplitude_not_found: None,
             jitter_us: whole.jitter_us,
             beats_used: whole.beats_fitted,
             span_s: whole.end_s - whole.start_s - whole.masked_s,

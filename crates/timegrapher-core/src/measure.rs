@@ -1388,6 +1388,33 @@ fn few_windows_note(over_s: f64, average_s: f64) -> String {
     )
 }
 
+/// Why a live reading gives no amplitude, for its hover: `found` of the
+/// `cells` readings of 2 s in its last `over_s` seconds gave one, under
+/// the three or the tenth of them a figure needs ([`crate::live`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AmplitudeNotFound {
+    pub found: usize,
+    pub cells: usize,
+    pub over_s: f64,
+}
+
+impl AmplitudeNotFound {
+    pub fn text(&self) -> String {
+        let least = (confidence::MIN_VALUES..)
+            .find(|&k| !confidence::too_few_windows(k, self.cells))
+            .unwrap_or(confidence::MIN_VALUES);
+        let found = match self.found {
+            0 => "none".to_string(),
+            k => k.to_string(),
+        };
+        format!(
+            "No amplitude: {found} of the {} readings of 2 s in the last {:.0} s \
+             found it, and it needs {least}.",
+            self.cells, self.over_s
+        )
+    }
+}
+
 /// What an amplitude's hover says of the time it is read over, where that
 /// is not Average Over: `over_s` is
 /// [`crate::live::LiveReading::amplitude_over_s`].

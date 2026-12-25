@@ -52,6 +52,7 @@ pub(super) fn read(
             bph_set: cfg.analysis.bph,
             bph_set_from: cfg.analysis.bph_from,
             run: Some(p.run),
+            complication: None,
             label: e.file.clone(),
             position: p.position,
             wind_h: None,
