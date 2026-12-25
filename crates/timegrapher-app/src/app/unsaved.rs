@@ -212,6 +212,26 @@ impl TimegrapherApp {
         self.bench.session.discard_recording();
     }
 
+    /// The take's folder that held the hours gone from it, while the rest
+    /// of the sound is still here: kept for the next start to offer back,
+    /// whatever was answered, as no save can keep it (#4033).
+    pub(super) fn rest_left(&self) -> Option<&Path> {
+        (self.bench.session.recorder.as_ref()).and_then(Recorder::rest_left)
+    }
+
+    /// What a question about that sound says in place of its being thrown
+    /// away (#4033).
+    pub(super) fn rest_left_text(&self) -> Option<String> {
+        self.rest_left().map(|from| {
+            format!(
+                "This sound can't be saved now. {HOURS_GONE} The rest of the sound is kept, and \
+                 offered again at the next start. To save it all, put the take's folder back \
+                 first: {}",
+                from.display()
+            )
+        })
+    }
+
     /// Refuse a save, saying why, when hours the session kept in its take
     /// alone are gone with it (Desmond on #2046): it can't be saved whole
     /// anywhere, and a save would fail part way. The first line is short

@@ -113,6 +113,7 @@ impl TimegrapherApp {
                 self.confirm = None;
                 self.station_removing = None;
                 self.bench.test.guided_after_ask = None;
+                self.bench.recording.after_ask.clear();
                 return;
             }
             None => return,
@@ -183,6 +184,8 @@ impl TimegrapherApp {
             && self.watch_takes_dir().is_some();
         if let Some(fault) = fault {
             fault.to_string()
+        } else if let Some(left) = self.rest_left_text() {
+            left
         } else if masks {
             "Changes to the masked stretches or positions haven't been saved to the \
              recording's session file and will be thrown away."
@@ -290,6 +293,8 @@ impl TimegrapherApp {
             " The take keeps all it has recorded.".to_string()
         } else if self.quick_unsaved() {
             " The Quick Listen sound hasn't been saved and will be thrown away.".to_string()
+        } else if let Some(left) = self.rest_left_text() {
+            format!(" {left}")
         } else if self.exit_keeps(false) {
             format!(" The {unsaved} of sound not saved is offered again at the next start.")
         } else if self.unsaved_s() > 0.0 {
@@ -362,6 +367,7 @@ impl TimegrapherApp {
             self.confirm = None;
             self.station_removing = None;
             self.bench.test.guided_after_ask = None;
+            self.bench.recording.after_ask.clear();
         }
     }
 

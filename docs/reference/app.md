@@ -1544,7 +1544,8 @@ test in Compare With (or, from a file, **From a File…** there, or **Load
 Full Wind…** with no watch; a take picked there is read at its
 own beat rate, never the Bench's, and at the lift on show where it is of
 the same watch, kept in its folder or named for it; a take of another
-watch keeps its own lift, core `library::beside_settings`, #2879): the
+watch keeps its own lift, core `library::beside_settings`, #2879; read
+again once that lift changes or the take is saved with other masks, #2915): the
 pane shows those results as
 a Full Wind table with when that test began, the watch and the calibre,
 its rows in the order the next test runs them (under another table, in
@@ -1732,7 +1733,8 @@ Listen card's wind is left as it is. Compare With lists **None**, then the
 watch's Dynamic Poise takes at the other wind, newest first, any age, each
 read in the background as its own table reads it, at its own beat rate,
 never the Bench's, and at the lift of the take on show where it is of the
-same watch (core `library::beside_settings`, #2879), and labelled by core's
+same watch (core `library::beside_settings`, #2879), and again once that
+lift, the take's session file or its wind changes (#4028), and labelled by core's
 `poise_picture::test_labels` ("2026-11-29 10.02 · 8 positions · 258–268°",
 stepping down to the name, then the time, where the toolbar is narrow);
 a take kept before Wind was kept is listed at either. Under a separator,
@@ -2595,7 +2597,8 @@ the File menu (Ctrl+S, Cmd+S on a Mac) writes them, and New Session, opening
 another recording, a take of a watch, the Listen icon on the Listen card,
 the Positions Test pane's Start Test, or quitting asks first when they've
 changed; they stay on show until
-listening starts. On a take it changes only `masked` on the session file's
+listening starts, and one painted while the microphone opens is asked about
+once it has (#4025). On a take it changes only `masked` on the session file's
 entries for what was opened, written whole through a file beside it;
 comments and everything else stay as they were. A lone file, or a folder
 with no session file, gets a new `session.toml` with what saving a take
@@ -3831,7 +3834,10 @@ or moved or changed outside the app), Listen starts a new take, and
 Save…, Save As…, Save Again, Keep Analysis Only and Keep in a Watch… are
 refused. The status bar reads "This sound can't be saved…", and a click
 on it shows the reason under that line: "Its earlier part was kept only
-in its take, and the take no longer holds it." Keep in a Watch… > New Watch…
+in its take, and the take no longer holds it." The sound since is never
+thrown away then, whatever is answered: it is kept for the next start to
+offer back, and the question before it goes says so, and which folder to put
+back to save it all (#4033). Keep in a Watch… > New Watch…
 refuses before its form opens, not after it is filled in. The message names the take and offers **Open Take** (the take
 itself, opened where it is), **Delete Copy…** (asking first, and saying
 that only those last seconds are lost) and **Later**. If that take has

@@ -9,9 +9,16 @@ use timegrapher_core::session::Manifest;
 use timegrapher_core::stand::note::{self, StandNote};
 use timegrapher_core::take;
 
+/// What a take is read on: its session file as it was, the lift on show
+/// with whether it is known, and its hours since full wind. Any of them
+/// otherwise, it is read again (#4028, #2915).
+pub(super) type Basis = (poise_pane::Stamp, (f64, bool), Option<f64>);
+
 /// A take being read to compare with, and its folder's name.
 pub(super) struct Reading {
     pub(super) name: String,
+    /// The take, and what it is read on: none for a test's own read.
+    of: Option<(PathBuf, Basis)>,
     rx: Receiver<Result<guided::FullWind, String>>,
 }
 
@@ -30,6 +37,7 @@ impl Reading {
             tx,
             Self {
                 name: name.into(),
+                of: None,
                 rx,
             },
         )
@@ -261,6 +269,7 @@ impl TimegrapherApp {
         }
         self.bench.test.guided_earlier = earlier;
         self.bench.test.guided_earlier_file = file;
+        self.bench.test.compare_read = None;
     }
 
     /// Compare With's work on every frame, whichever panes show: a take
@@ -269,6 +278,7 @@ impl TimegrapherApp {
     /// than the one picked now is searched for again.
     pub(super) fn compare_with_each_frame(&mut self, ctx: &egui::Context) {
         self.poll_compare_take();
+        self.compare_take_again();
         if self.bench.test.compare_take.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
@@ -278,10 +288,36 @@ impl TimegrapherApp {
         }
     }
 
+    /// What the take in `dir` is read on now.
+    pub(super) fn read_basis(&self, dir: &Path) -> Basis {
+        let wind_h = self.open_watch().and_then(|e| {
+            let t = e.takes.iter().find(|t| e.take_dir(t) == dir);
+            t.and_then(|t| t.wind_h)
+        });
+        let file = dir.join(take::MANIFEST);
+        let lift = (self.bench.take.lift_deg, self.lift_known());
+        (poise_pane::stamp(&file), lift, wind_h)
+    }
+
+    /// Read the take set against again once it would be read on anything
+    /// else: another lift on show, or a mask saved in it (#2915). Not one
+    /// moved or deleted since, nor while a test runs against it.
+    fn compare_take_again(&mut self) {
+        let changed = self.bench.test.compare_read.as_ref().filter(|(dir, was)| {
+            let now = self.read_basis(dir);
+            now.0.is_some() && now != *was
+        });
+        if let Some((dir, _)) = changed.cloned().filter(|_| !self.guided_running()) {
+            self.bench.test.compare_read = None;
+            self.read_compare_take(dir);
+        }
+    }
+
     /// Read the take in `dir` to compare with, in the background, with
     /// its own beat rate, never the Bench's, and the lift on show where it
     /// is of the same watch (core `library::beside_settings`, #2879).
     pub(super) fn read_compare_take(&mut self, dir: PathBuf) {
+        let of = Some((dir.clone(), self.read_basis(&dir)));
         let file = dir.join(take::MANIFEST);
         let m: Manifest = match std::fs::read_to_string(&file)
             .map_err(|e| e.to_string())
@@ -315,7 +351,7 @@ impl TimegrapherApp {
         if self.open_watch().is_none() {
             self.info_msg(reading_words(&name));
         }
-        self.bench.test.compare_take = Some(Reading { name, rx });
+        self.bench.test.compare_take = Some(Reading { name, of, rx });
     }
 
     /// The take being read to compare with, once read: set against, or
@@ -329,10 +365,13 @@ impl TimegrapherApp {
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => Err("its reading stopped".into()),
         };
-        let name = r.name.clone();
+        let (name, of) = (r.name.clone(), r.of.clone());
         self.bench.test.compare_take = None;
         match read {
-            Ok(full) => self.full_wind_loaded(full, &name),
+            Ok(full) => {
+                self.full_wind_loaded(full, &name);
+                self.bench.test.compare_read = of;
+            }
             Err(e) => self.error(format!(
                 "Couldn't read the take {name} to compare with: {e}"
             )),

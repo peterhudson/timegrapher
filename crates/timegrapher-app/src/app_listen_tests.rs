@@ -1815,6 +1815,64 @@ fn a_take_deleted_with_its_hours_while_recorded_into_cant_be_saved() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A take's folder moved while it is recorded into, an hour in it alone:
+/// whatever the question before the rest of the sound goes is answered,
+/// the rest is kept for the next start to offer back, and the question
+/// says so and where the folder goes back to (#4033). Before, Don't Save
+/// and Quit Without Saving deleted it, and nothing else could be pressed.
+/// Put back, it saves, and an answer lets it go as ever.
+#[test]
+fn the_rest_of_a_take_moved_while_recorded_into_is_never_thrown_away() {
+    type End = fn(&mut TimegrapherApp);
+    let dont_save: End = |a| {
+        a.may_let_go();
+        a.reset_session(48000, "another".into())
+    };
+    let quit: End = |a| a.bench_exit(true);
+    for (tag, end, back) in [
+        ("dont-save", dont_save, false),
+        ("quit", quit, false),
+        ("back-dont-save", dont_save, true),
+        ("back-quit", quit, true),
+    ] {
+        let (mut app, base, take, _tx) = recording_into_its_take(&format!("rest-{tag}"), |r| {
+            r.write(&silence(2, 100)).unwrap();
+            r.pause().unwrap();
+            r.resume("test");
+        });
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while app.bench.session.recorder.as_ref().unwrap().releasing() {
+            assert!(std::time::Instant::now() < until, "let go in time");
+            app.tidy_recording();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let aside = base.join("aside");
+        std::fs::rename(&take, &aside).unwrap();
+        let r = app.bench.session.recorder.as_mut().unwrap();
+        r.write(&silence(6, 300)).unwrap();
+        app.stop_listening();
+        app.wait_for_save();
+        window_back(&mut app);
+        assert!(app.needs_save_confirmation(), "{tag}: asked");
+        let said = app.confirm_text(None, false, false);
+        assert!(said.ends_with(&take.display().to_string()), "{said}");
+        assert!(said.contains("is kept, and offered again"), "{said}");
+        assert!(app.close_bench_text().contains(&said), "Remove Station");
+        if back {
+            std::fs::rename(&aside, &take).unwrap();
+            window_back(&mut app);
+            app.save_again();
+            app.wait_for_save();
+            assert!(!app.needs_save_confirmation(), "{:?}", app.message);
+        }
+        end(&mut app);
+        let found = unsaved::kept_sounds(&base.join("unsaved"));
+        let partial: Vec<_> = found.iter().map(|k| k.partial).collect();
+        assert_eq!(partial, vec![true; usize::from(!back)], "{tag}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 /// Hugh 4 and Trevor on #2060: saved into another folder after an hour
 /// went to the first take alone, the first take deleted leaves the sound
 /// whole where it was saved last: "Saved", and saved again there with no

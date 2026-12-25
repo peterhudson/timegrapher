@@ -491,14 +491,15 @@ impl TimegrapherApp {
     /// Whether [`Self::bench_exit`] keeps the bench on show's sound not
     /// saved for the next start to offer back, rather than throwing it
     /// away: more than 5 s of it, or any its take's last save couldn't add
-    /// (#3897), not a Quick Listen's, and not answered.
+    /// (#3897), not a Quick Listen's, and not answered; or the rest of a
+    /// take whose hours are gone, which no answer could save (#4033).
     /// The question before a tab closes says the same ([`Self::close_bench_text`]).
     pub(super) fn exit_keeps(&self, answered: bool) -> bool {
         let least = match self.bench.session.saved_to() {
             Some(_) => 0.0,
             None => 5.0,
         };
-        !answered && self.unsaved_s() > least && !self.quick_unsaved()
+        self.rest_left().is_some() || !answered && self.unsaved_s() > least && !self.quick_unsaved()
     }
 
     /// Each bench's figures for a soak note, in tab order, taking the

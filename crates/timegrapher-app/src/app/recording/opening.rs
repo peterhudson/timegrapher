@@ -68,6 +68,7 @@ impl TimegrapherApp {
         if self.refuse_mic() {
             return;
         }
+        self.bench.recording.marks_at_listen = Some(self.marks_now());
         let device = self.bench.recording.device.clone();
         #[cfg(test)]
         if HOLD_OPEN.with(std::cell::Cell::get) {
@@ -200,17 +201,47 @@ impl TimegrapherApp {
         let Some(o) = self.bench.recording.opening_input.take() else {
             return;
         };
-        self.bench.test.ready_while_opening = None;
+        let ready = self.bench.test.ready_while_opening.take();
         if self.message.as_ref().is_some_and(|m| m.0 == OPENING_TEXT) {
             self.message = None;
         }
-        match (answer.and_then(|r| r), o.open_for) {
+        let answer = answer.and_then(|r| r);
+        // A mask or position painted since Listen was pressed is asked about
+        // now, the input let go meanwhile (#4025).
+        let was = self.bench.recording.marks_at_listen.take();
+        let painted = self.marks_unsaved() && was.is_some_and(|m| m != self.marks_now());
+        if painted && answer.is_ok() {
+            self.bench.recording.capture = answer.ok();
+            self.release_capture();
+            self.confirm = Some(Confirm::Microphone);
+            self.bench.recording.after_ask = o.then;
+            self.bench.test.test_ready = ready.or(self.bench.test.test_ready.take());
+            return;
+        }
+        match (answer, o.open_for) {
             (Ok(c), OpenFor::Start(clocks)) => self.started(c, o.device.as_deref(), &clocks),
             (Ok(c), OpenFor::Resume) => self.resumed(c, o.device.as_deref()),
             (Err(e), _) => self.input_failed(&e),
         }
         for then in o.then {
             then(self);
+        }
+    }
+
+    /// The masks and the painted positions of what is on show.
+    fn marks_now(&self) -> (Vec<(f64, f64)>, Layers) {
+        (self.bench.take.masked.clone(), self.positions_now())
+    }
+
+    /// What waited on an input let go to ask about masks waits on the one
+    /// opening now (#4025).
+    pub(in crate::app) fn after_ask_opened(&mut self) {
+        let then = std::mem::take(&mut self.bench.recording.after_ask);
+        if !then.is_empty() && self.opening_input() {
+            self.bench.test.ready_while_opening = self.bench.test.test_ready.take();
+        }
+        for then in then {
+            self.when_opened(then);
         }
     }
 

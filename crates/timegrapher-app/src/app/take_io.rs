@@ -174,7 +174,10 @@ impl TimegrapherApp {
         self.bench.take.masks_let_go = true;
         match self.bench.test.guided_after_ask.take() {
             Some((kind, half)) => self.start_guided_test(kind, half),
-            None => self.start_microphone(),
+            None => {
+                self.start_microphone();
+                self.after_ask_opened();
+            }
         }
         self.bench.take.masks_let_go = false;
     }

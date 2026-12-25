@@ -283,6 +283,44 @@ fn a_take_of_watches_asked_about_leaves_the_microphones_session() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A mask painted on the recording on show while the microphone opens is
+/// asked about before listening lets it go, and what waited on the
+/// microphone waits for the answer (#4025).
+#[test]
+fn a_mask_painted_while_the_microphone_opens_is_asked_about() {
+    use super::recording::opening::HOLD_OPEN;
+    let base = std::env::temp_dir().join(format!("otg-mask-opening-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mut app = opened_recording(&base, "a_DU.wav", 30.0);
+    HOLD_OPEN.with(|h| h.set(true));
+    app.start_microphone();
+    app.when_opened(|a| a.info_msg("what waited".into()));
+    app.bench.test.ready_while_opening = Some(NewTake::Positions);
+    assert!(app.opening_input() && app.confirm.is_none());
+    app.mask(10.0, 14.0);
+    let (capture, _tx) = quiet_input(&base);
+    app.opened_with(capture);
+    assert_eq!(app.confirm, Some(Confirm::Microphone));
+    assert!(!app.running() && !app.opening_input() && app.marks_unsaved());
+    assert_eq!(app.bench.take.masked, [(10.0, 14.0)]);
+    assert_eq!(app.message, None);
+    // The test whose Start Test waited is set up again, for Cancel.
+    assert_eq!(app.bench.test.test_ready, Some(NewTake::Positions));
+    // Don't Save: it opens again, and listens.
+    app.confirm = None;
+    app.listen_after_ask();
+    assert_eq!(app.bench.test.test_ready, None);
+    let (capture, _tx) = quiet_input(&base);
+    app.opened_with(capture);
+    HOLD_OPEN.with(|h| h.set(false));
+    assert!(app.running() && app.confirm.is_none());
+    assert_eq!(app.bench.take.masked, []);
+    assert_eq!(app.message.as_ref().unwrap().0, "what waited");
+    app.stop_listening();
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// An unsaved take found at the start, opened over unsaved sound, asks
 /// first, and leaves the microphone's session on the strip too (#3576).
 #[test]

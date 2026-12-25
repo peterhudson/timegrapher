@@ -785,3 +785,48 @@ fn a_plans_dynamic_poise_takes_no_wind_from_its_pane() {
     let st = &b.app.bench.test.poise_compare;
     assert!(st.let_down && st.picked.is_some(), "the pane's own stay");
 }
+
+/// A mask saved in the take compared with, once it is read or while it is,
+/// and another lift on show, are in the next comparison (#4028, #2915).
+#[test]
+fn a_take_compared_with_is_read_again_once_changed() {
+    let stops = &guided::Kind::Poise.order()[..3];
+    let (mut app, base) = crate::app::poise_tests::saved_and_opened("read-again", stops);
+    let take = app.take_on_show().expect("opened");
+    crate::app::poise_tests::keep_watch_and_lift(&take, "W", 49.0);
+    app.bench.take.watch = "W".into();
+    let ctx = egui::Context::default();
+    let land = |app: &mut TimegrapherApp| {
+        app.poise_read(&ctx, take.clone());
+        let began = std::time::Instant::now();
+        while !app.bench.test.poise_compare.read.contains_key(&take) {
+            assert!(began.elapsed().as_secs() < 300, "never read");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            app.poise_poll();
+        }
+        let read = &app.bench.test.poise_compare.read[&take];
+        let m = &read.as_ref().unwrap().readings[0].measurement;
+        (m.masked_s, m.amplitude_deg.unwrap())
+    };
+    let (masked, amplitude) = land(&mut app);
+    assert_eq!(masked, 0.0);
+    let text = std::fs::read_to_string(take.join(timegrapher_core::take::MANIFEST)).unwrap();
+    let m: timegrapher_core::session::Manifest = toml::from_str(&text).unwrap();
+    let at = m.recordings[0].start_s.unwrap_or(0.0);
+    app.mask(at + 2.0, at + 7.0);
+    app.save_marks();
+    assert!(!app.marks_unsaved(), "{:?}", app.message);
+    let near = |masked: f64, want: f64| assert!((masked - want).abs() < 0.1, "{masked}");
+    near(land(&mut app).0, 5.0);
+    // While it is read.
+    app.bench.test.poise_compare.read.clear();
+    app.poise_read(&ctx, take.clone());
+    app.mask(at + 7.0, at + 9.0);
+    app.save_marks();
+    land(&mut app);
+    near(land(&mut app).0, 7.0);
+    app.set_lift(app.bench.take.lift_deg - 7.0);
+    let now = land(&mut app).1;
+    assert!(now < amplitude - 10.0, "{now} from {amplitude}");
+    let _ = std::fs::remove_dir_all(&base);
+}
