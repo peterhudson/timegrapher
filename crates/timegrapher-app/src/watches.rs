@@ -1200,7 +1200,7 @@ fn means_hover(n: usize, over: [(usize, bool); 2]) -> String {
 /// results to open (#3652).
 const COMPLICATION_PART: &str =
     "The test was stopped before all three of its stretches, off, on and off, were measured, so \
-     it has no results.";
+     it has no On less Off.";
 
 /// The hover's words for a test whose figures are part by part in its
 /// take, `by` ("hour by hour", "with the complication off and on"): one format for each
