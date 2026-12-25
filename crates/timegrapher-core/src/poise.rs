@@ -325,8 +325,8 @@ pub struct ShortPool {
     pub values: usize,
     pub needed: usize,
     pub stops: usize,
-    /// The fewest stops that share a recording, and so its pool.
-    pub share: usize,
+    /// Whether the stops are in one recording, and so share its pool.
+    pub one_take: bool,
     pub stop_s: f64,
     /// The fewest any one stop holds.
     pub fewest: usize,
@@ -372,35 +372,30 @@ impl ShortPool {
         // its count is its own, and each stop needs the windows for its own
         // least and its share of the pool's, wherever it falls on their
         // grid. The pool is a recording's own, so stops measured in
-        // recordings of their own don't fill it together. Stops of one
-        // recording have one count and don't overlap in time: of those with
-        // a count, the most at one moment are its recordings (Norm on
-        // #2963). The length serves the recording with fewest stops.
-        let share = |&(values, ..): &(usize, f64, f64)| {
-            let alike: Vec<_> = held.iter().filter(|h| h.0 == values).collect();
-            let at = |t: f64| alike.iter().filter(|h| h.1 <= t && t < h.2).count();
-            let recordings = alike.iter().map(|h| at(h.1)).fold(1, usize::max);
-            alike.len() / recordings
-        };
-        let share = held.iter().map(share).min()?;
+        // recordings of their own don't fill it together. Those of one take
+        // have one count and don't overlap in time (Norm on #2963).
+        held.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let one_take = held
+            .windows(2)
+            .all(|w| w[0].0 == w[1].0 && w[0].2 <= w[1].1);
         let values = held.iter().map(|h| h.0).min()?;
         let stops = held.len();
         Some(ShortPool {
             values,
             needed: MIN_NOISE_VALUES,
             stops,
-            share,
-            stop_s: Self::stop_s(share),
+            one_take,
+            stop_s: Self::stop_s(if one_take { stops } else { 1 }),
             fewest,
             reason: if few { NoPm::TooFew } else { NoPm::PoolShort },
         })
     }
 
-    /// How long each stop is measured for a ± where `share` of them are in
+    /// How long each stop is measured for a ± where `stops` of them are in
     /// one recording, seconds.
-    fn stop_s(share: usize) -> f64 {
+    fn stop_s(stops: usize) -> f64 {
         use crate::confidence::{rate_span_of, rate_windows_for, MIN_NOISE_VALUES, MIN_VALUES};
-        let pool = rate_windows_for(MIN_NOISE_VALUES).div_ceil(share);
+        let pool = rate_windows_for(MIN_NOISE_VALUES).div_ceil(stops);
         rate_span_of(rate_windows_for(MIN_VALUES).max(pool))
     }
 
@@ -418,7 +413,7 @@ impl ShortPool {
         use crate::confidence::{NoPm, MIN_VALUES};
         let length = crate::figure_text::duration_text(self.stop_s);
         let (stops, values, needed) = (self.stops, self.values, self.needed);
-        if self.share < stops && values < needed {
+        if !self.one_take && values < needed {
             let one = crate::figure_text::duration_text(Self::stop_s(stops));
             return format!(
                 "The shortest recording holds {values} of the {needed} rate readings a ± needs, \

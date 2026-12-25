@@ -2163,8 +2163,10 @@ fn poise_of_takes(
         .chunks(in_take)
         .flat_map(|held| rows_of_take(stop_s, off, held))
         .collect();
+    // Last held first: the table's order needn't be the take's.
     let read = || {
         rows.iter()
+            .rev()
             .filter_map(|r| Some((r.position, r.measurement.as_ref()?)))
     };
     let windows = read().map(|(_, m)| m.coverage.rate.windows_used).sum();
@@ -2257,79 +2259,70 @@ fn poise_stops_too_short_for_a_rate_pm_say_why() {
     );
 }
 
-/// Stops in recordings of their own hold their rate readings apart, so
-/// the length named is what each recording's own stops need: 305 s where
-/// each stop is a recording, 85 s where four share one (#2963, Norm). At
-/// that length each has its ±, and the length named for one take is the
-/// one [`poise_stops_too_short_for_a_rate_pm_say_why`] names.
+/// Stops in more than one recording hold their rate readings apart, so
+/// the length named is what a stop alone in its recording needs, 305 s,
+/// and beside it the length in one take, which
+/// [`poise_stops_too_short_for_a_rate_pm_say_why`] names. At 305 s each has
+/// its ±. All in one take, however short, keep their own words (#2963,
+/// Norm).
 #[test]
 fn poise_stops_in_recordings_of_their_own_name_their_own_length() {
-    let reads = [
-        (200.0, 1),
-        (305.0, 1),
-        (60.0, 4),
-        (85.0, 4),
-        (30.0, 1),
-        (10.0, 8),
-    ];
+    let reads = [(200.0, 1), (30.0, 1), (60.0, 4), (305.0, 1), (10.0, 8)];
     let fits = timegrapher_core::cores::on_every_core(&reads, |&(stop_s, in_take)| {
         poise_of_takes(stop_s, 2.5, in_take).0
     });
-    for (fit, (values, share, length)) in [(&fits[0], (22, 1, "5:05")), (&fits[2], (20, 4, "85 s"))]
-    {
+    for fit in &fits[..3] {
         let pool = fit.rate_pool.expect("the reason");
-        assert_eq!((pool.values, pool.share), (values, share), "{}", fit.text);
+        assert_eq!((pool.one_take, pool.stop_s), (false, 305.0), "{}", fit.text);
         let why = format!(
-            ", with no ±, so no fastest hour. The shortest recording holds {values} of the 30 \
-             rate readings a ± needs, which {length} measured at each position would give, or \
-             50 s at each in one take."
+            ", with no ±, so no fastest hour. The shortest recording holds {} of the 30 rate \
+             readings a ± needs, which 5:05 measured at each position would give, or 50 s at \
+             each in one take.",
+            pool.values
         );
         assert!(after_size(&fit.text).starts_with(&why), "{}", fit.text);
     }
-    // Short stops, whose pool holds readings from beside them too: each its
-    // own recording, and all in one take, which keeps its own words.
-    let (apart, one_take) = (&fits[4], &fits[5]);
-    let pool = apart.rate_pool.expect("the reason");
-    assert_eq!((pool.share, pool.stop_s), (1, 305.0), "{}", apart.text);
-    let pool = one_take.rate_pool.expect("the reason");
-    assert_eq!((pool.share, pool.stop_s), (8, 50.0), "{}", one_take.text);
+    assert_eq!(fits[0].rate_pool.map(|p| p.values), Some(22));
+    assert!(fits[3].wave.size.se.is_some(), "{}", fits[3].text);
+    assert_eq!(fits[3].rate_pool, None);
+    let pool = fits[4].rate_pool.expect("the reason");
+    assert_eq!((pool.one_take, pool.stop_s), (true, 50.0));
     assert!(
-        one_take.text.contains("The 8 positions hold"),
+        fits[4].text.contains("The 8 positions hold"),
         "{}",
-        one_take.text
+        fits[4].text
     );
-    for fit in [&fits[1], &fits[3]] {
-        assert!(fit.wave.size.se.is_some(), "{}", fit.text);
-        assert_eq!(fit.rate_pool, None);
-    }
 }
 
-/// Recordings of different lengths, or holding different numbers of
-/// stops, are told the length that serves the stop most alone, whichever
-/// recording holds the fewest readings (#2963; Felix 88 on 7 and 1).
+/// Seven stops in one take and the eighth alone are not one take, though
+/// none overlap in time: their counts differ, and the fewer is the one
+/// named (#2963; Felix 88, Vernon 416).
 #[test]
-fn unlike_recordings_name_the_length_the_stop_most_alone_needs() {
-    let share = |first: usize, first_s: f64, in_take: usize, rest_s: f64| {
-        let (a, b) = Position::UPRIGHT.split_at(first);
-        let mut rows = rows_of_take(first_s, 0.0, a);
-        rows.extend(b.chunks(in_take).flat_map(|p| rows_of_take(rest_s, 0.0, p)));
-        let read = rows
-            .iter()
-            .filter_map(|r| Some((r.position, r.measurement.as_ref()?)));
-        let fit = timegrapher_core::poise::shown_fit(read).expect("eight stops fit");
-        let pool = fit.rate_pool.expect("the reason");
-        (pool.values, pool.share, pool.stop_s)
-    };
-    // One long, seven short, each its own.
-    let (_, alone, length) = share(1, 400.0, 1, 60.0);
-    assert_eq!((alone, length), (1, 305.0));
-    // Seven in one and the eighth alone: the eighth's readings the fewer,
-    // then the seven's.
-    let (eighth, alone, length) = share(7, 45.0, 1, 200.0);
-    assert_eq!((alone, length), (1, 305.0));
-    let (seven, alone, length) = share(7, 30.0, 1, 200.0);
-    assert_eq!((alone, length), (1, 305.0));
-    assert!(seven < eighth, "{seven} {eighth}");
+fn seven_stops_in_one_take_and_one_alone_are_not_one_take() {
+    let (seven, alone) = Position::UPRIGHT.split_at(7);
+    let mut rows = rows_of_take(45.0, 0.0, seven);
+    let from = 7.0 * 60.0;
+    rows.extend(rows_of_take(200.0, 0.0, alone));
+    let mut read: Vec<_> = rows
+        .iter()
+        .filter_map(|r| Some((r.position, r.measurement.clone()?)))
+        .collect();
+    let counts: Vec<usize> = read
+        .iter()
+        .map(|(_, m)| m.confidence.expect("heard").rate_pool_values)
+        .collect();
+    assert!(counts[7] < counts[0], "{counts:?}");
+    let eighth = &mut read[7].1;
+    (eighth.start_s, eighth.end_s) = (eighth.start_s + from, eighth.end_s + from);
+    let fit = timegrapher_core::poise::shown_fit(read.iter().map(|(p, m)| (*p, m)))
+        .expect("eight stops fit");
+    let pool = fit.rate_pool.expect("the reason");
+    assert_eq!(
+        (pool.values, pool.one_take, pool.stop_s),
+        (counts[7], false, 305.0),
+        "{}",
+        fit.text
+    );
 }
 
 /// Stops that start off the 5 s window grid, as a live test's do, hold one

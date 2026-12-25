@@ -963,8 +963,8 @@ fn a_short_stop_in_a_full_recording_is_said_to_be_the_short_one() {
         values: 40,
         needed: 30,
         stops: 8,
-        share: 4,
-        stop_s: 85.0,
+        one_take: false,
+        stop_s: 305.0,
         fewest: 2,
         reason: crate::confidence::NoPm::TooFew,
     };
