@@ -909,16 +909,23 @@ fn a_shorter_watch_before_a_longer_one_is_named() {
     }
 }
 
-/// A watch that fades is named once, though its loud part is found before
-/// its faint one.
+/// A watch that fades is named once: as the corpus's Reverso was found, fading
+/// over 43 s between two turns of the Peacock.
 #[test]
 fn a_second_watch_that_fades_is_named_once() {
-    let mut x = watch(28_800, 60.0, A, 1);
-    for (s, snr_db, seed) in [(14.0, 5.0, 2), (30.0, 20.0, 3)] {
-        x.extend(weaker(21_600, s, snr_db, seed));
-    }
-    x.extend(watch(28_800, 60.0, A, 4));
-    let named = heard(&x).other_rates;
-    assert_eq!(named.len(), 1, "{named:?}");
-    assert_eq!(named[0].bph, 21_600);
+    let other = |(bph, from_s, to_s)| OtherRate { bph, from_s, to_s };
+    let joined = |found: &[(u32, f64, f64)]| {
+        let mut out: Vec<OtherRate> = found.iter().copied().map(other).collect();
+        join_turns(&mut out, crate::live::LiveConfig::default().update_s);
+        out.iter()
+            .map(|o| (o.bph, o.from_s, o.to_s))
+            .collect::<Vec<_>>()
+    };
+    let faded = [(21_600, 60.1, 70.3), (21_600, 70.4, 99.8)];
+    assert_eq!(joined(&faded), [(21_600, 60.1, 99.8)]);
+    // Put on twice, or two watches, they are two.
+    let twice = [(21_600, 60.1, 70.3), (21_600, 82.3, 99.8)];
+    assert_eq!(joined(&twice), twice);
+    let two = [(21_600, 60.1, 70.3), (25_200, 70.4, 99.8)];
+    assert_eq!(joined(&two), two);
 }

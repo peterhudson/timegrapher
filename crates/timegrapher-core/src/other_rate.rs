@@ -187,20 +187,25 @@ pub(crate) fn find(
         }
     }
     out.sort_by(|a, b| a.from_s.total_cmp(&b.from_s));
-    // One watch found in two turns is one: less than a pass of live's
-    // between them.
-    out.dedup_by(|b, a| {
-        let one = a.bph == b.bph && b.from_s - a.to_s < live.update_s;
-        if one {
-            a.to_s = a.to_s.max(b.to_s);
-        }
-        one
-    });
+    join_turns(&mut out, live.update_s);
     // Read on into the next watch, one ends where that one starts.
     for i in 1..out.len() {
         out[i - 1].to_s = out[i - 1].to_s.min(out[i].from_s);
     }
     Ok(out)
+}
+
+/// One watch found in two turns, in order in `out`, is one: less than
+/// `pass_s` between them. A watch that fades is found from where Auto locks on
+/// to it, and then before that (Norm 268 on #4151).
+fn join_turns(out: &mut Vec<OtherRate>, pass_s: f64) {
+    out.dedup_by(|b, a| {
+        let one = a.bph == b.bph && b.from_s - a.to_s < pass_s;
+        if one {
+            a.to_s = a.to_s.max(b.to_s);
+        }
+        one
+    });
 }
 
 impl OtherRate {
