@@ -563,17 +563,11 @@ fn only_a_watch_that_moved_loses_its_positions_with_an_hour() {
     }
 }
 
-/// A saved take of four hours, each in a position of its own and at its own
-/// rate, its third hour's file gone: the positions before it are read on
-/// their own sound, those after it aren't shown, and the app says why
-/// (#4254). Nothing is saved over its times, and with the file put back it
-/// is as it was. With its first gone too, it is in none.
-#[test]
-fn a_position_after_an_hour_gone_is_not_shown_on_anothers_sound() {
-    let base = std::env::temp_dir().join(format!("tg-app-hour-gone-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&base);
+/// A take of four "hours" recorded into `base`, each in a position of its
+/// own and at its own rate: its folder, and its session file as written.
+fn four_hours(base: &Path) -> (PathBuf, Manifest, String) {
     let app = TimegrapherApp::with_devices(Vec::new(), None);
-    let mut r = Recorder::start(&base, app.info("test", 48_000, 16)).unwrap();
+    let mut r = Recorder::start(base, app.info("test", 48_000, 16)).unwrap();
     let began = std::time::SystemTime::now();
     let mut at = 0;
     for (i, rate) in [5.0, 60.0, -90.0, 150.0].into_iter().enumerate() {
@@ -610,6 +604,19 @@ fn a_position_after_an_hour_gone_is_not_shown_on_anothers_sound() {
         .collect();
     let listed = toml::to_string(&m).unwrap();
     std::fs::write(dir.join(MANIFEST), &listed).unwrap();
+    (dir, m, listed)
+}
+
+/// A saved take of four hours, each in a position of its own and at its own
+/// rate, its third hour's file gone: the positions before it are read on
+/// their own sound, those after it aren't shown, and the app says why
+/// (#4254). Nothing is saved over its times, and with the file put back it
+/// is as it was. With its first gone too, it is in none.
+#[test]
+fn a_position_after_an_hour_gone_is_not_shown_on_anothers_sound() {
+    let base = std::env::temp_dir().join(format!("tg-app-hour-gone-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (dir, m, listed) = four_hours(&base);
     let open = || {
         let mut again = TimegrapherApp::with_devices(Vec::new(), None);
         again.start_batch(&dir);
