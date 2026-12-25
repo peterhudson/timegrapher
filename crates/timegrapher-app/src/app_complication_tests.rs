@@ -131,6 +131,8 @@ fn a_complication_test_finds_the_drop_with_it_on() {
     let kept = app.complication_test().expect("the table stays");
     let readings = kept.readings.as_ref().unwrap();
     assert_eq!(readings.len(), 3);
+    let of: Vec<_> = readings.iter().map(|r| r.complication).collect();
+    assert_eq!(of, complication::ORDER.map(Some));
     let m: Vec<_> = readings.iter().map(|r| r.measurement.clone()).collect();
     let amp = complication::change(SeriesKind::Amplitude, &m).unwrap();
     assert!(

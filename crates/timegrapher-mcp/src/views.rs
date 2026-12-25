@@ -1396,6 +1396,17 @@ mod tests {
                 { "beat_error_max": "0.04" }, { "beat_error_max": null }, { "beat_error_max": null },
             ] }))
         );
+        // A Complication Test's take also gives each reading's ±, as
+        // `analyze` does (#3945).
+        let test = json!({ "schema": "timegrapher.session/6",
+            "readings": [{ "measurement": { "confidence": { "rate": { "se": 1.24 } } } }],
+            "report": { "states": [], "complication": { "test": "whole" } } });
+        assert_eq!(
+            pm_texts(&test),
+            Some(json!({ "states": [], "readings": [
+                { "rate": "1.3", "amplitude": null, "beat_error": null, "digits": digits(1, 0, 2) },
+            ] }))
+        );
     }
 
     #[test]

@@ -157,6 +157,8 @@ fn a_whole_test_gives_on_less_off_and_names_each_reading() {
     // Said before the readings, in the text and the page, a row for each.
     let text = said(&root.0, &[]);
     assert!(text.find(note(&doc)) < text.find("Position  "), "{text}");
+    // No states, so no blank line for them before the findings.
+    assert!(!text.contains("\n\n\n"), "{text}");
     let page = std::fs::read_to_string(out.join("report.html")).unwrap();
     assert!(page.replace("&#39;", "'").contains(note(&doc)), "{page}");
     assert!(!page.contains("Characteristic values"), "{page}");
