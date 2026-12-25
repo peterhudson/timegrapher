@@ -905,6 +905,7 @@ fn a_slide_is_drifting() {
         &Config::default(),
     );
     assert_eq!(s.lead, Lead::Drifting, "{}", s.headline);
+    assert!(!s.headline.contains("also"), "{}", s.headline);
     assert!((s.trend.unwrap().per_hour + 10.0).abs() < 1.0);
 }
 
