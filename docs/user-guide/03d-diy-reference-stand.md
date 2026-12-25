@@ -23,9 +23,10 @@ front. In the app, drag it to turn it.
 | **Controller** | 1 | 5 to 12 | Waveshare Serial Bus Servo Driver Board, [Bus Servo Adapter (A), SKU 25514](https://www.waveshare.com/product/modules/motors-servos/drivers/bus-servo-adapter-a.htm). One board drives both servos on one chained cable. |
 | **Brackets** | One ZJZH-0007, two ZJZH-0008 | 18 | Aluminium brackets for the STS3215, usually sold as a pack of one each of ZJZH-0007, 0008 and 0009, so buy [two packs](https://www.amazon.ca/dp/B0GVLSJ6TG). If you can't find them, have them made from these [CAD files on GrabCAD](https://grabcad.com/library/u_shaped-brackets-for-feetech-sts3215-1). |
 | **Power supply** | 1 | 22 | 12 V, at least 3 A, with a 5.5 × 2.1 mm plug, positive in the centre, such as [Pololu's](https://www.pololu.com/product/1774). Each servo can draw up to 2.7 A when it stalls. |
-| **Spacers and M6 hardware** | | 25 to 45 | Spacers 44 mm tall in all, such as two of 22 mm; an M6 × 110 mm bolt and a nut, for the riser; a short M6 bolt, such as 10 mm, for the silver tube. The price is for small packs; single pieces cost less. |
+| **Spacers and M6 hardware** | | | Spacers 44 mm tall in all, such as two of 22 mm; an M6 × 110 mm bolt and a nut, for the riser; a short M6 bolt, such as 10 mm, for the silver tube. |
 
-About US$210 to US$240 in December 2026, before shipping and tax.
+About US$190 in December 2026, plus the spacers and bolts, before
+shipping and tax.
 
 ## How It Goes Together
 
