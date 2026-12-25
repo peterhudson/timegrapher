@@ -3084,7 +3084,8 @@ light or dark setting; Light and Dark override it.
 supports, which briefly opens it and can disturb another program recording
 from the same microphone (a long take running beside the app, say). So the
 app lists them only when a microphone menu opens, **Rescan** in it is
-picked or listening starts; until then the menu names the microphone kept from
+picked, listening starts, or a station's card opens a USB microphone whose
+name on Linux may be another's now (#4116); until then the menu names the microphone kept from
 last time, or System Default. Analysing a recording never touches an
 input. Once the microphone is set up, the app starts listening as it
 opens (see Sessions, below), unless Listen When the App Opens is off.
@@ -3225,6 +3226,11 @@ Every Input, else "(not connected)" after it once the inputs are listed, kept
 while no other microphone is free (#3456); while another stands in for it,
 the menu names that one, and the station's own is still kept, greyed for
 the other stations, and used again when it is back (#4046);
+a USB microphone on Linux goes by the port it was in when last listed,
+even unplugged since, and never by a name its twin may have now (#4116);
+its caption warns "Its own microphone isn't connected. This one stands in.",
+or, for one kept by a name two may have, that it may be the wrong one, until
+one is picked in the menu;
 an input that won't open, or stops, says its cause in one line, as
 core words it (`capture::error_cause`: "This microphone isn't
 connected.", "This input is busy or missing.", "The computer fell behind reading this input.", "The sound

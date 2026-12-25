@@ -866,7 +866,7 @@ pub struct WindowFigures {
     /// allows, so no unlock beat error is given ([`unlock_inconsistent`],
     /// #1439).
     pub unlock_inconsistent: bool,
-    /// No window gives an unlock beat error, and more than half of those
+    /// Too few windows give an unlock beat error, and more than half of those
     /// that found both sides' edges, kept or culled, were withheld because
     /// their two sides disagree ([`AmplitudeWindow::sides_disagree`],
     /// Norm's ruling on #2486): the majority names the cause.
