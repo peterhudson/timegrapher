@@ -58,6 +58,8 @@ pub(super) struct Running {
     /// stop is noted, after the take under way is saved, so the save's
     /// own words don't hide it.
     stop_why: Option<String>,
+    /// That is a save that failed, which one that works puts right.
+    stop_unsaved: bool,
     /// That reason once the stop is noted, for the pane to keep showing.
     stopped_why: Option<String>,
     /// When the stop was last tried in the run's file, where it couldn't be
@@ -226,6 +228,7 @@ impl TimegrapherApp {
             doing: None,
             stopping: None,
             stop_why: None,
+            stop_unsaved: false,
             stopped_why: None,
             stop_unwritten: None,
             app_timings: None,
@@ -726,7 +729,7 @@ impl TimegrapherApp {
             }
         }
         if of_plan && lost {
-            self.stop_plan_because(now, format!("{}\n{NOT_KEPT}", plan::words::PLAN_STOPPED));
+            self.stop_plan_unsaved(now, format!("{}\n{NOT_KEPT}", plan::words::PLAN_STOPPED));
             return true;
         }
         if change.is_some() {
@@ -1022,7 +1025,7 @@ impl TimegrapherApp {
     fn end_plan_step_as(&mut self, i: usize, now: f64, last_beat: Option<f64>) {
         if !self.step_take_kept() {
             let why = plan::words::take_not_saved_stopped(i);
-            return self.stop_plan_because(now, why);
+            return self.stop_plan_unsaved(now, why);
         }
         self.keep_step_reads(i, now);
         let take = self.plan_take_name();
@@ -1114,16 +1117,27 @@ impl TimegrapherApp {
                 let _ = r.run.stop(&at, take.as_deref());
                 r.stop_unwritten = Some(Instant::now());
                 let unnoted = format!("Couldn't note that the plan stopped: {e}");
-                return self.error(match why {
-                    Some(why) => format!("{why}\n{unnoted}"),
-                    None => unnoted,
-                });
+                return match why {
+                    Some(why) => self.say_plan_stopped(format!("{why}\n{unnoted}")),
+                    None => self.error(unnoted),
+                };
             }
         }
         // The Takes list's copy of the run keeps up (Vernon 273).
         self.scan_library();
         if let Some(why) = why {
+            self.say_plan_stopped(why);
+        }
+    }
+
+    /// Why the plan stopped, in the status bar: its take's save, or its
+    /// test read again, is said under it (#4158). A save that failed goes
+    /// once one works.
+    fn say_plan_stopped(&mut self, why: String) {
+        if (self.bench.test.plan_run.as_ref()).is_some_and(|r| r.stop_unsaved) {
             self.error(why);
+        } else {
+            self.stand_error(why);
         }
     }
 
@@ -1185,6 +1199,15 @@ impl TimegrapherApp {
             r.stop_why.get_or_insert(why);
         }
         self.stop_plan_at(now);
+    }
+
+    /// [`Self::stop_plan_because`] a take, or a change to it, couldn't be
+    /// saved.
+    fn stop_plan_unsaved(&mut self, now: f64, why: String) {
+        if let Some(r) = (self.bench.test.plan_run.as_mut()).filter(|r| r.stop_why.is_none()) {
+            r.stop_unsaved = true;
+        }
+        self.stop_plan_because(now, why);
     }
 
     /// The plan stops as its file couldn't be told of step `i`, `e` why.

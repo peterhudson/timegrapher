@@ -100,6 +100,7 @@ impl TimegrapherApp {
         let test = self.bench.test.guided.as_mut();
         if let Some(test) = test.filter(|t| t.readings.is_some()) {
             test.bph_set = self.bench.take.bph;
+            test.before_change = true;
             test.ask_saved_read();
         }
     }

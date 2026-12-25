@@ -81,8 +81,10 @@ impl TimegrapherApp {
             return;
         }
         let reads = (self.bench.test.guided.as_ref()).is_some_and(|t| match t.saved_read {
-            guided::SavedRead::Pending | guided::SavedRead::Reading => true,
-            guided::SavedRead::Read | guided::SavedRead::Failed(_) => t.from_kept,
+            guided::SavedRead::Pending
+            | guided::SavedRead::Reading
+            | guided::SavedRead::Failed(_) => true,
+            guided::SavedRead::Read => t.from_kept,
             guided::SavedRead::NotRead => false,
         });
         if reads {
@@ -92,7 +94,9 @@ impl TimegrapherApp {
 
     /// A finished test read from its saved take whose lift or masks have
     /// changed since: read from that take again on those now on show, as
-    /// reopening it would, one reading at a time (#4166).
+    /// reopening it would, one reading at a time (#4166). Where that take
+    /// can't be read, its figures are the listening's, and its table says
+    /// so, until the next save (#4196).
     fn read_changed_test(&mut self) {
         let Some(t) = (self.bench.test.guided.as_mut()).filter(|t| t.saved_read_due) else {
             return;
@@ -102,22 +106,28 @@ impl TimegrapherApp {
         if t.saved_read != guided::SavedRead::Pending {
             return;
         }
-        let kept = t.from_kept;
+        if let Err(why) = self.read_saved_as_shown() {
+            if let Some(t) = self.bench.test.guided.as_mut() {
+                t.saved_read = guided::SavedRead::Failed(why);
+            }
+        }
+    }
+
+    /// Start reading the finished test again from its saved take on what is
+    /// now on show, or why that can't be.
+    fn read_saved_as_shown(&mut self) -> Result<(), String> {
+        const GONE: &str = "it isn't where it was saved";
+        let kept = (self.bench.test.guided.as_ref()).is_some_and(|t| t.from_kept);
         let keeping = &self.bench.keeping;
         let dir = match keeping.analysis_kept_to.as_ref().filter(|_| kept) {
             Some((dir, _)) => dir.clone(),
-            None => match self.bench.session.saved_to() {
-                Some(dir) => dir.to_path_buf(),
-                None => return,
-            },
+            None => (self.bench.session.saved_to()).ok_or(GONE)?.to_path_buf(),
         };
-        let Ok(Some((mut m, _))) = read_manifest(&dir) else {
-            return;
-        };
+        let (mut m, _) = read_manifest(&dir)?.ok_or(GONE)?;
         // The calibre, its escapement and the masks as the next save has them.
         let shown = self.take_manifest();
         if shown.recordings.len() != m.recordings.len() {
-            return;
+            return Err("it doesn't hold all that was heard".into());
         }
         for (e, now) in m.recordings.iter_mut().zip(&shown.recordings) {
             e.masked.clone_from(&now.masked);
@@ -128,6 +138,7 @@ impl TimegrapherApp {
             ..shown
         };
         self.start_test_read(&dir, m, false);
+        Ok(())
     }
 
     /// Read the finished test on the Bench from the take in `dir`, as

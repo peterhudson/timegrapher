@@ -1575,6 +1575,9 @@ fn a_change_to_the_last_take_that_cant_be_saved_stops_the_plan() {
     assert!(run.stopped.is_some() && run.steps[1].began.is_none());
     assert_eq!(b.app.bench.take.lift_deg, lift);
     assert!(b.app.metadata_unsaved(), "still there to save");
+    // A save that works then puts that right.
+    b.app.done_msg("Saved it".into());
+    assert_eq!(b.app.message, Some(("Saved it".into(), false)));
 }
 
 /// #3915: a save still being written as the plan looks again is no save that
