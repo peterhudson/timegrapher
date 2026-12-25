@@ -5527,6 +5527,10 @@ fn the_pane_says_why_a_plan_stopped_with_the_disk_full() {
     assert!(message.starts_with(&said), "{message}");
     let unnoted = "\nCouldn't note that the plan stopped: ";
     assert!(message.contains(unnoted), "{message}");
+    // The take's save is said under both.
+    b.app.done_msg("Saved it".into());
+    let after = b.app.message.clone().unwrap().0;
+    assert_eq!(after, format!("{message}\nSaved it"));
 
     let mut b = bench("why-note", &[four_steps()]);
     b.app.start_plan_at(T0);
