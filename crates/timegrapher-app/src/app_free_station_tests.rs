@@ -1852,3 +1852,161 @@ fn a_report_takes_out_the_name_an_outside_takes_own_file_gives() {
     );
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// The watch `id` changed by `f` in Edit Watch, and saved.
+fn edit(app: &mut TimegrapherApp, id: &str, f: impl FnOnce(&mut library::Watch)) {
+    open_form(app, id);
+    f(&mut app.watches_view.watch_form.as_mut().unwrap().watch);
+    app.save_watch_form();
+    assert!(app.watches_view.watch_form.is_none());
+}
+
+/// Edit Watch open on the watch `id`.
+fn open_form(app: &mut TimegrapherApp, id: &str) {
+    app.watches_view.watch_form = Some(watches::Form {
+        watch: record(app, id),
+        new: false,
+        error: None,
+    });
+}
+
+/// The watch `id` as the library has it.
+fn record(app: &TimegrapherApp, id: &str) -> library::Watch {
+    let Ok(Some(l)) = &app.library else {
+        panic!("no library");
+    };
+    let entry = l.watches.iter().find(|e| e.watch.id == id);
+    entry.unwrap().watch.clone()
+}
+
+/// The user's calibre "Mine", 21600 and 48°, in the app.
+fn add_mine(app: &mut TimegrapherApp) -> timegrapher_core::calibre_store::CustomCalibre {
+    let mut c = calibre_ui::custom("Mine", []);
+    c.set_bph(Some(21_600));
+    c.lift_angle_deg = Some(48.0);
+    app.cal.user.put_custom(c.clone());
+    c
+}
+
+/// A calibre's beat rate changed in Settings is followed by every tab set
+/// to it with no take on it: Quick Listen, and a test set up. A take keeps
+/// the rate it is read at, and one out of range is set aside (#4202).
+#[test]
+fn a_calibres_new_beat_rate_is_followed_by_each_tab_without_a_take() {
+    let (mut app, base) = two("calibre-rate");
+    add_mine(&mut app);
+    let pepsi = watch_id(&app, "Pepsi");
+    edit(&mut app, &pepsi, |w| w.calibre = Some("Mine".into()));
+    app.show_station(0);
+    app.set_calibre("Mine".into());
+    app.show_station(1);
+    app.pick_watch(&pepsi);
+    app.new_take(NewTake::Positions, false);
+    assert!(app.ready_test().is_some());
+    let retype = |app: &mut TimegrapherApp, bph: u32| {
+        app.cal.user.custom[0].set_bph(Some(bph));
+        let change = calibre_ui::Change {
+            bph: Some(bph),
+            ..Default::default()
+        };
+        app.calibre_changed("Mine", &change);
+        [0, 1].map(|i| app.with_bench(i, |a| a.bench.take.bph).unwrap())
+    };
+    assert_eq!(retype(&mut app, 28_800), [Some(28_800); 2]);
+    assert_eq!(retype(&mut app, 500), [Some(28_800); 2]);
+    app.reset_session(48_000, "test".into());
+    let read = [0, 1].map(|i| if i == app.shown_at { 28_800 } else { 18_000 });
+    assert_eq!(retype(&mut app, 18_000), read.map(Some));
+    // One opened is left as it is read too.
+    let take = base.join("Timegrapher Data/Seiko/takes/old one");
+    drop(super::tests::opened_recording(&take, "a.wav", 10.0));
+    app.scan_library();
+    app.new_session();
+    app.bench.recording.input = Input::File;
+    app.open_recording(&take, true);
+    while app.bench.recording.batch.is_some() {
+        app.poll();
+    }
+    app.put_calibre("Mine".into());
+    let was = app.bench.take.bph;
+    assert_ne!(was, Some(19_800));
+    assert_eq!(retype(&mut app, 19_800)[app.shown_at], was);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A calibre renamed or deleted from Edit Watch's own menu is followed in
+/// the form, so Save doesn't put the old name back (#4204).
+#[test]
+fn edit_watch_follows_its_calibre_renamed_or_deleted_while_open() {
+    let (mut app, base) = two("form-calibre");
+    let mine = add_mine(&mut app);
+    let pepsi = watch_id(&app, "Pepsi");
+    for now in [Some("Ours"), None] {
+        edit(&mut app, &pepsi, |w| {
+            (w.calibre, w.lift, w.bph) = (Some("Mine".into()), None, None);
+        });
+        open_form(&mut app, &pepsi);
+        let change = calibre_ui::Change {
+            renamed: now.map(str::to_string),
+            deleted: now.is_none(),
+            was: Some(mine.clone()),
+            ..Default::default()
+        };
+        app.calibre_changed("Mine", &change);
+        let followed = record(&app, &pepsi);
+        assert_eq!(followed.calibre.as_deref(), now);
+        app.save_watch_form();
+        let saved = record(&app, &pepsi);
+        assert_eq!(saved.calibre.as_deref(), now);
+        assert_eq!((saved.lift, saved.bph), (followed.lift, followed.bph));
+        assert_eq!(saved.lift, now.is_none().then_some(48.0));
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A watch renamed while takes of it are on the Bench: each is saved and
+/// exported under the name its card shows, on every tab, and another
+/// watch's take keeps its own (#4205).
+#[test]
+fn a_take_on_the_bench_follows_its_watchs_new_name() {
+    let (mut app, base) = two("renamed");
+    let [pepsi, seiko] = ["Pepsi", "Seiko"].map(|n| watch_id(&app, n));
+    for (i, id) in [&pepsi, &seiko].into_iter().enumerate() {
+        app.show_station(i);
+        app.pick_watch(id);
+        app.reset_session(48_000, "test".into());
+        app.bench.session.listen();
+    }
+    edit(&mut app, &pepsi, |w| w.name = "Pepsi II".into());
+    for (i, name) in ["Pepsi II", "Seiko"].into_iter().enumerate() {
+        app.show_station(i);
+        assert_eq!(app.named_watch(), Some((name.to_string(), true)));
+        assert_eq!(app.guided_about().watch, name);
+        assert_eq!(app.manifest_header().watch.as_deref(), Some(name));
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Set Wind on a take open in another tab: that tab's card says the new
+/// wind too (#4206).
+#[test]
+fn set_wind_is_shown_on_every_tab_the_take_is_open_in() {
+    let (mut app, base) = two("wind-tabs");
+    let take = base.join("Timegrapher Data/Pepsi/takes/old one");
+    drop(super::tests::opened_recording(&take, "a.wav", 10.0));
+    let text = "[[recording]]\nfile = \"a.wav\"\nposition = \"DU\"\nwind_h = 2.0\n";
+    std::fs::write(take.join(MANIFEST), text).unwrap();
+    app.scan_library();
+    app.show_station(0);
+    app.bench.recording.input = Input::File;
+    app.open_recording(&take, true);
+    while app.bench.recording.batch.is_some() {
+        app.poll();
+    }
+    assert_eq!(app.shown_wind(), Some(Some(2.0)));
+    app.show_station(1);
+    app.set_take_wind(&take, Some(5.0));
+    app.show_station(0);
+    assert_eq!(app.shown_wind(), Some(Some(5.0)));
+    let _ = std::fs::remove_dir_all(&base);
+}

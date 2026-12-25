@@ -273,7 +273,8 @@ impl TimegrapherApp {
     }
 
     /// The take `take`'s hours since full wind written into its session
-    /// file through core, and its row and the card read again.
+    /// file through core, and its row and the card read again, on every
+    /// tab (#4206).
     fn write_take_wind(&mut self, take: &Path, wind_h: Option<f64>) {
         if self.moving_refuses(take) {
             return;
@@ -281,7 +282,10 @@ impl TimegrapherApp {
         if let Err(e) = full_wind::set_take_wind_h(take, wind_h) {
             return self.error(format!("Couldn't set the take's wind: {e}"));
         }
-        self.bench.take.wind.shown = None;
+        self.any_bench(|a| {
+            a.bench.take.wind.shown = None;
+            None::<()>
+        });
         self.scan_library();
     }
 

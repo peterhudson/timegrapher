@@ -354,6 +354,8 @@ pub struct Change {
     pub was: Option<CustomCalibre>,
     /// A custom calibre's lift angle, typed in its panel.
     pub lift: Option<f64>,
+    /// A custom calibre's beat rate, typed in its panel.
+    pub bph: Option<u32>,
 }
 
 impl Calibres {
@@ -2107,6 +2109,7 @@ impl Calibres {
                     // 0 or an emptied box clears it (#2516); the balance
                     // follows it unless typed (core).
                     c.set_bph((b > 0.0).then_some(b.round() as u32));
+                    change.bph = c.bph;
                 }
                 ui.label("bph");
             },
