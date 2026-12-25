@@ -8,7 +8,6 @@
 //! while it ran (#1957).
 
 use super::*;
-use timegrapher_core::session::Measurement;
 use timegrapher_core::stop::Stop;
 use timegrapher_core::take::{self, EntryError};
 use timegrapher_core::test_marks::{self, Mark, Marked, TestMarks};
@@ -75,7 +74,7 @@ pub(super) fn read_saved(
     dir: &Path,
     m: &Manifest,
     settings: &take::EntrySettings,
-) -> Result<Vec<(f64, u32, Measurement)>, String> {
+) -> Result<Vec<(f64, u32, timegrapher_core::session::Measurement)>, String> {
     read_test(dir, m, settings)?.into_iter().collect()
 }
 
