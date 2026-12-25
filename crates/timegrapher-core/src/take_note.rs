@@ -12,7 +12,12 @@ use std::path::Path;
 /// The note on a take, as its session file gives it: none where it has
 /// none, or one that is empty or only spaces.
 pub fn take_notes(m: &Manifest) -> Option<String> {
-    m.notes.clone().filter(|n| !n.trim().is_empty())
+    m.notes.clone().filter(|n| has_words(n))
+}
+
+/// A note that is empty or only spaces is none.
+fn has_words(note: &str) -> bool {
+    !note.trim().is_empty()
 }
 
 /// The note on the take in `take`, read from its session file now:
@@ -34,10 +39,10 @@ pub fn set_take_notes(take: &Path, notes: &str) -> Result<(), String> {
         let mut doc: toml_edit::DocumentMut = text
             .parse()
             .map_err(|e| format!("{}: {e}", file.display()))?;
-        if notes.trim().is_empty() {
-            doc.remove("notes");
-        } else {
+        if has_words(notes) {
             set_top(&mut doc, notes);
+        } else {
+            doc.remove("notes");
         }
         crate::library::write_atomic(&file, doc.to_string().as_bytes())
     })
@@ -74,7 +79,7 @@ pub(crate) fn carried(dest: &Path, new: &[u8]) -> io::Result<Vec<u8>> {
     let there: toml_edit::DocumentMut =
         (text.parse()).map_err(|e: toml_edit::TomlError| io::Error::other(failed(&e)))?;
     let note = there.get("notes").and_then(|n| n.as_str());
-    let Some(note) = note.filter(|n| !n.trim().is_empty()) else {
+    let Some(note) = note.filter(|n| has_words(n)) else {
         return Ok(new.to_vec());
     };
     let Some(mut doc) = std::str::from_utf8(new)
