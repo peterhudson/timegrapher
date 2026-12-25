@@ -819,6 +819,61 @@ fn the_microphone_standing_in_picked_by_hand_is_kept() {
     assert_eq!(kept(&app), app.bench.recording.device);
 }
 
+/// The microphone menu shows every row it has, Rescan the last, the first
+/// time it opens, which is when the app first looks for microphones, and
+/// after Rescan finds more (#4092).
+#[test]
+fn the_microphone_menu_opens_tall_enough_for_rescan() {
+    use crate::app::recording::inputs::PLUGGED_IN;
+    let size = (1600.0, 1000.0);
+    let plug_in = |n: usize| {
+        let a = three().bench.recording.devices[0].clone();
+        let mic = |i: usize| InputDevice {
+            id: format!("coreaudio:{i}"),
+            name: format!("Mic {i}"),
+            ..a.clone()
+        };
+        PLUGGED_IN.set((1..=n).map(mic).collect());
+    };
+    // Whether `words` are painted whole, the last time.
+    let whole = |out: &egui::FullOutput, words: &str| {
+        let shown = |c: &egui::epaint::ClippedShape| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == words => {
+                let at = t.galley.rect.translate(t.pos.to_vec2());
+                Some(c.clip_rect.expand(1.0).contains_rect(at))
+            }
+            _ => None,
+        };
+        out.shapes.iter().filter_map(shown).next_back() == Some(true)
+    };
+    for (n, two) in [(2, false), (3, false), (12, false), (12, true)] {
+        let ctx = themed();
+        let mut app = three();
+        app.bench.recording.devices.clear();
+        app.bench.recording.devices_listed = false;
+        app.bench.recording.device = None;
+        if two {
+            app.add_station();
+        }
+        plug_in(n);
+        for n in [n, n + 1] {
+            let out = settled(&mut app, &ctx, size.0, size.1);
+            let menu = placed(&out, &app.mic_label(0))[0].center();
+            click(&mut app, &ctx, menu, size);
+            let out = settled(&mut app, &ctx, size.0, size.1);
+            for words in [&format!("Mic {n}"), SHOW_EVERY_INPUT, RESCAN] {
+                assert!(
+                    whole(&out, words),
+                    "{n} inputs, two {two}: {words} in {}",
+                    painted_text(&out)
+                );
+            }
+            plug_in(n + 1);
+            click(&mut app, &ctx, placed(&out, RESCAN)[0].center(), size);
+        }
+    }
+}
+
 /// With two stations, a station's microphone menu says System default may
 /// be one of the others, so one microphone isn't given to both; with one
 /// station it doesn't matter and isn't said (#3462).

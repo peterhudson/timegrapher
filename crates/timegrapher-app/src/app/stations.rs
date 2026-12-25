@@ -355,7 +355,11 @@ impl TimegrapherApp {
             false => format!("device {station}"),
         };
         let about = menu_about(bench);
-        let mut opened = false;
+        // An egui menu never grows past the height it first opened at, so one
+        // with other rows is another menu (#4092).
+        let several = self.stations.len() > 1;
+        let salted = |rows: usize| (salt.clone(), several, rows);
+        let mut opened_in = None;
         // Kept to the card's width, the name cut short to fit: a combo box
         // is otherwise as wide as its words, and a long name (as macOS
         // gives) widens the whole card.
@@ -374,11 +378,13 @@ impl TimegrapherApp {
                     box_w - 2.0 * ui.spacing().icon_width - 12.0,
                 ),
             };
-            egui::ComboBox::from_id_salt(salt)
+            let menu_in = ui.id();
+            egui::ComboBox::from_id_salt(salted(choices.len()))
                 .selected_text(shown)
                 .width(box_w)
+                .height(ui.ctx().content_rect().height())
                 .show_ui(ui, |ui| {
-                    opened = true;
+                    opened_in = Some(menu_in);
                     if !listed {
                         ui.weak("Looking for microphones…");
                     }
@@ -398,7 +404,7 @@ impl TimegrapherApp {
                         }
                     }
                     let note = timegrapher_core::capture::default_note(&choices);
-                    if let Some(note) = note.filter(|_| self.stations.len() > 1) {
+                    if let Some(note) = note.filter(|_| several) {
                         ui.weak(note);
                     }
                     ui.separator();
@@ -435,8 +441,10 @@ impl TimegrapherApp {
         if rescan {
             self.rescan();
         }
-        if opened && !listed {
+        if let Some(menu_in) = opened_in.filter(|_| !listed) {
             self.ensure_devices();
+            let button = menu_in.with(egui::Id::new(salted(self.input_choices().len())));
+            egui::Popup::open_id(ui.ctx(), button.with("popup"));
             ui.ctx().request_repaint();
         }
     }
