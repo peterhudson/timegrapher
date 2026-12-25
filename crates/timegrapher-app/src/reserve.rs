@@ -338,9 +338,14 @@ pub fn pane_first(
         return;
     };
     let pal = theme::pal(ui);
-    // One line, its height fixed, so nothing under it moves as it changes.
-    let line = run_title(t);
-    ui.add(egui::Label::new(theme::caption(&line).color(pal.text)).truncate());
+    // While it runs one line, its height fixed, so nothing under it moves
+    // as it changes; ended, whole, on two where the pane is narrow.
+    let line = egui::Label::new(theme::caption(&run_title(t)).color(pal.text));
+    ui.add(if t.running() {
+        line.truncate()
+    } else {
+        line.wrap()
+    });
     if let Some(chip) = t.results.as_ref().and_then(|r| r.source.chip()) {
         let full = t.results.as_ref().and_then(|r| r.source.text());
         let why: Vec<String> = full.map(|w| format!("{w}.")).into_iter().collect();
@@ -400,13 +405,16 @@ pub fn run_down_pane(
 
 /// The run's title line (#1528): while it runs, the run so far and how
 /// the beats stand ("4 h 12 min · Running"); once it ends, core's
-/// [`power_reserve::title`] ("Ran 9 h 46 min · No beat heard"). Either
+/// [`power_reserve::title`] ("Ran 9 h 46 min · No beat heard"). A later
+/// step's counts from the plan's wind, and says so. Either
 /// says what the hours under it are the mean of
 /// ([`power_reserve::rounds::titled`], #3430).
 pub(crate) fn run_title(t: &Test) -> String {
     let hours = t.results.as_ref().map_or(&t.so_far, |r| &r.hours);
     let over = t.mean_over().filter(|_| !hours.is_empty());
-    power_reserve::rounds::titled(run_words(t), over)
+    let wind_s = t.results.as_ref().map_or(t.wind_s, |r| r.wind_s);
+    let line = power_reserve::from_wind(run_words(t), wind_s);
+    power_reserve::rounds::titled(line, over)
 }
 
 fn run_words(t: &Test) -> String {

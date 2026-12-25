@@ -2009,6 +2009,8 @@ room for its rows. A figure no hour has (no amplitude read) draws no chart
 (#1961). At the end its title
 line says the run and how it ended, in short, such as "Ran 41 h 12 min · No
 beat heard" (with "· Restarted 2 times" when the beats came back on the way),
+on a second line where the pane is too narrow for it (one line while the test
+runs, so nothing under it moves),
 the run time in true time (through the input's clock as measured
 while listening, else its stored correction). The Info panel gives the run in
 full, with its position and when the last beat was heard ("No beat heard since
@@ -3931,7 +3933,7 @@ it), Delete… and Later. Opened, it reads to its last part, is named
 take wasn't saved: the app stopped while recording. It recorded 41 h
 10 min. The watch may have run on after that."; the Power Reserve pane
 reads it as the test, "Power reserve at least 41 h 09 min … The
-recording failed while the watch still ran", unless the watch's stop was
+recording was cut off while the watch still ran", unless the watch's stop was
 already heard. What was recorded runs to the last part's end; the run,
 from the first beat heard to the last in true time, is no longer. Keep Analysis Only… refuses
 such a take: it has no sound to keep. A folder
@@ -4148,6 +4150,9 @@ session does; after New Session it can be dismissed, and the next Start
 clears it. Those files may
 contain incomplete audio or clock information. Save and Save Again
 are unavailable for that session so an earlier saved take stays unchanged.
+With the take in its own folder already, the warning names that folder and how
+far the take is saved, and says how much is only in the scratch folder where
+that is more than the last 5 s (#3868).
 This is different from an input disconnect alone, after which the take can
 still be saved. A Power Reserve Test whose sound input fails (unplugged, or no
 sound arriving) ends there as Stop would end it, its take kept with its
@@ -4168,7 +4173,8 @@ failed write does, its sound so far kept in the folder shown.
 Copy the folder shown in the warning to a location outside the app's
 folder for unsaved sound before attempting manual recovery or cleanup; do
 not treat it as a complete saved take. The next start also offers it back
-as unsaved sound. The app attempts to leave a
+as unsaved sound; with the take in its own folder, it says that this is a copy
+of it, or what of the sound the take lacks. The app attempts to leave a
 `RECORDING-ERROR.txt` note there and reports if even that write fails. New
 Session, opening another recording, and quitting leave the faulted folder on
 disk. After resolving the storage problem, start a new session.
