@@ -182,8 +182,7 @@ pub const CATCH_UP_S: f64 = 0.1;
 /// last blocks keep is then the time lost, a break from [`MIN_GAP_S`] up,
 /// however much sound came late before them (#3839). A shorter rise is
 /// held on in the same way only while the blocks keep [`MIN_GAP_S`] or
-/// more of it but under half: part of its sound is late and part may be
-/// lost (#3841).
+/// more of it: that much may be late or lost (#3841, #4039).
 ///
 /// When the first late block rose more than the gap, the blocks that cover
 /// the excess are a backlog of sound from before the gap that came late
@@ -388,11 +387,8 @@ impl GapWatch {
         let start_s = self.held[0].start_s(self.rate);
         let covered = blocks.any(|(_, e)| e - start_s >= rise.min(HOLD_S) - 1e-9)
             && blocks.nth(HELD_ENTRIES - 1).is_some();
-        let part_lost = || {
-            let kept = held_kept(&self.held, line.unwrap_or(off));
-            kept >= MIN_GAP_S && kept_gap(rise, kept).is_none()
-        };
-        if covered && !(catching_up(&self.held) && (rise > HOLD_S || part_lost())) {
+        let still_late = || held_kept(&self.held, line.unwrap_or(off)) >= MIN_GAP_S;
+        if covered && !(catching_up(&self.held) && (rise > HOLD_S || still_late())) {
             self.settle(out);
         }
     }
