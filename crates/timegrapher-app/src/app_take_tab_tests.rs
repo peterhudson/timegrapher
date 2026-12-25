@@ -1000,9 +1000,8 @@ fn cancel_at_the_second_question_forgets_the_first_answer() {
     }
     // The tab last shown is shown too when Watches is over it (Walter 297).
     app.watches_view.view = View::Watches;
-    app.show_bench(1);
     assert!(!closes(&mut app));
-    assert_eq!((app.shown_at, app.watches_view.view), (1, View::Bench));
+    assert_eq!((app.shown_at, app.watches_view.view), (2, View::Bench));
     assert!(!quit_answer(&mut app, "Quit Without Saving"), "asks again");
     assert!(quit_answer(&mut app, "Quit Without Saving"), "asks again");
 }

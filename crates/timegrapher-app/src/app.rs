@@ -3226,9 +3226,9 @@ impl TimegrapherApp {
         if self.may_close {
             return false;
         }
-        self.bench.keeping.quit_answered = false;
+        self.bench.keeping.quit_answered = None;
         for b in &mut self.hidden {
-            b.keeping.quit_answered = false;
+            b.keeping.quit_answered = None;
         }
         let asks = self.quit_asks_next();
         if asks {
@@ -3328,13 +3328,12 @@ impl eframe::App for TimegrapherApp {
         // long take takes time to save. Set Up's and Find Pairs' are
         // waited for after (#3587).
         let ending = self.stop_stands_to_quit();
-        // Benches not on show are asked about at Close only for changes: any
-        // other keeps its unsaved sound for the next start to offer back
-        // (#1862).
+        // What a bench not on show holds goes only by its own answer at Close
+        // (#4091), else it is kept for the next start to offer back (#1862).
         let shown = self.shown_at;
         for i in (0..self.bench_count()).filter(|&i| i != shown) {
             self.with_bench(i, |a| {
-                a.bench_exit(a.may_close && a.bench.keeping.quit_answered);
+                a.bench_exit(a.may_close && a.bench.keeping.quit_answered == Some(true));
             });
         }
         self.bench_exit(self.may_close);

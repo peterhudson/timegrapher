@@ -402,9 +402,7 @@ impl TimegrapherApp {
             Confirm::CloseToListen(true) => self.new_take(NewTake::Listen, false),
             Confirm::CloseToListen(false) => self.quick_listen(false),
             Confirm::Quit => {
-                // Once saved, what the tab hears while others are asked about
-                // is kept as if it was never asked.
-                self.bench.keeping.quit_answered = self.needs_save_confirmation();
+                self.bench.keeping.quit_answered = Some(self.needs_save_confirmation());
                 if !self.quit_asks_next() {
                     self.may_close = true;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);

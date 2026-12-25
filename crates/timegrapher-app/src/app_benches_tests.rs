@@ -2065,6 +2065,8 @@ fn cancel_leaves_the_take_on_show_recording() {
     let (mut app, _tx) = listening_beside_a_changed_take(&b);
     app.bench.recording.quick_listen = true;
     assert!(app.streams());
+    // A change its Stop saves isn't asked about.
+    app.set_lift(44.0);
     let sound = app.recording_dir().unwrap();
     assert!(!closes(&mut app));
     assert_eq!(app.shown_at, 1);
@@ -2108,23 +2110,35 @@ fn sound_heard_after_save_at_quit_is_added_to_its_take() {
     assert!(heard > 41.0, "{heard} s");
 }
 
-/// #4091, Felix 91: sound never saved is offered back at the next start
-/// without its masks, so a masked one on another tab is asked about; with
-/// no mask it isn't.
+/// #4091, Felix 91: sound never saved on another tab is asked about, so what
+/// the next start couldn't offer back with it, its masks and the positions
+/// painted on it, never goes unasked; Save keeps them.
 #[test]
-fn quit_asks_about_masks_on_sound_never_saved_on_another_tab() {
-    let b = base("quit-masked");
+fn quit_asks_about_sound_never_saved_on_another_tab() {
+    let b = base("quit-never-saved");
+    let (root, _) = daytona_and_reverso(&b);
     let mut app = two_benches();
+    app.use_library(Some(root));
     let tx = listening(&mut app, 0, &b);
     send_watch(&tx, 28_800, 12.0);
     while app.poll_for(Duration::from_secs(5)) > 0 {}
     app.stop();
+    app.mask(1.0, 2.0);
+    app.bench.take.brush = Some(Position::CrownDown);
+    app.paint_position(5.0, 9.0);
+    app.watches_view.pick(watches_view::Picked::UNSORTED);
     app.show_bench(1);
-    assert!(closes(&mut app), "offered back");
-    app.with_bench(0, |a| a.mask(2.0, 4.0));
     assert!(!closes(&mut app));
     assert_eq!(app.shown_at, 0);
+    quit_answer(&mut app, "Save…");
+    app.wait_for_save();
+    let take = app.bench.session.saved_to();
+    let take = take
+        .unwrap_or_else(|| panic!("{:?}", app.message))
+        .join(MANIFEST);
+    let text = std::fs::read_to_string(take).unwrap();
     let _ = std::fs::remove_dir_all(&b);
+    assert!(text.contains("masked") && text.contains("CD"), "{text}");
 }
 
 /// #4091: "Quit Without Saving" lets go of the sound of the tab it was

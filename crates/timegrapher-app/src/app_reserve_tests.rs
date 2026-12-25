@@ -2131,6 +2131,29 @@ fn quit_asks_about_a_run_that_keeps_no_sound_on_any_tab() {
     }
 }
 
+/// #4091, Vernon 418: an Analysis Only run that has ended but couldn't be
+/// written is asked about on another tab too, until Save writes it.
+#[test]
+fn quit_asks_about_an_analysis_that_could_not_be_written() {
+    let (mut app, base, _, _tx) = analysis_only_heard("ao-quit-fails");
+    let takes = app.reserve_takes_dir().unwrap();
+    let _ = std::fs::remove_dir_all(&takes);
+    std::fs::write(&takes, "in its place").unwrap();
+    app.stop_listening();
+    app.wait_for_kept();
+    assert!(app.kept_waits() && !app.kept_running(), "its write failed");
+    app.add_station();
+    app.station_tabs_settled();
+    app.show_bench(1);
+    assert!(!closes(&mut app));
+    assert_eq!(app.shown_at, 0);
+    assert!(!quit_answer(&mut app, "Save"), "still can't be written");
+    std::fs::remove_file(&takes).unwrap();
+    assert!(quit_answer(&mut app, "Save"), "{:?}", app.message);
+    the_take_in(&takes);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// The Mac Dock's Quit and a logout can't be asked about: an Analysis Only
 /// run on any tab is kept as Stop Test keeps it (#4091).
 #[test]
