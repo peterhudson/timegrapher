@@ -94,6 +94,16 @@ impl TimegrapherApp {
         }
     }
 
+    /// The beat rate or escapement on show changed: a finished test is read
+    /// again on it, from its saved take, or once its take is saved (#4188).
+    pub(super) fn reread_finished_test(&mut self) {
+        let test = self.bench.test.guided.as_mut();
+        if let Some(test) = test.filter(|t| t.readings.is_some()) {
+            test.bph_set = self.bench.take.bph;
+            test.ask_saved_read();
+        }
+    }
+
     /// A test ended at Stop, not yet read from its saved take: read again on
     /// the clock the stopped take is now on, as its Rate card is (#3885).
     pub(super) fn reread_ended_test(&mut self) {

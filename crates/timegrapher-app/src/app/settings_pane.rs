@@ -923,6 +923,7 @@ impl TimegrapherApp {
         if let Some(l) = &mut self.bench.recording.live {
             l.set_escapement(escapement);
             self.bench.take.rev.settings += 1;
+            self.reread_finished_test();
         }
     }
 
