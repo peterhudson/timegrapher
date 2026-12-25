@@ -87,7 +87,9 @@ kept under 1 MB, with the two before it.
 
 Your settings are in the same folder, in `settings.json`. **If they can't
 be read,** the app says so as it opens and keeps the old file beside it,
-named "settings unread" with the date and time.
+named "settings unread" with the date and time. If another program only had
+the file in use, it is whole: quit the app and rename it `settings.json` to
+go back to it.
 
 **If part of the app crashes,** it writes `crash-<time>.txt` in the
 settings folder itself (not in `logs/`), with the message, where it happened and the last 200 lines of

@@ -3052,7 +3052,9 @@ size and place. `settings.json` is the one read, with what v1.2 changed in
 `app.ron` over it where v1.2 ran last; `app.ron` is read where a full disk
 took that and refused `settings.json`, or where `settings.json` could be
 neither read nor moved aside as the app opened. A settings file that can't be read is kept beside it as
-"settings unread" (or "app unread") and the time, never written over, and
+"settings unread" (or "app unread") and the time, never written over, as is
+one the app couldn't open last time and now can, where the settings kept
+since differ (#4292), and
 **Your settings couldn't be read** says so as the app opens, before Set Up
 the Microphone asks (#4001). They are written at Quit, about every 30 s
 while the window is drawn, and at once when the Watches folder or the
