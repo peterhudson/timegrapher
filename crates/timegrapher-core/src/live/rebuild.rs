@@ -421,6 +421,10 @@ impl LiveAnalyzer {
         self.beats.truncate(old);
         self.beats.extend_from_slice(&l.beats[new..]);
         l.beats = std::mem::take(&mut self.beats);
+        // The clipped marks come from the read their beats come from.
+        self.clipped.retain(|&t| t < from_s);
+        l.clipped.retain(|&t| t >= from_s);
+        l.clipped.splice(..0, self.clipped.drain(..));
         let (old, new) = (
             self.amp.partition_point(|w| w.end_s <= from_s),
             l.amp.partition_point(|w| w.end_s <= from_s),
@@ -502,6 +506,38 @@ mod tests {
         let (dt, di) = l.template_shift().expect("the beats paired");
         assert!(dt.abs() < 0.001 && di == 0, "{dt} {di}");
         assert!(l.breaks().is_empty() && l.template_rebuild_given_up().is_none());
+    }
+
+    /// The clipped marks are split at the lock as the beats are: each is at
+    /// a beat, and those heard before the lock stay (#4062).
+    #[test]
+    fn the_clipped_marks_follow_their_beats_through_a_takeover() {
+        let cfg = SynthConfig {
+            bph: 28_800,
+            duration_s: 70.0,
+            seed: 2,
+            snr_db: 14.0,
+            gain_jitter: 0.4,
+            beat_error_ms: 1.0,
+            ..Default::default()
+        };
+        let mut x = generate(&cfg, |_| 270.0, |_| 0.0).samples;
+        x.extend(vec![0.0; 6 * 48_000]);
+        let mut l = LiveAnalyzer::new(48_000, LiveConfig::default());
+        for c in x.chunks(4800) {
+            let before = l.clipped_beats().iter().filter(|&&t| t < 15.0).count();
+            let loud: Vec<f32> = c.iter().map(|v| (v * 10.0).clamp(-1.0, 1.0)).collect();
+            l.push(&loud);
+            let on_a_beat = |t: &f64| l.beats().iter().any(|b| b.time == *t);
+            assert!(l.clipped_beats().iter().all(on_a_beat));
+            let after = l.clipped_beats().iter().filter(|&&t| t < 15.0).count();
+            assert!(
+                after >= before,
+                "{before} marks before the lock, then {after}"
+            );
+        }
+        assert!(l.template_switch_s().is_some(), "taken over");
+        assert!(l.clipped_beats().iter().any(|&t| t < 15.0));
     }
 
     /// #2318 (finding 3b): a strip anchored before the takeover follows it

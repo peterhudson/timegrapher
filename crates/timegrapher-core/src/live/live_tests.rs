@@ -2665,3 +2665,24 @@ fn a_clipped_mark_moves_with_its_beat() {
     }
     assert!(empty > 20, "readings inside the mask hold no beats");
 }
+
+/// A stopped reading ends on the last beat, which it leaves out: its mark
+/// is left out too, so a watch whose every beat clips reads 100% (#2990).
+#[test]
+fn a_stopped_reading_of_a_watch_that_always_clips_is_all_clipped() {
+    let cfg = SynthConfig {
+        duration_s: 40.0,
+        snr_db: 24.0,
+        ..Default::default()
+    };
+    let mut l = LiveAnalyzer::new(48_000, LiveConfig::default());
+    for c in generate(&cfg, |_| 270.0, |_| 0.0).samples.chunks(4800) {
+        let loud: Vec<f32> = c.iter().map(|v| (v * 8.0).clamp(-1.0, 1.0)).collect();
+        l.push(&loud);
+    }
+    assert_eq!(l.clipped_beats().len(), l.beats().len());
+    for average_s in [4.0, 10.0, 30.0] {
+        let (_, r) = l.stopped_reading_at(average_s).expect("a watch");
+        assert_eq!(r.clipped_fraction, Some(1.0), "{average_s}");
+    }
+}
