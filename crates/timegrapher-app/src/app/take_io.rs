@@ -11,6 +11,9 @@ use timegrapher_core::take_context::{EntryWindow, FilePart};
 /// ([`TimegrapherApp::behind_save`]).
 pub(super) type AfterSave = Box<dyn FnOnce(&mut TimegrapherApp) + Send>;
 
+/// Of an input that is open and sends nothing.
+pub(super) const NO_SOUND: &str = "No sound is arriving from this input.";
+
 impl TimegrapherApp {
     pub(super) fn live_config(&self) -> LiveConfig {
         config_for(&self.open_inputs(&[], &[]))
@@ -134,6 +137,7 @@ impl TimegrapherApp {
         // read of it: gone with its sound, so no pane waits on it (#2329).
         *self.bench.results.free_job.borrow_mut() = None;
         *self.bench.results.free_table.borrow_mut() = None;
+        self.bench.keeping.stream_wait = None;
         self.bench.keeping.no_sound = None;
         self.bench.keeping.analysis_kept_to = None;
         self.bench.test.guided = None;
@@ -336,6 +340,9 @@ impl TimegrapherApp {
             return self.end_reserve();
         }
         self.pause();
+        if self.nothing_heard() {
+            return;
+        }
         // A Positions Test with no watch picked: asked where it goes.
         if self.bench.test.positions_take
             && self.open_watch().is_none()
@@ -359,6 +366,13 @@ impl TimegrapherApp {
         if self.kept_take() {
             self.save_again();
         }
+    }
+
+    /// Whether the session stopped before any sound came: there is nothing
+    /// to keep as a take (#3861).
+    pub(super) fn nothing_heard(&self) -> bool {
+        let r = self.bench.session.recorder.as_ref();
+        self.bench.session.saved_to().is_none() && r.is_some_and(|r| r.duration_s() <= 0.0)
     }
 
     /// Whether the take on the microphone is kept, so Stop saves it with
@@ -387,6 +401,12 @@ impl TimegrapherApp {
             && self.bench.session.recording_fault().is_none()
             && self.kept_take()
             && !self.kept_running()
+    }
+
+    /// Whether a take recording into its folder has sound it couldn't add:
+    /// the folder gone, or the last write failed and waits to be tried again.
+    pub(super) fn take_lags(&self) -> bool {
+        self.saved_copy_gone() || self.bench.keeping.stream_wait.is_some()
     }
 
     /// A save the user asked for being written: one of a take recording
@@ -773,6 +793,9 @@ impl TimegrapherApp {
         if self.refuse_faulted_recording() || self.saving_busy() {
             return;
         }
+        if self.kept_waits() {
+            return self.write_kept_again();
+        }
         match self.bench.session.saved_to().and_then(|p| p.parent()) {
             Some(parent) => {
                 let parent = parent.to_path_buf();
@@ -1030,6 +1053,7 @@ impl TimegrapherApp {
         };
         match s.thread.join() {
             Ok(Ok(copy)) => {
+                self.bench.keeping.stream_wait = None;
                 if let Some(r) = self.bench.session.recorder.as_mut() {
                     r.note_saved(&copy);
                     // Where the take is recording into, for the next start
@@ -2565,9 +2589,7 @@ impl TimegrapherApp {
         }
         // A microphone that opened but sends nothing.
         if failure.is_none() && self.mic_stalled() {
-            failure = Some(CaptureFailure::Input(
-                "No sound is arriving from this input.".to_string(),
-            ));
+            failure = Some(CaptureFailure::Input(NO_SOUND.to_string()));
             ended = true;
         }
         let r = &mut self.bench.recording;
@@ -2601,6 +2623,11 @@ impl TimegrapherApp {
             true => self.late_s(),
             false => 0.0,
         }
+    }
+
+    /// The input, open all along, gave no sound: it ends as failed.
+    pub(super) fn input_silent(&mut self) {
+        self.capture_outcome(true, Some(CaptureFailure::Input(NO_SOUND.to_string())));
     }
 
     /// Stop when the input ended and say why it failed, if it did.

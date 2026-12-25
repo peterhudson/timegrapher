@@ -42,6 +42,7 @@
 //! The command line's changes take the same lock, but for adding a
 //! take ([`Library::open_to_add`]), which needs none.
 
+use crate::position_names::PositionNames;
 use crate::session::{Manifest, Position};
 use crate::stand::note::{self, StandNote};
 use crate::take;
@@ -71,8 +72,9 @@ pub const CACHE_FILE: &str = ".cache.json";
 /// 10: a take a stand turned lists every position it measured, and gained
 /// `by_position` (#3593). 11: a turned run is placed in its sound, and a
 /// stop that was lost sound isn't confirmed (#3735). 12: `stand_notes`
-/// are facts, `session.json`'s too (#3191).
-const CACHE_FORMAT: u32 = 12;
+/// are facts, `session.json`'s too (#3191). 13: a take gained
+/// `complication_test` (#3652).
+const CACHE_FORMAT: u32 = 13;
 pub const LOCK_FILE: &str = ".library.lock";
 /// The folder of takes not yet filed under a watch.
 pub const UNSORTED: &str = "Unsorted";
@@ -730,9 +732,20 @@ pub struct Take {
     /// list tags such a take and its hover words them. None for any other.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stand_notes: Vec<StandNote>,
+    /// The Complication Test its session file lists stretches of, whole or
+    /// stopped early ([`crate::complication::saved`]). None for any other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub complication_test: Option<crate::complication::Saved>,
 }
 
 impl Take {
+    /// The guided test that made it, its folder `dir`: by the file that
+    /// marks it ([`take_test`]), or by its session file.
+    pub fn test(&self, dir: &Path) -> Option<TakeTest> {
+        let complication = self.complication_test.map(|_| TakeTest::Complication);
+        take_test(dir).or(complication)
+    }
+
     /// Whether it is a Power Reserve Test's, its run read or not: it has no
     /// one reading of its own.
     pub fn is_power_reserve(&self) -> bool {
@@ -740,8 +753,8 @@ impl Take {
     }
 
     /// What the take measured and is, as the facts the app and
-    /// `timegrapher watches` list for it: its kind when it is a Positions
-    /// Test's or a Dynamic Poise Test's (`test`, from [`take_test`]), a Power
+    /// `timegrapher watches` list for it: its kind when it is a guided
+    /// test's (`test`, from [`Take::test`]), a Power
     /// Reserve run, its positions, its length, the readings it ended on
     /// (beat error as its size; none for a test, whose last window doesn't
     /// stand for the test: its figures are in its table, or hour by hour)
@@ -751,15 +764,25 @@ impl Take {
             .at_end
             .as_ref()
             .map(|a| (a.rate(), a.amplitude_deg, a.beat_error_ms));
-        self.facts_with(test, figures)
+        self.facts_with(test, figures, PositionNames::Crown)
     }
 
     /// [`Take::facts`] with the figures of the take's own reading
     /// ([`reading`]) in place of the ones the app showed when it saved
     /// it: none when it has no reading, nor for a test, as there.
     pub fn facts_read(&self, test: Option<TakeTest>, reading: Option<&Reading>) -> Vec<String> {
+        self.facts_read_in(test, reading, PositionNames::Crown)
+    }
+
+    /// [`Take::facts_read`], its positions named in `names`.
+    pub fn facts_read_in(
+        &self,
+        test: Option<TakeTest>,
+        reading: Option<&Reading>,
+        names: PositionNames,
+    ) -> Vec<String> {
         let figures = reading.map(|r| (r.rate_s_per_day, r.amplitude_deg, r.beat_error_ms));
-        self.facts_with(test, figures)
+        self.facts_with(test, figures, names)
     }
 
     /// The facts with `figures`: rate, amplitude and signed beat error.
@@ -767,6 +790,7 @@ impl Take {
         &self,
         test: Option<TakeTest>,
         figures: Option<(Option<f64>, Option<f64>, Option<f64>)>,
+        names: PositionNames,
     ) -> Vec<String> {
         let mut parts: Vec<String> = Vec::new();
         if let Some(k) = test {
@@ -791,19 +815,19 @@ impl Take {
             parts.push("Power Reserve".into());
             parts.push("Its results can't be read".into());
         }
-        let names: Vec<String> = self
+        let positions: Vec<String> = self
             .positions
             .iter()
             .map(|p| match Position::parse(p) {
                 // The stops as the Dynamic Poise pane names them: the hour
                 // at the top (#2002).
                 Some(x) if test == Some(TakeTest::Poise) => x.code().to_string(),
-                Some(x) => x.name().to_string(),
+                Some(x) => x.words_in(names),
                 None => p.clone(),
             })
             .collect();
-        if !names.is_empty() {
-            parts.push(names.join(", "));
+        if !positions.is_empty() {
+            parts.push(positions.join(", "));
         }
         if let Some(d) = self.duration_s.filter(|_| self.power_reserve.is_none()) {
             parts.push(crate::take_length::length_text(d));
@@ -893,14 +917,15 @@ pub fn positions_test_list(take_dir: &Path) -> Result<Option<Vec<Position>>, Str
         .then(|| crate::stop::table::kept_list(&stops, &read)))
 }
 
-/// The guided test a take was made by, known by the file it keeps beside
-/// its sound ([`take_test`]): its row and its facts name the test, never
+/// The guided test a take was made by ([`Take::test`]): its row and its facts name the test, never
 /// one window of it as if it stood for the test.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TakeTest {
     Positions,
     /// The eight upright stops (#2002).
     Poise,
+    /// A complication off, on, then off again, in one position.
+    Complication,
 }
 
 impl TakeTest {
@@ -908,11 +933,12 @@ impl TakeTest {
         match self {
             TakeTest::Positions => "Positions Test",
             TakeTest::Poise => "Dynamic Poise Test",
+            TakeTest::Complication => "Complication Test",
         }
     }
 }
 
-/// The guided test the take in the folder `take_dir` was made by, if any:
+/// The guided test marked by a file in the take's folder `take_dir`, if any:
 /// a Positions Test's ([`is_positions_test`]) or a Dynamic Poise Test's
 /// ([`is_poise_test`]).
 pub fn take_test(take_dir: &Path) -> Option<TakeTest> {
@@ -2566,6 +2592,7 @@ fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool)
         notes: manifest.as_ref().and_then(crate::take_note::take_notes),
         plan_run: manifest.as_ref().and_then(|m| m.plan_run.clone()),
         stand_notes,
+        complication_test: manifest.as_ref().and_then(crate::complication::saved),
     };
     Ok((take, unread.get()))
 }

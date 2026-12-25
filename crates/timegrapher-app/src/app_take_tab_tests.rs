@@ -851,3 +851,95 @@ fn a_recording_a_tab_has_is_not_asked_about_again() {
     assert_eq!(app.take_on_show(), Some(outside));
     assert!((0..app.bench_count()).all(|i| app.bench_at(i).keeping.open_ask.is_none()));
 }
+
+/// A watch, or Unsorted Takes, clicked in Watches with a take's own tab on
+/// show opens its page at once and leaves the tab and its take (#3454). A
+/// take opened from that page then shows in the tab.
+#[test]
+fn a_click_in_watches_leaves_a_take_tab_open() {
+    let (mut app, take) = take_in_watches("watch-click");
+    let id = |app: &mut TimegrapherApp, name: &str| {
+        let Ok(Some(l)) = &mut app.library else {
+            panic!("a library")
+        };
+        l.add(&library::Watch::new(name)).unwrap();
+        l.find(name).unwrap().watch.id.clone()
+    };
+    let (own, other) = (id(&mut app, "Own"), id(&mut app, "Other"));
+    let Ok(Some(l)) = &mut app.library else {
+        panic!("a library")
+    };
+    // The take on show in a tab of its own, a watch's.
+    let moved = l.move_take(&take, &own).unwrap();
+    app.close_bench_now(true);
+    app.open_take_tab(moved.clone());
+    read_whole(&mut app);
+    app.watches_view.view = View::Watches;
+    let still = |app: &mut TimegrapherApp, what: &str| {
+        app.take_tab_settled();
+        assert_eq!((app.bench_count(), app.shown_at), (2, 1), "{what}");
+        assert_eq!(app.take_on_show(), Some(moved.clone()), "{what}");
+        assert!(app.watches_view.view == View::Watches);
+    };
+    app.list_pick(other.clone());
+    let page = watches_view::Picked::watch(other.clone());
+    assert_eq!(app.watches_view.shown(), page, "one click shows its page");
+    still(&mut app, "another watch");
+    app.unsorted_clicked();
+    let unsorted = watches_view::Picked::UNSORTED;
+    assert_eq!(app.watches_view.shown(), unsorted);
+    still(&mut app, "Unsorted Takes");
+    app.list_pick(own.clone());
+    assert_eq!(app.watches_view.shown(), watches_view::Picked::watch(own));
+    still(&mut app, "its own watch");
+
+    // A take opened from the other watch's page.
+    let Ok(Some(l)) = &mut app.library else {
+        panic!("a library")
+    };
+    let new = l
+        .find("Other")
+        .unwrap()
+        .dir
+        .join(library::TAKES)
+        .join("New");
+    std::fs::create_dir_all(new.parent().unwrap()).unwrap();
+    std::fs::rename(a_take("watch-click-other", "New"), &new).unwrap();
+    l.scan();
+    app.list_pick(other.clone());
+    app.take_action(Some(watches::TakeAction::Open(new.clone())));
+    read_whole(&mut app);
+    app.take_tab_settled();
+    assert_eq!((app.bench_count(), app.shown_at), (2, 1));
+    assert_eq!(app.take_on_show(), Some(new));
+    assert_eq!(app.watches_view.watch_open, Some(other));
+}
+
+/// A take from outside the Watches folder stays on show in its tab as the
+/// watch clicked is picked for it, to be kept there (#1966), and as
+/// Unsorted Takes is clicked after it (#3454).
+#[test]
+fn a_take_tab_from_outside_takes_the_watch_clicked() {
+    let mut app = two();
+    let take = a_take("outside-click", "Outside");
+    let root = take.parent().unwrap().join("Watches");
+    let mut lib = library::Library::create(&root).unwrap();
+    lib.add(&library::Watch::new("Pepsi")).unwrap();
+    let pepsi = lib.find("Pepsi").unwrap().watch.id.clone();
+    drop(lib);
+    app.open_take_tab(take.clone());
+    read_whole(&mut app);
+    app.use_library(Some(root));
+    app.list_pick(pepsi.clone());
+    app.take_tab_settled();
+    assert_eq!(app.watches_view.watch_open, Some(pepsi.clone()));
+    assert_eq!(app.take_on_show(), Some(take.clone()), "its tab stays");
+
+    // Unsorted Takes then only shows its page: the take, and the watch
+    // picked for it, stay.
+    app.unsorted_clicked();
+    app.take_tab_settled();
+    assert_eq!(app.watches_view.shown(), watches_view::Picked::UNSORTED);
+    assert_eq!(app.watches_view.watch_open, Some(pepsi));
+    assert_eq!(app.take_on_show(), Some(take), "its tab stays");
+}

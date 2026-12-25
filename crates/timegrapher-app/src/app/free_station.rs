@@ -157,10 +157,12 @@ impl TimegrapherApp {
     }
 
     /// The Unsorted Takes row clicked in the Watches list: picked, or,
-    /// while the bench on show listens, its page only shown, as a watch's
-    /// is in [`Self::list_pick`].
+    /// while the bench on show listens or is a take's own tab, its page
+    /// only shown, as a watch's is in [`Self::list_pick`]. A take from
+    /// outside the Watches folder only looks here too: with a watch picked
+    /// for it, [`Self::pick_unsorted`] would put it away (#3454).
     pub(super) fn unsorted_clicked(&mut self) {
-        if self.running() || self.holds_watchs() {
+        if self.running() || self.bench.take_only || self.holds_watchs() {
             return self.watches_view.look_at(watches_view::Picked::UNSORTED);
         }
         self.pick_unsorted();
@@ -290,6 +292,19 @@ impl TimegrapherApp {
         self.bench.session.mic()
             && self.bench.session.recorder.is_some()
             && self.bench.session.saved_to().is_none()
+    }
+
+    /// Whether the sound heard here is a Quick Listen's, which only Save
+    /// keeps: begun as one, or, once Unsorted Takes is clicked (#3917),
+    /// no watch's, picked now or when it was heard, and no test's.
+    pub(super) fn holds_quick_listen(&self) -> bool {
+        let test = self.bench.test.guided.is_some() || self.bench.test.reserve.is_some();
+        self.bench.recording.quick_listen
+            || self.bench.session.mic()
+                && self.bench.session.recorder.is_some()
+                && self.open_watch().is_none()
+                && self.bench.take.watch.is_empty()
+                && !test
     }
 
     /// Pick `p`, the page the Watches view shows, on the bench on show,

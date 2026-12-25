@@ -106,7 +106,9 @@ const LIBRARY: Param = p(
     Kind::Path,
     Arg::Flag("--library"),
     false,
-    "Full path of the watch library the app keeps (the app's own if left out).",
+    "Full path of the watch library's folder: Timegrapher Data in the home folder if left \
+     out. A library the person moved elsewhere in the app's Settings is not found by \
+     itself: ask them where it is and give that folder.",
 );
 const BPH: Param = p(
     "bph",
@@ -514,7 +516,8 @@ pub const TOOLS: &[ToolSpec] = &[
         description: "The watches in the library the app keeps: each one's name, calibre, \
             beat rate and lift angle as the person entered them, how many takes it has and \
             when the newest started, and how many Quick Listen takes wait in Unsorted. \
-            Every watch is listed. It only reads, so the app can be open.",
+            Every watch is listed; `library` is the folder they were read from. It only \
+            reads, so the app can be open.",
         command: &["watches", "list"],
         params: &[
             LIBRARY,
@@ -543,8 +546,8 @@ pub const TOOLS: &[ToolSpec] = &[
             run_session reads it: rate, whether the rate is `calibrated` on the take's \
             clock, amplitude, signed beat error; the first show of a take reads its sound, which \
             takes a while, about a minute per 9 h of sound, and later shows are immediate; null \
-            for a take a stand turned through positions, where run_session gives each one's \
-            reading), and the readings the app showed when it saved the \
+            for a take a stand turned through positions or a Complication Test's (off, on, off), \
+            where run_session gives each reading), and the readings the app showed when it saved the \
             take (`at_end`, to be retired), and its hours from full wind to its start \
             (`wind_h`, null where the wind was not given: never take that as full wind), and \
             `notes`, the person's own note on the take, or null. \

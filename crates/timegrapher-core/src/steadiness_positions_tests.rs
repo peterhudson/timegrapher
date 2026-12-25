@@ -139,6 +139,29 @@ fn each_visit_is_one_walk_point_counted_against_its_own_stretch() {
     assert_eq!((m.points.len(), m.bin_s), (100, 4.0 * VISIT_S));
 }
 
+/// Each point's hours count the time left out before it, as the curve's
+/// do ([`Config::time_out`], Norm 263 on #3926).
+#[test]
+fn a_positions_walk_counts_the_time_left_out() {
+    let [rate, paired, amp] = run_down();
+    let noise = vec![0.01; rate.y.len()];
+    let from = 10.0 * VISIT_S;
+    let at = |time_out| {
+        let cfg = Config {
+            time_out,
+            ..Default::default()
+        };
+        let read = by_stretches([&rate, &paired, &amp], &noise, &stretches(), &cfg);
+        let points = |p: &PositionIsochronism| p.walk.clone().unwrap().points;
+        read.iter().flat_map(points).map(|p| p.t_s).collect()
+    };
+    let (read, take): (Vec<f64>, Vec<f64>) = (at(Vec::new()), at(vec![(from, 3600.0)]));
+    let want: Vec<f64> = (read.iter())
+        .map(|&t| if t < from { t } else { t + 3600.0 })
+        .collect();
+    assert_eq!(take, want);
+}
+
 /// A visit read from under 60% of its own slots is thin, and from under
 /// a tenth of them gives no point, as a base bin does.
 #[test]

@@ -735,6 +735,10 @@ fn a_saved_complication_take_opened_again_shows_its_results() {
     app.bench.test.guided = Some(test);
     app.guided_tick(&egui::Context::default());
     let before = app.complication_test().expect("finished");
+    // Copy on the test itself keeps the test's own start.
+    let copied = app.complication_export(&egui::Context::default(), '\t');
+    let began = format!("\nTest Began (UTC)\t{}\n", before.began_utc());
+    assert!(copied.is_some_and(|t| t.contains(&began)), "{began:?}");
     let first: Vec<_> = before
         .readings
         .as_ref()
@@ -760,6 +764,7 @@ fn a_saved_complication_take_opened_again_shows_its_results() {
     assert!(again.bench.recording.live.is_some(), "{:?}", again.message);
     assert!(again.bench.test.guided.is_none(), "no test on the Bench");
     each_stretch_is_the_takes_own(&mut again);
+    copy_gives_the_takes_own_times(&mut again, &saved);
     let drawn = draw_at(&mut again, Vec2::new(1280.0, 900.0));
     let texts: Vec<&str> = drawn.iter().map(|(t, _)| t.as_str()).collect();
     assert!(texts.contains(&"On less Off"), "{texts:?}");
@@ -805,6 +810,52 @@ fn each_stretch_is_the_takes_own(again: &mut TimegrapherApp) {
         "{texts:?}"
     );
     again.bench.test.guided_measure_s = was;
+}
+
+/// Copy on an opened take's test gives when it began and its settling and
+/// measuring times as the take kept them, not the time it was opened and
+/// the app's settings; one that kept no marks leaves out what it doesn't
+/// say (#3904).
+fn copy_gives_the_takes_own_times(again: &mut TimegrapherApp, take: &std::path::Path) {
+    let ctx = egui::Context::default();
+    // As the app opens a take.
+    again.bench.recording.input = Input::File;
+    again.bench.keeping.opened_path = take.display().to_string();
+    let start = timegrapher_core::library::started_utc_in(take).unwrap();
+    let start = timegrapher_core::full_wind::unix_of_utc(&start).unwrap();
+    let began = guided::utc_of(start + T0);
+    let test = again.complication_shown().unwrap();
+    assert_eq!(test.began_s().map(f64::round), Some(T0), "the plots' start");
+    // Its bars and the axis's end are drawn by these, not by the app's.
+    assert!((test.settle_s - SETTLE).abs() < 0.1, "{}", test.settle_s);
+    let each = test.measure_s;
+    assert!((each - (EACH - SETTLE)).abs() < 0.1, "{each}");
+    let text = again.complication_export(&ctx, '\t').unwrap();
+    for line in [
+        format!("\nTest Began (UTC)\t{began}\n"),
+        format!("\nSettling (s)\t{SETTLE:.0}\n"),
+        format!("\nMeasured (s)\t{:.0}\n", EACH - SETTLE),
+    ] {
+        assert!(text.contains(&line), "{line:?} in {text}");
+    }
+    // Settlings of different lengths have no one length to give.
+    let settling = |u: &&mut (f64, f64, &str)| u.2 == guided::SETTLING;
+    let unused = &mut again.bench.test.guided_unused;
+    unused.iter_mut().find(settling).unwrap().1 += 3.0;
+    let text = again.complication_export(&ctx, '\t').unwrap();
+    assert!(!text.contains("Settling"), "{text}");
+    assert!(text.contains("\nMeasured (s)\t"), "{text}");
+    let unused = &mut again.bench.test.guided_unused;
+    unused.iter_mut().find(settling).unwrap().1 -= 3.0;
+    let test = &mut again.bench.test;
+    let unused = std::mem::take(&mut test.guided_unused);
+    let measured = std::mem::take(&mut test.guided_measured);
+    let text = again.complication_export(&ctx, '\t').unwrap();
+    assert!(!text.contains("Test Began"), "{text}");
+    assert!(!text.contains("Settling"), "{text}");
+    assert!(text.contains("\nMeasured (s)\t"), "{text}");
+    let test = &mut again.bench.test;
+    (test.guided_unused, test.guided_measured) = (unused, measured);
 }
 
 /// Between stretches the banner says to turn the complication on, and

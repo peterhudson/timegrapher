@@ -130,8 +130,10 @@ name, which is `list_calibres` with `search`; `run_session`'s also lists the
 known names. `list_calibres` with no name or search lists the common
 calibres and the user's own.
 
-`list_watches` and `show_watch` only read the library (the app's own unless
-`library` names another), so they work while the app has it open. A take's
+`list_watches` and `show_watch` only read the library (`Timegrapher Data` in
+the home folder unless `library` names another, as it must for one moved
+elsewhere in the app's Settings, #3907), so they work while the app has it
+open. A take's
 `reading` is its own reading, its last position as `run_session` reads it,
 worked out once (about a minute for a 9 h take) and kept in the user's
 settings folder (null for a take a stand turned through positions, where

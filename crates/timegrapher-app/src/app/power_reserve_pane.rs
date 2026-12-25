@@ -1,5 +1,6 @@
 //! The Power Reserve pane: its settings, and the test's start, tick, end and save.
 
+use super::take_io::NO_SOUND;
 use super::*;
 
 /// The Power Reserve pane's Info button (#1528).
@@ -44,7 +45,7 @@ impl TimegrapherApp {
 
     /// Where a Power Reserve Test keeps its take: the picked watch's
     /// takes, or the library's Unsorted with none picked.
-    fn reserve_takes_dir(&mut self) -> Result<PathBuf, String> {
+    pub(super) fn reserve_takes_dir(&mut self) -> Result<PathBuf, String> {
         self.ensure_library();
         match &self.library {
             Ok(Some(l)) => {
@@ -196,6 +197,15 @@ impl TimegrapherApp {
         self.reserve_results_buttons(ui);
     }
 
+    /// Why there is no run to save as CSV or copy: a run-down on show is
+    /// read from several takes, each with its own table (#3871).
+    pub(super) fn no_run_table(&self) -> &'static str {
+        match self.bench.test.run_down {
+            Some(_) => "It works on one take at a time: open one of the run-down's takes",
+            None => "No run ended yet",
+        }
+    }
+
     /// The Power Reserve settings' Save as CSV… and Copy, for the run that
     /// ended last.
     fn reserve_results_buttons(&mut self, ui: &mut egui::Ui) {
@@ -205,7 +215,7 @@ impl TimegrapherApp {
             .reserve
             .as_ref()
             .and_then(|t| t.results.clone());
-        let nothing = done.is_none().then_some("No run ended yet");
+        let nothing = done.is_none().then(|| self.no_run_table());
         theme::bar_gap(ui);
         let watch = self.bench.take.watch.trim().to_string();
         if theme::tool_button(
@@ -655,6 +665,15 @@ impl TimegrapherApp {
         // The results go into the take with its sound, through
         // `results_files`.
         self.finish_reserve();
+        // Ended before any sound came: no take (#3861).
+        if self.nothing_heard() {
+            self.bench.recording.kept_live = Default::default();
+            // The test no longer carries on.
+            if self.message.as_ref().is_some_and(|m| m.0 == stall_words()) {
+                self.message = None;
+            }
+            return;
+        }
         // With no watch picked, asked where it goes before it is saved.
         if self.open_watch().is_none() {
             self.bench.test.test_keep = Some(TestKeep::PowerReserve);
@@ -747,31 +766,36 @@ impl TimegrapherApp {
         }
     }
 
+    /// How long the input has sent nothing, seconds.
+    fn input_quiet_s(&self) -> f64 {
+        let r = &self.bench.recording;
+        (r.audio_at.unwrap_or(r.opened_at).elapsed()).as_secs_f64()
+    }
+
+    /// Whether the input has sent nothing for over 3 s.
+    pub(super) fn input_quiet(&self) -> bool {
+        self.input_quiet_s() > 3.0
+    }
+
     /// Whether the live microphone has sent nothing for over 3 s and so has
     /// failed: a Power Reserve Test waits a stall out first
     /// ([`Self::reserve_waits_out`], #2004). Once sound arrives again, the
     /// stall's message goes, as core gives no break for a late backlog
     /// with nothing lost (Felix on #2018).
     pub(super) fn mic_stalled(&mut self) -> bool {
-        let quiet = self
-            .bench
-            .recording
-            .audio_at
-            .unwrap_or(self.bench.recording.opened_at)
-            .elapsed();
         let mic = self
             .bench
             .recording
             .capture
             .as_ref()
             .is_some_and(|c| !c.is_file);
-        if quiet.as_secs_f64() <= 3.0 {
+        if !self.input_quiet() {
             if self.message.as_ref().is_some_and(|m| m.0 == stall_words()) {
                 self.message = None;
             }
             return false;
         }
-        mic && !self.reserve_waits_out(quiet.as_secs_f64())
+        mic && !self.reserve_waits_out(self.input_quiet_s())
     }
 
     /// Whether a Power Reserve Test waits out an input that has sent
@@ -1018,8 +1042,7 @@ impl TimegrapherApp {
 /// ([`TimegrapherApp::reserve_waits_out`]).
 fn stall_words() -> String {
     format!(
-        "No sound is arriving from this input. The test carries on, and ends if \
-         none comes for {}.",
+        "{NO_SOUND} The test carries on, and ends if none comes for {}.",
         fields::duration(power_reserve::STOP_AFTER_S)
     )
 }

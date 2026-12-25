@@ -866,9 +866,20 @@ impl TimegrapherApp {
         let station = self.shown_station();
         let i = self.shown_at;
         let name = self.tab_name(i);
-        // A plan under way ends with it as Stop Plan ends it.
+        // A plan under way ends with it as Stop Plan ends it, and a run
+        // keeping its analysis alone as Stop Test does (#3896).
         if self.plan_running() {
             self.stop_plan();
+        } else if self.kept_running() && self.running() {
+            self.stop_listening();
+            if self.bench.test.test_keep.take().is_some() {
+                self.save_reserve();
+            }
+        }
+        // One that couldn't be written is written again in a minute, so the
+        // station stays until it is.
+        if self.wait_for_kept() && !answered {
+            return;
         }
         self.bench_exit(answered);
         self.show_bench(if i > 0 { i - 1 } else { 1 });

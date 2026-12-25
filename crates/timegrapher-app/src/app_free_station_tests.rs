@@ -1556,6 +1556,62 @@ fn opening_over_a_stopped_quick_listen_asks_once_unsorted_is_clicked() {
     }
 }
 
+/// #3917 (Walter 299): Unsorted Takes clicked over a stopped Quick Listen
+/// leaves its Save icon, and the menu as it was: Unsorted Takes, each
+/// watch, a folder. The icon stays once the take is saved. A test's take
+/// has none, as before.
+#[test]
+fn unsorted_clicked_over_a_stopped_quick_listen_leaves_its_save_icon() {
+    let (mut app, base) = two("save-icon");
+    app.stations.truncate(1);
+    assert!(app.quick_listen_ready(true));
+    heard_and_stopped(&mut app, &base, 6.0);
+    let menu = |app: &mut TimegrapherApp| {
+        let (ctx, draw) = (themed(), KEEP_MENUS[1].1);
+        menu_pass(&ctx, 0.25, app, draw, Vec::new());
+        menu_pass(&ctx, 0.5, app, draw, click_at(egui::pos2(24.0, 24.0)));
+        let drawn = menu_pass(&ctx, 0.75, app, draw, Vec::new());
+        drawn.into_iter().map(|t| t.0).collect::<Vec<_>>()
+    };
+    let before = menu(&mut app);
+    for item in ["Unsorted Takes", "Pepsi", "Seiko", "Save in a Folder…"] {
+        assert!(before.iter().any(|t| t == item), "{item}: {before:?}");
+    }
+    app.unsorted_clicked();
+    assert!(app.listen_icons().save);
+    assert_eq!(menu(&mut app), before);
+    app.bench.test.guided = Some(guided::Test::poise());
+    assert!(!app.listen_icons().save, "a test's");
+    app.bench.test.guided = None;
+    app.save_again();
+    while app.bench.keeping.saving.is_some() || !app.bench.keeping.after_save.is_empty() {
+        app.wait_for_save();
+        app.run_after_save();
+    }
+    assert_eq!(takes_of(&app, ""), 1);
+    assert!(app.listen_icons().save && !app.saves_into_unsorted());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Unsorted Takes clicked over a watch's own stopped take, saved and then
+/// changed, leaves it on show with no Save icon, as before: it is that
+/// watch's, never offered to another (Vernon 406 on #3917).
+#[test]
+fn unsorted_clicked_over_a_watchs_changed_take_shows_no_save_icon() {
+    let (mut app, base) = two("save-icon-watch");
+    app.stations.truncate(1);
+    let pepsi = watch_id(&app, "Pepsi");
+    app.pick_watch(&pepsi);
+    heard_and_stopped(&mut app, &base, 6.0);
+    assert_eq!(takes_of(&app, "Pepsi"), 1);
+    app.set_lift(48.0);
+    assert!(app.needs_save_confirmation() && !app.listen_icons().save);
+    app.unsorted_clicked();
+    assert!(app.open_watch().is_none() && app.bench.recording.live.is_some());
+    assert!(!app.listen_icons().save && !app.holds_quick_listen());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// #3662: a take of one watch opened with another picked, by every way a
 /// take is opened, opens as its own watch, and a lift angle set then goes
 /// to that watch, or to none, and never to the one that was picked.
