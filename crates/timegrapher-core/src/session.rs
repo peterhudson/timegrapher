@@ -2019,8 +2019,8 @@ pub use session_aggregates::{
     comparison, group_count, group_mean, has_mean, holds_reading, in_own_recordings,
     judge_rows_lock, largest_beat_error, mean_of_words, mean_se, position_rows, positions_table,
     settled_s, six_only_note, sourced, sourced_indices, sourced_indices_over, Comparison,
-    FigureSes, LargestBeatError, LiftGap, PositionGroup, PositionRow, PositionsTable, Recording,
-    SourcedFigures, TakeRead, IE_NAME, IM_NAME, MEAN_LEAST_POSITIONS, POSITION_MIN_S,
+    FigureSes, LargestBeatError, LiftGap, Own, PositionGroup, PositionRow, PositionsTable,
+    Recording, SourcedFigures, TakeRead, IE_NAME, IM_NAME, MEAN_LEAST_POSITIONS, POSITION_MIN_S,
     SIX_ONLY_NOTE,
 };
 

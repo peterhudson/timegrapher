@@ -504,14 +504,14 @@ impl TimegrapherApp {
             let breaks = steady::reading_breaks(take_breaks.unwrap_or_default(), &log);
             // The time between the stretches, another position or its
             // settling, is left out as a mask is (core's rule).
-            let (_, masks, every) =
+            let own =
                 timegrapher_core::session::in_own_recordings(&recordings, &spans, &masks, &every);
             let mut m = timegrapher_core::session::measure_together(
                 &log,
                 clock.as_ref(),
                 &breaks,
-                &masks,
-                (&spans, &every),
+                &own.masked,
+                (&spans, &own.read),
             )?;
             m.take_doubts(lift_known, unlisted);
             // On Auto, a lock off every standard rate gives no rate in s/d,

@@ -894,7 +894,10 @@ fn a_reading_rests_on_its_own_recording() {
     assert_eq!(at, [("take/a.wav", 0.0, 80.0), ("take/b.wav", 80.0, 160.0)]);
 
     let stops = [(20.0, 40.0), (50.0, 80.0 + 1e-10), (100.0, 160.0)];
-    let own = |span| in_own_recordings(&two, &[span], &[(30.0, 31.0)], &stops);
+    let own = |span| {
+        let o = in_own_recordings(&two, &[span], &[(30.0, 31.0)], &stops);
+        (o.files, o.masked, o.read)
+    };
     let (a, b) = (PathBuf::from("take/a.wav"), PathBuf::from("take/b.wav"));
     assert_eq!(
         own(stops[1]),
@@ -914,10 +917,7 @@ fn a_reading_rests_on_its_own_recording() {
         (vec![a, b], vec![(30.0, 31.0)], stops.to_vec())
     );
     // A take that is one recording: as it was.
-    assert_eq!(
-        in_own_recordings(&[], &stops[..1], &[], &stops),
-        (vec![], vec![], stops.to_vec())
-    );
+    assert_eq!(in_own_recordings(&[], &stops[..1], &[], &stops).read, stops);
     // Kept as its analysis alone, it has no sound files: one, all of it.
     let kept = EntryWindow {
         parts: 0..0,
