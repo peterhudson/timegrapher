@@ -1205,7 +1205,10 @@ waits to start a step, its station's stand is listed every 2 s
 (`stand::pairing::LIST_EVERY_S`, which opens no port), and one unplugged is
 said under the plan's title, after a warning mark, and on the status bar:
 "Station 1's stand isn't connected. Step 2 needs it." It goes once the
-stand is plugged in again (#3863). Plans are made
+stand is plugged in again (#3863). So is its microphone, "Station 1's
+microphone isn't connected. Step 2 needs it.", looked for every 5 min and,
+once gone, every 10 s, as on Linux listing the inputs opens each for a moment
+(`stand::pairing::MIC_LIST_EVERY_S`, `MIC_GONE_LIST_EVERY_S`, #4245). Plans are made
 and changed in **Settings › Test Plans** (`app/plan_cards.rs`): a card per
 plan, 700 points wide, up to three across and centred (one card takes
 the width below that), then a **New Plan** tile.

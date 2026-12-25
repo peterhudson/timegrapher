@@ -1367,15 +1367,15 @@ impl TimegrapherApp {
             return None;
         }
         let stand = self.stand_called(self.bench.station);
-        Some(plan::words::stand_gone(&stand, self.plan_step()?))
+        Some(plan::words::not_connected(&stand, self.plan_step()?))
     }
 
     /// What the Cycle step under way waits for, in core's words ("Step 2
     /// waits: the verticals average 196°, Poise starts at 190°"), and
     /// whether it waits for Continue; between steps, that the next one's
-    /// stand isn't connected.
+    /// stand or microphone isn't connected.
     pub(super) fn plan_waits(&self) -> Option<(String, bool)> {
-        if let Some(gone) = self.plan_stand_gone() {
+        if let Some(gone) = self.plan_needs_gone() {
             return Some((gone, false));
         }
         let r = self.bench.test.plan_run.as_ref()?;
