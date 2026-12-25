@@ -3381,15 +3381,17 @@ mod reading_coverage_tests {
         let log = log();
         for ppm in [-200.0, -20.0, 0.0, 20.0, 200.0] {
             let clock = off_by(ppm);
-            let paused = [Break {
+            let paused = Break {
                 audio_s: 27.0,
                 gap_s: 60.0,
-            }];
-            let cuts: [(&[Break], &[(f64, f64)]); 3] =
-                [(&[], &[]), (&[], &[(24.0, 31.0)]), (&paused, &[])];
-            for (breaks, masked) in cuts {
+            };
+            for (breaks, masked) in [
+                (vec![], vec![]),
+                (vec![], vec![(24.0, 31.0)]),
+                (vec![paused], vec![]),
+            ] {
                 let used = |from, to| {
-                    let m = measure_masked(&log, Some(&clock), breaks, masked, from, to);
+                    let m = measure_masked(&log, Some(&clock), &breaks, &masked, from, to);
                     let c = m.coverage.amplitude;
                     let at = format!("{from} to {to} at {ppm} ppm, {breaks:?} {masked:?}");
                     assert_eq!(c.windows_used, c.windows_in_span, "{at}");
