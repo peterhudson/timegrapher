@@ -125,6 +125,49 @@ fn a_co_axial_calibre_says_how_it_is_read() {
     assert!(!String::from_utf8_lossy(&other.stdout).contains("not supported yet"));
 }
 
+/// Every command a calibre's name can be typed in, given "861".
+fn typing_861<'a>(missing: &'a str, take: &'a str, lib: &'a str) -> Vec<Vec<&'a str>> {
+    vec![
+        vec!["calibres", "861"],
+        vec!["calibres", "861", "--json"],
+        vec!["train", "--calibre", "861"],
+        vec!["analyze", missing, "--calibre", "861"],
+        vec!["profile", missing, "--calibre", "861"],
+        vec!["shape", missing, "--calibre", "861"],
+        vec!["long", missing, "--calibre", "861"],
+        vec!["series", missing, "--calibre", "861"],
+        vec!["session", take, "--calibre", "861"],
+        vec![
+            "record",
+            take,
+            "--file",
+            missing,
+            "--position",
+            "DU",
+            "--calibre",
+            "861",
+        ],
+        vec![
+            "watches",
+            "new",
+            "Other",
+            "--library",
+            lib,
+            "--calibre",
+            "861",
+        ],
+        vec![
+            "watches",
+            "edit",
+            "Mine",
+            "--library",
+            lib,
+            "--calibre",
+            "861",
+        ],
+    ]
+}
+
 /// A name several calibres share is refused by every command one can be
 /// typed in, with those it names, and no watch is given one of them
 /// (#4262). A session file's is still read, with a note, and the user's
@@ -152,45 +195,7 @@ fn a_calibre_name_several_share_is_refused_wherever_it_is_typed() {
     )
     .unwrap();
     let (missing, take) = (fixture.missing(), take.to_string_lossy().into_owned());
-    let typed: Vec<Vec<&str>> = vec![
-        vec!["calibres", "861"],
-        vec!["calibres", "861", "--json"],
-        vec!["train", "--calibre", "861"],
-        vec!["analyze", &missing, "--calibre", "861"],
-        vec!["profile", &missing, "--calibre", "861"],
-        vec!["shape", &missing, "--calibre", "861"],
-        vec!["long", &missing, "--calibre", "861"],
-        vec!["series", &missing, "--calibre", "861"],
-        vec!["session", &take, "--calibre", "861"],
-        vec![
-            "record",
-            &take,
-            "--file",
-            &missing,
-            "--position",
-            "DU",
-            "--calibre",
-            "861",
-        ],
-        vec![
-            "watches",
-            "new",
-            "Other",
-            "--library",
-            &lib,
-            "--calibre",
-            "861",
-        ],
-        vec![
-            "watches",
-            "edit",
-            "Mine",
-            "--library",
-            &lib,
-            "--calibre",
-            "861",
-        ],
-    ];
+    let typed = typing_861(&missing, &take, &lib);
     let why = "'861' names more than one calibre: Lanco 861 and Omega 861. \
                Give the full name of one.";
     for args in &typed {
