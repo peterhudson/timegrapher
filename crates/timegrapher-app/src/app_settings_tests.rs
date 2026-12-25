@@ -2027,3 +2027,28 @@ fn calibres_is_wide_from_a_1600_window() {
     assert!(wide(1600.0));
     assert!(!wide(1599.0));
 }
+
+/// #4036: the Watches folder moved, a station added or removed, or
+/// Settings closed is saved with that frame, not with the first one drawn
+/// 30 s on; a frame that changes none of them saves nothing.
+#[test]
+fn a_moved_watches_folder_or_a_new_station_is_saved_at_once() {
+    use bench_layout_tests::Kept;
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let mut saved = |change: fn(&mut TimegrapherApp)| -> Option<Settings> {
+        change(&mut app);
+        let mut kept = Kept(None);
+        app.save_settings_that_cannot_wait(Some(&mut kept));
+        crate::settings::load(&kept)
+    };
+    assert!(saved(|_| {}).is_none(), "the first frame");
+    let moved = saved(|a| a.library_dir = Some("/moved/Watches".into())).unwrap();
+    assert_eq!(moved.library, Some("/moved/Watches".into()));
+    assert_eq!(saved(|a| a.add_station()).unwrap().stations.len(), 2);
+    // One station alone is kept without a list, as v1.2 reads it.
+    assert!(saved(|a| a.remove_station(1)).unwrap().stations.is_empty());
+    assert!(saved(|a| a.settings_tab = Some(a.settings_last)).is_none());
+    assert!(saved(|_| {}).is_none(), "Settings open");
+    assert!(saved(|a| a.settings_tab = None).is_some());
+    assert!(saved(|_| {}).is_none());
+}

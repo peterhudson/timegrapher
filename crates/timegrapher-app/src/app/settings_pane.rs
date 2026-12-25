@@ -11,6 +11,31 @@ impl TimegrapherApp {
         self.settings_tab = Some(tab);
     }
 
+    /// Save the settings now where the Watches folder or the stations
+    /// changed, or Settings closed, since the last frame. eframe's own
+    /// save comes only with a frame drawn 30 s after its last one: an app
+    /// left alone after Move Watches and then ended lost where they are
+    /// (#4036).
+    pub(super) fn save_settings_that_cannot_wait(
+        &mut self,
+        storage: Option<&mut (dyn eframe::Storage + 'static)>,
+    ) {
+        let now = (
+            self.library_dir.clone(),
+            self.stations.len(),
+            self.settings_tab.is_some(),
+        );
+        let save = self.settings_were.as_ref().is_some_and(|were| {
+            let closed = were.2 && !now.2;
+            closed || (&were.0, were.1) != (&now.0, now.1)
+        });
+        self.settings_were = Some(now);
+        if let Some(storage) = storage.filter(|_| save) {
+            eframe::App::save(self, storage);
+            storage.flush();
+        }
+    }
+
     /// The gear at the end of the icon bar, in both views: Settings.
     pub(super) fn settings_gear(&mut self, ui: &mut egui::Ui) {
         let pal = theme::pal(ui);

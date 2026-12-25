@@ -2936,6 +2936,9 @@ position start fresh, since the next watch on the pickup may differ.
 Going back to v1.2 keeps the settings v1.2 knows, on its starting panes,
 and coming up again brings back the rest, with what was changed in v1.2
 (#3800).
+The settings are written at Quit, about every 30 s while the window is
+drawn, and at once when the Watches folder or the stations change or
+Settings closes (#4036).
 
 **Log and crash records.** The app writes a log, `logs/timegrapher.log`, in
 the timegrapher settings folder (`~/.config/timegrapher` on Linux,
