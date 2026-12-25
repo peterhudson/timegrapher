@@ -8,14 +8,13 @@
 //! while it ran (#1957).
 
 use super::*;
-use timegrapher_core::session::Measurement;
 use timegrapher_core::stop::Stop;
-use timegrapher_core::take;
+use timegrapher_core::take::{self, EntryError};
 use timegrapher_core::test_marks::{self, Mark, Marked, TestMarks};
 
-/// What a test's read again gives: for each position measured, in order,
-/// its seconds measured, beat rate and measurement; or why it failed.
-pub(super) type Saved = Result<Vec<(f64, u32, Measurement)>, String>;
+/// What a test's read again gives: each position measured, in order; or
+/// why it failed.
+pub(super) type Saved = Result<Vec<guided::SavedEntry>, String>;
 
 /// The status bar once a finished test's saved take is analysed again
 /// (Hugh 5 on #2067).
@@ -45,7 +44,7 @@ pub(super) fn read_entries(
     dir: &Path,
     m: &Manifest,
     settings: &take::EntrySettings,
-) -> Vec<Result<take::EntryRead, take::EntryError>> {
+) -> Vec<Result<take::EntryRead, EntryError>> {
     timegrapher_core::take_context::measure_entries(
         dir,
         m,
@@ -56,15 +55,27 @@ pub(super) fn read_entries(
     )
 }
 
-/// [`read_entries`] where each gave a reading, else why one didn't.
-pub(super) fn read_saved(dir: &Path, m: &Manifest, settings: &take::EntrySettings) -> Saved {
-    read_entries(dir, m, settings)
-        .into_iter()
-        .map(|r| {
-            let r = r.map_err(|e| e.to_string())?;
-            Ok((r.stop_s - r.start_s, r.log.bph, r.measurement))
-        })
-        .collect()
+/// [`read_entries`] for a finished test: one `session` leaves out, as too
+/// short with its masks, says so in its place, and the others are read all
+/// the same (#4209).
+pub(super) fn read_test(dir: &Path, m: &Manifest, settings: &take::EntrySettings) -> Saved {
+    let read = read_entries(dir, m, settings).into_iter();
+    read.map(|r| match r {
+        Ok(r) => Ok(Ok((r.stop_s - r.start_s, r.log.bph, r.measurement))),
+        Err(EntryError::NoReading(why)) => Ok(Err(why.to_string())),
+        Err(EntryError::Failed(why)) => Err(why),
+    })
+    .collect()
+}
+
+/// [`read_test`] of a take whose every entry has a reading.
+#[cfg(test)]
+pub(super) fn read_saved(
+    dir: &Path,
+    m: &Manifest,
+    settings: &take::EntrySettings,
+) -> Result<Vec<(f64, u32, timegrapher_core::session::Measurement)>, String> {
+    read_test(dir, m, settings)?.into_iter().collect()
 }
 
 impl TimegrapherApp {
@@ -166,7 +177,7 @@ impl TimegrapherApp {
         let spawned = std::thread::Builder::new()
             .name("test read again".into())
             .spawn(move || {
-                let _ = tx.send(read_saved(&read_dir, &m, &settings));
+                let _ = tx.send(read_test(&read_dir, &m, &settings));
             });
         if let Err(e) = spawned {
             t.saved_read = guided::SavedRead::Failed(e.to_string());
@@ -233,12 +244,7 @@ impl TimegrapherApp {
         else {
             return;
         };
-        let read = saved.and_then(|s| {
-            t.finish_saved(s).then_some(()).ok_or_else(|| {
-                "its session file lists other stretches than the test measured".into()
-            })
-        });
-        match read {
+        match saved.and_then(|s| t.take_saved(s)) {
             Ok(()) if as_saved => self.done_msg(SAVED_READ_DONE.into()),
             Ok(()) => {}
             Err(why) => t.saved_read = guided::SavedRead::Failed(why),

@@ -494,6 +494,38 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// Read again at another lift angle, a take with one position masked
+    /// whole gives no figures there, its stand's notes kept, and the
+    /// other's, not a failure; a take whose sound can't be read is one, for
+    /// the test on the Bench too (#4209).
+    #[test]
+    fn a_position_masked_whole_fails_no_other() {
+        let dir = std::env::temp_dir().join(format!("otg-again-mask-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut was = finished(&dir);
+        let noted = guided::KeptRow {
+            masked: vec![[0.0, 40.0]],
+            stand_notes: vec![timegrapher_core::stand::note::StandNote::from("DU")],
+            ..kept_row("DU")
+        };
+        was.positions[0].stand_notes.clone_from(&noted.stand_notes);
+        std::fs::write(dir.join(guided::RESULTS_FILE), was.to_json()).unwrap();
+        let entries = session(53.0, &["DU", "DD"]);
+        let masked = entries.replacen("end_s = 40\n", "end_s = 40\nmasked = [[0, 40]]\n", 1);
+        std::fs::write(dir.join(timegrapher_core::take::MANIFEST), masked).unwrap();
+        let read = read_own(&dir, None);
+        std::fs::write(dir.join("take_part01-001.wav"), "no sound").unwrap();
+        let unreadable = read_own(&dir, None);
+        let (m, _) = read_manifest(&dir).unwrap().unwrap();
+        let test = test_read::read_test(&dir, &m, &library::own_settings(&m).unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(unreadable.is_err(), "{unreadable:?}");
+        assert!(test.is_err(), "{test:?}");
+        let now = read.unwrap().positions;
+        assert_eq!(now[0], noted);
+        assert!(now[1].amplitude_deg > was.positions[1].amplitude_deg);
+    }
+
     /// While an opened test's results are read again, its pane says so and
     /// gives no figures; another take opened, or a new session, lets the
     /// read go, so it never lands there (#3696).
