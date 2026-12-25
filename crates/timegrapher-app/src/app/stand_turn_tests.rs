@@ -1390,6 +1390,30 @@ fn a_turn_let_go_before_it_starts_leaves_nothing_turning() {
     assert!(motion.lost());
 }
 
+/// The next turn asked just after a visit's read failed and ended the
+/// stand's thread, as a Cycle asks one straight after the other: nothing
+/// is there to turn it, so it isn't left turning, nor known (#3991).
+#[test]
+fn a_turn_asked_of_a_stand_that_has_failed_leaves_nothing_turning() {
+    let mut stand = fake(&Log::default());
+    stand.faults = vec![Fault::Unread("ends ")].into();
+    let motion = Arc::new(Motion::default());
+    let mut stand = TestStand::with(Arc::default(), Arc::clone(&motion), move || {
+        Ok(Box::new(stand))
+    });
+    stand.visit_ends();
+    let began = Instant::now();
+    while !stand.ended() {
+        assert!(began.elapsed() < Duration::from_secs(5), "it goes on");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    stand.turn(StandPosition::H9.into());
+    assert!(!motion.moving(), "turning with nothing to turn it");
+    assert_eq!(motion.to(), None);
+    assert!(motion.lost());
+    assert!(!stand.ask_details(), "nothing would read them");
+}
+
 /// A reading core refuses to start (a servo more than 2° off, Norm 200):
 /// the stand isn't where the card says, so the card and the Stand pane
 /// no longer say it holds the watch (Vernon 360 on #3290).

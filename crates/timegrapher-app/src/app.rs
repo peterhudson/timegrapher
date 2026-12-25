@@ -149,7 +149,7 @@ use dock::{mend_tabs, put_in_place};
 use pane_export::PaneExport;
 use pane_room::keep_room;
 use readouts::day_of;
-use session_marks::save_marks_to_take;
+use session_marks::{marks_in, save_marks_to_take, FileMarks};
 use take_io::Opened;
 
 /// The A and B sides' sounds.
@@ -3281,6 +3281,7 @@ impl eframe::App for TimegrapherApp {
         self.take_ask_dialog(ctx);
         self.take_note_dialog(ctx);
         self.move_when_read();
+        self.keep_when_saved();
         self.reread_library_on_focus(ctx);
         self.take_over_library(ctx);
         self.report_ui(ctx);

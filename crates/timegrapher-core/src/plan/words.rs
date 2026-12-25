@@ -125,6 +125,15 @@ pub fn nothing_heard_stopped() -> String {
     format!("{PLAN_STOPPED}\n{}", crate::test_marks::NOTHING_HEARD)
 }
 
+/// The plan stopping as step `i` (from 0) ended and its take couldn't be
+/// saved (#3960).
+pub fn take_not_saved_stopped(i: usize) -> String {
+    format!(
+        "{PLAN_STOPPED}\nStep {}'s take couldn't be saved. It is still on the Bench.",
+        i + 1
+    )
+}
+
 /// The pane's title, and the status bar's first words.
 pub const TEST_PLAN: &str = "Test Plan";
 

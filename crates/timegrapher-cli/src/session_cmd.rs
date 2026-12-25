@@ -556,8 +556,14 @@ pub(crate) fn listing_of(file: &Path) -> Result<Option<(Manifest, PathBuf)>, Str
 
 /// The session file `session_file` with only its entries naming `file`,
 /// and the folder they are read from; none when no entry names it. Each
-/// kept entry settles as it does in the whole session file.
-fn listing_in(file: &Path, session_file: &Path) -> Result<Option<(Manifest, PathBuf)>, String> {
+/// kept entry is read as in the whole session file: it settles as it does
+/// there, and is one of a test's positions where the file lists others
+/// ([`Manifest::cut_down`]). The one way a file's entries are taken out
+/// of its session file, for `analyze`, `long` and `series` (#4008, #4011).
+pub(crate) fn listing_in(
+    file: &Path,
+    session_file: &Path,
+) -> Result<Option<(Manifest, PathBuf)>, String> {
     let (mut m, base, _) = load_manifest_file(session_file)?;
     // An entry names the file as the app and `series` find it: its sound
     // is that file alone, as a path or as a folder (".", a take's own)
@@ -575,6 +581,7 @@ fn listing_in(file: &Path, session_file: &Path) -> Result<Option<(Manifest, Path
     for (e, _) in m.recordings.iter_mut().zip(carried).filter(|(_, c)| *c) {
         e.settle_s = e.settle_s.or(Some(0.0));
     }
+    m.cut_down = m.lists_several();
     m.recordings.retain(same);
     Ok((!m.recordings.is_empty()).then_some((m, base)))
 }
@@ -1087,12 +1094,8 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
     let (readings, left_out, long_run) = read_all(&m, &ctx)?;
     if readings.is_empty() {
         // The first reason with it: the MCP server passes on this line alone.
-        let why = left_out.first().map(|l| format!(": {}", l.why));
-        return Err(format!(
-            "{}: no recording listed with anything to read{}",
-            base.join(take::MANIFEST).display(),
-            why.unwrap_or_default()
-        ));
+        let why = left_out.first().map(|l| l.why.as_str());
+        return Err(take::nothing_to_read(&base.join(take::MANIFEST), why));
     }
     if ctx.tty {
         eprintln!();

@@ -187,10 +187,12 @@ pub struct Session {
     /// The one record of it (#1988): the strip, the cards, each guided
     /// test as it starts and the saved Settings all read it here.
     settle_s: Option<f64>,
-    /// The settling an opened take came with ([`Session::load`]), until
-    /// Settle is set on it: the middle one of its lengths, as one can be
-    /// cut short by the next move.
+    /// The Settle an opened take came with ([`Session::load_turns`]),
+    /// until Settle is set on it.
     opened_settle_s: Option<f64>,
+    /// An opened take's length, seconds: a settling it ends in was cut
+    /// short there.
+    opened_s: Option<f64>,
     /// What an opened take had masked: a settling that began with one, the
     /// stand's turn, is counted from its end ([`settled_after`]).
     turns: Vec<(f64, f64)>,
@@ -237,6 +239,7 @@ impl Session {
         self.settle_pending = false;
         self.settle_to = None;
         self.opened_settle_s = None;
+        self.opened_s = None;
         self.turns.clear();
         self.events.clear();
         self.recorded = None;
@@ -569,6 +572,13 @@ impl Session {
         self.opened_settle_s.unwrap_or_else(|| self.settle_len())
     }
 
+    /// The Settle set on an opened take since it opened, to be saved with
+    /// its positions.
+    pub fn settle_reset(&self) -> Option<f64> {
+        let set = self.opened_s.is_some() && self.opened_settle_s.is_none();
+        (set && !self.settles().is_empty()).then(|| self.settle_len())
+    }
+
     /// While listening at `now`: `Some(true)` while settling (read
     /// nothing), `Some(false)` once, as it ends (start the readings
     /// afresh), `None` otherwise.
@@ -592,12 +602,29 @@ impl Session {
         settling_in(&self.settles(), t)
     }
 
-    /// Seconds of settling still to come at `t`.
+    /// Seconds of settling still to come at `t`. In one cut short, by the
+    /// next move or the end of an opened take, to where it would have
+    /// ended, as it was counted then (#3889); a guided test's to its end.
     pub fn settling_left(&self, t: f64) -> Option<f64> {
-        self.settles()
-            .iter()
-            .find(|s| t >= s.0 && t < s.1)
-            .map(|s| s.1 - t)
+        let settles = self.settles();
+        let &(from, to) = settles.iter().find(|s| t >= s.0 && t < s.1)?;
+        let in_test = self.tests.iter().any(|&(a, b)| from >= a && from < b);
+        let end = if !in_test && self.cut_short(to, &settles) {
+            to.max(settled_after(from, &self.turns) + self.settle_read())
+        } else {
+            to
+        };
+        Some(end - t)
+    }
+
+    /// Whether the one of `settles` that ends at `to` ended there because
+    /// the watch was moved, by hand or by a stand, or the take stopped.
+    fn cut_short(&self, to: f64, settles: &[(f64, f64)]) -> bool {
+        self.stretches().iter().any(|c| same_time(c.0, to))
+            || settles.iter().any(|s| same_time(s.0, to))
+            || self
+                .opened_s
+                .is_some_and(|end| to >= end || same_time(to, end))
     }
 
     /// Where the watch was put in a new position: the time and the
@@ -936,14 +963,24 @@ impl Session {
         for &(from_s, to_s) in settles {
             self.events.push(Event::Settle { from_s, to_s });
         }
-        self.load_turns(&[]);
+        self.load_turns(&[], None, f64::INFINITY);
     }
 
-    /// What the take loaded had `masked`, the stand's turns with it: the
-    /// watch settled from where each ends, not from where it began.
-    pub fn load_turns(&mut self, masked: &[(f64, f64)]) {
+    /// What the take loaded, `length_s` long, had `masked`, the stand's
+    /// turns with it: the watch settled from where each ends, not from
+    /// where it began. Its Settle is the middle length of the settlings
+    /// not cut short; where each was, the one it was taken with (`kept`),
+    /// else, in a take that keeps none, the middle one all the same.
+    pub fn load_turns(&mut self, masked: &[(f64, f64)], kept: Option<f64>, length_s: f64) {
         self.turns = masked.to_vec();
-        let mut lengths: Vec<f64> = (self.settles().iter())
+        self.opened_s = Some(length_s);
+        let settles = self.settles();
+        let whole: Vec<(f64, f64)> = (settles.iter().copied())
+            .filter(|s| !self.cut_short(s.1, &settles))
+            .collect();
+        let kept = kept.filter(|_| whole.is_empty() && !settles.is_empty());
+        let of = if whole.is_empty() { settles } else { whole };
+        let mut lengths: Vec<f64> = (of.iter())
             .map(|&(from, to)| {
                 // Masked right through, by hand or in a take saved with
                 // #3750's fault, it shows its whole length (Norm 262).
@@ -952,7 +989,7 @@ impl Session {
             })
             .collect();
         lengths.sort_by(f64::total_cmp);
-        self.opened_settle_s = lengths.get(lengths.len() / 2).copied();
+        self.opened_settle_s = kept.or_else(|| lengths.get(lengths.len() / 2).copied());
     }
 
     /// Where the positions loaded stop being read.
@@ -2537,5 +2574,46 @@ mod tests {
         s.analyse();
         s.stop(5.0).unwrap().unwrap();
         assert_eq!(s.state(), State::Idle);
+    }
+
+    /// An opened take's Settle: the settlings no move, arrival or Stop cut
+    /// short say it, before what the take keeps, which one set later can
+    /// differ from; with none, the one kept; in an older take, which keeps
+    /// none, the middle of those there are (#3889).
+    #[test]
+    fn an_opened_takes_settle_is_read_from_those_not_cut_short() {
+        let opened = |settles: &[(f64, f64)], kept: Option<f64>| {
+            let mut s = Session::default();
+            let to = [(0.0, Position::DialUp), (30.0, Position::DialDown)];
+            let more = [(40.0, Position::CrownUp), (90.0, Position::DialUp)];
+            s.load(&[to, more].concat(), settles);
+            s.load_turns(&[], kept, 95.0);
+            s
+        };
+        let cut = [(30.0, 40.0), (90.0, 95.0)];
+        let one_whole = [(30.0, 40.0), (40.0, 60.0), (90.0, 95.0)];
+        for kept in [None, Some(20.0), Some(45.0)] {
+            let s = opened(&one_whole, kept);
+            assert_eq!(s.settle_read(), 20.0, "{kept:?}");
+            assert_eq!(s.settling_left(35.0), Some(15.0), "to its full time");
+            assert_eq!(s.settling_left(50.0), Some(10.0), "whole");
+            assert_eq!(s.settling_left(92.0), Some(18.0), "past the end");
+        }
+        assert_eq!(opened(&cut, Some(20.0)).settle_read(), 20.0);
+        assert_eq!(opened(&cut, None).settle_read(), 10.0);
+        // One arrival after another, with no move between them (#3237).
+        let arrivals = [(30.0, 37.0), (37.0, 40.0)];
+        assert_eq!(opened(&arrivals, Some(20.0)).settle_read(), 20.0);
+        // Never moved, nothing settled: the pane's own, as ever.
+        let mut still = Session::default();
+        still.load(&[], &[]);
+        still.load_turns(&[], Some(45.0), 95.0);
+        assert_eq!(still.settle_read(), crate::guided::SETTLE_S);
+        // Only one set anew goes into the take with its positions.
+        assert_eq!(still.settle_reset(), None);
+        let mut s = opened(&cut, Some(20.0));
+        assert_eq!(s.settle_reset(), None);
+        s.resettle(3.0);
+        assert_eq!(s.settle_reset(), Some(3.0));
     }
 }

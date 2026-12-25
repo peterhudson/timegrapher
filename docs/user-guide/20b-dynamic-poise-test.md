@@ -146,7 +146,7 @@ which.
 - **Near 219.5° amplitude.** Poise moves the rate least at 219.5°, and
   the other way above it (M13). Where any position's amplitude may be
   near it, from about 203° to 239° allowing for its ± and for a lift
-  angle a few percent out, the box reads **Not stated** and a grey chip
+  angle a few percent out, the row reads **Not stated** and a grey chip
   under the line over the picture says why. The wave is still shown,
   but poise moves the rate least there, and the wave may come mostly
   from other causes.

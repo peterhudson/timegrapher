@@ -31,16 +31,15 @@ take.
 The first time the app opens, it asks you to set up the microphone. It
 starts listening at once, so you can see the watch as you set it up.
 
-![Set Up the Microphone over the Bench on first launch, a watch already ticking on the strip, marks 1 to 6](images/mic-setup.png)
+![Set Up the Microphone over the Bench on first launch, a watch already ticking on the strip, marks 1 to 5](images/mic-setup.png)
 
 | Mark | Control | What it does | Why you'd use it |
 | --- | --- | --- | --- |
-| 1 | **Microphone** menu and **Rescan** | Picks the input to listen to. Rescan looks for inputs again. | To pick the microphone the watch sits on. Rescan after plugging one in. |
-| 2 | **Show Every Input** | Lists every input the system offers, with its id. | When your microphone is missing from the short list. |
-| 3 | **Input Level** | The microphone's gain, where the app can set it. | To bring the peaks into the shaded band. |
-| 4 | **Peak** and its shaded band | How loud the latest ticks reach, against −10 to −6 dBFS (decibels below the loudest the input can record; chapter 3). | Peaks in the band are loud enough to time the quiet unlock, with room to spare before clipping. |
-| 5 | Status line | What the app is doing, or why the input failed. | To see at once if the input won't open. |
-| 6 | **Not Now** and **Done** | Done keeps listening, and from then on the app listens as soon as it opens. Not Now stops listening, and the sheet doesn't come back by itself. | Done for a microphone you'll use every day. |
+| 1 | The microphone menu | Picks the input to listen to. At its foot, **Rescan** looks for inputs again and **Show Every Input** lists every one the system offers. | To pick the microphone the watch sits on. |
+| 2 | **Input Level** | The microphone's gain, where the app can set it. | To bring the peaks into the shaded band. |
+| 3 | **Peak** and its shaded band | How loud the latest ticks reach, against −10 to −6 dBFS (decibels below the loudest the input can record; chapter 3). | Peaks in the band are loud enough to time the quiet unlock, with room to spare before clipping. |
+| 4 | Status line | What the app is doing, or why the input failed. | To see at once if the input won't open. |
+| 5 | **Not Now** and **Done** | Done keeps listening, and from then on the app listens as soon as it opens. Not Now stops listening, and the sheet doesn't come back by itself. | Done for a microphone you'll use every day. |
 
 - In this picture the sound comes from a recording played through a
   virtual microphone, so **Input Level** reads "Not adjustable here" and

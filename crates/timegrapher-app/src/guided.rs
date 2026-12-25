@@ -2247,7 +2247,9 @@ fn table_grid(
                         if let Some(w) = c.dur.filter(|_| dur) {
                             // Back in a stop read, its settle counts down
                             // (#2966).
-                            let left = t.free.as_ref().and_then(|m| m.left_in(kind, label));
+                            let left = (t.free.as_ref())
+                                .and_then(|m| Some((m, m.left_in(kind, label)?)))
+                                .map(|(m, left)| (left, m.settling_hover(left)));
                             duration_cell(ui, w, (d, left));
                         }
                         right_in(ui, c.rate, rate, false, pal.text);
@@ -2390,7 +2392,7 @@ fn unread_row(
             let (a, b) = m.ended_in(kind, &label)?;
             Some((a, b, m.settle_s))
         });
-    let free = (marks.filter(|_| kind == Kind::Poise)).map(|m| Unread::of(m, &label, short));
+    let free = (marks.filter(|_| kind == Kind::Poise)).map(|m| (Unread::of(m, &label, short), m));
     let label = kind.shown_row(&label, names);
     match (free, ended) {
         (Some(u), _) => free_pending_row(ui, (label, c), u),

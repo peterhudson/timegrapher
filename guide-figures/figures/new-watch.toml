@@ -8,7 +8,7 @@ marks = [[1, 1200, 448], [2, 1200, 478], [3, 1200, 508], [4, 1200, 538], [5, 120
 
 layout = ["column", [0.615, "Strip"], [0.385, ["tabs", "Sound", "Scope"]]]
 
-actions = [["sleep", 3], ["click", 343, 19], ["sleep", 2], ["click", 76, 65], ["sleep", 2],
+actions = [["sleep", 3], ["click", 283, 19], ["sleep", 2], ["click", 76, 65], ["sleep", 2],
            ["click", 949, 381], ["type", "Bare ETA 2824-2"], ["sleep", 1],
            ["click", 949, 411], ["sleep", 1], ["type", "ETA 2824-2"], ["sleep", 1],
            ["key", "Return"], ["sleep", 2]]

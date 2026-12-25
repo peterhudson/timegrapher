@@ -915,11 +915,18 @@ impl TimegrapherApp {
     }
 
     /// The folder name, under the watch's `takes/`, of the take the step
-    /// under way keeps: where it is saved.
+    /// under way keeps: where it is saved, while it is there (#3960).
     fn plan_take_name(&self) -> Option<String> {
-        let saved = self.bench.session.saved_to()?;
-        let dir = compare_take::folder_of(saved)?;
+        let dir = (self.bench.session.saved_to()).filter(|d| d.is_dir())?;
         Some(dir.file_name()?.to_string_lossy().into_owned())
+    }
+
+    /// Whether the step just ended has its take whole in its folder: the
+    /// save that ended it can fail (#3960). One that heard nothing has no
+    /// take to save.
+    fn step_take_kept(&self) -> bool {
+        let heard = (self.bench.session.recorder.as_ref()).is_some_and(|r| r.duration_s() > 0.0);
+        !heard || self.plan_take_name().is_some() && !self.take_lags() && self.unsaved_s() <= 0.0
     }
 
     /// The E-STOP holds this bench's stand at `now`: the plan's held
@@ -964,7 +971,9 @@ impl TimegrapherApp {
         }
     }
 
-    /// Step `i` ended at `now`, its take kept: noted in the run.
+    /// Step `i` ended at `now`: noted in the run, its take kept, or the
+    /// plan stopped where its take couldn't be saved, so nothing begins
+    /// over it.
     fn end_plan_step(&mut self, i: usize, now: f64) {
         self.end_plan_step_as(i, now, None);
     }
@@ -972,6 +981,10 @@ impl TimegrapherApp {
     /// [`Self::end_plan_step`], ended because the watch stopped where
     /// `last_beat` (unix seconds) gives its last beat.
     fn end_plan_step_as(&mut self, i: usize, now: f64, last_beat: Option<f64>) {
+        if !self.step_take_kept() {
+            let why = plan::words::take_not_saved_stopped(i);
+            return self.stop_plan_because(now, why);
+        }
         self.keep_step_reads(i, now);
         let take = self.plan_take_name();
         self.step_timings_off();

@@ -490,7 +490,7 @@ fn a_step_held_for_a_time_notices_a_slip() {
         .collect();
     assert_eq!(kept, [true, false, true]);
     // Its time is still up by the clock, its take kept.
-    b.until(T0 + 5.0 * H, "the step ended", |a| {
+    b.until_within(T0 + 5.0 * H, "the step ended", 120, |a| {
         let r = a.bench.test.plan_run.as_ref().unwrap();
         r.run.steps[0].take.is_some()
     });

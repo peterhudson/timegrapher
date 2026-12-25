@@ -313,21 +313,31 @@ fn whole_into(
             let long = std::path::absolute(work.join("long")).map_err(|e| e.to_string())?;
             run.extend(["--out".into(), long.display().to_string()]);
         }
-        let v = run_self(&run, &dir)?;
         let out = if folder {
             "results/long-whole.json"
         } else {
             "results/analyze-whole.json"
         };
-        parts.entries.push((out.into(), private(v, red)));
-        parts.commands.push(Recorded {
-            args: (args.iter())
-                .map(|a| without_watches(&red.apply(a)))
-                .collect(),
-            cwd: "recording".into(),
-            output: out.into(),
-            replayable: false,
-        });
+        match run_self(&run, &dir) {
+            Ok(v) => {
+                parts.entries.push((out.into(), private(v, red)));
+                parts.commands.push(Recorded {
+                    args: (args.iter())
+                        .map(|a| without_watches(&red.apply(a)))
+                        .collect(),
+                    cwd: "recording".into(),
+                    output: out.into(),
+                    replayable: false,
+                });
+            }
+            // As the take's analysis below: the rest of the report still
+            // helps, for one that is all settling too (#4010). The last
+            // line says why; those before it are its progress.
+            Err(e) => {
+                let why = without_watches(&red.apply_log(e.lines().last().unwrap_or(&e)));
+                parts.left_out.push(format!("{out}: {why}"));
+            }
+        }
     }
     if folder {
         // The clock log under any name a take gives it (#1886), kept by

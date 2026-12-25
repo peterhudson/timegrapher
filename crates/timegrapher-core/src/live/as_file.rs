@@ -385,6 +385,9 @@ impl LiveAnalyzer {
             log.take_nearest_standard();
         }
         let mut v = LiveAnalyzer::from_log(log, self.cfg.clone());
+        // A setting changed while the read ran: the log has the one before.
+        v.set_lift(self.cfg.analysis.amplitude.lift_deg);
+        v.set_escapement(self.cfg.analysis.amplitude.escapement);
         v.rate_clock = self.rate_clock.clone();
         v.clock_known = self.clock_known;
         v.masked = self.masked.clone();
@@ -1240,6 +1243,46 @@ mod tests {
             after.rate_s_per_day.map(f64::to_bits),
             r.rate_s_per_day.map(f64::to_bits)
         );
+    }
+
+    /// A lift or an escapement set while a read runs in the background is
+    /// the read's too once it lands, as one set just after it landed
+    /// (#4006).
+    #[test]
+    fn a_setting_changed_while_a_read_runs_is_the_reads_too() {
+        let sound = watch(28_800);
+        let coaxial = crate::escapement::Escapement::CoAxial;
+        let sets: [fn(&mut LiveAnalyzer); 2] = [
+            |l| l.set_lift(44.0),
+            |l| l.set_escapement(crate::escapement::Escapement::CoAxial),
+        ];
+        for set in sets {
+            let read = |while_it_runs: bool| {
+                let mut l = LiveAnalyzer::new(48_000, LiveConfig::default()).with_figures_as_file();
+                l.push_without_waiting(&sound);
+                assert_eq!(l.read_state(), (true, false));
+                if while_it_runs {
+                    set(&mut l);
+                }
+                while !l.read_finished() {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                assert!(l.take_read());
+                if !while_it_runs {
+                    set(&mut l);
+                }
+                l
+            };
+            let (during, after) = (read(true), read(false));
+            let amplitude = |l: &LiveAnalyzer| l.reading(10.0).amplitude_deg.map(f64::to_bits);
+            assert!(amplitude(&during).is_some());
+            assert_eq!(amplitude(&during), amplitude(&after));
+            let of = |l: &LiveAnalyzer| {
+                let a = &l.figures().expect("landed").cfg.analysis.amplitude;
+                (a.lift_deg, a.escapement == coaxial)
+            };
+            assert_eq!(of(&during), of(&after));
+        }
     }
 
     /// A read heard at another beat rate than live's gives no figures, nor

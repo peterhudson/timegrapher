@@ -342,6 +342,10 @@ impl TimegrapherApp {
         self.message
             .take_if(|(m, _)| why.is_some_and(|w| m.contains(&w)));
         applog::info("The other copy let go of the Watches folder: this one can change it now");
+        // What it saved in the takes open here shows here (#3999).
+        for i in 0..self.bench_count() {
+            self.with_bench(i, Self::show_marks_saved_elsewhere);
+        }
         if self.wav_keep.is_none() {
             self.keep_saved_wavs();
         }

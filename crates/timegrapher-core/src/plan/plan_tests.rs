@@ -485,6 +485,7 @@ fn two_changes_at_once_both_keep() {
 #[test]
 fn a_run_is_kept_new_in_its_watch_and_changed_whole() {
     let d = scratch("run");
+    fs::create_dir_all(&d).unwrap();
     let mut run = run_of(&morning(), None);
     run.id = store::new_run_id();
     let p = store::create_run(&d, &run).unwrap();
@@ -923,6 +924,7 @@ fn stop_plan_keeps_the_running_steps_take() {
 #[test]
 fn a_new_run_file_leaves_no_part_file() {
     let d = scratch("run-part");
+    fs::create_dir_all(&d).unwrap();
     let run = run_of(&morning(), None);
     let p = store::create_run(&d, &run).unwrap();
     let names = |d: &std::path::Path| -> Vec<String> {
@@ -1382,4 +1384,20 @@ fn a_tests_row_says_where_its_stand_turned_back() {
         lines(1),
         ["Left out a Dial Down visit: the stand moved during it"]
     );
+}
+
+/// A run whose watch went is not written, nor its folder made again
+/// (#3989).
+#[test]
+fn a_run_of_a_watch_that_went_is_not_made_again() {
+    let d = scratch("run-gone");
+    let mut run = run_of(&morning(), None);
+    run.id = store::new_run_id();
+    assert!(store::create_run(&d, &run).is_err());
+    assert!(!d.exists());
+    fs::create_dir_all(&d).unwrap();
+    let p = store::create_run(&d, &run).unwrap();
+    fs::remove_dir_all(&d).unwrap();
+    assert!(store::update_run(&p, |_| Ok(())).is_err());
+    assert!(!d.exists(), "made again");
 }

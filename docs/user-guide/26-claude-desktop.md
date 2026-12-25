@@ -53,6 +53,7 @@ The chat app asks you before it runs each of these.
 | Check the microphone | `doctor` | The level, clipping, automatic gain and noise. **Uses the microphone**, changes nothing. |
 | Check a recording | `doctor --file` | The same, for a file. |
 | Look up a calibre | `calibres` | Its beat rate, lift angle and wheels, your own additions included. |
+| Work out a train | `train` | Each wheel's turn from its teeth and leaves (chapter 24). |
 | List your watches | `watches` | Each watch and its takes, with each take's folder, so you can name a watch instead of a path. |
 | List the sound inputs | `devices` | To pick the microphone. |
 | Make a problem report | `report` | A zip to attach to an issue (chapter 27). |

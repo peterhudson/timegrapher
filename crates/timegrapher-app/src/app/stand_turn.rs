@@ -652,6 +652,21 @@ fn read_judged(stand: &mut Port, ask: &Ask, motion: &Motion) -> Vec<Answer> {
     said
 }
 
+/// [`read_judged`], sent: whether the thread goes on, and in `left_out`
+/// whether what it read for is left out.
+fn answer_judged(
+    stand: &mut Port,
+    ask: &Ask,
+    motion: &Motion,
+    answers: &Sender<Answer>,
+    left_out: &mut bool,
+) -> bool {
+    let said = read_judged(stand, ask, motion);
+    *left_out = matches!(said.first(), Some(Answer::LeftOut(..)));
+    let failed = matches!(said.last(), Some(Answer::Failed(_)));
+    said.into_iter().all(|a| answers.send(a).is_ok()) && !failed
+}
+
 /// [`run`] with an [`Opener`] that opens the stand again each time it is
 /// taken back from Set Up (#3348).
 fn run_port(
@@ -674,6 +689,9 @@ fn run_port(
         }
     }
     let _ends = Ends(motion, flags);
+    // Let go before `_ends`: a turn asked as the thread ends is ended there,
+    // or can't be sent, which its asker is told (#3991).
+    let asks = asks;
     let mut course = Course {
         to: None,
         from: None,
@@ -690,16 +708,10 @@ fn run_port(
     while let Some(ask) = waiting.pop_front().or_else(|| asks.recv().ok()) {
         let cycling = flags.cycling.load(Ordering::SeqCst);
         if ask.judged(flags.unattended.load(Ordering::SeqCst)) {
-            let said = match left_out {
+            match left_out || answer_judged(&mut stand, &ask, motion, &answers, &mut left_out) {
                 true => continue,
-                false => read_judged(&mut stand, &ask, motion),
-            };
-            left_out = matches!(said.first(), Some(Answer::LeftOut(..)));
-            let failed = matches!(said.last(), Some(Answer::Failed(_)));
-            if said.into_iter().any(|a| answers.send(a).is_err()) || failed {
-                break;
+                false => break,
             }
-            continue;
         }
         let answer = match ask {
             Ask::Turn(stop) => {
@@ -1086,14 +1098,17 @@ impl TestStand {
         self.held_at = None;
         // Its return turn is under way from now, before its thread takes
         // the ask up.
-        if self.flags.lent.load(Ordering::SeqCst) && !self.ended() {
+        let back = self.flags.lent.load(Ordering::SeqCst) && !self.ended();
+        if back {
             self.motion.starts(None);
             self.back = true;
         } else {
             self.motion.let_go_of();
         }
         self.flags.held.store(false, Ordering::SeqCst);
-        self.ask(Ask::Release);
+        if !self.ask(Ask::Release) && back {
+            self.motion.ended(false);
+        }
     }
 
     /// Set Up opens on the held stand while the take goes on (#3348): its
@@ -1139,11 +1154,7 @@ impl TestStand {
     /// (#3342), which [`Self::take_details`] gives once read. False when
     /// the test has let the stand go, so nothing would read them.
     pub(super) fn ask_details(&mut self) -> bool {
-        if self.asks.is_none() {
-            return false;
-        }
-        self.ask(Ask::Details);
-        true
+        self.ask(Ask::Details)
     }
 
     /// The Details its thread read since [`Self::ask_details`], once come.
@@ -1192,17 +1203,26 @@ impl TestStand {
         }
     }
 
-    fn ask(&self, ask: Ask) {
-        if let Some(a) = &self.asks {
-            // Turning from the ask, before its thread takes it up; one
-            // asked during another turn waits for it.
-            if let Ask::Turn(stop) = &ask {
-                if !self.motion.moving() {
-                    self.motion.starts(Some(stop));
-                }
+    /// Whether its thread was there to be asked. A turn it wasn't there for
+    /// ends at once, the stand not known where (#3991).
+    fn ask(&self, ask: Ask) -> bool {
+        let Some(a) = &self.asks else {
+            return false;
+        };
+        // Turning from the ask, before its thread takes it up; one asked
+        // during another turn waits for it.
+        let starts = match &ask {
+            Ask::Turn(stop) if !self.motion.moving() => {
+                self.motion.starts(Some(stop));
+                true
             }
-            let _ = a.send(ask);
+            _ => false,
+        };
+        let sent = a.send(ask).is_ok();
+        if starts && !sent {
+            self.motion.ended(false);
         }
+        sent
     }
 
     /// Turn the watch to `stop`, outside a guided test (the Current Position
