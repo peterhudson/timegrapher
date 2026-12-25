@@ -203,21 +203,24 @@ fn the_rule_counts_out_of_range_sides_where_no_amplitude_is_given() {
     assert_eq!(measure::out_of_range(&[], false, 0), None);
     // The assessment says it only where a watch is heard: with no regular
     // beat, no readings are given and no reason for one (Vernon 123).
-    // Two windows read out of range beside one with nothing found: as many
-    // of each would be the sound's fault, not the lift's (#2822).
-    let refs = [&neither, &neither, &bare];
+    // One window of each is a tie, which is the sound's fault, not the
+    // lift's (#2822).
     let heard = |watch_heard| measure::Context {
         watch_heard,
         ..Default::default()
     };
-    let says = |watch_heard| {
-        let a = measure::assess(&[], &refs, &heard(watch_heard));
-        a.caveats
-            .iter()
-            .any(|c| matches!(c, Caveat::AmplitudeOutOfRange(_)))
+    let says = |refs: &[&AmplitudeWindow], watch_heard| {
+        let a = measure::assess(&[], refs, &heard(watch_heard));
+        let any = |of: fn(&Caveat) -> bool| a.caveats.iter().any(of);
+        [
+            any(|c| matches!(c, Caveat::AmplitudeOutOfRange(_))),
+            any(|c| matches!(c, Caveat::UnlockTooFaint(_))),
+        ]
     };
-    assert!(says(true));
-    assert!(!says(false));
+    assert_eq!(says(&[&neither, &neither, &bare], true), [true, false]);
+    assert_eq!(says(&[&neither, &neither, &bare], false), [false, false]);
+    assert_eq!(says(&[&neither, &bare], true), [false, true]);
+    assert_eq!(says(&[&neither, &bare], false), [false, false]);
 }
 
 /// At the window-share floor (Norm 60 on #2625): a saved take's reading
@@ -378,6 +381,21 @@ fn as_many_faint_sides_as_out_of_range_ones_blame_the_sound() {
     assert_eq!(own(|x| x.outlier_deg = [Some(300.0); 2]), None);
     assert_eq!(own(|x| x.not_apart_ms = [Some([-6.0, -0.5]); 2]), None);
     assert_eq!(own(|x| x.side_misread = true), None);
+    // A chunk that puts the swing under the search's reach says it is out
+    // of range where a window finds no unlock (Norm 262), by the same tie.
+    let mut under = window([false; 2]);
+    under.edit_extra(|x| x.under_reach = true);
+    let tie = why(&[&under, &bare]);
+    assert!(matches!(tie, Some(Caveat::UnlockTooFaint(_))), "{tie:?}");
+    assert_eq!(
+        why(&[&under, &under, &bare]),
+        Some(Caveat::AmplitudeOutOfRange(OutOfRange {
+            sides: 4,
+            windows: 2,
+            two_sided: 0,
+            windows_in_span: 3
+        }))
+    );
     assert!(own(|x| x.faint_withheld = [true, false]).is_some());
     // One caveat for the faint sides, not two, whoever says it.
     let mut faint = window([false; 2]);

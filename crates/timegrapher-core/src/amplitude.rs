@@ -717,8 +717,8 @@ pub struct Extra {
     pub side_misread: bool,
     /// The chunk's templates of every beat put both sides' unlocks before
     /// the search's reach ([`unlocks_before`], #2874): the swing is known to
-    /// be under [`min_amplitude_deg`], so a side with no edges here is not
-    /// one whose unlock was too faint to find (#2822).
+    /// be under [`min_amplitude_deg`], so a side with no unlock here counts
+    /// as out of range ([`AmplitudeWindow::out_of_range`], #2822).
     pub under_reach: bool,
 }
 
@@ -846,11 +846,10 @@ impl AmplitudeWindow {
         self.extra().not_apart_ms
     }
 
-    /// Each side whose unlock the sound didn't give: withheld as too
-    /// faint, or never found. Not one left out for another reason: read
-    /// out of range, an outlier, a drop not apart, a side misread, or a
-    /// swing its chunk puts under the search's reach (Norm 121 on #2822).
-    pub fn unlock_too_faint(&self) -> [bool; 2] {
+    /// Each side with no unlock: withheld as too faint, or never found. Not
+    /// one left out for another reason: read out of range, an outlier, a
+    /// drop not apart, or a side misread.
+    fn no_unlock(&self) -> [bool; 2] {
         let x = self.extra();
         let unlock = [self.even_unlock_ms, self.odd_unlock_ms];
         let deg = [self.even_deg, self.odd_deg];
@@ -860,10 +859,25 @@ impl AmplitudeWindow {
                 || x.culled_ms[k].is_some()
                 || x.outlier_deg[k].is_some()
                 || x.not_apart_ms[k].is_some()
-                || x.side_misread
-                || x.under_reach;
+                || x.side_misread;
             x.faint_withheld[k] || !found
         })
+    }
+
+    /// Each side whose unlock the sound didn't give (Norm 121 on #2822),
+    /// where its chunk doesn't say the swing is out of range
+    /// ([`AmplitudeWindow::out_of_range`]).
+    pub fn unlock_too_faint(&self) -> [bool; 2] {
+        let under_reach = self.extra().under_reach;
+        self.no_unlock().map(|n| n && !under_reach)
+    }
+
+    /// Each side out of the amplitude's range: read there and culled, or
+    /// with no unlock in a chunk that puts the swing under the search's
+    /// reach ([`Extra::under_reach`], Norm 262 on #2822).
+    pub fn out_of_range(&self) -> [bool; 2] {
+        let (x, no_unlock) = (self.extra(), self.no_unlock());
+        [0, 1].map(|k| x.culled_ms[k].is_some() || (x.under_reach && no_unlock[k]))
     }
 
     /// Sets each side's not-apart edges ([`Extra::not_apart_ms`]).

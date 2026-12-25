@@ -708,7 +708,7 @@ fn read_window(r: &mut Bytes) -> Option<AmplitudeWindow> {
     let [even_deg, odd_deg, beat_error_ms, beat_error_unlock_ms, even_unlock_ms, odd_unlock_ms, even_drop_ms, odd_drop_ms, eu, ed, ou, od] =
         v;
     let faint = r.u8()?;
-    if faint > 63 {
+    if faint > 127 {
         return None;
     }
     let sound_1 = [r.f32()?, r.f32()?];

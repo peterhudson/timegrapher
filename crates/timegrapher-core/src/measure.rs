@@ -908,7 +908,8 @@ fn out_of_range_text(c: OutOfRange, lift_deg: Option<f64>) -> String {
 /// What [`Caveat::AmplitudeOutOfRange`] counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutOfRange {
-    /// Window sides read outside the range.
+    /// Window sides outside the range
+    /// ([`crate::amplitude::AmplitudeWindow::out_of_range`]).
     pub sides: usize,
     /// Windows with such a side.
     pub windows: usize,
@@ -935,9 +936,9 @@ pub fn out_of_range(
     if given {
         return None;
     }
-    let culled = amplitude_windows.iter().map(|w| w.culled());
-    let sides = culled.clone().flatten().filter(Option::is_some).count();
-    let windows = culled.filter(|c| *c != [None, None]).count();
+    let out = amplitude_windows.iter().map(|w| w.out_of_range());
+    let sides = out.clone().flatten().filter(|&o| o).count();
+    let windows = out.filter(|o| o.contains(&true)).count();
     let two_sided = amplitude_windows
         .iter()
         .filter(|w| w.mean().is_some())
