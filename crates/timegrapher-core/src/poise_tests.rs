@@ -566,7 +566,7 @@ fn the_sentence_states_the_wave_then_the_heavy_spot() {
     assert_eq!(f.text, f.sentence());
     assert_eq!(
         f.text,
-        "Once-round wave over 4 upright positions: 384.1 ± 1.5 s/d each way from the average, \
+        "Once-round wave over 4 upright positions: 384.1 ± 1.5 s/d each way, \
          fastest at 181 ± 1° (nearest 6H at the top). Twice-round terms: cos 2α +25.9 ± \
          1.0 s/d. Amplitude 180°. Heavy spot hangs lowest with 6H at the top (181 ± 1°). The \
          heavy spot is from the fit at each position's own amplitude, so it rests on the lift \
@@ -953,6 +953,27 @@ fn the_wave_shows_from_five_angles_with_no_gap_over_180() {
     no_rate[2].rate_s_per_day = f64::NAN;
     assert!(!covers(&no_rate));
     assert!(!covers(&[]));
+}
+
+/// The stops go evenly round with every gap an even share of the dial, a
+/// stand's read-back at both its ends allowed for; a stop read twice is
+/// one, and a stop missing leaves them uneven (#2126).
+#[test]
+fn stops_go_evenly_round_the_dial_or_not() {
+    let is = |a: &[f64]| even(&at_angles(a));
+    let eight = [0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0];
+    assert!(is(&eight));
+    assert!(is(&[0.0, 90.0, 180.0, 270.0]));
+    assert!(!is(&eight[..7]));
+    let with = |a: f64, b: f64| {
+        let mut v = eight;
+        (v[1], v[2]) = (a, b);
+        v
+    };
+    assert!(is(&with(44.1, 90.9)));
+    assert!(!is(&with(43.9, 91.1)));
+    let twice = [&eight[..], &[45.5]].concat();
+    assert!(is(&twice));
 }
 
 /// Through the panes' own fit ([`shown_fit`]): any five of the eight

@@ -986,7 +986,7 @@ function poisePane(p, id, state) {
   const pic = p.picture;
   let table = `<table class="pane-rows"><thead><tr><th>Position</th>${columnHead(pic.rate_title, pic.unit)}</tr></thead><tbody>`;
   for (const d of pic.points) table += `<tr data-pos="${esc(d.code)}"><td>${esc(d.code)}</td><td>${esc(d.figure)}</td></tr>`;
-  if (pic.mean) table += `<tr class="avg"><td>${esc(pic.mean_title)}</td><td>${esc(pic.mean.figure)}</td></tr>`;
+  if (pic.average) table += `<tr class="avg"><td>${esc(pic.mean_title)}</td><td>${esc(pic.average)}</td></tr>`;
   table += `</tbody></table>`;
   const toggle = `<div class="seg poise-seg">${[["plot", "Plot"], ["dial", "Dial"]].map(([k, name]) =>
     `<button data-poise="${k}" aria-pressed="${poiseShown[k]}">${name}</button>`).join("")}</div>`;

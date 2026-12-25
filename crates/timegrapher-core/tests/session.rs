@@ -2150,34 +2150,19 @@ fn a_report_is_set_only_against_full_wind() {
 /// [`Position::UPRIGHT`], then [`poise::shown_fit`]); with the rate
 /// windows the stops hold in all.
 fn poise_of_stops(stop_s: f64, off: f64) -> (timegrapher_core::poise::PoiseFit, usize) {
-    let gap = 10.0;
-    // Each stop the same way off the grid: they are 5 s steps apart.
-    let first = gap + off;
-    let cfg = SynthConfig {
-        duration_s: first + 8.0 * (stop_s + gap),
-        rate_s_per_day: 10.0,
-        snr_db: 26.0,
-        ..Default::default()
-    };
-    let at = move |t: f64| ((t - first) / (stop_s + gap)).floor().clamp(0.0, 7.0) as usize;
-    let angle = |i: usize| Position::UPRIGHT[i].top_deg().unwrap();
-    let faster = move |t: f64| 30.0 * angle(at(t)).to_radians().cos();
-    let path = temp_wav("poise-stops");
-    write_wav(&path, &generate(&cfg, |_| 280.0, faster)).unwrap();
-    let log = analyze_file(&path, &StreamConfig::default(), |_| {}).unwrap();
-    std::fs::remove_file(&path).ok();
-    let stops: Vec<(Position, f64, f64)> = (0..8)
-        .map(|i| {
-            let from = first + i as f64 * (stop_s + gap);
-            (Position::UPRIGHT[i], from, from + stop_s)
-        })
+    poise_of_takes(stop_s, off, 8)
+}
+
+/// [`poise_of_stops`], a recording for every `in_take` of the stops.
+fn poise_of_takes(
+    stop_s: f64,
+    off: f64,
+    in_take: usize,
+) -> (timegrapher_core::poise::PoiseFit, usize) {
+    let rows: Vec<_> = Position::UPRIGHT
+        .chunks(in_take)
+        .flat_map(|held| rows_of_take(stop_s, off, held))
         .collect();
-    let rows = session::position_rows(
-        &Position::UPRIGHT,
-        (&log, None, &[], &[]),
-        &stops,
-        session::POSITION_MIN_S,
-    );
     let read = || {
         rows.iter()
             .filter_map(|r| Some((r.position, r.measurement.as_ref()?)))
@@ -2187,12 +2172,47 @@ fn poise_of_stops(stop_s: f64, off: f64) -> (timegrapher_core::poise::PoiseFit, 
     (fit, windows)
 }
 
+/// One recording of [`poise_of_stops`]' watch, held at `held` in turn.
+fn rows_of_take(
+    stop_s: f64,
+    off: f64,
+    held: &'static [Position],
+) -> Vec<timegrapher_core::session::PositionRow> {
+    let gap = 10.0;
+    // Each stop the same way off the grid: they are 5 s steps apart.
+    let first = gap + off;
+    let cfg = SynthConfig {
+        duration_s: first + held.len() as f64 * (stop_s + gap),
+        rate_s_per_day: 10.0,
+        snr_db: 26.0,
+        ..Default::default()
+    };
+    let last = held.len() as f64 - 1.0;
+    let at = move |t: f64| ((t - first) / (stop_s + gap)).floor().clamp(0.0, last) as usize;
+    let angle = |i: usize| held[i].top_deg().unwrap();
+    let faster = move |t: f64| 30.0 * angle(at(t)).to_radians().cos();
+    let path = temp_wav("poise-stops");
+    write_wav(&path, &generate(&cfg, |_| 280.0, faster)).unwrap();
+    let log = analyze_file(&path, &StreamConfig::default(), |_| {}).unwrap();
+    std::fs::remove_file(&path).ok();
+    let stops: Vec<(Position, f64, f64)> = (0..held.len())
+        .map(|i| {
+            let from = first + i as f64 * (stop_s + gap);
+            (held[i], from, from + stop_s)
+        })
+        .collect();
+    session::position_rows(
+        held,
+        (&log, None, &[], &[]),
+        &stops,
+        session::POSITION_MIN_S,
+    )
+}
+
 /// The words after a wave's size, which core gives.
 fn after_size(text: &str) -> &str {
     let at = text.find("Once-round wave").expect("the sentence");
-    let (head, tail) = text[at..]
-        .split_once(" s/d each way from the average")
-        .expect("its size");
+    let (head, tail) = text[at..].split_once(" s/d each way").expect("its size");
     let size = head
         .strip_prefix("Once-round wave over 8 upright positions: ")
         .expect("its head");
@@ -2235,6 +2255,49 @@ fn poise_stops_too_short_for_a_rate_pm_say_why() {
         "{}",
         long.text
     );
+}
+
+/// Stops in recordings of their own hold their rate readings apart, so
+/// the length named is what each recording's own stops need: 305 s where
+/// each stop is a recording, 85 s where four share one (#2963, Norm). At
+/// that length each has its ±, and the length named for one take is the
+/// one [`poise_stops_too_short_for_a_rate_pm_say_why`] names.
+#[test]
+fn poise_stops_in_recordings_of_their_own_name_their_own_length() {
+    let reads = [(200.0, 1), (305.0, 1), (60.0, 4), (85.0, 4)];
+    let fits = timegrapher_core::cores::on_every_core(&reads, |&(stop_s, in_take)| {
+        poise_of_takes(stop_s, 2.5, in_take).0
+    });
+    for (fit, (values, share, length)) in [(&fits[0], (22, 1, "5:05")), (&fits[2], (20, 4, "85 s"))]
+    {
+        let pool = fit.rate_pool.expect("the reason");
+        assert_eq!((pool.values, pool.share), (values, share), "{}", fit.text);
+        let why = format!(
+            ", with no ±, so no fastest hour. The shortest recording holds {values} of the 30 \
+             rate readings a ± needs, which {length} measured at each position would give, or \
+             50 s at each in one take."
+        );
+        assert!(after_size(&fit.text).starts_with(&why), "{}", fit.text);
+    }
+    for fit in [&fits[1], &fits[3]] {
+        assert!(fit.wave.size.se.is_some(), "{}", fit.text);
+        assert_eq!(fit.rate_pool, None);
+    }
+}
+
+/// Of recordings of different lengths the shortest is the one that needs
+/// the readings: one long one doesn't stand for the others (#2963).
+#[test]
+fn a_long_recording_does_not_shorten_the_length_the_others_need() {
+    let (long, short) = Position::UPRIGHT.split_at(1);
+    let mut rows = rows_of_take(400.0, 0.0, long);
+    rows.extend(short.chunks(1).flat_map(|p| rows_of_take(60.0, 0.0, p)));
+    let read = rows
+        .iter()
+        .filter_map(|r| Some((r.position, r.measurement.as_ref()?)));
+    let fit = timegrapher_core::poise::shown_fit(read).expect("eight stops fit");
+    let pool = fit.rate_pool.expect("the reason");
+    assert_eq!((pool.share, pool.stop_s), (1, 305.0), "{}", fit.text);
 }
 
 /// Stops that start off the 5 s window grid, as a live test's do, hold one
