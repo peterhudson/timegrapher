@@ -56,7 +56,10 @@ impl Frame<'_> {
     /// How long dots placed while listening stand, s ([`stands_s`]).
     fn stands_s(&self) -> f64 {
         match self.extras.past_gen {
-            Some(_) => stands_s(self.g.span, f64::from(self.g.len())),
+            Some(_) => {
+                let pixels = self.g.len() * self.painter.ctx().pixels_per_point();
+                stands_s(self.g.span, f64::from(pixels))
+            }
             None => 0.0,
         }
     }

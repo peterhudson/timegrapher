@@ -47,7 +47,7 @@ pub(super) struct Results {
     ),
     pub(super) trend: Vec<TrendPoint>,
     /// Changes when readings already in [`Self::trend`] are read again or
-    /// let go, never as new ones come in or replace the newest few.
+    /// let go, never as new ones come in.
     pub(super) trend_run: u64,
     /// What the readings in [`Self::trend`] were read on: the revision
     /// and Average Over.
@@ -156,4 +156,15 @@ pub(super) struct SteadyParked {
     pub(super) job: Option<SteadyJob>,
     pub(super) tests: Option<(Revision, Steadiness)>,
     pub(super) isochronism: Option<(Revision, steady::IsochronismAlone)>,
+}
+
+impl Results {
+    /// Let go of the readings and sounds past `t` seconds, and of a run
+    /// being read.
+    pub(super) fn let_go_past(&mut self, t: f64) {
+        self.bg.trend = None;
+        self.trend.retain(|p| p.t <= t);
+        self.trend_run += 1;
+        self.sound_history.retain(|h| h.0 <= t);
+    }
 }

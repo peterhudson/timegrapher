@@ -2614,9 +2614,7 @@ impl TimegrapherApp {
                     .reduce(f64::min);
                 if let Some(j) = new {
                     // So does a run read meanwhile, which reaches across it.
-                    self.bench.results.bg.trend = None;
-                    self.bench.results.trend.retain(|p| p.t <= j);
-                    self.bench.results.sound_history.retain(|h| h.0 <= j);
+                    self.bench.results.let_go_past(j);
                 }
                 self.bench.recording.jumps_seen = jumps.to_vec();
             }

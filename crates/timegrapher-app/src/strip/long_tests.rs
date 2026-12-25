@@ -2,7 +2,7 @@
 //! is held to what it can show, and stands while the paper has hardly
 //! moved (#4240).
 
-use super::lines::{column_s, most, runs_thinned, thinned};
+use super::lines::{column_s, runs_thinned, thinned};
 use super::*;
 
 /// Readings every half second for `hours`, each a little off the last.
@@ -93,7 +93,7 @@ fn a_strip_of_65_hours_draws_little_more_than_one_of_30_minutes() {
     let short = count(0.5, false);
     let long = count(65.0, true);
     assert!(short.0 > 3000, "{short:?}");
-    assert!(long.0 as f64 <= most(860.0), "{long:?} against {short:?}");
+    assert!(long.0 <= 860 * 16, "{long:?} against {short:?}");
     assert!(long.1 <= 2 * short.1, "{long:?} against {short:?}");
 }
 
@@ -106,7 +106,7 @@ fn thinned_keeps_every_columns_lowest_and_highest() {
     points[200_007][1] = 12.0;
     let column = column_s(49.0 * 3600.0, 860.0);
     let kept = thinned(&points, column);
-    assert!(kept.len() as f64 <= most(860.0), "{}", kept.len());
+    assert!(kept.len() <= 860 * 16, "{}", kept.len());
     assert!(kept.contains(&points[100_003]) && kept.contains(&points[200_007]));
     assert_eq!(kept.first(), points.first());
     assert_eq!(kept.last(), points.last());
@@ -144,7 +144,7 @@ fn a_thinned_line_breaks_where_the_whole_one_does() {
 }
 
 /// Listening, the dots stand while the paper moves by less than a quarter
-/// of a point, and are placed again past that, or when beats on show are
+/// of a pixel, and are placed again past that, or when beats on show are
 /// read again. A short strip's are placed for every beat.
 #[test]
 fn dots_stand_until_the_paper_has_moved_enough_to_see() {
@@ -156,7 +156,7 @@ fn dots_stand_until_the_paper_has_moved_enough_to_see() {
         ..Extras::default()
     };
     let (span, end) = (19.0 * 3600.0, 19.0 * 3600.0);
-    // A quarter of a point is about 21 s.
+    // A quarter of a pixel is about 21 s.
     let (_, first) = drawn(&ctx, &beats, (span, end), &at(1));
     let (_, soon) = drawn(&ctx, &beats, (span + 10.0, end + 10.0), &at(1));
     assert_eq!(first, soon);
@@ -171,4 +171,131 @@ fn dots_stand_until_the_paper_has_moved_enough_to_see() {
     let (_, short) = drawn(&ctx, &beats, (60.0, 100.0), &at(2));
     let (_, next) = drawn(&ctx, &beats, (60.0, 100.2), &at(2));
     assert_ne!(short, next);
+}
+
+/// Two days of readings that wander and jump, some far out, as a real
+/// watch's do.
+fn wandering(hours: f64) -> Vec<[f64; 2]> {
+    let mut seed = 1_u64;
+    let mut noise = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % 20_001) as f64 / 10_000.0 - 1.0
+    };
+    let (mut near, mut n) = (0.0, 0);
+    let mut points = readings(hours);
+    for p in &mut points {
+        // Each reading shares most of its beats with the one before.
+        near = 0.95 * near + noise();
+        n += 1;
+        let odd = if n % 9_973 == 0 { 25.0 * noise() } else { 0.0 };
+        p[1] = 285.0 - p[0] / 3000.0 + 1.6 * near + odd;
+    }
+    points
+}
+
+/// Where reading `p` lies on a strip 900 by 400 points that is `span` s
+/// long.
+fn place(p: &[f64; 2], span: f64) -> egui::Vec2 {
+    let y = 1.0 - (p[1] - 185.0) / 135.0;
+    Vec2::new((p[0] / span * 900.0) as f32, (y * 400.0) as f32)
+}
+
+/// The ink of the lines `runs` on that strip, on a screen
+/// of `scale` pixels to a point: how many pixels wide it is, and each
+/// pixel's cover, 0 to 255, row by row.
+fn ink(span: f64, scale: f32, runs: &[Vec<[f64; 2]>]) -> (usize, Vec<u8>) {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(scale);
+    let _ = ctx.run(egui::RawInput::default(), |_| {});
+    let r = Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 400.0));
+    let shapes = runs.iter().map(|run| {
+        let line = run.iter().map(|p| place(p, span).to_pos2()).collect();
+        egui::epaint::ClippedShape {
+            clip_rect: r,
+            shape: egui::Shape::line(line, Stroke::new(1.6_f32, Color32::WHITE)),
+        }
+    });
+    let shapes = shapes.collect();
+    let wide = (r.width() * scale) as usize;
+    let high = (r.height() * scale) as usize;
+    let mut cover = vec![0.0_f32; wide * high];
+    for p in ctx.tessellate(shapes, scale) {
+        let egui::epaint::Primitive::Mesh(m) = p.primitive else {
+            continue;
+        };
+        for tri in m.indices.chunks(3) {
+            let v = [0, 1, 2].map(|k| m.vertices[tri[k] as usize]);
+            fill(&mut cover, wide, scale, v);
+        }
+    }
+    (
+        wide,
+        cover.iter().map(|c| (c * 255.0).round() as u8).collect(),
+    )
+}
+
+/// Lay the triangle `v` on the pixels of `cover` whose middles it holds,
+/// as a graphics card does.
+fn fill(cover: &mut [f32], wide: usize, scale: f32, v: [egui::epaint::Vertex; 3]) {
+    let [a, b, c] = v.map(|v| (v.pos.to_vec2() * scale).to_pos2());
+    let cross = |o: Pos2, p: Pos2, q: Pos2| (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x);
+    let area = cross(a, b, c);
+    if area == 0.0 {
+        return;
+    }
+    let least = |f: fn(Pos2) -> f32| f(a).min(f(b)).min(f(c)).floor().max(0.0) as usize;
+    let most = |f: fn(Pos2) -> f32| f(a).max(f(b)).max(f(c)).ceil().max(0.0) as usize;
+    let high = cover.len() / wide;
+    for y in least(|p| p.y)..most(|p| p.y).min(high) {
+        for x in least(|p| p.x)..most(|p| p.x).min(wide) {
+            let p = Pos2::new(x as f32 + 0.5, y as f32 + 0.5);
+            let share = [
+                cross(b, c, p) / area,
+                cross(c, a, p) / area,
+                cross(a, b, p) / area,
+            ];
+            if share.iter().all(|s| *s >= 0.0) {
+                let alpha: f32 = (share.iter().zip(&v))
+                    .map(|(s, v)| s * f32::from(v.color.a()) / 255.0)
+                    .sum();
+                let under = &mut cover[y * wide + x];
+                *under = alpha + *under * (1.0 - alpha);
+            }
+        }
+    }
+}
+
+/// Two days of readings thinned show in every column of the screen's pixels
+/// all the range the readings there have, as drawn whole, and as solid, on
+/// a screen of one or two pixels to a point (Peter on #4240).
+#[test]
+fn every_pixel_of_a_thinned_line_shows_its_readings_whole_range() {
+    let hours = 49.0;
+    let span = hours * 3600.0;
+    let points = wandering(hours);
+    for scale in [1.0_f32, 2.0] {
+        let thin = thinned(&points, column_s(span, 900.0 * f64::from(scale)));
+        assert!(thin.len() * 10 < points.len(), "{}", thin.len());
+        let (wide, whole) = ink(span, scale, &lines::runs(&points, 0.0, span));
+        let (_, thin) = ink(span, scale, &runs_thinned(&thin, 0.0, span));
+        let mut range = vec![(f32::INFINITY, f32::NEG_INFINITY); wide];
+        for p in &points {
+            let at = place(p, span) * scale;
+            let r = &mut range[at.x as usize];
+            *r = (r.0.min(at.y), r.1.max(at.y));
+        }
+        for (x, (top, bottom)) in range.into_iter().enumerate() {
+            for drawn in [&whole, &thin] {
+                let gap = (top.ceil() as usize..bottom.floor() as usize)
+                    .find(|y| drawn[y * wide + x] < 200);
+                assert_eq!(gap, None, "column {x} of {top} to {bottom}, scale {scale}");
+            }
+        }
+        let differ = whole.iter().zip(&thin);
+        let differ = differ.filter(|(a, b)| a.abs_diff(**b) > 64).count();
+        let inked = whole.iter().filter(|i| **i > 127).count();
+        assert!(differ * 50 < inked, "{differ} pixels of {inked} differ");
+    }
 }

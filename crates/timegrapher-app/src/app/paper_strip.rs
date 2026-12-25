@@ -686,7 +686,7 @@ impl TimegrapherApp {
         (kept, spacing, serves)
     }
 
-    /// The readings drawn over the strip, `along` points long, from `from`
+    /// The readings drawn over the strip, `along` pixels long, from `from`
     /// to `end`, and whether they are thinned. A run with far more readings
     /// than the strip can show is thinned to what it can, and stands until
     /// it is read again or the paper has moved far enough to see: drawn
@@ -716,7 +716,7 @@ impl TimegrapherApp {
             }
         }
         let (kept, _, serves) = self.kept_trend(from, end);
-        if serves && kept.len() as f64 > strip::lines::most(along) {
+        if serves && kept.len() as f64 > strip::lines::most_whole(along) {
             let mut lines = strip_overlays_drawn(key.on, kept, from, end, pal);
             for l in &mut lines {
                 l.points = strip::lines::thinned(&l.points, column);
@@ -884,10 +884,12 @@ impl TimegrapherApp {
         let looking_back = self.strip_looking_back(end);
         let note = self.strip_note_shown(guessing, &candidates, looking_back, end);
         let from = end - self.bench.panes_view.strip.span_s - 5.0;
-        let along = f64::from(match self.bench.panes_view.strip.horizontal {
+        let along = match self.bench.panes_view.strip.horizontal {
             true => ui.available_width(),
             false => ui.available_height(),
-        });
+        };
+        // In the screen's own pixels, which may be finer than points.
+        let along = f64::from(along * ui.ctx().pixels_per_point());
         let (lines, thinned) = self.strip_lines((from, end), along, theme::pal(ui));
         let live = &self.bench.recording.live;
         let Some(live) = live else { return };

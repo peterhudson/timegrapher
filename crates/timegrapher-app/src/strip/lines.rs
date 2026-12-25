@@ -31,17 +31,18 @@ pub(super) fn runs(points: &[[f64; 2]], from_s: f64, to_s: f64) -> Vec<Vec<[f64;
 }
 
 /// How long a stretch of a line over the strip is thinned to one column,
-/// s, where the strip shows `span_s` over `along` points: at most a point
-/// of it. Half a second doubled as often as fits, so a window growing a
-/// little (Fit, while listening) keeps its columns.
+/// s, where the strip shows `span_s` over `along` pixels: at most half a
+/// pixel of it, so what a pixel shows is solid where the whole line's is.
+/// Half a second doubled as often as fits, so a window growing a little
+/// (Fit, while listening) keeps its columns.
 pub(crate) fn column_s(span_s: f64, along: f64) -> f64 {
-    let wide = span_s / along.max(1.0);
-    0.5 * (wide / 0.5).max(1.0).log2().floor().exp2()
+    let half_pixel = 0.5 * span_s / along.max(1.0);
+    0.5 * (half_pixel / 0.5).max(1.0).log2().floor().exp2()
 }
 
-/// The most points a line keeps [`thinned`] for a strip `along` points
-/// long: four to a column, at most two columns to a point.
-pub(crate) fn most(along: f64) -> f64 {
+/// The most readings a line is drawn through whole over a strip `along`
+/// pixels long: eight to a pixel.
+pub(crate) fn most_whole(along: f64) -> f64 {
     along * 8.0
 }
 

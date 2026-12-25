@@ -77,9 +77,9 @@ pub struct StripView {
 /// The most beats drawn to a point along the strip.
 const MAX_BEATS_PER_PX: f32 = 48.0;
 
-/// How long what is drawn along the strip's `along` points stands while
+/// How long what is drawn along the strip's `along` pixels stands while
 /// listening, s, though the paper goes on: until it has moved a quarter of
-/// a point, too little to see. A strip two days long moves so far in a
+/// one, too little to see. A strip two days long moves so far in a
 /// minute, and working all of it out for every frame left the window well
 /// behind the mouse (#3494). None where that is under a second.
 pub(crate) fn stands_s(span_s: f64, along: f64) -> f64 {
