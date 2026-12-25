@@ -128,7 +128,7 @@ pub(super) enum TakePick {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct TabOf {
     pub(super) station: usize,
-    take: Option<String>,
+    pub(super) take: Option<String>,
 }
 
 impl TimegrapherApp {

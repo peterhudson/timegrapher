@@ -239,7 +239,8 @@ impl TimegrapherApp {
     /// A station removed from the list at `i`: every bench after it moves
     /// down one, and so does a message's; one of the station gone names none.
     pub(super) fn station_removed(&mut self, i: usize) {
-        self.message_from.take_if(|f| f.station == i);
+        let of_station = |f: &mut tabs::TabOf| f.take.is_none() && f.station == i;
+        self.message_from.take_if(of_station);
         if let Some(f) = self.message_from.as_mut().filter(|f| f.station > i) {
             f.station -= 1;
         }
