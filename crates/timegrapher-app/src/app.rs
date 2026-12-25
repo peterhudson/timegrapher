@@ -1937,13 +1937,12 @@ impl TimegrapherApp {
     /// when they are listed, and how it was heard (#2236).
     fn restore_microphone(&mut self, device: Option<String>, hearing: HearingSettings) {
         self.bench.recording.hearing.restore(hearing);
-        if let Some(d) = device.filter(|d| {
-            !self.bench.recording.devices_listed
-                || capture::choices(&self.bench.recording.devices)
-                    .iter()
-                    .any(|c| &c.id == d)
-        }) {
-            self.bench.recording.device = Some(d);
+        let Some(d) = device else { return };
+        let rec = &mut self.bench.recording;
+        let there = !rec.devices_listed || capture::choices(&rec.devices).iter().any(|c| c.id == d);
+        match there {
+            true => rec.device = Some(d),
+            false => rec.unplugged = Some((d, rec.device.clone())),
         }
     }
 

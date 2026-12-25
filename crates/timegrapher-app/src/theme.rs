@@ -432,6 +432,8 @@ fn style(style: &mut egui::Style, dark: bool) {
     s.interact_size = Vec2::new(24.0, 24.0);
     s.slider_rail_height = 4.0;
     s.combo_height = 300.0;
+    // The tallest a menu can first open.
+    s.default_area_size.y = 600.0;
     s.menu_margin = Margin::same(6);
     s.window_margin = Margin::same(10);
     s.tooltip_width = 320.0;

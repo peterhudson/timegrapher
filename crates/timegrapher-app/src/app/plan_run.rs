@@ -19,7 +19,7 @@ use super::*;
 pub(super) use crate::guided::utc_of;
 use std::path::PathBuf;
 use timegrapher_core::plan::{self, store, Next, Run, Step, Wind};
-use timegrapher_core::power_reserve::Ending;
+use timegrapher_core::power_reserve::{cycle, Ending};
 
 /// The step a plan runs now, as the app runs it.
 enum Doing {
@@ -413,10 +413,19 @@ impl TimegrapherApp {
         // (Walter 196 on #3095). The take so far is kept.
         let fault = (self.bench.test.guided.as_ref())
             .filter(|g| g.readings.is_none())
-            .and_then(|g| g.stand_fault.clone());
-        if let Some(why) = fault {
+            .and_then(|g| {
+                let why = g.stand_fault.as_deref()?;
+                Some(match g.stand_fell {
+                    Some(fell) => {
+                        let at = g.position().core().file_code();
+                        cycle::position_fault_text(at, fell, why, self.position_names)
+                    }
+                    None => reserve_cycle::couldnt_turn(why),
+                })
+            });
+        if let Some(said) = fault {
             self.plan_doing(Doing::Test { i });
-            return self.stop_plan_because(now, stand_stopped(&reserve_cycle::couldnt_turn(&why)));
+            return self.stop_plan_because(now, stand_stopped(&said));
         }
         let ended = begun && !self.guided_running() && !self.running() && !self.plan_saving();
         // No regular beat in any position: the watch stopped or isn't
@@ -528,8 +537,9 @@ impl TimegrapherApp {
         step.is_some_and(|s| !s.ends_on_stop())
     }
 
-    /// The Cycle step under way left out its visit in `position` for
-    /// `why`: noted in the run, for the step's row (#3415).
+    /// The step under way left out its visit in `position`, or a test's
+    /// measurement there, for `why`: noted in the run, for the step's row
+    /// (#3415, #3855).
     pub(super) fn plan_leaves_out(
         &mut self,
         position: &str,

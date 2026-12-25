@@ -17,10 +17,17 @@ use timegrapher_core::capture::Capture;
 #[cfg(test)]
 use timegrapher_core::capture::{self, InputDevice};
 
-/// No inputs listed.
+#[cfg(test)]
+thread_local! {
+    /// The inputs a test has plugged in.
+    pub(in crate::app) static PLUGGED_IN: std::cell::RefCell<Vec<InputDevice>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The inputs [`PLUGGED_IN`]: none, unless a test says.
 #[cfg(test)]
 pub(in crate::app) fn list() -> Result<Vec<InputDevice>, String> {
-    Ok(Vec::new())
+    Ok(PLUGGED_IN.with_borrow(Clone::clone))
 }
 
 /// Nothing to open: core's error for `query` where there is no input.

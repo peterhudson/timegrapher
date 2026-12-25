@@ -2735,6 +2735,17 @@ fn a_finished_test_read_again_waits_for_nothing() {
     assert!(!t.needs_reading());
 }
 
+/// A plan's test ended whole has let its stand go, so its last position
+/// measured again ends without a read-back (#3855).
+#[test]
+fn a_plans_last_position_measured_again_ends() {
+    let mut t = ended_whole(20.0, 60.0);
+    t.unattended = true;
+    assert!(t.measure_last_again(700.0));
+    assert_eq!(t.tick(730.0), Phase::Measuring(10.0));
+    assert_eq!(t.tick(780.0), Phase::Turn);
+}
+
 /// Ended whole, the last position is measured again in the take carried
 /// on (#3012): its stretch and the time since the end are Not Used, it
 /// settles and measures afresh in Crown Right, and the test ends again
@@ -3386,4 +3397,38 @@ fn a_saved_complication_test_has_the_takes_own_times() {
     };
     assert_eq!(times((Some(2.0), Some(5.0))), (Some(2.0), 5.0, 20.0));
     assert_eq!(times((None, None)), (Some(15.0), 0.0, 20.0));
+}
+
+/// A plan's position waits for the stand's read-back once measured: until
+/// it comes the test doesn't move on or end, and stopped meanwhile that
+/// position has no figure (#3855). One by hand waits for nothing.
+#[test]
+fn a_plans_position_stands_only_once_read_back() {
+    let measured = |unattended: bool| {
+        let mut t = Test::new().timed(0.5, 2.0);
+        t.unattended = unattended;
+        t.tick(0.0);
+        (t.tick(2.6), t)
+    };
+    assert_eq!(measured(false).0, Phase::Turn);
+    let (phase, mut t) = measured(true);
+    assert_eq!(phase, Phase::Moving);
+    assert_eq!(t.tick(2.7), Phase::Moving);
+    t.read_back();
+    assert_eq!(t.tick(2.8), Phase::Turn);
+    t.stop(2.9);
+    assert_eq!(t.stretches().len(), 1);
+    let mut t = measured(true).1;
+    t.stop(2.7);
+    assert_eq!(t.stretches().len(), 0, "never read back");
+    let not_used = t.unused(2.7).into_iter().find(|u| u.2 == NOT_USED);
+    assert_eq!(not_used, Some((0.5, 2.7, NOT_USED)));
+    // Turning back to it reads as a turn, not as the person's Pause.
+    for (unattended, turning) in [(true, Phase::Moving), (false, Phase::Paused)] {
+        let mut t = measured(unattended).1;
+        t.pause(2.7);
+        assert_eq!(t.tick(2.8), Phase::Paused);
+        t.stand_moving = true;
+        assert_eq!(t.tick(2.9), turning);
+    }
 }
