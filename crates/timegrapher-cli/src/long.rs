@@ -501,7 +501,7 @@ fn file_settings(
 /// angle, escape teeth, calibre and wheels, `card_ppm_fast`, clock log and
 /// masks, with the flags given first. One sound file its folder's
 /// session file lists is read the same way, as that take's entries for it
-/// ([`take_path::take_of`], as the app opens it). Anything else is read as
+/// ([`crate::session_cmd::listing_in`]). Anything else is read as
 /// sound files, one continuous recording; a folder of them with no session
 /// file is read at the watch settings its `session.json` was recorded with
 /// ([`recorded`]).
@@ -592,21 +592,19 @@ fn read_with(
     if let [path] = files {
         let manifest = path.join(take::MANIFEST);
         if manifest.is_file() {
-            return read_take((&manifest, None), clock_args, cfg, lift, train, heard_at);
+            let (m, base, _) = crate::session_cmd::load_manifest_file(&manifest)?;
+            let take = (manifest.as_path(), m, base);
+            return read_take(take, false, clock_args, cfg, lift, train, heard_at);
         }
         // A sound file its folder's session file lists is read as that
         // take's entries for it, as the app opens it (#1573).
         if let (false, Some(dir)) = (path.is_dir(), take_path::folder(path)) {
-            if let Some((_, entries)) = take_path::take_of(path)? {
+            if take_path::take_of(path)?.is_some() {
                 let manifest = dir.join(take::MANIFEST);
-                return read_take(
-                    (&manifest, Some(entries)),
-                    clock_args,
-                    cfg,
-                    lift,
-                    train,
-                    heard_at,
-                );
+                if let Some((m, base)) = crate::session_cmd::listing_in(path, &manifest)? {
+                    let take = (manifest.as_path(), m, base);
+                    return read_take(take, true, clock_args, cfg, lift, train, heard_at);
+                }
             }
         }
     }
@@ -744,19 +742,18 @@ fn take_trend(
     trend_of(log, &cfg.analysis, cuts, ctx.clock.as_ref(), average_s)
 }
 
-/// [`read`] of the take described by the session file `manifest`.
+/// [`read`] of the take described by the session file `manifest`, read as
+/// `m` in the folder `base`: `alone`, only its entries for one sound file
+/// ([`crate::session_cmd::listing_in`]).
 fn read_take(
-    (manifest, only): (
-        &Path,
-        Option<Vec<timegrapher_core::session::RecordingEntry>>,
-    ),
+    (manifest, mut m, base): (&Path, session::Manifest, PathBuf),
+    alone: bool,
     clock_args: ClockArgs,
     cfg: &StreamConfig,
     lift: Option<f64>,
     train: Train,
     heard_at: Option<HeardAt>,
 ) -> Result<Read, String> {
-    let (m, base, _) = crate::session_cmd::load_manifest_file(manifest)?;
     let resolved_train = train.resolve_for_take(&m)?;
     let cfg = take_settings(&m, &base, &resolved_train, cfg, lift);
     if lift.is_none() && m.lift.is_none() {
@@ -766,11 +763,6 @@ fn read_take(
     }
     // A clock log given names the take's clock for every entry, as the
     // one clock log the whole take is read on.
-    let mut m = m;
-    let alone = only.is_some();
-    if let Some(entries) = only {
-        m.recordings = entries;
-    }
     if let Some(log) = clock_args.log {
         let log = std::path::absolute(log).map_err(|err| format!("{}: {err}", log.display()))?;
         for e in &mut m.recordings {
@@ -804,7 +796,13 @@ fn read_take(
         .map(|c| base.join(c));
     // Each entry's window, as `session` and the app read it, joined in
     // take seconds; a hole inside one position's run cut as a mask is.
-    let stretches = ctx.spans(&m);
+    let stretches = match ctx.spans(&m) {
+        Ok(s) => s,
+        // `bundle`'s report still gives the beats of a take that is all
+        // settling.
+        Err(_) if heard_at.is_none() => None,
+        Err(why) => return Err(take::nothing_to_read(manifest, Some(&why.to_string()))),
+    };
     let files: Vec<PathBuf> = ctx.files.iter().map(|f| f.path.clone()).collect();
     note_join_order(&files);
     let trend = heard_at.map(|at| (at, take_trend(&ctx, &m, &log, &cfg, at.average_s)));
@@ -972,7 +970,7 @@ pub fn run(
     // Held to the last file, so two runs into one folder never mix (#2744).
     let _held = timegrapher_core::temp_lock::out_folder(&out)?;
     write_tables(&out, &log, clock.as_ref(), &breaks, &rep)?;
-    let length = take_length::length_read_text(length_s, &masked);
+    let length = take_length::length_read_text(length_s, stretches.as_deref(), &masked);
     let settings = serde_json::json!({
         "take": take_file.map(|p| p.display().to_string()),
         "clock_log": clock_log.map(|p| p.display().to_string()),
