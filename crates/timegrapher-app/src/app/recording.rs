@@ -15,7 +15,8 @@ pub(super) struct Recording {
     /// Whether `devices` has been filled. Listing the inputs asks each one
     /// what it supports, which briefly opens it and can disturb another
     /// program recording from it, so the app lists them only when the
-    /// microphone menu opens, Rescan is pressed or listening starts.
+    /// microphone menu opens, Rescan is pressed, listening starts, or a
+    /// station's card opens one whose name may be another's now.
     pub(super) devices_listed: bool,
     pub(super) device: Option<String>,
     /// The station's own microphone, not plugged in, and the one the
@@ -226,9 +227,12 @@ impl TimegrapherApp {
     }
 
     /// List the inputs, once, and keep the chosen one if it is still there,
-    /// else take the first.
+    /// else take the first; and again when a station's was plugged in
+    /// again and has another port, or its twin has its name (#4116).
     pub(super) fn ensure_devices(&mut self) {
-        if !self.bench.recording.devices_listed {
+        let mut mics = (0..self.stations.len()).filter_map(|i| self.station_mic(i));
+        let moved = mics.any(|m| self.stands.pairing.mic_moved(m));
+        if moved || !self.bench.recording.devices_listed {
             self.rescan();
         }
     }
@@ -280,6 +284,10 @@ impl TimegrapherApp {
             if let Some((own, other)) = &mut rec.unplugged {
                 follow(b.station, own);
                 other.iter_mut().for_each(|m| follow(b.station, m));
+            }
+            // The paused take's, so Resume knows it by its new name.
+            if let Some(heard) = &mut rec.clock_track {
+                heard.id.iter_mut().for_each(|m| follow(b.station, m));
             }
         }
         self.stands.pairing.mic_ports.extend(ports);

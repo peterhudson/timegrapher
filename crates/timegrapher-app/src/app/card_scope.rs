@@ -96,6 +96,14 @@ impl CardScope {
         (self.fault, self.failed_at) = (Some(e), Some(std::time::Instant::now()));
     }
 
+    /// Whether to open its microphone now. A failed open is tried again
+    /// every [`station_scope::RETRY_S`] while the page is open: what held
+    /// the input may have let it go (#3306).
+    fn to_open(&self) -> bool {
+        let due = |t: std::time::Instant| t.elapsed().as_secs_f64() >= station_scope::RETRY_S;
+        self.own.is_none() && self.opening.is_none() && self.failed_at.is_none_or(due)
+    }
+
     /// Take in `x` at `rate`: a scope made afresh at a new rate.
     fn hear(&mut self, rate: u32, x: &[f32], whine_on: bool) {
         if self.scope.as_ref().is_none_or(|s| s.sample_rate() != rate) {
@@ -156,6 +164,7 @@ impl TimegrapherApp {
     /// Station `i`'s card: fed by its bench while that listens, else its
     /// own microphone opened, its sound taken in.
     fn follow_scope(&mut self, i: usize) {
+        self.list_before_opening(i);
         let Some(mic) = self.station_mic(i).map(str::to_string) else {
             self.scopes.cards[i] = None;
             return;
@@ -175,12 +184,7 @@ impl TimegrapherApp {
             (card.own, card.opening, card.fault, card.failed_at) = (None, None, None, None);
             return;
         }
-        // A failed open is tried again every RETRY_S while the page is
-        // open: what held the input may have let it go (#3306).
-        let due = card
-            .failed_at
-            .is_none_or(|t| t.elapsed().as_secs_f64() >= station_scope::RETRY_S);
-        if card.own.is_none() && card.opening.is_none() && due {
+        if card.to_open() {
             card.opening = Some(opener(&mic));
         }
         if let Some(done) = card.opening.as_ref().and_then(Away::answer) {
@@ -213,6 +217,22 @@ impl TimegrapherApp {
         if let Some(c) = &card.own {
             c.set_usb_whine(whine_on);
             c.set_usb_whine_ratio(card.scope.as_ref().and_then(Scope::whine_ratio));
+        }
+    }
+
+    /// Before station `i`'s card opens its microphone: the inputs listed
+    /// if its card's name may be another's now, so it opens the right one
+    /// or says it can't tell (#4116). Else they aren't, as listing opens
+    /// each for a moment.
+    fn list_before_opening(&mut self, i: usize) {
+        let card = self.scopes.cards[i].as_ref();
+        if self.station_listening(i) || !card.is_none_or(CardScope::to_open) {
+            return;
+        }
+        let p = &self.stands.pairing;
+        let doubt = |m| p.mic_moved(m) || p.mic_by_name(m);
+        if self.station_mic(i).is_some_and(doubt) {
+            self.ensure_devices();
         }
     }
 

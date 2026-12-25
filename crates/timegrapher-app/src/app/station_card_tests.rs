@@ -1366,7 +1366,7 @@ fn the_tab_names_keep_still_as_the_pick_moves() {
 /// the order they were plugged in, as Linux does (#4116).
 mod alike {
     use super::*;
-    use crate::app::recording::inputs::PORTS;
+    use crate::app::recording::inputs::{PLUGGED_IN, PORTS};
 
     /// The microphones plugged in, in `ports`' order.
     fn plugged(ports: &[u32]) -> Vec<InputDevice> {
@@ -1469,6 +1469,47 @@ mod alike {
         }
     }
 
+    /// Plugged in the other way round and not listed since: Listen, and a
+    /// card opening its microphone, find each station's own first. The
+    /// inputs aren't listed again for nothing (Walter 299 on #4129).
+    #[test]
+    fn what_opens_a_microphone_finds_the_stations_own_first() {
+        let listen = |app: &mut TimegrapherApp| app.start_microphone();
+        let card = |app: &mut TimegrapherApp| app.follow_scopes(&themed());
+        for open in [&listen as &dyn Fn(&mut TimegrapherApp), &card] {
+            let mut app = two();
+            PLUGGED_IN.set(plugged(&[2, 1]));
+            open(&mut app);
+            assert_eq!(on(&app), [port(1), port(2)]);
+            for ports in [&[1, 2][..], &[]] {
+                let mut app = two();
+                let _ = plugged(ports);
+                PLUGGED_IN.set(Vec::new());
+                open(&mut app);
+                assert_eq!(app.bench.recording.devices.len(), 2, "not listed again");
+            }
+        }
+    }
+
+    /// A paused take's microphone is still its own under another name, so
+    /// Resume doesn't refuse it as another.
+    #[test]
+    fn a_paused_takes_microphone_is_known_by_its_new_name() {
+        let mut app = two();
+        app.bench.recording.clock_track = Some(ClockTrack {
+            device: String::new(),
+            id: app.bench.recording.device.clone(),
+            shown: String::new(),
+            tracker: timegrapher_core::clock::ClockTracker::new(48_000),
+            next_s: 0.0,
+            fit: None,
+        });
+        app.inputs_listed(plugged(&[2, 1]));
+        let heard = app.bench.recording.clock_track.as_ref().unwrap();
+        assert_eq!(heard.id.as_deref(), Some("alsa:hw:CARD=1,DEV=0"));
+        assert_eq!(heard.id, app.bench.recording.device);
+    }
+
     /// The one microphone moved to another port is still the station's:
     /// there is no other it could be.
     #[test]
@@ -1516,8 +1557,12 @@ mod alike {
         kept.device = Some("alsa:hw:CARD=0,DEV=0".into());
         kept.stations.clear();
         let mut back = three();
+        back.bench.recording.devices.clear();
+        back.bench.recording.devices_listed = false;
         back.apply_settings(kept);
-        back.inputs_listed(plugged(&[1, 2]));
+        PLUGGED_IN.set(plugged(&[1, 2]));
+        // Said as the page opens, no menu opened first.
+        back.follow_scopes(&themed());
         assert!(shows(&mut back, "wrong microphone"));
         let read = Some("alsa:hw:CARD=0,DEV=0".to_string());
         assert_eq!(back.stations_kept()[0].mic, read, "kept as read");

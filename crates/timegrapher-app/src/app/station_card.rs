@@ -774,7 +774,7 @@ pub(super) const NOT_LISTENING: &str = "Not listening";
 /// Every station's Microphone caption: each station listens in its own
 /// bench's tab (#1862), so none is only kept for later.
 pub(super) const MIC_CAPTION: &str = "The input the watch sits on.";
-const MIC_STANDS_IN: &str = "This station's own microphone isn't connected. This one stands in.";
+const MIC_STANDS_IN: &str = "Its own microphone isn't connected. This one stands in.";
 const MIC_UNSURE: &str = "This may be the wrong microphone: the app can't tell which of two \
                           this is. Pick the right one in the menu.";
 const MIC_HINT: &str = "The microphone this station's watch sits on. A microphone another \

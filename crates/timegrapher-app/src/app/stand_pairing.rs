@@ -110,6 +110,18 @@ impl Pairing {
             None => recording::inputs::kept_id(m),
         }
     }
+
+    /// Whether the card called `m` is in another port than when it was
+    /// last listed. Asks the system for its cards, not for the inputs.
+    pub(super) fn mic_moved(&self, m: &str) -> bool {
+        let now = recording::inputs::kept_id(m);
+        now != m && self.mic_kept(m) != now && self.mic_ports.contains_key(m)
+    }
+
+    /// Whether `m` is a USB microphone still kept by its card's name.
+    pub(super) fn mic_by_name(&self, m: &str) -> bool {
+        self.read_mics.iter().any(|r| r == m) && recording::inputs::kept_id(m) != m
+    }
 }
 
 /// No controller plugged in.
