@@ -1917,20 +1917,22 @@ fn a_calibres_new_beat_rate_is_followed_by_each_tab_without_a_take() {
     app.reset_session(48_000, "test".into());
     let read = [0, 1].map(|i| if i == app.shown_at { 28_800 } else { 18_000 });
     assert_eq!(retype(&mut app, 18_000), read.map(Some));
-    // One opened is left as it is read too.
+    // One opened is left as it is read too, from while it opens.
     let take = base.join("Timegrapher Data/Seiko/takes/old one");
     drop(super::tests::opened_recording(&take, "a.wav", 10.0));
     app.scan_library();
     app.new_session();
     app.bench.recording.input = Input::File;
     app.open_recording(&take, true);
-    while app.bench.recording.batch.is_some() {
-        app.poll();
+    for bph in [19_800, 21_600] {
+        app.put_calibre("Mine".into());
+        let was = app.bench.take.bph;
+        assert_ne!(was, Some(bph));
+        assert_eq!(retype(&mut app, bph)[app.shown_at], was);
+        while app.bench.recording.batch.is_some() {
+            app.poll();
+        }
     }
-    app.put_calibre("Mine".into());
-    let was = app.bench.take.bph;
-    assert_ne!(was, Some(19_800));
-    assert_eq!(retype(&mut app, 19_800)[app.shown_at], was);
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -1977,7 +1979,16 @@ fn a_take_on_the_bench_follows_its_watchs_new_name() {
         app.reset_session(48_000, "test".into());
         app.bench.session.listen();
     }
+    // Its session file on the way too.
+    app.show_station(0);
+    let info = app.info("A Mic", 48_000, 16);
+    let recorder = Recorder::start(&base.join("scratch"), info).unwrap();
+    let session = recorder.dir().join("session.json");
+    app.bench.session.recorder = Some(recorder);
+    app.show_station(1);
     edit(&mut app, &pepsi, |w| w.name = "Pepsi II".into());
+    let session = std::fs::read_to_string(session).unwrap();
+    assert!(session.contains("Pepsi II"), "{session}");
     for (i, name) in ["Pepsi II", "Seiko"].into_iter().enumerate() {
         app.show_station(i);
         assert_eq!(app.named_watch(), Some((name.to_string(), true)));
