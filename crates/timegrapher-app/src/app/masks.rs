@@ -94,31 +94,13 @@ impl TimegrapherApp {
         }
     }
 
-    /// The beat rate or escapement on show changed: a finished test's
-    /// stretches are read again on it, from its saved take, or, not saved,
-    /// from the beats heard at it. Where those went with the old rate, once
-    /// the stopped take is read at the new one (#4188).
+    /// The beat rate or escapement on show changed: a finished test is read
+    /// again on it, from its saved take, or once its take is saved (#4188).
     pub(super) fn reread_finished_test(&mut self) {
-        let Some(live) = self.bench.recording.live.as_ref() else {
-            return;
-        };
-        let bph = live.config().analysis.bph;
-        let heard = !self.running() && !live.beats().is_empty();
-        // On Auto, the rate heard now, not the one the test was read at.
-        let log = (heard.then(|| steady::log_of_at(live, bph.or(live.bph())))).flatten();
-        let settled = live.settled_s();
-        let clock = log.as_ref().and_then(|l| self.reading_clock(l.duration_s));
         let test = self.bench.test.guided.as_mut();
-        let Some(test) = test.filter(|t| t.readings.is_some()) else {
-            return;
-        };
-        test.bph_set = bph;
-        if test.ask_saved_read() {
-            return;
-        }
-        if let Some(log) = log {
-            test.lift_deg = Some(self.bench.take.lift_deg);
-            test.reread(&log, clock.as_ref(), &self.bench.take.masked, settled);
+        if let Some(test) = test.filter(|t| t.readings.is_some()) {
+            test.bph_set = self.bench.take.bph;
+            test.ask_saved_read();
         }
     }
 

@@ -1651,9 +1651,8 @@ leaves it out; the others have the saved take's (#4209).
 A lift angle, mask, beat rate or calibre with another escapement set
 after that has the table read from the saved take the same way, one
 reading at a time, with the same line meanwhile; the take's files keep
-what was saved until the next save (#4166). Before the take is saved, a
-new beat rate or escapement has the table read again from the beats
-found for it (#4188). While the
+what was saved until the next save (#4166). A beat rate or
+escapement set before the take is saved counts once it is (#4188). While the
 saved take is read, the pane's Save and Copy buttons are greyed, saying
 "Analysing the saved take: wait for its figures".
 A test stopped before any position was measured has nothing to read

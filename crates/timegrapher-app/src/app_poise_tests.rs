@@ -2193,6 +2193,7 @@ fn a_lift_changed_after_a_test_reads_its_saved_take_again() {
             .collect::<Vec<_>>()
     };
     let before = settled(&mut app);
+    app.message = None;
     // Changed twice before the first is read: the last counts.
     app.set_lift(60.0);
     app.poll();
@@ -2216,6 +2217,7 @@ fn a_lift_changed_after_a_test_reads_its_saved_take_again() {
     let test = app.bench.test.guided.as_ref().unwrap();
     assert_eq!(test.saved_read, guided::SavedRead::Read);
     assert_eq!(results(), was, "the take isn't written to unasked");
+    assert_eq!(app.message, None, "nor is it said to be updated");
     assert!(app.metadata_unsaved());
     // Saved, it holds what the table shows.
     app.save_again();

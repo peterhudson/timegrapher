@@ -1497,12 +1497,11 @@ impl Test {
     }
 
     /// What it was read on has changed: it is read again from its sound,
-    /// its saved take's where it was read from that before (true), else
-    /// once the take is saved.
-    pub fn ask_saved_read(&mut self) -> bool {
+    /// its saved take's where it was read from that before, else once the
+    /// take is saved.
+    pub fn ask_saved_read(&mut self) {
         self.saved_read_due |= !matches!(self.saved_read, SavedRead::NotRead | SavedRead::Pending);
         self.saved_read = SavedRead::Pending;
-        self.saved_read_due
     }
 
     /// Step `i`'s stretch of the session, `from` to `to` seconds, leaving
