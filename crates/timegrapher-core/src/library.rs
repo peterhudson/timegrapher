@@ -1010,7 +1010,6 @@ impl WatchEntry {
     }
 }
 
-/// The library as the last scan found it.
 /// A folder that looks like a watch or a take but couldn't be read: listed,
 /// never changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1023,6 +1022,7 @@ pub struct Unread {
     pub why: String,
 }
 
+/// The library as the last scan found it.
 #[derive(Debug, Clone)]
 pub struct Library {
     pub root: PathBuf,
