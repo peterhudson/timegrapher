@@ -59,7 +59,9 @@ and its cycle is what Cycle folds (chapter 12).
 5. **Listed** when the false-alarm chance is under 1% across the whole
    search (the dashed line in Periods), the cycle explains at least 0.5%
    of the series' variation, and it passes Holm's correction with every
-   other test of the take (M9).
+   other test of the take (M9). A rate cycle under a twentieth of a
+   stronger one, both in ms and in ms per second of its period, isn't
+   listed, as it can't be told from that one's trace.
 
 6. **Fold and take off.** The strongest period is refined, the series is
    folded at it (the median at each point of the turn), that average

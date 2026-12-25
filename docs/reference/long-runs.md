@@ -290,13 +290,17 @@ take with `long`, `series` or `session`.
    7.5, 15 and 30 s. A clean, sharp event in the timing can score best at
    a half or a third of its period, so 2 or 3 times the period is taken
    where that passes too and its fold explains at least three times the
-   variation (#3901). With default settings, a component must pass the
+   variation (#3901). And a period in the timing must pass on power of its
+   own: scored again without the harmonics that belong to one or two shorter
+   cycles, or 60 s and 45 s would be named 180 s. With default settings, a component must pass the
    model-based 1% whole-search threshold and, on the amplitude and beat
    error, explain at least 0.5% of the detrended variation; on the timing,
    whose walk puts most of its power at the longest periods, it must swing
    the rate by at least 0.05 s/d (`MIN_RATE_SWING_S_PER_DAY`), or, for a
    cycle shorter than 30 s, which is sized in ms, swing the timing by at
-   least 0.0005 ms (`MIN_TIMING_SWING_MS`), so no line named reads 0.000 ms. This is not a calibrated 1% false-positive guarantee
+   least 0.0005 ms (`MIN_TIMING_SWING_MS`), so no line named reads 0.000 ms. A cycle in the timing under a twentieth
+   of a stronger one, both in ms and in ms per second of its period, isn't
+   listed: it can't be told from what taking the stronger one out leaves. This is not a calibrated 1% false-positive guarantee
    for every noise process, missing-data pattern or repeated search.
 4. **Fold and subtract.** The strongest period is refined to where the
    score's own sum is highest, the series is

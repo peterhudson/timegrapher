@@ -640,6 +640,9 @@ pub struct Search {
     /// Spectrum index of the first trial period.
     #[serde(skip)]
     first_j: usize,
+    /// The levelled power each score sums, by spectrum index.
+    #[serde(skip)]
+    white: Vec<f64>,
 }
 
 impl Search {
@@ -793,6 +796,7 @@ fn search(g: &Grid, band: &Band, exclude: &[f64]) -> Search {
         tail: null::Tail::trials(1.0),
         rho: sp.rho,
         first_j: jmin,
+        white: Vec::new(),
     };
     for j in jmin..=jmax {
         let period = 1.0 / (j as f64 * sp.df);
@@ -813,6 +817,7 @@ fn search(g: &Grid, band: &Band, exclude: &[f64]) -> Search {
     out.trials = trials;
     out.tail = lev.map_or(null::Tail::trials(trials), |l| l.tail(trials));
     out.threshold = out.tail.score_at(band.false_alarm);
+    out.white = sp.white;
     out
 }
 
@@ -1336,7 +1341,7 @@ fn analyse_as(
             let threshold = s.threshold;
             let s_tail = s.tail;
             let calibrated = s.null.calibrated;
-            let pick = pick_period(&s, &work, g.step, model);
+            let pick = pick_period(&s, &work, g.step, &band);
             if first.is_none() {
                 if given.is_none() && s.null.calibrated {
                     kept = null::levelling(model, span, g.step, s.null.mix, s.null.flicker);
@@ -1388,7 +1393,6 @@ fn analyse_as(
             });
         }
     }
-    label_harmonics(&mut components);
     let mut search = first.unwrap_or_else(Search::none);
     // The misfit is read once the cycles found are taken out, so that a
     // strong line, which lifts its bands, is not read as the noise's shape.
@@ -1401,7 +1405,9 @@ fn analyse_as(
             search.null.misfit_limit =
                 null::levelling(model, span, g.step, mix, flicker).and_then(|l| l.misfit_p99);
         }
+        components = without_traces(components);
     }
+    label_harmonics(&mut components);
     SeriesReport {
         grid: g.clone(),
         detrended,
@@ -1453,6 +1459,29 @@ fn misfit_without(
         &removed,
         &more,
     )
+}
+
+/// The least a rate cycle may be of a stronger one, in the timing's swing
+/// or in that swing per second of its period.
+const TRACE_SHARE: f64 = 0.05;
+
+/// The rate cycles found, strongest first, less any so small beside one
+/// kept that it can't be told from what taking that one out left: under
+/// [`TRACE_SHARE`] of it both ways. A clean 2.3 ms fault every 60 s left
+/// traces of up to 0.03 ms, named as cycles of 10 to 35 s (#3901). In ms
+/// alone, a slow swing would hide a true 5 s cycle.
+fn without_traces(found: Vec<Component>) -> Vec<Component> {
+    let mut kept: Vec<Component> = Vec::new();
+    for c in found {
+        let is_trace = kept.iter().any(|k| {
+            let shorter_by = (k.period_s / c.period_s).max(1.0);
+            c.peak_to_peak * shorter_by < TRACE_SHARE * k.peak_to_peak
+        });
+        if !is_trace {
+            kept.push(c);
+        }
+    }
+    kept
 }
 
 /// A found cycle at `period` taken out of `work`, and its shape: its
@@ -1700,7 +1729,7 @@ pub fn sines_fit(g: &Grid, periods: &[f64]) -> Option<Vec<f64>> {
 /// adds power at one of them. Take the shortest submultiple whose
 /// fold explains nearly as much as the strongest period's.
 /// Gives that period, its score and its harmonics; none without a best one.
-fn pick_period(s: &Search, work: &Grid, step: f64, model: NullModel) -> Option<(f64, f64, u8)> {
+fn pick_period(s: &Search, work: &Grid, step: f64, band: &Band) -> Option<(f64, f64, u8)> {
     s.best().map(|(i, subs)| {
         let var = |p: f64| explained_at(work, p, fold_bins(p, step));
         let top = var(s.period_s[i]);
@@ -1708,8 +1737,10 @@ fn pick_period(s: &Search, work: &Grid, step: f64, model: NullModel) -> Option<(
             .into_iter()
             .find(|&k| var(s.period_s[k]) >= 0.9 * top)
             .unwrap_or(i);
-        let k = match model {
-            NullModel::Timing => whole_cycle(s, work, step, k),
+        let k = match band.model {
+            NullModel::Timing => {
+                with_own_power(s, band, work.span(), whole_cycle(s, work, step, k))
+            }
             NullModel::Readings => k,
         };
         (s.period_s[k], s.score[k], s.harmonics[k])
@@ -1741,6 +1772,40 @@ fn whole_cycle(s: &Search, work: &Grid, step: f64, k: usize) -> usize {
         .filter(|&(_, v)| v >= least)
         .max_by(|a, b| a.1.total_cmp(&b.1))
         .map_or(k, |(l, _)| l)
+}
+
+/// The trial period, `k` or one of its harmonics that pass the threshold
+/// as periods themselves, that passes on power of its own. A period that
+/// two shorter cycles both divide sums the power of both: sines at 60 s
+/// and 45 s were named 180 s (#3901). So `k` is scored again without what
+/// belongs to any one or two of those harmonics, and where that doesn't
+/// pass, the higher-scoring of them is asked the same.
+fn with_own_power(s: &Search, band: &Band, span: f64, mut k: usize) -> usize {
+    let jmax = s.first_j + s.score.len() - 1;
+    loop {
+        let shorter: Vec<(usize, usize)> = (2..=MAX_HARMONICS)
+            .filter_map(|m| Some((m, s.multiple(k, m)?)))
+            .filter(|&(_, l)| s.score[l] >= s.threshold)
+            .collect();
+        let own = |a: usize, b: usize| {
+            harmonic_score(&s.white, s.first_j + k, jmax, |h| {
+                h % a == 0 || h % b == 0 || wheel_harmonic(band.wheels, s.period_s[k], h, span)
+            })
+            .0
+        };
+        let least = shorter
+            .iter()
+            .enumerate()
+            .flat_map(|(i, &a)| shorter[i..].iter().map(move |&b| (a, b)))
+            .map(|(a, b)| (own(a.0, b.0), a.1, b.1))
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        match least {
+            Some((score, a, b)) if score < s.threshold => {
+                k = if s.score[a] >= s.score[b] { a } else { b };
+            }
+            _ => return k,
+        }
+    }
 }
 
 /// The period near `period` that fits `work` best. For a reading, whose
@@ -1786,19 +1851,16 @@ fn strongest_near(work: &Grid, period: f64, harmonics: u8, band: &Band) -> f64 {
             .map(|(&h, w)| w * power_at(&y, h as f64 * work.step / p))
             .sum()
     };
-    // Three passes of 21 trial periods each, across +-1/2, +-1/20 and
-    // +-1/200 of the resolution: a strong pulse taken out at a period
-    // 0.01 s off left traces that were named as cycles (#3901).
+    // Two passes of 21 trial periods each, across +-1/2 and +-1/20 of the
+    // resolution.
     let res = period_resolution_s(period, work.span());
-    [res / 2.0, res / 20.0, res / 200.0]
-        .iter()
-        .fold(period, |at, width| {
-            (-10..=10)
-                .map(|k| at + width * f64::from(k) / 10.0)
-                .map(|p| (p, sum(p)))
-                .max_by(|a, b| a.1.total_cmp(&b.1))
-                .map_or(at, |b| b.0)
-        })
+    [res / 2.0, res / 20.0].iter().fold(period, |at, width| {
+        (-10..=10)
+            .map(|k| at + width * f64::from(k) / 10.0)
+            .map(|p| (p, sum(p)))
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map_or(at, |b| b.0)
+    })
 }
 
 /// The power of `y` at `cycles` a step, as the spectrum gives it at its
@@ -1916,6 +1978,7 @@ impl Search {
             tail: null::Tail::trials(1.0),
             rho: 0.0,
             first_j: 0,
+            white: Vec::new(),
         }
     }
 }
@@ -2982,10 +3045,16 @@ mod slow_tests {
             .is_empty());
     }
 
-    /// The first cycle named in the beats' timing of a take of `span_s`
+    /// The cycles named in the beats' timing of a take of `span_s`
     /// whose rate is 60 s/d off for `lasts_s` in every `every_s`, with
     /// `sine` seconds of a 60 s sine and `noise` seconds of jitter.
-    fn first_with_a_fault(span_s: f64, every_s: f64, lasts_s: f64, sine: f64, noise: f64) -> f64 {
+    fn named_with_a_fault(
+        span_s: f64,
+        every_s: f64,
+        lasts_s: f64,
+        sine: f64,
+        noise: f64,
+    ) -> Vec<f64> {
         let step = 0.25;
         let mut z = crate::synth::Rng::new(3901);
         let mut off = 0.0;
@@ -3000,7 +3069,7 @@ mod slow_tests {
             .collect();
         let g = Grid { t0: 0.0, step, y };
         let r = analyse_timing(&g, &LongConfig::default());
-        r.components.first().expect("a cycle named").period_s
+        r.components.iter().map(|c| c.period_s).collect()
     }
 
     /// A clean fault is named at its own period first, not at a half or a
@@ -3014,7 +3083,7 @@ mod slow_tests {
             (900.0, 75.0, 4.0),
             (1500.0, 60.0, 1.0),
         ] {
-            let got = first_with_a_fault(span_s, every_s, lasts_s, 0.0, 1e-6);
+            let got = named_with_a_fault(span_s, every_s, lasts_s, 0.0, 1e-6)[0];
             assert!(
                 (got - every_s).abs() < 0.1,
                 "{lasts_s} s every {every_s} s on {span_s} s: {got}"
@@ -3027,8 +3096,71 @@ mod slow_tests {
     /// not three times ([`WHOLE_CYCLE_SHARE`]).
     #[test]
     fn an_equal_cycle_at_twice_the_period_changes_nothing() {
-        let got = first_with_a_fault(1500.0, 30.0, 1.0, 3.5e-4, 1e-6);
+        let got = named_with_a_fault(1500.0, 30.0, 1.0, 3.5e-4, 1e-6)[0];
         assert!((got - 30.0).abs() < 0.1, "{got}");
+    }
+
+    /// What taking out a clean 8 s fault leaves isn't named as cycles
+    /// (#3901): it was, at 29.6 and 19.7 s on 15 min.
+    #[test]
+    fn a_faults_traces_are_not_named() {
+        for span_s in [600.0, 900.0, 1500.0, 2700.0] {
+            let got = named_with_a_fault(span_s, 60.0, 8.0, 0.0, 2e-6);
+            assert!(
+                got.len() == 1 && (got[0] - 60.0).abs() < 0.1,
+                "{span_s} s: {got:?}"
+            );
+        }
+    }
+
+    /// A 0.3 ms pulse every 5 s stays listed beside a slow swing of 10 s/d
+    /// that is over 20 times its size in ms ([`TRACE_SHARE`]).
+    #[test]
+    fn a_short_cycle_stays_beside_a_slow_swing() {
+        let mut z = crate::synth::Rng::new(3901);
+        let y = (0..28_800)
+            .map(|i| {
+                let t = f64::from(i) * 0.25;
+                let pulse = if t.rem_euclid(5.0) < 0.6 { 3e-4 } else { 0.0 };
+                4e-3 * (std::f64::consts::TAU * t / 258.0).sin() + pulse + 2e-5 * z.normal()
+            })
+            .collect();
+        let g = Grid {
+            t0: 0.0,
+            step: 0.25,
+            y,
+        };
+        let r = analyse_timing(&g, &LongConfig::default());
+        let at = |p: f64| r.components.iter().find(|c| (c.period_s - p).abs() < 1.0);
+        let (slow, short) = (at(258.0).expect("258 s"), at(5.0).expect("5 s"));
+        assert!(short.peak_to_peak < TRACE_SHARE * slow.peak_to_peak);
+    }
+
+    /// Two cycles are named, not the 180 s both divide, which has no power
+    /// of its own (#3901).
+    #[test]
+    fn two_cycles_are_not_named_as_their_common_multiple() {
+        let mut z = crate::synth::Rng::new(0);
+        let mut walk = 0.0;
+        let y = (0..21_600)
+            .map(|i| {
+                let turn = std::f64::consts::TAU * f64::from(i) * 0.25;
+                walk += 1e-7 * z.normal();
+                1e-4 * ((turn / 60.0).sin() + (turn / 45.0).sin()) + walk + 1e-6 * z.normal()
+            })
+            .collect();
+        let g = Grid {
+            t0: 0.0,
+            step: 0.25,
+            y,
+        };
+        let r = analyse_timing(&g, &LongConfig::default());
+        let mut got: Vec<f64> = r.components.iter().map(|c| c.period_s).collect();
+        got.sort_by(f64::total_cmp);
+        assert!(
+            got.len() == 2 && (got[0] - 45.0).abs() < 0.1 && (got[1] - 60.0).abs() < 0.1,
+            "{got:?}"
+        );
     }
 
     /// A beat error that wanders puts its power near 4 Hz on one beat a
