@@ -176,6 +176,11 @@ pub const START_WAIT_S: f64 = 5.0;
 pub const START_TEXT: &str = "the sound system didn't start the sound within 5 s. Choose another \
      input or output, or restart the desktop's sound server";
 
+/// Why the inputs aren't listed when the sound system doesn't answer
+/// within [`START_WAIT_S`] (#2958): asking it could wait for ever.
+pub const ANSWER_TEXT: &str = "the sound system didn't answer within 5 s. Restart the desktop's \
+     sound server, or the computer";
+
 /// The sending side of a live input's queue. A block that doesn't fit is
 /// dropped and counted, and the count goes as [`Event::Lost`] ahead of the
 /// next block that fits, so the loss is known where it fell. An input that
@@ -1022,8 +1027,35 @@ mod device {
         format!("{:?}", cpal::default_host().id())
     }
 
-    /// Every input the default audio host offers, the default first.
+    /// What `ask` finds out from the sound system, asked on a new thread;
+    /// with no answer within `wait`, [`ANSWER_TEXT`], and the thread is
+    /// left to end on its own (#2958).
+    fn answered_within<T: Send + 'static>(
+        ask: impl FnOnce() -> Result<T, String> + Send + 'static,
+        wait: Duration,
+    ) -> Result<T, String> {
+        let (tx, rx) = channel();
+        std::thread::Builder::new()
+            .name("audio inputs".into())
+            .spawn(move || {
+                let _ = tx.send(ask());
+            })
+            .map_err(|e| e.to_string())?;
+        rx.recv_timeout(wait).unwrap_or_else(|e| match e {
+            RecvTimeoutError::Timeout => Err(ANSWER_TEXT.to_string()),
+            RecvTimeoutError::Disconnected => {
+                Err("the thread asking the sound system stopped".to_string())
+            }
+        })
+    }
+
+    /// Every input the default audio host offers, the default first. Waits
+    /// for the sound system no longer than [`START_WAIT_S`].
     pub fn list() -> Result<Vec<InputDevice>, String> {
+        answered_within(list_now, Duration::from_secs_f64(START_WAIT_S))
+    }
+
+    fn list_now() -> Result<Vec<InputDevice>, String> {
         let host = cpal::default_host();
         let def = default_id(&host);
         let devs = host.input_devices().map_err(|e| e.to_string())?;
@@ -1038,7 +1070,14 @@ mod device {
     /// `hw:CARD=Device,DEV=0` picks `alsa:hw:CARD=Device,DEV=0` over
     /// `alsa:plughw:CARD=Device,DEV=0`; or as kept ([`super::kept_id`]),
     /// so `alsa:usb:1-2,DEV=0` picks the card in that USB port (#3220).
+    /// Waits as [`list`] does.
     pub fn find(query: Option<&str>) -> Result<(cpal::Device, InputDevice), String> {
+        let query = query.map(str::to_string);
+        let wait = Duration::from_secs_f64(START_WAIT_S);
+        answered_within(move || find_now(query.as_deref()), wait)
+    }
+
+    fn find_now(query: Option<&str>) -> Result<(cpal::Device, InputDevice), String> {
         let host = cpal::default_host();
         let def = default_id(&host);
         let Some(q) = query else {
@@ -1686,6 +1725,37 @@ mod device {
                 .expect("a stream made late was kept");
         }
 
+        /// A sound system that never answers which inputs there are is
+        /// given up on once the wait is up (#2958); one that answers, or
+        /// says why it can't, is passed on.
+        #[test]
+        fn a_sound_system_that_never_answers_is_given_up_on() {
+            let (go, gate) = channel::<()>();
+            let wait = Duration::from_millis(200);
+            let (done, result) = channel();
+            std::thread::spawn(move || {
+                let asked = Instant::now();
+                let found = answered_within(
+                    move || {
+                        let _ = gate.recv();
+                        Ok(1)
+                    },
+                    wait,
+                );
+                let _ = done.send((found, asked.elapsed()));
+            });
+            let (found, took) = result
+                .recv_timeout(Duration::from_secs(10))
+                .expect("asking waited without end");
+            let _ = go.send(());
+            assert_eq!(found, Err(ANSWER_TEXT.to_string()));
+            assert!(took >= wait, "{took:?}");
+            let long = Duration::from_secs(10);
+            assert_eq!(answered_within(|| Ok(2), long), Ok(2));
+            let no = answered_within(|| Err::<(), _>("no host".to_string()), long);
+            assert_eq!(no, Err("no host".to_string()));
+        }
+
         /// `Held::start` itself waits [`START_WAIT_S`], no longer and no
         /// less, then refuses (#2688). Its make blocks and then fails, so
         /// no sound device is needed.
@@ -1735,6 +1805,7 @@ mod device {
         #[test]
         fn the_refusal_names_its_wait() {
             assert!(START_TEXT.contains(&format!("within {START_WAIT_S} s.")));
+            assert!(ANSWER_TEXT.contains(&format!("within {START_WAIT_S} s.")));
             assert!(explain_error(START_TEXT).starts_with("The sound system didn't start"));
         }
     }
