@@ -1027,7 +1027,10 @@ impl TimegrapherApp {
             })
             .collect();
         m.recorded = self.opened_recorded();
-        let text = toml::to_string_pretty(&m).map_err(|e| e.to_string())?;
+        let mut text = toml::to_string_pretty(&m).map_err(|e| e.to_string())?;
+        if timegrapher_core::recorder::middle_gone_at_s(&dir).is_some() {
+            text.insert_str(0, timegrapher_core::recorder::OF_SOUND_LEFT);
+        }
         write_replacing(&target, &text)?;
         Ok(target)
     }
@@ -2219,6 +2222,15 @@ impl TimegrapherApp {
                 let windows = layout.as_ref().map(|l| l.1.as_slice());
                 let out = self.apply_take_manifest(path, &m, &entries, length, windows);
                 self.watch_fills_in(path, &m);
+                if m.placed_to_s.is_some() {
+                    self.add_open_note(timegrapher_core::recorder::MIDDLE_GONE);
+                    // Not one of its positions known, it is in none.
+                    let end = timegrapher_core::take_length::of_files(&files);
+                    if let Some(end) = end.filter(|_| out.0.is_empty()) {
+                        self.put_masked(vec![(0.0, end)]);
+                        self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
+                    }
+                }
                 out
             }
             None => {

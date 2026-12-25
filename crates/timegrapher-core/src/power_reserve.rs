@@ -860,14 +860,21 @@ pub fn measured_so_far(wind_s: f64) -> &'static str {
 /// it holds no [`FILE`]; a file there that can't be read or parsed is an
 /// error in words, as opening the take says it (Felix 66 on #3295). The
 /// one reader of a take's file: a run kept before #3735 is moved onto the
-/// take's sound here ([`Results::times`]).
+/// take's sound here ([`Results::times`]). A run turned through several
+/// positions, an hour of its sound gone from the middle, is an error too:
+/// its visits count from the whole take's start (#4254).
 pub fn read_in(dir: &std::path::Path) -> Result<Option<Results>, String> {
     let why =
         |e: &dyn std::fmt::Display| format!("This take's Power Reserve results can't be read: {e}");
     match std::fs::read_to_string(dir.join(FILE)) {
         Ok(text) => Results::from_json(&text)
             .and_then(|r| r.on_its_sound(dir))
-            .map(Some)
+            .and_then(|r| {
+                match r.mean_over().is_some() && crate::recorder::middle_gone_at_s(dir).is_some() {
+                    true => Err(crate::recorder::MIDDLE_GONE.into()),
+                    false => Ok(Some(r)),
+                }
+            })
             .map_err(|e| why(&e)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(why(&e)),

@@ -400,6 +400,9 @@ pub enum NoReading {
     /// It is the position the stand turned the watch from as a cycled run
     /// began ([`cycled_run`]), so no part of the run.
     BeforeRun,
+    /// Some of the take's sound before it is gone
+    /// ([`Manifest::sound_gone`]).
+    SoundGone,
 }
 
 impl std::fmt::Display for NoReading {
@@ -426,6 +429,7 @@ impl std::fmt::Display for NoReading {
             ),
             NoReading::Slipped(why) => write!(f, "{}", why.text()),
             NoReading::BeforeRun => write!(f, "before the run began"),
+            NoReading::SoundGone => write!(f, "some of the take's sound before it is gone"),
         }
     }
 }
@@ -532,6 +536,9 @@ pub fn reading_window(
     given_settle_s: Option<f64>,
     duration_s: f64,
 ) -> Result<Window, NoReading> {
+    if m.sound_gone(e) {
+        return Err(NoReading::SoundGone);
+    }
     if reads_nothing(e) {
         return Err(NoReading::Nothing);
     }
@@ -644,14 +651,16 @@ pub type ListedPosition<P> = (f64, f64, Option<f64>, P, bool);
 /// seconds: `offset_s` is where its recording starts in the take and
 /// `window` its reading window already moved there (none where it reads
 /// nothing); the entry's own `start_s` and `end_s` are moved by
-/// `offset_s`. None when it names no position.
+/// `offset_s`. None when it names no position, or one whose sound isn't
+/// known ([`Manifest::sound_gone`]).
 pub fn listed_position(
     e: &RecordingEntry,
     m: &Manifest,
     window: Option<Window>,
     offset_s: f64,
 ) -> Option<ListedPosition<session::Position>> {
-    let p = session::Position::parse(e.position.as_deref()?)?;
+    let named = e.position.as_deref().filter(|_| !m.sound_gone(e))?;
+    let p = session::Position::parse(named)?;
     let start = e.start_s.unwrap_or(0.0) + offset_s;
     let (from, to) = match window {
         Some(w) => (w.from_s, w.to_s),

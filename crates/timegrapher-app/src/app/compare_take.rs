@@ -329,8 +329,11 @@ impl TimegrapherApp {
         let file = dir.join(take::MANIFEST);
         let m: Manifest = match std::fs::read_to_string(&file)
             .map_err(|e| e.to_string())
-            .and_then(|t| toml::from_str(&t).map_err(|e| e.to_string()))
-        {
+            .and_then(|t| {
+                let mut m = toml::from_str(&t).map_err(|e| e.to_string())?;
+                timegrapher_core::recorder::keep_placed(&dir, &t, &mut m);
+                Ok(m)
+            }) {
             Ok(m) => m,
             Err(e) => return self.error(format!("Couldn't load {}: {e}", file.display())),
         };

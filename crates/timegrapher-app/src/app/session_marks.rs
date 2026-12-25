@@ -107,6 +107,13 @@ pub(super) fn save_marks_to_take(
     // The entries `listed` finds, read from the same text.
     let m: Manifest =
         toml::from_str(&text).map_err(|e| format!("Can't read {}: {e}", file.display()))?;
+    if timegrapher_core::recorder::placed_to_s(&dir, &text, &m).is_some() {
+        return Err(
+            "some of the take's sound is gone from the middle. Put the missing file back in its \
+             folder and open it again."
+                .into(),
+        );
+    }
     let entries: Vec<RecordingEntry> = (m.recordings.iter())
         .filter(|e| lists(&dir, &e.file, path))
         .cloned()
