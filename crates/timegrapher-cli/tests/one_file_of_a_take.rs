@@ -174,7 +174,8 @@ fn a_bare_file_name_is_read_as_its_take() {
         ] {
             let settings = &doc(&dir, command)["input"]["settings"];
             assert_eq!(settings["stretches"], json!([[0.0, 30.0]]), "{command:?}");
-            assert_eq!(settings["take"], "./session.toml", "{command:?}");
+            let session = Path::new(".").join("session.toml");
+            assert_eq!(settings["take"], json!(session), "{command:?}");
         }
     }
     let _ = std::fs::remove_dir_all(&dir);

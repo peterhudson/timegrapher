@@ -2349,6 +2349,26 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
+    /// A watch that loses one side: the results are read at both of the
+    /// test's rates, its hours' and its runs' (#4081).
+    #[test]
+    fn a_test_whose_watch_loses_a_side_ends_with_both_rates() {
+        use timegrapher_core::synth::{generate, SynthConfig};
+        let mut stop = StopWatch::new(48_000, &reserve_set(None));
+        for (duration_s, odd_gains) in [(60.0, None), (30.0, Some([0.0; 3]))] {
+            let cfg = SynthConfig {
+                duration_s,
+                odd_gains,
+                ..Default::default()
+            };
+            for s in generate(&cfg, |_| 280.0, |_| 0.0).samples.chunks(48_000) {
+                assert_eq!(stop.push(s), None);
+            }
+        }
+        let rates = [Some(28_800), Some(14_400)];
+        assert_eq!(stop.ended(), (power_reserve::Ending::ByHand, rates));
+    }
+
     /// The settings a Power Reserve Test is read with here: rate `bph`,
     /// no calibre.
     fn reserve_set(bph: Option<u32>) -> Settings {

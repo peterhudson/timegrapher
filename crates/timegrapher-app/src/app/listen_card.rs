@@ -890,8 +890,11 @@ impl TimegrapherApp {
         // A recording opened from outside the Watches folder stays, as it
         // was measured, to be kept in the watch picked (#1966).
         let keeps = id.is_some() && self.shown_outside_watches();
-        if !keeps && (self.bench.recording.live.is_some() || self.bench.session.recorder.is_some())
-        {
+        // One whose read failed is put away as a take on show is (#4061).
+        let holds = self.bench.recording.live.is_some()
+            || self.bench.session.recorder.is_some()
+            || self.bench.take_not_read().is_some();
+        if !keeps && holds {
             if !asked && self.line_pick_asks() {
                 self.confirm = Some(Confirm::PickWatch(id));
                 return;

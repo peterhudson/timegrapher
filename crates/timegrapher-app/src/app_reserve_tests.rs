@@ -3650,6 +3650,29 @@ fn a_test_begun_with_knocks_reads_its_hours_at_the_watchs_rate() {
     });
 }
 
+/// While the test runs, nothing is read over what was heard with half the
+/// watch's rate locked on to, one of its sides lost (#4081).
+#[test]
+fn a_running_tests_hours_leave_out_what_was_heard_at_another_rate() {
+    let (mut app, base, _, tx) = analysis_only_ready("side-lost-running", |_| {});
+    let mut heard = Vec::new();
+    for (duration_s, odd_gains) in [(180.0, None), (120.0, Some([0.0; 3]))] {
+        let cfg = SynthConfig {
+            duration_s,
+            odd_gains,
+            ..Default::default()
+        };
+        heard.extend(generate(&cfg, |_| 280.0, |_| 0.0).samples);
+    }
+    hear(&mut app, &tx, &heard, None);
+    let rate = |run| app.reserve_hours(run, 0).unwrap().0[0].rate_s_per_day;
+    assert_eq!(rate((200.0, 295.0)), None);
+    let whole = rate((0.0, 295.0)).unwrap();
+    assert!((whole - 5.0).abs() < 0.5, "{whole}");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// #4081: a watch that loses one side keeps its test's hours at its own
 /// rate, in the pane and in the take, though Auto locks at half of it; and
 /// when it stops, the test ends at its last beat.
@@ -3673,11 +3696,6 @@ fn a_test_whose_watch_loses_a_side_keeps_its_rate_and_its_stop() {
             .take(625 * 48_000),
     );
     hear(&mut app, &tx, &heard, None);
-    // Nothing is read over beats heard with half the rate locked on to.
-    let hours = |run| app.reserve_hours(run, 0).unwrap().0;
-    assert_eq!(hours((200.0, 295.0))[0].rate_s_per_day, None);
-    let rate = hours((0.0, 295.0))[0].rate_s_per_day.unwrap();
-    assert!((rate - 5.0).abs() < 0.5, "{rate}");
     let take = kept_take(&mut app);
     let test = app.bench.test.reserve.as_ref().unwrap();
     let saved = power_reserve::read_whole(&take).unwrap().unwrap();
