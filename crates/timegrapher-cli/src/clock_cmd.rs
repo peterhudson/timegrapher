@@ -106,6 +106,7 @@ pub fn run(a: Action, json: bool) -> Result<(), String> {
 
 fn list(json: bool) -> Result<(), String> {
     let s = ClockStore::load()?;
+    s.left_out.iter().for_each(|why| eprintln!("{why}"));
     if json {
         return output::print(
             "clock",

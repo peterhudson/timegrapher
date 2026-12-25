@@ -230,6 +230,9 @@ pub fn correction_json(ppm: f64, from: &str, card_rate: Option<f64>) -> serde_js
 pub struct ClockStore {
     pub schema: String,
     pub devices: Vec<DeviceClock>,
+    /// What [`ClockStore::load_from`] left out, in words for a log.
+    #[serde(skip)]
+    pub left_out: Option<String>,
 }
 
 impl Default for ClockStore {
@@ -237,6 +240,7 @@ impl Default for ClockStore {
         ClockStore {
             schema: SCHEMA.to_string(),
             devices: Vec::new(),
+            left_out: None,
         }
     }
 }
@@ -371,7 +375,8 @@ impl ClockStore {
         }
     }
 
-    /// A store file; empty if it does not exist.
+    /// A store file; empty if it does not exist, and without the entries
+    /// nothing tells apart ([`ClockStore::left_out`]).
     pub fn load_from(p: &Path) -> Result<ClockStore, String> {
         match fs::read_to_string(p) {
             Ok(text) => {
@@ -386,11 +391,36 @@ impl ClockStore {
                 store
                     .validate()
                     .map_err(|e| format!("{}: {e}", p.display()))?;
+                store.leave_out_alike();
                 Ok(store)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(ClockStore::default()),
             Err(e) => Err(format!("{}: {e}", p.display())),
         }
+    }
+
+    /// Leave out the entries nothing tells apart: of one id and one name,
+    /// with no port, as v1.2.1 leaves two that had their ports when it
+    /// writes the store. None could be used or named (Felix 92 and Norm
+    /// 268 on #4183).
+    fn leave_out_alike(&mut self) {
+        let all = self.devices.clone();
+        let alike = |d: &DeviceClock, e: &DeviceClock| {
+            d.id.is_some()
+                && d.id == e.id
+                && d.port.is_none()
+                && e.port.is_none()
+                && d.device.eq_ignore_ascii_case(&e.device)
+        };
+        let one = |d: &DeviceClock| all.iter().filter(|e| alike(d, e)).count() < 2;
+        self.devices.retain(one);
+        let n = all.len() - self.devices.len();
+        self.left_out = (n > 0).then(|| {
+            format!(
+                "{n} kept clocks are left out: an earlier version saved them without their USB \
+                 ports, and nothing else tells whose they are. Measure them again."
+            )
+        });
     }
 
     /// Write the user's store, creating its folder.
@@ -492,7 +522,9 @@ impl ClockStore {
 
     /// The entries kept for the USB port or the endpoint id `which`, with
     /// or without its `host:` prefix. Two alike timed at different times
-    /// can have one id, as cards are named in plug order (#4164).
+    /// can have one id, as cards are named in plug order (#4164): it then
+    /// means the one with no port, which nothing else names, if there is
+    /// just one (Norm 268 on #4183).
     fn by_id(&self, which: &str) -> Vec<&DeviceClock> {
         type Key = fn(&DeviceClock) -> Option<&str>;
         let bare = |id: &str| id.split_once(':').map_or(id, |(_, rest)| rest) == which;
@@ -504,7 +536,14 @@ impl ClockStore {
         let (port, id): (Key, Key) = (|d| d.port.as_deref(), |d| d.id.as_deref());
         let ways = [of(port, &whole), of(id, &whole), of(port, &bare)];
         let found = ways.into_iter().find(|found| !found.is_empty());
-        found.unwrap_or_else(|| of(id, &bare))
+        let found = found.unwrap_or_else(|| of(id, &bare));
+        let no_port: Vec<&DeviceClock> = (found.iter().copied())
+            .filter(|d| d.port.is_none())
+            .collect();
+        match no_port.len() {
+            1 => no_port,
+            _ => found,
+        }
     }
 
     /// [`ClockStore::get`], or why there is none to use: none kept, or
@@ -519,6 +558,7 @@ impl ClockStore {
             self.devices.iter().filter(|d| same(&d.device)).collect()
         };
         let mut found = self.by_id(which);
+        let shared = !found.is_empty();
         if found.is_empty() {
             found = of(&|n| n == which);
         }
@@ -537,12 +577,21 @@ impl ClockStore {
             }
             false => "",
         };
-        let id = match found.iter().any(|d| self.told_by(d) != d.id.as_deref()) {
-            true => "id or the USB port",
-            false => "id",
+        let by_port = found.iter().any(|d| self.told_by(d) != d.id.as_deref());
+        // One id they share doesn't tell them; two makes' names do.
+        let id = match (shared, by_port) {
+            (true, true) if found.iter().any(|d| d.port.is_none()) => "name or the USB port",
+            (true, true) => "USB port",
+            (true, false) => "name",
+            (false, true) => "id or the USB port",
+            (false, false) => "id",
+        };
+        let of = match shared {
+            true => format!("with the id '{which}'"),
+            false => format!("for inputs named '{which}'"),
         };
         Err(format!(
-            "{} clock corrections are stored for inputs named '{which}': {}. Give the {id} of the \
+            "{} clock corrections are stored {of}: {}. Give the {id} of the \
              one to use.{by_name}",
             found.len(),
             names.join(", ")
@@ -711,7 +760,8 @@ impl ClockStore {
         let find = |f: &dyn Fn(&DeviceClock) -> bool| self.devices.iter().position(f);
         let of_id = |d: &&DeviceClock| d.id.as_deref() == Some(which);
         if self.devices.iter().filter(of_id).count() > 1 {
-            return self.named(which).map(|_| false);
+            let d = self.named(which)?.clone();
+            return Ok(self.remove_input(&d));
         }
         let mut at = find(&|d| d.port.as_deref() == Some(which))
             .or_else(|| find(&|d| of_id(&d)))
@@ -1462,7 +1512,16 @@ mod tests {
             assert_eq!(s.get(which), None, "{which}");
             let e = s.named(which).unwrap_err();
             assert!(e.contains("alsa:usb:1-1,DEV=0), "), "{e}");
-            assert!(e.contains("Give the id or the USB port of the one"), "{e}");
+            let give = match which == MIC {
+                true => "Give the id or the USB port of the one to use.",
+                false => "Give the USB port of the one to use.",
+            };
+            assert!(e.contains(give), "{e}");
+            let of = match which == MIC {
+                true => format!("2 clock corrections are stored for inputs named '{MIC}': "),
+                false => format!("2 clock corrections are stored with the id '{which}': "),
+            };
+            assert!(e.starts_with(&of), "{e}");
             assert!(s.set_named(entry(which, 1.0)).is_err(), "{which}");
             assert_eq!(s.devices.len(), 2, "{which}");
         }
@@ -1483,5 +1542,68 @@ mod tests {
         assert_eq!(one.devices, [timed(&alike(1, 0), 20.0)]);
         assert_eq!(s.remove("alsa:usb:1-1,DEV=0"), Ok(true));
         assert_eq!(s.devices, [typed]);
+    }
+
+    /// v1.2.1 leaves `port` out as it writes the store. Those of one id and
+    /// one name then have nothing to tell them: all are left out as it is
+    /// read, two or three, and it says so. One whose port is kept, and one
+    /// of another make, stay (Norm 268 on #4183).
+    #[test]
+    fn clocks_v121_left_with_nothing_to_tell_them_are_not_kept() {
+        let dir = std::env::temp_dir().join(format!("tg-clocks-v121-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("clocks.json");
+        // Each with its port, its card's number and its name.
+        let read = |kept: &[(u8, u8, &str)]| {
+            let of = |&(port, c, name): &(u8, u8, &str)| {
+                let mut d = timed(&alike(port, c), f64::from(port));
+                d.device = name.into();
+                d
+            };
+            let mut s = ClockStore {
+                devices: kept.iter().map(of).collect(),
+                ..ClockStore::default()
+            };
+            for d in &mut s.devices {
+                // Ports from 7 up are still in the file.
+                d.port = d.port.take().filter(|_| d.ppm >= 7.0);
+            }
+            s.save_to(&p).unwrap();
+            ClockStore::load_from(&p).unwrap()
+        };
+        let left = |s: &ClockStore| s.devices.iter().map(|d| d.ppm).collect::<Vec<_>>();
+        let two = read(&[(1, 0, MIC), (2, 0, &MIC.to_lowercase()), (3, 1, MIC)]);
+        assert_eq!(left(&two), [3.0]);
+        let why = two.left_out.unwrap();
+        assert!(why.starts_with("2 kept clocks"), "{why}");
+        let three = read(&[(1, 0, MIC), (2, 0, MIC), (3, 0, MIC)]);
+        assert_eq!(left(&three), [0.0; 0]);
+        let one_port = read(&[(1, 0, MIC), (7, 0, MIC)]);
+        assert_eq!(left(&one_port), [1.0, 7.0]);
+        assert_eq!(one_port.left_out, None);
+        // The id is then the only thing that names the one with no port.
+        for which in [card(0).unwrap().as_str(), "hw:CARD=Device_0,DEV=0"] {
+            assert_eq!(one_port.named(which).map(|d| d.ppm), Ok(1.0), "{which}");
+            let mut s = one_port.clone();
+            s.set_named(entry(which, 4.0)).unwrap();
+            assert_eq!(left(&s), [4.0, 7.0], "{which}");
+        }
+        let mut s = one_port.clone();
+        assert_eq!(s.remove(&card(0).unwrap()), Ok(true));
+        assert_eq!(left(&s), [7.0]);
+        // Two with none: it names neither, and all three are listed.
+        let all = read(&[(1, 0, MIC), (2, 0, "Another Make"), (7, 0, MIC)]);
+        let e = all.named(&card(0).unwrap()).unwrap_err();
+        assert!(e.starts_with("3 clock corrections"), "{e}");
+        assert!(
+            e.contains("Give the name or the USB port of the one"),
+            "{e}"
+        );
+        let mut makes = read(&[(1, 0, MIC), (2, 0, "Another Make")]);
+        assert_eq!(left(&makes), [1.0, 2.0]);
+        let e = makes.named(&card(0).unwrap()).unwrap_err();
+        assert!(e.contains("Give the name of the one to use"), "{e}");
+        assert_eq!(makes.remove("Another Make"), Ok(true));
+        fs::remove_dir_all(dir).unwrap();
     }
 }

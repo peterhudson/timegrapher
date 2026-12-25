@@ -305,13 +305,17 @@ is its own, whatever its card is called now. With another input of that name
 listed no other is used. With none listed, the one entry of that name is used,
 as a microphone moved to another port, and none when there are several. An
 entry with no `port` (from before #4164, or a store v1.2 has written since) is
-not used while two of its name are listed, until each is measured again. Two
+not used while two of its name are listed, until each is measured again. Where
+that leaves entries with the same name and `id`, all of them are left out as
+the store is read, since nothing tells them apart, and `list` says so on
+stderr. Two
 alike put into each other's ports can't be told apart: each has the other's.
 A take's `session.json` names the port as `device_port`, so it is read with
 the entry measured there. A take whose `session.json` has `"device_twin": true` (another input
 offered then had its name) is read as the app read it live: an entry kept
 by name alone is not used for it. `forget` takes the name, or the id where two entries share a name, or the
-`port` where they share the id too, as `--device` does.
+`port` where they share the id too, as `--device` does; a shared id means the
+one entry of it with no `port`, if there is just one.
 `set` and `from-log --save` take the input's name or id too: they replace
 the entry already kept for that input (keeping its id), refuse a name
 several stored inputs share, and keep a new name by name alone, saying on
