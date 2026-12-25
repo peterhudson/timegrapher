@@ -1592,8 +1592,11 @@ impl Library {
     }
 
     /// [`hold_escapement`] for every take listed, whatever watch it is in
-    /// now: the first that couldn't be written in each, by the watch's
-    /// name, and why. None is looked at where `was` is a Swiss lever.
+    /// now, and for the folders in it: one `timegrapher record` filed has
+    /// its sound in a folder of its own, with its own session file, which
+    /// the app opens. The first that couldn't be written in each watch, by
+    /// the watch's name, and why; the others are still done. None is looked
+    /// at where `was` is a Swiss lever.
     fn hold_escapements(&self, was: &crate::calibre_store::CustomCalibre) -> Vec<(String, String)> {
         let gave = crate::calibre_store::Entry::Custom(was).escapement();
         let Some(gave) = gave.and_then(|x| x.read_for()) else {
@@ -1601,9 +1604,12 @@ impl Library {
         };
         (self.watches.iter().chain([&self.unsorted]))
             .filter_map(|e| {
-                let mut takes = e.takes.iter().map(|t| e.take_dir(t));
-                let why = takes.find_map(|t| hold_escapement(&t, was, gave).err())?;
-                Some((e.watch.name.clone(), why))
+                let takes = e.takes.iter().map(|t| e.take_dir(t));
+                let dirs = takes.flat_map(|t| subfolders(&t).into_iter().chain([t]));
+                let failed: Vec<String> = dirs
+                    .filter_map(|d| hold_escapement(&d, was, gave).err())
+                    .collect();
+                Some((e.watch.name.clone(), failed.into_iter().next()?))
             })
             .collect()
     }

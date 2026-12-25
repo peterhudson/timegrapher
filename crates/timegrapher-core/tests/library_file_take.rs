@@ -321,8 +321,9 @@ fn mine(co_axial: bool) -> timegrapher_core::calibre_store::CustomCalibre {
 }
 
 /// A co-axial calibre of the user's own renamed or deleted: each take of it
-/// saved with no escapement, in any watch, Unsorted Takes, or kept as its
-/// analysis alone, keeps the co-axial's in its session file, the rest of
+/// saved with no escapement, in any watch, Unsorted Takes, in a folder of
+/// its own in the take `timegrapher record` filed, or kept as its analysis
+/// alone, keeps the co-axial's in its session file, the rest of
 /// it as it was, so it is read as before (#4263). One that names its own,
 /// one of another calibre, one being recorded and every take of a Swiss
 /// lever are left alone.
@@ -341,6 +342,7 @@ fn a_take_keeps_the_escapement_of_a_calibre_renamed_or_deleted() {
         ("Speedy/takes/alone", format!("audio = false\n{OLD}")),
         ("Other/takes/old", OLD.to_string()),
         ("Unsorted/takes/old", OLD.to_string()),
+        ("Speedy/takes/old/take-DU", OLD.to_string()),
         ("Speedy/takes/recorded", OLD.to_string()),
         (
             "Speedy/takes/own",
@@ -376,7 +378,7 @@ fn a_take_keeps_the_escapement_of_a_calibre_renamed_or_deleted() {
         assert_eq!(lib.follow_calibre(&mine(true), now), []);
         for (i, (at, was)) in takes.iter().enumerate() {
             let text = read(at);
-            if i > 3 {
+            if i > 4 {
                 assert_eq!(&text, was, "{at}, {now:?}");
                 continue;
             }
@@ -389,11 +391,19 @@ fn a_take_keeps_the_escapement_of_a_calibre_renamed_or_deleted() {
         std::fs::write(&file, &watch).unwrap();
     }
 
-    // One that can't be read is said by its watch's name, once.
-    std::fs::write(root.join("Speedy/takes/old").join(MANIFEST), "calibre = ").unwrap();
+    // One that can't be read is said by its watch's name, once, and the
+    // watch's others are still done.
+    write();
+    let broken = ["Speedy/takes/alone", "Speedy/takes/recorded"];
+    for at in broken {
+        std::fs::write(root.join(at).join(MANIFEST), "calibre = ").unwrap();
+    }
     let failed = lib.follow_calibre(&mine(true), None);
     let names: Vec<&str> = failed.iter().map(|f| f.0.as_str()).collect();
     assert_eq!(names, ["Speedy"], "{failed:?}");
+    for at in ["Speedy/takes/old", "Speedy/takes/old/take-DU"] {
+        assert!(read(at).contains("escapement = \"co-axial\""), "{at}");
+    }
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 
