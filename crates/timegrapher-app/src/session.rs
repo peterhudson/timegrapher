@@ -98,16 +98,30 @@ pub struct MetadataSnapshot {
 pub struct RecordingFault {
     pub reason: String,
     pub recovery_dir: PathBuf,
+    /// The take in its own folder already, and how many seconds of the
+    /// sound it holds, when the recording failed (#3868).
+    pub saved: Option<(f64, PathBuf)>,
     pub marker_error: Option<String>,
 }
 
 impl RecordingFault {
     pub fn description(&self) -> String {
-        let mut text = format!(
-            "Recording stopped: {}. Remaining files may be incomplete and need manual recovery: {}. \
-             This session cannot Resume or Save. New Session or quitting leaves these files on disk.",
-            self.reason, self.recovery_dir.display()
-        );
+        let mut text = match &self.saved {
+            Some((through_s, take)) => format!(
+                "Recording stopped: {}. The take is saved up to {} in {}. It can't go on, and \
+                 nothing more can be added to it. The files it was recorded in stay in {} and \
+                 may be incomplete.",
+                self.reason,
+                timegrapher_core::take_length::length_text(*through_s),
+                take.display(),
+                self.recovery_dir.display()
+            ),
+            None => format!(
+                "Recording stopped: {}. Remaining files may be incomplete and need manual recovery: {}. \
+                 This session cannot Resume or Save. New Session or quitting leaves these files on disk.",
+                self.reason, self.recovery_dir.display()
+            ),
+        };
         if let Some(error) = &self.marker_error {
             text.push_str(&format!(
                 " Couldn't write the recording-error marker: {error}."
@@ -1417,6 +1431,9 @@ impl Session {
         let mut fault = RecordingFault {
             reason,
             recovery_dir,
+            saved: (self.saved_copy())
+                .filter(|(_, take)| take.is_dir())
+                .map(|(through_s, take)| (through_s, take.to_path_buf())),
             marker_error: None,
         };
         if let Err(e) = std::fs::write(

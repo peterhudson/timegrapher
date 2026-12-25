@@ -1128,6 +1128,18 @@ fn delete_says(ctx: &egui::Context, app: &mut TimegrapherApp) -> Vec<(String, eg
     drawn
 }
 
+/// `file` as if written long ago, and when.
+fn dated_long_ago(file: &Path) -> std::time::SystemTime {
+    let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+    let f = std::fs::File::options().write(true).open(file).unwrap();
+    f.set_modified(at).unwrap();
+    at
+}
+
+fn modified(file: &Path) -> std::time::SystemTime {
+    std::fs::metadata(file).unwrap().modified().unwrap()
+}
+
 /// A watch's own take records into its folder as it goes, from its first
 /// [`STREAM_EVERY_S`] of sound, so a crash costs only seconds; a quit adds
 /// the last of it with no question.
@@ -1175,6 +1187,7 @@ fn a_watchs_take_records_into_its_folder_as_it_goes() {
     let scratch = scratch.to_path_buf();
     let note = timegrapher_core::recorder::STREAMED_TO;
     assert!(scratch.join(note).is_file());
+    let written = dated_long_ago(&scratch.join(note));
     // A second save, with the note there: it isn't copied into the take.
     app.bench
         .session
@@ -1190,6 +1203,8 @@ fn a_watchs_take_records_into_its_folder_as_it_goes() {
     app.wait_for_save();
     assert_eq!(app.bench.session.saved_to(), Some(take.as_path()));
     assert!(!take.join(note).exists(), "the note stays out of the take");
+    // Written over on a disk full by now, it would be left empty (#3868).
+    assert_eq!(modified(&scratch.join(note)), written, "written once");
     let left = base.join("after a crash");
     let copy = left.join(scratch.file_name().unwrap());
     std::fs::create_dir_all(&copy).unwrap();

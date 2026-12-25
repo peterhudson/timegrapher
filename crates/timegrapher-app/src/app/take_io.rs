@@ -1213,8 +1213,7 @@ impl TimegrapherApp {
                     // Where the take is recording into, for the next start
                     // after a crash: the sound left here is there already.
                     if s.streamed == Streamed::Yes {
-                        let note = r.dir().join(timegrapher_core::recorder::STREAMED_TO);
-                        let _ = std::fs::write(note, copy.dir.to_string_lossy().as_bytes());
+                        note_streamed(r.dir(), &copy.dir);
                     }
                 }
                 if s.streamed == Streamed::No {
@@ -3105,6 +3104,17 @@ pub(super) fn recordings_info(
         }
     }
     Ok((files, info))
+}
+
+/// Note in the recording folder `dir` the take it records into as it goes,
+/// `take`. Written once: written over on a full disk it would be left
+/// empty, and the next start would call the sound never saved (#3868).
+fn note_streamed(dir: &Path, take: &Path) {
+    let note = dir.join(timegrapher_core::recorder::STREAMED_TO);
+    let take = take.to_string_lossy();
+    if std::fs::read(&note).ok().as_deref() != Some(take.as_bytes()) {
+        let _ = std::fs::write(note, take.as_bytes());
+    }
 }
 
 /// The take kept sound in `dir` was recording into as it went, which

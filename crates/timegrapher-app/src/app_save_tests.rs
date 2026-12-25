@@ -233,6 +233,23 @@ pub(crate) fn queue_segment_open_failure(
     tx
 }
 
+/// The recording failed with its take in the folder `saved` already: the
+/// notice says where, and nothing of saving, nor do the questions' titles
+/// (#3868).
+fn says_where_it_is_saved(app: &TimegrapherApp, saved: &Path) {
+    let says = app.bench.session.recording_fault().unwrap().description();
+    let there = format!("The take is saved up to 0:01 in {}.", saved.display());
+    assert!(says.contains(&there), "{says}");
+    assert!(!says.contains("cannot Resume or Save"), "{says}");
+    for (what, title) in [
+        (Confirm::NewTake(NewTake::TestPlan), "Start a new take?"),
+        (Confirm::Quit, "Quit?"),
+    ] {
+        let (said, text) = app.confirm_says(&what, Some(&says), false, false);
+        assert_eq!((said.as_str(), &text), (title, &says));
+    }
+}
+
 #[test]
 #[expect(
     clippy::cognitive_complexity,
@@ -279,6 +296,7 @@ fn recording_failure_stops_capture_and_retains_scratch_with_or_without_input_err
         );
         let fault = app.bench.session.recording_fault().unwrap();
         assert_eq!(fault.recovery_dir, scratch);
+        says_where_it_is_saved(&app, &saved);
         assert!(!fault.reason.contains("queued input failure"));
         assert!(fault.marker_error.is_none());
         assert!(scratch.join("RECORDING-ERROR.txt").is_file());
@@ -423,6 +441,12 @@ fn pause_and_input_stop_close_failures_retain_scratch_and_report_marker_failure(
         assert!(fault
             .description()
             .contains("Couldn't write the recording-error marker"));
+        let says = fault.description();
+        assert!(says.contains("cannot Resume or Save"), "{says}");
+        let title = app
+            .confirm_says(&Confirm::Quit, Some(&says), false, false)
+            .0;
+        assert_eq!(title, "Quit without saving?", "never saved");
         let message = &app.message.as_ref().unwrap().0;
         assert!(message.contains("Recording stopped"));
         if input_stop {
