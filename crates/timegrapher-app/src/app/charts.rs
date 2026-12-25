@@ -195,16 +195,24 @@ impl TimegrapherApp {
             hover.or(self.bench.panes_view.charts_over),
             self.trend_in_span(take),
         );
-        let values = at.map_or_else(Vec::new, |x| {
+        let mut values = at.map_or_else(Vec::new, |x| {
             lane_values(&series, (x, trend), (reading, unit, decimals), pal)
         });
-        let only = steady::SERIES.map(|k| k == reading);
+        let mut key = chart_key(steady::SERIES.map(|k| k == reading), pal);
+        // Crowded, its lines are solid, and so are their marks.
+        if drawn.crowded {
+            let mark = |color: &mut Color32, under: &mut Option<Color32>| {
+                *color = under.take().unwrap_or(*color);
+            };
+            key.iter_mut().for_each(|(_, c, u)| mark(c, u));
+            values.iter_mut().for_each(|(_, c, u, _)| mark(c, u));
+        }
         paint_lane(
             ui,
             lane,
             (steady::title(reading), colour, font),
             (hover.map(length_text), &values),
-            &chart_key(only, pal),
+            &key,
         );
         self.paint_over_chart(ui, &painter, &t, hover, marker);
         if let Some(at) = click {
@@ -582,7 +590,19 @@ pub(super) fn draw_chart(
         // Judged from the bounds a pan has settled into, the frame after.
         at_newest = !panned && (follow || hi >= newest);
     }
-    for (l, runs) in series.iter().zip(&drawn.runs) {
+    let mut lines: Vec<_> = series.iter().zip(&drawn.runs).collect();
+    // Crowded, each line is solid in its key's colour, the reading's own on
+    // top: a line drawn whole filled its own dashes, going over each pixel
+    // many times; thinned it would leave holes, a highest reading in one of
+    // them (#4264).
+    if drawn.crowded {
+        lines.reverse();
+    }
+    for (l, runs) in lines {
+        let (color, style) = match drawn.crowded {
+            true => (l.key, LineStyle::Solid),
+            false => (l.color, l.style),
+        };
         let w = if l.main { 1.8_f32 } else { 1.2_f32 };
         // Broken where there is no reading (a masked stretch, a
         // pause, beats not found), not drawn straight across.
@@ -592,19 +612,11 @@ pub(super) fn draw_chart(
             if let [one] = seg[..] {
                 p.points(
                     Points::new(l.name.clone(), vec![one])
-                        .color(l.color)
+                        .color(color)
                         .radius(w * 1.5),
                 );
                 continue;
             }
-            // Crowded, a line drawn whole filled its own dashes, going over
-            // each pixel many times; thinned it would leave holes, a
-            // highest reading in one of them (#4264).
-            let style = if drawn.crowded {
-                LineStyle::Solid
-            } else {
-                l.style
-            };
             if let Some(c) = l.under.filter(|_| !drawn.crowded) {
                 p.line(
                     Line::new(format!("{} gaps", l.name), seg.clone())
@@ -614,7 +626,7 @@ pub(super) fn draw_chart(
             }
             p.line(
                 Line::new(l.name.clone(), seg)
-                    .color(l.color)
+                    .color(color)
                     .style(style)
                     .width(w),
             );

@@ -1471,11 +1471,26 @@ fn every_pixel_of_a_long_chart_reaches_its_readings() {
             })
         });
     });
-    let dash = |c: &&egui::epaint::ClippedShape| match c.shape {
-        egui::Shape::LineSegment { stroke, .. } => stroke.color == theme::DARK.trace_amplitude,
-        _ => false,
-    };
-    assert_eq!(out.shapes.iter().filter(dash).count(), 0);
+    let (mut dashes, mut colours) = (0, Vec::new());
+    for c in &out.shapes {
+        match &c.shape {
+            egui::Shape::LineSegment { stroke, .. }
+                if lines.iter().any(|l| l.color == stroke.color) =>
+            {
+                dashes += 1;
+            }
+            egui::Shape::Path(p) if p.points.len() > 1000 => {
+                if let egui::epaint::ColorMode::Solid(c) = p.stroke.color {
+                    colours.push(c);
+                }
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(dashes, 0);
+    // Tock, Tick and the average over them, each told from the others.
+    let pal = &theme::DARK;
+    assert_eq!(colours, [pal.tock, pal.tick, pal.trace_amplitude]);
 }
 
 /// The charts zoom in to two seconds and no further, as the strip does:
