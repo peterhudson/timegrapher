@@ -1211,6 +1211,17 @@ fn a_settling_is_left_out_of_an_opened_takes_readings() {
     app.set_masked(vec![(2.0, 3.0)]);
     assert_eq!(app.bench.take.masked, [(2.0, 3.0)]);
     assert_eq!(engine(&app), [(2.0, 3.0), (10.0, 14.0)]);
+    // Only the mask by hand is called masked, never the settling (#2182).
+    let masked = |app: &TimegrapherApp, end_s: f64, over_s: f64| {
+        let live = app.bench.recording.live.as_ref().unwrap();
+        let found = live.reading_at(end_s, over_s).caveats;
+        found.into_iter().find_map(|c| match c {
+            timegrapher_core::measure::Caveat::Masked { seconds } => Some(seconds),
+            _ => None,
+        })
+    };
+    assert_eq!(masked(&app, 20.0, 20.0), Some(1.0));
+    assert_eq!(masked(&app, 20.0, 10.0), None);
     app.refresh_trend();
     assert!(
         app.bench

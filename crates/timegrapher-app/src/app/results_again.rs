@@ -14,7 +14,7 @@ pub(super) struct ResultsAgain {
 }
 
 /// The results the test kept in the take folder `dir`.
-fn kept(dir: &Path) -> Result<guided::FullWind, String> {
+pub(super) fn kept(dir: &Path) -> Result<guided::FullWind, String> {
     let file = dir.join(guided::RESULTS_FILE);
     std::fs::read_to_string(&file)
         .map_err(|e| e.to_string())
@@ -87,17 +87,21 @@ impl TimegrapherApp {
     /// can't be, the status bar says why and its pane shows This Take.
     pub(super) fn poll_results_again(&mut self) {
         use std::sync::mpsc::TryRecvError;
-        let read = match &self.bench.results.bg.results_again {
-            Some(r) => match r.rx.try_recv() {
-                Err(TryRecvError::Empty) => return,
-                Err(TryRecvError::Disconnected) => Err("it stopped part way".into()),
-                Ok(read) => read,
-            },
-            None => return,
+        let Some(r) = &self.bench.results.bg.results_again else {
+            return;
         };
+        let read = match r.rx.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("it stopped part way".into()),
+            Ok(read) => read,
+        };
+        let dir = r.dir.clone();
         self.bench.results.bg.results_again = None;
         match read {
-            Ok(full) => self.bench.test.guided_saved = Some(full),
+            Ok(full) => {
+                self.bench.test.guided_saved = Some(full);
+                self.saved_test_wind(&dir);
+            }
             Err(why) => self.error(format!("The test's results couldn't be read again: {why}")),
         }
     }

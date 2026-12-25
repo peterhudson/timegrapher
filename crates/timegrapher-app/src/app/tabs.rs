@@ -703,6 +703,13 @@ impl TimegrapherApp {
             .find_map(|i| Some((i, self.bench_at(i).has_take(path)?)))
     }
 
+    /// The take here whose read failed ([`Bench::take_not_read`]), to be read
+    /// again. Opened in another tab since, it is that tab's (#4152).
+    pub(super) fn take_to_read_again(&self) -> Option<PathBuf> {
+        let waits = self.bench.take_not_read();
+        waits.filter(|t| self.tab_with(t).is_none())
+    }
+
     /// Show tab `i`, which has `held`, asked for `path`. Where one is only
     /// a recording in the other, the status line says so, in words that stay
     /// so on any tab turned to since.

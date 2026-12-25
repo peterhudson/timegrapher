@@ -614,7 +614,8 @@ fn an_opened_tests_save_buttons_offer_its_takes_name() {
     let test = guided::Test::new().timed(5.0, 10.0);
     let (_, saved) = stopped_and_saved(&base, test, 20, |_| {});
     let take = saved.with_file_name("2026-01-02 03.04 Dial Up");
-    std::fs::rename(&saved, &take).unwrap();
+    // As the app renames: Windows may hold files just written for a moment.
+    timegrapher_core::recorder::rename_settled(&saved, &take).unwrap();
     let app = reopened(&take);
     // Read before it is drawn: the window reads it in the background.
     app.free_table(&egui::Context::default()).expect("a table");

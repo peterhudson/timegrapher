@@ -520,6 +520,7 @@ impl TimegrapherApp {
         // quit without the window's close being asked first, uncancellable.
         if self.exit_keeps(answered) {
             self.keep_run_results();
+            self.keep_test_so_far(true);
             self.bench.session.keep_recording();
         } else {
             self.take_thrown_away();

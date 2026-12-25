@@ -46,6 +46,10 @@ pub(super) struct Keeping {
     /// When a save of the take last failed, until one works: a take
     /// recording into its folder tries again a minute later.
     pub(super) stream_wait: Option<Instant>,
+    /// When a guided test's finished positions were last looked at to be
+    /// kept beside its sound, how many there were, and the session file
+    /// written there ([`TimegrapherApp::keep_test_so_far`]).
+    pub(super) test_kept: Option<(Instant, usize, String)>,
     /// Why the last save of it failed, as said on the status bar, until one
     /// works ([`TimegrapherApp::save_error`]).
     pub(super) save_said: Option<String>,
@@ -94,6 +98,7 @@ impl Default for Keeping {
             analysis_save: None,
             saving: None,
             stream_wait: None,
+            test_kept: None,
             save_said: None,
             close_after_save: false,
             quit_answered: None,

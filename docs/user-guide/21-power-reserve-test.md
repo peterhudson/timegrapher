@@ -116,10 +116,10 @@ to the last, is no longer. **Move To…** puts it in a folder of your
 own. Once kept in a watch it is a take like any other, its Info panel
 saying that its beats and readings are kept without sound.
 
-The beat rate can't be changed while an Analysis Only test runs: with no
-sound to read again, its take is read at the beat rate the test started
-with. If that is wrong, stop the test, press **New Test**, set the beat
-rate and start it.
+The beat rate can't be changed while an Analysis Only test runs, nor in
+its take afterwards: with no sound to read again, the take is read at the
+beat rate the test started with. If that is wrong, stop the test, press
+**New Test**, set the beat rate and start it.
 
 ## The Results
 

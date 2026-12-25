@@ -514,7 +514,9 @@ unsaved sound (#4032). A Positions or Power Reserve Test of a watch
 picked records into the watch the same way, and its results are written
 as it ends. One with no watch picked asks where it goes as it ends, so
 until then its sound is kept only on this computer, and it is offered
-back at the next start after a crash. Until it
+back at the next start after a crash. A guided test's finished positions are
+kept beside that sound as each ends, in a `session.toml` as a take's, so
+they open as they were measured, without the turns between (#4155). Until it
 is kept, its sound goes without a question when you quit, start another
 take or open a recording (once Unsorted Takes is clicked, opening one
 asks), and is not kept for the next start to offer back. Starting a take
@@ -795,7 +797,10 @@ Analysis Only… asks
 first, saying the take's size and its sound's and what is lost: the take
 can't be measured again without its sound, and the Scope doesn't
 work on it, while the readings, charts, Steadiness and the Positions Test
-still do. It then reads the sound once more in the background, with
+still do. Its beat rate can't be changed either, as its beats were read at
+that rate: a pick says "This take was kept without its sound, so its beat
+rate can't be changed." and changes nothing, and the lift angle can be
+changed as on any take (#4079). It then reads the sound once more in the background, with
 progress and **Cancel** under the table, writes the analysis beside the
 take, checks it reads back and opens as a take does, and only then puts it in the take's place
 and deletes the sound; a take whose session file holds a value no reader
@@ -996,7 +1001,8 @@ Amplitude and Beat Error hovers say so (#1951). Where fewer than 60% of
 those 2 s windows found the amplitude or the unlock, that figure is read
 over the last minute instead, or since the latest break or mask, its hover
 saying how far back; where fewer than 3 of those found it, it isn't shown,
-and the beat error is the drop's (#3977). The big amplitude is the average of the two
+and the beat error is the drop's (#3977). The Amplitude hover then says how
+many of them found it and how many it needs (#4161). The big amplitude is the average of the two
 swings, in whole degrees, with a ± figure: the standard error of the
 median of its 2 s windows, estimated from successive window differences
 and widened for the windows' lag-one correlation.
@@ -3019,6 +3025,14 @@ while the window is drawn, and at once when the Watches folder or the
 stations change or Settings closes (#4036). While `settings.json` can't be
 written, the status bar says **Settings Not Saved…**, and why once clicked,
 until a save works (#4057).
+With the app open twice, each copy saves only what was changed in it,
+over what the other has saved since: of two changes to one setting, the
+last saved wins, and nothing else goes. Each switch is a setting of its
+own, also one microphone's whine filter or one pane's Info, and so is each
+calibre in the short list; a bench's layout of panes is one setting. The
+stations are kept one by one the same way, but where one was removed, or
+both copies added some, the list saved last wins. A copy shows what the
+other changed once it is opened again (#4027).
 
 **Log and crash records.** The app writes a log, `logs/timegrapher.log`, in
 the timegrapher settings folder (`~/.config/timegrapher` on Linux,
@@ -3221,7 +3235,9 @@ end shows, whole in its hover and in the menu; a microphone another
 station has is greyed, its hover naming that station, so one microphone
 serves one station; a microphone a station keeps that the menu doesn't
 offer is still named: by name and id when it is listed only under Show
-Every Input, else "(not connected)" after it once the inputs are listed, kept
+Every Input, else "(not connected)" after it once the inputs are listed,
+and never by its USB port: until then by the card in that port, or "The
+Microphone Kept" with none in it (#4066), kept
 while no other microphone is free (#3456); while another stands in for it,
 the menu names that one, and the station's own is still kept, greyed for
 the other stations, and used again when it is back (#4046);
@@ -3909,8 +3925,10 @@ and a take still recording goes on (#4091). For a Power Reserve Test with
 Analysis Only, Save ends the test and keeps its take, and a quit that can't ask
 (below) does so too. Quitting ends any other Power Reserve Test as well, on
 every tab, and its run is kept with its sound (#4124), also in a folder it was
-saved in at the question just before (#4131), unless Quit Without Saving
-lets it go. Until sound is saved it is kept in a folder of the app's own (`timegrapher/unsaved`
+saved in at the question just before (#4131). A save while the test runs has
+its run so far, and one while a Positions or Dynamic Poise Test runs has the
+positions finished, as Stop Test keeps them. Quit Without Saving leaves the
+take as it was saved (#4191). Until sound is saved it is kept in a folder of the app's own (`timegrapher/unsaved`
 under `~/.local/share` on Linux, `~/Library/Application Support` on a
 Mac, `%LOCALAPPDATA%` on Windows), which the system doesn't clear. When
 the app quits without asking (on a Mac, Cmd+Q and Quit in the app menu or
@@ -3923,7 +3941,7 @@ way, its question saying so, and so does whatever starts a new session with
 no question about that sound, a test plan's next step too, #3897), and the next start says so in the status bar,
 **Unsaved Take Found…** (with more than one, their number, "3 Unsaved
 Takes Found…"), on every station's tab (#3685), which opens the message with when it started (in this computer's time), its length and
-size, and **Open** (analysed here with the calibre, escapement, lift angle, beat rate and position it was heard with, from its `session.json`, as the watch it was heard with, or as No Watch when none in Watches has that name, or more than one; sound kept by a version before #2396 has no calibre there, so opens with Calibre Not Set; offered again next time, #2376),
+size, and **Open** (analysed here with the calibre, escapement, lift angle, beat rate and position it was heard with, from its `session.json`, or a guided test's `session.toml` (#4155), as the watch it was heard with, or as No Watch when none in Watches has that name, or more than one; sound kept by a version before #2396 has no calibre there, so opens with Calibre Not Set; offered again next time, #2376, and still offered here until it has opened: Cancel in a question asked before it opens leaves it there, #4106),
 **Move To…** (the recording's folder moved into one you pick, to open
 with Open Folder…), **Delete…** (asking first) and **Later**, which leaves it for the next
 start. With more than one, the message says how many are left and goes on
@@ -3944,7 +3962,10 @@ or moved or changed outside the app), Listen starts a new take, and
 Save…, Save As…, Save Again, Keep Analysis Only and Keep in a Watch… are
 refused. The status bar reads "This sound can't be saved…", and a click
 on it shows the reason under that line: "Its earlier part was kept only
-in its take, and the take no longer holds it." The sound since is never
+in its take, and the take no longer holds it." Stop then doesn't read the
+rest as if it were the whole take: the cards and the strip keep the
+figures heard while listening (#4112).
+The sound since is never
 thrown away then, whatever is answered: it is kept for the next start to
 offer back, and the question before it goes says so, and which folder to put
 back to save it all (#4033). Keep in a Watch… > New Watch…
@@ -4192,9 +4213,12 @@ session does; after New Session it can be dismissed, and the next Start
 clears it. Those files may
 contain incomplete audio or clock information. Save and Save Again
 are unavailable for that session so an earlier saved take stays unchanged.
-With the take in its own folder already, the warning names that folder and how
-far the take is saved, and says how much is only in the scratch folder where
-that is more than the last 5 s (#3868).
+With the take in its own folder already, the warning names that folder alone and
+how far the take is saved, and says how much is kept apart, to be offered at the
+next start, where that is more than the last 5 s (#3868): as much as the next
+start says the take lacks, both measured from the files on the disk (#4118).
+`app.log` names the scratch folder, and anything that failed after the first
+fault.
 This is different from an input disconnect alone, after which the take can
 still be saved. A Power Reserve Test whose sound input fails (unplugged, or no
 sound arriving) ends there as Stop would end it, its take kept with its
@@ -4217,6 +4241,7 @@ folder for unsaved sound before attempting manual recovery or cleanup; do
 not treat it as a complete saved take. The next start also offers it back
 as unsaved sound; with the take in its own folder, it says that this is a copy
 of it, or what of the sound the take lacks. The app attempts to leave a
-`RECORDING-ERROR.txt` note there and reports if even that write fails. New
+`RECORDING-ERROR.txt` note there and, with no take saved, reports if even that
+write fails. New
 Session, opening another recording, and quitting leave the faulted folder on
 disk. After resolving the storage problem, start a new session.

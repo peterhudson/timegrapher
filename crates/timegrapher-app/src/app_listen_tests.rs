@@ -1972,6 +1972,10 @@ fn the_rest_of_a_take_moved_while_recorded_into_is_never_thrown_away() {
         app.wait_for_save();
         window_back(&mut app);
         assert!(app.needs_save_confirmation(), "{tag}: asked");
+        // The rest isn't read as if it were the whole take (#4112).
+        assert!(app.bench.results.bg.stop_read.is_none(), "{tag}: not read");
+        let why = app.message.take().unwrap().0;
+        assert!(why.contains("the take no longer holds it"), "{why}");
         let said = app.confirm_text(None, false, false);
         assert!(said.ends_with(&take.display().to_string()), "{said}");
         assert!(said.contains("is kept, and offered again"), "{said}");
@@ -2047,6 +2051,22 @@ fn quit_asks_about_a_take_whose_folder_went_from_any_tab() {
         assert_eq!(found.len(), usize::from(moved), "{tag}: the rest");
         let _ = std::fs::remove_dir_all(&base);
     }
+}
+
+/// A station listening on another tab is drawn by the second, so its lost
+/// microphone shows with the pointer still (#4157).
+#[test]
+fn a_station_listening_on_another_tab_is_drawn_each_second() {
+    let (mut app, base, _, tx) = recording_into_its_take("other-tab-drawn", |_| {});
+    app.add_station();
+    assert_eq!(app.add_bench(1), Some(1));
+    app.show_bench(1);
+    let second = std::time::Duration::from_secs(1);
+    assert_eq!(app.repaint_every(), Some(second));
+    app.with_bench(0, |a| a.stop());
+    assert_ne!(app.repaint_every(), Some(second), "no longer listening");
+    drop(tx);
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// So too a take whose last save failed, with every second still here
