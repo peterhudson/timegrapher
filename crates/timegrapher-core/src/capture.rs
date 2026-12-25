@@ -1113,9 +1113,23 @@ mod device {
         }
     }
 
-    /// Start capturing from an input found by `query` (see [`find`]).
-    pub fn open_input(query: Option<&str>, rate: Option<u32>) -> Result<Capture, String> {
-        let (dev, info) = find(query)?;
+    /// Start capturing from the input kept as `kept` ([`super::kept_id`]
+    /// or its id), or the default input when `None`. An id is never read
+    /// as part of another's, as [`find`] reads a name typed: that would
+    /// open another station's microphone for one unplugged (#4099).
+    pub fn open_input(kept: Option<&str>, rate: Option<u32>) -> Result<Capture, String> {
+        let (dev, info) = match kept {
+            None => find(None)?,
+            Some(kept) => {
+                let host = cpal::default_host();
+                let is_it = |id: String| id == kept || super::kept_id(&id) == kept;
+                let dev = (host.input_devices().map_err(|e| e.to_string())?)
+                    .find(|d| d.id().is_ok_and(|i| is_it(i.to_string())))
+                    .ok_or_else(|| super::no_input_error(Some(kept)))?;
+                let info = describe(&dev, default_id(&host).as_deref());
+                (dev, info)
+            }
+        };
         open(&dev, &info, rate).map(|(c, _)| c)
     }
 
