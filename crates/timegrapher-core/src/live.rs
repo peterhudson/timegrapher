@@ -1418,8 +1418,10 @@ impl LiveAnalyzer {
     /// Read for escapement `escapement` from now on (#2313): the windows
     /// kept so far read again for it as a kept take's are
     /// ([`amplitude::kept_for`]), so every reading, the ones before the
-    /// change too, is the new escapement's. Nothing moves when it is the
-    /// one already read for.
+    /// change too, is the new escapement's, and the beats from here on are
+    /// timed for it ([`Self::beats_in`]). The beats before stay where the
+    /// old one timed them until the sound is read again, as at a Stop (Norm
+    /// on #2616). Nothing moves when it is the one already read for.
     pub fn set_escapement(&mut self, escapement: crate::escapement::Escapement) {
         self.newest = Default::default();
         if escapement == self.cfg.analysis.amplitude.escapement {
@@ -1851,7 +1853,10 @@ impl LiveAnalyzer {
     ) -> (u32, Vec<Beat>) {
         let fs = self.fs;
         match (&self.template, self.bph) {
-            (Some(t), Some(bph)) => (bph, t.detect_after_at(env, fs, bph, off)),
+            (Some(t), Some(bph)) => {
+                let t = t.read_for(self.cfg.analysis.amplitude.escapement);
+                (bph, t.detect_after_at(env, fs, bph, off))
+            }
             _ => {
                 let bph = bph_set.unwrap_or_else(|| beats::guess_bph(env, fs));
                 let escapement = self.cfg.analysis.amplitude.escapement;
@@ -1859,7 +1864,7 @@ impl LiveAnalyzer {
                 let (b, t) = (d.beats, d.template);
                 let win_s = x.len() as f64 / fs;
                 if self.may_lock(bph, &b, win_s) && locks_on(x, env, fs, &b, self.cfg.min_snr) {
-                    self.template = Some(t);
+                    self.template = Some(t.with_sides(env, fs, &b));
                     self.bph = Some(bph);
                     self.found_bph = bph_set.is_none();
                     self.logged_bph = Some(bph);

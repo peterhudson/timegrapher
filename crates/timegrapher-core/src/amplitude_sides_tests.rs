@@ -303,6 +303,49 @@ fn a_lower_lump_on_a_drops_rise_is_crossed_as_before() {
     assert!(i < a, "the walk crossed the lump");
 }
 
+/// A co-axial's small sound 0.85 ms before the drop, 0.95 as high, with
+/// the valley between them anywhere from 0.3 to 0.8 of the drop: one edge
+/// throughout, on the drop's own rise, and the drop is apart. As a lever's
+/// it moves onto the small sound where the valley passes half (#4110). A
+/// ripple 5% deep is crossed on both.
+#[test]
+fn a_co_axials_drop_edge_stays_on_the_drops_own_rise() {
+    let fs = 48_000.0;
+    let read = |valley: f32, escapement| {
+        let points = [
+            (-25.0, 0.01),
+            (-7.1, 0.01),
+            (-7.0, 0.3),
+            (-6.0, 0.01),
+            (-1.2, 0.01),
+            (-0.85, 0.95),
+            (-0.45, valley),
+            (0.0, 1.0),
+            (9.0, 0.01),
+        ];
+        let origin = (0.015 * fs) as usize;
+        let level = |i: usize| {
+            let ms = (i as f64 - origin as f64) / fs * 1000.0;
+            let k = points.partition_point(|p| p.0 <= ms).min(points.len() - 1);
+            let ((a, x), (b, y)) = (points[k - 1], points[k]);
+            x + (y - x) * ((ms - a) / (b - a)) as f32
+        };
+        let t: Vec<f32> = (0..(0.023 * fs) as usize).map(level).collect();
+        let e = edges_guided(&t, fs, origin, 0.02, None, escapement).expect("edges");
+        assert!(!e.not_apart, "{valley}: {e:?}");
+        (e.drop - origin as f64) / fs * 1000.0
+    };
+    let at = |valley: f32| [Escapement::CoAxial, Escapement::SwissLever].map(|e| read(valley, e));
+    for valley in [0.3, 0.4, 0.45, 0.5, 0.55, 0.6, 0.7, 0.8] {
+        let [co_axial, lever] = at(valley);
+        assert!((-0.4..-0.15).contains(&co_axial), "{valley}: {co_axial} ms");
+        // The 0.2 ms average fills a sharp valley a little.
+        assert_eq!(lever < -0.9, valley > 0.42, "{valley}: {lever} ms");
+    }
+    let [ripple, lever] = at(0.9);
+    assert_eq!(ripple, lever);
+}
+
 /// Where the beat time sits more than `DROP_SNAP_S` after the drop's
 /// peak, the window's end lands on the drop's fall: the edge climbs to the
 /// peak and reads as from the beat time itself, not as a louder sound

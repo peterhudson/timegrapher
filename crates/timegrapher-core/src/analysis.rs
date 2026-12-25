@@ -653,7 +653,8 @@ fn analyze_read(
     }
     let mut caveats = assessment.caveats;
     say_of_log(&mut caveats, log.lock_template_kept, &log.other_rates);
-    let shape = (watch_heard && !heard.awaiting).then(|| take_shape(env, fs, &beats, &fits, bph));
+    let shape = (watch_heard && !heard.awaiting)
+        .then(|| take_shape(env, fs, &beats, &fits, bph, cfg.amplitude.escapement));
     let mut summary = Summary {
         bph_set: cfg.bph,
         bph_set_from: cfg.bph.and(cfg.bph_from),
@@ -767,8 +768,9 @@ fn take_shape(
     beats: &[Beat],
     fits: &Fits,
     bph: u32,
+    escapement: crate::escapement::Escapement,
 ) -> crate::shape::Measures {
-    let r = beats_shape(env, fs, beats, fits.overall.as_ref(), bph);
+    let r = beats_shape(env, fs, beats, fits.overall.as_ref(), bph, escapement);
     crate::shape::Measures::of(&r, &fits.clear)
 }
 
@@ -780,9 +782,14 @@ fn beats_shape(
     beats: &[Beat],
     overall: Option<&TimingFit>,
     bph: u32,
+    escapement: crate::escapement::Escapement,
 ) -> crate::shape::ShapeReport {
     let beat_s = crate::timing::beat_period_s(overall, bph);
-    crate::shape::analyze(env, fs, beats, beat_s, &Default::default())
+    let cfg = crate::shape::ShapeConfig {
+        escapement,
+        ..Default::default()
+    };
+    crate::shape::analyze(env, fs, beats, beat_s, &cfg)
 }
 
 /// The shape of the beats [`analyze`] read from `audio` with `cfg` (`a`):
@@ -803,7 +810,8 @@ pub fn shape_report(
     let env = envelope(&heard, fs, &cfg.envelope);
     let s = &a.summary;
     let beats: &[Beat] = if s.shape.is_some() { &a.beats } else { &[] };
-    beats_shape(&env, fs, beats, s.overall.as_ref(), s.bph)
+    let escapement = cfg.amplitude.escapement;
+    beats_shape(&env, fs, beats, s.overall.as_ref(), s.bph, escapement)
 }
 
 /// Whether a watch is heard in `beats` at `bph`, listened to from
