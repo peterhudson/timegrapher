@@ -772,7 +772,9 @@ works, and while a take is copied into a watch, Save refuses that take's
 masks and positions, says why and keeps them unsaved until it is done
 (#3998, #4022). Keep Analysis Only…, Move To
 and Delete… are greyed out on the take the Bench is
-recording into. On one another station is recording, the status bar
+recording into. Move To and Delete… are greyed out too on a Full Wind
+test's take while the plan that made it runs and its 24 Hours After step
+hasn't ended (#4242). On one another station is recording, the status bar
 names the station to press Stop on, and on one being played says to
 press Stop first, with no question asked (#2870). On one still being
 saved, Move To waits, saying "… moves to … once it is saved.", as does each

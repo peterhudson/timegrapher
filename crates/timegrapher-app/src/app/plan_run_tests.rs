@@ -5950,3 +5950,45 @@ fn a_cycles_visits_heard_at_another_rate_read_none() {
     assert!(rates.iter().flatten().all(near), "{rates:?}");
     assert_eq!(rates.last(), Some(&None), "{rates:?}");
 }
+
+/// While a plan's 24 Hours After step is to come, its Full Wind test's take
+/// can't be moved or deleted, and the menu says why; once the plan is
+/// stopped it can (#4242).
+#[test]
+fn a_take_a_waiting_plan_needs_cant_be_moved_or_deleted() {
+    use crate::watches::{self, hover_tests::menu_after, TakeAction, PLAN_NEEDS};
+    let mut b = held_full_kept("needs-take", T0 + 12.0 * H);
+    let full = b.run().steps[1].take.clone().unwrap();
+    for stopped in [false, true] {
+        if stopped {
+            b.app.stop_plan_at(T0 + 13.0 * H);
+        }
+        let running = b.app.plans_running(T0 + 13.0 * H);
+        assert_eq!(running.is_empty(), stopped);
+        let e = b.app.open_watch().unwrap();
+        assert_eq!(e.takes[0].name, full);
+        let readings = Default::default();
+        let cx = watches::TakesContext {
+            others: &[],
+            writable: true,
+            keeping: None,
+            unsorted: false,
+            picked: None,
+            on_show: None,
+            held: None,
+            writing: &[],
+            readings: &readings,
+            plans_open: &watches::NO_PLANS_OPEN,
+            plans_running: &running,
+            now_unix: T0 + 13.0 * H,
+        };
+        for item in ["Move To", "Delete…"] {
+            let (_, texts) = menu_after(e, &cx, item, false);
+            let says = texts.iter().any(|t| t == PLAN_NEEDS);
+            assert_eq!(says, !stopped, "{item}: {texts:?}");
+        }
+        let delete = TakeAction::Delete(e.take_dir(&e.takes[0]));
+        let (act, _) = menu_after(e, &cx, "Delete…", true);
+        assert_eq!(act, stopped.then_some(delete));
+    }
+}
