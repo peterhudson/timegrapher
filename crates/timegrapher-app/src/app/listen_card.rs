@@ -1688,8 +1688,7 @@ impl TimegrapherApp {
         .map(|e| e.watch.name.clone()) else {
             return;
         };
-        self.watches_view
-            .pick(watches_view::Picked::watch(id.to_string()));
+        self.pick_with_wind(id);
         self.bench.recording.quick_listen = false;
         self.bench.take.watch = name;
         if let Some(w) = self.open_watch().map(|e| e.watch.clone()) {

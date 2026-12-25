@@ -1250,6 +1250,126 @@ fn a_takes_wind_field_leaves_a_later_wind_of_the_watch() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A Quick Listen with no wind of its own takes that of the watch it is
+/// given, heard still, stopped, or by a pick before its save, and keeps it
+/// from then on; one set by hand stays, and so does a watch's own take's
+/// (Walter 303 on #4193).
+#[test]
+fn a_quick_listen_given_a_watch_takes_its_wind_if_it_has_none() {
+    type Give = fn(&mut TimegrapherApp, &str);
+    let ways: [(&str, Give); 3] = [
+        ("heard", |a, id| {
+            a.keep_in_watch(id);
+            assert!(a.running(), "{:?}", a.message);
+            a.save_again();
+        }),
+        ("stopped", |a, id| {
+            a.stop_listening();
+            a.keep_in_watch(id);
+        }),
+        ("picked", |a, id| {
+            a.stop_listening();
+            a.pick_watch(id);
+            a.save_again();
+        }),
+    ];
+    for (way, give) in ways {
+        for (by_hand, want) in [(None, 5.0), (Some(2.0), 2.0)] {
+            let what = format!("{way}, {by_hand:?}");
+            let (mut app, base) = with_watch(&format!("4193-{way}-{}", by_hand.is_some()), "Pepsi");
+            app.set_wound(Some(guided::unix_now() - 5.0 * 3600.0));
+            let id = app.open_watch().unwrap().watch.id.clone();
+            app.pick_unsorted();
+            begin_take(&mut app, &base.join("live"));
+            let _tx = queued_capture(&mut app, &base);
+            app.bench.recording.quick_listen = true;
+            assert_eq!(app.take_wind_h(), None, "{what}");
+            if let Some(h) = by_hand {
+                app.pick_wind(WindPick::HoursBefore(h));
+            }
+            give(&mut app, &id);
+            app.wait_for_save();
+            assert_eq!(app.take_wind_h(), Some(want), "{what}");
+            let saved = app.bench.session.saved_to();
+            let saved = saved.unwrap_or_else(|| panic!("{what}: {:?}", app.message));
+            let (m, _) = read_manifest(saved).unwrap().unwrap();
+            assert_eq!(full_wind::take_wind_h(&m), Some(want), "{what}");
+            // Its own from then on.
+            app.set_watch_wound(Some(guided::unix_now()));
+            assert_eq!(app.take_wind_h(), Some(want), "{what}");
+            app.bench.session.discard_recording();
+            let _ = std::fs::remove_dir_all(&base);
+        }
+    }
+    // The watch's own take, its wind not given, stays so with the watch
+    // wound since and picked again.
+    let (mut app, base) = with_watch("4193-own", "Pepsi");
+    let id = app.open_watch().unwrap().watch.id.clone();
+    begin_take(&mut app, &base.join("live"));
+    let _tx = queued_capture(&mut app, &base);
+    app.set_watch_wound(Some(guided::unix_now() - 5.0 * 3600.0));
+    app.stop_listening();
+    app.pick_watch(&id);
+    assert_eq!(app.take_wind_h(), None);
+    app.bench.session.discard_recording();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A Quick Listen given a watch that was wound after it began has no
+/// wind, and one begun on a watch, with no wind, never takes another
+/// watch's: picked straight, or by way of Unsorted Takes (Norm 263 on
+/// #4193).
+#[test]
+fn a_take_given_a_watch_never_takes_a_wind_that_isnt_its_own() {
+    let (mut app, base) = with_watch("4193-after", "Pepsi");
+    let id = app.open_watch().unwrap().watch.id.clone();
+    app.pick_unsorted();
+    begin_take(&mut app, &base.join("live"));
+    let after = app.began_unix().unwrap() + 60.0;
+    let _tx = queued_capture(&mut app, &base);
+    app.bench.recording.quick_listen = true;
+    app.stop_listening();
+    wind_watch(&mut app, &id, after);
+    app.keep_in_watch(&id);
+    app.wait_for_save();
+    assert_eq!(app.wound_unix().map(f64::round), Some(after.round()));
+    assert_eq!(app.take_wind_h(), None);
+    assert!(winds(&app).iter().all(Option::is_none));
+    app.bench.session.discard_recording();
+    let _ = std::fs::remove_dir_all(&base);
+
+    for by_unsorted in [false, true] {
+        let (mut app, base) = with_watch(&format!("4193-other-{by_unsorted}"), "Pepsi");
+        let Ok(Some(lib)) = &mut app.library else {
+            panic!("no library")
+        };
+        lib.add(&library::Watch::new("Diver")).unwrap();
+        let diver = lib.find("Diver").unwrap().watch.id.clone();
+        wind_watch(&mut app, &diver, guided::unix_now() - 5.0 * 3600.0);
+        begin_take(&mut app, &base.join("live"));
+        if by_unsorted {
+            app.pick_unsorted();
+        }
+        app.pick_watch(&diver);
+        assert!(app.wound_unix().is_some(), "Diver's");
+        assert_eq!(app.take_wind_h(), None, "{by_unsorted}");
+        app.bench.session.discard_recording();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// The watch `id` wound at `at`, Unix seconds, whatever watch is picked.
+fn wind_watch(app: &mut TimegrapherApp, id: &str, at: f64) {
+    let Ok(Some(lib)) = &mut app.library else {
+        panic!("no library")
+    };
+    let of = lib.watches.iter().find(|e| e.watch.id == id);
+    let mut w = of.unwrap().watch.clone();
+    let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(at);
+    w.full_wind = Some(timegrapher_core::recorder::utc(at));
+    lib.update(&w).unwrap();
+}
+
 /// A test thrown away puts the wind back only where its own Start's still
 /// stands: the watch wound for another station's test since keeps that
 /// (#4187).

@@ -1777,7 +1777,8 @@ both fixed while a test runs. At Full Wind, Start Test sets the watch's
 wind to now, as the Positions Test's full-wind step does; at Let Down the
 Listen card's wind is left as it is. In every test, a take keeps the wind
 it began with: the watch's, set since on another station, in Watches or by
-the command line, is only the next take's (#4187). Compare With lists **None**, then the
+the command line, is only the next take's (#4187). A Quick Listen with no
+wind takes its watch's when it is saved into one. Compare With lists **None**, then the
 watch's Dynamic Poise takes at the other wind, newest first, any age, each
 read in the background as its own table reads it, at its own beat rate,
 never the Bench's, and at the lift of the take on show where it is of the

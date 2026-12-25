@@ -23,10 +23,10 @@ pub(super) struct Wind {
     /// A Quick Listen's full wind, Unix seconds: a watch picked keeps its
     /// own in Watches.
     wound_at: Option<f64>,
-    /// The full wind of the take begun, Unix seconds (inner none where not
-    /// given): its own from its start, so nothing set on another station,
-    /// or in Watches, changes it (#4187). None before a take.
-    of_take: Option<Option<f64>>,
+    /// The wind of the take begun: its own from its start, so nothing set
+    /// on another station, or in Watches, changes it (#4187). None before
+    /// a take.
+    of_take: Option<TakeWind>,
     /// The take on show, and its hours since full wind as its session file
     /// gives them, read once for it.
     shown: Option<(PathBuf, Option<f64>)>,
@@ -35,6 +35,14 @@ pub(super) struct Wind {
     /// The full wind a test's Start replaced, put back if the test's take
     /// is thrown away (#2001).
     before_test: Option<BeforeTest>,
+}
+
+/// The wind of a take begun.
+struct TakeWind {
+    /// Its full wind, Unix seconds; none where not given.
+    wound: Option<f64>,
+    /// Whether it was begun with no watch, and has been given none since.
+    no_watch: bool,
 }
 
 /// The full wind before a test's Start set it, and what it was set on:
@@ -89,7 +97,22 @@ impl TimegrapherApp {
             Some(r) => Some(r.run.wound_unix()),
             None => self.wound_unix(),
         };
-        self.bench.take.wind.of_take = Some(wound);
+        let no_watch = self.open_watch().is_none();
+        self.bench.take.wind.of_take = Some(TakeWind { wound, no_watch });
+    }
+
+    /// Pick the watch `id` for the Bench. A take begun with no watch and
+    /// no wind takes the watch's now, and keeps it; one begun on a watch
+    /// never takes another's (Walter 303 and Norm 263 on #4193).
+    pub(super) fn pick_with_wind(&mut self, id: &str) {
+        self.watches_view
+            .pick(watches_view::Picked::watch(id.to_string()));
+        let watchs = self.wound_unix();
+        if let Some(t) = &mut self.bench.take.wind.of_take {
+            if std::mem::take(&mut t.no_watch) {
+                t.wound = t.wound.or(watchs);
+            }
+        }
     }
 
     /// No take: the wind is the watch's again.
@@ -101,8 +124,13 @@ impl TimegrapherApp {
     /// and the take begun.
     pub(super) fn set_wound(&mut self, at: Option<f64>) {
         self.set_watch_wound(at);
-        if self.bench.take.wind.of_take.is_some() {
-            self.bench.take.wind.of_take = Some(self.wound_unix());
+        self.set_take_wound(self.wound_unix());
+    }
+
+    /// Full wind at `at` for the take begun alone, where one is.
+    fn set_take_wound(&mut self, at: Option<f64>) {
+        if let Some(t) = &mut self.bench.take.wind.of_take {
+            t.wound = at;
         }
     }
 
@@ -240,7 +268,10 @@ impl TimegrapherApp {
     /// The full wind of the take begun, its own, Unix seconds; before a
     /// take, the watch's.
     pub(super) fn take_wound(&self) -> Option<f64> {
-        (self.bench.take.wind.of_take).unwrap_or_else(|| self.wound_unix())
+        match &self.bench.take.wind.of_take {
+            Some(t) => t.wound,
+            None => self.wound_unix(),
+        }
     }
 
     /// Hours since the watch's full wind at `at_unix`, to a tenth.
@@ -391,7 +422,7 @@ impl TimegrapherApp {
         } else {
             // The watch was wound, or its wind set, elsewhere since: that
             // stays, and this is the take's alone (#4187).
-            self.bench.take.wind.of_take = Some(at);
+            self.set_take_wound(at);
         }
         if self.bench.recording.live.is_some() {
             self.resave_take_wind();

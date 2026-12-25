@@ -1415,8 +1415,7 @@ impl TimegrapherApp {
             self.confirm = Some(Confirm::PickWatch(Some(id.to_string())));
             return;
         }
-        self.watches_view
-            .pick(watches_view::Picked::watch(id.to_string()));
+        self.pick_with_wind(id);
         self.forget_quick_wind();
         // The watch picked shows, not the list left over from before.
         self.watches_view.list_for = None;
