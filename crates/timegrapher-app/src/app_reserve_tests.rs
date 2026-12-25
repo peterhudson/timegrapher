@@ -1203,6 +1203,7 @@ fn the_window_draws_again_only_while_work_is_under_way() {
         cancel: Default::default(),
         total_s: 1.0,
     };
+    let kept = move || (PathBuf::new(), String::new(), analysis());
     type Set = Box<dyn Fn(&mut TimegrapherApp)>;
     let at = SoundKey::now(0.0, Revision::default());
     let slow: [(&str, Set); 6] = [
@@ -1234,7 +1235,7 @@ fn the_window_draws_again_only_while_work_is_under_way() {
         ),
         (
             "keep",
-            Box::new(move |a| a.bench.keeping.take_keep = Some((PathBuf::new(), analysis()))),
+            Box::new(move |a| a.bench.keeping.take_keep = Some(kept())),
         ),
         (
             "analysis",
@@ -1383,7 +1384,9 @@ fn a_power_reserve_test_whose_recording_fails_keeps_its_run_so_far() {
         None,
         timegrapher_core::position_names::PositionNames::Crown
     )
-    .starts_with("Power Reserve at least 12 s · The recording failed while the watch still ran"));
+    .starts_with(
+        "Power Reserve at least 12 s · The recording was cut off while the watch still ran"
+    ));
 
     // Opened again, the take brings its run back to the pane.
     let mut again = TimegrapherApp::with_devices(Vec::new(), None);

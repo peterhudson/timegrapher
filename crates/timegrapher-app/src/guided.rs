@@ -2929,7 +2929,10 @@ impl Body<'_> {
             (self.watch, self.saved.is_some(), self.ready),
             (self.list, self.first),
         );
-        if !about.is_empty() {
+        // While Start Test waits, the note over the tables says why, not
+        // to press it (#3908).
+        let waits = self.ready && self.note.is_some() && self.earlier.is_none();
+        if !about.is_empty() && !waits {
             ui.add(egui::Label::new(RichText::new(about).color(pal.text_secondary)).wrap());
         }
         if let Some(t) = self.test {
@@ -4080,8 +4083,8 @@ pub fn began_name(test: &Test) -> String {
 
 /// The name a test's text report and its CSV are saved under, before the
 /// extension: "Test Watch Positions Test 2026-11-13 19.17", the watch's
-/// name as a file name allows (left out with no watch), the test, and `stamp`, when it was saved
-/// ([`timegrapher_core::library::TAKE_NAME_TIME`]). One rule for both
+/// name as a file name allows (left out with no watch), the test, and `stamp`, when its take
+/// began ([`timegrapher_core::library::TAKE_NAME_TIME`]). One rule for both
 /// (Hugh on #2851).
 pub fn save_name(kind: Kind, watch: &str, stamp: &str) -> String {
     // No watch, no name for it: "Positions Test 2026-12-02 17.26".
@@ -4099,21 +4102,34 @@ pub fn save_name(kind: Kind, watch: &str, stamp: &str) -> String {
         .join(" ")
 }
 
-/// [`save_name`] now, with `ext`: "Test Watch Positions Test 2026-11-13
-/// 19.17.txt".
-pub fn save_file_name(kind: Kind, watch: &str, ext: &str) -> String {
-    let stamp = chrono::Local::now()
-        .format(timegrapher_core::library::TAKE_NAME_TIME)
-        .to_string();
+/// [`save_name`] with `ext`, "Test Watch Positions Test 2026-11-13
+/// 19.17.txt", stamped with when its `take` says it began, so one test
+/// keeps one name whenever it is saved (#3908); now where the take's name
+/// doesn't say.
+pub fn save_file_name(kind: Kind, watch: &str, take: Option<&str>, ext: &str) -> String {
+    let began = take.and_then(timegrapher_core::library::named_start);
+    let stamp = began.map_or_else(
+        || {
+            chrono::Local::now()
+                .format(timegrapher_core::library::TAKE_NAME_TIME)
+                .to_string()
+        },
+        |t| t.replace('T', " ").replace(':', "."),
+    );
     format!("{}.{ext}", save_name(kind, watch, &stamp))
 }
 
 /// The dialog for saving a test's text report, starting in `dir`, named
 /// by [`save_file_name`].
-pub fn text_dialog(kind: Kind, watch: &str, dir: &std::path::Path) -> rfd::FileDialog {
+pub fn text_dialog(
+    kind: Kind,
+    watch: &str,
+    take: Option<&str>,
+    dir: &std::path::Path,
+) -> rfd::FileDialog {
     let mut d = rfd::FileDialog::new()
         .set_title(format!("Save the {} as Text", kind.name()))
-        .set_file_name(save_file_name(kind, watch, "txt"))
+        .set_file_name(save_file_name(kind, watch, take, "txt"))
         .add_filter("Text", &["txt"]);
     if dir.is_dir() {
         d = d.set_directory(dir);
@@ -4123,10 +4139,15 @@ pub fn text_dialog(kind: Kind, watch: &str, dir: &std::path::Path) -> rfd::FileD
 
 /// The dialog for saving the test as a CSV file, starting in `dir`, named
 /// as its text report is ([`save_file_name`]) with `.csv`.
-pub fn csv_dialog(kind: Kind, watch: &str, dir: &std::path::Path) -> rfd::FileDialog {
+pub fn csv_dialog(
+    kind: Kind,
+    watch: &str,
+    take: Option<&str>,
+    dir: &std::path::Path,
+) -> rfd::FileDialog {
     let mut d = rfd::FileDialog::new()
         .set_title(format!("Save the {} as CSV", kind.name()))
-        .set_file_name(save_file_name(kind, watch, "csv"))
+        .set_file_name(save_file_name(kind, watch, take, "csv"))
         .add_filter("CSV", &["csv"]);
     if dir.is_dir() {
         d = d.set_directory(dir);

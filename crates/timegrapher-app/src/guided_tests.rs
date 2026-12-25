@@ -2748,8 +2748,8 @@ fn the_csv_is_named_as_the_text_report_is() {
         "Positions Test 2026-12-02 17.26"
     );
     let (txt, csv) = (
-        save_file_name(Kind::Positions, "Test Watch", "txt"),
-        save_file_name(Kind::Positions, "Test Watch", "csv"),
+        save_file_name(Kind::Positions, "Test Watch", None, "txt"),
+        save_file_name(Kind::Positions, "Test Watch", None, "csv"),
     );
     assert!(csv.starts_with("Test Watch Positions Test 20"), "{csv}");
     assert!(
@@ -2757,6 +2757,17 @@ fn the_csv_is_named_as_the_text_report_is() {
         "{csv} {txt}"
     );
     assert!(txt.starts_with("Test Watch Positions Test 20"), "{txt}");
+    // An opened test's is its take's own start, however late it is saved
+    // (#3908).
+    assert_eq!(
+        save_file_name(
+            Kind::Positions,
+            "Test Watch",
+            Some("2026-12-24 14.49 Dial Up"),
+            "csv"
+        ),
+        "Test Watch Positions Test 2026-12-24 14.49.csv"
+    );
 }
 
 /// A test run through all six, ended as the app ends it on the sixth

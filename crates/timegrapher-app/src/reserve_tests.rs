@@ -593,6 +593,52 @@ fn the_run_line_moves_into_its_homes() {
     }
 }
 
+/// The title as a pane `w` wide draws it: how many lines, and whether it
+/// is cut short.
+fn title_drawn(t: &Test, w: f32) -> (usize, bool) {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let mut found = None;
+    for _ in 0..3 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(w, 900.0),
+            )),
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let words = ("Position", "Pepsi");
+                pane(ui, Some(t), None, words, true, (false, [true; 3]));
+            });
+        });
+        found = out.shapes.iter().find_map(|c| match &c.shape {
+            egui::Shape::Text(s) if s.galley.text() == run_title(t) => {
+                Some((s.galley.rows.len(), s.galley.elided))
+            }
+            _ => None,
+        });
+    }
+    found.expect("the title drawn")
+}
+
+/// An ended run's title is whole in a narrow pane, on a second line: how
+/// it ended is not cut off a later plan step's (Walter 297 on #4107).
+/// While it runs it keeps to one line, so nothing under it moves.
+#[test]
+fn an_ended_runs_title_is_whole_in_a_narrow_pane() {
+    let mut t = Test::new(Position::DialUp, true, String::new(), 0.0);
+    t.wind_s = 200.0;
+    assert_eq!(title_drawn(&t, 160.0), (1, true), "running");
+    let mut t = finished_run(2);
+    let r = t.results.as_mut().unwrap();
+    (r.wind_s, r.ending) = (200.0, power_reserve::Ending::PlanEnded);
+    assert!(run_title(&t).contains(" from the wind \u{b7} Ended by its test plan"));
+    assert_eq!(title_drawn(&t, 260.0), (2, false), "ended");
+    assert_eq!(title_drawn(&t, 900.0), (1, false), "ended, wide");
+}
+
 /// A plan Cycle's run so far counts from the plan's wind, as its
 /// results will, so its title doesn't jump as it ends (Hugh 199 on
 /// #3291); a test outside a plan reads its own run, as before.
@@ -618,7 +664,7 @@ fn a_plan_cycles_running_title_counts_from_the_wind() {
     t.wind_s = 24.0 * 3600.0;
     let from_wind = run_title(&t);
     assert!(
-        from_wind.starts_with("24 h 00 min \u{b7} Running"),
+        from_wind.starts_with("24 h 00 min from the wind \u{b7} Running"),
         "{from_wind}"
     );
     let info = info_lines(&t, "", &[]);
@@ -638,7 +684,10 @@ fn a_plan_cycles_running_title_counts_from_the_wind() {
     r.wind_s = 24.0 * 3600.0;
     t.results = Some(r);
     let from_wind = run_title(&t);
-    assert!(from_wind.starts_with("Ran 24 h 00 min"), "{from_wind}");
+    assert!(
+        from_wind.starts_with("Ran 24 h 00 min from the wind \u{b7} "),
+        "{from_wind}"
+    );
     // And its Info line says the figure is from the plan's wind.
     let info = info_lines(&t, "", &[]);
     assert!(

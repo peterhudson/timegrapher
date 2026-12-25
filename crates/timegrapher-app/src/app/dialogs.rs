@@ -149,29 +149,38 @@ impl TimegrapherApp {
     /// The question's title and words. Remove Station has its own title
     /// while it closes the station's tab (Hugh 198), and names the station
     /// for a stopped Quick Listen, which goes with it (Hugh 211 on #3624).
-    fn confirm_says(
+    pub(super) fn confirm_says(
         &self,
         what: &Confirm,
         fault: Option<&str>,
         masks: bool,
         metadata: bool,
-    ) -> (&'static str, String) {
+    ) -> (String, String) {
         let text = || self.confirm_text(fault, masks, metadata);
+        // The recording failed with its take saved, but for the seconds let
+        // go unasked: there is nothing left to save, and the title doesn't
+        // say so (#3868).
+        let kept = (self.bench.session.recording_fault()).is_some_and(|f| f.saved.is_some())
+            && !self.more_than_seconds_unsaved();
+        let title = |t: &str| match kept {
+            true => t.replace(" without saving", ""),
+            false => t.to_string(),
+        };
         // A take tab's × keeps the close words. Only Remove Station
         // closes a station's tab.
         if *what != Confirm::CloseBench || self.bench.take_only {
-            return (confirm_title(what), text());
+            return (title(confirm_title(what)), text());
         }
         match self.station_removing.and_then(|i| self.stations.get(i)) {
             Some(s) if fault.is_none() && !masks && self.quick_unsaved() => (
-                REMOVE_QUICK_TITLE,
+                REMOVE_QUICK_TITLE.to_string(),
                 format!(
                     "{}'s Quick Listen of {} hasn't been saved and will be thrown away.",
                     s.name,
                     length_text(self.unsaved_s())
                 ),
             ),
-            _ => (REMOVE_UNSAVED.0, text() + self.remove_ends_plan()),
+            _ => (title(REMOVE_UNSAVED.0), text() + self.remove_ends_plan()),
         }
     }
 
