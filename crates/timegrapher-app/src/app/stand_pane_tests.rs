@@ -2040,7 +2040,13 @@ fn nothing_from_before_a_hidden_turn_is_shown_after_it() {
         "{texts:?}"
     );
     assert!(!has(&texts, "Voltage"), "{texts:?}");
-    assert_eq!(pictures(&out), 0, "Dial Down's picture under Crown Right");
+    // A busy machine can have Crown Right's drawn by now (#4208).
+    let made = app.stands.pane_drawing.as_ref().and_then(|d| d.made_at());
+    let made = made.map(|p| (p.tilt_deg, p.rotation_deg));
+    assert!(
+        pictures(&out) == 0 || made == Some((0.0, 0.0)),
+        "Crown Right drawn at {made:?}"
+    );
     DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
     assert!(drawn(&mut app), "read and drawn at Crown Right");
     DETAILS.with(|d| *d.borrow_mut() = None);

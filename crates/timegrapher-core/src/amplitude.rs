@@ -737,6 +737,15 @@ pub struct Extra {
     /// [`Extra::sides_disagree`] can't judge them; both give the same reason
     /// ([`crate::measure::DropWhy::SidesDisagree`]).
     pub side_misread: bool,
+    /// The chunk's templates of every beat put both sides' unlocks before
+    /// the search's reach ([`unlocks_before`], #2874): the swing is known to
+    /// be under [`min_amplitude_deg`], so a side with no unlock here counts
+    /// as out of range ([`AmplitudeWindow::out_of_range`], #2822).
+    pub under_reach: bool,
+    /// Read from a take kept as its analysis before it said why a side had
+    /// no unlock ([`crate::analysis_take::NO_UNLOCK`]): whether the sound
+    /// or the swing is why isn't known, so its sides count for neither.
+    pub no_unlock_unkept: bool,
 }
 
 impl Extra {
@@ -861,6 +870,41 @@ impl AmplitudeWindow {
     /// before it ([`Extra::not_apart_ms`]).
     pub fn not_apart(&self) -> Culled {
         self.extra().not_apart_ms
+    }
+
+    /// Each side with no unlock: withheld as too faint, or never found. Not
+    /// one left out for another reason (read out of range, an outlier, a
+    /// drop not apart, or a side misread), or for one not kept.
+    pub(crate) fn no_unlock(&self) -> [bool; 2] {
+        let x = self.extra();
+        let unlock = [self.even_unlock_ms, self.odd_unlock_ms];
+        let deg = [self.even_deg, self.odd_deg];
+        [0, 1].map(|k| {
+            let found = deg[k].is_some()
+                || unlock[k].is_some()
+                || x.culled_ms[k].is_some()
+                || x.outlier_deg[k].is_some()
+                || x.not_apart_ms[k].is_some()
+                || x.side_misread
+                || x.no_unlock_unkept;
+            x.faint_withheld[k] || !found
+        })
+    }
+
+    /// Each side whose unlock the sound didn't give (Norm 121 on #2822),
+    /// where its chunk doesn't say the swing is out of range
+    /// ([`AmplitudeWindow::out_of_range`]).
+    pub fn unlock_too_faint(&self) -> [bool; 2] {
+        let under_reach = self.extra().under_reach;
+        self.no_unlock().map(|n| n && !under_reach)
+    }
+
+    /// Each side out of the amplitude's range: read there and culled, or
+    /// with no unlock in a chunk that puts the swing under the search's
+    /// reach ([`Extra::under_reach`], Norm 262 on #2822).
+    pub fn out_of_range(&self) -> [bool; 2] {
+        let (x, no_unlock) = (self.extra(), self.no_unlock());
+        [0, 1].map(|k| x.culled_ms[k].is_some() || (x.under_reach && no_unlock[k]))
     }
 
     /// Sets each side's not-apart edges ([`Extra::not_apart_ms`]).
@@ -1262,6 +1306,9 @@ pub fn windows_between_at(
         if misread {
             w.edit_extra(|x| x.side_misread = true);
         }
+        if look.is_some() {
+            w.edit_extra(|x| x.under_reach = true);
+        }
         out.push(w);
     }
     out
@@ -1627,11 +1674,23 @@ fn before_search(
     cfg: &AmplitudeConfig,
 ) -> Option<(f64, f64, bool)> {
     let pre_s = look_back_pre_s(osc_period_s).max(long_pre_s);
+    let tmpl = trimmed_template_from(env, fs, times, pre_s)?;
+    before_search_on(&tmpl, fs, (pre_s, long_pre_s), from, cfg)
+}
+
+/// [`before_search`] on a template of its own length, `pre_s` before the
+/// beat.
+fn before_search_on(
+    tmpl: &[f32],
+    fs: f64,
+    (pre_s, long_pre_s): (f64, f64),
+    from: Option<f64>,
+    cfg: &AmplitudeConfig,
+) -> Option<(f64, f64, bool)> {
     let origin = (pre_s * fs).round() as usize;
     let at = |i: f64| (i - origin as f64) / fs;
-    let tmpl = trimmed_template_from(env, fs, times, pre_s)?;
     let guide = from.map(|f| origin as f64 + f * fs);
-    let e = edges_guided(&tmpl, fs, origin, cfg.onset_fraction, guide, cfg.escapement)
+    let e = edges_guided(tmpl, fs, origin, cfg.onset_fraction, guide, cfg.escapement)
         .filter(|e| e.unlock_seen)?;
     let start = -(long_pre_s - FLOOR_S);
     // On the templates of every beat, the earlier sound stands at least
@@ -1640,7 +1699,7 @@ fn before_search(
     // finds (Norm 139's ruling (A) on #2874): a faint bump far before a
     // real unlock is not taken for it.
     let loud = from.is_some() || {
-        let t = moving_average(&tmpl, ((0.0002 * fs) as usize).max(1));
+        let t = moving_average(tmpl, ((0.0002 * fs) as usize).max(1));
         let inside = (origin as f64 + start * fs).max(0.0) as usize;
         let end = (e.drop - 0.0015 * fs).max(0.0) as usize;
         crate::dsp::argmax(&t, inside, end)
@@ -1660,6 +1719,40 @@ fn before_search(
 /// reading).
 fn unlocks_before(e: Option<(f64, f64, bool)>, o: Option<(f64, f64, bool)>) -> bool {
     matches!((e, o), (Some(e), Some(o)) if sides_agree(e.0, o.0, 1.0, SIDES_UNLOCK_AGREE_SHARE))
+}
+
+/// How long before the beat [`before_search`]'s templates start, and the
+/// search's own, seconds.
+fn reach_pre_s(osc_period_s: f64) -> (f64, f64) {
+    let long = UnlockWindow::long(osc_period_s).pre_s;
+    (look_back_pre_s(osc_period_s).max(long), long)
+}
+
+/// One side's beats in `beats` and their template, as [`before_search`]
+/// cuts it, or None with none: for a live read, which holds too few beats
+/// at once to judge [`Extra::under_reach`] on.
+pub(crate) fn reach_template(
+    env: &[f32],
+    fs: f64,
+    beats: &[Beat],
+    even: bool,
+    osc_period_s: f64,
+) -> Option<(usize, Vec<f32>)> {
+    let times = good_side_times(beats, even);
+    let (pre_s, _) = reach_pre_s(osc_period_s);
+    Some((times.len(), trimmed_template_from(env, fs, &times, pre_s)?))
+}
+
+/// Whether the two sides' templates ([`reach_template`]) of a stretch put
+/// both unlocks before the search, as a chunk's do ([`unlocks_before`]).
+pub(crate) fn swing_under_reach(
+    sides: [&[f32]; 2],
+    fs: f64,
+    osc_period_s: f64,
+    cfg: &AmplitudeConfig,
+) -> bool {
+    let [e, o] = sides.map(|t| before_search_on(t, fs, reach_pre_s(osc_period_s), None, cfg));
+    unlocks_before(e, o)
 }
 
 /// A window's two sides, `sides` (even, odd), each on its beats `times`,

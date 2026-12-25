@@ -558,6 +558,9 @@ pub struct LiveAnalyzer {
     /// Times of the settled beats whose sound clipped, oldest first.
     clipped: Vec<f64>,
     amp: Vec<AmplitudeWindow>,
+    /// Whether the latest windows' swing is under the unlock search's
+    /// reach ([`Self::judge_reach`]).
+    reach: reach::Reach,
     next_amp_s: Option<f64>,
     /// Tick and tock sounds over the latest settled beats.
     profiles: [Option<TickProfile>; 2],
@@ -744,6 +747,7 @@ impl LiveAnalyzer {
             places: Default::default(),
             clipped: Vec::new(),
             amp: Vec::new(),
+            reach: Default::default(),
             next_amp_s: None,
             profiles: [None, None],
             snippets: VecDeque::new(),
@@ -1054,6 +1058,7 @@ impl LiveAnalyzer {
         self.numbering = Default::default();
         self.clipped.clear();
         self.amp.clear();
+        self.reach = Default::default();
         self.next_amp_s = None;
         self.profiles = [None, None];
         self.snippets.clear();
@@ -1097,6 +1102,7 @@ impl LiveAnalyzer {
         self.check_sides_from(now);
         self.profiles = [None, None];
         self.snippets.clear();
+        self.reach = Default::default();
         self.next_amp_s = None;
         self.settled_to = now;
         self.next_pass = self.total;
@@ -1230,6 +1236,7 @@ impl LiveAnalyzer {
         for w in self.amp.iter_mut().filter(|w| w.start_s >= t) {
             w.swap_sides();
         }
+        self.reach.swap_sides_from(t);
     }
 
     /// Replace caller-supplied position/settling boundaries, retaining known
@@ -2228,6 +2235,7 @@ impl LiveAnalyzer {
                 win.end_s += off;
                 win
             }));
+            self.judge_reach(new, env, numbered, (off, 2.0 * beat[0]));
             // The newest window's chunk waits for the rest of its windows.
             let open = crate::stream::amplitude_chunk_of(stop - w, w);
             self.judge_amplitude(new, open);
@@ -2980,6 +2988,7 @@ pub use numbering::NumberingSeen;
 mod by_timing;
 mod figures;
 mod heard;
+mod reach;
 mod read_again;
 mod rebuild;
 mod refused;

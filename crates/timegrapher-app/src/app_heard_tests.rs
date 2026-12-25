@@ -483,7 +483,7 @@ fn auto_ends_with_its_take(base: &Path, take: &Path) {
             std::fs::copy(f.path(), next.join(f.file_name())).unwrap();
         }
     }
-    std::fs::rename(take, &first).unwrap();
+    timegrapher_core::recorder::rename_settled(take, &first).unwrap();
     let kept = "calibre = 'Test 18'\n\n[[recording]]\nfile = '.'\nposition = 'DU'\nsettle_s = 0\n";
     std::fs::write(next.join("session.toml"), kept).unwrap();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);

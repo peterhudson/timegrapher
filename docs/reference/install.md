@@ -189,7 +189,7 @@ a personal computer.
 Before any tag or **Draft a release** build, the release workflow checks the
 newest CI run for that exact commit from this repository's main push or manual
 CI dispatch. All eight required checks must be completed successfully: the four `test`
-checks (Ubuntu and macOS, each of which reports its own two halves, and Windows as two halves, `test (windows-latest 1/2)`
+checks (Ubuntu and macOS, each of which reports its own three parts, and Windows as two halves, `test (windows-latest 1/2)`
 and `2/2`), `mcp-renderer`, and the three corpus checks `regress (engine)`,
 `regress (app)` and `regress (mcp)`. `regress (engine)` must also contain the
 successful **Required real-recording analyze/session equivalence** step; an older
@@ -200,9 +200,8 @@ The gate waits up to 40 minutes for pending CI, so the build can be started
 while the run by hand is still going; a failed, missing, cancelled or incomplete latest run stops the build rather than reusing an older green result.
 All eight jobs must belong to the latest attempt: use **Re-run all jobs** after a
 partial rerun. Every push to main runs CI, Markdown-only commits included,
-and in full but for macOS's tests: those skip when a pass on main, or on the
-merged pull request at the same files, still stands
-(`.github/ci/tested_at.py`). Do not tag an untested branch or substitute
+and in full but for macOS's tests: those skip when they passed on main less
+than four hours before (`.github/ci/tested_at.py`). Do not tag an untested branch or substitute
 PR-head results for the candidate's main CI.
 
 Only a **Draft a release** run on main gets a token that can write before

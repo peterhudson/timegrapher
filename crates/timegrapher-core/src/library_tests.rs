@@ -477,6 +477,47 @@ fn a_takes_folder_name_gives_its_start() {
     }
 }
 
+/// The last part of a take whose first hours are gone is as long as the
+/// sound left, not as the whole take its `session.json` still tells of
+/// (#4227). With every hour there, or no sound kept, that file says.
+#[test]
+fn the_last_part_of_a_take_is_as_long_as_its_sound() {
+    let dir = scratch("last-part");
+    fs::create_dir_all(dir.join("analysis")).unwrap();
+    let hour = |i: usize| dir.join(format!("audio-00{i}.wav"));
+    for (i, s) in [(1, 30.0), (2, 15.25), (3, 4.0)] {
+        let samples = vec![0.0; (8000.0 * s) as usize];
+        let sample_rate = 8000;
+        crate::audio::write_wav(
+            &hour(i),
+            &crate::audio::Audio {
+                samples,
+                sample_rate,
+            },
+        )
+        .unwrap();
+    }
+    let entries = "[[recording]]\nfile = '.'\nposition = 'DU'\nend_s = 9.0\n\
+                   [[recording]]\nfile = '.'\nposition = 'DD'\nstart_s = 9.0\n";
+    fs::write(dir.join("session.toml"), entries).unwrap();
+    let listed = r#"["audio-001.wav", "audio-002.wav", "audio-003.wav"]"#;
+    let record = format!(r#"{{"duration_s": 49.5, "segments": {listed}}}"#);
+    fs::write(dir.join("session.json"), record).unwrap();
+    let long = || read_take(&dir, 0).unwrap().duration_s;
+    assert_eq!(long(), Some(49.5));
+    fs::remove_file(hour(1)).unwrap();
+    assert_eq!(long(), Some(19.25));
+    fs::remove_file(hour(2)).unwrap();
+    assert_eq!(long(), Some(4.0));
+    fs::write(
+        dir.join("session.toml"),
+        format!("audio = false\n{entries}"),
+    )
+    .unwrap();
+    assert_eq!(long(), Some(49.5));
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// A take copied in by hand, with no `session.json`, still has a
 /// length: its sound's, from the files' headers, over every file the
 /// manifest lists (#1272). When it started stays unknown, never

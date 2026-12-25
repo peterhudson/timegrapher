@@ -12,6 +12,8 @@ pub(super) struct Results {
     /// Readings worked out afresh over the strip's window when the run kept
     /// for the whole take is too sparse there, with what they were for.
     pub(super) strip_points: Option<(StripKey, Vec<StripPoint>)>,
+    /// The strip's lines thinned from a run far closer than it can show.
+    pub(super) strip_lines: Option<super::paper_strip::StripLines>,
     /// Core's readings the Distributions pane counts (#1144), what they were
     /// read for and up to, and the run in the background that replaces them.
     pub(super) dist_readings: Option<result_keys::DistRead<DistReadings>>,
@@ -44,6 +46,9 @@ pub(super) struct Results {
         std::time::Instant,
     ),
     pub(super) trend: Vec<TrendPoint>,
+    /// Changes when readings already in [`Self::trend`] are read again or
+    /// let go, never as new ones come in.
+    pub(super) trend_run: u64,
     /// What the readings in [`Self::trend`] were read on: the revision
     /// and Average Over.
     pub(super) trend_key: TrendKey,
@@ -86,6 +91,7 @@ impl Default for Results {
     fn default() -> Self {
         Self {
             strip_points: None,
+            strip_lines: None,
             dist_readings: None,
             dist_job: None,
             scope_audio: None,
@@ -98,6 +104,7 @@ impl Default for Results {
             steady_parked: None,
             steady_work: (Default::default(), std::time::Instant::now()),
             trend: Vec::new(),
+            trend_run: 0,
             trend_key: TrendKey::default(),
             trend_read_to: None,
             sparks: Default::default(),
@@ -149,4 +156,15 @@ pub(super) struct SteadyParked {
     pub(super) job: Option<SteadyJob>,
     pub(super) tests: Option<(Revision, Steadiness)>,
     pub(super) isochronism: Option<(Revision, steady::IsochronismAlone)>,
+}
+
+impl Results {
+    /// Let go of the readings and sounds past `t` seconds, and of a run
+    /// being read.
+    pub(super) fn let_go_past(&mut self, t: f64) {
+        self.bg.trend = None;
+        self.trend.retain(|p| p.t <= t);
+        self.trend_run += 1;
+        self.sound_history.retain(|h| h.0 <= t);
+    }
 }

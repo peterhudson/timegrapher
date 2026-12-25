@@ -235,13 +235,12 @@ impl TimegrapherApp {
     pub(super) fn card_whine_key(&self, i: usize) -> Option<String> {
         match Some(i) == self.shown_station() {
             true => Some(self.whine_key()),
-            false => self.station_mic(i).map(str::to_string),
+            false => self.station_mic(i).map(|m| self.switch_key(m)),
         }
     }
 
     fn card_whine_on(&self, i: usize) -> bool {
-        self.card_whine_key(i)
-            .is_some_and(|k| self.usb_whine_on.contains(&k))
+        self.card_whine_key(i).is_some_and(|k| self.whine_on(&k))
     }
 
     /// Station `i`'s card listening on a microphone it opened itself.

@@ -1065,10 +1065,8 @@ fn a_takes_positions_table_reads_each_position_marked() {
     // Five seconds of dial up masked: its duration leaves them out.
     let masked = [(20.0, 25.0)];
     let t = session::positions_table(
-        &log,
-        None,
+        (&log, None, &[], &masked),
         &[],
-        &masked,
         &stretches,
         session::POSITION_MIN_S,
     );
@@ -1111,7 +1109,7 @@ fn a_takes_positions_table_reads_each_position_marked() {
 
     // A position marked twice is read as one, the time between left out.
     let twice = [(Position::CH, 2.0, 20.0), (Position::CH, 26.0, 42.0)];
-    let t = session::positions_table(&log, None, &[], &[], &twice, session::POSITION_MIN_S);
+    let t = session::positions_table((&log, None, &[], &[]), &[], &twice, session::POSITION_MIN_S);
     let du = &t.rows[0];
     assert!((du.duration_s - 34.0).abs() < 1e-9, "{}", du.duration_s);
     assert!(close(
@@ -2019,9 +2017,7 @@ fn a_position_marked_past_the_end_is_read_to_it() {
     };
     let log = log_of(&cfg, 280.0, "past-end");
     let t = session::positions_table(
-        &log,
-        None,
-        &[],
+        (&log, None, &[], &[]),
         &[],
         &[(Position::CH, 2.0, 200.0)],
         session::POSITION_MIN_S,
@@ -2204,9 +2200,16 @@ fn rows_of_take(
             (held[i], from, from + stop_s)
         })
         .collect();
+    // The take's own, as `session` marks a take it reads by itself.
+    let recording = session::Recording {
+        file: path,
+        start_s: 0.0,
+        end_s: log.duration_s,
+    };
     session::position_rows(
         held,
         (&log, None, &[], &[]),
+        &[recording],
         &stops,
         session::POSITION_MIN_S,
     )
@@ -2317,6 +2320,9 @@ fn seven_stops_in_one_take_and_one_alone_are_not_one_take() {
     (eighth.start_s, eighth.end_s) = (eighth.start_s + from, eighth.end_s + from);
     let fit = timegrapher_core::poise::shown_fit(read.iter().map(|(p, m)| (*p, m)))
         .expect("eight stops fit");
+    // Whichever is read first.
+    let back = timegrapher_core::poise::shown_fit(read.iter().rev().map(|(p, m)| (*p, m)));
+    assert_eq!(back.expect("eight stops fit").rate_pool, fit.rate_pool);
     let pool = fit.rate_pool.expect("the reason");
     assert_eq!(
         (pool.values, pool.one_take, pool.stop_s),

@@ -128,7 +128,7 @@ fn a_real_takes_fourth_wheel_shows_in_its_rate() {
 
 /// At periods no wheel turns at, a real take's windows read noise as
 /// noise: a window's size over its SE spreads as a Rayleigh does, with an
-/// rms of √2, in the timing on its 0.25 s grid as in the amplitude and
+/// rms of √2, in the timing on its 0.125 s grid as in the amplitude and
 /// beat error. With the SE read from a lag-one ρ̂ held at 0.99, the
 /// timing's read 0.59, its SE 2.4 times too wide (#1618).
 #[test]
@@ -212,12 +212,12 @@ fn a_real_takes_wheel_turns_are_followed() {
         .iter()
         .map(|t| (t.wheel.as_str(), t.series, t.unit, t.bins))
         .collect();
-    // A phase bin a reading: the timing's 0.25 s, the amplitude's 2 s, at
-    // most 60.
+    // A phase bin a reading: the timing's one beat, 0.125 s, the
+    // amplitude's 2 s, at most 60.
     assert_eq!(
         named,
         [
-            ("escape wheel", "rate", "ms", 20),
+            ("escape wheel", "rate", "ms", 40),
             ("fourth wheel", "rate", "ms", 60),
             ("fourth wheel", "amplitude", "deg", 30),
         ]
