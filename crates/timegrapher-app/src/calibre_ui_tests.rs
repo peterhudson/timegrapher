@@ -1109,6 +1109,28 @@ fn a_rename_leaves_a_name_another_copy_took() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Calibres read as the app opens aren't this copy's own changes either: a
+/// save leaves what another copy has corrected or deleted since (Vernon 405
+/// on #4027).
+#[test]
+fn a_save_leaves_what_another_copy_changed_since_the_app_opened() {
+    let (dir, path) = store_fixture("open-twice");
+    let mut two = Calibres::open(Some(path.clone()));
+    two.new_custom("Grandad");
+    two.new_custom("Spare");
+    let mut one = Calibres::open(Some(path.clone()));
+    two.user.custom[0].set_bph(Some(21_600));
+    two.user.remove_custom("Spare");
+    assert!(two.save());
+    let theirs = two.user.custom[0].clone();
+    one.new_custom("Other");
+    let kept = Calibres::open(Some(path)).user.custom;
+    let names: Vec<&str> = kept.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["Grandad", "Other"]);
+    assert_eq!((&kept[0], theirs.bph), (&theirs, Some(21_600)));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Calibres taken in for a rename that is refused, and so saves nothing,
 /// aren't this copy's own changes: its next save leaves what the other copy
 /// has corrected or deleted since (Norm 262 on #4027).

@@ -2034,12 +2034,25 @@ fn calibres_is_wide_from_a_1600_window() {
 #[test]
 fn a_moved_watches_folder_or_a_new_station_is_saved_at_once() {
     use bench_layout_tests::Kept;
+    /// Holds what it was given, and gives back only what is flushed.
+    struct Disk(Kept, Kept);
+    impl eframe::Storage for Disk {
+        fn get_string(&self, key: &str) -> Option<String> {
+            self.1.get_string(key)
+        }
+        fn set_string(&mut self, key: &str, value: String) {
+            self.0.set_string(key, value);
+        }
+        fn flush(&mut self) {
+            self.1 = Kept(self.0 .0.clone());
+        }
+    }
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     let mut saved = |change: fn(&mut TimegrapherApp)| -> Option<Settings> {
         change(&mut app);
-        let mut kept = Kept(None);
-        app.save_settings_that_cannot_wait(Some(&mut kept));
-        crate::settings::load(&kept)
+        let mut disk = Disk(Kept(None), Kept(None));
+        app.save_settings_that_cannot_wait(Some(&mut disk));
+        crate::settings::load(&disk)
     };
     assert!(saved(|_| {}).is_none(), "the first frame");
     let moved = saved(|a| a.library_dir = Some("/moved/Watches".into())).unwrap();
@@ -2051,4 +2064,9 @@ fn a_moved_watches_folder_or_a_new_station_is_saved_at_once() {
     assert!(saved(|_| {}).is_none(), "Settings open");
     assert!(saved(|a| a.settings_tab = None).is_some());
     assert!(saved(|_| {}).is_none());
+    // Each frame of the window looks. (eframe gives a test's frame no
+    // storage, so what is saved is asked of the look itself, above.)
+    app.settings_were = None;
+    super::keep_tests::one_window_frame(&mut app);
+    assert!(app.settings_were.is_some());
 }
