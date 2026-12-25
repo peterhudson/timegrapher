@@ -406,10 +406,16 @@ impl TimegrapherApp {
             && !self.kept_running()
     }
 
-    /// Whether a take recording into its folder has sound it couldn't add:
-    /// the folder gone, or the last write failed and waits to be tried again.
+    /// Whether the take is behind on its saves: its folder gone, or the last
+    /// write into it failed, so its sound or its results aren't all there.
     pub(super) fn take_lags(&self) -> bool {
         self.saved_copy_gone() || self.bench.keeping.stream_wait.is_some()
+    }
+
+    /// Whether a take recording into its folder couldn't be written, all its
+    /// sound still here, and is tried again in a minute.
+    pub(super) fn save_waits(&self) -> bool {
+        self.bench.keeping.stream_wait.is_some() && self.streams() && self.saved_hours_reachable()
     }
 
     /// A save the user asked for being written: one of a take recording
@@ -674,6 +680,7 @@ impl TimegrapherApp {
                 position,
                 start_s,
                 end_s,
+                file: None,
             })
             .collect()
     }
@@ -1046,9 +1053,10 @@ impl TimegrapherApp {
         let pending = match begun {
             Ok(p) => p,
             Err(e) => {
-                self.keep_cycle_results();
-                self.look_at_saved_copy();
-                return self.error(format!("Saving the recording failed: {e}"));
+                let own = (self.bench.session.saved_to()).filter(|t| t.parent() == Some(parent));
+                let into = own.unwrap_or(parent);
+                let into = into.to_path_buf();
+                return self.save_failed(streamed, &into, e.to_string());
             }
         };
         // A saved take's calibre is among the recent ones.
@@ -1263,6 +1271,10 @@ impl TimegrapherApp {
                 dest.display()
             ));
         }
+        // A copy elsewhere that failed takes nothing from the take.
+        if (self.bench.session.saved_to()).is_none_or(|t| t == dest) {
+            self.bench.keeping.stream_wait = Some(Instant::now());
+        }
         self.keep_cycle_results();
         self.error(format!("Saving the recording failed: {e}"))
     }
@@ -1470,6 +1482,7 @@ impl TimegrapherApp {
                         position: self.listed_code(code)?,
                         start_s,
                         end_s,
+                        file: None,
                     })
                 })
                 .collect();

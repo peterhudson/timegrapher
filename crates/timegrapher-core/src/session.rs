@@ -2592,6 +2592,11 @@ pub struct RecordedPosition {
     pub start_s: Option<f64>,
     /// End, seconds into the sound; left out means its end.
     pub end_s: Option<f64>,
+    /// The recording it is of, as its `[[recording]]` entries name it,
+    /// where the session file lists others too (#3961); left out, it is of
+    /// whichever is opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
 }
 
 impl Manifest {

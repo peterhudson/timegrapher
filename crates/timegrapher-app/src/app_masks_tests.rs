@@ -367,7 +367,7 @@ fn positions_painted_on_a_take_are_saved_to_it() {
     let want = format!(
         "# A hand-written note\nwatch = \"Test\"\nlift = 52.0\n\n{}\n{}\n{}\n\
          [[recording]]\nfile = \"other.wav\"\nposition = \"CD\"\n\n\
-         [[recorded]]\nposition = \"DU\"\nstart_s = 20.0\n",
+         [[recorded]]\nfile = \"take.wav\"\nposition = \"DU\"\nstart_s = 20.0\n",
         entry("DU", "start_s = 10.0\nend_s = 10.0\nsettle_s = 0.0", true),
         entry("CU", "start_s = 10.0\nend_s = 40.0\nsettle_s = 0.0", false),
         entry("DU", "start_s = 40.0\nsettle_s = 0.0", false),
@@ -405,6 +405,90 @@ fn positions_painted_on_a_take_are_saved_to_it() {
     assert!(text.contains("start_s = 20.0"), "{text}");
     assert!(!text.contains("[[recorded]]"), "{text}");
     assert_eq!(text.matches("take.wav").count(), 1, "{text}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Two recordings of one folder, each opened by itself and painted, keep
+/// what was recorded under each: painted one after the other, or both open
+/// at once (#3961). Remove Painting on one brings its own positions back
+/// and leaves the other's record. A list that names no recording, as files
+/// had it before, is still each's.
+#[test]
+fn two_recordings_of_a_folder_keep_their_own_recorded_positions() {
+    use Position::{CrownUp, DialDown, DialUp};
+    let base = std::env::temp_dir().join(format!("otg-two-recorded-{}", std::process::id()));
+    let start = |tag: &str, more: &str| {
+        let dir = base.join(tag);
+        std::fs::create_dir_all(&dir).unwrap();
+        let entry =
+            |f: &str, p: &str| format!("[[recording]]\nfile = \"{f}\"\nposition = \"{p}\"\n\n");
+        let text = entry("du.wav", "DU") + &entry("dd.wav", "DD") + more;
+        std::fs::write(dir.join(MANIFEST), text).unwrap();
+        for f in ["du.wav", "dd.wav"] {
+            drop(opened_recording(&dir, f, 40.0));
+        }
+        dir
+    };
+    let paint = |app: &mut TimegrapherApp| {
+        app.bench.take.brush = Some(CrownUp);
+        app.paint_position(24.0, 30.0);
+        app.save_marks();
+        assert!(!app.marks_unsaved(), "{:?}", app.message);
+    };
+    let recorded = |dir: &Path| {
+        let text = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+        let m: Manifest = toml::from_str(&text).unwrap();
+        let mut each: Vec<_> = (m.recorded.into_iter())
+            .map(|r| (r.file.unwrap_or_default(), r.position, r.start_s))
+            .collect();
+        each.sort_by(|a, b| a.0.cmp(&b.0));
+        each
+    };
+    let of = |f: &str, p: &str| (f.to_string(), p.to_string(), Some(20.0));
+    let both = [of("dd.wav", "DD"), of("du.wav", "DU")];
+    for at_once in [false, true] {
+        let dir = start(&format!("two-{at_once}"), "");
+        let mut du = reopened(&dir.join("du.wav"));
+        let early = at_once.then(|| reopened(&dir.join("dd.wav")));
+        paint(&mut du);
+        let mut dd = early.unwrap_or_else(|| reopened(&dir.join("dd.wav")));
+        assert_eq!(dd.bench.session.recorded(), None, "not painted");
+        paint(&mut dd);
+        assert_eq!(recorded(&dir), both, "{at_once}");
+        for (f, was) in [("du.wav", DialUp), ("dd.wav", DialDown)] {
+            let mut again = reopened(&dir.join(f));
+            assert_eq!(
+                again.bench.session.stretches(),
+                [(0.0, was), (24.0, CrownUp), (30.0, was)]
+            );
+            again.remove_painting(26.0);
+            assert_eq!(again.bench.session.stretches(), [(0.0, was)]);
+            assert_eq!(again.bench.session.settles(), [(0.0, 20.0)]);
+            if f == "dd.wav" {
+                again.save_marks();
+            }
+        }
+        assert_eq!(recorded(&dir), both[1..], "{at_once}");
+    }
+    let dir = start(
+        "before",
+        // dd.wav listed twice, as a recording of two positions is.
+        "[[recording]]\nfile = \"dd.wav\"\nposition = \"CU\"\nstart_s = 35.0\n\n\
+         [[recorded]]\nposition = \"DD\"\nstart_s = 20.0\n",
+    );
+    paint(&mut reopened(&dir.join("du.wav")));
+    let named = recorded(&dir);
+    assert_eq!(named[0], of("dd.wav", "DD"));
+    assert!(named[1..].iter().all(|r| r.0 == "du.wav"), "{named:?}");
+    // Where the session file lists one recording it is named nowhere, so
+    // builds from before this one read it.
+    let one = base.join("one");
+    std::fs::create_dir_all(&one).unwrap();
+    let text = "[[recording]]\nfile = \"du.wav\"\nposition = \"DU\"\n";
+    std::fs::write(one.join(MANIFEST), text).unwrap();
+    drop(opened_recording(&one, "du.wav", 40.0));
+    paint(&mut reopened(&one.join("du.wav")));
+    assert_eq!(recorded(&one), [of("", "DU")]);
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -1229,12 +1313,8 @@ fn cards_near_the_end(
     let mut each = Vec::new();
     for &average in averages {
         let words = says(&mut stopped, average);
-        // Opened, a silence can leave the reading at the last beat before
-        // it, with figures (2 s left).
         let same = says(&mut opened, average);
-        if !(silent && left == 2.0 && average == 10.0) {
-            assert_eq!(same, words, "{bph} {silent} {left} {average}");
-        }
+        assert_eq!(same, words, "{bph} {silent} {left} {average}");
         each.push(words);
     }
     let _ = std::fs::remove_dir_all(dir);

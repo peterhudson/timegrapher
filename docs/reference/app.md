@@ -495,7 +495,9 @@ save it whole again. If the earlier part the take held alone is
 gone too, it says "Can't be saved", and its hover gives the refusal's
 reason. Stop and quitting
 add the last seconds and close the take with no question. A save that
-fails says so, and the next is tried a minute later. A write refused
+fails says so, and the next is tried a minute later. A watch's folder, or
+the whole Watches folder, moved or deleted meanwhile is not made again:
+the save fails, and works once the folder is back (#3989). A write refused
 because the take no longer holds the sound is said once, not every
 minute, and the status bar says "Can't be saved" until the take holds it
 again (#2061). Only the new
@@ -1221,7 +1223,8 @@ due with the window hidden (#3424). A plan stops, saying why, when a
 step's input or recording fails, a Cycle ends at the Power Reserve
 Test's time limit with its Until not met (#3421), or a Positions Test or
 Dynamic Poise heard no regular beat in any position (#3870), its takes
-kept. The
+kept. It stops too, saying so, when a step's take couldn't be saved
+(#3960). The
 run file in the watch's folder notes when each step began and ended
 and which take it kept. A Cycle's Power Reserve Test keeps the true time
 from the run's wind to its first beat, the stand's first turn and any
@@ -2654,7 +2657,8 @@ can't be read (#3757).
   Positions Test table and saved takes all read it. Times are
   kept to a tenth of a second. A take saved with painting showing also
   lists the positions recorded under it, as `[[recorded]]` entries in
-  its `session.toml`, so Remove Painting works after it is opened again;
+  its `session.toml` (each with its recording's `file` where the folder
+  holds several, #3961), so Remove Painting works after it is opened again;
   readings, here and on the command line, take the positions shown.
 - On a recording opened from disk it is saved as masks are: a change
   marks it unsaved, and **Save** writes one entry per stretch in place of

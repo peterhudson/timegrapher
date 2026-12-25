@@ -1119,7 +1119,7 @@ impl Recorder {
         if log_end {
             self.log_last_block()?;
         }
-        fs::create_dir_all(parent)?;
+        crate::library::make_dir_in_place(parent)?;
         let (dest, fresh) = self.copy_dest(parent, calibre)?;
         self.flush()?;
         if self.reap(false) {

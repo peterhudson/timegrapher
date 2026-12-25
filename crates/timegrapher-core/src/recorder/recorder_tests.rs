@@ -197,6 +197,12 @@ pub(super) fn save_fixture(name: &str) -> (Recorder, PathBuf) {
     (r, base)
 }
 
+/// The takes folder of the watch in the folder `watch`, which is made.
+pub(super) fn takes_of(watch: &Path) -> PathBuf {
+    fs::create_dir_all(watch).unwrap();
+    watch.join("takes")
+}
+
 /// Wait for the closed hours to be kept as FLAC, and `session.json` to
 /// name them so.
 fn settle(r: &mut Recorder) {
@@ -588,6 +594,7 @@ fn failed_first_save_does_not_claim_a_copy_name_or_leave_a_partial_take() {
 #[test]
 fn failed_rollback_keeps_recovery_files_and_reports_their_location() {
     let (mut r, base) = save_fixture("rollback");
+    fs::create_dir(base.join("saved")).unwrap();
     let parent = base.join("saved").join("..").join("saved");
     let dest = r.save_copy(&parent, "", None).unwrap();
     let old_audio = fs::read(dest.join("audio-001.wav")).unwrap();
@@ -658,6 +665,7 @@ fn saved_copy_retains_the_callers_relative_path() {
     // No process-wide current-directory change: exercise a relative caller
     // path even when the platform's temp directory already is canonical.
     let relative = PathBuf::from(format!("tg-save-relative-{}", std::process::id()));
+    fs::create_dir_all(relative.join("saved")).unwrap();
     let parent = relative.join("saved").join("..").join("saved");
     let dest = r.save_copy(&parent, "", None).unwrap();
     assert_eq!(

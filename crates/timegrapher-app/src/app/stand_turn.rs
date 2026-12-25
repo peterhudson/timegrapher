@@ -637,6 +637,9 @@ fn run_port(
         }
     }
     let _ends = Ends(motion, flags);
+    // Let go before `_ends`: a turn asked as the thread ends is ended there,
+    // or can't be sent, which its asker is told (#3991).
+    let asks = asks;
     let mut course = Course {
         to: None,
         from: None,
@@ -1044,14 +1047,17 @@ impl TestStand {
         self.held_at = None;
         // Its return turn is under way from now, before its thread takes
         // the ask up.
-        if self.flags.lent.load(Ordering::SeqCst) && !self.ended() {
+        let back = self.flags.lent.load(Ordering::SeqCst) && !self.ended();
+        if back {
             self.motion.starts(None);
             self.back = true;
         } else {
             self.motion.let_go_of();
         }
         self.flags.held.store(false, Ordering::SeqCst);
-        self.ask(Ask::Release);
+        if !self.ask(Ask::Release) && back {
+            self.motion.ended(false);
+        }
     }
 
     /// Set Up opens on the held stand while the take goes on (#3348): its
@@ -1097,11 +1103,7 @@ impl TestStand {
     /// (#3342), which [`Self::take_details`] gives once read. False when
     /// the test has let the stand go, so nothing would read them.
     pub(super) fn ask_details(&mut self) -> bool {
-        if self.asks.is_none() {
-            return false;
-        }
-        self.ask(Ask::Details);
-        true
+        self.ask(Ask::Details)
     }
 
     /// The Details its thread read since [`Self::ask_details`], once come.
@@ -1150,17 +1152,26 @@ impl TestStand {
         }
     }
 
-    fn ask(&self, ask: Ask) {
-        if let Some(a) = &self.asks {
-            // Turning from the ask, before its thread takes it up; one
-            // asked during another turn waits for it.
-            if let Ask::Turn(stop) = &ask {
-                if !self.motion.moving() {
-                    self.motion.starts(Some(stop));
-                }
+    /// Whether its thread was there to be asked. A turn it wasn't there for
+    /// ends at once, the stand not known where (#3991).
+    fn ask(&self, ask: Ask) -> bool {
+        let Some(a) = &self.asks else {
+            return false;
+        };
+        // Turning from the ask, before its thread takes it up; one asked
+        // during another turn waits for it.
+        let starts = match &ask {
+            Ask::Turn(stop) if !self.motion.moving() => {
+                self.motion.starts(Some(stop));
+                true
             }
-            let _ = a.send(ask);
+            _ => false,
+        };
+        let sent = a.send(ask).is_ok();
+        if starts && !sent {
+            self.motion.ended(false);
         }
+        sent
     }
 
     /// Turn the watch to `stop`, outside a guided test (the Current Position

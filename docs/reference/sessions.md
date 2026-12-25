@@ -347,11 +347,13 @@ Where the app's Position Brush painted over the positions recorded, the
 session file also lists what was recorded, so the app can bring it back:
 top-level `[[recorded]]` entries, one per stretch, each with `position`
 and, as a recording's `start_s` and `end_s`, the stretch's start once
-settled and its end, in the sound's own seconds. Readings take the
+settled and its end, in the sound's own seconds. Where the session file
+lists more than one recording, each has the `file` of the recording it is
+of, as that recording's entries name it (#3961). Readings take the
 positions from the `[[recording]]` entries alone; `timegrapher session`
 reads `[[recorded]]` and ignores it. Builds from before `recorded`
 refuse a session file that has it, as they refuse any field they don't
-know.
+know; so do builds from before its `file`, where it has one.
 
 One continuous take that moved through several positions is listed once
 per position, each entry naming the same file or folder with `start_s`
