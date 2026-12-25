@@ -302,6 +302,7 @@ impl TimegrapherApp {
     /// Every file of the recording but its sound, as the take keeps them:
     /// its session file saying it has no sound, and the test's results.
     fn kept_companions(&mut self) -> Result<NamedFiles, String> {
+        self.reserve_read_now();
         let mut manifest = self.take_manifest();
         manifest.audio = Some(false);
         let result = self
@@ -784,6 +785,7 @@ impl TimegrapherApp {
         if self.moving_refuses(parent) {
             return;
         }
+        self.reserve_read_now();
         let mut manifest = self.take_manifest();
         manifest.audio = Some(false);
         let prepared = (|| -> Result<_, String> {

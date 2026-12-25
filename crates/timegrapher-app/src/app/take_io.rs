@@ -989,7 +989,7 @@ impl TimegrapherApp {
         // started this minute is given it (#1862).
         if let Err(e) = r.claim_first_copy(takes, &name) {
             self.look_at_saved_copy();
-            return self.error(format!(
+            return self.save_error(format!(
                 "Saving the recording failed\nThe take's folder couldn't be made: {e}"
             ));
         }
@@ -1035,6 +1035,7 @@ impl TimegrapherApp {
             return;
         }
         self.wait_for_so_far();
+        self.reserve_read_now();
         let metadata = self.bench.session.metadata_snapshot(self.save_metadata());
         // Prepare all required metadata before starting the saved-copy update.
         let prepared = (|| -> Result<_, String> {
@@ -1108,13 +1109,14 @@ impl TimegrapherApp {
                     streamed,
                 })
             }
-            Err(e) => self.error(format!("Saving the recording failed: {e}")),
+            Err(e) => self.save_error(format!("Saving the recording failed: {e}")),
         }
     }
 
     /// The take's results files, written beside its session.toml by both
     /// Save… and Save Analysis Only…: the positions test's, the Dynamic
-    /// Poise Test's mark and the power reserve test's, when there are.
+    /// Poise Test's mark and the power reserve test's, when there are: a save
+    /// calls [`Self::reserve_read_now`] first (#4058).
     pub(super) fn results_files(&self) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
         let about = self.guided_about();
         let mut files = Vec::new();
@@ -1224,6 +1226,11 @@ impl TimegrapherApp {
                         copy.dir.display()
                     ));
                 }
+                // Why an earlier save of it failed holds no longer (#4060).
+                let said = self.bench.keeping.save_said.take();
+                if said.is_some() && said.as_ref() == self.message.as_ref().map(|(m, _)| m) {
+                    self.message = None;
+                }
                 self.bench.keeping.save_dir = s.parent.display().to_string();
                 // A take saved with listening stopped is whole: the command
                 // the user set runs on it. A take saving into its folder as
@@ -1233,6 +1240,7 @@ impl TimegrapherApp {
                 }
                 self.read_test_again(&copy.dir, s.streamed);
                 self.bench.session.mark_saved(s.secs, copy.dir, s.metadata);
+                self.reserve_write_owed();
                 if s.rescan {
                     self.scan_library();
                 }
@@ -1295,7 +1303,7 @@ impl TimegrapherApp {
                 ));
             }
             self.bench.keeping.stream_wait = Some(Instant::now());
-            return self.error(format!(
+            return self.save_error(format!(
                 "Couldn't add the sound to {}: {e}. It is kept here, and tried again in a \
                  minute.",
                 dest.display()
@@ -1306,7 +1314,7 @@ impl TimegrapherApp {
             self.bench.keeping.stream_wait = Some(Instant::now());
         }
         self.keep_cycle_results();
-        self.error(format!("Saving the recording failed: {e}"))
+        self.save_error(format!("Saving the recording failed: {e}"))
     }
 
     /// Open Report a Problem with the sound the app has: the live
@@ -2357,6 +2365,12 @@ impl TimegrapherApp {
     pub(super) fn info_msg(&mut self, m: String) {
         applog::info(&m);
         self.say(m, false);
+    }
+
+    /// Say why the bench's take couldn't be saved, until a save of it works.
+    pub(super) fn save_error(&mut self, m: String) {
+        self.error(m);
+        self.bench.keeping.save_said = self.message.as_ref().map(|(m, _)| m.clone());
     }
 
     /// Say that a stand's failure stopped what listened, and why.

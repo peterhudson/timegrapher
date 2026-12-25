@@ -2109,6 +2109,11 @@ round has closed past it. The record marks such hours `hours_read`
 hours shown: opened, its hours are read again from the take's beats in the
 background and nothing is written into it, the pane saying "The hours kept with this
 run mix its positions, so they are left out." until they come.
+The lift angle or the masks changed after a run ends move its table with the
+cards, and a beat rate or an escapement set for the take just stopped has the
+run read again at it, its length too (#4058); its take's record follows when
+the change is saved. An opened run's table follows a lift angle or a mask
+only on show.
 A stand that can't turn the watch to the first position
 stops the test before it begins: "The Power Reserve Test stopped before
 it began" over "The stand couldn't turn the watch: {why}.", and its 0 s
@@ -3911,7 +3916,8 @@ the full sentence in the hover, saying what the figures need and, where
 it can, when reading starts: "Settling, 20 s" counting down while the watch settles
 after a move, or in a guided test's first position (no figure is shown
 in either); "Waiting for Beats" while listening with no beat heard at
-all; "Waiting for More Beats" on a card whose figure needs more beats
+all, or, where only a watch at another rate than the one set is heard,
+that rate as in Watches above (#4059); "Waiting for More Beats" on a card whose figure needs more beats
 than a short stretch holds yet ("More Beats" where those words don't
 fit at the card's size); "Waiting for Start" while a test is set up;
 "Analysing" while a recording is read; "Not Listening" when nothing is

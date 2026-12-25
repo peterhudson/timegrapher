@@ -44,6 +44,9 @@ pub(super) struct Keeping {
     /// When a save of the take last failed, until one works: a take
     /// recording into its folder tries again a minute later.
     pub(super) stream_wait: Option<Instant>,
+    /// Why the last save of it failed, as said on the status bar, until one
+    /// works ([`TimegrapherApp::save_error`]).
+    pub(super) save_said: Option<String>,
     /// Quitting once the save that ends a take recording into its folder
     /// is written.
     pub(super) close_after_save: bool,
@@ -82,6 +85,7 @@ impl Default for Keeping {
             analysis_save: None,
             saving: None,
             stream_wait: None,
+            save_said: None,
             close_after_save: false,
             let_go: None,
             after_save: Vec::new(),

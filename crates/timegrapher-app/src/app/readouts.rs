@@ -741,6 +741,12 @@ impl TimegrapherApp {
             self.rate_named().unwrap_or(fact)
         };
         if let Some(r) = r {
+            // Listening, no rate to show and another beat rate heard than
+            // the one set: no wait, as on the strip (#4059).
+            let wrong = self.rate_wrong_words(r);
+            if let Some(words) = wrong.filter(|_| r.rate_s_per_day.is_none()) {
+                return Some(words);
+            }
             // Another watch's beats, heard at another rate (#3450).
             let other = r.other_rate().filter(|_| !self.cards_masked());
             return no_beat(r).then(|| wait_words(other.unwrap_or(quiet)));
@@ -789,6 +795,33 @@ impl TimegrapherApp {
             _ => None,
         });
         named.or_else(|| self.other_rate_wanted().map(|_| measure::Wait::Analysing))
+    }
+
+    /// While listening, the beat rate the reading `r` heard where it isn't
+    /// the one set, and what to do: waiting won't read the watch (#3743).
+    /// None at a masked moment, which a position not known is too.
+    fn set_rate_wrong(&self, r: &LiveReading) -> Option<(u32, String)> {
+        let heard = r.caveats.iter().find_map(|c| match *c {
+            Caveat::SetRateDisagrees { heard } => Some(heard),
+            _ => None,
+        });
+        let reads = self.running() && !self.cards_masked();
+        let heard = heard.filter(|_| reads)?;
+        let to_do = match self.kept_running() {
+            true => RATE_KEPT.to_string(),
+            false => format!(
+                "To read it, set the beat rate to {heard} on the Calibre card, or check \
+                 that the right watch is picked there."
+            ),
+        };
+        Some((heard, to_do))
+    }
+
+    /// [`Self::set_rate_wrong`] as the cards say it in a figure's place.
+    fn rate_wrong_words(&self, r: &LiveReading) -> Option<(String, String)> {
+        let (heard, to_do) = self.set_rate_wrong(r)?;
+        let read_at = r.bph.unwrap_or_default();
+        Some((measure::Wait::OtherRate { heard, read_at }.title(), to_do))
     }
 
     /// Whether the moment the cards show is masked: the strip's newest
@@ -921,6 +954,8 @@ impl TimegrapherApp {
                 timegrapher_core::measure::FINDING_TITLE.to_string(),
                 timegrapher_core::measure::finding_text(self.bench.take.average_s),
             )
+        } else if let Some(words) = r.as_ref().and_then(|r| self.rate_wrong_words(r)) {
+            words
         } else if let Some(w) = self.rate_named() {
             wait_words(w)
         } else {
@@ -2480,7 +2515,11 @@ impl TimegrapherApp {
         &self,
         reading: Option<&LiveReading>,
     ) -> (String, String, Option<String>) {
-        if let Some((title, text)) = reading.and_then(|r| self.waiting(Some(r))) {
+        let named = reading.and_then(|r| self.set_rate_wrong(r));
+        // A stretch with no beat at the rate set is no wait once another is
+        // named (#4059).
+        let waits = reading.filter(|_| named.is_none());
+        if let Some((title, text)) = waits.and_then(|r| self.waiting(Some(r))) {
             return (title, text, None);
         }
         if let Some(w) = self.rate_named() {
@@ -2491,22 +2530,7 @@ impl TimegrapherApp {
             no_regular_beat,
         );
         let hover = reading.and_then(no_watch_why);
-        let named = reading.and_then(|r| {
-            r.caveats.iter().find_map(|c| match c {
-                Caveat::SetRateDisagrees { heard } => Some(*heard),
-                _ => None,
-            })
-        });
-        // Waiting won't read a watch at another rate than the one set
-        // (#3743).
-        let below = match named.filter(|_| self.running()) {
-            Some(_) if self.kept_running() => RATE_KEPT.to_string(),
-            Some(heard) => format!(
-                "To read it, set the beat rate to {heard} on the Calibre card, or check \
-                 that the right watch is picked there."
-            ),
-            None => no_watch_below(self.running()).to_string(),
-        };
+        let below = named.map_or_else(|| no_watch_below(self.running()).to_string(), |n| n.1);
         (line, below, hover)
     }
 

@@ -7,6 +7,9 @@ use super::*;
 const RESERVE_INFO_HINT: &str = "Info: the run in full, where its take is kept, the beats' \
      pauses and what the grey cells mean.";
 
+/// A run's hours to be read, here or in the background.
+pub(super) type ReadHours = Box<dyn FnOnce() -> Option<power_reserve::Results> + Send>;
+
 impl TimegrapherApp {
     /// The Power Reserve pane's toolbar: its settings, its "?" naming the
     /// position card as captioned, and its Info button pinned at the right.
@@ -476,6 +479,8 @@ impl TimegrapherApp {
     /// test's rate (else the input's), the clock measured while listening
     /// (else the input's stored correction) and the take's breaks. The
     /// chart's hours and a plan Cycle's visits read the same (Norm 246).
+    /// An opened take, or one just stopped once read whole, is on the clock
+    /// its cards are, never one left from listening (Norm 263 on #4069).
     pub(super) fn reserve_inputs(
         &self,
     ) -> Option<(
@@ -486,7 +491,9 @@ impl TimegrapherApp {
         let bph = self.bench.test.reserve.as_ref().and_then(|t| t.bph);
         let log = (self.bench.recording.live.as_ref())
             .and_then(|l| steady::log_of_at(l, bph.or(l.bph())))?;
+        let whole = self.bench.take.take_breaks.is_some() || self.stopped_take().is_some();
         let fit = (self.bench.recording.clock_track.as_ref())
+            .filter(|_| !whole)
             .and_then(|c| c.fit.clone())
             .or_else(|| self.reading_clock(log.duration_s));
         let breaks = self.reading_breaks(&log);
@@ -631,11 +638,25 @@ impl TimegrapherApp {
 
     /// The hours of a run kept before they were read over whole rounds
     /// ([`power_reserve::Results::hours_left_out`], #3430), read again
-    /// from the opened take's beats, ready for the background: none when
-    /// the pane's run has its hours.
-    pub(super) fn old_hours_reader(
-        &self,
-    ) -> Option<impl FnOnce() -> Option<power_reserve::Results> + Send + 'static> {
+    /// from the opened take's beats, ready for the background, or those of
+    /// an ended run whose lift angle, say, has changed since
+    /// ([`Self::reserve_outdated`]), read as at its end: none when the
+    /// pane's run has its hours.
+    pub(super) fn old_hours_reader(&self) -> Option<ReadHours> {
+        if self.reserve_outdated() {
+            let mut r = self.bench.test.reserve.as_ref()?.results.clone()?;
+            let (log, fit, breaks) = self.reserve_inputs()?;
+            let masked = self.bench.take.masked.clone();
+            return Some(Box::new(move || {
+                r.read_hours(&power_reserve::Sound {
+                    log: &log,
+                    clock: fit.as_ref(),
+                    breaks: &breaks,
+                    masked: &masked,
+                });
+                Some(r)
+            }));
+        }
         let mut r = (self.bench.test.reserve.as_ref()?.results.clone())
             .filter(power_reserve::Results::hours_left_out)?;
         let live = self.bench.recording.live.clone()?;
@@ -643,7 +664,7 @@ impl TimegrapherApp {
         let (take_clock, take_breaks) = (take.take_clock.clone(), take.take_breaks.clone());
         let ppm = self.bench.recording.clock.as_ref().map(|c| c.ppm);
         let masked = take.masked.clone();
-        Some(move || {
+        Some(Box::new(move || {
             let log = steady::log_masked(&live, &masked)?;
             let opened = take_breaks.is_some();
             let fit = reading_clock(take_clock.as_ref(), opened, ppm, log.duration_s);
@@ -655,7 +676,7 @@ impl TimegrapherApp {
                 masked: &masked,
             });
             Some(r)
-        })
+        }))
     }
 
     /// The test has ended: stop listening, keep the take in the watch's
@@ -702,16 +723,29 @@ impl TimegrapherApp {
     /// reads each stretch, with room in the pane for its charts and table.
     fn finish_reserve(&mut self) {
         self.reserve_stand_ends();
-        let to_true = self.to_true();
+        if let Some(e) = self.bench.test.reserve.as_ref().and_then(|t| t.ending) {
+            applog::info(&format!("power reserve test ended: {}", e.text()));
+        }
+        self.read_reserve();
+        self.keep_cycle_results();
+        // The watch ran down: its wind no longer holds (#2001).
+        let t = self.bench.test.reserve.as_ref();
+        let endings = t.map(|t| [t.results.as_ref().map(|r| r.ending), t.ending]);
+        if endings.is_some_and(|e| e.contains(&Some(power_reserve::Ending::Stopped))) {
+            self.wind_let_down();
+        }
+    }
+
+    /// The ended test's results read from the beats heard, on the settings
+    /// and masks on show.
+    pub(super) fn read_reserve(&mut self) {
+        let (to_true, read_on) = (self.to_true(), self.reserve_reads_on());
         let Some(t) = self.bench.test.reserve.as_mut() else {
             return;
         };
         // The wind each read set once a beat was heard: Stop Plan lets the
         // step go before the run ends (Walter 251 on #3291).
         let wind_s = t.wind_s;
-        if let Some(e) = t.ending {
-            applog::info(&format!("power reserve test ended: {}", e.text()));
-        }
         let mut results = t.finish(to_true).cloned();
         if let Some(r) = results.as_mut() {
             if let Some((log, fit, breaks)) = self.reserve_inputs() {
@@ -727,23 +761,16 @@ impl TimegrapherApp {
         let h = results
             .as_ref()
             .map(|r| reserve::run_h(&r.hours, false, self.bench.panes_view.reserve_series));
-        let mut stopped = false;
         if let Some(t) = self.bench.test.reserve.as_mut() {
-            stopped = [results.as_ref().map(|r| r.ending), t.ending]
-                .contains(&Some(power_reserve::Ending::Stopped));
             t.results = results;
+            t.read_on = Some(read_on);
         }
-        self.keep_cycle_results();
         if let Some(h) = h {
             grow_row(
                 &mut self.bench.panes_view.panes.tiles,
                 Pane::PowerReserve,
                 h,
             );
-        }
-        // The watch ran down: its wind no longer holds (#2001).
-        if stopped {
-            self.wind_let_down();
         }
     }
 
@@ -866,7 +893,7 @@ impl TimegrapherApp {
         let Some(t) = self.bench.test.reserve.as_mut() else {
             return;
         };
-        t.unwritten = None;
+        (t.unwritten, t.owed) = (None, false);
         let Some(r) = t.results.clone() else {
             return;
         };
