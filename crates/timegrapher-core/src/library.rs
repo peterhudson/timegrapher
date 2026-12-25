@@ -1032,6 +1032,18 @@ impl WatchEntry {
     }
 }
 
+/// A folder that looks like a watch or a take but couldn't be read: listed,
+/// never changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unread {
+    pub dir: PathBuf,
+    /// Its name, a take's after its watch's: "Pepsi, 2026-10-21 10.00 Dial
+    /// Down".
+    pub name: String,
+    /// The file and what is wrong with it.
+    pub why: String,
+}
+
 /// The library as the last scan found it.
 #[derive(Debug, Clone)]
 pub struct Library {
@@ -1041,9 +1053,7 @@ pub struct Library {
     /// The takes in `Unsorted/`, newest first, as a watch called Unsorted
     /// with an empty id (no watch has one) and no photos.
     pub unsorted: WatchEntry,
-    /// Folders that look like a watch or a take but couldn't be read, and
-    /// why: listed, never changed.
-    pub unreadable: Vec<String>,
+    pub unreadable: Vec<Unread>,
     /// Why this copy of the app can only read the library (another copy
     /// has it open, or its folder can't be written), else `None`.
     pub read_only: Option<String>,
@@ -1318,8 +1328,9 @@ impl Library {
             }
             let watch = match Watch::read(&dir) {
                 Ok(w) => w,
-                Err(e) => {
-                    self.unreadable.push(e);
+                Err(why) => {
+                    let name = file_name(&dir);
+                    self.unreadable.push(Unread { dir, name, why });
                     continue;
                 }
             };
@@ -1381,8 +1392,9 @@ impl Library {
                         }
                         take
                     }
-                    Err(e) => {
-                        self.unreadable.push(e);
+                    Err(why) => {
+                        let name = format!("{folder}, {}", file_name(&t));
+                        self.unreadable.push(Unread { dir: t, name, why });
                         continue;
                     }
                 },
