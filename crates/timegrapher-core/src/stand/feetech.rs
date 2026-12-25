@@ -244,24 +244,16 @@ const _: () = assert!(
     FRAME_BYTES > 2 && FRAME_BYTES != PRESENT_BYTES && FRAME_BYTES != register::OVERLOAD_TORQUE + 1
 );
 
-/// A correction's bits: a size of 0 to 2047 and its sign, bit 11 (the ST
-/// table, address 31).
-const CORRECTION_BITS: u16 = 0x0FFF;
-
-impl Frame {
-    /// Whether the correction is one a servo can hold.
-    pub(crate) fn holds(self) -> bool {
-        self.correction & !CORRECTION_BITS == 0
-    }
-}
-
-/// The counts a correction's word shifts the reading down by.
+/// The counts a correction's word shifts the reading down by: bits 0 to
+/// 10 its size, bit 12 2048 more of it, and bit 11 its sign (Waveshare's
+/// memory map of the ST servos, address 31: 0 to 8191; Norm 262 on #4037).
 pub(crate) fn shift_of(correction: u16) -> i32 {
-    let size = i32::from(correction & 0x07FF);
+    let half = i32::from(MID_POSITION);
+    let size = i32::from(correction & 0x07FF) + i32::from(correction >> 12 & 1) * half;
     match correction & 0x0800 {
         0 => size,
         // Half a turn is the sign alone, as the simulated servo writes it.
-        _ if size == 0 => i32::from(MID_POSITION),
+        _ if size == 0 => half,
         _ => -size,
     }
 }

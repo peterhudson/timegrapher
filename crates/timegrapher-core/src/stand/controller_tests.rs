@@ -1821,31 +1821,27 @@ fn late_replies_never_change_the_correction() {
     }
 }
 
-/// A correction no servo can hold is refused before anything is written,
-/// and the next move reads it afresh.
+/// A recentre moves the reading and the correction together, so the shaft
+/// is where it was: the bench's own figures (#3056), and a shaft at 0,
+/// whose correction of half a turn a servo may write with bit 12 (Norm
+/// 262 on #4037). A shaft turned 2 degrees is within a sag, more isn't.
 #[test]
-fn a_correction_no_servo_can_hold_is_never_written_back() {
-    let bus = sim(1000);
-    let mut c = controller(&bus);
-    let set = |w: u16| {
-        (bus.bus()).set_registers(ROTATION, register::POSITION_CORRECTION, &w.to_le_bytes());
+fn a_recentred_servo_counts_as_not_moved() {
+    let f = |position, correction| feetech::Frame {
+        correction,
+        position,
     };
-    for bad in [0x1000, 0xFFFF] {
-        set(bad);
-        let e = c.run(ROTATION, &to(1500), Pace::Turn).unwrap_err();
-        assert!(matches!(e, ControlError::BadCorrection { id: ROTATION }));
-        assert!(e
-            .to_string()
-            .contains("Switch the stand's power off and on"));
-        // Only its torque was switched off.
-        let w = writes(&bus, ROTATION);
-        assert!(
-            w.iter().all(|w| *w == (register::TORQUE_ENABLE, vec![0])),
-            "{w:?}"
-        );
+    for (before, now, same) in [
+        (f(73, 85), f(2048, 0x0F62), true),
+        (f(0, 0), f(2048, 0x1800), true),
+        (f(0, 0), f(2048, 0x0800), true),
+        (f(0, 0), f(2049, 0x1801), true),
+        (f(100, 0), f(2148, 0x1000), true),
+        (f(73, 85), f(2070, 0x0F62), true),
+        (f(73, 85), f(2071, 0x0F62), false),
+    ] {
+        assert_eq!(same_place(before, now), same, "{before:?} {now:?}");
     }
-    set(0);
-    c.run(ROTATION, &to(1500), Pace::Turn).unwrap();
 }
 
 /// What becomes of a write-back sent to the bus.

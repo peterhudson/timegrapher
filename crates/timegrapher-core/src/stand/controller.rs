@@ -182,9 +182,6 @@ pub(crate) enum ControlError {
     PastSeam,
     /// After recentring, the seam still isn't in the gap.
     SeamNotInGap { id: u8 },
-    /// The servo gave a position correction none can hold
-    /// ([`feetech::Frame::holds`]): nothing was written or moved.
-    BadCorrection { id: u8 },
     /// Its turns forgotten, the servo doesn't hold the correction written
     /// back or doesn't read as it did before (#4009): it wasn't moved.
     FrameLost { id: u8 },
@@ -231,11 +228,6 @@ impl std::fmt::Display for ControlError {
             ControlError::SeamNotInGap { id } => write!(
                 f,
                 "servo on bus ID {id}: recentring didn't put its encoder's seam in the gap"
-            ),
-            ControlError::BadCorrection { id } => write!(
-                f,
-                "servo on bus ID {id} gave a position correction no servo can hold, so it wasn't \
-                 moved. Switch the stand's power off and on, then try again"
             ),
             ControlError::FrameLost { id } => write!(
                 f,
@@ -806,9 +798,8 @@ impl Controller {
     /// it was left.
     ///
     /// The correction is read with the position in one reply that no
-    /// other's can pass for, and one no servo can hold is never written
-    /// back. After, the servo must hold it and read as before, or it isn't
-    /// driven (#4009).
+    /// other's can pass for. After, the servo must hold it and read as
+    /// before, or it isn't driven (#4009).
     fn turns_known(&mut self, id: u8) -> Result<u16> {
         let present = self.read(id)?;
         let left = self.left.iter().find(|l| l.0 == id).map(|l| l.1);
@@ -819,7 +810,6 @@ impl Controller {
         let mut before = self.again(|b| b.frame(id))?.value;
         let correction = match self.kept.iter().find(|k| k.0 == id) {
             Some(k) => k.1,
-            None if !before.holds() => return Err(ControlError::BadCorrection { id }),
             None => {
                 self.kept.push((id, before.correction));
                 before.correction
