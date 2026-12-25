@@ -20,7 +20,7 @@
 
 use crate::beats::{
     detect_carried, drop_looking_back, drop_offset, median_template, median_window, track_peaks,
-    Beat, DROP_BLOCK_S, DROP_SNAP_S, PASS1_GATE_S, POST_S, PRE_S, SIDE_SOUND_GAP_S,
+    Beat, ReadOn, DROP_BLOCK_S, DROP_SNAP_S, PASS1_GATE_S, POST_S, PRE_S, SIDE_SOUND_GAP_S,
 };
 use crate::dsp::correlate;
 use crate::escapement::Escapement;
@@ -82,22 +82,21 @@ impl From<Vec<f32>> for Template {
 }
 
 impl Template {
-    /// The beats of `env` tracked on these templates
-    /// ([`crate::beats::detect_carried`]).
-    pub fn detect_after_at(
-        &self,
-        env: &[f32],
-        fs: f64,
-        bph: u32,
-        level: Option<f32>,
-        off: f64,
-    ) -> (Vec<Beat>, Option<f32>) {
-        let (beats, level, _) = self.detect_carried(env, fs, bph, level, off, None);
-        (beats, level)
+    /// The beats of `env`, `off` seconds into the take, tracked on these
+    /// templates as listening reads on once it has locked on to them
+    /// ([`crate::beats::ReadOn`]).
+    pub fn detect_after_at(&self, env: &[f32], fs: f64, bph: u32, off: f64) -> Vec<Beat> {
+        let on = ReadOn {
+            off,
+            locked: true,
+            ..Default::default()
+        };
+        detect_carried(env, fs, bph, self, on).0
     }
 
-    /// [`Template::detect_after_at`] with the watch's line carried from an
-    /// earlier read, and the line this read leaves
+    /// The beats of `env`, `off` seconds into a file, tracked on these
+    /// templates, with the level and the watch's line carried from an
+    /// earlier read, and those this read leaves
     /// ([`crate::beats::detect_carried`]).
     pub(crate) fn detect_carried(
         &self,
@@ -108,7 +107,13 @@ impl Template {
         off: f64,
         carried: Option<crate::beats::Carried>,
     ) -> (Vec<Beat>, Option<f32>, Option<crate::beats::Carried>) {
-        detect_carried(env, fs, bph, self, level, off, carried)
+        let on = ReadOn {
+            off,
+            level,
+            carried,
+            locked: false,
+        };
+        detect_carried(env, fs, bph, self, on)
     }
 }
 
@@ -207,7 +212,7 @@ fn detect_looking_back(
         late,
         track,
     };
-    let (beats, level, line) = detect_carried(env, fs, bph, &template, None, 0.0, None);
+    let (beats, level, line) = detect_carried(env, fs, bph, &template, ReadOn::default());
     // Pass 2 lines the beats up more closely than the maxima did, so a
     // template rebuilt from its beats is sharper for the final pass. It is
     // the watch's sound, so it is cut from every beat the track took as
@@ -231,7 +236,11 @@ fn detect_looking_back(
         track,
         ..template
     };
-    let (beats, level, line) = detect_carried(env, fs, bph, &template, None, 0.0, line);
+    let on = |carried| ReadOn {
+        carried,
+        ..Default::default()
+    };
+    let (beats, level, line) = detect_carried(env, fs, bph, &template, on(line));
     let sides = escapement
         .is_co_axial()
         .then(|| side_templates(env, fs, &beats));
@@ -242,7 +251,7 @@ fn detect_looking_back(
         sides: Some(sides),
         ..template
     };
-    let (beats, level, line) = detect_carried(env, fs, bph, &template, None, 0.0, line);
+    let (beats, level, line) = detect_carried(env, fs, bph, &template, on(line));
     done(beats, template, level, line)
 }
 
@@ -457,5 +466,43 @@ mod tests {
             .filter(|(b, w)| (b.time - **w).abs() > 1e-6)
             .count();
         assert_eq!(moved, 0);
+    }
+
+    /// A side at 0.35 of the other is good in every read on after a lock,
+    /// whichever side the read's nine beats have more of; a file's read
+    /// grades by the median alone, and a read of one side only grades
+    /// alike in both (Norm 268 on #4031).
+    #[test]
+    fn a_quiet_side_is_good_in_each_read_on_after_a_lock() {
+        let fs = 48_000.0;
+        let origin = (PRE_S * fs).round() as usize;
+        let len = origin + (crate::beats::POST_S * fs).round() as usize;
+        let shared: Vec<f32> = (0..len)
+            .map(|i| (i as f32 - origin as f32) / (0.0002 * fs as f32))
+            .map(|x| (-0.5 * x * x).exp())
+            .collect();
+        let t = Template::from(shared.clone());
+        let period = 3600.0 / 21_600.0;
+        // Which beats of a read are good, on after a lock and in a file.
+        let good = |heights: &[f32]| {
+            let mut env = vec![0f32; ((heights.len() as f64 + 1.0) * period * fs) as usize];
+            for (k, h) in heights.iter().enumerate() {
+                let start = ((k as f64 + 1.0) * period * fs).round() as usize - origin;
+                for (e, v) in env[start..].iter_mut().zip(&shared) {
+                    *e += h * v;
+                }
+            }
+            let locked = t.detect_after_at(&env, fs, 21_600, 0.0);
+            let file = t.detect_carried(&env, fs, 21_600, None, 0.0, None).0;
+            [locked, file].map(|b| b.iter().map(Beat::is_good).collect::<Vec<_>>())
+        };
+        let turns = |a: f32, b: f32| [a, b, a, b, a, b, a, b, a];
+        let (all, loud) = (
+            vec![true; 9],
+            (0..9).map(|k| k % 2 == 0).collect::<Vec<_>>(),
+        );
+        assert_eq!(good(&turns(1.0, 0.35)), [all.clone(), loud]);
+        assert_eq!(good(&turns(0.35, 1.0)), [all.clone(), all]);
+        assert_eq!(good(&[1.0]), [vec![true], vec![true]]);
     }
 }
