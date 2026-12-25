@@ -2592,7 +2592,7 @@ impl TimegrapherApp {
             || timegrapher_core::beats::no_regular_beat_text(None, None),
             no_regular_beat,
         );
-        let hover = reading.and_then(no_watch_why);
+        let hover = reading.and_then(LiveReading::no_watch_why);
         let below = named.map_or_else(|| no_watch_below(self.running()).to_string(), |n| n.1);
         (line, below, hover)
     }
@@ -3329,21 +3329,12 @@ pub(super) fn beats_were_regular(r: &LiveReading) -> bool {
 
 /// The hover under a no-watch reading's title: core's reason, then why
 /// that reason, and no other, means no watch (core's
-/// `NoWatchReason::why_text`, #2119). Beats regular but too short to read
+/// [`LiveReading::no_watch_why`], #2119). Beats regular but too short to read
 /// are not scattered, so that reason stands alone (Hugh on #2311).
 pub(super) fn no_watch_hover(r: &LiveReading) -> String {
     let said = no_regular_beat(r);
-    match no_watch_why(r) {
+    match r.no_watch_why() {
         Some(why) => format!("{said}.\n\n{why}"),
         None => format!("{said}."),
     }
-}
-
-/// Why `r`'s own no-watch reason means no watch (core's
-/// `NoWatchReason::why_text`, #2119): the cards' hover after the sentence
-/// and the strip's no-watch card's hover.
-fn no_watch_why(r: &LiveReading) -> Option<String> {
-    measure::no_watch_reason_in(&r.caveats)
-        .unwrap_or_default()
-        .why_text()
 }

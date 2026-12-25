@@ -1098,7 +1098,10 @@ were regular, but no run of them lasted the 10 s a reading needs)**
 locked on and the rate was only guessed, a scatter of 0.35% of a beat or
 more shows **No regular beat found (the beat rate was only guessed, and
 the beats found are too uneven to tell from noise)** (core's
-`NoWatchReason::RateGuessed`, #3894). When nothing in the take has
+`NoWatchReason::RateGuessed`, #3894). With no beat rate and beats found,
+the hover ends with what helps, whichever the reason: "If a watch is
+running, set its beat rate, or bring the microphone closer." (#4143).
+When nothing in the take has
 had a regular beat after its first few seconds, the strip shows the
 sounds that might be beats as faint dots, under the line **No regular
 beat found yet. The faint dots are sounds that might be beats.** Once
@@ -2031,7 +2034,8 @@ first, Keep Measuring the default, then ends the test, keeping the run so
 far. The run ends at the last beat heard before 10 minutes with none
 (a beat heard is one matching the beat's sound with a quality over 0.4,
 in a run of at least eight such beats each within one and a half beats of
-the last, so a lone click is not the watch); beats that come back sooner
+the last, or, where one side is silent, each two beats after the last to
+within 2% of a beat, so a lone click is not the watch; #4134); beats that come back sooner
 join the run, and each silence of 30 s or more inside it is counted as a
 stop on the way. Silence is counted over sound listened to: seconds the
 app lost (the computer asleep, an input stall) are none of it (core

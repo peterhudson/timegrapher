@@ -41,6 +41,7 @@ fn an_old_cycled_runs_hours_are_read_again_never_shown() {
     let heard = Heard {
         first_s: Some(0.0),
         last_s: Some(99.0),
+        one_side: false,
         pauses: Vec::new(),
         lost: Vec::new(),
     };
@@ -102,6 +103,7 @@ fn a_run_kept_before_with_sound_lost_reads_as_one_kept_now() {
         let heard = Heard {
             first_s: Some(0.0),
             last_s: Some(99.0 + lost_s),
+            one_side: false,
             pauses: Vec::new(),
             lost: Vec::new(),
         };

@@ -2508,6 +2508,45 @@ fn a_take_read_at_a_guessed_rate_says_so_on_every_pane() {
     assert!(!strip.contains("No Beats"), "{strip}");
 }
 
+/// A watch too quiet for its beats to be told from noise, on Auto: they
+/// were found and counted, so the cards say why there are no figures, by
+/// whichever reason, and what helps (Walter 303, #4143).
+#[test]
+fn a_very_quiet_watch_is_told_what_helps_not_that_no_beats_were_heard() {
+    use timegrapher_core::measure::{
+        no_watch_reason_in, NoWatchReason, GUESSED_RATE_HELP, NO_WATCH_TITLE,
+    };
+    use timegrapher_core::stream::{analyze_samples, StreamConfig};
+    let ctx = themed();
+    let mut reasons = Vec::new();
+    for (seed, snr_db) in [(1, 7.0), (2, 7.0), (3, 8.0), (4, 8.0)] {
+        let cfg = timegrapher_core::synth::SynthConfig {
+            duration_s: 12.0,
+            snr_db,
+            seed,
+            ..Default::default()
+        };
+        let sound = timegrapher_core::synth::generate(&cfg, |_| 280.0, |_| 5.0);
+        let log = analyze_samples(&sound.samples, 48_000, &StreamConfig::default());
+        let mut app = synthetic(12.0, 5.0);
+        app.bench.recording.live = Some(timegrapher_core::live::LiveAnalyzer::from_log(
+            log,
+            timegrapher_core::live::LiveConfig::default(),
+        ));
+        app.bench.results.trend.clear();
+        let r = app.card_reading().expect("a reading");
+        assert!(r.bph.is_none() && r.beats_used > 0, "seed {seed}: {r:?}");
+        reasons.extend(no_watch_reason_in(&r.caveats));
+        let (title, hover) = app.cards_unheard().expect("no figures");
+        assert_eq!(title, NO_WATCH_TITLE, "seed {seed}");
+        assert!(hover.ends_with(GUESSED_RATE_HELP), "seed {seed}: {hover}");
+        assert_eq!(hover.matches(GUESSED_RATE_HELP).count(), 1, "{hover}");
+        let text = cards_text(&app, &ctx);
+        assert!(!text.contains("No Beats"), "seed {seed}: {text}");
+    }
+    assert!(reasons.contains(&NoWatchReason::Scatter), "{reasons:?}");
+}
+
 /// After New Session no figure is shown, so the sound card's clock line
 /// a cleared take left behind isn't in the Rate card's hover; with a
 /// figure it is (Walter on #2036, #1721).

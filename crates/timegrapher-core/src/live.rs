@@ -301,16 +301,29 @@ pub fn no_beat(bph: Option<u32>, beats_used: usize) -> bool {
 impl LiveReading {
     /// Whether this reading's stretch holds no beat at all ([`no_beat`]):
     /// a beat being found holds beats, though none is fitted yet, as just
-    /// after a mask (Norm 260 on #3363). One read at a rate only guessed
-    /// gives no beat rate, but its beats were found, and its own reason
-    /// says why it has no figures (Walter 303 on #4115).
+    /// after a mask (Norm 260 on #3363). One read as no watch at a rate
+    /// only guessed gives no beat rate, but its beats were found, and its
+    /// own reason says why it has no figures (Walter 303 on #4115, #4143).
     pub fn no_beat(&self) -> bool {
-        let guessed =
-            measure::no_watch_reason_in(&self.caveats) == Some(NoWatchReason::RateGuessed);
+        let judged = measure::no_watch_reason_in(&self.caveats).is_some();
         no_beat(
-            self.bph.or(guessed.then_some(0)),
+            self.bph.or(judged.then_some(0)),
             usize::from(self.finding_beat).max(self.beats_used),
         )
+    }
+
+    /// Why this reading's no-watch reason means no watch
+    /// ([`NoWatchReason::why_text`], #2119), and at a rate only guessed
+    /// what would help ([`measure::GUESSED_RATE_HELP`], #4143).
+    pub fn no_watch_why(&self) -> Option<String> {
+        let reason = measure::no_watch_reason_in(&self.caveats).unwrap_or_default();
+        let why = reason.why_text()?;
+        Some(match self.bph {
+            None if self.beats_used > 0 && reason != NoWatchReason::RateGuessed => {
+                format!("{why} {}", measure::GUESSED_RATE_HELP)
+            }
+            _ => why,
+        })
     }
 
     /// What the figures of a reading ending in another watch's part of its
