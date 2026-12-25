@@ -807,7 +807,7 @@ const FIXED_IN_TEST: &str = "Fixed while the test runs.";
 /// what to do about it (#4021).
 const RATE_KEPT: &str =
     "An Analysis Only test keeps the beat rate it started with. Stop the test, \
-     set the beat rate and start it again.";
+     press New Test, set the beat rate and start it.";
 const NEW_SESSION_HINT: &str = "Clear everything and start again with the next watch or position. \
      Listening carries on into the new session, unless closing the kept sound fails. Unsaved \
      sound is asked about first, except a Quick Listen's, which goes without a question.";

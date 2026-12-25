@@ -3232,8 +3232,8 @@ fn results_waiting_to_be_written_follow_their_take_to_its_watch() {
 
 /// #4021: an Analysis Only test's take is read as its sound comes, at the
 /// beat rate it started with, so another isn't taken while it runs: the
-/// take opens at the rate the Bench showed. The rate Auto found is that
-/// one, so it can be set. No field takes a rate meanwhile, and neither the
+/// take opens at the rate the Bench showed. The rate Auto found can
+/// be set. No field takes a rate meanwhile, and neither the
 /// strip nor the calibre's chip asks for one: they say what to do.
 #[test]
 fn an_analysis_only_test_keeps_the_beat_rate_it_started_with() {
@@ -3264,6 +3264,11 @@ fn an_analysis_only_test_keeps_the_beat_rate_it_started_with() {
     app.watches_view.watch_open = watch;
     app.change_bph(Some(28_800));
     assert_eq!(app.bench.take.bph, Some(28_800));
+    assert!(app.message.is_none(), "{:?}", app.message);
+    // Nor back to Auto, which would find it afresh.
+    app.change_bph(None);
+    assert_eq!(app.bench.take.bph, Some(28_800));
+    assert_eq!(app.message.take().unwrap().0, RATE_KEPT);
     app.stop_listening();
     let take = kept_take(&mut app);
     let again = super::tests::reopened(&take);
