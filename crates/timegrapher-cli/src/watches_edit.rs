@@ -216,7 +216,7 @@ fn apply(w: &mut Watch, d: &Details) -> Result<(), String> {
         if name.trim().is_empty() {
             w.pick_calibre("", FromCalibre::default(), was);
         } else {
-            let c = take::calibre_named(name, &user_calibres()?).ok_or_else(|| {
+            let c = take::calibre_typed(name, &user_calibres()?)?.ok_or_else(|| {
                 format!(
                     "\"{}\" is not in the calibre table: `timegrapher calibres --search` finds \
                      its name there",

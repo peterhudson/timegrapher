@@ -564,7 +564,7 @@ fn resolved(
     let selected = if o.calibre.is_some() {
         train.resolve_with(user)?
     } else {
-        train.resolve_label_with(user)?
+        train.resolve_label_with(user)
     };
     let table = selected.calibre.as_ref();
     let table_bph = table.and_then(timegrapher_core::set_rate::calibre_rate);

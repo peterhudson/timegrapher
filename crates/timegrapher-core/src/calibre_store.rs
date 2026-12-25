@@ -515,6 +515,18 @@ impl<'a> Catalog<'a> {
             .or_else(|| calibres::find(name).map(Entry::Table))
     }
 
+    /// The calibre a person typed `name` for, as [`Self::find`] finds it:
+    /// refused where several of the table share the name
+    /// ([`calibres::shared_name`]), never picked from them (#4262). The
+    /// user's own calibre of that name is still theirs.
+    pub fn typed(&self, name: &str) -> Result<Option<Entry<'a>>, String> {
+        let found = self.find(name);
+        match found {
+            Some(Entry::Table(_)) => calibres::shared_name(name).map_or(Ok(found), Err),
+            _ => Ok(found),
+        }
+    }
+
     /// Calibres answering `query`, best first, the user's own among them.
     pub fn search(&self, query: &str) -> Vec<Entry<'a>> {
         let mut hits: Vec<(u32, Entry<'a>)> = self

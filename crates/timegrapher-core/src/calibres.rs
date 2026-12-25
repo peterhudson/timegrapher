@@ -433,15 +433,36 @@ fn without_maker<'a>(name: &'a str, c: &Calibre) -> &'a str {
     name.strip_prefix(c.maker.as_str()).unwrap_or("")
 }
 
-/// What to say when `name` is not one calibre's full name and fits
-/// others than the one [`find`] picks: their names, so the pick is never
-/// silent (#1878). None for a full name or a name only one calibre has.
-pub fn also_named_note(name: &str) -> Option<String> {
+/// Every calibre `name` names, where it is a name several share and not
+/// one's full name; none otherwise.
+fn sharing(name: &str) -> Vec<&'static Calibre> {
     let hits = named(name);
-    let (first, rest) = hits.split_first()?;
-    if rest.is_empty() || key(&first.calibre) == key(name) {
-        return None;
+    match hits.first() {
+        Some(first) if hits.len() > 1 && key(&first.calibre) != key(name) => hits,
+        _ => Vec::new(),
     }
+}
+
+/// Why a typed `name` several calibres share isn't taken: those it names,
+/// all of them, since they can differ in beat rate and lift angle (861 is
+/// Lanco's and Omega's, #4262). None for a full name or a name only one
+/// calibre has.
+pub fn shared_name(name: &str) -> Option<String> {
+    let names: Vec<&str> = sharing(name).iter().map(|c| c.calibre.as_str()).collect();
+    let (last, before) = names.split_last()?;
+    Some(format!(
+        "'{name}' names more than one calibre: {} and {last}. Give the full name of one.",
+        before.join(", ")
+    ))
+}
+
+/// What to say when the `name` a session file gives is not one calibre's
+/// full name and fits others than the one [`find`] picks: their names, so
+/// the pick is never silent (#1878). None for a full name or a name only
+/// one calibre has.
+pub fn also_named_note(name: &str) -> Option<String> {
+    let hits = sharing(name);
+    let (first, rest) = hits.split_first()?;
     let shown: Vec<&str> = rest.iter().take(3).map(|c| c.calibre.as_str()).collect();
     let others = match (shown.as_slice(), rest.len() - shown.len()) {
         ([one], 0) => (*one).to_string(),
@@ -673,6 +694,23 @@ mod tests {
         );
         assert!(also_named_note(&all[0].calibre).is_none());
         assert_eq!(find("2824-2").unwrap().calibre, "ETA 2824-2");
+    }
+
+    /// A typed name several calibres share is refused with every one it
+    /// names (#4262); a full name, or a short one only one has, is not.
+    #[test]
+    fn a_shared_name_lists_every_calibre_it_names() {
+        assert_eq!(
+            shared_name("861").unwrap(),
+            "'861' names more than one calibre: Lanco 861 and Omega 861. Give the full name of one."
+        );
+        let many = shared_name("520").unwrap();
+        for c in named("520") {
+            assert!(many.contains(&c.calibre), "{many}");
+        }
+        for one in ["Omega 861", "ETA 2732", "2824-2", "No Such 1", ""] {
+            assert_eq!(shared_name(one), None, "{one}");
+        }
     }
 
     #[test]
