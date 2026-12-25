@@ -136,7 +136,16 @@ impl TimegrapherApp {
     /// tab, the take's folder or file name, or the plan whose run is open
     /// there (#3437).
     pub(super) fn tab_name(&self, i: usize) -> String {
-        let b = self.bench_at(i);
+        self.name_of_tab(self.bench_at(i))
+    }
+
+    /// The tab name of the bench on show, or of the one the app works on
+    /// now ([`Self::with_bench`]).
+    pub(super) fn own_tab_name(&self) -> String {
+        self.name_of_tab(&self.bench)
+    }
+
+    fn name_of_tab(&self, b: &bench::Bench) -> String {
         if !b.take_only {
             return self.station_title(b.station);
         }

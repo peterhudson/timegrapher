@@ -222,6 +222,7 @@ impl TimegrapherApp {
         if let Some(e) = failed.first() {
             let m = format!("Couldn't keep a saved hour as FLAC, so it stays a WAV: {e}");
             self.message = Some((m, true));
+            self.message_from = None;
         }
         self.read_library();
     }

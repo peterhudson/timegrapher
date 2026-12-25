@@ -390,6 +390,7 @@ pub(crate) struct Read {
     /// ([`timegrapher_core::heard_read::HeardRead`]).
     pub time_out: Vec<(f64, f64)>,
     pub unread_s: f64,
+    pub lock_rate: Option<f64>,
 }
 
 impl Read {
@@ -402,6 +403,7 @@ impl Read {
         LongConfig {
             wheels,
             unread_s: self.unread_s,
+            lock_rate: self.lock_rate,
             ..Default::default()
         }
     }
@@ -690,6 +692,7 @@ fn read_with(
         wind_h: None,
         time_out,
         unread_s,
+        lock_rate: None,
     })
 }
 
@@ -857,6 +860,7 @@ fn read_take(
         wind_h,
         time_out: read.time_out,
         unread_s: read.unread_s,
+        lock_rate: read.lock_rate,
     })
 }
 

@@ -204,6 +204,8 @@ pub struct GapWatch {
     /// then the line before the drop stays, so a rise that comes with the
     /// drop (a suspend) is still judged (#1051).
     relog: bool,
+    /// When the last block let through came.
+    let_at: Option<SystemTime>,
 }
 
 /// What [`GapWatch`] holds back after a rise, in stream order: a block,
@@ -245,6 +247,7 @@ impl GapWatch {
             held: Vec::new(),
             glitched: false,
             relog: false,
+            let_at: None,
         }
     }
 
@@ -295,6 +298,12 @@ impl GapWatch {
         !self.held.is_empty()
     }
 
+    /// While it holds blocks back, when the last one let through came: the
+    /// sound taken in goes no further, whatever was lost since (#4003).
+    pub fn held_since(&self) -> Option<SystemTime> {
+        self.let_at.filter(|_| self.holds())
+    }
+
     /// The blocks still held back, at the end of the input, judged on the
     /// blocks there are, as the clock log's last entries are.
     pub fn finish(&mut self) -> Vec<Live> {
@@ -330,6 +339,7 @@ impl GapWatch {
             self.line = Some((off, b.at));
             self.relog = false;
         }
+        self.let_at = Some(b.at);
         out.push(Live::Block(b));
     }
 

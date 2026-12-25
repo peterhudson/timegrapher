@@ -139,36 +139,40 @@ fn text(v: f64, r: &Reading) -> String {
 /// The sparkline's facts in a line, for its hover: "Last 60 s: −46.9 to
 /// −42.1 s/d, now −44.9 s/d". `None` with fewer than two figures.
 pub fn facts(points: &[Option<[f64; 2]>], r: &Reading) -> Option<String> {
+    let now = points.iter().flatten().last()?[1];
+    Some(format!("{}, now {}", span_facts(points, r)?, text(now, r)))
+}
+
+/// [`facts`] with no figure for now, where the card has none: "Last 60 s:
+/// 243° to 251°" (#3992).
+fn span_facts(points: &[Option<[f64; 2]>], r: &Reading) -> Option<String> {
     let vs: Vec<f64> = points.iter().flatten().map(|p| p[1]).collect();
     if vs.len() < 2 {
         return None;
     }
     let lo = vs.iter().copied().fold(f64::INFINITY, f64::min);
     let hi = vs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let now = *vs.last()?;
     let range = format!(
         "{} to {}",
         figure(lo, None, r.digits, r.signed),
         text(hi, r)
     );
-    Some(format!(
-        "Last {SPAN_S} s: {}, now {}",
-        true_minus(&range),
-        text(now, r)
-    ))
+    Some(format!("Last {SPAN_S} s: {}", true_minus(&range)))
 }
 
 /// Draw the sparkline of `trend` in `rect`, at `place`, in `colour`, with
-/// its facts in the hover. Nothing with fewer than two figures.
+/// its facts in the hover, a figure for now among them only where the card
+/// has one (`now`). Nothing with fewer than two figures.
 pub fn draw(
     ui: &mut egui::Ui,
     rect: Rect,
     place: Place,
-    trend: &[TrendReading],
+    (trend, now): (&[TrendReading], bool),
     r: &Reading,
     colour: Color32,
 ) {
     let pts = points(trend, r);
+    let facts = if now { facts } else { span_facts };
     let (Some((lo, hi)), Some(facts)) = (scale(&pts, r.least), facts(&pts, r)) else {
         return;
     };
@@ -259,6 +263,11 @@ mod tests {
         assert_eq!(
             facts(&pts, &RATE).as_deref(),
             Some("Last 60 s: −46.9 to −42.1 s/d, now −44.9 s/d")
+        );
+        // With no figure on the card, none for now (#3992).
+        assert_eq!(
+            span_facts(&pts, &RATE).as_deref(),
+            Some("Last 60 s: −46.9 to −42.1 s/d")
         );
         // A steady watch: a scale of at least 2 s/d about its middle.
         let steady = [at(1.0, Some(3.0)), at(2.0, Some(3.2))];

@@ -149,7 +149,7 @@ impl TimegrapherApp {
                          The test carries on, and its take is still kept when it ends."
                     );
                     applog::error(&m);
-                    self.message = Some((m, true));
+                    self.say(m, true);
                 }
                 self.bench.recording.kept_live.said = failed;
             }

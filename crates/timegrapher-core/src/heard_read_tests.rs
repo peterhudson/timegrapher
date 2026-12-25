@@ -442,3 +442,44 @@ fn a_pause_is_no_beats_missed_on_a_clock_or_not() {
         assert!((listed - on_clock).abs() < 1e-3, "{listed} {on_clock}");
     }
 }
+
+/// A lock near the edge of a standard rate's reach is judged on the sound
+/// card's clock, as `session` judges it, whatever clock the runs are
+/// joined on (#4012).
+#[test]
+fn a_joined_lock_is_judged_on_the_cards_own_clock() {
+    let steady = |rate: f64| {
+        let s = Scenario {
+            name: "steady",
+            summary: "",
+            expect: "",
+            finds: &[],
+            duration_s: 300.0,
+            rate: Box::new(move |_| rate),
+            amplitude: Box::new(|_| 270.0),
+            beat_error: Box::new(|_| 0.4),
+        };
+        beat_log(&s, 7)
+    };
+    // The card's 80 ppm is 6.9 s/d: over the reach, and back under it.
+    for (rate, ppm, off) in [(997.0, 80.0, false), (1003.0, -80.0, true)] {
+        let log = steady(rate);
+        assert_eq!(crate::analysis::lock_off_standard(None, &log), off);
+        for clock in [None, Some(ClockFit::fixed(ppm, 300.0))] {
+            let runs = Stretches {
+                at: vec![()],
+                read: vec![(20.0, 300.0)],
+                holes: Vec::new(),
+            };
+            let (none, masked) = (Vec::new(), Vec::new());
+            let r = heard_read(log.clone(), none, masked, Some(&runs), None, clock.as_ref());
+            let cfg = crate::longterm::LongConfig {
+                lock_rate: r.lock_rate,
+                ..Default::default()
+            };
+            let of =
+                |cfg| crate::longrun::read_take(&r.log, clock.as_ref(), &r.breaks, true, None, cfg);
+            assert_eq!(of(&cfg).rate_withheld(), off, "{rate} s/d, {clock:?}");
+        }
+    }
+}
