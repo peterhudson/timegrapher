@@ -320,6 +320,24 @@ fn a_narrow_pane_puts_the_charts_over_the_table() {
     assert!(rate.bottom() < row.top(), "{rate:?} over {row:?}");
 }
 
+/// Too narrow for the table too, the bar along the pane's foot is under
+/// the rows, never over one (#3908).
+#[test]
+fn the_bar_at_the_foot_is_never_over_a_row() {
+    let size = egui::vec2(400.0, 700.0);
+    let over = Some(egui::pos2(200.0, 600.0));
+    let (_, out, _) = drawn(&halves(), size, over, true);
+    let rows = (out.shapes.iter())
+        .find(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == "Average"))
+        .expect("a table")
+        .clip_rect;
+    let bar = out.shapes.iter().any(|c| match &c.shape {
+        egui::Shape::Rect(r) => r.rect.top() >= rows.bottom() && r.rect.width() > 40.0,
+        _ => false,
+    });
+    assert!(bar, "no bar under the rows, which end at {}", rows.bottom());
+}
+
 /// The averages' names on every chart, at the narrowest pane that still
 /// puts the charts beside the table (320 pt of chart, about) and at 1280:
 /// no two overlap, where three averages within a name's width of each

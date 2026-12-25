@@ -446,7 +446,7 @@ impl TimegrapherApp {
             _ => (Vec::new(), false),
         };
         self.want_take_readings(e, ui.ctx());
-        let keeping = self.bench.keeping.take_keep.as_ref().map(|(t, job)| {
+        let keeping = self.bench.keeping.take_keep.as_ref().map(|(t, _, job)| {
             let read = f64::from_bits(job.progress.load(std::sync::atomic::Ordering::Relaxed));
             (
                 t.as_path(),
@@ -958,7 +958,7 @@ impl TimegrapherApp {
             .keeping
             .take_keep
             .as_ref()
-            .is_some_and(|(t, _)| t == take)
+            .is_some_and(|(t, ..)| t == take)
         {
             return person(
                 "This take's sound is already being removed. Wait for it to finish, or press \
@@ -1287,7 +1287,7 @@ impl TimegrapherApp {
                 ))
             }
         };
-        let total_s = plan.total_s;
+        let (total_s, stamp) = (plan.total_s, plan.stamp.clone());
         let software = report::software();
         let (tx, rx) = std::sync::mpsc::channel();
         let progress = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
@@ -1315,6 +1315,7 @@ impl TimegrapherApp {
         });
         self.bench.keeping.take_keep = Some((
             take,
+            stamp,
             AnalysisSave {
                 rx,
                 progress,
@@ -1347,7 +1348,7 @@ impl TimegrapherApp {
 
     /// The kept analysis, once written, put in its take's place.
     pub(super) fn poll_take_keep(&mut self) {
-        let Some((_, job)) = &self.bench.keeping.take_keep else {
+        let Some((.., job)) = &self.bench.keeping.take_keep else {
             return;
         };
         let done = match job.rx.try_recv() {
@@ -1356,12 +1357,12 @@ impl TimegrapherApp {
             Err(TryRecvError::Disconnected) => Err("it stopped part way".into()),
         };
         // Its outcome taken, the job has nothing left to clean up.
-        let Some((take, _)) = self.bench.keeping.take_keep.take() else {
+        let Some((take, stamp, _)) = self.bench.keeping.take_keep.take() else {
             return;
         };
         let before = folder_size(&take);
         let placed = match (done, &mut self.library) {
-            (Ok(kept), Ok(Some(l))) => l.put_kept(&take, &kept),
+            (Ok(kept), Ok(Some(l))) => l.put_kept(&take, &kept, &stamp),
             (Ok(kept), _) => {
                 let _ = std::fs::remove_dir_all(&kept);
                 Err("the Watches folder is no longer open".into())
@@ -1399,8 +1400,10 @@ impl TimegrapherApp {
         // outside the Watches folder stays, as it was measured, to be kept
         // in the watch picked (#1966). A take heard here and stopped is
         // the one its session saved into: it is on show as much as a
-        // take opened (#3104).
-        let shown = self.take_on_show().or_else(|| self.take_held());
+        // take opened (#3104). So is one whose read failed: the next beat
+        // rate brings it back (#4061).
+        let shown = (self.take_on_show().or_else(|| self.take_held()))
+            .or_else(|| self.bench.take_not_read());
         let elsewhere = shown.is_some_and(|t| {
             let of = match &self.library {
                 Ok(Some(l)) => l.owner_of(&t).map(|e| e.watch.id.clone()),
@@ -1483,6 +1486,16 @@ impl TimegrapherApp {
         if self.pick_refused("Unsorted Takes") {
             return;
         }
+        // A take whose read failed goes, asked about first where its marks
+        // aren't saved: the next beat rate would read it again with Quick
+        // Listen's settings (#4061).
+        if self.bench.take_not_read().is_some() {
+            if self.needs_save_confirmation() {
+                self.confirm = Some(Confirm::PickWatch(None));
+                return;
+            }
+            self.new_session();
+        }
         // A watch's take on show, all of it saved, is put away: Unsorted
         // Takes starts again from Quick Listen's settings.
         let watch_take = self.watches_view.watch_open.is_some()
@@ -1506,7 +1519,8 @@ impl TimegrapherApp {
 
     /// A beat rate picked, or Auto. A take on show is read again at it,
     /// with the settings and masks as they are now, since its readings
-    /// were worked out at the old one; one opening is read at it anyway.
+    /// were worked out at the old one; one opening is read at it anyway. One
+    /// whose last read failed is read again too (#4061).
     pub(super) fn change_bph(&mut self, bph: Option<u32>) {
         // Its take is read at the rate it started with as its sound comes,
         // and there is no sound to read again (#4021). The rate Auto found
@@ -1517,7 +1531,7 @@ impl TimegrapherApp {
         }
         self.bench.take.auto_picked = bph.is_none();
         let shown = (!self.running() && !self.bench.recording.opening)
-            .then(|| self.take_on_show())
+            .then(|| self.take_on_show().or_else(|| self.bench.take_not_read()))
             .flatten();
         if !self.set_live_bph(bph) || shown.is_some() {
             self.bench.recording.anchor = None;
@@ -1534,8 +1548,10 @@ impl TimegrapherApp {
     pub(super) fn read_on_show_again(&mut self, take: &Path) {
         let masked = self.bench.take.masked.clone();
         let was = self.bench.take.carried_positions.clone();
-        // Still opening, it has none yet: the reading takes its file's.
-        if was.is_some() || self.bench.recording.batch.is_none() {
+        // Still opening, or its read failed, it has none yet: the reading
+        // takes its file's.
+        let none_yet = self.bench.recording.batch.is_some() || self.bench.take_not_read().is_some();
+        if was.is_some() || !none_yet {
             self.bench.take.carried_positions = Some((
                 self.positions_now(),
                 self.bench.take.opened_positions.clone(),

@@ -826,8 +826,10 @@ impl TimegrapherApp {
             nothing,
         ) {
             if let Some(file) = self.positions_csv_file(ui.ctx()) {
-                let d =
-                    guided::csv_dialog(guided::Kind::Positions, &about.watch, &self.guided_dir());
+                let kind = guided::Kind::Positions;
+                let take = self.test_take_name(kind);
+                let dir = self.guided_dir();
+                let d = guided::csv_dialog(kind, &about.watch, take.as_deref(), &dir);
                 self.save_text_as(d, "the Positions Test", file);
             }
         }
@@ -949,6 +951,17 @@ impl TimegrapherApp {
         self.bench.test.positions_take && self.bench.test.guided.is_none() && !self.running()
     }
 
+    /// The name of the take the test of this `kind` on show is in, which
+    /// starts with when it began: as saved, or as opened; before it is
+    /// saved, the test's own start, named the same way.
+    pub(super) fn test_take_name(&self, kind: guided::Kind) -> Option<String> {
+        let saved = (self.bench.session.saved_to().map(Path::to_path_buf))
+            .or_else(|| self.take_on_show())
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
+        let test = self.bench.test.guided.as_ref().filter(|t| t.kind == kind);
+        saved.or_else(|| test.map(guided::began_name))
+    }
+
     /// Save as Text…: the plain-text report (core `text_report`) of the
     /// test of this `kind`, an opened 24 hour half's `saved_test` results,
     /// or an opened take's `kept` readings, to a file the person picks:
@@ -961,36 +974,18 @@ impl TimegrapherApp {
         kept: Option<&[timegrapher_core::session::Reading]>,
     ) {
         let dir = self.guided_dir();
-        // The take's name, which starts with when it began: as saved, or
-        // as opened; before it is saved, the test's own start, named the
-        // same way.
-        let saved = self
-            .bench
-            .session
-            .saved_to()
-            .map(Path::to_path_buf)
-            .or_else(|| self.take_on_show())
-            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
+        let take = self.test_take_name(kind);
+        let take = take.as_deref();
         let lift_known = self.lift_known();
         let test = self.bench.test.guided.as_ref().filter(|t| t.kind == kind);
         let text = match (test, saved_test, kept) {
-            (Some(t), ..) => {
-                let take = saved.unwrap_or_else(|| guided::began_name(t));
-                guided::report_text(t, about, lift_known, Some(&take))
-            }
-            (None, Some(s), _) => Some(guided::saved_report_text(
-                s,
-                about,
-                lift_known,
-                saved.as_deref(),
-            )),
-            (None, None, Some(k)) => {
-                guided::kept_report_text(k, kind, about, lift_known, saved.as_deref())
-            }
+            (Some(t), ..) => guided::report_text(t, about, lift_known, take),
+            (None, Some(s), _) => Some(guided::saved_report_text(s, about, lift_known, take)),
+            (None, None, Some(k)) => guided::kept_report_text(k, kind, about, lift_known, take),
             _ => None,
         };
         let Some(text) = text else { return };
-        let d = guided::text_dialog(kind, &about.watch, &dir);
+        let d = guided::text_dialog(kind, &about.watch, take, &dir);
         self.save_text_as(d, "the text report", text);
     }
 

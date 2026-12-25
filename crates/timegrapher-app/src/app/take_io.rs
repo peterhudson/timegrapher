@@ -616,11 +616,14 @@ impl TimegrapherApp {
     }
 
     /// Keep the existing sound threshold; metadata edits have no duration.
+    /// A saved take whose run is still to be read again asks too: letting it
+    /// go would leave the take without it (#4087).
     pub(super) fn needs_save_confirmation(&self) -> bool {
         self.bench.session.recording_fault().is_some()
             || !self.quick_unsaved()
                 && (self.more_than_seconds_unsaved() || self.metadata_unsaved())
             || self.marks_unsaved()
+            || self.saved_run_waits()
     }
 
     /// Ask before quitting about the next tab that would lose something and
@@ -851,7 +854,7 @@ impl TimegrapherApp {
             return Some("this take is being copied into a watch. Save again once that is done.");
         }
         let kept = k.take_keep.as_ref();
-        kept.is_some_and(|(t, _)| shares_marks(t, path))
+        kept.is_some_and(|(t, ..)| shares_marks(t, path))
             .then_some("this take's sound is being removed. Save again once that is done.")
     }
 

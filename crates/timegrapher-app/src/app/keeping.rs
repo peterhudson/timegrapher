@@ -15,7 +15,9 @@ pub(super) struct Keeping {
     /// The watch (or Unsorted) picked before Keep in a Watch… showed the
     /// one it keeps into, put back if its question is cancelled.
     pub(super) keep_back: Option<watches_view::Picked>,
-    pub(super) take_keep: Option<(PathBuf, AnalysisSave)>,
+    /// The take whose sound is being removed, as it was when read
+    /// ([`timegrapher_core::analysis_take::KeepPlan::stamp`]).
+    pub(super) take_keep: Option<(PathBuf, String, AnalysisSave)>,
     /// A take being copied into a watch by Keep in a Watch… (#1970).
     pub(super) take_add: Option<take_add::TakeAdd>,
     /// Where Move Library… is asking to move it to.
@@ -54,6 +56,9 @@ pub(super) struct Keeping {
     /// again ([`TimegrapherApp::quit_asks_next`]): whether what it holds may
     /// go. Not once saved, as it may hear more while others are asked about.
     pub(super) quit_answered: Option<bool>,
+    /// Don't Wait was pressed for a run still being read again, while the
+    /// question it was pressed in is up (#4087).
+    pub(super) no_wait: bool,
     /// The recording whose sound the user said may go, by its folder, and
     /// whether its take was known gone then (#3897;
     /// [`TimegrapherApp::may_let_go`]).
@@ -92,6 +97,7 @@ impl Default for Keeping {
             save_said: None,
             close_after_save: false,
             quit_answered: None,
+            no_wait: false,
             let_go: None,
             after_save: Vec::new(),
             no_sound: None,

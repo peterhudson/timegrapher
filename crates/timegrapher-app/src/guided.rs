@@ -530,6 +530,8 @@ pub struct Test {
     pub full: Option<(FullWind, f64)>,
     /// Its figures read again from its sound as saved, as it ends (#1958).
     pub saved_read: SavedRead,
+    /// What it was last read again from is its analysis alone (#2070).
+    pub from_kept: bool,
     /// When live's template built again took over (core's
     /// `LiveAnalyzer::template_switch_s`) as the positions so far were
     /// read: the beats are timed again then, so a switch since reads them
@@ -597,16 +599,13 @@ pub enum SavedRead {
     /// Finished, its figures the listening's until its take is saved and
     /// read again: as it ends, or once its masks change.
     Pending,
-    /// Being read again from its sound.
+    /// Being read again from its take.
     Reading,
     /// Read again: its figures are the take's as saved.
     Read,
     /// It couldn't be read again, and why: its figures are the
     /// listening's.
     Failed(String),
-    /// Its take was kept by Save Analysis Only, with no sound to read it
-    /// again from: its figures are the listening's (#2070).
-    NoSound,
 }
 
 impl Test {
@@ -642,6 +641,7 @@ impl Test {
             began_unix: unix_now(),
             full: None,
             saved_read: SavedRead::NotRead,
+            from_kept: false,
             read_after_switch: None,
             read_ppm: None,
             names: Default::default(),
@@ -1400,7 +1400,7 @@ impl Test {
     pub fn listened(&self) -> bool {
         matches!(
             self.saved_read,
-            SavedRead::Pending | SavedRead::Reading | SavedRead::Failed(_) | SavedRead::NoSound
+            SavedRead::Pending | SavedRead::Reading | SavedRead::Failed(_)
         )
     }
 
@@ -1428,12 +1428,6 @@ impl Test {
                 "These are the figures heard while listening: the saved take couldn't be \
                  analysed again ({why}). Opened again, the take may read differently."
             )),
-            SavedRead::NoSound => Some(
-                "These are the figures heard while listening: the take was saved without its \
-                 sound, so it couldn't be analysed again. Opened again, the take may read \
-                 differently."
-                    .to_string(),
-            ),
             SavedRead::NotRead | SavedRead::Pending | SavedRead::Read => None,
         }
     }
@@ -2697,10 +2691,30 @@ fn earlier_line(full: &FullWind) -> String {
     parts.join(" · ")
 }
 
+/// The least height left under a held banner: the table's headings and a
+/// few of its rows.
+const UNDER_BANNER_H: f32 = 160.0;
+
+/// Whether the pane is tall enough to hold the banner over what scrolls,
+/// by the banner's height as last drawn, kept at `id`. A little less will
+/// do for one held already: its height can change as it goes in and out of
+/// what scrolls, and must not send it back.
+fn banner_held(ui: &egui::Ui, id: egui::Id) -> bool {
+    let was = id.with("held");
+    let (h, held) = ui.data(|d| (d.get_temp::<f32>(id), d.get_temp(was)));
+    let least = UNDER_BANNER_H - if held.unwrap_or(false) { 40.0 } else { 0.0 };
+    let held = ui.available_height() - h.unwrap_or(0.0) >= least;
+    ui.data_mut(|d| d.insert_temp(was, held));
+    held
+}
+
 /// The pane's body under its toolbar: the banner while the test runs,
-/// the table filling in as each position is measured, and with earlier
-/// results loaded, those results and both tests side by side. Returns
-/// what a button asked for.
+/// held above what scrolls, as `test_body` holds the other tests', so the
+/// next Start is in view however far the pane is scrolled (#2153, #2180),
+/// or at the top of what scrolls where the pane is too short to show the
+/// table under it ([`banner_held`]); the table filling in as each position
+/// is measured, and with earlier results loaded, those results and both
+/// tests side by side. Returns what a button asked for.
 #[allow(clippy::too_many_arguments)]
 pub fn pane(
     ui: &mut egui::Ui,
@@ -2715,12 +2729,13 @@ pub fn pane(
     note: Option<&str>,
     (card, info, shown, ready, list): (&str, bool, [bool; 3], bool, (List, &str)),
 ) -> Option<Action> {
+    let on = test.zip(phase).filter(|(t, ph)| shows_banner(t, *ph));
     // When the banner comes or goes (a test starts, stops or finishes),
     // the pane starts again from its top, not where it was scrolled.
-    let banner_on = test.zip(phase).is_some_and(|(t, ph)| shows_banner(t, ph));
     let id = ui.id().with("guided banner on");
-    let changed = ui.data(|d| d.get_temp::<bool>(id)) != Some(banner_on);
-    ui.data_mut(|d| d.insert_temp(id, banner_on));
+    let changed = ui.data(|d| d.get_temp::<bool>(id)) != Some(on.is_some());
+    ui.data_mut(|d| d.insert_temp(id, on.is_some()));
+    let banner_h = ui.id().with("guided banner height");
     // Wheel and scroll bar only, as every scroll area (#2113).
     let mut area = theme::scroll(egui::ScrollArea::both()).auto_shrink([false, false]);
     if changed {
@@ -2757,7 +2772,29 @@ pub fn pane(
         if test.is_none() && free.is_some_and(|f| f.0.none_measured()) {
             none_measured_line(ui);
         }
-        action = crate::position_lanes::beside(ui, area, &lines, |ui| body.show(ui));
+        let mut pressed = None;
+        let mut head = |ui: &mut egui::Ui| {
+            let Some((t, ph)) = on else { return };
+            let top = ui.cursor().top();
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                pressed = banner(ui, t, ph, None);
+                ui.add_space(6.0);
+            });
+            let h = ui.cursor().top() - top;
+            ui.data_mut(|d| d.insert_temp(banner_h, h));
+        };
+        let held = on.is_some() && banner_held(ui, banner_h);
+        if held {
+            head(ui);
+        }
+        let scrolled = |ui: &mut egui::Ui| {
+            if !held {
+                head(ui);
+            }
+        };
+        let asked = crate::position_lanes::beside(ui, area, &lines, scrolled, |ui| body.show(ui));
+        action = pressed.or(asked);
     });
     action
 }
@@ -2876,9 +2913,9 @@ impl Body<'_> {
         if let Some(n) = self.note {
             ui.label(RichText::new(n).color(pal.text_secondary));
         }
-        let mut action = self.tables(ui);
+        self.tables(ui);
         self.comparison(ui);
-        action = self.full_winds(ui).or(action);
+        let action = self.full_winds(ui);
         ui.add_space(10.0);
         let about = about_text_for(
             self.test,
@@ -2886,7 +2923,10 @@ impl Body<'_> {
             (self.watch, self.saved.is_some(), self.ready),
             (self.list, self.first),
         );
-        if !about.is_empty() {
+        // While Start Test waits, the note over the tables says why, not
+        // to press it (#3908).
+        let waits = self.ready && self.note.is_some() && self.earlier.is_none();
+        if !about.is_empty() && !waits {
             ui.add(egui::Label::new(RichText::new(about).color(pal.text_secondary)).wrap());
         }
         if let Some(t) = self.test {
@@ -2895,16 +2935,8 @@ impl Body<'_> {
         action
     }
 
-    /// The banner while a test runs, then this test's table, the saved
-    /// run, or the take's own table; what the banner asked for.
-    fn tables(&self, ui: &mut egui::Ui) -> Option<Action> {
-        let mut action = None;
-        if let (Some(t), Some(ph)) = (self.test, self.phase) {
-            if shows_banner(t, ph) {
-                action = banner(ui, t, ph, None);
-                ui.add_space(6.0);
-            }
-        }
+    /// This test's table, the saved run, or the take's own table.
+    fn tables(&self, ui: &mut egui::Ui) {
         if let Some(t) = self.test {
             this_test(ui, t, self.phase, self.live);
         }
@@ -2923,7 +2955,6 @@ impl Body<'_> {
             }
             _ => {}
         }
-        action
     }
 
     /// The full-wind test loaded at the start against this one, when
@@ -4046,8 +4077,8 @@ pub fn began_name(test: &Test) -> String {
 
 /// The name a test's text report and its CSV are saved under, before the
 /// extension: "Test Watch Positions Test 2026-11-13 19.17", the watch's
-/// name as a file name allows (left out with no watch), the test, and `stamp`, when it was saved
-/// ([`timegrapher_core::library::TAKE_NAME_TIME`]). One rule for both
+/// name as a file name allows (left out with no watch), the test, and `stamp`, when its take
+/// began ([`timegrapher_core::library::TAKE_NAME_TIME`]). One rule for both
 /// (Hugh on #2851).
 pub fn save_name(kind: Kind, watch: &str, stamp: &str) -> String {
     // No watch, no name for it: "Positions Test 2026-12-02 17.26".
@@ -4065,21 +4096,34 @@ pub fn save_name(kind: Kind, watch: &str, stamp: &str) -> String {
         .join(" ")
 }
 
-/// [`save_name`] now, with `ext`: "Test Watch Positions Test 2026-11-13
-/// 19.17.txt".
-pub fn save_file_name(kind: Kind, watch: &str, ext: &str) -> String {
-    let stamp = chrono::Local::now()
-        .format(timegrapher_core::library::TAKE_NAME_TIME)
-        .to_string();
+/// [`save_name`] with `ext`, "Test Watch Positions Test 2026-11-13
+/// 19.17.txt", stamped with when its `take` says it began, so one test
+/// keeps one name whenever it is saved (#3908); now where the take's name
+/// doesn't say.
+pub fn save_file_name(kind: Kind, watch: &str, take: Option<&str>, ext: &str) -> String {
+    let began = take.and_then(timegrapher_core::library::named_start);
+    let stamp = began.map_or_else(
+        || {
+            chrono::Local::now()
+                .format(timegrapher_core::library::TAKE_NAME_TIME)
+                .to_string()
+        },
+        |t| t.replace('T', " ").replace(':', "."),
+    );
     format!("{}.{ext}", save_name(kind, watch, &stamp))
 }
 
 /// The dialog for saving a test's text report, starting in `dir`, named
 /// by [`save_file_name`].
-pub fn text_dialog(kind: Kind, watch: &str, dir: &std::path::Path) -> rfd::FileDialog {
+pub fn text_dialog(
+    kind: Kind,
+    watch: &str,
+    take: Option<&str>,
+    dir: &std::path::Path,
+) -> rfd::FileDialog {
     let mut d = rfd::FileDialog::new()
         .set_title(format!("Save the {} as Text", kind.name()))
-        .set_file_name(save_file_name(kind, watch, "txt"))
+        .set_file_name(save_file_name(kind, watch, take, "txt"))
         .add_filter("Text", &["txt"]);
     if dir.is_dir() {
         d = d.set_directory(dir);
@@ -4089,10 +4133,15 @@ pub fn text_dialog(kind: Kind, watch: &str, dir: &std::path::Path) -> rfd::FileD
 
 /// The dialog for saving the test as a CSV file, starting in `dir`, named
 /// as its text report is ([`save_file_name`]) with `.csv`.
-pub fn csv_dialog(kind: Kind, watch: &str, dir: &std::path::Path) -> rfd::FileDialog {
+pub fn csv_dialog(
+    kind: Kind,
+    watch: &str,
+    take: Option<&str>,
+    dir: &std::path::Path,
+) -> rfd::FileDialog {
     let mut d = rfd::FileDialog::new()
         .set_title(format!("Save the {} as CSV", kind.name()))
-        .set_file_name(save_file_name(kind, watch, "csv"))
+        .set_file_name(save_file_name(kind, watch, take, "csv"))
         .add_filter("CSV", &["csv"]);
     if dir.is_dir() {
         d = d.set_directory(dir);

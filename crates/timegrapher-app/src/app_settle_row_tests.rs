@@ -286,8 +286,11 @@ fn a_watch_silent_since_its_settle_is_waited_for() {
         let said = words(&mut app, None, settling);
         assert!(settles(&said), "{heard} s heard, {again}: {said:?}");
         assert_eq!(said.last().unwrap(), "Settling, 1 s");
+        let strip = |a: &TimegrapherApp| a.strip_note_shown(false, &[], false, 0.0);
+        assert_eq!(strip(&app), None, "its band says Settling");
         let said = words(&mut app, None, 60);
         assert!(waits(&said), "{heard} s heard, {again}: {said:?}");
+        assert_eq!(strip(&app).as_deref(), Some("Waiting for Beats."));
         // Stopped, the settle is asked at the newest beat, as it was.
         let capture = app.bench.recording.capture.take();
         assert_eq!(app.settling_left(), app.settle_left_at(app.latest_s()));

@@ -84,18 +84,29 @@ impl Bench {
         .then(|| PathBuf::from(&self.keeping.opened_path))
     }
 
+    /// The recording opened on this bench whose read failed, so nothing of
+    /// it shows, until another beat rate reads it again (#4061).
+    pub(super) fn take_not_read(&self) -> Option<PathBuf> {
+        (self.recording.input == Input::File
+            && !self.keeping.opened_path.is_empty()
+            && self.session.state() == session::State::Idle)
+            .then(|| PathBuf::from(&self.keeping.opened_path))
+    }
+
     /// The take this bench's session saved into
     /// ([`TimegrapherApp::take_held`]).
     pub(super) fn take_held(&self) -> Option<PathBuf> {
         self.session.saved_to().map(Path::to_path_buf)
     }
 
-    /// The take this bench shows or saves into, where it is the take at
+    /// The take this bench shows, saves into or is writing now, where it is the take at
     /// `path` ([`timegrapher_core::take_path::shares_marks`]), or the one
     /// take in the folder there, as opening it finds it ([`take_folder`]).
     pub(super) fn has_take(&self, path: &Path) -> Option<PathBuf> {
         let path = &take_folder(path).unwrap_or_else(|_| path.to_path_buf());
-        let mut takes = self.take_on_show().into_iter().chain(self.take_held());
+        let writing = self.keeping.saving.as_ref().map(|s| s.dest.clone());
+        let takes = [self.take_on_show(), self.take_held(), writing];
+        let mut takes = takes.into_iter().flatten();
         takes.find(|t| timegrapher_core::take_path::shares_marks(t, path))
     }
 
@@ -466,7 +477,14 @@ impl TimegrapherApp {
         let knew = self.saved_copy_gone();
         // A take recording into its folder takes its last seconds too.
         let streamed = self.streams();
+        // A Power Reserve Test under way ends here too, its run in what is
+        // saved or kept below (#4124).
+        let run = (self.bench.test.reserve.as_mut()).filter(|t| t.running());
+        let runs = run.map(|t| t.stop()).is_some();
         self.stop();
+        if runs {
+            self.finish_reserve();
+        }
         // A save being written finishes first: quitting part way would
         // leave half a take, and the sound it copies is let go below.
         // So does a take kept as its analysis alone.
@@ -480,6 +498,9 @@ impl TimegrapherApp {
         } else if !answered {
             self.save_last_seconds();
         }
+        if !answered {
+            self.wait_for_run();
+        }
         // A plan stopped by this notes its take while it is still held.
         self.finish_stop();
         self.write_stop_again();
@@ -491,6 +512,7 @@ impl TimegrapherApp {
         // offer back: on macOS, Cmd+Q and Quit in the app menu or the Dock
         // quit without the window's close being asked first, uncancellable.
         if self.exit_keeps(answered) {
+            self.keep_run_results();
             self.bench.session.keep_recording();
         } else {
             self.take_thrown_away();

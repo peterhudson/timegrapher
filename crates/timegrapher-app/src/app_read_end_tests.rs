@@ -228,3 +228,109 @@ fn a_take_read_again_keeps_its_end() {
     assert_eq!(row(&app, P::H9), read);
     assert!(!app.marks_unsaved());
 }
+
+/// A take whose read fails, at a new beat rate or as it is first opened,
+/// comes back at the next beat rate that reads, with its positions and
+/// masks, and need not be opened again (#4061). After New Session nothing
+/// is read again.
+#[test]
+fn a_take_whose_read_failed_is_read_at_the_next_beat_rate() {
+    let entries = entry("DU", "end_s = 30.0\nmasked = [[5.0, 10.0]]")
+        + &entry("CD", "start_s = 40.0\nend_s = 70.0");
+    let dir = take("failed", &entries);
+    let read = row(&reopened(&dir), P::H9);
+    // The read's thread ends without an answer, as one that panics does.
+    let fail = |app: &mut TimegrapherApp| {
+        app.bench.recording.batch.as_mut().expect("a read").rx = std::sync::mpsc::channel().1;
+        app.poll();
+        assert!(app.take_on_show().is_none(), "nothing of it shows");
+    };
+    for first in [false, true] {
+        let mut app = if first {
+            let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+            assert!(app.start_batch(&dir));
+            app
+        } else {
+            let mut app = reopened(&dir);
+            app.change_bph(Some(21_600));
+            app
+        };
+        fail(&mut app);
+        app.change_bph(Some(18_000));
+        fail(&mut app);
+        app.change_bph(Some(28_800));
+        let t = Instant::now();
+        while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(app.take_on_show().as_ref(), Some(&dir), "{first}");
+        assert_eq!(app.current_spans(), [(40.0, 70.0)], "{first}");
+        assert_eq!(row(&app, P::H9), read, "{first}");
+        assert_eq!(app.bench.take.masked, [(5.0, 10.0)], "{first}");
+        assert!(!app.marks_unsaved(), "{first}");
+        app.change_bph(Some(21_600));
+        fail(&mut app);
+        app.new_session();
+        app.change_bph(Some(28_800));
+        assert!(app.bench.recording.batch.is_none(), "{first}: let go");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A take whose read failed goes when another watch, or Unsorted Takes, is
+/// picked, as one on show goes, asked about first where its marks aren't
+/// saved: the next beat rate never brings it back under that name, at that
+/// watch's lift angle (Felix 88 on #4120).
+#[test]
+fn a_take_whose_read_failed_goes_when_another_watch_is_picked() {
+    let moved = take("picked", &entry("DU", "end_s = 60.0"));
+    let base = moved.with_extension("library");
+    let _ = std::fs::remove_dir_all(&base);
+    let mut lib = library::Library::create(&base).unwrap();
+    let mut other = library::Watch::new("Other");
+    other.lift = Some(40.0);
+    lib.add(&other).unwrap();
+    let other = lib.find("Other").unwrap().watch.id.clone();
+    let dir = lib.unsorted_dir().unwrap().join("2026-12-25 10.00 Dial Up");
+    std::fs::create_dir_all(&dir).unwrap();
+    for f in ["take.wav", MANIFEST] {
+        std::fs::copy(moved.join(f), dir.join(f)).unwrap();
+    }
+    drop(lib);
+    type Pick = fn(&mut TimegrapherApp, &str);
+    let picks: [(&str, Pick); 3] = [
+        ("the list", |a, id| a.list_pick(id.into())),
+        ("the Watch line", |a, id| {
+            a.line_pick(Some(id.into()), false)
+        }),
+        ("Unsorted Takes", |a, _| a.pick_unsorted()),
+    ];
+    for (how, pick) in picks {
+        for marked in [false, true] {
+            let mut app = reopened(&dir);
+            app.use_library(Some(base.clone()));
+            if marked {
+                app.set_masked(vec![(5.0, 10.0)]);
+            }
+            app.change_bph(Some(21_600));
+            app.bench.recording.batch.as_mut().expect("a read").rx = std::sync::mpsc::channel().1;
+            app.poll();
+            assert_eq!(app.bench.take_not_read().as_ref(), Some(&dir), "{how}");
+            pick(&mut app, &other);
+            if marked {
+                assert_eq!(app.bench.take_not_read().as_ref(), Some(&dir), "{how}");
+                let asked = app.confirm.take().unwrap_or_else(|| panic!("{how} asks"));
+                app.confirmed(asked, &egui::Context::default());
+            }
+            assert!(app.confirm.is_none(), "{how} asks once");
+            assert_eq!(app.bench.take_not_read(), None, "{how}");
+            let watch = (how != "Unsorted Takes").then_some(&other);
+            assert_eq!(app.watches_view.watch_open.as_ref(), watch, "{how}");
+            app.change_bph(Some(28_800));
+            assert!(app.bench.recording.batch.is_none(), "{how}: not read");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&moved);
+    let _ = std::fs::remove_dir_all(&base);
+}
