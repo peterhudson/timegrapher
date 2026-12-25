@@ -369,8 +369,9 @@ pub(crate) struct Read {
     pub breaks: Vec<timegrapher_core::breaks::Break>,
     /// Why the breaks are not all the take's own list's, when they are not.
     pub unlisted: Option<timegrapher_core::breaks::Unlisted>,
-    /// [`joined::positions_caveat`] of the take's session file.
-    pub positions: Option<timegrapher_core::measure::Caveat>,
+    /// [`joined::positions_caveat`] of the take's session file, and that
+    /// its positions after an hour that is gone are left out.
+    pub positions: Vec<timegrapher_core::measure::Caveat>,
     /// [`joined::pauses_unseen`] of a take read in stretches: read whole,
     /// the reading counts them itself.
     pub pauses_unseen: Option<timegrapher_core::measure::Caveat>,
@@ -683,7 +684,7 @@ fn read_with(
         clock,
         breaks,
         unlisted,
-        positions: None,
+        positions: Vec::new(),
         pauses_unseen: None,
         masked,
         stretches: None,
@@ -832,6 +833,10 @@ fn read_take(
         .as_deref()
         .and_then(|spans| joined::pauses_unseen(spans, &read.on_take, fit));
     let (log, breaks, masked, stretches) = (read.log, read.breaks, read.masked, read.runs);
+    // Read whole, its sound after the hour that is gone is read too.
+    let gone = m.placed_to_s.filter(|_| stretches.is_some());
+    let gone = gone.map(|_| timegrapher_core::measure::Caveat::SoundGone);
+    let positions = joined::positions_caveat(&m).into_iter().chain(gone);
     let name = files.first().cloned().unwrap_or_else(|| base.clone());
     let wheels = wheels_of(&m);
     let alone = files.first().filter(|_| alone).map(PathBuf::as_path);
@@ -851,7 +856,7 @@ fn read_take(
         clock,
         breaks,
         unlisted: ctx.unlisted,
-        positions: joined::positions_caveat(&m),
+        positions: positions.collect(),
         pauses_unseen,
         masked,
         stretches,
@@ -1022,7 +1027,7 @@ pub(crate) fn add_caveats(
     caveats: &mut Vec<timegrapher_core::measure::Caveat>,
     cfg: &StreamConfig,
     unlisted: Option<timegrapher_core::breaks::Unlisted>,
-    positions: Option<timegrapher_core::measure::Caveat>,
+    positions: Vec<timegrapher_core::measure::Caveat>,
     pauses_unseen: Option<timegrapher_core::measure::Caveat>,
 ) {
     use timegrapher_core::measure::{add, Caveat};
@@ -1101,7 +1106,7 @@ fn write_html(
 }
 
 /// The `clock_sources_disagree`, `breaks_unlisted`, `pauses_unseen`, `sides_by_count`,
-/// `beat_error_as_size` and `positions` caveats in core's short words
+/// `beat_error_as_size`, `positions` and `sound_gone` caveats in core's short words
 /// ([`timegrapher_core::measure::Caveat::short`]), each with its label.
 pub(crate) fn caveat_lines(
     caveats: &[timegrapher_core::measure::Caveat],
@@ -1117,6 +1122,7 @@ pub(crate) fn caveat_lines(
                 Caveat::SidesByCount { .. } => "Sides",
                 Caveat::BeatErrorAsSize => "Conditions",
                 Caveat::Positions { .. } => "Positions",
+                Caveat::SoundGone => "Positions",
                 _ => return None,
             };
             // None of their words use the lift angle or the beats found.

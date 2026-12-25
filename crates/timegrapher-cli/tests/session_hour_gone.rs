@@ -1,5 +1,5 @@
-//! `session` on a take with an hour's file gone from its middle reads no
-//! position on another's sound, and says why (#4254).
+//! `session`, `long` and `series` on a take with an hour's file gone from
+//! its middle read no position on another's sound, and say why (#4254).
 use std::process::Command;
 use timegrapher_core::audio::write_wav;
 use timegrapher_core::synth::{generate, SynthConfig};
@@ -38,20 +38,39 @@ fn a_position_after_an_hour_gone_is_left_out() {
     std::fs::write(dir.join("session.json"), about.to_string()).unwrap();
     std::fs::write(dir.join("session.toml"), toml).unwrap();
     std::fs::remove_file(dir.join("audio-002.wav")).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_timegrapher"))
-        .env("XDG_DATA_HOME", dir.join("data"))
-        .env("TIMEGRAPHER_CONFIG_DIR", dir.join("config"))
-        .args(["session", dir.to_str().unwrap(), "--json"])
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
-    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_timegrapher"))
+            .env("XDG_DATA_HOME", dir.join("data"))
+            .env("TIMEGRAPHER_CONFIG_DIR", dir.join("config"))
+            .args(args)
+            .arg(&dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let doc: serde_json::Value = serde_json::from_str(&run(&["session", "--json"])).unwrap();
     let doc = doc.get("result").unwrap_or(&doc);
     let read = doc["readings"].as_array().unwrap();
     assert_eq!(read.len(), 1, "{doc}");
     let left: Vec<_> = (doc["left_out"].as_array().unwrap().iter())
         .map(|l| l["why"].as_str().unwrap())
         .collect();
-    assert_eq!(left, ["some of the take's sound before it is gone"; 2]);
+    assert_eq!(
+        left,
+        ["some of the take's sound, before it or in it, is gone"; 2]
+    );
+    let folder = dir.join("out");
+    let long = ["long", "--out", folder.to_str().unwrap()];
+    for args in [&long[..], &["series"]] {
+        let said = "positions after sound gone from the middle left out";
+        let text = run(args);
+        assert!(
+            text.contains(said) && !text.contains("3 positions"),
+            "{text}"
+        );
+        let json = run(&[args, &["--json"]].concat());
+        assert!(json.contains(r#""sound_gone""#), "{json}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -450,6 +450,15 @@ fn positions_after_an_hour_gone_from_the_middle_are_not_known() {
     assert_eq!(read(), [], "its first gone too");
     write(OF_SOUND_LEFT, &four);
     assert_eq!(read(), all, "written of the sound left");
+    // Its mark stays through an edit to any key, its first one too.
+    write("watch = \"A\"\n", &four);
+    let file = dir.join(take::MANIFEST);
+    let text = of_sound_left(&dir, fs::read_to_string(&file).unwrap());
+    fs::write(&file, &text).unwrap();
+    crate::library::unname_take(&dir).unwrap();
+    assert_eq!(read(), all, "moved to Unsorted Takes");
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(!text.contains("watch") && of_sound_left(&dir, text.clone()) == text);
     write("audio = false\n", &four);
     assert_eq!(read(), all, "kept without its sound");
     write("", &four[3..]);

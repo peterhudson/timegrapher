@@ -400,7 +400,7 @@ pub enum NoReading {
     /// It is the position the stand turned the watch from as a cycled run
     /// began ([`cycled_run`]), so no part of the run.
     BeforeRun,
-    /// Some of the take's sound before it is gone
+    /// Some of the take's sound, before it or in it, is gone
     /// ([`Manifest::sound_gone`]).
     SoundGone,
 }
@@ -429,7 +429,9 @@ impl std::fmt::Display for NoReading {
             ),
             NoReading::Slipped(why) => write!(f, "{}", why.text()),
             NoReading::BeforeRun => write!(f, "before the run began"),
-            NoReading::SoundGone => write!(f, "some of the take's sound before it is gone"),
+            NoReading::SoundGone => {
+                write!(f, "some of the take's sound, before it or in it, is gone")
+            }
         }
     }
 }

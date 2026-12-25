@@ -97,8 +97,10 @@ settling to their ends, gives no figures, and the reason `session` gives.
 A take whose entries name several
 recordings is read whole as its folder, in the order above; masks in such
 a take, or entries naming two clock logs, are refused rather than placed
-wrong. The JSON's `input.settings` gives the session file read as `take`,
-the stretches left out, masked by hand, settling or heard no watch in, as
+wrong. In a take of several positions with an hour's file gone from its
+middle, the positions after it are left out too, and the output says so
+(the `sound_gone` caveat, #4254). The JSON's `input.settings` gives the session file read as `take`,
+the stretches left out, masked by hand, settling, after an hour that is gone or heard no watch in, as
 `masked`, and the stretches read, audio seconds, as `stretches` (null when
 the take is read whole).
 

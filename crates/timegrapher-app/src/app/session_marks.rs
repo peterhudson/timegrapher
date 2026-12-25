@@ -146,8 +146,11 @@ pub(super) fn save_marks_to_take(
     // With the positions, what was recorded under any painting of them.
     if positions.is_some() {
         set_recorded(&mut doc, &recorded_with(&m, &entries, recorded));
+        let text = timegrapher_core::recorder::of_sound_left(&dir, doc.to_string());
+        write_replacing(&file, &text)?;
+    } else {
+        write_replacing(&file, &doc.to_string())?;
     }
-    write_replacing(&file, &doc.to_string())?;
     Ok(file)
 }
 

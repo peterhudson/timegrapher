@@ -565,7 +565,7 @@ fn only_a_watch_that_moved_loses_its_positions_with_an_hour() {
 
 /// A take of four "hours" recorded into `base`, each in a position of its
 /// own and at its own rate: its folder, and its session file as written.
-fn four_hours(base: &Path) -> (PathBuf, Manifest, String) {
+pub(super) fn four_hours(base: &Path) -> (PathBuf, Manifest, String) {
     let app = TimegrapherApp::with_devices(Vec::new(), None);
     let mut r = Recorder::start(base, app.info("test", 48_000, 16)).unwrap();
     let began = std::time::SystemTime::now();
@@ -696,6 +696,46 @@ fn a_position_after_an_hour_gone_is_not_shown_on_anothers_sound() {
         "{:?}",
         left.message
     );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A take listed in one position, an hour's file gone from its middle, then
+/// painted: what is painted is of the sound left, and is there when the take
+/// is opened again (#4254).
+#[test]
+fn positions_painted_with_an_hour_gone_open_as_painted() {
+    let base = std::env::temp_dir().join(format!("tg-app-hour-painted-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (dir, mut m, _) = four_hours(&base);
+    m.recordings.truncate(1);
+    m.recordings[0].start_s = None;
+    m.recordings[0].end_s = None;
+    std::fs::write(dir.join(MANIFEST), toml::to_string(&m).unwrap()).unwrap();
+    std::fs::remove_file(dir.join("audio-003.flac")).unwrap();
+    let open = || {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.start_batch(&dir);
+        let t = Instant::now();
+        while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
+            app.poll();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        app
+    };
+    let mut app = open();
+    let end = app.heard_now().unwrap();
+    let s = &mut app.bench.session;
+    s.paint(40.0, end, Position::CrownLeft, Position::DialUp, end);
+    app.save_marks();
+    assert!(!app.marks_unsaved(), "{:?}", app.message);
+    let mut again = open();
+    let at: Vec<_> = (again.bench.session.stretches().iter())
+        .map(|s| s.1)
+        .collect();
+    assert_eq!(at, [Position::DialUp, Position::CrownLeft]);
+    again.set_masked(vec![(8.0, 9.0)]);
+    again.save_marks();
+    assert!(!again.marks_unsaved(), "{:?}", again.message);
     let _ = std::fs::remove_dir_all(&base);
 }
 

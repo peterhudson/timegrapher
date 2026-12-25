@@ -1920,15 +1920,12 @@ impl TimegrapherApp {
         let Some((dir, key)) = self.watches_view.take_readings.poise_next() else {
             return;
         };
-        let file = dir.join(timegrapher_core::take::MANIFEST);
-        let m: Result<timegrapher_core::session::Manifest, String> = std::fs::read_to_string(&file)
-            .map_err(|e| e.to_string())
-            .and_then(|t| toml::from_str(&t).map_err(|e| e.to_string()));
         let rows = self.watches_view.take_readings.poise_mut();
-        let m = match m {
+        let m = match library::manifest_of(&dir) {
             Ok(m) => m,
-            Err(e) => return rows.refused(&dir, &key, format!("{}: {e}", file.display())),
+            Err(e) => return rows.refused(&dir, &key, e),
         };
+        let file = dir.join(timegrapher_core::take::MANIFEST);
         let settings = match library::own_settings(&m) {
             Ok(s) => s,
             Err(e) => return rows.refused(&dir, &key, format!("{}: {e}", file.display())),

@@ -326,16 +326,9 @@ impl TimegrapherApp {
     /// is of the same watch (core `library::beside_settings`, #2879).
     pub(super) fn read_compare_take(&mut self, dir: PathBuf) {
         let of = Some((dir.clone(), self.read_basis(&dir)));
-        let file = dir.join(take::MANIFEST);
-        let m: Manifest = match std::fs::read_to_string(&file)
-            .map_err(|e| e.to_string())
-            .and_then(|t| {
-                let mut m = toml::from_str(&t).map_err(|e| e.to_string())?;
-                timegrapher_core::recorder::keep_placed(&dir, &t, &mut m);
-                Ok(m)
-            }) {
+        let m = match library::manifest_of(&dir) {
             Ok(m) => m,
-            Err(e) => return self.error(format!("Couldn't load {}: {e}", file.display())),
+            Err(e) => return self.error(format!("Couldn't load {e}")),
         };
         let name = dir
             .file_name()

@@ -1027,11 +1027,11 @@ impl TimegrapherApp {
             })
             .collect();
         m.recorded = self.opened_recorded();
-        let mut text = toml::to_string_pretty(&m).map_err(|e| e.to_string())?;
-        if timegrapher_core::recorder::middle_gone_at_s(&dir).is_some() {
-            text.insert_str(0, timegrapher_core::recorder::OF_SOUND_LEFT);
-        }
-        write_replacing(&target, &text)?;
+        let text = toml::to_string_pretty(&m).map_err(|e| e.to_string())?;
+        write_replacing(
+            &target,
+            &timegrapher_core::recorder::of_sound_left(&dir, text),
+        )?;
         Ok(target)
     }
 

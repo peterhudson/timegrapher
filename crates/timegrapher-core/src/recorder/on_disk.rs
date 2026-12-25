@@ -140,11 +140,28 @@ fn hour_start_s(about: &serde_json::Value, hours: &[String]) -> Option<f64> {
 pub const MIDDLE_GONE: &str =
     "Some of its sound is gone from the middle, so its positions after that aren't known.";
 
-/// The first line of a session file written of sound already lacking an
-/// hour from its middle: its times count over the sound that was left, not
-/// from the whole take's start (#4254).
+/// The line, a comment, of a session file whose times count over the sound
+/// that was left when they were given, an hour gone from its middle, not
+/// from the whole take's start ([`of_sound_left`], #4254).
 pub const OF_SOUND_LEFT: &str =
     "# Some of the sound was gone when this was written: its times count over what was left.\n";
+
+/// `text`, a session file whose positions were just given to the sound now
+/// in `dir`, with [`OF_SOUND_LEFT`] where an hour is gone from its middle:
+/// at its end, where no edit to a key takes it out.
+pub fn of_sound_left(dir: &Path, mut text: String) -> String {
+    if middle_gone_at_s(dir).is_some() && !says_of_sound_left(&text) {
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(OF_SOUND_LEFT);
+    }
+    text
+}
+
+fn says_of_sound_left(text: &str) -> bool {
+    text.lines().any(|l| l == OF_SOUND_LEFT.trim_end())
+}
 
 /// To where the times kept of the take in `dir` are those of its sound,
 /// seconds, where an hour its `session.json` lists is gone from between two
@@ -173,7 +190,7 @@ pub fn placed_to_s(dir: &Path, text: &str, m: &crate::session::Manifest) -> Opti
         .recordings
         .iter()
         .filter(|e| take::names_whole_folder(&e.file));
-    if whole.count() < 2 || m.audio == Some(false) || text.starts_with(OF_SOUND_LEFT) {
+    if whole.count() < 2 || m.audio == Some(false) || says_of_sound_left(text) {
         return None;
     }
     middle_gone_at_s(dir)
