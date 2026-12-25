@@ -116,6 +116,9 @@ fn a_save_over_a_session_file_it_cant_read_is_refused() {
         let e = carried(&dest, new).unwrap_err().to_string();
         assert!(e.contains(&file.display().to_string()), "{e}");
     }
+    // One cut short with no note in it has none to lose.
+    std::fs::write(&file, "[rec").unwrap();
+    assert_eq!(carried(&dest, new).unwrap(), new.to_vec());
     // One with keys this version doesn't know keeps its note.
     std::fs::write(&file, "notes = \"Serviced\"\nlater = 1\n").unwrap();
     let out = String::from_utf8(carried(&dest, new).unwrap()).unwrap();

@@ -56,19 +56,23 @@ fn set_top(doc: &mut toml_edit::DocumentMut, notes: &str) {
 /// keeps a note written on it in Watches since (#2222). `new` as it is
 /// where `dest` has no session file or no note, or `new` can't be read.
 /// An error where the one there can't be read, waiting for it as every
-/// other save does: it may hold a note the save would lose (#4004).
+/// other save does: it may hold a note the save would lose (#4004). One
+/// that reads but is no session file, with no `notes` in it, is replaced.
 pub(crate) fn carried(dest: &Path, new: &[u8]) -> io::Result<Vec<u8>> {
     let file = dest.join(take::MANIFEST);
     let failed = |e: &dyn std::fmt::Display| {
         format!("{} can't be read, and may hold a note: {e}", file.display())
     };
-    let there: toml_edit::DocumentMut = match crate::recorder::read_settled(&file) {
-        Ok(text) => {
-            (text.parse()).map_err(|e: toml_edit::TomlError| io::Error::other(failed(&e)))?
-        }
+    let text = match crate::recorder::read_settled(&file) {
+        Ok(text) => text,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(new.to_vec()),
         Err(e) => return Err(io::Error::new(e.kind(), failed(&e))),
     };
+    if !text.contains("notes") {
+        return Ok(new.to_vec());
+    }
+    let there: toml_edit::DocumentMut =
+        (text.parse()).map_err(|e: toml_edit::TomlError| io::Error::other(failed(&e)))?;
     let note = there.get("notes").and_then(|n| n.as_str());
     let Some(note) = note.filter(|n| !n.trim().is_empty()) else {
         return Ok(new.to_vec());
