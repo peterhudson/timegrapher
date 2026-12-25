@@ -1,6 +1,6 @@
 //! A recording cut short, as its parts keep it (`checkpoint`): the list
-//! `partial.json`, then each part's beats, windows, profiles, culled sides and
-//! sides not apart, before they are zipped.
+//! `partial.json`, then each part's beats, windows, profiles, culled sides,
+//! sides not apart and why sides have no unlock, before they are zipped.
 #![no_main]
 use flate2::{write::GzEncoder, Compression};
 use libfuzzer_sys::fuzz_target;
@@ -10,13 +10,14 @@ use timegrapher_core::analysis_take as a;
 #[path = "common.rs"]
 mod common;
 
-/// The five files of a part: its name in the list, then on disk.
-const FILES: [(&str, &str); 5] = [
+/// The six files of a part: its name in the list, then on disk.
+const FILES: [(&str, &str); 6] = [
     ("beats", a::BEATS),
     ("windows", a::WINDOWS),
     ("profiles", a::PROFILES),
     ("culled", a::CULLED),
     ("not_apart", a::NOT_APART),
+    ("no_unlock", a::NO_UNLOCK),
 ];
 
 fuzz_target!(|data: &[u8]| {
@@ -26,8 +27,8 @@ fuzz_target!(|data: &[u8]| {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let mut list: Option<serde_json::Value> = serde_json::from_slice(p[0]).ok();
-    for (i, five) in p[1..].chunks(FILES.len()).take(3).enumerate() {
-        for ((kind, file), rows) in FILES.iter().zip(five) {
+    for (i, six) in p[1..].chunks(FILES.len()).take(3).enumerate() {
+        for ((kind, file), rows) in FILES.iter().zip(six) {
             let mut e = GzEncoder::new(Vec::new(), Compression::fast());
             e.write_all(rows).unwrap();
             let zipped = e.finish().unwrap();
