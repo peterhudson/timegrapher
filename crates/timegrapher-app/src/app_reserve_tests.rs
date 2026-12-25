@@ -3294,6 +3294,8 @@ fn an_analysis_only_tests_take_keeps_a_change_made_after_stop() {
     assert!(!app.needs_save_confirmation());
     app.mask(10.0, 14.0);
     assert!(app.needs_save_confirmation(), "the mask isn't saved");
+    // A note written on it in Watches since stays (Felix 89 on #4065).
+    assert!(app.save_take_note(&take, "New mainspring"));
     app.save_again();
     assert!(!app.needs_save_confirmation(), "{:?}", app.message);
     let said = app.message.take().unwrap();
@@ -3303,6 +3305,8 @@ fn an_analysis_only_tests_take_keeps_a_change_made_after_stop() {
     );
     let again = super::tests::reopened(&take);
     assert_eq!(again.bench.take.masked, [(10.0, 14.0)]);
+    let note = || read_manifest(&take).unwrap().unwrap().0.notes;
+    assert_eq!(note().as_deref(), Some("New mainspring"));
     assert!(again.card_reading().unwrap().watch_heard);
     app.change_bph(Some(21_600));
     assert!(app.needs_save_confirmation(), "nor the rate");
@@ -3312,6 +3316,77 @@ fn an_analysis_only_tests_take_keeps_a_change_made_after_stop() {
     assert_eq!(again.bench.take.bph, Some(21_600));
     assert_eq!(["analysis.json", "beats.csv.gz"].map(analysis), before);
     drop((app, again));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Save Again writes nothing into an Analysis Only take in a Watches
+/// folder this copy can only read, or one being moved: it says so, and
+/// the change stays unsaved (Vernon 412 on #4065).
+#[test]
+fn an_analysis_only_tests_take_is_left_alone_where_it_cant_be_written() {
+    let (mut app, base, _, _tx) = analysis_only_heard("ao-left");
+    app.stop_listening();
+    let take = kept_take(&mut app);
+    let files = || {
+        let files = ["session.toml", "session.json", "analysis/analysis.json"];
+        files.map(|f| std::fs::read(take.join(f)).unwrap())
+    };
+    let before = files();
+    app.mask(10.0, 14.0);
+    let refused = |app: &mut TimegrapherApp, says: &str| {
+        app.message = None;
+        app.save_again();
+        let said = app.message.take().unwrap().0;
+        assert!(said.contains(says), "{said}");
+        assert!(files() == before, "{says}: written");
+        assert!(app.needs_save_confirmation(), "{says}: called saved");
+    };
+    let only_read = |app: &mut TimegrapherApp, why: Option<&str>| {
+        let library = app.library.as_mut().unwrap().as_mut().unwrap();
+        library.read_only = why.map(String::from);
+    };
+    only_read(&mut app, Some("Another copy has it."));
+    refused(&mut app, "Another copy has it.");
+    only_read(&mut app, None);
+    let (_moving, rx) = std::sync::mpsc::channel();
+    app.library_moving = Some((base.join("moved"), rx));
+    refused(&mut app, "being moved");
+    app.library_moving = None;
+    app.save_again();
+    assert!(!app.needs_save_confirmation(), "{:?}", app.message);
+    assert!(files() != before);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Listened on after its test is stopped, an Analysis Only take holds
+/// nothing of the sound since: no save says it does, as it goes, or by
+/// hand (Felix 89 on #4065).
+#[test]
+fn sound_heard_after_an_analysis_only_test_is_never_called_saved() {
+    let (mut app, base, _, _tx) = analysis_only_heard("ao-on");
+    app.stop_listening();
+    kept_take(&mut app);
+    app.bench.session.resume("test").unwrap();
+    let tx = queued_capture(&mut app, &base);
+    hear(&mut app, &tx, &vec![0.001; 12 * 48_000], None);
+    for _ in 0..200 {
+        app.poll_for(std::time::Duration::from_millis(200));
+        if app.unsaved_s() >= 11.9 {
+            break;
+        }
+    }
+    let unsaved = app.unsaved_s();
+    assert!(unsaved >= 11.9, "{unsaved} s heard since");
+    app.stream_tick();
+    let failed = |a: &TimegrapherApp| a.message.as_ref().is_some_and(|m| m.1);
+    assert!(failed(&app), "{:?}", app.message);
+    assert_eq!(app.unsaved_s(), unsaved);
+    app.stop_listening();
+    app.save_again();
+    assert!(failed(&app) && app.unsaved_s() >= unsaved);
+    assert!(app.needs_save_confirmation());
+    drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }
 

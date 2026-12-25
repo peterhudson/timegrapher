@@ -283,10 +283,13 @@ impl TimegrapherApp {
         }
     }
 
-    /// The take a session with no sound of its own was kept in.
+    /// The take a stopped session with no sound of its own was kept in:
+    /// none once it was listened on after, as no save holds what was heard
+    /// then (Felix 89 on #4065).
     pub(super) fn kept_without_sound(&self) -> Option<PathBuf> {
         let s = &self.bench.session;
-        let none = (s.recorder.as_ref()).is_some_and(|r| !r.keeps_sound());
+        let whole = !self.running() && s.unsaved_s() <= 0.0;
+        let none = whole && (s.recorder.as_ref()).is_some_and(|r| !r.keeps_sound());
         s.saved_to().filter(|_| none).map(Path::to_path_buf)
     }
 
@@ -302,15 +305,7 @@ impl TimegrapherApp {
         self.keep_stand_notes();
         let saved = (self.only_reads(take))
             .map_or_else(|| self.kept_companions(), Err)
-            .and_then(|files| {
-                files.iter().try_for_each(|(name, bytes)| {
-                    let file = take.join(name);
-                    match std::fs::read(&file).is_ok_and(|b| b == *bytes) {
-                        true => Ok(()),
-                        false => library::write_atomic(&file, bytes),
-                    }
-                })
-            });
+            .and_then(|files| analysis_take::save_changes(take, &files));
         if let Err(e) = saved {
             return self.error(format!("Saving the changes failed: {e}"));
         }
