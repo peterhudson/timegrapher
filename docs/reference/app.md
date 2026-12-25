@@ -287,6 +287,8 @@ thread (`TestStand::ask_details`), so its port is never opened twice; one
 nobody holds is opened, read and closed on a thread of its own, and a
 turn that starts meanwhile waits for that read; while Set Up holds it,
 nothing reads it. A read that fails says why where the values would be.
+With no test on, the ports are then listed every 2 s, and a stand gone from
+them is **Not connected** (#3661).
 Values read before the stand's last turn are never shown once it is
 still, nor a drawing of another pose: the pane waits for the next
 (#3707). While a test, a run or a plan sets the position, a read
@@ -753,7 +755,9 @@ first, with its size; it can't be undone; deleting the take on show
 leaves the window empty, as at the start). Keep Analysis Only… first saves
 into the take what its station changed since its last save, a lift angle
 say, the window carrying on meanwhile; where that fails, the take keeps
-its sound (#3983). While it
+its sound (#3983). A take that changed while it was read, or another put in
+its place in a file manager, is left as it is, and the status bar says so
+(#4094). While it
 works, and while a take is copied into a watch, Save refuses that take's
 masks and positions, says why and keeps them unsaved until it is done
 (#3998, #4022). Keep Analysis Only…, Move To
@@ -1528,7 +1532,7 @@ the table shows no ± and on the Average, Largest Difference and From
 Average cells. Under the table come the vertical less horizontal
 figures, the largest beat error line and the notes, one to a line. The
 file is named as Save as Text… names its own, with `.csv` ("Test Watch
-Positions Test 2026-12-02 17.26.csv"), and is UTF-8 opening with a
+Positions Test 2026-12-02 17.26.csv", the time its take began, #3908), and is UTF-8 opening with a
 byte-order mark, so Excel reads `°` and an accented watch name; Copy's
 text has no mark. **Save as Text…** saves the plain-text report core
 `text_report::positions` writes, the one `timegrapher session` writes as
@@ -1705,7 +1709,8 @@ grey chip and these rows start at one left edge, the headline's top level
 with the table header's text, in every view (Hugh 129's spec on #2967).
 Under them one caption line, each caption centred over its picture: the
 Dial's key ("Further out = faster, s/d") and the Balance's "Seen from the
-back"; the Plot keeps its key in itself. Side by side, and one over the
+back"; the Plot keeps its key in itself, over the wave's slowest hour, clear of
+the wave (#3908). Side by side, and one over the
 other on a narrow pane, the Dial's case and the Balance's are drawn at one
 size, the smaller each would fit, so with 12H at the top the two 12H names share a line. Before a fit the headline reads "Fitted
 once 5 positions are measured". The Dial turns as the watch sits in
@@ -1938,7 +1943,13 @@ position was measured (#3357); after, it ends as Stop Test ends it, the position
 keeping their rows, and says "The Positions Test stopped" over the same
 second line. Listening that stops under the test stops it the same way,
 the input's own error kept on the status bar. Under a plan the plan
-stops, saying why. The Complication Test stays in one position and
+stops, saying why. Under a plan nobody is asked (#3855): each position
+waits for its read-back, and one either servo ends, or starts, more than 2°
+from is given up whole, the stand turned back to it and settled, and it is
+measured again, once. The plan step's row says "Turned back to measure
+{position} again: the stand moved during it", kept in the run's
+`left_out`. A second slip before a position has held, a servo that can't be
+read, or a turn that fails stops the plan, that position with no figure. The Complication Test stays in one position and
 doesn't move the stand.
 
 **Confirm once** (plan #3198 step 3, `app/stand_turn.rs`, core
@@ -2001,6 +2012,8 @@ room for its rows. A figure no hour has (no amplitude read) draws no chart
 (#1961). At the end its title
 line says the run and how it ended, in short, such as "Ran 41 h 12 min · No
 beat heard" (with "· Restarted 2 times" when the beats came back on the way),
+on a second line where the pane is too narrow for it (one line while the test
+runs, so nothing under it moves),
 the run time in true time (through the input's clock as measured
 while listening, else its stored correction). The Info panel gives the run in
 full, with its position and when the last beat was heard ("No beat heard since
@@ -2983,7 +2996,9 @@ neither read nor moved aside as the app opened. A settings file that can't be re
 **Your settings couldn't be read** says so as the app opens, before Set Up
 the Microphone asks (#4001). They are written at Quit, about every 30 s
 while the window is drawn, and at once when the Watches folder or the
-stations change or Settings closes (#4036).
+stations change or Settings closes (#4036). While `settings.json` can't be
+written, the status bar says **Settings Not Saved…**, and why once clicked,
+until a save works (#4057).
 
 **Log and crash records.** The app writes a log, `logs/timegrapher.log`, in
 the timegrapher settings folder (`~/.config/timegrapher` on Linux,
@@ -3076,7 +3091,8 @@ loudness, not the shape of the tick, so hum, knocks or a holder that
 smears the sound aren't caught by it. Then how much sound the session
 holds and whether it is saved, and the latest message. It repeats
 nothing the cards show. On the right are its notices, one short word
-each for what needs you: an error, behind a red failure icon; **Crashed Last Time…**
+each for what needs you: an error, behind a red failure icon; **Settings Not Saved…** while they
+can't be; **Crashed Last Time…**
 after a crash; **Unsaved Take Found…** for sound kept from an earlier
 session; **Open Timegrapher 0.2.0 Available…**. A click opens the whole
 message over the window with its buttons. Nothing ever appears above the
@@ -3185,7 +3201,9 @@ station has is greyed, its hover naming that station, so one microphone
 serves one station; a microphone a station keeps that the menu doesn't
 offer is still named: by name and id when it is listed only under Show
 Every Input, else "(not connected)" after it once the inputs are listed, kept
-while no other microphone is free (#3456);
+while no other microphone is free (#3456); while another stands in for it,
+the menu names that one, and the station's own is still kept, greyed for
+the other stations, and used again when it is back (#4046);
 an input that won't open, or stops, says its cause in one line, as
 core words it (`capture::error_cause`: "This microphone isn't
 connected.", "This input is busy or missing.", "The computer fell behind reading this input.", "The sound
@@ -3454,7 +3472,9 @@ asking first; refused while a take in it is recorded, saved, copied in,
 played, or read or waiting to be read for the Watches list, while a
 report is saved into it or from a take in it (#2754), or while
 saved takes are kept as FLAC, with why shown under the button until the
-cause has passed, #2640, #2644, #2645; while it moves, the Watches list
+cause has passed, #2640, #2644, #2645; a move that fails says why there
+too, until another of these buttons is pressed or Settings is opened
+again, #3908; while it moves, the Watches list
 reads no more takes; onto another disk it is copied, each file with its
 modification time, checked and only then removed, and a link or a
 special file such as a named pipe in it stops the copy, leaving the
@@ -3927,7 +3947,7 @@ it), Delete… and Later. Opened, it reads to its last part, is named
 take wasn't saved: the app stopped while recording. It recorded 41 h
 10 min. The watch may have run on after that."; the Power Reserve pane
 reads it as the test, "Power reserve at least 41 h 09 min … The
-recording failed while the watch still ran", unless the watch's stop was
+recording was cut off while the watch still ran", unless the watch's stop was
 already heard. What was recorded runs to the last part's end; the run,
 from the first beat heard to the last in true time, is no longer. Keep Analysis Only… refuses
 such a take: it has no sound to keep. A folder
@@ -4127,7 +4147,9 @@ A stopped, saved or opened take is read at one beat rate, on Auto that of
 the watch heard the longest as you listened, which its `session.json` keeps.
 A sound file on its own is read at the rate Auto finds in it. A part of 10 s or more where another watch is
 heard at another beat rate is left out of the readings, as a mask is, and
-named with its times; a Positions Test's table says how much of a position
+named with its times, from its first beat there to its last (each of several
+such watches put on in turn is named, except one on for less than about a
+minute between two turns of another, #4100); a Positions Test's table says how much of a position
 that was, "Dial Down (DD): 40 s heard at 21600 bph left out" (#3723). A card there says that beat rate where a figure would
 be ("21600 bph Heard"). To read the other watch, set the beat rate to its
 own, in the take just stopped or opened: its sound is read again at that rate
@@ -4143,6 +4165,9 @@ session does; after New Session it can be dismissed, and the next Start
 clears it. Those files may
 contain incomplete audio or clock information. Save and Save Again
 are unavailable for that session so an earlier saved take stays unchanged.
+With the take in its own folder already, the warning names that folder and how
+far the take is saved, and says how much is only in the scratch folder where
+that is more than the last 5 s (#3868).
 This is different from an input disconnect alone, after which the take can
 still be saved. A Power Reserve Test whose sound input fails (unplugged, or no
 sound arriving) ends there as Stop would end it, its take kept with its
@@ -4163,7 +4188,8 @@ failed write does, its sound so far kept in the folder shown.
 Copy the folder shown in the warning to a location outside the app's
 folder for unsaved sound before attempting manual recovery or cleanup; do
 not treat it as a complete saved take. The next start also offers it back
-as unsaved sound. The app attempts to leave a
+as unsaved sound; with the take in its own folder, it says that this is a copy
+of it, or what of the sound the take lacks. The app attempts to leave a
 `RECORDING-ERROR.txt` note there and reports if even that write fails. New
 Session, opening another recording, and quitting leave the faulted folder on
 disk. After resolving the storage problem, start a new session.

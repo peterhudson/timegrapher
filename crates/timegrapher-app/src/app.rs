@@ -1642,6 +1642,8 @@ pub struct TimegrapherApp {
     settings_were: Option<(Option<PathBuf>, usize, bool)>,
     /// What became of settings that couldn't be read, till OK is pressed.
     settings_unread: Option<String>,
+    /// Why the last save of the settings failed, till one works (#4057).
+    settings_unsaved: Option<String>,
     update_dialog: Option<dialogs::UpdateDialog>,
     /// Look for a newer release each time the app starts.
     check_at_start: bool,
@@ -1748,6 +1750,10 @@ pub struct TimegrapherApp {
     /// when done. The library's, so every bench's writes wait for it
     /// (#2718).
     library_moving: Option<(PathBuf, LibraryMove)>,
+    /// What went wrong in the last Move Watches…, said under its button in
+    /// Settings too, whose backdrop dims the status bar (#3908), until
+    /// another of its buttons is pressed or Settings is opened again.
+    library_move_failed: Option<String>,
     /// When [`Self::take_over_library`] last asked.
     take_over_asked: Option<Instant>,
     /// Where the bench on show sits among them all, in tab order.
@@ -1817,7 +1823,7 @@ impl TimegrapherApp {
             folded: self.watches_view.folded.iter().cloned().collect(),
             theme: self.theme,
             positions_settle_s: self.plan_timings().0,
-            ten_positions: self.bench.test.ten_positions,
+            ten_positions: self.own_ten(),
             reserve_positions: reserve_cycle::kept(&self.bench.test.reserve_positions),
             test_positions: (self.bench.test.test_positions != RunDownPositions::CycleSix)
                 .then(|| self.bench.test.test_positions.clone()),
@@ -1935,13 +1941,12 @@ impl TimegrapherApp {
     /// when they are listed, and how it was heard (#2236).
     fn restore_microphone(&mut self, device: Option<String>, hearing: HearingSettings) {
         self.bench.recording.hearing.restore(hearing);
-        if let Some(d) = device.filter(|d| {
-            !self.bench.recording.devices_listed
-                || capture::choices(&self.bench.recording.devices)
-                    .iter()
-                    .any(|c| &c.id == d)
-        }) {
-            self.bench.recording.device = Some(d);
+        let Some(d) = device else { return };
+        let rec = &mut self.bench.recording;
+        let there = !rec.devices_listed || capture::choices(&rec.devices).iter().any(|c| c.id == d);
+        match there {
+            true => rec.device = Some(d),
+            false => rec.unplugged = Some((d, rec.device.clone())),
         }
     }
 
@@ -1966,6 +1971,7 @@ impl TimegrapherApp {
             scopes: Default::default(),
             wav_keep: None,
             library_moving: None,
+            library_move_failed: None,
             take_over_asked: None,
             shown_at: 0,
             report: ReportDialog::default(),
@@ -1974,6 +1980,7 @@ impl TimegrapherApp {
             settings_file: None,
             settings_were: None,
             settings_unread: None,
+            settings_unsaved: None,
             update_dialog: None,
             check_at_start: true,
             keep_awake: true,
@@ -3345,7 +3352,8 @@ impl eframe::App for TimegrapherApp {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         let (s, file) = (self.settings(), self.settings_file.as_deref());
-        if let Err(e) = crate::settings_file::save(storage, file, &s) {
+        self.settings_unsaved = crate::settings_file::save(storage, file, &s).err();
+        if let Some(e) = &self.settings_unsaved {
             applog::error(&format!("The settings couldn't be saved: {e}"));
         }
     }

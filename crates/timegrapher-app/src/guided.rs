@@ -44,6 +44,7 @@ use timegrapher_core::figure_text::{
 };
 use timegrapher_core::library::TakeTest;
 use timegrapher_core::poise_picture::AVERAGE;
+use timegrapher_core::power_reserve::LeftOut;
 use timegrapher_core::reading_text::WindHours;
 use timegrapher_core::session::{self, FigureSes, Measurement, Reading, SourcedFigures};
 use timegrapher_core::stand::note::{Fault, StandNote};
@@ -564,6 +565,14 @@ pub struct Test {
     /// in words, under a plan: the plan stops the test, saying why
     /// (Hugh 179 on #3146).
     pub stand_fault: Option<String>,
+    /// [`Self::stand_fault`] is of a measurement the stand didn't hold
+    /// still for, and why, not of a turn (#3855).
+    pub stand_fell: Option<LeftOut>,
+    /// A plan's, watched by nobody: a position measured waits for the
+    /// stand's read-back, and is measured again after a slip (#3855).
+    pub unattended: bool,
+    /// The position just measured waits for it: [`Phase::Moving`].
+    reading_back: bool,
     /// Why the stand flagged each step's reading it did, by step (#3030).
     stand_notes: Vec<(usize, Fault)>,
     /// A position's measuring clock has passed 0, even if that time was
@@ -642,6 +651,9 @@ impl Test {
             stand_checking: false,
             stand_arrived: false,
             stand_fault: None,
+            stand_fell: None,
+            unattended: false,
+            reading_back: false,
             stand_notes: Vec::new(),
             measured: false,
             measured_before: false,
@@ -945,7 +957,8 @@ impl Test {
         if self.readings.is_some() {
             return Phase::Finished;
         }
-        if self.paused.is_some() {
+        // A plan's stand turning back to a position it slipped in says so.
+        if self.paused.is_some() && !(self.unattended && self.stand_moving) {
             return Phase::Paused;
         }
         if self.holding.is_some() {
@@ -954,7 +967,9 @@ impl Test {
         // The stand turns the watch: to the first position before the test
         // begins (its settle starts once it is there), or on from one
         // measured.
-        if self.stand_moving && (self.start.is_none() || self.spans.len() > self.step) {
+        if self.stand_moving && (self.start.is_none() || self.spans.len() > self.step)
+            || self.reading_back
+        {
             return Phase::Moving;
         }
         if self.start.is_none() {
@@ -978,8 +993,22 @@ impl Test {
         self.measured = true;
         if self.spans.len() <= self.step {
             self.spans.push((self.position(), from, to));
+            self.reading_back = self.unattended;
         }
-        Phase::Turn
+        match self.reading_back {
+            true => Phase::Moving,
+            false => Phase::Turn,
+        }
+    }
+
+    /// Whether the position just measured waits for the stand's read-back.
+    pub fn reading_back(&self) -> bool {
+        self.reading_back
+    }
+
+    /// The stand was in place to the measurement's end.
+    pub fn read_back(&mut self) {
+        self.reading_back = false;
     }
 
     /// The first position settles from `t`, the second Start is heard at.
@@ -993,9 +1022,7 @@ impl Test {
             return;
         }
         self.close_step(now, true);
-        self.spans.truncate(self.step);
-        self.done.truncate(self.step);
-        self.forget_stand_notes(self.step);
+        self.forget_step();
         self.start = None;
         self.paused = Some(now);
     }
@@ -1135,11 +1162,17 @@ impl Test {
             return self.resume(now);
         }
         self.close_step(now, true);
+        self.forget_step();
+        self.start = Some(now);
+        self.measured_before = self.measured;
+    }
+
+    /// Nothing measured in this position stands.
+    fn forget_step(&mut self) {
+        self.reading_back = false;
         self.spans.truncate(self.step);
         self.done.truncate(self.step);
         self.forget_stand_notes(self.step);
-        self.start = Some(now);
-        self.measured_before = self.measured;
     }
 
     /// The stand's notes on steps `from` on go with their readings.
@@ -1223,6 +1256,8 @@ impl Test {
         if let Some(ended) = self.start.filter(|&e| now > e) {
             self.unused.push((ended, now, not_used));
         }
+        // Its stand was let go as it ended: nothing reads this one back.
+        self.unattended = false;
         self.step = last;
         self.spans.truncate(last);
         self.done.truncate(last);
@@ -1277,7 +1312,11 @@ impl Test {
     /// measured so far isn't used either.
     pub fn stop(&mut self, now: f64) {
         // A position already measured, waiting to be turned, keeps its
-        // measurement: only the wait since is unused.
+        // measurement: only the wait since is unused. One not read back
+        // yet has none.
+        if self.reading_back {
+            self.forget_step();
+        }
         let measured = self.spans.len() > self.step;
         self.close_step(now, !measured);
         if let Some(p) = self.paused.take().filter(|&p| now > p) {
@@ -1709,7 +1748,9 @@ fn moving_words(test: &Test, step: usize) -> (String, String, f32) {
 fn phase_words_at(test: &Test, step: usize, phase: Phase) -> (String, String, f32) {
     let (settle, measure) = (test.settle_s, test.measure_s);
     match phase {
-        Phase::Moving => moving_words(test, step),
+        Phase::Moving if step + 1 < test.order().len() || !test.reading_back() => {
+            moving_words(test, step)
+        }
         Phase::Settling(left) => (
             step_title_at(test, step),
             format!(
@@ -1742,7 +1783,7 @@ fn phase_words_at(test: &Test, step: usize, phase: Phase) -> (String, String, f3
             ),
             0.0,
         ),
-        Phase::Turn => match test.order().get(step + 1).copied() {
+        Phase::Turn | Phase::Moving => match test.order().get(step + 1).copied() {
             Some(_) if test.kind == Kind::Complication => {
                 let next = test.step_code(step + 1);
                 // A whole sentence of its own, as the other tests' are
@@ -2845,7 +2886,10 @@ impl Body<'_> {
             (self.watch, self.saved.is_some(), self.ready),
             (self.list, self.first),
         );
-        if !about.is_empty() {
+        // While Start Test waits, the note over the tables says why, not
+        // to press it (#3908).
+        let waits = self.ready && self.note.is_some() && self.earlier.is_none();
+        if !about.is_empty() && !waits {
             ui.add(egui::Label::new(RichText::new(about).color(pal.text_secondary)).wrap());
         }
         if let Some(t) = self.test {
@@ -4005,8 +4049,8 @@ pub fn began_name(test: &Test) -> String {
 
 /// The name a test's text report and its CSV are saved under, before the
 /// extension: "Test Watch Positions Test 2026-11-13 19.17", the watch's
-/// name as a file name allows (left out with no watch), the test, and `stamp`, when it was saved
-/// ([`timegrapher_core::library::TAKE_NAME_TIME`]). One rule for both
+/// name as a file name allows (left out with no watch), the test, and `stamp`, when its take
+/// began ([`timegrapher_core::library::TAKE_NAME_TIME`]). One rule for both
 /// (Hugh on #2851).
 pub fn save_name(kind: Kind, watch: &str, stamp: &str) -> String {
     // No watch, no name for it: "Positions Test 2026-12-02 17.26".
@@ -4024,21 +4068,34 @@ pub fn save_name(kind: Kind, watch: &str, stamp: &str) -> String {
         .join(" ")
 }
 
-/// [`save_name`] now, with `ext`: "Test Watch Positions Test 2026-11-13
-/// 19.17.txt".
-pub fn save_file_name(kind: Kind, watch: &str, ext: &str) -> String {
-    let stamp = chrono::Local::now()
-        .format(timegrapher_core::library::TAKE_NAME_TIME)
-        .to_string();
+/// [`save_name`] with `ext`, "Test Watch Positions Test 2026-11-13
+/// 19.17.txt", stamped with when its `take` says it began, so one test
+/// keeps one name whenever it is saved (#3908); now where the take's name
+/// doesn't say.
+pub fn save_file_name(kind: Kind, watch: &str, take: Option<&str>, ext: &str) -> String {
+    let began = take.and_then(timegrapher_core::library::named_start);
+    let stamp = began.map_or_else(
+        || {
+            chrono::Local::now()
+                .format(timegrapher_core::library::TAKE_NAME_TIME)
+                .to_string()
+        },
+        |t| t.replace('T', " ").replace(':', "."),
+    );
     format!("{}.{ext}", save_name(kind, watch, &stamp))
 }
 
 /// The dialog for saving a test's text report, starting in `dir`, named
 /// by [`save_file_name`].
-pub fn text_dialog(kind: Kind, watch: &str, dir: &std::path::Path) -> rfd::FileDialog {
+pub fn text_dialog(
+    kind: Kind,
+    watch: &str,
+    take: Option<&str>,
+    dir: &std::path::Path,
+) -> rfd::FileDialog {
     let mut d = rfd::FileDialog::new()
         .set_title(format!("Save the {} as Text", kind.name()))
-        .set_file_name(save_file_name(kind, watch, "txt"))
+        .set_file_name(save_file_name(kind, watch, take, "txt"))
         .add_filter("Text", &["txt"]);
     if dir.is_dir() {
         d = d.set_directory(dir);
@@ -4048,10 +4105,15 @@ pub fn text_dialog(kind: Kind, watch: &str, dir: &std::path::Path) -> rfd::FileD
 
 /// The dialog for saving the test as a CSV file, starting in `dir`, named
 /// as its text report is ([`save_file_name`]) with `.csv`.
-pub fn csv_dialog(kind: Kind, watch: &str, dir: &std::path::Path) -> rfd::FileDialog {
+pub fn csv_dialog(
+    kind: Kind,
+    watch: &str,
+    take: Option<&str>,
+    dir: &std::path::Path,
+) -> rfd::FileDialog {
     let mut d = rfd::FileDialog::new()
         .set_title(format!("Save the {} as CSV", kind.name()))
-        .set_file_name(save_file_name(kind, watch, "csv"))
+        .set_file_name(save_file_name(kind, watch, take, "csv"))
         .add_filter("CSV", &["csv"]);
     if dir.is_dir() {
         d = d.set_directory(dir);

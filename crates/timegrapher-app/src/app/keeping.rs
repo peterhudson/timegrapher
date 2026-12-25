@@ -15,7 +15,9 @@ pub(super) struct Keeping {
     /// The watch (or Unsorted) picked before Keep in a Watch… showed the
     /// one it keeps into, put back if its question is cancelled.
     pub(super) keep_back: Option<watches_view::Picked>,
-    pub(super) take_keep: Option<(PathBuf, AnalysisSave)>,
+    /// The take whose sound is being removed, as it was when read
+    /// ([`timegrapher_core::analysis_take::KeepPlan::stamp`]).
+    pub(super) take_keep: Option<(PathBuf, String, AnalysisSave)>,
     /// A take being copied into a watch by Keep in a Watch… (#1970).
     pub(super) take_add: Option<take_add::TakeAdd>,
     /// Where Move Library… is asking to move it to.

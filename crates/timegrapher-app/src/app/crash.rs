@@ -51,6 +51,32 @@ impl TimegrapherApp {
         None
     }
 
+    /// Take in all that is due as listening ends: a crash in reading one
+    /// block leaves a break there, and those behind it are still written
+    /// (#4097). Each crash has its block off the list, so this ends. Only a
+    /// microphone's sound waits here: a recording's blocks are read as they
+    /// come, and a crash in one stops it ([`Self::through_crash`]).
+    pub(super) fn take_all_due(&mut self) -> Result<(), CaptureFailure> {
+        let mut crashed = false;
+        let taken = loop {
+            if let Ok(r) = catch_unwind(AssertUnwindSafe(|| self.take_due())) {
+                break r;
+            }
+            crashed = true;
+            let _ = catch_unwind(AssertUnwindSafe(|| self.take_live(Live::Cut)));
+        };
+        if crashed {
+            // Not lost under the note of the save this Stop makes.
+            self.stand_error(format!(
+                "Part of the app crashed on {} at {}. Nothing heard is lost, but the take has a \
+                 break there.",
+                self.station_title(self.bench.station),
+                e_stop::local_now()
+            ));
+        }
+        taken
+    }
+
     /// The listening thread crashed outside a bench's turn, and ended.
     pub(crate) fn pump_ended(&mut self) {
         self.pump_fault = Some("crashed".into());

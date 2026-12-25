@@ -675,15 +675,21 @@ impl TimegrapherApp {
     /// While a test's stand turns the watch, or has and listening catches
     /// up, the cards name where it goes: no figure of the position before
     /// stands under that name (Walter 299 on #3710). The turn is masked
-    /// from its ask (#3749). A run's turn is its own Settling (#3484).
+    /// from its ask (#3749). A run's turn is its own Settling (#3484), by
+    /// the sound's length: the newest beat may be from before it (#3816).
     fn turned_from(&self) -> Option<(String, String)> {
-        let live = self.bench.panes_view.strip_end.is_none();
-        self.test_turning().filter(|_| live).map(|_| {
-            wait_words(if self.cards_not_known() {
-                measure::Wait::PositionNotKnown
-            } else {
-                measure::Wait::Masked
-            })
+        if self.bench.panes_view.strip_end.is_some() {
+            return None;
+        }
+        let left = (self.heard_now().filter(|_| self.running()))
+            .and_then(|now| self.cycle_settle_left(now));
+        if self.test_turning().is_none() && left.is_none() {
+            return None;
+        }
+        Some(match left {
+            _ if self.cards_not_known() => wait_words(measure::Wait::PositionNotKnown),
+            Some(left_s) if !self.cards_masked() => self.settle_words(left_s),
+            _ => wait_words(measure::Wait::Masked),
         })
     }
 
@@ -2043,6 +2049,17 @@ impl TimegrapherApp {
             );
             popover(&resp, &mut |ui| self.crash_notice(ui));
         }
+        if let Some(why) = &self.settings_unsaved {
+            let resp = status_item(
+                ui,
+                "Settings Not Saved…",
+                Some(theme::Alert::Bad),
+                "Click for the whole message",
+            );
+            popover(&resp, &mut |ui| {
+                notice(ui, Some(theme::Alert::Bad), &settings_unsaved(why), |_| {});
+            });
+        }
         let error = self.bench.session.recording_fault().is_some()
             || matches!(self.message, Some((_, true)));
         if error && !self.setup_sheet {
@@ -3170,6 +3187,14 @@ pub(super) fn error_short(m: &str) -> String {
     } else {
         format!("{first}…")
     }
+}
+
+/// What the status bar's Settings Not Saved… opens (#4057).
+fn settings_unsaved(why: &str) -> String {
+    format!(
+        "Your settings couldn't be saved, so changes to them may be missing at the next start. \
+         The app keeps trying while it is open.\n{why}"
+    )
 }
 
 /// The recording's state once the take it was saved in was found no

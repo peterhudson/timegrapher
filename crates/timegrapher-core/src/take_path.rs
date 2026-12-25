@@ -78,14 +78,28 @@ pub fn recordings_in(path: &Path) -> Result<Vec<PathBuf>, String> {
 /// Whether `a` and `b`, each a sound file or a take's folder, are of one
 /// take whose marks are saved over each other: the same file or folder by
 /// any name, or a folder and a recording in it (#3943). Two recordings in
-/// one folder are not: each saves its own entries.
+/// one folder are not: each saves its own entries. A WAV since kept as
+/// FLAC is its FLAC; one still beside a FLAC of its name is that only
+/// where they hold the same samples (#4102).
 pub fn shares_marks(a: &Path, b: &Path) -> bool {
-    // A WAV since kept as FLAC is its FLAC.
-    let (a, b) = (&as_kept(a), &as_kept(b));
+    if a == b || same(a, b) {
+        return true;
+    }
     let holds = |dir: &Path, file: &Path| {
         dir.is_dir() && recordings_in(dir).is_ok_and(|f| f.iter().any(|f| same(f, file)))
     };
-    a == b || same(a, b) || holds(a, b) || holds(b, a)
+    let (ka, kb) = (&as_kept(a), &as_kept(b));
+    holds(ka, kb) || holds(kb, ka) || (ka == kb || same(ka, kb)) && is_kept(a, ka) && is_kept(b, kb)
+}
+
+/// Whether `p` is the sound at `kept` ([`as_kept`]): itself, a WAV gone
+/// since, or one whose samples that FLAC holds.
+fn is_kept(p: &Path, kept: &Path) -> bool {
+    p == kept
+        || match std::fs::File::open(p) {
+            Ok(wav) => crate::flac::same_samples_file(&wav, kept).unwrap_or(false),
+            Err(_) => !p.is_file(),
+        }
 }
 
 /// Whether `a` and `b` are one file or folder on disk.
@@ -136,6 +150,30 @@ mod tests {
         std::fs::rename(two.join("a.wav"), two.join("a.flac")).unwrap();
         assert!(shares(&two, &two.join("a.wav")));
         assert!(shares(&two.join("a.flac"), &two.join("a.wav")));
+        // A WAV beside a FLAC of its name is it only where the sound is
+        // the same (#4102). Their folder reads the FLAC.
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 8_000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let (wav, flac) = (base.join("DU.wav"), base.join("DU.flac"));
+        let write = |n: i16, first: i16| {
+            let mut w = hound::WavWriter::create(&wav, spec).unwrap();
+            (0..n).for_each(|i| w.write_sample(i ^ first).unwrap());
+            w.finalize().unwrap();
+        };
+        write(8_000, 0);
+        crate::flac::encode_wav(&wav, &flac).unwrap();
+        assert!(shares(&wav, &flac), "its own copy, the WAV left over");
+        write(16_000, 0);
+        assert!(!shares(&wav, &flac), "a longer one");
+        write(8_000, 1);
+        assert!(!shares(&wav, &flac), "another as long");
+        assert!(shares(&wav, &wav) && shares(&base, &flac));
+        std::fs::remove_file(&wav).unwrap();
+        assert!(shares(&wav, &flac), "kept as FLAC since");
         // One gone from the disk is still the one it was.
         assert!(shares(&base.join("gone"), &base.join("gone")));
         let _ = std::fs::remove_dir_all(&base);

@@ -1203,6 +1203,7 @@ fn the_window_draws_again_only_while_work_is_under_way() {
         cancel: Default::default(),
         total_s: 1.0,
     };
+    let kept = move || (PathBuf::new(), String::new(), analysis());
     type Set = Box<dyn Fn(&mut TimegrapherApp)>;
     let at = SoundKey::now(0.0, Revision::default());
     let slow: [(&str, Set); 6] = [
@@ -1234,7 +1235,7 @@ fn the_window_draws_again_only_while_work_is_under_way() {
         ),
         (
             "keep",
-            Box::new(move |a| a.bench.keeping.take_keep = Some((PathBuf::new(), analysis()))),
+            Box::new(move |a| a.bench.keeping.take_keep = Some(kept())),
         ),
         (
             "analysis",
@@ -1383,7 +1384,9 @@ fn a_power_reserve_test_whose_recording_fails_keeps_its_run_so_far() {
         None,
         timegrapher_core::position_names::PositionNames::Crown
     )
-    .starts_with("Power Reserve at least 12 s · The recording failed while the watch still ran"));
+    .starts_with(
+        "Power Reserve at least 12 s · The recording was cut off while the watch still ran"
+    ));
 
     // Opened again, the take brings its run back to the pane.
     let mut again = TimegrapherApp::with_devices(Vec::new(), None);
@@ -3665,6 +3668,66 @@ fn a_test_begun_with_knocks_reads_its_hours_at_the_watchs_rate() {
     });
 }
 
+/// While the test runs, nothing is read over what was heard with half the
+/// watch's rate locked on to, one of its sides lost (#4081).
+#[test]
+fn a_running_tests_hours_leave_out_what_was_heard_at_another_rate() {
+    let (mut app, base, _, tx) = analysis_only_ready("side-lost-running", |_| {});
+    let mut heard = Vec::new();
+    for (duration_s, odd_gains) in [(180.0, None), (120.0, Some([0.0; 3]))] {
+        let cfg = SynthConfig {
+            duration_s,
+            odd_gains,
+            ..Default::default()
+        };
+        heard.extend(generate(&cfg, |_| 280.0, |_| 0.0).samples);
+    }
+    hear(&mut app, &tx, &heard, None);
+    let rate = |run| app.reserve_hours(run, 0).unwrap().0[0].rate_s_per_day;
+    assert_eq!(rate((200.0, 295.0)), None);
+    let whole = rate((0.0, 295.0)).unwrap();
+    assert!((whole - 5.0).abs() < 0.5, "{whole}");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// #4081: a watch that loses one side keeps its test's hours at its own
+/// rate, in the pane and in the take, though Auto locks at half of it; and
+/// when it stops, the test ends at its last beat.
+#[test]
+fn a_test_whose_watch_loses_a_side_keeps_its_rate_and_its_stop() {
+    let (mut app, base, _, tx) = analysis_only_ready("side-lost", |_| {});
+    let part = |duration_s: f64, odd_gains| {
+        let cfg = SynthConfig {
+            duration_s,
+            odd_gains,
+            ..Default::default()
+        };
+        generate(&cfg, |_| 280.0, |_| 0.0).samples
+    };
+    let mut heard = part(180.0, None);
+    heard.extend(part(120.0, Some([0.0; 3])));
+    // The same noise with no watch in it.
+    heard.extend(
+        watch_after(625.0, 0, (28_800, 30.0, 1))
+            .iter()
+            .take(625 * 48_000),
+    );
+    hear(&mut app, &tx, &heard, None);
+    let take = kept_take(&mut app);
+    let test = app.bench.test.reserve.as_ref().unwrap();
+    let saved = power_reserve::read_whole(&take).unwrap().unwrap();
+    for r in [test.results.as_ref().unwrap(), &saved] {
+        assert_eq!(r.ending, power_reserve::Ending::Stopped);
+        assert!((r.last_beat_s - 300.0).abs() < 1.0, "{}", r.last_beat_s);
+        assert_eq!(r.hours[0].bph, Some(28_800));
+        let rate = r.hours[0].rate_s_per_day.unwrap();
+        assert!((rate - 5.0).abs() < 0.5, "{rate}");
+    }
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A Power Reserve Test of Reverso's with 60 s of a 28,800 watch at 280°
 /// heard, its sound kept, set up by `prep` and stopped: the app, its folder
 /// and its take, the stopped take read whole.
@@ -4168,6 +4231,23 @@ fn a_test_saved_at_the_quit_question_keeps_its_run() {
         drop(app);
         let _ = std::fs::remove_dir_all(&base);
     }
+}
+
+/// The run a long take shows, never a Power Reserve Test's, isn't kept beside
+/// its sound at a quit (Vernon 407 on #4114).
+#[test]
+fn a_quit_keeps_no_long_takes_run_as_a_tests() {
+    let (mut app, base, _tx) = reserve_listening("quit-long", |a| {
+        a.watches_view.watch_open = None;
+    });
+    app.stop_listening();
+    let run = app.bench.test.reserve.as_mut().unwrap().results.as_mut();
+    run.expect("a run").source = power_reserve::Source::LongTake;
+    app.bench_exit(false);
+    let kept = unsaved::kept_sounds(&base.join("unsaved"));
+    assert_eq!(power_reserve::read_in(&kept[0].dir).unwrap(), None);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// #4087: Save Analysis Only waits for the run of a take never saved too,
