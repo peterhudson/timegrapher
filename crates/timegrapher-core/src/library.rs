@@ -1170,10 +1170,10 @@ struct Cache {
     /// ([`Clocks::Later`]): each is read again at the next scan.
     #[serde(default)]
     clocks_unread: std::collections::BTreeSet<String>,
-    /// The folder of the watch each id in a `watch.toml` is, by the id: it
-    /// stays that watch's when the folder is copied ([`Library::part_copies`]).
+    /// By each watch's folder, the id in its file and the one it is known
+    /// by, another for a copy ([`Library::part_copies`]).
     #[serde(default)]
-    ids: BTreeMap<String, String>,
+    ids: BTreeMap<String, (String, String)>,
 }
 
 impl Library {
@@ -1405,29 +1405,41 @@ impl Library {
 
     /// Give each watch an id of its own where folders share one, as a
     /// folder copied by hand does with the one it was copied from (#4260),
-    /// so a change by id goes to the watch it was made on. The id stays
-    /// with the folder that had it at the last scan, else with the one of
-    /// the shortest name: a copy's adds to it. Another's is made from its
-    /// folder's name, the same at every scan, and only
-    /// [`Library::update`] writes it into its file.
+    /// so a change by id goes to the watch it was made on. A folder keeps
+    /// the id it had at the last scan, also while its file can't be read
+    /// and once the other is gone. Of folders not seen before, the one
+    /// named as [`Library::add`] names it has the id in the file, else the
+    /// one of the shortest name: a copy's adds to it. Another's is made
+    /// from its folder's name, and only [`Library::update`] writes it into
+    /// its file.
     fn part_copies(&mut self, old: &Cache, cache: &mut Cache) {
-        let mut taken: std::collections::BTreeSet<String> =
-            self.watches.iter().map(|w| w.watch.id.clone()).collect();
+        use std::collections::BTreeSet;
+        let in_files: BTreeSet<String> = self.watches.iter().map(|w| w.watch.id.clone()).collect();
+        let listed: BTreeSet<String> = self.watches.iter().map(|w| file_name(&w.dir)).collect();
+        cache.ids = (old.ids.iter())
+            .filter(|(f, _)| !listed.contains(*f) && self.root.join(f).is_dir())
+            .map(|(f, ids)| (f.clone(), ids.clone()))
+            .collect();
+        let mut taken: BTreeSet<String> = cache.ids.values().map(|(_, id)| id.clone()).collect();
+        let had = |w: &WatchEntry| {
+            let (file, id) = old.ids.get(&file_name(&w.dir))?;
+            (*file == w.watch.id).then(|| id.clone())
+        };
         let mut watches: Vec<&mut WatchEntry> = self.watches.iter_mut().collect();
         watches.sort_by_cached_key(|w| {
             let folder = file_name(&w.dir);
-            let had = old.ids.get(&w.watch.id) == Some(&folder);
-            (!had, folder.len(), folder)
+            let renamed = folder != folder_name(&w.watch.name);
+            (had(w).is_none(), renamed, folder.len(), folder)
         });
         for w in watches {
-            let (id, folder) = (&mut w.watch.id, file_name(&w.dir));
-            if !cache.ids.contains_key(id) {
-                cache.ids.insert(id.clone(), folder);
-                continue;
+            let (folder, in_file) = (file_name(&w.dir), w.watch.id.clone());
+            let mut id = had(w).unwrap_or_else(|| in_file.clone());
+            while taken.contains(&id) || (id != in_file && in_files.contains(&id)) {
+                id = hex_id(format!("{id}/{folder}").as_bytes());
             }
-            while !taken.insert(id.clone()) {
-                *id = hex_id(format!("{id}/{folder}").as_bytes());
-            }
+            taken.insert(id.clone());
+            w.watch.id.clone_from(&id);
+            cache.ids.insert(folder, (in_file, id));
         }
     }
 
