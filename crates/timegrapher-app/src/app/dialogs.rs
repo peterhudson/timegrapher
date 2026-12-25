@@ -975,11 +975,9 @@ impl TimegrapherApp {
             started_utc: started,
             duration_s: files.iter().filter_map(|f| audio_length(f)).sum(),
         };
-        let Ok(Some(lib)) = &mut self.library else {
-            return Err("There is no Watches folder.".into());
-        };
-        let id = if a.new_watch {
-            let w = watch_of_take(a, &fill, &self.cal);
+        let new = a.new_watch.then(|| watch_of_take(a, &fill, &self.cal));
+        let lib = self.library_to_add_to()?;
+        let id = if let Some(w) = new {
             lib.add(&w)?;
             w.id
         } else {

@@ -3554,7 +3554,9 @@ for a new one, made there at once; nothing is moved) and, once another is chosen
 Default**. A folder chosen that isn't there, its drive not connected, is
 said in the Watches list and in Settings; no new one is made in its
 place, and it is looked for again on coming back to the window, on
-Listen and on Add Watch (#4261). Only one copy of the app at a time can change your watches: a
+Quick Listen and when a watch or a take is added (#4261). Listen on a
+watch whose drive has gone goes on, and saves the take once the drive
+is back. Only one copy of the app at a time can change your watches: a
 second copy opens them to read only and says so in Settings, until the
 first closes or turns to another folder and it takes them over, and the folder can't be moved while
 another copy has it open. A take

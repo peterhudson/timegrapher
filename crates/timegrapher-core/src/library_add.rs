@@ -181,7 +181,7 @@ impl Library {
                 _ => {}
             }
         } else {
-            fs::create_dir_all(&takes).map_err(|e| format!("{}: {e}", takes.display()))?;
+            super::make_dir_in_place(&takes).map_err(|e| format!("{}: {e}", takes.display()))?;
         }
         // A visible name, whatever the original's (#2402).
         let base = take_folder_name(&file_name(from));

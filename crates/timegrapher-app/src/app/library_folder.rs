@@ -138,10 +138,7 @@ impl TimegrapherApp {
                 // on the reading thread (#2413).
                 library::Library::open_with(&root, library::Clocks::Later).map(Some)
             }
-            Some(root) if self.library_dir.is_some() => Err(format!(
-                "there is no Watches folder at {}. Is its drive connected?",
-                root.display()
-            )),
+            Some(root) if self.library_dir.is_some() => Err(library::not_there(&root)),
             _ => Ok(None),
         };
         // Another Watches folder: the old one's clocks waiting to be read
@@ -327,6 +324,16 @@ impl TimegrapherApp {
                 .take_if(|(m, _)| why.is_some_and(|w| m.contains(&w)));
         }
         true
+    }
+
+    /// The library to add to, looked for first, or why there is none.
+    pub(super) fn library_to_add_to(&mut self) -> Result<&mut library::Library, String> {
+        self.look_for_library();
+        match &mut self.library {
+            Ok(Some(l)) => Ok(l),
+            Ok(None) => Err("There is no Watches folder.".into()),
+            Err(e) => Err(format!("Your watches can't be read: {e}")),
+        }
     }
 
     /// Read the Watches folder again when the window comes back to the
@@ -761,7 +768,7 @@ mod tests {
     /// empty place left (#4261): the list says so, nothing is made in that
     /// place, and the watches are back with the drive, on coming back to
     /// the window or on the next Listen. Gone again while the app runs, a
-    /// new watch or a Listen puts nothing in its place either.
+    /// new watch puts nothing in its place either.
     #[test]
     fn a_watches_folder_whose_drive_is_missing_is_said_and_found_again() {
         let base = std::env::temp_dir().join(format!("tg-app-no-drive-{}", std::process::id()));
@@ -833,13 +840,6 @@ mod tests {
         plug();
         app.save_watch_form();
         assert_eq!((refused(&app), watches(&app)), (None, 2));
-        // Gone again: Listen has nowhere in it to keep the take.
-        unplug();
-        app.watches_view.pick(watches_view::Picked::UNSORTED);
-        assert!(app.watch_takes_dir().is_some());
-        app.start_microphone();
-        assert_eq!(app.watch_takes_dir(), None);
-        plug();
         drop(app);
         let _ = std::fs::remove_dir_all(&base);
     }

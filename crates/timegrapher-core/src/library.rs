@@ -119,6 +119,15 @@ pub fn default_location() -> Option<PathBuf> {
         .map(|h| PathBuf::from(h).join(DEFAULT_NAME))
 }
 
+/// Why the library at `root` can't be used, where that folder holds none:
+/// most likely its drive is gone (#4261).
+pub fn not_there(root: &Path) -> String {
+    format!(
+        "there is no Watches folder at {}. Is its drive connected?",
+        root.display()
+    )
+}
+
 /// `path` as the library at `root` names it, when it is in it by another
 /// name (through a link, with `..`, or from the folder worked in), so a
 /// take is known for the one it is.
@@ -1298,8 +1307,13 @@ impl Library {
         true
     }
 
-    /// `Err` saying why, where this copy of the app can only read.
+    /// `Err` saying why, where this copy of the app can only read, or the
+    /// library isn't there any more: nothing is written into the place of
+    /// a drive gone since (#4261).
     fn writable(&self) -> Result<(), String> {
+        if !Library::is_library(&self.root) {
+            return Err(not_there(&self.root));
+        }
         self.read_only.clone().map_or(Ok(()), Err)
     }
 
@@ -1671,7 +1685,7 @@ impl Library {
             return Ok(take.to_path_buf());
         }
         stays_readable(take, "move it again")?;
-        fs::create_dir_all(&takes).map_err(|e| format!("{}: {e}", takes.display()))?;
+        make_dir_in_place(&takes).map_err(|e| format!("{}: {e}", takes.display()))?;
         let to = unused_dir(&takes, &file_name(take));
         fs::rename(take, &to).map_err(|e| format!("Moving {}: {e}", take.display()))?;
         self.scan();
@@ -1700,7 +1714,7 @@ impl Library {
                 f.display()
             ));
         }
-        fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        make_dir_in_place(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let mut added = Vec::new();
         let mut failed = None;
         for f in files {
@@ -1938,7 +1952,7 @@ impl Library {
             .find(|w| w.watch.id == watch_id)
             .ok_or("That watch is no longer in your watches")?;
         let takes = to_watch.dir.join(TAKES);
-        fs::create_dir_all(&takes).map_err(|e| format!("{}: {e}", takes.display()))?;
+        make_dir_in_place(&takes).map_err(|e| format!("{}: {e}", takes.display()))?;
         let name = take_folder_name(name);
         let to = unused_dir(&takes, &name);
         let staged = staging(&takes, &to);
