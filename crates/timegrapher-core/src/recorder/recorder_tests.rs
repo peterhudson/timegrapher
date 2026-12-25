@@ -483,7 +483,8 @@ fn failed_staging_and_installation_preserve_the_previous_copy_and_retry() {
 fn a_take_saved_again_is_never_without_its_session_file() {
     let manifest = |b: &'static [u8]| [("session.toml", b)];
     for failed_file in [None, Some("session.json"), Some("session.toml")] {
-        let (mut r, base) = save_fixture(&format!("never-without-{failed_file:?}"));
+        let failed_name = failed_file.unwrap_or("none");
+        let (mut r, base) = save_fixture(&format!("never-without-{failed_name}"));
         let parent = base.join("saved");
         let dest = r
             .save_copy_with_files(&parent, "", None, &manifest(b"old"))
