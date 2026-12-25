@@ -121,6 +121,7 @@ pub(crate) mod register {
     /// the counts the reading is shifted by, bit 11 its sign. A recentre
     /// ([`CENTRE_HERE`]) rewrites it; on a real STS3215 the reading is the
     /// shaft's count less it, to the count (bench, #3056).
+    /// Read only with the position, in one block ([`super::Bus::frame`]).
     pub(crate) const POSITION_CORRECTION: u8 = 31;
     /// Torque switch: 0 off, 1 on, and [`CENTRE_HERE`] (the ST table:
     /// "write 128: calibrate any current position to 2048"). Feetech's
@@ -223,6 +224,43 @@ pub(crate) struct Present {
     pub(crate) moving: bool,
     /// The motor's phase current, mA.
     pub(crate) current_ma: f64,
+}
+
+/// A servo's reading and the correction in it, from one reply
+/// ([`Bus::frame`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Frame {
+    /// The position correction register's word
+    /// ([`register::POSITION_CORRECTION`]).
+    pub(crate) correction: u16,
+    /// The count it reads, as [`Bus::present_position`] gives it.
+    pub(crate) position: i16,
+}
+
+/// How many bytes [`Frame`] is read from: the length no other read of a
+/// servo asks for, so no other's late reply passes for it.
+const FRAME_BYTES: u8 = register::PRESENT_POSITION + 2 - register::POSITION_CORRECTION;
+
+/// A correction's bits: a size of 0 to 2047 and its sign, bit 11 (the ST
+/// table, address 31).
+const CORRECTION_BITS: u16 = 0x0FFF;
+
+impl Frame {
+    /// Whether the correction is one a servo can hold.
+    pub(crate) fn holds(self) -> bool {
+        self.correction & !CORRECTION_BITS == 0
+    }
+}
+
+/// The counts a correction's word shifts the reading down by.
+pub(crate) fn shift_of(correction: u16) -> i32 {
+    let size = i32::from(correction & 0x07FF);
+    match correction & 0x0800 {
+        0 => size,
+        // Half a turn is the sign alone, as the simulated servo writes it.
+        _ if size == 0 => i32::from(MID_POSITION),
+        _ => -size,
+    }
 }
 
 /// How many bytes [`Present`] is read from.
@@ -732,7 +770,7 @@ impl<S: ByteStream> Bus<S> {
     /// the reading where it was, to the count (bench, #3056; rewriting the
     /// correction alone doesn't clear it). Torque stays off. Two EPROM
     /// writes, inside one unlock. `correction` is the one to keep, read
-    /// with [`Bus::position_correction`] before the first try: it is
+    /// with [`Bus::frame`] before the first try: it is
     /// written back whatever the recentre answered (a lost reply needn't
     /// mean the recentre didn't land, and writing it back is harmless if
     /// it didn't), so a caller that keeps it can try again and lose
@@ -749,9 +787,29 @@ impl<S: ByteStream> Bus<S> {
         Ok(())
     }
 
+    /// The correction the servo on `id` holds and the count it reads with
+    /// it, in one block read. A reply carries nothing that says what was
+    /// asked but its length, and a servo answers in turn: read alone, the
+    /// correction's 2 bytes could be those of a late position, and would
+    /// be written back as the correction (#4009).
+    pub(crate) fn frame(&mut self, id: u8) -> Result<Answer<Frame>> {
+        let a = self.read(id, register::POSITION_CORRECTION, FRAME_BYTES)?;
+        let [c_low, c_high, .., p_low, p_high] = a.value[..] else {
+            unreachable!("a reply of another length is refused");
+        };
+        Ok(Answer {
+            value: Frame {
+                correction: u16::from_le_bytes([c_low, c_high]),
+                position: signed_word(p_low, p_high),
+            },
+            status: a.status,
+        })
+    }
+
     /// The position correction register's word on `id`, as it stands.
+    #[cfg(test)]
     pub(crate) fn position_correction(&mut self, id: u8) -> Result<u16> {
-        Ok(self.read_word(id, register::POSITION_CORRECTION)?.value)
+        Ok(self.frame(id)?.value.correction)
     }
 
     /// Send one packet and read its reply, which must come from `id` and

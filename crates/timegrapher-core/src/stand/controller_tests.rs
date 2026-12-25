@@ -1748,3 +1748,187 @@ fn where_the_servos_were_is_kept_between_openings() {
     assert!(Arc::ptr_eq(&on(9050), &on(9050)));
     assert!(!Arc::ptr_eq(&on(9050), &on(9051)));
 }
+
+/// Replies that come one packet late (#4009): from packet `from` (from 0),
+/// `packets` of them each get their reply only as the next is sent, after
+/// its input was cleared, as over 100 ms late on a real port.
+struct Late {
+    inner: SharedSim,
+    from: usize,
+    packets: usize,
+    sent: usize,
+    held: Vec<u8>,
+    ready: std::collections::VecDeque<u8>,
+}
+
+impl ByteStream for Late {
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.inner.write_all(bytes)?;
+        self.ready.extend(self.held.drain(..));
+        let mut byte = [0u8];
+        while self.inner.read_exact(&mut byte).is_ok() {
+            self.held.push(byte[0]);
+        }
+        if !(self.from..self.from + self.packets).contains(&self.sent) {
+            self.ready.extend(self.held.drain(..));
+        }
+        self.sent += 1;
+        Ok(())
+    }
+    fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        if self.ready.len() < buf.len() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        buf.fill_with(|| self.ready.pop_front().unwrap());
+        Ok(())
+    }
+    fn clear_input(&mut self) -> io::Result<()> {
+        self.ready.clear();
+        self.inner.clear_input()
+    }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.inner.set_reply_wait(wait)
+    }
+}
+
+/// Whichever replies come late, and however many running, a servo's first
+/// move leaves it the correction it had: at once, or, where the move
+/// failed, once the next has gone.
+#[test]
+fn late_replies_never_change_the_correction() {
+    for packets in 1..=6 {
+        for from in 0..=replies_in_a_move() {
+            let (bus, _) = turned_across_after_a_recentre();
+            let offset = bus.bus().offset(ROTATION);
+            let mut c = Controller::new(Box::new(Late {
+                inner: bus.clone(),
+                from,
+                packets,
+                sent: 0,
+                held: Vec::new(),
+                ready: Default::default(),
+            }));
+            let at = format!("{packets} late from {from}");
+            let ran = c.run(ROTATION, &to(3100), Pace::Turn);
+            if ran.is_err() {
+                c.run(ROTATION, &to(3100), Pace::Turn).unwrap();
+            }
+            let b = bus.bus();
+            assert_eq!(b.offset(ROTATION), offset, "{at}: {ran:?}");
+            assert_eq!(b.position(ROTATION), Some(3100), "{at}");
+            assert!(b.longest_way(ROTATION) <= Some(100), "{at}");
+        }
+    }
+}
+
+/// A correction no servo can hold is refused before anything is written,
+/// and the next move reads it afresh.
+#[test]
+fn a_correction_no_servo_can_hold_is_never_written_back() {
+    let bus = sim(1000);
+    let mut c = controller(&bus);
+    let set = |w: u16| {
+        (bus.bus()).set_registers(ROTATION, register::POSITION_CORRECTION, &w.to_le_bytes());
+    };
+    for bad in [0x1000, 0xFFFF] {
+        set(bad);
+        let e = c.run(ROTATION, &to(1500), Pace::Turn).unwrap_err();
+        assert!(matches!(e, ControlError::BadCorrection { id: ROTATION }));
+        assert!(e
+            .to_string()
+            .contains("Switch the stand's power off and on"));
+        // Only its torque was switched off.
+        let w = writes(&bus, ROTATION);
+        assert!(
+            w.iter().all(|w| *w == (register::TORQUE_ENABLE, vec![0])),
+            "{w:?}"
+        );
+    }
+    set(0);
+    c.run(ROTATION, &to(1500), Pace::Turn).unwrap();
+}
+
+/// A servo that acts on some of its writes, and answers them all.
+struct Edits {
+    inner: SharedSim,
+    /// How many write-backs go wrong, and how.
+    left: usize,
+    how: fn(&SharedSim, &[u8]) -> io::Result<()>,
+}
+
+impl ByteStream for Edits {
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let back = bytes[4] == 3 && bytes[5] == register::POSITION_CORRECTION;
+        if back && self.left > 0 {
+            self.left -= 1;
+            return (self.how)(&self.inner, bytes);
+        }
+        self.inner.write_all(bytes)
+    }
+    fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        self.inner.read_exact(buf)
+    }
+    fn clear_input(&mut self) -> io::Result<()> {
+        self.inner.clear_input()
+    }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.inner.set_reply_wait(wait)
+    }
+}
+
+/// After the write-back the servo must hold the correction and read as it
+/// did: where the write-back is answered but not kept, or the servo is
+/// turned meanwhile, it is tried again, and on the third failure it isn't
+/// moved. The next move puts the old correction back.
+#[test]
+fn a_servo_that_does_not_read_as_before_is_not_moved() {
+    // Answered as a write is, but not kept.
+    let lost = |bus: &SharedSim, _: &[u8]| {
+        let ping = crate::stand::feetech::packet(ROTATION, 0x01, &[]);
+        bus.clone().write_all(&ping)
+    };
+    // Kept, but its shaft is turned 3 degrees as it is.
+    let turned = |bus: &SharedSim, bytes: &[u8]| {
+        bus.clone().write_all(bytes)?;
+        let at = bus.bus().position(ROTATION).unwrap();
+        assert!(bus.bus().turn_by_hand(ROTATION, at + 35));
+        Ok(())
+    };
+    let hows: [fn(&SharedSim, &[u8]) -> io::Result<()>; 2] = [lost, turned];
+    for (n, how) in hows.into_iter().enumerate() {
+        for left in 1..=3 {
+            let (bus, _) = turned_across_after_a_recentre();
+            let offset = bus.bus().offset(ROTATION);
+            let mut c = Controller::new(Box::new(Edits {
+                inner: bus.clone(),
+                left,
+                how,
+            }));
+            let ran = c.run(ROTATION, &to(3200), Pace::Turn);
+            if left == 3 {
+                let e = ran.unwrap_err();
+                assert!(matches!(e, ControlError::FrameLost { id: ROTATION }), "{e}");
+                assert!(e.to_string().contains("run Set Up again"), "{e}");
+                assert_eq!(bus.bus().longest_way(ROTATION), Some(0), "case {n}");
+                c.run(ROTATION, &to(3200), Pace::Turn).unwrap();
+            } else {
+                ran.unwrap();
+            }
+            assert_eq!(bus.bus().offset(ROTATION), offset, "case {n}, {left}");
+            assert_eq!(bus.bus().position(ROTATION), Some(3200), "case {n}, {left}");
+        }
+    }
+}
+
+/// A servo that sags as its turns are forgotten, within the rest a move
+/// allows it, goes on.
+#[test]
+fn a_sag_while_forgetting_is_no_lost_frame() {
+    let bus = sim(1000);
+    bus.bus().set_sag(ROTATION, 20, 7);
+    let mut raw = Bus::new(bus.clone());
+    raw.set_torque(ROTATION, Torque::On).unwrap();
+    raw.set_torque(ROTATION, Torque::Off).unwrap();
+    let mut c = controller(&bus);
+    c.run(ROTATION, &to(1500), Pace::Turn).unwrap();
+}
