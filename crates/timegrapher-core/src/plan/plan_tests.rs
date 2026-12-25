@@ -1357,3 +1357,19 @@ fn a_visit_left_out_is_kept_with_its_step() {
     );
     assert_eq!(serde_json::from_str::<StepRun>(&kept).unwrap(), step);
 }
+
+/// A run whose watch went is not written, nor its folder made again
+/// (#3989).
+#[test]
+fn a_run_of_a_watch_that_went_is_not_made_again() {
+    let d = scratch("run-gone");
+    let mut run = run_of(&morning(), None);
+    run.id = store::new_run_id();
+    assert!(store::create_run(&d, &run).is_err());
+    assert!(!d.exists());
+    fs::create_dir_all(&d).unwrap();
+    let p = store::create_run(&d, &run).unwrap();
+    fs::remove_dir_all(&d).unwrap();
+    assert!(store::update_run(&p, |_| Ok(())).is_err());
+    assert!(!d.exists(), "made again");
+}

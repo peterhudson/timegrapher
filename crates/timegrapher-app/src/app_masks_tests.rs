@@ -472,12 +472,23 @@ fn two_recordings_of_a_folder_keep_their_own_recorded_positions() {
     }
     let dir = start(
         "before",
-        "[[recorded]]\nposition = \"DD\"\nstart_s = 20.0\n",
+        // dd.wav listed twice, as a recording of two positions is.
+        "[[recording]]\nfile = \"dd.wav\"\nposition = \"CU\"\nstart_s = 35.0\n\n\
+         [[recorded]]\nposition = \"DD\"\nstart_s = 20.0\n",
     );
     paint(&mut reopened(&dir.join("du.wav")));
     let named = recorded(&dir);
     assert_eq!(named[0], of("dd.wav", "DD"));
     assert!(named[1..].iter().all(|r| r.0 == "du.wav"), "{named:?}");
+    // Where the session file lists one recording it is named nowhere, so
+    // builds from before this one read it.
+    let one = base.join("one");
+    std::fs::create_dir_all(&one).unwrap();
+    let text = "[[recording]]\nfile = \"du.wav\"\nposition = \"DU\"\n";
+    std::fs::write(one.join(MANIFEST), text).unwrap();
+    drop(opened_recording(&one, "du.wav", 40.0));
+    paint(&mut reopened(&one.join("du.wav")));
+    assert_eq!(recorded(&one), [of("", "DU")]);
     let _ = std::fs::remove_dir_all(&base);
 }
 

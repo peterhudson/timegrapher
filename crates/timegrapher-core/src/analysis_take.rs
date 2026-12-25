@@ -2335,6 +2335,10 @@ mod tests {
                 },
             ),
         ];
+        // A watch that went is not made again (#3989).
+        let gone = dir.join("a watch");
+        assert!(save(&gone.join("takes").join("kept"), &companions, &s).is_err());
+        assert!(!gone.exists());
         for (what, sync) in cases {
             let dest = dir.join(format!("kept-{}", what.replace(' ', "-")));
             let err = save_with(&dest, &companions, &s, &sync).unwrap_err();

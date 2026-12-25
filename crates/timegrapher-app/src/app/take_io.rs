@@ -881,16 +881,6 @@ impl TimegrapherApp {
     }
 
     fn save_into_as(&mut self, parent: &Path, streamed: Streamed) {
-        self.start_saving(parent, streamed);
-        // One that couldn't even start leaves the take behind too, where it
-        // was into the take's own folder.
-        let own = (self.bench.session.saved_to()).is_none_or(|t| t.parent() == Some(parent));
-        if own && self.bench.keeping.saving.is_none() {
-            self.bench.keeping.stream_wait = Some(Instant::now());
-        }
-    }
-
-    fn start_saving(&mut self, parent: &Path, streamed: Streamed) {
         if self.refuse_faulted_recording()
             || self.refuse_hours_gone()
             || self.saving_busy()

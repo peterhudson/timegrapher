@@ -1684,6 +1684,7 @@ fn a_watches_folder_moved_while_recording_is_not_made_again() {
     app.stop_listening();
     app.wait_for_save();
     assert!(!root.exists(), "made again at the Stop");
+    assert_eq!(status_now(&app).0, "Not saved");
     let said = app.message.take().unwrap().0;
     assert!(said.starts_with("Saving the recording failed"), "{said}");
     std::fs::rename(&away, &root).unwrap();
