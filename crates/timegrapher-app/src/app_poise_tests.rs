@@ -2157,6 +2157,78 @@ fn a_test_read_again_keeps_why_its_stand_stopped() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A finished test read from its saved take stays read from it when the
+/// lift or a mask changes: its table goes to the figures `timegrapher
+/// session` gives that take on the new lift, as reopening does, never
+/// back to what listening read (#4166). The take keeps its own results
+/// until it is saved again.
+#[test]
+fn a_lift_changed_after_a_test_reads_its_saved_take_again() {
+    let base = std::env::temp_dir().join(format!("tg-app-4166-{}", std::process::id()));
+    let mut app = guided_test_saved(&base, 960, (5.0, 30.0, 0.0), false, guided::Test::new());
+    let dir = app.bench.session.saved_to().expect("saved").to_path_buf();
+    let results = || std::fs::read_to_string(dir.join(guided::RESULTS_FILE)).unwrap();
+    let was = results();
+    let settled = |app: &mut TimegrapherApp| {
+        let t = Instant::now();
+        while app.bench.test.guided.as_ref().unwrap().saved_read != guided::SavedRead::Read {
+            assert!(t.elapsed().as_secs() < 300, "never read");
+            assert!(app.repaint_every().is_some(), "drawn on until read");
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let t = app.bench.test.guided.as_ref().unwrap();
+        let read = t.readings.as_ref().unwrap().iter();
+        read.map(|r| serde_json::to_value(&r.measurement).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let as_session = |app: &TimegrapherApp, masked: &[[f64; 2]]| {
+        let (mut m, _) = read_manifest(&dir).unwrap().unwrap();
+        for e in &mut m.recordings {
+            e.masked = masked.to_vec();
+        }
+        let read = super::test_read::read_saved(&dir, &m, &app.entry_settings(&m)).unwrap();
+        read.into_iter()
+            .map(|(_, _, m)| serde_json::to_value(m).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let before = settled(&mut app);
+    app.message = None;
+    // Changed twice before the first is read: the last counts.
+    app.set_lift(60.0);
+    app.poll();
+    app.set_lift(55.0);
+    // Until it is read, the table says so and isn't saved or copied.
+    let waits = "Analysing the saved take: wait for its figures";
+    assert_eq!(app.no_export(true), Some(waits));
+    let test = app.bench.test.guided.as_ref().unwrap();
+    assert!(test.saved_read_note().is_some());
+    let after = settled(&mut app);
+    assert_eq!(app.no_export(true), None);
+    assert_ne!(before, after);
+    assert_eq!(after, as_session(&app, &[]));
+    app.mask(8.0, 24.0);
+    let masked = settled(&mut app);
+    assert_ne!(masked, after);
+    assert_eq!(
+        masked,
+        as_session(&app, &app.take_manifest().recordings[0].masked)
+    );
+    let test = app.bench.test.guided.as_ref().unwrap();
+    assert_eq!(test.saved_read, guided::SavedRead::Read);
+    assert_eq!(results(), was, "the take isn't written to unasked");
+    assert_eq!(app.message, None, "nor is it said to be updated");
+    assert!(app.metadata_unsaved());
+    // Saved, it holds what the table shows.
+    app.save_again();
+    app.wait_for_save();
+    assert_eq!(settled(&mut app), masked);
+    assert_ne!(results(), was);
+    assert!(!results().contains("listened"));
+    assert!(!app.metadata_unsaved());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A Positions Test that ends by itself and is kept, with nothing touched
 /// after: once its saved take is read again and its results written into
 /// it again, the take is still saved, and nothing asks before New Test
