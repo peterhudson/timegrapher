@@ -617,7 +617,8 @@ enum Command {
         file: Option<PathBuf>,
         /// The watch, in the owner's words (for a new session file).
         /// Without a FOLDER, a watch in the app's library: its calibre,
-        /// beat rate and lift angle fill in those not given.
+        /// beat rate and lift angle fill in those not given, the
+        /// calibre's own as they are now where it has them.
         #[arg(long)]
         watch: Option<String>,
         /// The movement, from the calibre table: gives bph and lift when

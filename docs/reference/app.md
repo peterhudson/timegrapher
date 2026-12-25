@@ -320,7 +320,9 @@ Stands, Find Pairs, each Stand menu and Remove Station (#3420) are
 greyed, saying why, and so is Start Test on a held station (#3458), as
 it is for a Complication Test, or a Power Reserve Test in one position,
 until the station's stand has finished turning to the position picked
-(#3629); a Stand menu is greyed too while a test, plan or turn has its stand. Each
+(#3629); a Stand menu is greyed too while a test, plan or turn has its stand, a
+plan's waits between its steps included (#4219), and the Microphone menu
+for as long as a plan runs on the station (#4241). Each
 held stand is read back. Takes keep recording; what is heard from the stop until All
 Clear is masked, and a Positions Test or Dynamic Poise measuring, or a
 cycled Power Reserve Test's visit, is held: its step says **Held by
@@ -418,7 +420,9 @@ it sets as text (Edit… on the watch changes them), the calibre in the
 figure's size. A watch with no calibre the table knows reads "No
 Calibre" there, its Lift and beat rate set on the card, and what is set
 there is saved to the watch, that figure alone (#4200), as Edit Watch
-would ("Saved to Seiko 6R15 Diver." in their hovers). Lines too long for the card end in "…", with
+would ("Saved to Seiko 6R15 Diver." in their hovers). A watch changed in either place
+changes for every tab where a take or a test of it hasn't started yet
+(#4201). Lines too long for the card end in "…", with
 the whole sentence on hover.
 
 **Narrower windows.** Current Position, Listen and Calibre keep their
@@ -1098,7 +1102,10 @@ were regular, but no run of them lasted the 10 s a reading needs)**
 locked on and the rate was only guessed, a scatter of 0.35% of a beat or
 more shows **No regular beat found (the beat rate was only guessed, and
 the beats found are too uneven to tell from noise)** (core's
-`NoWatchReason::RateGuessed`, #3894). When nothing in the take has
+`NoWatchReason::RateGuessed`, #3894). With no beat rate and beats found,
+the hover ends with what helps, whichever the reason: "If a watch is
+running, set its beat rate, or bring the microphone closer." (#4143).
+When nothing in the take has
 had a regular beat after its first few seconds, the strip shows the
 sounds that might be beats as faint dots, under the line **No regular
 beat found yet. The faint dots are sounds that might be beats.** Once
@@ -1403,7 +1410,8 @@ as the take can carry on listening: listening carries on in the same
 take, the last position's measured stretch and the time since the test
 ended are marked Not Used, and that position settles and is measured
 again, the test then ending by itself as before. A new take, a take
-opened, or anything else that ends the session takes the banner away.
+opened, or anything else that ends the session takes the banner away,
+and so does a test plan for as long as it runs, its waits included (#4246).
 The Dynamic Poise Test does the same; the Complication Test does not.
 Each banner button keeps its own place, as wide as
 the widest it holds, so none moves as the test moves on. Only
@@ -1656,6 +1664,18 @@ differently.", and `positions-test.json` says `listened: true`. After Save
 Analysis Only it is read again the same way, from the analysis kept, and
 its results are written into that folder; a full save after that reads it
 from the sound (#2070).
+A lift angle, mask, beat rate or calibre with another escapement set
+after that has the table read from the saved take the same way, one
+reading at a time, with the same line meanwhile; the take's files keep
+what was saved until the next save (#4166). Where that take can't be read,
+as when its folder has gone, the line says the figures are those heard
+while listening, as above, or, after another beat rate or escapement,
+"These figures are from before the beat rate or escapement was changed:
+the saved take couldn't be analysed again (why)."; the next save reads it
+again (#4196). A beat rate or
+escapement set before the take is saved counts once it is (#4188). While the
+saved take is read, the pane's Save and Copy buttons are greyed, saying
+"Analysing the saved take: wait for its figures".
 A test stopped before any position was measured has nothing to read
 again: whatever comes of the read, that line says "The test was stopped
 before any position was measured." ("The test was stopped before
@@ -2031,7 +2051,8 @@ first, Keep Measuring the default, then ends the test, keeping the run so
 far. The run ends at the last beat heard before 10 minutes with none
 (a beat heard is one matching the beat's sound with a quality over 0.4,
 in a run of at least eight such beats each within one and a half beats of
-the last, so a lone click is not the watch); beats that come back sooner
+the last, or, where one side is silent, each two beats after the last to
+within 2% of a beat, so a lone click is not the watch; #4134); beats that come back sooner
 join the run, and each silence of 30 s or more inside it is counted as a
 stop on the way. Silence is counted over sound listened to: seconds the
 app lost (the computer asleep, an input stall) are none of it (core

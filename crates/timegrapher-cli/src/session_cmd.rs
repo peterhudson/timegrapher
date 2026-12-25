@@ -2863,6 +2863,7 @@ mod tests {
         let heard = Heard {
             first_s: Some(2.0),
             last_s: Some(2.0 + 151_200.0),
+            one_side: false,
             pauses: Vec::new(),
             lost: Vec::new(),
         };

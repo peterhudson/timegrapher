@@ -2115,6 +2115,7 @@ impl TimegrapherApp {
         }
         points.retain(|p| self.bench.session.replay_reading_allowed(p.t));
         self.bench.results.trend = points;
+        self.bench.results.trend_run += 1;
         self.bench.results.trend_key = self.trend_now();
     }
 
@@ -2146,6 +2147,7 @@ impl TimegrapherApp {
             let trend = &mut self.bench.results.trend;
             trend.retain(|p| p.t < from_s);
             trend.extend(live.trend_from(from_s, self.bench.take.average_s));
+            self.bench.results.trend_run += 1;
             if self.bench.results.bg.trend.is_some() {
                 self.read_run_again();
             }
@@ -3205,9 +3207,10 @@ impl TimegrapherApp {
             .frame(bar.inner_margin(egui::Margin::symmetric(14, 5)))
             .show(ctx, |ui| self.status_bar(ui));
         // The menus' shortcuts, Cmd+1 and Cmd+2 before the bare digits
-        // are read.
+        // are read. While a sheet is open only Quit runs.
+        let top = theme::takes_keys(ctx, egui::LayerId::background());
         for c in menus::MenuCommand::WITH_KEYS {
-            let key = menus::menu_shortcut(c);
+            let key = menus::menu_shortcut(c).filter(|_| top || c == menus::MenuCommand::Quit);
             if key.is_some_and(|k| ctx.input_mut(|i| i.consume_shortcut(&k))) {
                 self.run_menu_command(ctx, c);
             }

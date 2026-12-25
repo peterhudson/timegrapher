@@ -950,7 +950,10 @@ impl TimegrapherApp {
                 ));
                 // Read already, or being read from its sound, it stays so.
                 let test = self.bench.test.guided.as_ref();
-                if test.is_some_and(|t| t.saved_read == guided::SavedRead::Pending) {
+                if test.is_some_and(|t| {
+                    use guided::SavedRead::{Failed, Pending};
+                    matches!(t.saved_read, Pending | Failed(_))
+                }) {
                     self.read_test_again(&dir, Streamed::No);
                 }
                 self.bench.keeping.analysis_kept_to = Some((dir, job.total_s));

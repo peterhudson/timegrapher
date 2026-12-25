@@ -792,6 +792,92 @@ fn held_full_kept(tag: &str, full_began: f64) -> Bench {
     b
 }
 
+/// A plan waiting for its next step has nothing open, and its station's
+/// Stand menu stays greyed, saying why, until the plan is stopped (#4219).
+#[test]
+fn the_stand_menu_stays_greyed_while_a_plan_waits() {
+    let mut b = held_full_kept("stand-menu", T0 + 12.0 * H);
+    b.app.plan_tick_at(T0 + 13.0 * H);
+    CLOCK.with(|c| c.set(Some(T0 + 13.0 * H)));
+    assert!(
+        b.app.bench_stands().is_empty(),
+        "nothing has the stand open"
+    );
+    let why = b.app.stand_pick_refused(0).expect("greyed");
+    assert!(why.contains("stop the test or plan"), "{why}");
+    b.app.stop_plan_at(T0 + 14.0 * H);
+    assert_eq!(b.app.stand_pick_refused(0), None);
+}
+
+/// The Microphone menu is greyed too while a plan waits for its next step,
+/// saying why: the step would listen to the microphone picked, another
+/// watch's maybe. It opens again once the plan is stopped (#4241).
+#[test]
+fn the_microphone_menu_stays_greyed_while_a_plan_waits() {
+    let mut b = held_full_kept("mic-menu", T0 + 12.0 * H);
+    b.app.plan_tick_at(T0 + 13.0 * H);
+    CLOCK.with(|c| c.set(Some(T0 + 13.0 * H)));
+    assert!(!b.app.running(), "between its steps");
+    // All that shows with the pointer resting on the menu, then pressing it.
+    let pressed = |app: &mut TimegrapherApp| {
+        let ctx = crate::app::tests::themed();
+        ctx.style_mut(|s| {
+            s.interaction.tooltip_delay = 0.0;
+            s.interaction.show_tooltips_only_when_still = false;
+        });
+        let mut at = egui::Pos2::ZERO;
+        let mut text = String::new();
+        for frame in 0..8 {
+            let mut input = crate::app::tests::screen();
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            input.events = match frame {
+                0 => vec![],
+                4 => vec![button(true)],
+                5 => vec![button(false)],
+                _ => vec![egui::Event::PointerMoved(at)],
+            };
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    app.station_menu(ui, 300.0, true, 0);
+                    at = ui.min_rect().left_top() + egui::vec2(40.0, 10.0);
+                });
+            });
+            text += &crate::app::tests::painted_text(&out);
+        }
+        text
+    };
+    let text = pressed(&mut b.app);
+    assert!(text.contains("stop the test or plan"), "{text}");
+    assert!(!text.contains("Rescan"), "{text}");
+    b.app.stop_plan_at(T0 + 14.0 * H);
+    let text = pressed(&mut b.app);
+    assert!(text.contains("Rescan"), "{text}");
+}
+
+/// A test's last position can't be measured again while a plan waits for
+/// its next step: hours on, it would count as the full wind figure. It can
+/// once the plan is stopped (#4246).
+#[test]
+fn a_position_is_not_measured_again_while_a_plan_waits() {
+    let mut b = held_full_kept("again", T0 + 12.0 * H);
+    b.app.plan_tick_at(T0 + 13.0 * H);
+    CLOCK.with(|c| c.set(Some(T0 + 13.0 * H)));
+    let whole = guided::tests::whole(guided::Test::new(), Some(3.0), None);
+    b.app.bench.test.guided = Some(whole);
+    let again = |app: &mut TimegrapherApp| {
+        app.guided_tick(&egui::Context::default());
+        app.bench.test.guided.as_ref().unwrap().last_again()
+    };
+    assert_eq!(again(&mut b.app), None);
+    b.app.stop_plan_at(T0 + 14.0 * H);
+    assert_eq!(again(&mut b.app), Some(5));
+}
+
 /// The 24 h step records 24.0 h since the run's wind, not the 12 since
 /// its pair began (Norm 175 Q5, Norm 190 on #3095).
 #[test]
@@ -4410,6 +4496,10 @@ fn a_step_whose_take_cant_be_saved_stops_the_plan() {
         assert_eq!(rows.stopped_why.as_deref(), Some(&*why), "{tag}");
         assert_eq!(rows.rows[0].mark, None, "{tag}: never a tick");
         assert!(b.app.take_lags(), "{tag}: still on the Bench");
+        // A save that works then puts that right.
+        assert_eq!(b.app.message.as_ref().unwrap().0, why, "{tag}");
+        b.app.done_msg("Saved it".into());
+        assert_eq!(b.app.message, Some(("Saved it".into(), false)), "{tag}");
     }
 }
 
@@ -4429,6 +4519,10 @@ fn an_input_lost_part_way_through_a_test_stops_the_plan() {
     let said = stopped_after_first(&mut b, T0 + 6.0);
     assert!(said.starts_with(INPUT_WENT), "{said}");
     assert!(said.contains("microphone unplugged"), "{said}");
+    // Its test read again from the saved take is said under why (#4158).
+    let read = crate::app::test_read::SAVED_READ_DONE;
+    b.app.done_msg(read.into());
+    assert_eq!(b.app.message, Some((format!("{said}\n{read}"), true)));
 }
 
 /// A Cycle in one position, a vertical, counts each stretch there as a
@@ -4863,7 +4957,7 @@ fn a_quit_called_off_doesnt_close_the_app_later() {
 #[test]
 fn quitting_closes_though_the_plans_stop_cant_be_written() {
     let mut b = waiting_a_day("quit-unwritten");
-    std::fs::rename(&b.watch_dir, b.base.join("unplugged")).unwrap();
+    timegrapher_core::recorder::rename_settled(&b.watch_dir, &b.base.join("unplugged")).unwrap();
     let cancel = [egui::ViewportCommand::CancelClose];
     assert_eq!(quit_frame(&mut b.app, true, "").0, cancel);
     b.app.stop_plan();
@@ -5520,6 +5614,10 @@ fn the_pane_says_why_a_plan_stopped_with_the_disk_full() {
     assert!(message.starts_with(&said), "{message}");
     let unnoted = "\nCouldn't note that the plan stopped: ";
     assert!(message.contains(unnoted), "{message}");
+    // The take's save is said under both.
+    b.app.done_msg("Saved it".into());
+    let after = b.app.message.clone().unwrap().0;
+    assert_eq!(after, format!("{message}\nSaved it"));
 
     let mut b = bench("why-note", &[four_steps()]);
     b.app.start_plan_at(T0);

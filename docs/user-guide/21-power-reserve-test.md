@@ -87,7 +87,8 @@ since 17 Nov 22:42", the last beat's time in this computer's time
 zone. A beat counts when it matches the watch's
 sound with a quality over 0.4, in a run of at least eight such beats each
 within one and a half beats of the last, so a lone click is not the
-watch. Beats that come back sooner join the run, and each silence of 30 s
+watch. With only the Tick or only the Tock heard, eight of those in a row,
+evenly spaced, count too. Beats that come back sooner join the run, and each silence of 30 s
 or more inside it is counted as a stop on the way. Time the app lost the
 sound for is no silence. A run still going at
 80 hours ends there.

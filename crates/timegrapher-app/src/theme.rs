@@ -151,6 +151,12 @@ impl Sheet {
 /// in the order they opened.
 const SHEETS_OPEN: &str = "sheets open";
 
+/// Whether a key pressed is for `layer`: as with a click, not while a
+/// sheet is open over it (#4230).
+pub fn takes_keys(ctx: &egui::Context, layer: egui::LayerId) -> bool {
+    ctx.memory(|m| m.allows_interaction(layer))
+}
+
 /// A masked stretch is hatched in the faint text colour: on the track at
 /// full strength, down the plot at [`MASK_WASH`] of it.
 pub const MASK_WASH: f32 = 0.35;
@@ -1474,11 +1480,11 @@ fn menu_was_open(ui: &Ui) -> bool {
 
 /// Return on a dialog's button row presses its default button. While a
 /// drop-down or menu is open Return is the menu's, and never reaches the
-/// dialog (#2377). Esc is the E-STOP alone (#3285): it never reaches a
-/// dialog.
+/// dialog (#2377); nor does it reach one behind another. Esc is the
+/// E-STOP alone (#3285): it never reaches a dialog.
 pub fn dialog_keys(ui: &Ui, buttons: &[DialogButton<'_>]) -> Option<usize> {
     let menu_was_open = menu_was_open(ui);
-    let free = ui.memory(|m| m.focused().is_none());
+    let free = ui.memory(|m| m.focused().is_none()) && takes_keys(ui.ctx(), ui.layer_id());
     let find = |role| {
         buttons
             .iter()

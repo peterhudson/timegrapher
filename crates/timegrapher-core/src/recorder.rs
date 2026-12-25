@@ -57,7 +57,8 @@ mod settle;
 use closed_hour::{open_closed_hour, open_in_place};
 pub use glitch_gap::{GLITCH_GAP_MIN_S, GLITCH_SPAN_S};
 pub use on_disk::{
-    gone_before_s, mend_positions, mend_stopped, sound_not_in, sound_on_disk_s, NotIn, SO_FAR,
+    gone_before_s, hours_gone, mend_positions, mend_stopped, sound_not_in, sound_on_disk_s, NotIn,
+    SO_FAR,
 };
 pub(crate) use recorded::{heard_longest, put_key};
 pub use recorded::{

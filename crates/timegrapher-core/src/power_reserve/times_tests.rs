@@ -53,6 +53,7 @@ fn old(c: Option<&Cycle>, last_s: f64, ending: Ending, pauses: &[(f64, f64)]) ->
     let heard = Heard {
         first_s: Some(1.0),
         last_s: Some(last_s),
+        one_side: false,
         pauses: (pauses.iter())
             .map(|&(from_s, to_s)| Pause { from_s, to_s })
             .collect(),
