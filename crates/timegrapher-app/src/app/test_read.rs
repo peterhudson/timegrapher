@@ -69,6 +69,13 @@ impl TimegrapherApp {
         let Ok(Some((m, _))) = read_manifest(dir) else {
             return;
         };
+        // Masked while it was being saved: it is read once a save has the
+        // masks on show (#4023).
+        let masks =
+            |m: &Manifest| -> Vec<_> { m.recordings.iter().map(|r| r.masked.clone()).collect() };
+        if masks(&m) != masks(&self.take_manifest()) {
+            return;
+        }
         let settings = self.entry_settings(&m);
         let Some(t) = self.bench.test.guided.as_mut().filter(|t| {
             matches!(

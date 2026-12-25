@@ -872,7 +872,8 @@ impl TimegrapherApp {
     /// The full-wind test a 24 Hours After step `i` is set against: the
     /// run's own last Full Wind Positions Test before it, begun at or
     /// after the run's wind, its results kept. Never a test from before
-    /// the wind (Norm 175 Q5, Norm 190 on #3095).
+    /// the wind (Norm 175 Q5, Norm 190 on #3095), nor another run's take of
+    /// the same name ([`plan::Run::made`], #3946).
     fn plan_full_wind(&self, i: usize) -> Option<guided::FullWind> {
         let r = self.bench.test.plan_run.as_ref()?;
         let takes = r.watch_dir.join(library::TAKES);
@@ -888,9 +889,10 @@ impl TimegrapherApp {
         (0..i)
             .rev()
             .filter(|&j| full(&r.run.plan.steps[j]))
-            .filter_map(|j| r.run.steps[j].take.as_deref())
-            .find_map(|t| {
-                let text = std::fs::read_to_string(takes.join(t).join(guided::RESULTS_FILE));
+            .filter_map(|j| Some((j, takes.join(r.run.steps[j].take.as_deref()?))))
+            .filter(|(j, take)| r.run.made(*j, take).unwrap_or(false))
+            .find_map(|(_, take)| {
+                let text = std::fs::read_to_string(take.join(guided::RESULTS_FILE));
                 guided::FullWind::from_json(&text.ok()?).ok()
             })
             .filter(|f| r.run.pairs_with(f.began_unix))

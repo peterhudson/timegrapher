@@ -1123,3 +1123,37 @@ fn a_lift_filled_in_keeps_the_spelling_it_has() {
     }
     let _ = std::fs::remove_dir_all(&take);
 }
+
+/// #4024: Edit Watch, open while a test finds the watch stopped, saves
+/// what was typed and leaves the full wind as the test left it.
+#[test]
+fn the_edit_watch_form_leaves_a_wind_let_go_meanwhile() {
+    let (mut app, base) = with_watch("4024", "Pepsi");
+    app.set_wound(Some(1_700_000_000.0));
+    let watch = app.open_watch().unwrap().watch.clone();
+    assert!(watch.full_wind.is_some());
+    app.watches_view.watch_form = Some(crate::watches::Form {
+        watch: library::Watch {
+            notes: Some("Serviced".into()),
+            ..watch
+        },
+        new: false,
+        error: None,
+    });
+    app.wind_let_down();
+    // Its balance kept meanwhile, as Dynamic Poise keeps one.
+    let mut now = app.open_watch().unwrap().watch.clone();
+    let balance = toml::Table::from_iter([("screws".to_string(), toml::Value::Integer(8))]);
+    now.balance_kept = Some(balance.clone());
+    let Ok(Some(lib)) = &mut app.library else {
+        panic!("no library")
+    };
+    lib.update(&now).unwrap();
+    app.save_watch_form();
+    let watch = &app.open_watch().unwrap().watch;
+    assert_eq!(watch.notes.as_deref(), Some("Serviced"));
+    assert_eq!(watch.full_wind, None);
+    assert_eq!(watch.balance_kept, Some(balance));
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
