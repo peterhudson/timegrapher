@@ -267,7 +267,10 @@ at its lift angle) to 380° for an amplitude
 (none, or under the 10% share a window figure needs), and some sides read
 outside it, as a co-axial read at the default 52° may, gives no amplitude
 and carries `amplitude_out_of_range` (`sides`, `windows`, `two_sided`,
-`windows_in_span`) to say why, for either escapement (#2578). Where
+`windows_in_span`) to say why, for either escapement (#2578). Where at
+least as many sides had no unlock the sound could give, too faint to tell
+from noise, it carries `unlock_too_faint` instead (`windows`,
+`two_sided`, `windows_in_span`, #2822). Where
 most of one side's windows have a drop that can't be told apart from a
 louder sound before it (the envelope stays above half the drop's height
 between them, the same test beat timing uses, and the sound past the dip

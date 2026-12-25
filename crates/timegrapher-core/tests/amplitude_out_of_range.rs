@@ -7,11 +7,11 @@
 //! the default 52° that is about 433°, over the 380° gate on both sides in
 //! every window, as a co-axial take with no lift known reads.
 
-use timegrapher_core::amplitude::{AmplitudeWindow, MAX_AMPLITUDE_DEG};
+use timegrapher_core::amplitude::{AmplitudeWindow, Extra, MAX_AMPLITUDE_DEG};
 use timegrapher_core::analysis::analyze;
 use timegrapher_core::escapement::Escapement;
 use timegrapher_core::live::{LiveAnalyzer, LiveConfig};
-use timegrapher_core::measure::{self, Caveat, OutOfRange};
+use timegrapher_core::measure::{self, Caveat, OutOfRange, UnlockTooFaint};
 use timegrapher_core::session;
 use timegrapher_core::stream::{analyze_samples, BeatLog, StreamConfig};
 use timegrapher_core::synth::{generate, SynthConfig};
@@ -329,4 +329,151 @@ fn a_reading_awaiting_its_verdict_says_nothing_of_a_range() {
     let s = analyze(&audio, &stream.analysis).summary;
     assert_eq!(s.amplitude_deg, None);
     assert!(out_of_range(&s.caveats).is_empty(), "{:?}", s.caveats);
+}
+
+/// The sound is said to be why there is no amplitude, not the range, from
+/// as many sides with no unlock as sides read out of range (Norm 121 on
+/// #2822); a side left out for a reason of its own counts for neither.
+#[test]
+fn as_many_faint_sides_as_out_of_range_ones_blame_the_sound() {
+    let window = |culled: [bool; 2]| {
+        let mut w = AmplitudeWindow {
+            start_s: 0.0,
+            end_s: 2.0,
+            even_deg: None,
+            odd_deg: None,
+            beat_error_ms: Some(0.3),
+            beat_error_unlock_ms: None,
+            even_unlock_ms: None,
+            odd_unlock_ms: None,
+            even_drop_ms: None,
+            odd_drop_ms: None,
+            extra: None,
+            sound_1: [f32::NAN; 2],
+        };
+        w.set_culled(culled.map(|c| c.then_some([-5.0, 0.0])));
+        w
+    };
+    let (out, half, bare) = (window([true; 2]), window([true, false]), window([false; 2]));
+    let why = |wins: &[&AmplitudeWindow]| measure::no_amplitude_why(wins, false, wins.len());
+    // Three sides of each, then one more out of range.
+    let tie = why(&[&out, &half, &bare]);
+    assert_eq!(
+        tie,
+        Some(Caveat::UnlockTooFaint(UnlockTooFaint {
+            windows: 2,
+            two_sided: 0,
+            windows_in_span: 3
+        }))
+    );
+    let more = why(&[&out, &half, &half, &bare, &out]);
+    assert!(matches!(more, Some(Caveat::AmplitudeOutOfRange(_))));
+    assert_eq!(measure::no_amplitude_why(&[&bare], true, 1), None);
+    // Outliers, drops not apart and sides misread are none of these.
+    let own = |set: fn(&mut Extra)| {
+        let mut w = window([false; 2]);
+        w.edit_extra(set);
+        why(&[&w])
+    };
+    assert_eq!(own(|x| x.outlier_deg = [Some(300.0); 2]), None);
+    assert_eq!(own(|x| x.not_apart_ms = [Some([-6.0, -0.5]); 2]), None);
+    assert_eq!(own(|x| x.side_misread = true), None);
+    assert!(own(|x| x.faint_withheld = [true, false]).is_some());
+    // One caveat for the faint sides, not two, whoever says it.
+    let mut faint = window([false; 2]);
+    faint.edit_extra(|x| x.faint_withheld = [true; 2]);
+    let heard = measure::Context {
+        watch_heard: true,
+        ..Default::default()
+    };
+    let caveats = measure::assess(&[], &[&faint], &heard).caveats;
+    let of_sides = |c: &&Caveat| {
+        matches!(
+            c,
+            Caveat::UnlockTooFaint(_) | Caveat::FaintSidesWithheld { .. }
+        )
+    };
+    let said: Vec<_> = caveats.iter().filter(of_sides).collect();
+    assert!(matches!(said[..], [Caveat::UnlockTooFaint(_)]), "{said:?}");
+}
+
+/// Its JSON code and Hugh 108's words.
+#[test]
+fn an_unlock_too_faint_is_worded_with_its_counts() {
+    let of = |windows, two_sided, windows_in_span| {
+        Caveat::UnlockTooFaint(UnlockTooFaint {
+            windows,
+            two_sided,
+            windows_in_span,
+        })
+    };
+    let none = of(73, 0, 75);
+    assert_eq!(
+        serde_json::to_value(none).unwrap(),
+        serde_json::json!({"code": "unlock_too_faint", "windows": 73, "two_sided": 0,
+            "windows_in_span": 75})
+    );
+    assert_eq!(
+        none.short(52.0, 0).as_deref(),
+        Some("unlock too faint to read")
+    );
+    assert_eq!(
+        none.long(None).as_deref(),
+        Some(
+            "No amplitude: in 73 of 75 windows the unlock sound was too faint to tell from \
+             noise, and no window read both sides."
+        )
+    );
+    assert_eq!(
+        of(70, 5, 75).long(None).as_deref(),
+        Some(
+            "No amplitude: in 70 of 75 windows the unlock sound was too faint to tell from \
+             noise, and only 5 of 75 windows read both sides, under the 10% an amplitude needs."
+        )
+    );
+    assert_eq!(
+        of(1, 0, 1).long(None).as_deref(),
+        Some(
+            "No amplitude: in 1 of 1 window the unlock sound was too faint to tell from noise, \
+             and no window read both sides."
+        )
+    );
+    assert_eq!(measure::Wait::UnlockTooFaint.title(), "Unlock Too Faint");
+}
+
+/// A quiet watch at 280°, its unlock lost in noise, reads the same in
+/// `analyze`, a saved take and live: too faint, never out of range (#2822).
+#[test]
+fn a_quiet_watch_in_range_is_too_faint_not_out_of_range() {
+    let cfg = SynthConfig {
+        duration_s: 150.0,
+        snr_db: 14.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    let stream = StreamConfig::default();
+    let faint = |caveats: &[Caveat]| {
+        assert!(out_of_range(caveats).is_empty(), "{caveats:?}");
+        caveats.iter().find_map(|c| match c {
+            Caveat::UnlockTooFaint(c) => Some(*c),
+            _ => None,
+        })
+    };
+    let s = analyze(&audio, &stream.analysis).summary;
+    assert!(s.watch_heard && s.amplitude_deg.is_none(), "{s:?}");
+    let said = faint(&s.caveats).expect("why there is no amplitude");
+    assert!(said.windows > 60 && said.windows_in_span == 75, "{said:?}");
+    let log = analyze_samples(&audio.samples, cfg.sample_rate, &stream);
+    let m = session::measure(&log, None, 0.0, log.duration_s);
+    assert_eq!(faint(&m.caveats), Some(said));
+    let live = LiveAnalyzer::from_log(log, LiveConfig::default());
+    let mut heard = 0;
+    for end_s in (20..=150).step_by(5) {
+        let r = live.reading_at(f64::from(end_s), 10.0);
+        if r.watch_heard && r.amplitude_deg.is_none() && r.listening.is_none() {
+            assert!(faint(&r.caveats).is_some(), "{end_s} s: {:?}", r.caveats);
+            heard += 1;
+        }
+    }
+    assert!(heard > 10, "{heard} readings with a watch heard");
 }

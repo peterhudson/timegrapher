@@ -2080,6 +2080,43 @@ fn an_amplitude_out_of_range_is_said_not_waited_for() {
     assert!(super::readouts::reading_limits("Rate", &r.caveats, 52.0, 100, true).is_empty());
 }
 
+/// Where core says the unlock was too faint, the Amplitude card says so in
+/// its figure's place, with core's sentence, and in no chip (#2822).
+#[test]
+fn an_unlock_too_faint_is_said_in_the_amplitudes_place() {
+    use super::readouts::{amplitude_out_words as words, amplitude_said as said};
+    use timegrapher_core::measure::{UnlockTooFaint, Wait};
+    let faint = Caveat::UnlockTooFaint(UnlockTooFaint {
+        windows: 73,
+        two_sided: 0,
+        windows_in_span: 75,
+    });
+    assert!(said(&[faint]));
+    assert_eq!(
+        words(&[faint], true, 52.0),
+        Some((
+            Wait::UnlockTooFaint.title(),
+            faint.long(Some(52.0)).unwrap()
+        ))
+    );
+    // A watch at 280° so quiet that its unlock is lost in the noise.
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "syn".into());
+    let cfg = SynthConfig {
+        duration_s: 60.0,
+        snr_db: 14.0,
+        ..Default::default()
+    };
+    let live = app.bench.recording.live.as_mut().unwrap();
+    for b in generate(&cfg, |_| 280.0, |_| 0.0).samples.chunks(960) {
+        live.push(b);
+    }
+    app.poll();
+    let text = cards_text(&app, &themed());
+    assert!(text.contains("Unlock Too Faint"), "{text}");
+    assert!(!text.contains("Out of Range"), "{text}");
+}
+
 /// After New Session while stopped nothing is listened to: every reading
 /// card says "Not Listening", with why in its hover, never that it waits
 /// for beats. Once Listen runs on silence, they say "Waiting for Beats"
