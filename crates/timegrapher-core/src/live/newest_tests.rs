@@ -87,7 +87,7 @@ fn a_stopped_reading_is_kept() {
 #[test]
 fn every_change_drops_the_stopped_reading() {
     type Change = (&'static str, fn(&mut LiveAnalyzer));
-    let changes: [Change; 12] = [
+    let changes: [Change; 13] = [
         ("sound", |l| {
             l.push(&watch(2.0));
         }),
@@ -108,6 +108,7 @@ fn every_change_drops_the_stopped_reading() {
         ("mask", |l| l.set_masked(&[(30.0, 36.0)])),
         ("settling", |l| l.set_masked_and_holes(&[], &[(30.0, 36.0)])),
         ("breaks", |l| l.set_breaks(vec![36.0])),
+        ("cut", |l| l.cut_at(36.0)),
         ("sound read again", |l| {
             let mut again = LiveAnalyzer::new(FS, LiveConfig::default());
             again.push(&watch(30.0));
@@ -151,7 +152,7 @@ fn a_change_taken_back_gives_the_first_stopped_reading() {
 #[test]
 fn every_change_drops_the_newest_reading() {
     type Change = (&'static str, fn(&mut LiveAnalyzer));
-    let changes: [Change; 14] = [
+    let changes: [Change; 15] = [
         ("profile span", |l| l.set_profile_span(5.0)),
         ("sound", |l| {
             l.push(&watch(2.0));
@@ -172,6 +173,7 @@ fn every_change_drops_the_newest_reading() {
         }),
         ("mask", |l| l.set_masked(&[(30.0, 36.0)])),
         ("breaks", |l| l.set_breaks(vec![36.0])),
+        ("cut", |l| l.cut_at(36.0)),
         ("new stretch", LiveAnalyzer::new_stretch),
         ("time skipped", |l| l.skip(5.0)),
         ("restart", LiveAnalyzer::restart),

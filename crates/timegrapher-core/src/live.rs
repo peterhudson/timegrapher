@@ -1140,6 +1140,7 @@ impl LiveAnalyzer {
     /// given to a copy whose clock is not there yet, or past it.
     fn break_at(&mut self, t: f64) {
         if !self.breaks.contains(&t) {
+            self.newest = Default::default();
             self.breaks.push(t);
             self.breaks.sort_by(f64::total_cmp);
         }
