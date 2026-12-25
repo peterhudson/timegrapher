@@ -482,6 +482,18 @@ impl TimegrapherApp {
         })
     }
 
+    /// A new take: nothing of it masked, painted or read from a file yet.
+    pub(super) fn no_marks_yet(&mut self) {
+        self.put_masked(Vec::new());
+        self.bench.take.opened_masks = None;
+        self.bench.take.file_marks = None;
+        self.bench.take.opened_positions = None;
+        self.put_take_clock(None, None);
+        self.put_take_breaks(None, None);
+        self.bench.take.masking = false;
+        self.bench.take.brush = None;
+    }
+
     /// Clear everything for the next watch or position. Listening to the
     /// microphone carries on in the new session.
     pub(super) fn new_session(&mut self) {
@@ -502,14 +514,7 @@ impl TimegrapherApp {
         }
         self.restore_live_strip();
         self.bench.take.not_known = None;
-        self.put_masked(Vec::new());
-        self.bench.take.opened_masks = None;
-        self.bench.take.file_marks = None;
-        self.bench.take.opened_positions = None;
-        self.put_take_clock(None, None);
-        self.put_take_breaks(None, None);
-        self.bench.take.masking = false;
-        self.bench.take.brush = None;
+        self.no_marks_yet();
         self.bench.take.plan_link = None;
         self.bench.take.stand_notes.clear();
         self.clear_trends();
