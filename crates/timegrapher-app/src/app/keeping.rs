@@ -54,6 +54,9 @@ pub(super) struct Keeping {
     /// again ([`TimegrapherApp::quit_asks_next`]): whether what it holds may
     /// go. Not once saved, as it may hear more while others are asked about.
     pub(super) quit_answered: Option<bool>,
+    /// Don't Wait was pressed for a run still being read again, while the
+    /// question it was pressed in is up (#4087).
+    pub(super) no_wait: bool,
     /// The recording whose sound the user said may go, by its folder, and
     /// whether its take was known gone then (#3897;
     /// [`TimegrapherApp::may_let_go`]).
@@ -92,6 +95,7 @@ impl Default for Keeping {
             save_said: None,
             close_after_save: false,
             quit_answered: None,
+            no_wait: false,
             let_go: None,
             after_save: Vec::new(),
             no_sound: None,

@@ -45,16 +45,19 @@ impl TimegrapherApp {
             && (self.stop_read_to_come() || self.reserve_outdated())
     }
 
-    /// Whether the saved take on show lacks its run until then.
+    /// Whether the take on show, saved at that beat rate, lacks its run
+    /// until then, and the user hasn't said not to wait.
     pub(super) fn saved_run_waits(&self) -> bool {
-        self.bench.session.saved_to().is_some() && self.run_waits()
+        let saved = self.bench.session.saved_settings();
+        saved.is_some_and(|s| s.bph == self.bench.take.bph)
+            && !self.bench.keeping.no_wait
+            && self.run_waits()
     }
 
     /// A quit that can't ask (on macOS, Cmd+Q) waits for that run here. One
-    /// whose folder is being moved isn't waited for, nor one at a beat rate
-    /// the take wasn't saved with.
+    /// whose folder is being moved isn't waited for.
     pub(super) fn wait_for_run(&mut self) {
-        while self.saved_run_waits() && !self.metadata_unsaved() && !self.stop_read_held() {
+        while self.saved_run_waits() && !self.stop_read_held() {
             std::thread::sleep(Duration::from_millis(20));
             self.poll_stop_read();
             self.reserve_follows();
@@ -85,6 +88,9 @@ impl TimegrapherApp {
             let bph = live.bph();
             t.read_at(live.beats(), bph, live.lost());
             self.read_reserve();
+            if let Some(t) = self.bench.test.reserve.as_mut() {
+                t.new_run = true;
+            }
             self.reserve_read_again();
         }
     }
@@ -99,7 +105,8 @@ impl TimegrapherApp {
 
     /// The run was read again: written into the take that is saved with
     /// what it was read on, and over the run so far beside the sound. Any
-    /// other change waits for a save, as the take's settings do.
+    /// other change waits for a save, as the take's settings do; a run
+    /// found at a beat rate already saved doesn't wait for one.
     pub(super) fn reserve_read_again(&mut self) {
         if self.bench.session.recorder.is_none() {
             return;
@@ -117,9 +124,36 @@ impl TimegrapherApp {
         if !self.bench.test.reserve.as_ref().is_some_and(|t| t.owed) {
             return;
         }
-        let saved = (self.bench.session.saved_to()).filter(|_| !self.metadata_unsaved());
-        if let Some(take) = saved.map(Path::to_path_buf) {
+        let Some(take) = self.bench.session.saved_to().map(Path::to_path_buf) else {
+            return;
+        };
+        if !self.metadata_unsaved() {
             self.write_reserve_into(take);
+        } else if let Some(r) = self.run_as_saved() {
+            self.write_run_into(take, r);
         }
+    }
+
+    /// A run found at the beat rate its take was saved with, its hours read
+    /// on the other settings it was saved with too, whatever has been
+    /// changed since (Felix 88 on #4114).
+    fn run_as_saved(&self) -> Option<power_reserve::Results> {
+        let t = (self.bench.test.reserve.as_ref()).filter(|t| t.new_run)?;
+        let saved = self.bench.session.saved_settings()?;
+        let mut live = self.bench.recording.live.clone()?;
+        if saved.bph != t.read_on.as_ref()?.bph {
+            return None;
+        }
+        live.set_lift(saved.lift_deg);
+        live.set_masked(&saved.masked);
+        let (log, fit, breaks) = self.reserve_inputs_of(&live)?;
+        let mut r = t.results.clone()?;
+        r.read_hours(&power_reserve::Sound {
+            log: &log,
+            clock: fit.as_ref(),
+            breaks: &breaks,
+            masked: &saved.masked,
+        });
+        Some(r)
     }
 }

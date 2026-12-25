@@ -10,6 +10,13 @@ const RESERVE_INFO_HINT: &str = "Info: the run in full, where its take is kept, 
 /// A run's hours to be read, here or in the background.
 pub(super) type ReadHours = Box<dyn FnOnce() -> Option<power_reserve::Results> + Send>;
 
+/// The beats, clock and breaks a run is read on.
+type ReserveInputs = (
+    BeatLog,
+    Option<timegrapher_core::clock::ClockFit>,
+    Vec<timegrapher_core::breaks::Break>,
+);
+
 impl TimegrapherApp {
     /// The Power Reserve pane's toolbar: its settings, its "?" naming the
     /// position card as captioned, and its Info button pinned at the right.
@@ -481,16 +488,14 @@ impl TimegrapherApp {
     /// chart's hours and a plan Cycle's visits read the same (Norm 246).
     /// An opened take, or one just stopped once read whole, is on the clock
     /// its cards are, never one left from listening (Norm 263 on #4069).
-    pub(super) fn reserve_inputs(
-        &self,
-    ) -> Option<(
-        BeatLog,
-        Option<timegrapher_core::clock::ClockFit>,
-        Vec<timegrapher_core::breaks::Break>,
-    )> {
+    pub(super) fn reserve_inputs(&self) -> Option<ReserveInputs> {
+        self.reserve_inputs_of(self.bench.recording.live.as_ref()?)
+    }
+
+    /// [`Self::reserve_inputs`] from `live`'s beats.
+    pub(super) fn reserve_inputs_of(&self, live: &LiveAnalyzer) -> Option<ReserveInputs> {
         let bph = self.bench.test.reserve.as_ref().and_then(|t| t.bph);
-        let log = (self.bench.recording.live.as_ref())
-            .and_then(|l| steady::log_of_at(l, bph.or(l.bph())))?;
+        let log = steady::log_of_at(live, bph.or(live.bph()))?;
         let whole = self.bench.take.take_breaks.is_some() || self.stopped_take().is_some();
         let fit = (self.bench.recording.clock_track.as_ref())
             .filter(|_| !whole)
@@ -893,10 +898,19 @@ impl TimegrapherApp {
         let Some(t) = self.bench.test.reserve.as_mut() else {
             return;
         };
-        (t.unwritten, t.owed) = (None, false);
         let Some(r) = t.results.clone() else {
+            (t.unwritten, t.owed) = (None, false);
             return;
         };
+        self.write_run_into(take, r);
+    }
+
+    /// [`Self::write_reserve_into`] of `r`, the run as `take` has it.
+    pub(super) fn write_run_into(&mut self, take: PathBuf, r: power_reserve::Results) {
+        let Some(t) = self.bench.test.reserve.as_mut() else {
+            return;
+        };
+        (t.unwritten, t.owed, t.new_run) = (None, false, false);
         let r = r.on_sound(|s| self.bench.session.sound_of(s));
         match power_reserve::write(&take, &r) {
             Ok(()) => {

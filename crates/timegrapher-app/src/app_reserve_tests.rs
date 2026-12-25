@@ -3940,7 +3940,6 @@ fn letting_a_take_go_waits_for_its_run_to_be_read_again() {
     let (mut app, base, take) = reserve_kept("quit", |a| a.put_bph(Some(21_600)));
     assert!(!app.needs_save_confirmation(), "all saved");
     app.change_bph(Some(28_800));
-    assert!(app.changes_unsaved());
     app.confirm = Some(Confirm::Quit);
     let ctx = super::tests::themed();
     let ask = |app: &mut TimegrapherApp| {
@@ -3953,7 +3952,7 @@ fn letting_a_take_go_waits_for_its_run_to_be_read_again() {
     app.confirm = None;
     app.save_again();
     app.wait_for_save();
-    assert!(app.needs_save_confirmation() && !app.changes_unsaved());
+    assert!(app.needs_save_confirmation() && !app.metadata_unsaved());
     app.start_analysis_save(&base.join("analysis"));
     assert!(app.bench.keeping.analysis_save.is_none());
 
@@ -3988,6 +3987,7 @@ fn letting_a_take_go_waits_for_its_run_to_be_read_again() {
     app.confirm = Some(Confirm::Quit);
     ask(&mut app);
     press_in(&mut app, "Don't Wait", |app, ctx| app.confirm_dialog(ctx));
+    ask(&mut app);
     assert!(app.may_close && app.confirm.is_none());
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -4011,6 +4011,91 @@ fn a_quit_that_cant_ask_waits_for_the_run_too() {
         drop(app);
         let _ = std::fs::remove_dir_all(&base);
     }
+}
+
+/// Another setting changed since the right beat rate was saved, and not
+/// saved itself, keeps no run out of its take: it is written on the
+/// settings the take has, whether the quit asks or can't, and Quit asks
+/// about the change once the run is in (Felix 88 on #4114).
+#[test]
+fn a_change_not_saved_keeps_no_run_out_of_its_take() {
+    let saved = |name: &str| {
+        let (mut app, base, take) = reserve_kept(name, |a| a.put_bph(Some(21_600)));
+        app.change_bph(Some(28_800));
+        app.save_again();
+        app.wait_for_save();
+        (app, base, take)
+    };
+    let (mut app, base, take) = saved("as-saved");
+    frames_until(&mut app, |a| !a.saved_run_waits());
+    let right = run_kept(&take);
+    assert!(right.run_s > 55.0);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+
+    // As shown: a lift angle set and set back leaves dust in the last digits.
+    let hour = |r: &power_reserve::Results| {
+        let h = &r.hours[0];
+        let amplitude = h.amplitude_deg.map(|a| (a * 100.0).round());
+        (r.run_s, amplitude, h.rate_s_per_day, h.read_s, h.bph)
+    };
+    let ctx = super::tests::themed();
+    let ask = |app: &mut TimegrapherApp| {
+        let out = ctx.run(screen(), |ctx| app.confirm_dialog(ctx));
+        painted_text(&out)
+    };
+    for exit in [true, false] {
+        let (mut app, base, take) = saved(&format!("changed-{exit}"));
+        app.set_lift(44.0);
+        app.set_masked(vec![(20.0, 40.0)]);
+        if exit {
+            app.bench_exit(false);
+            assert_eq!(hour(&run_kept(&take)), hour(&right));
+        } else {
+            app.confirm = Some(Confirm::Quit);
+            ask(&mut app);
+            assert!(ask(&mut app).contains("read again"));
+            press_in(&mut app, "Don't Wait", |app, ctx| app.confirm_dialog(ctx));
+            ask(&mut app);
+            let text = ask(&mut app);
+            assert!(text.contains("Quit Without Saving"), "{text}");
+            app.confirm = None;
+            ask(&mut app);
+            app.confirm = Some(Confirm::Quit);
+            assert!(app.saved_run_waits(), "asked anew");
+            frames_until(&mut app, |a| !a.saved_run_waits());
+            assert_eq!(hour(&run_kept(&take)), hour(&right));
+            assert_ne!(hour(&run_shown(&app)), hour(&right));
+            ask(&mut app);
+            let text = ask(&mut app);
+            assert!(text.contains("Quit Without Saving"), "{text}");
+        }
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// A stopped run whose beat rate is as it was is let go at once, its take
+/// still being read (Vernon 407 on #4114); and one read again at a rate not
+/// saved stays out of its take.
+#[test]
+fn only_a_beat_rate_saved_since_makes_a_quit_wait() {
+    let (mut app, base, _tx) = reserve_listening("at-once", |a| a.put_bph(Some(21_600)));
+    app.stop_listening();
+    app.wait_for_save();
+    app.reserve_saved();
+    let take = app.bench.session.saved_to().expect("kept").to_path_buf();
+    assert!(app.stop_read_to_come() && !app.needs_save_confirmation());
+    app.change_bph(Some(28_800));
+    let ran = |a: &TimegrapherApp| {
+        let t = a.bench.test.reserve.as_ref().unwrap();
+        t.results.as_ref().is_some_and(|r| r.run_s > 55.0)
+    };
+    frames_until(&mut app, ran);
+    let run = power_reserve::read_in(&take).unwrap();
+    assert!(run.is_none_or(|r| r.run_s < 50.0), "at the rate saved");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// #4087: Save Analysis Only waits for the run of a take never saved too,

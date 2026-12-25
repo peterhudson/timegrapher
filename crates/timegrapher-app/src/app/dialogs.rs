@@ -15,13 +15,14 @@ impl TimegrapherApp {
     /// The question before throwing away unsaved sound.
     pub(super) fn confirm_dialog(&mut self, ctx: &egui::Context) {
         let Some(what) = self.confirm.clone() else {
+            self.bench.keeping.no_wait = false;
             return;
         };
         // A save is being written (its Save… started it, or one before):
         // wait for it. Once nothing is left unsaved, carry on; otherwise
         // (it failed, and the status bar says why, or there is sound since)
         // ask as before.
-        if self.confirm_waits(&what, ctx) {
+        if self.confirm_waits(ctx) {
             return;
         }
         if !self.confirm_asks(&what) {
@@ -343,14 +344,13 @@ impl TimegrapherApp {
         format!("“{name}” closes unchanged, and {next} starts on the microphone.")
     }
 
-    /// Whether the question before `what` waits instead of asking, drawn so:
-    /// for a save being written, or, with all else saved, for a run still
-    /// being read again (#4087).
-    fn confirm_waits(&mut self, what: &Confirm, ctx: &egui::Context) -> bool {
+    /// Whether the question waits before it asks, drawn so: for a save being
+    /// written, or for a run still being read again (#4087).
+    fn confirm_waits(&mut self, ctx: &egui::Context) -> bool {
         if self.bench.keeping.saving.is_some() {
             self.confirm_saving_dialog(ctx);
-        } else if self.saved_run_waits() && !self.changes_unsaved() {
-            self.confirm_run_dialog(what.clone(), ctx);
+        } else if self.saved_run_waits() {
+            self.confirm_run_dialog(ctx);
         } else {
             return false;
         }
@@ -392,7 +392,7 @@ impl TimegrapherApp {
 
     /// The same, while a saved take's run is read again at the beat rate
     /// set after Stop ([`Self::saved_run_waits`]).
-    fn confirm_run_dialog(&mut self, what: Confirm, ctx: &egui::Context) {
+    fn confirm_run_dialog(&mut self, ctx: &egui::Context) {
         let mut choice = None;
         theme::sheet(egui::Id::new("confirm")).show(ctx, |ui| {
             ui.set_width(360.0);
@@ -416,12 +416,12 @@ impl TimegrapherApp {
             choice = theme::dialog_buttons(ui, &buttons);
         });
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
-        if choice.is_some() {
-            self.confirm = None;
-        }
         match choice {
-            Some(0) => self.confirmed(what, ctx),
+            // The question goes on: to ask about any other change, or by
+            // itself.
+            Some(0) => self.bench.keeping.no_wait = true,
             Some(_) => {
+                self.confirm = None;
                 self.station_removing = None;
                 self.bench.test.guided_after_ask = None;
             }

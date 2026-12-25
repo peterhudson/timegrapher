@@ -619,14 +619,10 @@ impl TimegrapherApp {
     /// A saved take whose run is still to be read again asks too: letting it
     /// go would leave the take without it (#4087).
     pub(super) fn needs_save_confirmation(&self) -> bool {
-        self.changes_unsaved() || self.saved_run_waits()
-    }
-
-    /// Whether anything of the session on show isn't in its take.
-    pub(super) fn changes_unsaved(&self) -> bool {
         self.bench.session.recording_fault().is_some()
             || !self.quick_unsaved() && (self.unsaved_s() > 5.0 || self.metadata_unsaved())
             || self.marks_unsaved()
+            || self.saved_run_waits()
     }
 
     /// Ask before quitting about the next tab that would lose something and

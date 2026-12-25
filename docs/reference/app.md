@@ -2112,11 +2112,14 @@ run mix its positions, so they are left out." until they come.
 The lift angle or the masks changed after a run ends move its table with the
 cards, and a beat rate or an escapement set for the take just stopped has the
 run read again at it, its length too (#4058); its take's record follows when
-the change is saved. Until a run waiting for that beat rate is in its saved
-take, whatever would let the take go (Quit, New Session, another take, closing
-its tab) asks first: "Reading the Run…" carries on by itself once it is, or at
-once with **Don't Wait**, and Save Analysis Only is put off. A quit that can't
-ask, as Cmd+Q on a Mac, waits for it too, the window standing still (#4087). An opened run's table follows a lift angle or a mask
+the change is saved. A run found at a beat rate already saved goes into its
+take at once, on the settings the take was saved with, whatever else has been
+changed since. Until it is there, whatever would let the take go (Quit, New
+Session, another take, closing its tab) waits first: "Reading the Run…"
+carries on by itself once it is, or at once with **Don't Wait**, asking then
+about any other change, and Save Analysis Only is put off. A quit that can't
+ask, as Cmd+Q on a Mac, waits for it too, the window standing still (#4087).
+An opened run's table follows a lift angle or a mask
 only on show.
 A stand that can't turn the watch to the first position
 stops the test before it begins: "The Power Reserve Test stopped before
