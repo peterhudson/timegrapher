@@ -213,7 +213,7 @@ fn climb(t: &[f32], mut i: usize) -> usize {
 /// walk stops at the valley, never crossing into the louder lump, and the
 /// edge is where the drop's own rise crosses halfway from the valley to
 /// the peak (#2641, Norm 71's ruling as amended by Norm 89). None where
-/// the sound is still over half where the walk ends.
+/// that is before the template or not before the peak.
 fn drop_edge(
     t: &[f32],
     peak: usize,
@@ -242,11 +242,12 @@ fn drop_edge(
         }
         i -= 1;
     }
-    // Still over half its height where the search ends, the sound has no
-    // rise to time there, and a line through two samples over half meets
-    // it anywhere, past the template's end included (#4045).
+    // Still over half its height where the search ends, the sound's line
+    // can meet half height anywhere: before the template, or at the peak
+    // or past the end, is no edge (#4045).
     let y0 = t[i.checked_sub(1)?];
-    (y0 <= half).then(|| ((i - 1) as f64 + ((half - y0) / (t[i] - y0)) as f64, false))
+    let edge = (i - 1) as f64 + ((half - y0) / (t[i] - y0)) as f64;
+    (0.0..peak as f64).contains(&edge).then_some((edge, false))
 }
 
 /// [`edges`] on a template of a few beats, with sound 1 looked for from

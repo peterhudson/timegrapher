@@ -1215,6 +1215,34 @@ mod tests {
     use super::*;
     use crate::synth::{generate, SynthConfig};
 
+    /// `analyze`'s 10 s rates are read across no count gap, as `session`'s
+    /// aren't: 3 ms lost with 1.2 s of beats is no 26 s/d. How the beats
+    /// scatter, which says whether a watch is heard, is read from every
+    /// window, so with a gap in each there is still a scatter (#3936,
+    /// Vernon 406).
+    #[test]
+    fn analyzes_rates_are_read_across_no_count_gap() {
+        let read = |lost: fn(i64) -> bool| {
+            let beats: Vec<Beat> = (0..480)
+                .filter(|&i| !lost(i))
+                .map(|i| Beat {
+                    index: i,
+                    time: 0.125 * i as f64 + if i < 240 { 0.0 } else { 0.003 },
+                    quality: 1.0,
+                })
+                .collect();
+            let cfg = AnalysisConfig::default();
+            let fits = fit_take(&beats, &[], (&[], &[]), 28_800, 0.0, 60.0, &cfg);
+            (fits.rates(), fits.jitter_us)
+        };
+        let (rates, _) = read(|i| (240..250).contains(&i));
+        assert!(rates.len() >= 6, "{rates:?}");
+        assert!(rates.iter().all(|r| r.abs() < 0.01), "{rates:?}");
+        let (rates, scatter) = read(|i| i % 40 < 10);
+        assert!(rates.is_empty(), "{rates:?}");
+        assert!(scatter.is_some(), "the scatter's windows are gone");
+    }
+
     /// `analyze`'s periods are named at the resolution the timing's own
     /// span gives (#2394): on 10 min at 21,600 bph (escape wheel 5 s with
     /// 15 teeth), a 64 s line is the fourth wheel (resolution 6.8 s, 7%
