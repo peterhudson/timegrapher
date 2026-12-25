@@ -800,6 +800,9 @@ impl TimegrapherApp {
         if self.refuse_faulted_recording() || self.saving_busy() {
             return;
         }
+        if self.kept_waits() {
+            return self.write_kept_again();
+        }
         match self.bench.session.saved_to().and_then(|p| p.parent()) {
             Some(parent) => {
                 let parent = parent.to_path_buf();

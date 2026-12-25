@@ -2289,7 +2289,7 @@ fn sound_the_user_let_go_is_not_offered_again() {
 }
 
 /// Press `button` in the dialog `draw` shows.
-fn press_in(
+pub(super) fn press_in(
     app: &mut TimegrapherApp,
     button: &str,
     draw: impl Fn(&mut TimegrapherApp, &egui::Context),
