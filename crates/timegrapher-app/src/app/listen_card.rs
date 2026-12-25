@@ -735,6 +735,12 @@ impl TimegrapherApp {
     /// is hidden for width.
     fn title_rates(&mut self, ui: &mut egui::Ui) {
         let pal = theme::pal(ui);
+        if self.kept_running() {
+            let shown = format!("Beat Rate: {}", self.bph_shown(self.auto_rate()));
+            ui.label(RichText::new(shown).small().color(pal.text_tertiary))
+                .on_hover_text(RATE_KEPT);
+            return;
+        }
         ui.label(
             RichText::new("Beat Rate (hidden at this width)")
                 .small()
@@ -939,6 +945,7 @@ impl TimegrapherApp {
         };
         let current = self.bench.take.calibre.clone();
         let mut bph = self.bench.take.bph;
+        let kept = self.kept_running();
         let picked = if self.rate_words_here(ui).is_some() || self.bph_set_by_calibre() {
             self.cal.picker(ui, &current, rate)
         } else {
@@ -950,13 +957,17 @@ impl TimegrapherApp {
                 // One row under the search, its rates in a submenu, so the
                 // field and the calibres keep the menu's room at 800 wide.
                 ui.separator();
-                ui.menu_button(found, |ui| {
-                    // A beat rate picked closes the menu, as a calibre does.
-                    let was = bph;
-                    fields::bph_choices(ui, &mut bph, true);
-                    if bph != was {
-                        ui.close();
-                    }
+                ui.add_enabled_ui(!kept, |ui| {
+                    ui.menu_button(found, |ui| {
+                        // A beat rate picked closes the menu, as a calibre does.
+                        let was = bph;
+                        fields::bph_choices(ui, &mut bph, true);
+                        if bph != was {
+                            ui.close();
+                        }
+                    })
+                    .response
+                    .on_disabled_hover_text(RATE_KEPT);
                 });
             };
             self.cal
@@ -1190,6 +1201,10 @@ impl TimegrapherApp {
             );
         }
         if !both {
+            return;
+        }
+        if self.kept_running() {
+            card_fact(ui, "", shown, RATE_KEPT, ui.available_width());
             return;
         }
         if bph_set {

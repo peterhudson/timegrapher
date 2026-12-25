@@ -557,12 +557,14 @@ impl TimegrapherApp {
         // the whole take on its own time with what the run leaves out cut
         // as masks are (#3163), so live, stopped and opened alike.
         let visits = self.reserve_visits().map(<[_]>::to_vec);
-        let Some((log, breaks, clock, _)) = self.steady_input(visits, clock, joined) else {
+        let Some(input) = self.steady_input(visits, clock, joined) else {
             return;
         };
         let r = self.bench.take.average_s;
-        let read =
-            move || timegrapher_core::steadiness::reading_grids(&log, clock.as_ref(), &breaks, r);
+        let read = move || {
+            let (clock, breaks) = (input.clock.as_ref(), &input.breaks);
+            timegrapher_core::steadiness::reading_grids(&input.log, clock, breaks, r)
+        };
         match ctx {
             Some(ctx) => {
                 let (tx, rx) = std::sync::mpsc::channel();

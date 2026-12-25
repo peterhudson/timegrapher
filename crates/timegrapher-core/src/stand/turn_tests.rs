@@ -1893,3 +1893,79 @@ fn a_slip_past_the_seam_inside_a_turn_ends_it() {
         }
     }
 }
+
+/// A position reply over 100 ms late, asked for again: the second reply
+/// lands where the position correction's is awaited. Nothing tells them
+/// apart, so it must not be written to the servo as its correction.
+#[test]
+fn a_late_position_reply_is_not_kept_as_the_position_correction() {
+    for (from, to, servo) in [
+        (Position::H9, Position::H3, ROTATION),
+        (Position::CB, Position::H3, TILT),
+    ] {
+        let (mut t, w, stand) = station(
+            axis(Role::Rotation, Direction::Forward, -163.75, 186.25),
+            axis(Role::Tilt, Direction::Forward, -95.0, 95.0),
+        );
+        t.turn_to(from).unwrap();
+        drop(t);
+        let offset = || w.bus.bus().offset(servo).unwrap();
+        let before = offset();
+        // The port opened afresh, as for each test or run.
+        let c = Controller::new(Box::new(LateReply {
+            inner: w.clone(),
+            servo,
+            reads: 0,
+            done: false,
+        }));
+        let mut t = Turner::new(Bench::bare(c), stand, TILT, ROTATION);
+        let turned = t.turn_to(to);
+        let reading = t.begin_reading();
+        let way = w.bus.bus().longest_way(servo);
+        assert_eq!(
+            offset(),
+            before,
+            "{from:?} to {to:?}: the servo's stored correction changed. Turn {turned:?}, \
+             reading starts {reading:?}, longest way {way:?} counts"
+        );
+    }
+}
+
+/// Drops `servo`'s reply to the last position read before its position
+/// correction is read; that read is asked again, and its spare reply
+/// comes in just ahead of the correction's.
+struct LateReply {
+    inner: Watched,
+    servo: u8,
+    reads: usize,
+    done: bool,
+}
+
+impl ByteStream for LateReply {
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let read = |a: u8| bytes[2] == self.servo && bytes[4] == 2 && bytes[5] == a;
+        if read(register::POSITION_CORRECTION) && !self.done {
+            self.done = true;
+            let mut b = self.inner.bus.bus();
+            let at = b.position(self.servo).unwrap();
+            let late = crate::stand::feetech::packet(self.servo, 0, &at.to_le_bytes());
+            b.queue_fault(Fault::Noise(late));
+        } else if read(register::PRESENT_POSITION) && bytes[6] == 2 {
+            self.reads += 1;
+            // Read to plan the turn, then to drive the servo.
+            if self.reads == 2 {
+                self.inner.bus.bus().queue_fault(Fault::Drop);
+            }
+        }
+        self.inner.write_all(bytes)
+    }
+    fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        self.inner.read_exact(buf)
+    }
+    fn clear_input(&mut self) -> io::Result<()> {
+        self.inner.clear_input()
+    }
+    fn set_reply_wait(&mut self, wait: Duration) -> io::Result<()> {
+        self.inner.set_reply_wait(wait)
+    }
+}

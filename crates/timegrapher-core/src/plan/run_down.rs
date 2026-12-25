@@ -16,7 +16,7 @@
 //!   and named. The walk is never read over joined takes: their time
 //!   between is taken out.
 
-use super::{Plan, PlanLink, Run, RunDownPositions, Step};
+use super::{Plan, Run, RunDownPositions, Step};
 use crate::breaks::Break;
 use crate::clock::ClockFit;
 use crate::figure_text::fixed_text;
@@ -377,17 +377,15 @@ pub struct RunDown {
 }
 
 /// Read the run `run` of `plan`, its takes in the watch's folder
-/// `watch_dir`, as one run-down. A take is a step's only where its session
-/// file names the run and the step ([`Run::link`]): its folder's name alone
-/// may be another watch's take, begun in the same minute and filed here
-/// since (#3932).
+/// `watch_dir`, as one run-down. Only a take the step
+/// itself made is read ([`Run::made`]).
 pub fn read(watch_dir: &Path, plan: &Plan, run: &Run) -> Result<RunDown, String> {
     let (mut takes, mut gone) = (Vec::new(), Vec::new());
     let (mut not_its_own, mut unplaced) = (Vec::new(), Vec::new());
     for (i, dir) in steps_read(watch_dir, plan, run) {
         if matches!(dir.try_exists(), Ok(false)) {
             gone.push(i);
-        } else if link_of(&dir)? != Some(run.link(i)) {
+        } else if !run.made(i, &dir)? {
             not_its_own.push(i);
         } else if turns(plan, i) && power_reserve::read_in(&dir)?.is_none() {
             unplaced.push(i);
@@ -418,11 +416,6 @@ pub fn read(watch_dir: &Path, plan: &Plan, run: &Run) -> Result<RunDown, String>
         hours: placed_hours(&takes),
         by_position,
     })
-}
-
-/// The run and step the take in the folder `dir` names, if any.
-fn link_of(dir: &Path) -> Result<Option<PlanLink>, String> {
-    Ok(crate::take_path::take_of(dir)?.and_then(|(m, _)| m.plan_run))
 }
 
 /// The take folders [`read`] opens, each with its step: what it holds

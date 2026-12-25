@@ -74,6 +74,8 @@ pub(super) struct Running {
     pub(super) live_reads: Option<super::plan_reads::LiveReads>,
     /// Continue pressed on the Cycle step until Continue under way.
     continued: Option<usize>,
+    /// What the save of the last take that a step waits for holds (#3915).
+    keeping: Option<session::Metadata>,
 }
 
 impl Running {
@@ -120,6 +122,9 @@ pub(super) const INPUT_LOST: &str = "The input stopped or didn't open.";
 
 /// Why the plan stopped when another Watches folder was chosen.
 const WATCH_GONE: &str = "Its watch isn't in the Watches folder now.";
+
+/// Why the plan stopped when a change to the last take couldn't be saved.
+const NOT_KEPT: &str = "The change to the last take couldn't be saved. It is still on the Bench.";
 
 /// The plan stopping because its stand couldn't turn the watch or hold
 /// it, `said` in a sentence, for every kind of step: the outcome on the
@@ -221,6 +226,7 @@ impl TimegrapherApp {
             reads: Vec::new(),
             live_reads: None,
             continued: None,
+            keeping: None,
             stop_ask: false,
         });
         // Started while the E-STOP holds the stand: the run opens held,
@@ -378,6 +384,7 @@ impl TimegrapherApp {
             Some(Doing::Test { i }) => self.follow_plan_test(i, now),
             Some(Doing::RunDown { i }) => self.follow_plan_run_down(i, now),
             None => match plan::next(&r.run, now, &r.reads) {
+                Next::Start(_) if self.keeps_last_take(now) => {}
                 Next::Start(i) => self.begin_plan_step(i, now),
                 Next::Skip { step, mean_deg } => self.skip_plan_step(step, mean_deg, now),
                 _ => {}
@@ -670,6 +677,66 @@ impl TimegrapherApp {
         self.bench.take.plan_link = link;
     }
 
+    /// Whether the next step waits for the take on the bench to be saved,
+    /// as Save does: a change made to it since (its lift, its masks) would
+    /// go without a word, and nobody may be there to ask (#3915). One that
+    /// can't be saved to a take of this plan stops it, and stays on the
+    /// bench. A test saved so is read again first
+    /// ([`Self::read_test_again`]): the next half is set against that.
+    /// Another take in the Watches folder is saved where it can be, and
+    /// nothing is written to a recording that is no take there (Felix 91
+    /// on #3966).
+    fn keeps_last_take(&mut self, now: f64) -> bool {
+        let r = self.bench.test.plan_run.as_ref();
+        let kept = r.is_some_and(|r| r.keeping.is_some());
+        if self.plan_saving() || kept && self.bench.results.bg.test_read.is_some() {
+            return true;
+        }
+        let Some(of_plan) = self.last_take_of_plan() else {
+            return false;
+        };
+        if self.marks_unsaved() {
+            self.save_marks();
+        }
+        let change = self.metadata_unsaved().then(|| self.save_metadata());
+        let Some(r) = self.bench.test.plan_run.as_mut() else {
+            return false;
+        };
+        let tried = std::mem::replace(&mut r.keeping, change.clone());
+        let failed = change.is_some() && change == tried;
+        if failed && !of_plan {
+            r.keeping = None;
+            return false;
+        }
+        if of_plan && (failed || self.marks_unsaved()) {
+            self.stop_plan_because(now, format!("{}\n{NOT_KEPT}", plan::words::PLAN_STOPPED));
+            return true;
+        }
+        if change.is_some() {
+            self.save_again();
+        }
+        change.is_some()
+    }
+
+    /// Whether the take on the bench is one this plan's steps made, in the
+    /// plan's own watch; `None` for a recording that is no take in the
+    /// Watches folder.
+    fn last_take_of_plan(&self) -> Option<bool> {
+        let dir = match self.bench.session.saved_to() {
+            Some(saved) => saved.to_path_buf(),
+            None => compare_take::folder_of(Path::new(&self.bench.keeping.opened_path))?,
+        };
+        let dir = library::resolved(&dir);
+        if !dir.starts_with(library::resolved(&self.watches_root()?)) {
+            return None;
+        }
+        let r = self.bench.test.plan_run.as_ref()?;
+        let takes = library::resolved(&r.watch_dir.join(library::TAKES));
+        let of_plan = (r.run.steps.iter().filter_map(|s| s.take.as_ref()))
+            .any(|name| dir == takes.join(name));
+        (of_plan || library::is_take_folder(&dir)).then_some(of_plan)
+    }
+
     /// Step `i` begins at `now`: noted in the run, then run.
     fn begin_plan_step(&mut self, i: usize, now: f64) {
         // Another Watches folder was chosen while the plan waited: its
@@ -815,7 +882,8 @@ impl TimegrapherApp {
     /// The full-wind test a 24 Hours After step `i` is set against: the
     /// run's own last Full Wind Positions Test before it, begun at or
     /// after the run's wind, its results kept. Never a test from before
-    /// the wind (Norm 175 Q5, Norm 190 on #3095).
+    /// the wind (Norm 175 Q5, Norm 190 on #3095), nor another run's take of
+    /// the same name ([`plan::Run::made`], #3946).
     fn plan_full_wind(&self, i: usize) -> Option<guided::FullWind> {
         let r = self.bench.test.plan_run.as_ref()?;
         let takes = r.watch_dir.join(library::TAKES);
@@ -831,9 +899,10 @@ impl TimegrapherApp {
         (0..i)
             .rev()
             .filter(|&j| full(&r.run.plan.steps[j]))
-            .filter_map(|j| r.run.steps[j].take.as_deref())
-            .find_map(|t| {
-                let text = std::fs::read_to_string(takes.join(t).join(guided::RESULTS_FILE));
+            .filter_map(|j| Some((j, takes.join(r.run.steps[j].take.as_deref()?))))
+            .filter(|(j, take)| r.run.made(*j, take).unwrap_or(false))
+            .find_map(|(_, take)| {
+                let text = std::fs::read_to_string(take.join(guided::RESULTS_FILE));
                 guided::FullWind::from_json(&text.ok()?).ok()
             })
             .filter(|f| r.run.pairs_with(f.began_unix))
