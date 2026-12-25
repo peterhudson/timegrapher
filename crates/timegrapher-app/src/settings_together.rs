@@ -144,7 +144,8 @@ fn cards_over(theirs: Option<&Value>, was: Option<&Value>, ours: &Value) -> Valu
 }
 
 /// The stations, each with what was changed in it here. One added in
-/// either copy stays, and one put in another's place is taken whole. Where stations went, or both copies added some, the
+/// either copy stays, and one put in another's place is taken whole. Where
+/// stations went, or both copies added some, the
 /// two lists can't be matched, and the list of the copy that changed it
 /// last, this one, is kept.
 fn stations_over(
@@ -282,6 +283,13 @@ mod tests {
         let mut on = kept(&f).usb_whine_on;
         on.sort();
         assert_eq!(on, ["bench", "two"]);
+        // Turned off in the copy that saved first.
+        let [mut a, mut b] = [(); 2].map(|()| Copy::opened(&f));
+        a.s.usb_whine_on.retain(|n| n != "two");
+        a.save();
+        b.s.usb_whine_on.push("three".into());
+        b.save();
+        assert_eq!(kept(&f).usb_whine_on, ["bench", "three"]);
         let _ = std::fs::remove_dir_all(f.parent().unwrap());
     }
 

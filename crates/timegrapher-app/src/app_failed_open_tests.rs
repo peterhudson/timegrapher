@@ -342,6 +342,11 @@ fn unsaved_sound_is_offered_until_it_has_opened() {
     assert!(app.kept_offered().is_none(), "opening");
     app.cancel_open();
     assert!(app.kept_offered().is_some(), "still offered");
+    // Nor does another take, opened since, take it away.
+    app.open_recording(&on_show, true);
+    super::take_tab_tests::read_whole(&mut app);
+    assert_eq!(app.take_on_show().as_ref(), Some(&on_show));
+    assert!(app.kept_offered().is_some(), "another opened");
     app.open_kept(&k, &k.dir);
     super::take_tab_tests::read_whole(&mut app);
     assert_eq!(app.take_on_show().as_ref(), Some(&k.dir));
