@@ -418,7 +418,9 @@ it sets as text (Edit… on the watch changes them), the calibre in the
 figure's size. A watch with no calibre the table knows reads "No
 Calibre" there, its Lift and beat rate set on the card, and what is set
 there is saved to the watch, that figure alone (#4200), as Edit Watch
-would ("Saved to Seiko 6R15 Diver." in their hovers). Lines too long for the card end in "…", with
+would ("Saved to Seiko 6R15 Diver." in their hovers). A watch changed in either place
+changes for every tab where a take or a test of it hasn't started yet
+(#4201). Lines too long for the card end in "…", with
 the whole sentence on hover.
 
 **Narrower windows.** Current Position, Listen and Calibre keep their

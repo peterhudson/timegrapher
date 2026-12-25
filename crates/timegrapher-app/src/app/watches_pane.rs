@@ -1596,6 +1596,23 @@ impl TimegrapherApp {
         self.note_settings();
     }
 
+    /// The watch `w` was changed: a take of it not yet started follows its
+    /// new details, a test waiting for Start Test on another tab too
+    /// (#4201). One heard or opened keeps its own.
+    pub(super) fn watch_changed(&mut self, w: &library::Watch) {
+        self.any_bench(|a| {
+            if a.watches_view.watch_open.as_ref() == Some(&w.id)
+                && !a.running()
+                && a.bench.recording.live.is_none()
+                && a.bench.recording.batch.is_none()
+                && a.bench.take_not_read().is_none()
+            {
+                a.apply_watch(w);
+            }
+            None::<()>
+        });
+    }
+
     /// A watch's details as this take's settings.
     pub(super) fn apply_watch(&mut self, w: &library::Watch) {
         self.bench.take.watch = w.name.clone();
@@ -2066,12 +2083,8 @@ impl TimegrapherApp {
                     // As a click on it in the list: picked, or only shown
                     // while the Bench listens (#1981, #3489).
                     self.list_pick(w.id.clone());
-                } else if self.watches_view.watch_open.as_ref() == Some(&w.id)
-                    && !self.running()
-                    && self.bench.recording.live.is_none()
-                {
-                    // The take not yet started follows the watch's new details.
-                    self.apply_watch(&w);
+                } else {
+                    self.watch_changed(&w);
                 }
             }
             Err(e) => {

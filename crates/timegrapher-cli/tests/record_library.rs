@@ -314,3 +314,53 @@ fn a_run_whose_input_fails_leaves_no_folder() {
     assert_eq!(fs::read_dir(dir.join(TAKES)).unwrap().count(), 0);
     let _ = fs::remove_dir_all(&d);
 }
+
+/// `record --watch` reads a take of a watch with a calibre at the lift angle
+/// and beat rate the calibre gives now, not the watch's copy from when it was
+/// picked; `--calibre` gives its own, and a watch without one keeps its own
+/// (#4203).
+#[test]
+fn record_reads_a_watch_at_its_calibres_figures_of_today() {
+    let d = scratch("calibre-now");
+    let wav = synth(&d);
+    let custom = |name: &str, bph: u32, lift: f64| serde_json::json!({"name": name, "bph": bph, "lift_angle_deg": lift});
+    let config = d.join("config");
+    fs::create_dir_all(&config).unwrap();
+    let store = serde_json::json!({
+        "schema": "timegrapher.user-calibres/1",
+        "custom": [custom("Mine", 28_800, 53.0), custom("Other", 28_800, 50.0)],
+    });
+    fs::write(config.join("calibres.json"), store.to_string()).unwrap();
+    let root = d.join("Timegrapher Data");
+    let mut lib = Library::create(&root).unwrap();
+    // Mine was 21600 and 48° when the watch's calibre was picked.
+    for (name, calibre) in [("Pepsi", Some("Mine")), ("Plain", None)] {
+        let mut w = Watch::new(name);
+        w.calibre = calibre.map(Into::into);
+        (w.bph, w.lift) = (Some(21_600), Some(48.0));
+        lib.add(&w).unwrap();
+    }
+    drop(lib);
+    let set = |watch: &str, extra: &[&str]| {
+        let out = bin()
+            .env("TIMEGRAPHER_CONFIG_DIR", &config)
+            .args(["record", "--watch", watch, "--position", "DU", "--json"])
+            .args(["--library", root.to_str().unwrap()])
+            .args(["--file", wav.to_str().unwrap(), "--seconds", "35"])
+            .args(extra)
+            .output()
+            .unwrap();
+        let j = doc(&out);
+        let text = fs::read_to_string(j["session_file"].as_str().unwrap()).unwrap();
+        let m: timegrapher_core::session::Manifest = toml::from_str(&text).unwrap();
+        (m.bph, m.lift)
+    };
+    assert_eq!(set("Pepsi", &[]), (Some(28_800), Some(53.0)));
+    assert_eq!(
+        set("Pepsi", &["--calibre", "Other"]),
+        (Some(28_800), Some(50.0))
+    );
+    assert_eq!(set("Pepsi", &["--lift", "47"]), (Some(28_800), Some(47.0)));
+    assert_eq!(set("Plain", &[]), (Some(21_600), Some(48.0)));
+    let _ = fs::remove_dir_all(&d);
+}

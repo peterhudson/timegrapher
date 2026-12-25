@@ -2004,3 +2004,78 @@ fn the_card_saves_to_the_watch_only_what_is_picked() {
     assert_eq!(watch(&app), (Some(48.0), Some(18_000)));
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A test waiting for Start Test follows its watch when another tab
+/// changes it, in Edit Watch or on an older take's card, so it starts and
+/// is saved with the watch's details as they are then; a take opened on a
+/// tab keeps its own (#4201).
+#[test]
+fn a_test_set_up_follows_its_watch_changed_on_another_tab() {
+    let (mut app, base) = two("set-up-follows");
+    let pepsi = watch_id(&app, "Pepsi");
+    let edit = |app: &mut TimegrapherApp, lift: f64, bph: u32| {
+        let Ok(Some(l)) = &app.library else { panic!() };
+        let mut watch = l
+            .watches
+            .iter()
+            .find(|e| e.watch.id == pepsi)
+            .unwrap()
+            .watch
+            .clone();
+        (watch.lift, watch.bph) = (Some(lift), Some(bph));
+        app.watches_view.watch_form = Some(watches::Form {
+            watch,
+            new: false,
+            error: None,
+        });
+        app.save_watch_form();
+        assert!(app.watches_view.watch_form.is_none());
+    };
+    let has = |app: &TimegrapherApp| (app.bench.take.lift_deg, app.bench.take.bph);
+    edit(&mut app, 52.0, 28_800);
+    app.list_pick(pepsi.clone());
+    app.new_take(NewTake::Positions, false);
+    assert_eq!(has(&app), (52.0, Some(28_800)));
+
+    // The other tab shows an older take of the watch.
+    app.add_station();
+    app.add_bench(1);
+    app.show_bench(1);
+    let take = base.join("Timegrapher Data/Pepsi/takes/old one");
+    drop(super::tests::opened_recording(
+        &take,
+        "take_part01-001.wav",
+        10.0,
+    ));
+    app.scan_library();
+    app.bench.recording.input = Input::File;
+    app.open_recording(&take, true);
+    while app.bench.recording.batch.is_some() {
+        app.poll();
+    }
+    let old = has(&app);
+    edit(&mut app, 44.0, 21_600);
+    assert_eq!(has(&app), old, "a take opened keeps its own");
+    app.show_bench(0);
+    assert_eq!(app.ready_test(), Some(NewTake::Positions));
+    assert_eq!(has(&app), (44.0, Some(21_600)));
+
+    // A beat rate picked on the older take's card is the watch's too.
+    app.show_bench(1);
+    app.pick_bph(Some(18_000));
+    app.show_bench(0);
+    assert_eq!(app.bench.take.bph, Some(18_000));
+
+    // The test begun is saved with them.
+    edit(&mut app, 44.0, 21_600);
+    app.start_ready_test();
+    app.reset_session(48000, "test".into());
+    app.bench.session.listen();
+    app.begin_guided_test(guided::Kind::Positions, None, true);
+    let m = app.take_manifest();
+    assert_eq!(
+        (m.lift, m.bph, m.lift_known),
+        (Some(44.0), Some(21_600), Some(true))
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
