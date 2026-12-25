@@ -13,7 +13,7 @@
 
 use crate::breaks::{self, Break};
 use crate::clock::ClockFit;
-use crate::session::{Manifest, Position, RecordingEntry};
+use crate::session::{Manifest, Position, Recording, RecordingEntry};
 use crate::stream::BeatLog;
 use crate::take::{self, ClockFrom, EntrySettings, NoReading, Window};
 use std::ops::Range;
@@ -278,6 +278,31 @@ fn entry_windows(m: &Manifest, given_settle_s: Option<f64>, places: &[Place]) ->
                 .map(|w| moved(w, p.offset_s)),
         })
         .collect()
+}
+
+/// The recordings the session `entries` of a take in `base` name
+/// ([`take::recording_of`]), each once, at its place among the take's sound
+/// `files` as `windows` lays them ([`entry_layout`], [`TakeContext`]).
+pub fn recordings(
+    base: &Path,
+    entries: &[RecordingEntry],
+    files: &[FilePart],
+    windows: &[EntryWindow],
+) -> Vec<Recording> {
+    let mut out: Vec<Recording> = Vec::new();
+    for (e, w) in entries.iter().zip(windows) {
+        let file = take::recording_of(base, e);
+        if out.iter().all(|r| r.file != file) {
+            // One kept as its analysis alone has no sound files: one recording.
+            let last = files[w.parts.clone()].last();
+            out.push(Recording {
+                file,
+                start_s: w.offset_s,
+                end_s: last.map_or(f64::INFINITY, |f| f.offset_s + f.duration_s),
+            });
+        }
+    }
+    out
 }
 
 /// The stretches `entries` mask by hand, in take seconds: each entry's
@@ -606,7 +631,7 @@ pub fn entry_layout(
 /// How far apart two times may be and still be one place on the take's
 /// timeline: a file's end and the next one's start, each summed from
 /// lengths in seconds, can differ in their last bits.
-const EDGE_S: f64 = 1e-9;
+pub(crate) const EDGE_S: f64 = 1e-9;
 
 /// An entry's recording on the take's timeline: the sound files it is,
 /// where it starts in the take and its length, seconds.

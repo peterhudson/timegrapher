@@ -984,9 +984,11 @@ fn a_paused_take_not_read_whole_counts_its_pause_once() {
                 spread_ppm: 0.2,
             };
             let u = app.bench.recording.live_usb.as_mut().unwrap();
+            // Over all 80 s, so the app's own read of the first 60 s, in
+            // already or not, doesn't stand in its place.
             u.measured(LiveClock::Measured {
                 clock,
-                over_s: 60.0,
+                over_s: 80.0,
             });
             assert_eq!(shown(&mut app), Some(60.0), "the lines");
             assert!(from_log(&app), "with the log for its breaks");

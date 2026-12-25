@@ -138,6 +138,7 @@ fn run(visits: Vec<Visit>, log: &BeatLog) -> Results {
 
 fn opened(log: BeatLog, masked: Vec<(f64, f64)>) -> OpenedEntry {
     OpenedEntry {
+        recording: None,
         files: Vec::new(),
         kept: None,
         log,
@@ -699,6 +700,7 @@ fn readings_of(r: CycledRead) -> Vec<session::Reading> {
             bph_set: Some(bph),
             bph_set_from: None,
             run: Some(p.run),
+            complication: None,
             measurement: p.measurement,
             cycles: Vec::new(),
             shape: None,

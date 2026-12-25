@@ -52,6 +52,7 @@ fn reading(log: &BeatLog, bph_set: Option<u32>) -> Reading {
         bph_set,
         bph_set_from: None,
         run: None,
+        complication: None,
         label: "DU.wav".into(),
         position: Position::CH,
         wind_h: None,

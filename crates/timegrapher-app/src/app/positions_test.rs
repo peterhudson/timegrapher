@@ -391,6 +391,14 @@ impl TimegrapherApp {
     /// Results the take isn't read as any more are read again first
     /// ([`results_again`], #3696).
     pub(super) fn load_saved_test(&mut self, dir: &Path) {
+        self.load_saved_results(dir);
+        self.saved_test_wind(dir);
+        self.load_test_marks(dir);
+    }
+
+    /// Its results alone, as its take is read now: once masks are saved
+    /// into it too (#4223).
+    pub(super) fn load_saved_results(&mut self, dir: &Path) {
         self.bench.test.guided_saved = std::fs::read_to_string(dir.join(guided::RESULTS_FILE))
             .ok()
             .and_then(|t| guided::FullWind::from_json(&t).ok())
@@ -398,9 +406,8 @@ impl TimegrapherApp {
         self.bench.results.bg.results_again = None;
         if self.bench.test.guided_saved.is_some() && results_again::outdated(dir) {
             self.bench.test.guided_saved = None;
-            self.read_results_again(dir);
+            self.read_results_again(dir, None);
         }
-        self.load_test_marks(dir);
     }
 
     /// The Positions Test, if that is the guided test on the Bench.
@@ -930,13 +937,14 @@ impl TimegrapherApp {
     }
 
     /// An opened 24 hour half's saved results, or those of a test of
-    /// positions picked, as the pane shows them with no test on the Bench (#1706, #3062).
+    /// positions picked, as the pane shows them with no test on the Bench
+    /// (#1706, #3062): none at a lift angle no longer on show (#4211).
     pub(super) fn positions_saved(&self) -> Option<&guided::FullWind> {
         self.bench
             .test
             .guided_saved
             .as_ref()
-            .filter(|_| self.bench.test.guided.is_none())
+            .filter(|_| self.bench.test.guided.is_none() && !self.results_at_old_lift())
     }
 
     /// An opened take's six positions as the pane's This Take shows them,

@@ -591,6 +591,7 @@ fn results_loaded_from_a_file_stay_while_the_test_waits() {
             beat_error_source: None,
             ses: timegrapher_core::session::FigureSes::NONE,
             stand_notes: Vec::new(),
+            masked: Vec::new(),
         }],
         stops: Vec::new(),
     };
@@ -677,6 +678,7 @@ fn full_wind_results_load_and_the_next_test_is_set_against_them() {
                 beat_error_source: Some(timegrapher_core::session::BeatErrorSource::Unlock),
                 ses: timegrapher_core::session::FigureSes::NONE,
                 stand_notes: Vec::new(),
+                masked: Vec::new(),
             })
             .collect(),
         stops: Vec::new(),
@@ -788,6 +790,7 @@ fn an_opened_24_hour_half_brings_back_its_results() {
             beat_error_source: None,
             ses: timegrapher_core::session::FigureSes::NONE,
             stand_notes: Vec::new(),
+            masked: Vec::new(),
         }],
         wind_h: None,
         against: None,
@@ -1211,6 +1214,17 @@ fn a_settling_is_left_out_of_an_opened_takes_readings() {
     app.set_masked(vec![(2.0, 3.0)]);
     assert_eq!(app.bench.take.masked, [(2.0, 3.0)]);
     assert_eq!(engine(&app), [(2.0, 3.0), (10.0, 14.0)]);
+    // Only the mask by hand is called masked, never the settling (#2182).
+    let masked = |app: &TimegrapherApp, end_s: f64, over_s: f64| {
+        let live = app.bench.recording.live.as_ref().unwrap();
+        let found = live.reading_at(end_s, over_s).caveats;
+        found.into_iter().find_map(|c| match c {
+            timegrapher_core::measure::Caveat::Masked { seconds } => Some(seconds),
+            _ => None,
+        })
+    };
+    assert_eq!(masked(&app, 20.0, 20.0), Some(1.0));
+    assert_eq!(masked(&app, 20.0, 10.0), None);
     app.refresh_trend();
     assert!(
         app.bench

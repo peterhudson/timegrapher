@@ -4,6 +4,7 @@
 
 use crate::amplitude::AmplitudeWindow;
 use crate::confidence::{self, Coverage, NoPm};
+use crate::measure::AmplitudeNotFound;
 use crate::session::{floor_figures, window_figures, WindowFigures};
 
 /// The amplitude windows of a live stretch from `from_s`, and the 2 s
@@ -118,6 +119,16 @@ impl<'a> LiveFigures<'a> {
     /// longer than the reading's own time.
     pub fn amplitude_over_s(&self, end_s: f64) -> Option<f64> {
         self.over_s(self.from_minute.0, end_s)
+    }
+
+    /// How few windows found the amplitude, where it isn't given.
+    pub fn amplitude_not_found(&self, end_s: f64) -> Option<AmplitudeNotFound> {
+        let of = self.amplitude();
+        (self.figures.amplitude_deg.is_none() && of.cells > 0).then(|| AmplitudeNotFound {
+            found: of.wins.iter().filter(|w| w.mean().is_some()).count(),
+            cells: of.cells,
+            over_s: end_s - of.from_s,
+        })
     }
 
     /// [`Self::amplitude_over_s`] for the unlock beat error.

@@ -2591,5 +2591,7 @@ fn a_mask_made_during_a_save_is_in_the_tests_table_after_the_next() {
     app.save_again();
     assert_eq!(land(&mut app), (guided::SavedRead::Read, 16.0));
     assert!(!app.metadata_unsaved());
+    let take = app.bench.session.saved_to().unwrap();
+    assert!(!results_again::outdated(take), "read with them (#4223)");
     let _ = std::fs::remove_dir_all(&base);
 }

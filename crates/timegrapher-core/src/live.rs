@@ -263,6 +263,10 @@ pub struct LiveReading {
     /// [`Self::amplitude_over_s`] for the unlock beat error.
     #[serde(skip)]
     pub unlock_over_s: Option<f64>,
+    /// Why there is no amplitude where too few 2 s windows found it, for its
+    /// hover (#4161). Not saved.
+    #[serde(skip)]
+    pub amplitude_not_found: Option<measure::AmplitudeNotFound>,
     /// What limits the readings, in `measure`'s order.
     pub caveats: Vec<Caveat>,
     /// Where the reading waits for its verdict
@@ -431,6 +435,7 @@ impl LiveReading {
             beat_error_unlock_error_ms: c.and_then(|c| c.beat_error.se),
             amplitude_over_s: None,
             unlock_over_s: None,
+            amplitude_not_found: None,
             jitter_us: whole.jitter_us,
             beats_used: whole.beats_fitted,
             span_s: whole.end_s - whole.start_s - whole.masked_s,
@@ -553,6 +558,9 @@ pub struct LiveAnalyzer {
     /// Times of the settled beats whose sound clipped, oldest first.
     clipped: Vec<f64>,
     amp: Vec<AmplitudeWindow>,
+    /// Whether the latest windows' swing is under the unlock search's
+    /// reach ([`Self::judge_reach`]).
+    reach: reach::Reach,
     next_amp_s: Option<f64>,
     /// Tick and tock sounds over the latest settled beats.
     profiles: [Option<TickProfile>; 2],
@@ -629,10 +637,12 @@ pub struct LiveAnalyzer {
     breaks: Vec<f64>,
     /// Each stretch [`Self::skip`] moved the clock on by.
     lost: Vec<(f64, f64)>,
-    /// Stretches masked out of the readings by hand, start and end in
-    /// seconds, sorted and apart: cut like breaks, and nothing read in
-    /// them.
+    /// Stretches masked out of the readings, start and end in seconds,
+    /// sorted and apart: cut like breaks, and nothing read in them.
     masked: Vec<(f64, f64)>,
+    /// Those of `masked` masked by hand, the only ones a reading's caveat
+    /// counts: a settling is part of every take (#2182).
+    by_hand: Vec<(f64, f64)>,
     /// The other watches of the log this was built from
     /// ([`BeatLog::other_rates`]).
     log_other_rates: Vec<crate::other_rate::OtherRate>,
@@ -737,6 +747,7 @@ impl LiveAnalyzer {
             places: Default::default(),
             clipped: Vec::new(),
             amp: Vec::new(),
+            reach: Default::default(),
             next_amp_s: None,
             profiles: [None, None],
             snippets: VecDeque::new(),
@@ -765,6 +776,7 @@ impl LiveAnalyzer {
             breaks: Vec::new(),
             lost: Vec::new(),
             masked: Vec::new(),
+            by_hand: Vec::new(),
             clock_known: false,
             rate_clock: None,
         }
@@ -1046,6 +1058,7 @@ impl LiveAnalyzer {
         self.numbering = Default::default();
         self.clipped.clear();
         self.amp.clear();
+        self.reach = Default::default();
         self.next_amp_s = None;
         self.profiles = [None, None];
         self.snippets.clear();
@@ -1089,6 +1102,7 @@ impl LiveAnalyzer {
         self.check_sides_from(now);
         self.profiles = [None, None];
         self.snippets.clear();
+        self.reach = Default::default();
         self.next_amp_s = None;
         self.settled_to = now;
         self.next_pass = self.total;
@@ -1222,6 +1236,7 @@ impl LiveAnalyzer {
         for w in self.amp.iter_mut().filter(|w| w.start_s >= t) {
             w.swap_sides();
         }
+        self.reach.swap_sides_from(t);
     }
 
     /// Replace caller-supplied position/settling boundaries, retaining known
@@ -1247,12 +1262,19 @@ impl LiveAnalyzer {
     /// overlapping ones are joined). The beats in them are kept, for the
     /// strip, but no reading uses them or reaches across one.
     pub fn set_masked(&mut self, spans: &[(f64, f64)]) {
+        self.set_masked_and_holes(spans, &[]);
+    }
+
+    /// [`Self::set_masked`] with `by_hand`, and `holes` (a take's
+    /// settlings) left out as a mask is
+    /// ([`crate::session::with_holes`]) but never called masked (#2182).
+    pub fn set_masked_and_holes(&mut self, by_hand: &[(f64, f64)], holes: &[(f64, f64)]) {
         self.newest = Default::default();
-        let pairs: Vec<[f64; 2]> = spans.iter().map(|&(a, b)| [a, b]).collect();
-        self.masked = crate::session::masked_spans(&pairs);
-        self.in_shadow(|l| l.set_masked(spans));
-        self.in_view(|l| l.set_masked(spans));
-        self.in_held(|l| l.set_masked(spans));
+        self.masked = crate::session::with_holes(by_hand, holes);
+        self.by_hand = crate::session::with_holes(by_hand, &[]);
+        self.in_shadow(|l| l.set_masked_and_holes(by_hand, holes));
+        self.in_view(|l| l.set_masked_and_holes(by_hand, holes));
+        self.in_held(|l| l.set_masked_and_holes(by_hand, holes));
     }
 
     /// The USB frame clock against the sound card's that the USB whine
@@ -2208,6 +2230,7 @@ impl LiveAnalyzer {
                 win.end_s += off;
                 win
             }));
+            self.judge_reach(new, env, numbered, (off, 2.0 * beat[0]));
             // The newest window's chunk waits for the rest of its windows.
             let open = crate::stream::amplitude_chunk_of(stop - w, w);
             self.judge_amplitude(new, open);
@@ -2960,6 +2983,7 @@ pub use numbering::NumberingSeen;
 mod by_timing;
 mod figures;
 mod heard;
+mod reach;
 mod read_again;
 mod rebuild;
 mod refused;

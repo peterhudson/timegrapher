@@ -47,6 +47,9 @@ pub(super) struct LastRun {
     pub(super) crash_shown: bool,
     /// Sound kept from earlier sessions, offered back one at a time.
     pub(super) kept: Vec<KeptSound>,
+    /// The recording Open was pressed for on the notice, and the folder of
+    /// the sound it offers, which leaves [`Self::kept`] once it opens.
+    pub(super) kept_opening: Option<(PathBuf, PathBuf)>,
     /// The kept sound Delete… is asking about.
     pub(super) kept_delete_ask: Option<PathBuf>,
 }
@@ -90,8 +93,8 @@ impl KeptSound {
                 ""
             };
             format!(
-                "Open Timegrapher stopped while \"{}\" was recording into its folder, and the \
-                 take there {lacks}. A copy with that sound is kept here{long}, {size}.{last} Open the \
+                "The recording of \"{}\" into its folder was cut off, and the take \
+                 there {lacks}. A copy with that sound is kept here{long}, {size}.{last} Open the \
                  copy, move it into a folder of your own, or delete it?",
                 take_name(take)
             )
@@ -156,9 +159,10 @@ impl TimegrapherApp {
     /// Open the first unsaved take, `k`, from `path` (its take, or its own
     /// sound) on the tab of the station that recorded it, else on the
     /// bench on show (#3532). A station that listens, or has a test set
-    /// up, is left at it.
+    /// up, is left at it. It is offered until it has opened, so Cancel at a
+    /// question asked first, or as it opens, leaves it (#4106).
     pub(super) fn open_kept(&mut self, k: &KeptSound, path: &Path) {
-        self.last_run.kept.remove(0);
+        self.last_run.kept_opening = Some((path.to_path_buf(), k.dir.clone()));
         let own = self.kept_station(k);
         if let Some(s) = own.filter(|&s| self.station_busy(s).is_none()) {
             self.show_station(s);
@@ -166,6 +170,31 @@ impl TimegrapherApp {
         // Its tab shows it, not Watches (#3992).
         self.watches_view.view = View::Bench;
         self.open_recording(path, true);
+    }
+
+    /// The unsaved take offered first, unless it is opening on a tab.
+    pub(super) fn kept_offered(&self) -> Option<&KeptSound> {
+        let opening = (0..self.bench_count()).any(|i| {
+            let b = self.bench_at(i);
+            b.recording.batch.is_some() && self.opens_kept(b)
+        });
+        self.last_run.kept.first().filter(|_| !opening)
+    }
+
+    /// Whether the take `b` has is the one Open was pressed for on the notice.
+    fn opens_kept(&self, b: &bench::Bench) -> bool {
+        let opening = self.last_run.kept_opening.as_ref();
+        opening.is_some_and(|(path, _)| b.has_take(path).is_some())
+    }
+
+    /// The bench shows what it opened, read whole: the sound on the notice
+    /// that it was opened for is offered no more.
+    pub(super) fn kept_opened(&mut self) {
+        if self.bench.recording.batch.is_none() && self.opens_kept(&self.bench) {
+            if let Some((_, dir)) = self.last_run.kept_opening.take() {
+                self.last_run.kept.retain(|k| k.dir != dir);
+            }
+        }
     }
 
     /// What leads the notice of the unsaved take `k`: how many are left to
@@ -304,6 +333,7 @@ impl TimegrapherApp {
             return self.drop_test_so_far();
         }
         let text = toml::to_string_pretty(&self.take_manifest()).unwrap_or_default();
+        let text = timegrapher_core::recorder::SO_FAR.to_string() + &text;
         let same = !now && last.is_some_and(|(_, _, t)| *t == text);
         if let Some(r) = self.bench.session.recorder.as_mut().filter(|_| !same) {
             // The sound it lists is on the disk first.
@@ -316,7 +346,8 @@ impl TimegrapherApp {
         self.bench.keeping.test_kept = Some((Instant::now(), done, text));
     }
 
-    /// That session file goes: its positions went, or a save writes its own.
+    /// That session file goes: its positions went, or a save writes its own,
+    /// which the recorder refuses while one is there.
     pub(super) fn drop_test_so_far(&mut self) {
         if self.bench.keeping.test_kept.take().is_none() {
             return;
@@ -483,6 +514,14 @@ pub(super) fn kept_sounds(scratch: &Path) -> Vec<KeptSound> {
                 .and_then(|b| serde_json::from_slice(&b).ok());
             let started = started_of(about.as_ref());
             let partial = !parts && hours_missing(about.as_ref(), &names);
+            if partial {
+                if let Err(e) = timegrapher_core::recorder::mend_positions(&dir) {
+                    applog::warn(&format!(
+                        "couldn't bring {}'s positions to the sound left: {e}",
+                        dir.display()
+                    ));
+                }
+            }
             // Of a test kept in parts, as far as its parts reach; none
             // for one with hours missing, whose session file counts them.
             // Of sound, the sound on disk, its session file brought up to

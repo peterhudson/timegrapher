@@ -150,7 +150,7 @@ impl TimegrapherApp {
     }
 
     pub(super) fn sound_pane(&mut self, ui: &mut egui::Ui) {
-        let end = self.strip_end_s();
+        let end = self.sound_end_s();
         let shown = self.profiles_at(end);
         if let Some(line) = &shown.line {
             return no_sound_line(ui, line);
@@ -229,8 +229,8 @@ impl TimegrapherApp {
         Some(format!("{}, set by the Paper Strip.", self.sound_moment()?))
     }
 
-    /// The Tick Tock profiles for the window ending at `end`, the strip's
-    /// newest edge ([`Self::sound_shown_at`]); or, while the reading cards
+    /// The Tick Tock profiles for the window ending at `end`, the moment
+    /// on show ([`Self::sound_shown_at`]); or, while the reading cards
     /// show no figures, none: the profiles describe the same beats as the
     /// readings, so their shapes and facts are withheld whenever the
     /// cards' figures are, by the cards' one verdict
@@ -422,7 +422,7 @@ impl TimegrapherApp {
     pub(super) fn scope_pane(&mut self, ui: &mut egui::Ui) {
         let pal = theme::pal(ui);
         let view = self.bench.panes_view.scope_view;
-        let end = self.strip_end_s();
+        let end = self.sound_end_s();
         let shown = self.profiles_at(end);
         // Masked out where the profile says so, by the same rule.
         if let (true, Some(line)) = (shown.masked, &shown.line) {

@@ -46,10 +46,14 @@ pub fn reading_engine(
         cuts.changes,
         cuts.settles,
     ));
-    live.set_masked(&crate::session::with_holes(cuts.masked, cuts.settles));
+    live.set_masked_and_holes(cuts.masked, cuts.settles);
     live.set_rate_clock(clock);
     live
 }
+
+/// How many readings end to end must hear a watch to be more than chance:
+/// among a long take's many readings of noise, one can pass (Norm on #4248).
+const MORE_THAN_CHANCE: f64 = 3.0;
 
 /// What tells which of a take's stretches a watch is heard in: its
 /// readings over time, each averaged over `average_s` (the Average Over;
@@ -84,6 +88,14 @@ impl Heard<'_> {
     /// ([`crate::live::heard_spans`]): none with no reading at all.
     pub fn within(&self, spans: &[(f64, f64)]) -> Vec<(f64, f64)> {
         crate::live::heard_spans(self.trend, self.average_s, spans, self.end_s)
+    }
+
+    /// Whether each part of `spans` a watch was heard in is under
+    /// [`MORE_THAN_CHANCE`] readings long: not enough to leave the rest out
+    /// of a take whose own whole reading finds no watch.
+    pub fn by_chance(&self, spans: &[(f64, f64)]) -> bool {
+        let least_s = MORE_THAN_CHANCE * self.average_s;
+        self.within(spans).iter().all(|&(a, b)| b - a < least_s)
     }
 
     /// Each of the runs `runs` from its first heard instant to its last

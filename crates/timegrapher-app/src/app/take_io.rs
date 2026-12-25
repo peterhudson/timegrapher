@@ -123,6 +123,7 @@ impl TimegrapherApp {
                 .with_figures_as_file()
                 .finding_whine(),
         );
+        self.take_gets_wind();
         self.bench.recording.take_no += 1;
         self.bench.recording.live_usb = Some(live_usb::LiveUsb::new(sample_rate));
         self.bench.recording.source_label = label;
@@ -172,6 +173,7 @@ impl TimegrapherApp {
     fn read_afresh(&mut self) {
         self.bench.session.analyse();
         (self.bench.recording.live, self.bench.recording.live_usb) = (None, None);
+        self.take_wind_goes();
         // A take opened has its own positions: a pick held for the next
         // take goes (Vernon 348 on #3263).
         self.bench.take.next_position = None;
@@ -532,6 +534,7 @@ impl TimegrapherApp {
         self.let_go_of_sound();
         self.bench.session.clear();
         self.bench.recording.live = None;
+        self.take_wind_goes();
         self.bench.recording.take_no += 1;
         // The position picked after Stop is the new take's.
         if let Some(p) = self.bench.take.next_position.take() {
@@ -768,7 +771,11 @@ impl TimegrapherApp {
                 false => "this take couldn't be read again, so it isn't on show. Open it again.",
             }
         });
-        if let Some(why) = reading.or_else(|| self.any_bench(|a| a.copying(&path))) {
+        let why = reading.map(String::from).or_else(|| {
+            let why = self.any_bench(|a| a.copying(&path))?;
+            Some(format!("{why}. Save again once that is done."))
+        });
+        if let Some(why) = why {
             return self.error(format!("The changes are not saved yet: {why}"));
         }
         let theirs = match self.only_reads(&path) {
@@ -819,6 +826,9 @@ impl TimegrapherApp {
                 }
                 self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
                 self.bench.take.opened_positions = Some(self.positions_now());
+                if self.bench.test.guided.is_none() {
+                    self.load_saved_results(take_dir(&path).unwrap_or(&path));
+                }
                 // Where their positions are to be read, the reading takes them
                 // up: not before, or a take that can't be read has its next
                 // save over them (#3999).
@@ -845,6 +855,53 @@ impl TimegrapherApp {
         }
     }
 
+    /// The take on show, opened from the Watches folder: it keeps a lift
+    /// angle picked for it. A recording from outside stays as it was
+    /// measured until it is kept in a watch (#1966).
+    fn keeps_lift(&self) -> Option<PathBuf> {
+        let (take, root) = (self.take_on_show()?, self.watches_root()?);
+        library::not_already_in(&take, &root)
+            .is_err()
+            .then_some(take)
+    }
+
+    /// Whether no lift angle can be picked for the moment, which is said:
+    /// the take that keeps it is moving, or being copied. The card keeps
+    /// its own, so the same one can be picked again (Felix 88 on #4210).
+    pub(super) fn lift_waits(&mut self) -> bool {
+        let Some(take) = self.keeps_lift() else {
+            return false;
+        };
+        if self.moving_refuses(&take) {
+            return true;
+        }
+        let why = self.any_bench(|a| a.copying(&take));
+        if let Some(why) = why {
+            self.error(format!(
+                "The lift angle can't change yet: {why}. Pick it again once that is done."
+            ));
+        }
+        why.is_some()
+    }
+
+    /// The lift angle on show, written to the take that keeps it, so it
+    /// reopens and its row reads with it.
+    pub(super) fn keep_lift_in_take(&mut self) {
+        let Some(take) = self.keeps_lift() else {
+            return;
+        };
+        let (lift, known) = (self.bench.take.lift_deg, self.lift_known());
+        let kept = match (self.only_reads(&take), take_dir(&take)) {
+            (Some(why), _) => Err(why),
+            (None, Some(dir)) => library::keep_take_lift(dir, lift, known),
+            (None, None) => return,
+        };
+        match kept {
+            Ok(()) => self.scan_library(),
+            Err(e) => self.error(format!("Couldn't save the lift angle to the take: {e}")),
+        }
+    }
+
     /// Why nothing can be saved into the take at `path` for the moment: the
     /// bench is copying it into a watch or keeping its analysis only, from
     /// its session file as it was at the start, and may then delete it
@@ -853,11 +910,11 @@ impl TimegrapherApp {
         use timegrapher_core::take_path::shares_marks;
         let k = &self.bench.keeping;
         if (k.take_add.as_ref()).is_some_and(|a| shares_marks(a.from(), path)) {
-            return Some("this take is being copied into a watch. Save again once that is done.");
+            return Some("this take is being copied into a watch");
         }
         let kept = k.take_keep.as_ref();
         kept.is_some_and(|(t, ..)| shares_marks(t, path))
-            .then_some("this take's sound is being removed. Save again once that is done.")
+            .then_some("this take's sound is being removed")
     }
 
     /// The marks of the take opened from `path`, as its session file held
@@ -871,10 +928,14 @@ impl TimegrapherApp {
 
     /// Show the marks another copy of the app saved in the take on show
     /// since it was opened, once this copy can change the Watches folder.
-    /// Marks changed here too stay as they are: Save puts both together.
+    /// Marks changed here too stay as they are: Save puts both together. A
+    /// take not read here that another tab has since is left to that tab.
     pub(super) fn show_marks_saved_elsewhere(&mut self) {
         let path = PathBuf::from(&self.bench.keeping.opened_path);
         if self.bench.session.mic() || path.as_os_str().is_empty() || self.marks_unsaved() {
+            return;
+        }
+        if self.bench.take_not_read().is_some() && self.take_to_read_again().is_none() {
             return;
         }
         let Some((was, now)) = self.marks_changed_since(&path) else {
@@ -1091,10 +1152,9 @@ impl TimegrapherApp {
                 .map_err(|e| format!("Couldn't prepare the saved reading: {e}"))?;
             let manifest = toml::to_string_pretty(&self.take_manifest())
                 .map_err(|e| format!("Couldn't prepare {MANIFEST}: {e}"))?;
-            // A test's results are written as it ends, never part way:
-            // a take recording into its folder holds none until then, but
-            // a cycled run's so far (`keep_cycle_so_far`), copied with
-            // its sound.
+            // A take recording into its folder has its test's results as
+            // it ends, never part way, but a cycled run's so far
+            // (`keep_cycle_so_far`), copied with its sound.
             let kept = match streamed {
                 Streamed::No => self.results_files()?,
                 Streamed::Yes => Vec::new(),
@@ -1166,27 +1226,31 @@ impl TimegrapherApp {
     pub(super) fn results_files(&self) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
         let about = self.guided_about();
         let mut files = Vec::new();
-        if let Some(k) = self.bench.test.guided.as_ref().and_then(|t| t.kept(&about)) {
+        let guided = self.bench.test.guided.as_ref();
+        if let Some(mut k) = guided.and_then(|t| t.kept_so_far(&about)) {
+            // A mask changed reads the test again, so its figures are on these.
+            results_again::note_masks(&mut k, &self.take_manifest());
             let text = serde_json::to_string_pretty(&k)
                 .map_err(|e| format!("Couldn't prepare {}: {e}", guided::RESULTS_FILE))?;
             files.push((guided::RESULTS_FILE, (text + "\n").into_bytes()));
         }
         // A Dynamic Poise Test's take is marked as one, so its row names the
         // test and never one stop's figures (#2002).
-        let poise = |t: &guided::Test| t.kind == guided::Kind::Poise && t.readings.is_some();
-        if self.bench.test.guided.as_ref().is_some_and(poise) {
+        let poise = |t: &guided::Test| t.kind == guided::Kind::Poise && t.has_results();
+        if guided.is_some_and(poise) {
             // With its Wind and the test it was set against (#2672).
             files.push((library::POISE_TEST_FILE, self.poise_mark().text().into()));
         }
-        // A long take's run read as one is never written into the take.
-        if let Some(r) = self
-            .bench
-            .test
-            .reserve
-            .as_ref()
-            .and_then(|t| t.results.clone())
-            .filter(|r| r.source.is_test())
-        {
+        // A long take's run read as one is never written into the take. A
+        // running test's is its run so far (#4191); a cycled one's is a file
+        // beside its sound already.
+        let run = self.bench.test.reserve.as_ref().and_then(|t| {
+            if t.running() && t.cycle.is_none() {
+                return t.run_so_far(None, self.to_true());
+            }
+            t.results.clone()
+        });
+        if let Some(r) = run.filter(|r| r.source.is_test()) {
             let r = r.on_sound(|s| self.bench.session.sound_of(s));
             files.push((power_reserve::FILE, r.to_json().into_bytes()));
         }
@@ -1802,7 +1866,7 @@ impl TimegrapherApp {
         let path = p.clone();
         let path = path.as_path();
         if ask && self.goes_to_its_tab(path) {
-            return;
+            return self.kept_opened();
         }
         // Once the save is written, this may be a tab not on show, and the
         // take opened in another meanwhile: then no tab turns (#3943).
@@ -2033,7 +2097,14 @@ impl TimegrapherApp {
                 self.put_masked(r.not_known(end));
                 self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
             }
-            return self.put_recorded(r, path);
+            let lost = r.unplaced() && timegrapher_core::recorder::gone_before_s(path).is_none();
+            self.put_recorded(r, path);
+            if lost {
+                self.add_open_note(
+                    "Some of its sound is gone from the middle, so its positions aren't known.",
+                );
+            }
+            return;
         }
         self.set_watch_setup(WatchSetup::default());
         let from_name =
@@ -2141,10 +2212,12 @@ impl TimegrapherApp {
         // angle, beat rate and positions, before the analysis uses them.
         // Nothing carries over from the take before.
         self.open_setup(manifest.is_some(), carried, path, &files);
+        let mut recordings = Vec::new();
         let (stretches, settles) = match manifest {
             Some((m, entries)) => {
                 let length = info.frames.map(|f| f as f64 / f64::from(info.sample_rate));
                 let layout = folder_layout(path, &m, &entries);
+                recordings = recordings_in_layout(path, &entries, &layout);
                 let length = length.filter(|_| files.len() == 1);
                 let windows = layout.as_ref().map(|l| l.1.as_slice());
                 let out = self.apply_take_manifest(path, &m, &entries, length, windows);
@@ -2188,6 +2261,7 @@ impl TimegrapherApp {
         self.reset_session(info.sample_rate, label.clone());
         self.load_reserve(path);
         self.read_afresh();
+        self.bench.take.recordings = recordings;
         self.bench.recording.batch = Some(Batch {
             rx,
             progress,
@@ -2280,6 +2354,11 @@ impl TimegrapherApp {
         let (stretches, settles) =
             self.apply_take_manifest(path, &m, &entries, Some(header.duration_s), None);
         self.watch_fills_in(path, &m);
+        // A rate set where its beats were read at another, by an earlier
+        // version or a move to a watch: the one they were read at (#4079).
+        if self.bench.take.bph.is_some() {
+            self.put_bph(Some(header.bph));
+        }
         let label = self.kept_label(path, &capture_label(path));
         // Its beats, its own clock log with its USB lines' figure as
         // measured when it was kept, and the breaks its session.json
@@ -2461,7 +2540,7 @@ impl TimegrapherApp {
     /// Reserve Test running ends there, its results kept with that ending;
     /// a save into the take's folder that failed before isn't tried again,
     /// and the take's row in Watches reads what its folder holds (#1380).
-    pub(super) fn recording_failed(&mut self, mut reason: String) {
+    pub(super) fn recording_failed(&mut self, reason: String) {
         // Release the input before attempting any remaining close/flush work.
         self.release_capture();
         let now = self
@@ -2471,8 +2550,9 @@ impl TimegrapherApp {
             .as_ref()
             .map_or(0.0, |l| l.duration_s());
         if self.bench.session.state() == session::State::Listening {
+            // Most often the same full disk again: for the log alone.
             if let Ok(Err(e)) = self.bench.session.pause(now) {
-                reason.push_str(&format!("; closing the kept sound also failed: {e}"));
+                applog::info(&format!("closing the kept sound also failed: {e}"));
             }
         }
         self.bench.session.recording_failed(now, reason);
@@ -2483,6 +2563,10 @@ impl TimegrapherApp {
         }
         self.scan_library();
         if let Some(fault) = self.bench.session.recording_fault() {
+            applog::info(&format!(
+                "recording failed; its files stay in {}",
+                fault.recovery_dir.display()
+            ));
             self.error(fault.description());
         }
     }
@@ -3016,6 +3100,7 @@ impl TimegrapherApp {
                     if let Some(k) = profiles {
                         self.bench.keeping.no_sound = Some(k);
                     }
+                    self.kept_opened();
                 }
                 Ok(None) => {}
                 Err(e) => {
@@ -3228,6 +3313,18 @@ pub(super) fn folder_layout(
     (files.len() > 1 && windows.len() == entries.len()).then_some((files, windows))
 }
 
+/// The recordings a take opened from the folder `path` is joined from, by
+/// core over its [`folder_layout`]; none for a take that is one.
+fn recordings_in_layout(
+    path: &Path,
+    entries: &[RecordingEntry],
+    layout: &Option<(Vec<FilePart>, Vec<EntryWindow>)>,
+) -> Vec<timegrapher_core::session::Recording> {
+    layout.as_ref().map_or_else(Vec::new, |(files, windows)| {
+        timegrapher_core::take_context::recordings(path, entries, files, windows)
+    })
+}
+
 /// The name an opened take shows with: a folder says how many files.
 fn take_label(path: &Path, count: usize) -> String {
     if path.is_dir() {
@@ -3354,15 +3451,8 @@ pub(super) fn retune(
         ));
     }
     if (&now.masked, &now.settles) != (&was.masked, &was.settles) {
-        live.set_masked(&engine_masked(now));
+        live.set_masked_and_holes(&now.masked, &now.settles);
     }
-}
-
-/// An opened take's engine masks: its masks by hand with each settling
-/// left out as a mask is, as `TimegrapherApp::engine_masked` gives them
-/// once the take is open (#1233).
-fn engine_masked(i: &OpenInputs) -> Vec<(f64, f64)> {
-    timegrapher_core::session::with_holes(&i.masked, &i.settles)
 }
 
 /// What the take masked out, as the strip shows it: in its seconds, each

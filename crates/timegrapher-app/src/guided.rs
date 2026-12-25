@@ -150,6 +150,11 @@ pub struct KeptRow {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub stand_notes: Vec<StandNote>,
+    /// The masks its take's session file gave its stretch when it was read
+    /// ([`session::RecordingEntry::masked`]), to tell a mask changed since
+    /// (#4223). Absent for none, and in a save from before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub masked: Vec<[f64; 2]>,
 }
 
 impl KeptRow {
@@ -199,6 +204,11 @@ impl FullWind {
         ]
     }
 
+    /// Whether `other` is this same test's results, read as they may be.
+    pub fn same_test(&self, other: &FullWind) -> bool {
+        self.began_unix == other.began_unix
+    }
+
     /// Hours since this test began, at `now_unix`.
     pub fn hours_ago(&self, now_unix: f64) -> f64 {
         (now_unix - self.began_unix) / 3600.0
@@ -228,18 +238,23 @@ impl FullWind {
 /// for the one testing to pick from. A 24 hour half's results are never
 /// among them.
 pub fn full_winds_in(takes: &std::path::Path, now_unix: f64) -> Vec<FullWind> {
-    let Ok(dir) = std::fs::read_dir(takes) else {
-        return Vec::new();
-    };
-    let mut out: Vec<FullWind> = dir
-        .flatten()
-        .filter_map(|e| std::fs::read_to_string(e.path().join(RESULTS_FILE)).ok())
-        .filter_map(|t| FullWind::from_json(&t).ok())
-        .filter(|f| f.wind_h.is_none())
+    let mut out: Vec<FullWind> = full_winds(takes)
+        .map(|(_, f)| f)
         .filter(|f| FULL_WIND_HOURS.contains(&f.hours_ago(now_unix)))
         .collect();
     out.sort_by(|a, b| b.began_unix.total_cmp(&a.began_unix));
     out
+}
+
+/// Every full-wind test kept in the takes folder `takes`, with its take's
+/// folder.
+pub fn full_winds(takes: &std::path::Path) -> impl Iterator<Item = (std::path::PathBuf, FullWind)> {
+    let dirs = std::fs::read_dir(takes).into_iter().flatten().flatten();
+    dirs.filter_map(|e| {
+        let text = std::fs::read_to_string(e.path().join(RESULTS_FILE)).ok()?;
+        Some((e.path(), FullWind::from_json(&text).ok()?))
+    })
+    .filter(|(_, f)| f.wind_h.is_none())
 }
 
 /// A full-wind test as the list to pick from names it: when it began and
@@ -732,8 +747,8 @@ impl Test {
     }
 
     /// A Complication Test kept with a take, at `p`, its Off, On and Off
-    /// stretches `spans` (seconds of the take's sound) as its session file
-    /// lists them (#1620): finished but not yet read ([`Self::finish`]).
+    /// stretches `spans`, or the first of them (seconds of the take's
+    /// sound), as its session file lists them (#1620): finished but not yet read ([`Self::finish`]).
     /// When it began, in the take's seconds, and how long it settled are
     /// the take's marks', none where it kept none (#3904).
     pub fn saved_complication(
@@ -741,9 +756,6 @@ impl Test {
         spans: &[(f64, f64)],
         (began, settle_s): (Option<f64>, Option<f64>),
     ) -> Option<Self> {
-        if spans.len() != complication::ORDER.len() {
-            return None;
-        }
         let (from, to) = *spans.first()?;
         let mut t = Test::complication(p);
         t.spans = spans.iter().map(|&(a, b)| (p, a, b)).collect();
@@ -877,10 +889,17 @@ impl Test {
     /// full-wind test's for the 24 hour half, or a 24 hour half's with the
     /// results it was set against. None for an unfinished test.
     pub fn kept(&self, about: &About) -> Option<FullWind> {
-        if self.kind != Kind::Positions {
+        self.readings.as_ref()?;
+        self.kept_so_far(about)
+    }
+
+    /// [`Self::kept`], and an unfinished test's too, as Stop Test would
+    /// keep it: the positions it has finished, once there is one (#4191).
+    pub fn kept_so_far(&self, about: &About) -> Option<FullWind> {
+        if self.kind != Kind::Positions || !self.has_results() {
             return None;
         }
-        let readings = self.readings.as_ref()?;
+        let readings = self.readings_so_far();
         Some(FullWind {
             format: RESULTS_FORMAT.into(),
             began_utc: self.began_utc(),
@@ -908,7 +927,7 @@ impl Test {
                 .collect(),
             wind_h: self.wind_h(),
             against: self.full.as_ref().map(|f| Box::new(f.0.clone())),
-            listened: self.listened(),
+            listened: self.readings.is_none() || self.listened(),
             stops: if self.list == List::Picked {
                 self.stops.clone()
             } else {
@@ -1140,6 +1159,12 @@ impl Test {
     /// Whether a position's stretch is measured but not yet read.
     pub fn needs_reading(&self) -> bool {
         self.readings.is_none() && self.done.len() < self.spans.len()
+    }
+
+    /// Whether there are results to keep: the test finished, or a position
+    /// has.
+    pub fn has_results(&self) -> bool {
+        self.readings.is_some() || !self.done.is_empty()
     }
 
     /// The readings so far: each position measured, in order.
@@ -1548,6 +1573,9 @@ impl Test {
             // Where the app's set rate came from is step 5's (#2224).
             bph_set_from: None,
             run: None,
+            complication: (self.kind == Kind::Complication)
+                .then(|| complication::ORDER.get(i).copied())
+                .flatten(),
             label: self.step_name(i),
             position: session::Position::parse(p.code())?,
             wind_h: self.wind_h(),
@@ -3658,6 +3686,7 @@ pub fn take_readings(
                     bph_set,
                     bph_set_from: None,
                     run: None,
+                    complication: None,
                     measurement: r.measurement.clone()?,
                     cycles: Vec::new(),
                     shape: None,

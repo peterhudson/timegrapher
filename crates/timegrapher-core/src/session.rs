@@ -428,6 +428,11 @@ impl Reference {
 /// Rate, amplitude and beat error over the measured part of a recording.
 #[derive(Debug, Clone, Serialize)]
 pub struct Measurement {
+    /// The recordings of its take it was read in, by file
+    /// ([`crate::take::recording_of`]); empty for a take that is one, or
+    /// one read live. Not written out.
+    #[serde(skip)]
+    pub recordings: Vec<std::path::PathBuf>,
     /// The measured stretch, seconds from the start of the recording on
     /// the sound card's clock.
     pub start_s: f64,
@@ -967,7 +972,7 @@ pub fn floor_figures(
 
 impl WindowFigures {
     /// Why these give no unlock beat error, where they give none: its
-    /// signs disagreeing (#1439), its sides disagreeing in every window
+    /// signs disagreeing (#1439), its sides disagreeing in most windows
     /// (#1788), else not found.
     pub fn drop_why(&self) -> crate::measure::DropWhy {
         use crate::measure::DropWhy;
@@ -1447,6 +1452,7 @@ pub(crate) fn measure_reading_joined(
         ),
     );
     let mut m = Measurement {
+        recordings: Vec::new(),
         start_s: from_s,
         end_s: to_s,
         breaks: breaks
@@ -1657,26 +1663,26 @@ pub(crate) fn measure_reading_joined(
         crate::measure::add(&mut m.caveats, caveat);
     }
     let read = m.heard_as_watch();
-    say_out_of_range_floored(&mut m.caveats, &amp, &figures, cells, read);
+    say_no_amplitude_why_floored(&mut m.caveats, &amp, &figures, cells, read);
     m.name_other_rates(&others);
     m
 }
 
-/// Why a floored reading's amplitude is withheld, where its sides read
-/// out of range: [`crate::measure::out_of_range`] by the reading's own
+/// Why a floored reading's amplitude is withheld:
+/// [`crate::measure::no_amplitude_why`] by the reading's own
 /// figure after [`floor_figures`] of `cells` nominal windows, and only on
 /// a reading with figures (`read`: a watch heard, no verdict awaited),
 /// in place of the assessment's (Norm 60, Vernon 123 on #2625). The one
 /// call a live reading, a saved take's and `analyze` share.
-pub fn say_out_of_range_floored(
+pub fn say_no_amplitude_why_floored(
     caveats: &mut Vec<crate::measure::Caveat>,
     wins: &[&AmplitudeWindow],
     figures: &WindowFigures,
     cells: usize,
     read: bool,
 ) {
-    let out = crate::measure::out_of_range(wins, figures.amplitude_deg.is_some(), cells);
-    crate::measure::say_out_of_range(caveats, out.filter(|_| read));
+    let why = crate::measure::no_amplitude_why(wins, figures.amplitude_deg.is_some(), cells);
+    crate::measure::say_no_amplitude_why(caveats, why.filter(|_| read));
 }
 
 /// A clock fit for a sound card known to be `ppm` fast (negative: slow),
@@ -1789,6 +1795,10 @@ pub struct Reading {
     /// where it is one ([`crate::take::cycled_run`]); `wind_h` is then
     /// `None`, as the reading is of no one state of wind.
     pub run: Option<crate::take::RunRead>,
+    /// The stretch of a Complication Test it is, as its entry says
+    /// ([`RecordingEntry::complication`]); left out of the JSON for any
+    /// other reading (#3945).
+    pub complication: Option<crate::complication::Stretch>,
 }
 
 impl Reading {
@@ -1796,6 +1806,12 @@ impl Reading {
     /// its `bph` (#2223); none when the measurement has no rate.
     pub fn measured(&self) -> Option<crate::timing::MeasuredRate> {
         self.measurement.measured(self.bph)
+    }
+
+    /// Its position as `names` gives it, with its stretch of a
+    /// Complication Test ([`crate::complication::named`]).
+    pub fn name_in(&self, names: crate::position_names::PositionNames) -> String {
+        crate::complication::named(self.position.label_in(names), self.complication)
     }
 }
 
@@ -1927,11 +1943,17 @@ pub struct SessionReport {
     /// a test of other positions (#3153, #2998).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub six_note: Option<&'static str>,
-    /// For the take of a test stopped before any position was measured,
-    /// that its figures are not a test's
-    /// ([`crate::test_marks::TEST_NOTE`]); left out for any other.
+    /// What to say of the take's test before its figures: for one stopped
+    /// before any position was measured, that they are not a test's
+    /// ([`crate::test_marks::TEST_NOTE`]); for a Complication Test, its
+    /// results ([`crate::complication::TakeResults::note`]). Left out for
+    /// any other.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub test_note: Option<&'static str>,
+    pub test_note: Option<String>,
+    /// A Complication Test's results ([`evaluate_complication`]); left out
+    /// for any other take.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub complication: Option<crate::complication::TakeResults>,
     /// The positions the test was of, read or not, where they are not the
     /// six: each state's values are over these ([`evaluate_test`]). Left
     /// out for the six and for recordings not of a test.
@@ -2010,11 +2032,12 @@ fn state(wind_h: Option<f64>, readings: &[&Reading], over: &[Position]) -> State
 #[path = "session_aggregates.rs"]
 mod session_aggregates;
 pub use session_aggregates::{
-    comparison, group_count, group_mean, has_mean, holds_reading, judge_rows_lock,
-    largest_beat_error, mean_of_words, mean_se, position_rows, positions_table, settled_s,
-    six_only_note, sourced, sourced_indices, sourced_indices_over, Comparison, FigureSes,
-    LargestBeatError, LiftGap, PositionGroup, PositionRow, PositionsTable, SourcedFigures,
-    TakeRead, IE_NAME, IM_NAME, MEAN_LEAST_POSITIONS, POSITION_MIN_S, SIX_ONLY_NOTE,
+    comparison, group_count, group_mean, has_mean, holds_reading, in_own_recordings,
+    judge_rows_lock, largest_beat_error, mean_of_words, mean_se, position_rows, positions_table,
+    settled_s, six_only_note, sourced, sourced_indices, sourced_indices_over, Comparison,
+    FigureSes, LargestBeatError, LiftGap, Own, PositionGroup, PositionRow, PositionsTable,
+    Recording, SourcedFigures, TakeRead, IE_NAME, IM_NAME, MEAN_LEAST_POSITIONS, POSITION_MIN_S,
+    SIX_ONLY_NOTE,
 };
 
 fn largest(v: impl Iterator<Item = f64>) -> Option<f64> {
@@ -2074,6 +2097,22 @@ pub fn evaluate(readings: &[Reading]) -> SessionReport {
 /// given only where all six are in it (#3727).
 pub fn evaluate_test(readings: &[Reading], list: &[Position]) -> SessionReport {
     evaluate_over(readings, Some(list))
+}
+
+/// [`evaluate`] for the readings of a Complication Test's take: what the
+/// complication changes, and none of what `evaluate` makes over several
+/// readings, as it would average Off with On, or set one against the
+/// other as if the wind had made the change (#3945).
+pub fn evaluate_complication(
+    readings: &[Reading],
+    test: crate::complication::Saved,
+) -> SessionReport {
+    let results = crate::complication::TakeResults::of(test, readings);
+    SessionReport {
+        test_note: Some(results.note()),
+        complication: Some(results),
+        ..evaluate_states(Vec::new(), findings(readings))
+    }
 }
 
 fn evaluate_over(readings: &[Reading], list: Option<&[Position]>) -> SessionReport {
@@ -2227,6 +2266,7 @@ pub fn evaluate_states(states: Vec<StateIndices>, findings: Vec<Finding>) -> Ses
         run_note: None,
         six_note: None,
         test_note: None,
+        complication: None,
         test_positions: None,
     }
 }

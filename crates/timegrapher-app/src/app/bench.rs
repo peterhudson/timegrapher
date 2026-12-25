@@ -427,6 +427,7 @@ impl TimegrapherApp {
         self.follow_live_usb();
         self.poll_test_read();
         self.poll_results_again();
+        self.poll_compare_take();
         self.poll_stop_read();
         // Asks waiting on a save go ahead here, not while the sound is
         // taken in.

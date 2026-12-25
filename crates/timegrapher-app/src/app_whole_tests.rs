@@ -635,7 +635,7 @@ fn an_off_standard_takes_table_and_upright_stops_have_no_rate_on_auto() {
         (Position::H7h30, 60.0, 90.0),
     ];
     for bph_set in [None, Some(log.bph)] {
-        let t = super::take_reads::read_table(&log, None, &[], &[], &stretches, bph_set);
+        let t = super::take_reads::read_table((&log, None, &[], &[]), &[], &stretches, bph_set);
         let rows: Vec<_> = (t.six.0.iter()).chain(t.upright.0.iter()).collect();
         assert!(t.upright.0.len() >= 2 && t.six.0.len() >= 2, "{t:?}");
         for r in rows {
@@ -651,6 +651,152 @@ fn an_off_standard_takes_table_and_upright_stops_have_no_rate_on_auto() {
         }
         assert_eq!(t.mean[0].is_none(), bph_set.is_none(), "{bph_set:?}: {t:?}");
     }
+}
+
+/// Eight recordings of `stop_s` in the upright positions, faster towards
+/// Crown Down, in one folder: each named by its own entry, or, `whole`, one
+/// take cut into eight sound files, as the app keeps one, its entries
+/// naming the folder.
+fn upright_stops(name: &str, stop_s: f64, whole: bool) -> std::path::PathBuf {
+    use timegrapher_core::session::Position;
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let dir = std::env::temp_dir().join(format!("tg-4139-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ups = Position::UPRIGHT;
+    let rate = |p: Position| 10.0 + 30.0 * p.top_deg().unwrap().to_radians().cos();
+    let cfg = SynthConfig {
+        duration_s: stop_s * ups.len() as f64,
+        rate_s_per_day: 0.0,
+        ..Default::default()
+    };
+    let audio = generate(
+        &cfg,
+        |_| 280.0,
+        |t| rate(ups[((t / stop_s) as usize).min(7)]),
+    );
+    let per = (stop_s * f64::from(audio.sample_rate)) as usize;
+    let mut session = "bph = 28800\nlift = 52\nlift_known = true\n".to_string();
+    for (i, p) in ups.iter().enumerate() {
+        let file = format!("audio-{:03}.wav", i + 1);
+        let part = timegrapher_core::audio::Audio {
+            samples: audio.samples[i * per..(i + 1) * per].to_vec(),
+            sample_rate: audio.sample_rate,
+        };
+        timegrapher_core::audio::write_wav(&dir.join(&file), &part).unwrap();
+        let code = p.code();
+        session.push_str(&match whole {
+            false => format!("\n[[recording]]\nfile = '{file}'\nposition = '{code}'\n"),
+            true => format!(
+                "\n[[recording]]\nfile = '.'\nposition = '{code}'\nstart_s = {:?}\nend_s = {:?}\n",
+                i as f64 * stop_s,
+                (i + 1) as f64 * stop_s
+            ),
+        });
+    }
+    std::fs::write(dir.join("session.toml"), session).unwrap();
+    dir
+}
+
+/// The upright stops of the take in `dir` and the words on their wave, as
+/// the app opens it and as `session` reads its entries.
+fn upright_both_ways(dir: &Path) -> [(Vec<timegrapher_core::confidence::Confidence>, String); 2] {
+    let mut app = opened_take(dir);
+    let t = app
+        .free_table(&egui::Context::default())
+        .expect("the take's table");
+    let (m, _) = read_manifest(dir).unwrap().unwrap();
+    // The whole take, in the position on show, rests on its own too.
+    let last = timegrapher_core::session::Position::UPRIGHT[7];
+    let row = (t.upright.0.iter()).find(|r| r.position == last);
+    let ses = |m: &timegrapher_core::session::Measurement| {
+        m.confidence.map(|c| (c.rate.se, c.amplitude.se))
+    };
+    let whole = app.whole_take().expect("the whole take");
+    assert_eq!(ses(&whole.m), ses(&row.expect("the last stop").measurement));
+    // So do the four of the six positions that are upright, in This Take.
+    let four: Vec<_> = (t.six.0.iter())
+        .filter_map(|r| Some((r, t.upright.0.iter().find(|u| u.position == r.position)?)))
+        .collect();
+    assert_eq!(four.len(), 4);
+    for (six, upright) in four {
+        assert_eq!(ses(&six.measurement), ses(&upright.measurement));
+    }
+    // And so does the take as Compare With reads it.
+    let compared =
+        super::compare_take::table_of_take(dir, &m, app.entry_settings(&m)).expect("its table");
+    for (a, b) in compared.upright.0.iter().zip(&t.upright.0) {
+        assert_eq!(ses(&a.measurement), ses(&b.measurement));
+    }
+    let read: Vec<_> = timegrapher_core::take_context::measure_entries(
+        dir,
+        &m,
+        &app.entry_settings(&m),
+        timegrapher_core::take::usb,
+        |_| Ok(None),
+        |_, _| {},
+    )
+    .into_iter()
+    .map(|r| r.expect("read").measurement)
+    .collect();
+    let _ = std::fs::remove_dir_all(dir);
+    // The next take is not joined from them.
+    app.no_marks_yet();
+    assert!(app.bench.take.recordings.is_empty());
+    let ups = timegrapher_core::session::Position::UPRIGHT;
+    let of = |v: Vec<(_, &timegrapher_core::session::Measurement)>| {
+        let rates = v.iter().map(|r| r.1.confidence.expect("heard"));
+        let fit = timegrapher_core::poise::shown_fit(v.iter().copied()).expect("eight stops");
+        (rates.collect(), fit.text)
+    };
+    [
+        of((t.upright.0.iter())
+            .map(|r| (r.position, &r.measurement))
+            .collect()),
+        of(ups.into_iter().zip(&read).collect()),
+    ]
+}
+
+/// A reading's ± takes its noise from its own recording alone, in the app as
+/// in `session` (#4139, Norm 263): eight recordings of 1:20 in one folder
+/// have no ± in either, though on the app's clock they lie end to end, and
+/// both name the length a stop alone needs; at 5:25 each has the same ± in
+/// both.
+#[test]
+fn recordings_of_their_own_share_no_noise_in_the_app() {
+    let [app, session] = upright_both_ways(&upright_stops("short", 80.0, false));
+    assert!(app.0.iter().all(|c| c.rate.se.is_none()), "{app:?}");
+    assert!(
+        app.1
+            .contains("which 5:05 measured at each position would give"),
+        "{}",
+        app.1
+    );
+    assert_eq!(app.1, session.1);
+    let [app, session] = upright_both_ways(&upright_stops("long", 325.0, false));
+    // The joined sound's beats are timed on its own template, so the ±s are
+    // the same to a quarter of themselves, not to the bit.
+    for (a, s) in app.0.iter().zip(&session.0) {
+        assert_eq!(a.rate_pool_values, s.rate_pool_values);
+        for (a, s) in [
+            (a.rate, s.rate),
+            (a.amplitude, s.amplitude),
+            (a.beat_error, s.beat_error),
+        ] {
+            let (a, s) = (a.se.expect("a ±"), s.se.expect("a ±"));
+            assert!((a - s).abs() < 0.25 * s, "{a} {s}");
+        }
+    }
+    assert_eq!(app.1, session.1);
+}
+
+/// One take the app cut into eight sound files is one recording: its
+/// stops share their noise, as `session`'s do (#4139, Norm 263).
+#[test]
+fn a_take_cut_into_parts_shares_its_noise() {
+    let [app, session] = upright_both_ways(&upright_stops("parts", 80.0, true));
+    assert!(app.0.iter().all(|c| c.rate.se.is_some()), "{app:?}");
+    assert_eq!(app, session);
 }
 
 /// A take recorded on Auto, moved into a watch that sets a beat rate
@@ -1668,7 +1814,7 @@ fn a_stop_read_keeps_the_hours_it_reads_until_it_is_done() {
 /// What each reading card's figure says on hover, Rate, Amplitude and
 /// Beat Error, in `app` drawn whole: the tooltip that names the whole
 /// take, or "" where none does.
-fn whole_hovers(app: &mut TimegrapherApp) -> Vec<String> {
+pub(super) fn whole_hovers(app: &mut TimegrapherApp) -> Vec<String> {
     let r = app.shown_on_cards().expect("a reading on the cards");
     let figures = [
         readouts::rate_figure(&r),
@@ -2327,6 +2473,62 @@ fn a_stopped_take_masked_after_a_pause_reads_its_sound_time() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// The computer frozen or asleep for 130 s at 0:15 while a take records:
+/// the take counts the time away once, as the strip does, whether the
+/// sound server went on and kept the first 44 s of its sound (Linux), or
+/// the input stopped too and only what its buffer held came, or nothing
+/// (macOS and Windows, Walter 303 on #4153).
+#[test]
+fn a_freeze_while_recording_is_counted_once() {
+    use timegrapher_core::capture::{Block, Event};
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let cfg = SynthConfig {
+        bph: 28_800,
+        duration_s: 45.0,
+        ..Default::default()
+    };
+    let once = generate(&cfg, |_| 280.0, |_| 0.0);
+    for kept_s in [44.0, 0.3, 0.0] {
+        let name = format!("tg-freeze-{kept_s}-{}", std::process::id());
+        let base = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.reset_session(48000, "frozen".into());
+        app.bench.session.listen();
+        let info = app.info("frozen", 48000, 16);
+        app.bench.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
+        let tx = super::tests::queued_capture(&mut app, &base);
+        let mut hear = |sound: &[f32], arrives: &dyn Fn(f64) -> f64| {
+            for (k, samples) in sound.chunks(960).enumerate() {
+                let at = arrives((k + 1) as f64 * 0.02);
+                let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(3.0 + at);
+                let samples = samples.to_vec();
+                tx.send(Event::Audio(Block { samples, at })).unwrap();
+                while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+            }
+        };
+        let frames = |s: f64| (s * 48_000.0) as usize;
+        hear(&once.samples[..frames(15.0)], &|t| t);
+        hear(&once.samples[..frames(kept_s)], &|t| 145.0 + t * 1e-3);
+        hear(&once.samples[frames(15.0)..], &|t| 145.0 + t);
+        let rec = app.bench.session.recorder.as_ref().unwrap();
+        let gaps: Vec<f64> = rec.breaks().iter().map(|b| b.gap_s).collect();
+        let lost: f64 = gaps.iter().sum();
+        assert!(
+            (lost - (130.0 - kept_s)).abs() < 0.25,
+            "{kept_s} s kept: {gaps:?}"
+        );
+        let live_s = app.bench.recording.live.as_ref().unwrap().duration_s();
+        assert!(
+            (rec.duration_s() + lost - live_s).abs() < 0.05,
+            "{kept_s} s kept: {live_s} s on the strip, {gaps:?}"
+        );
+        drop(tx);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 /// A take kept, then carried on and stopped again, as Restart carries on
 /// a Positions Test that ended whole (#3012), has no Stop read: masked
 /// just before a sound kept after it carried on, from the mask's end to
@@ -2550,7 +2752,7 @@ fn a_whole_take_out_of_range_says_why_in_the_amplitude_hover() {
                  52°, on the Calibre card.\n\n± 1° is one standard error (0.08, rounded up). It \
                  comes from at least 30 readings of 2 s each: those in this average, or if it has \
                  fewer, the 30 nearest in this take.\n\nWhole take over 1:00, no amplitude: at a \
-                 lift angle of 52°, 19 sides in 14 windows read outside 74° to 380°, and no \
+                 lift angle of 52°, 19 sides in 14 windows were outside 74° to 380°, and no \
                  window read both sides inside it. Every amplitude is worked out from the lift \
                  angle.";
     assert!(hover.ends_with(&format!("\n{whole}")), "{hover}");
