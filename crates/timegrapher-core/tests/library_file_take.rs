@@ -4,7 +4,9 @@
 //! its `session.json` marked with the watch's rate (#2450).
 use std::path::{Path, PathBuf};
 use timegrapher_core::calibre_store::UserCalibres;
-use timegrapher_core::library::{file_take_under, unname_take, Library, Watch, TAKES};
+use timegrapher_core::library::{
+    file_take_under, keep_take_pick, unname_take, Library, TakePick, Watch, TAKES,
+};
 use timegrapher_core::set_rate::{recorded_on_auto, WATCH_RATE_KEY};
 use timegrapher_core::take::{MANIFEST, RECORD};
 
@@ -307,5 +309,67 @@ fn a_take_written_with_lift_angle_still_opens_once_moved() {
         let (m, _) = timegrapher_core::take_path::take_of(&dir).unwrap().unwrap();
         assert_eq!(m.lift, lift.or(Some(55.0)));
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A beat rate, Auto or a calibre picked for a take opened is in its two
+/// session files, so every reader reads it so: a rate over one recorded on
+/// Auto, Auto over one recorded at a rate, although its calibre gives one.
+/// Auto a take can't say is refused, and nothing written (#4225).
+#[test]
+fn what_is_picked_for_an_opened_take_is_kept_in_it() {
+    use timegrapher_core::recorder::auto_picked;
+    let dir = scratch("picked");
+    let user = UserCalibres::default();
+    let text = || std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+    let read_at = || {
+        let m: timegrapher_core::session::Manifest = toml::from_str(&text()).unwrap();
+        let mut s = timegrapher_core::library::own_settings(&m).unwrap();
+        timegrapher_core::set_rate::read_as_recorded(&dir, &mut s.stream.analysis);
+        s.stream.analysis.bph
+    };
+    let pick = |bph| TakePick {
+        bph: Some(bph),
+        ..Default::default()
+    };
+    let session = "bph = 28800\nlift = 52.0\n\n[[recording]]\nfile = \".\"\n";
+    for json in [
+        r#"{"lift_deg": 52.0, "bph": null}"#,
+        r#"{"lift_deg": 52.0, "bph": 28800}"#,
+    ] {
+        take(&dir, session, json);
+        keep_take_pick(&dir, &pick(Some(18_000)), &user).unwrap();
+        assert_eq!(read_at(), Some(18_000), "{json}");
+        let calibre = TakePick {
+            calibre: Some("Unitas 6497-2"),
+            lift: Some((44.0, true)),
+            bph: Some(Some(21_600)),
+        };
+        keep_take_pick(&dir, &calibre, &user).unwrap();
+        assert_eq!(read_at(), Some(21_600), "{json}");
+        assert!(text().contains("calibre = \"Unitas 6497-2\""), "{}", text());
+        assert!(text().contains("lift = 44.0"), "{}", text());
+        assert!(!auto_picked(&dir), "{json}");
+        keep_take_pick(&dir, &pick(None), &user).unwrap();
+        assert_eq!(read_at(), None, "{json}");
+        assert!(recorded_on_auto(&dir) && auto_picked(&dir), "{json}");
+        keep_take_pick(&dir, &pick(Some(18_000)), &user).unwrap();
+        assert_eq!(read_at(), Some(18_000), "{json}");
+        let none = TakePick {
+            calibre: Some(""),
+            ..Default::default()
+        };
+        keep_take_pick(&dir, &none, &user).unwrap();
+        assert!(!text().contains("calibre"), "{}", text());
+    }
+    take(&dir, session, "{}");
+    std::fs::remove_file(dir.join(RECORD)).unwrap();
+    keep_take_pick(&dir, &pick(None), &user).unwrap();
+    assert_eq!(read_at(), None);
+    let with = format!("calibre = \"Unitas 6497-2\"\n{session}");
+    std::fs::write(dir.join(MANIFEST), &with).unwrap();
+    let why = keep_take_pick(&dir, &pick(None), &user).unwrap_err();
+    assert!(why.contains("opens at its calibre's 21600 bph"), "{why}");
+    assert_eq!(text(), with);
     let _ = std::fs::remove_dir_all(&dir);
 }

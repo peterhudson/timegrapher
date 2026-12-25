@@ -2299,3 +2299,88 @@ fn a_lift_picked_is_not_written_to_a_take_that_cant_be_saved_into() {
     assert_eq!(bytes(&app), before + grew);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A take opened from the Watches folder keeps a beat rate, Auto and a
+/// calibre picked on the Calibre card, as it does a lift angle: it opens
+/// with them again and its row reads with them (Walter 303, #4225). One
+/// outside the folder stays as it was measured, and one being copied is
+/// not changed.
+#[test]
+fn a_rate_or_calibre_picked_on_an_opened_take_is_the_takes() {
+    for folder in ["Timegrapher Data/Unsorted/takes", "elsewhere"] {
+        let (mut app, base) = two("picked-rate");
+        let take = base.join(folder).join("old one");
+        drop(super::tests::opened_recording(
+            &take,
+            "take_part01-001.wav",
+            10.0,
+        ));
+        let entry = "[[recording]]\nfile = \"take_part01-001.wav\"\nposition = \"DU\"\n";
+        // Saved at a rate the watch doesn't beat at.
+        let file = format!("bph = 18000\nlift = 52.0\nlift_known = false\n\n{entry}");
+        std::fs::write(take.join("session.toml"), file).unwrap();
+        let json = r#"{"watch": "", "lift_deg": 52.0, "bph": 18000}"#;
+        std::fs::write(take.join("session.json"), json).unwrap();
+        app.scan_library();
+        let settle = |app: &mut TimegrapherApp| {
+            while app.bench.recording.batch.is_some() {
+                app.poll();
+            }
+        };
+        let open = |app: &mut TimegrapherApp| {
+            app.new_session();
+            app.open_recording(&take, false);
+            settle(app);
+            let t = &app.bench.take;
+            (t.bph, t.calibre.clone(), t.lift_deg)
+        };
+        let row = || library::reading(&take).unwrap().rate_s_per_day;
+        let kept = folder != "elsewhere";
+        let was = (Some(18_000), String::new(), 52.0);
+        assert_eq!(open(&mut app), was, "{folder}");
+        assert_eq!(row(), None, "{folder}");
+        app.pick_bph(Some(28_800));
+        settle(&mut app);
+        let picked = (Some(28_800), String::new(), 52.0);
+        assert_eq!(row().is_some(), kept, "{folder}");
+        let now = open(&mut app);
+        assert_eq!(now, if kept { picked } else { was.clone() }, "{folder}");
+        // Its beat rate and lift angle with it.
+        app.pick_calibre("ETA 2824-2".into());
+        settle(&mut app);
+        let t = &app.bench.take;
+        let picked = (t.bph, t.calibre.clone(), t.lift_deg);
+        assert_eq!((picked.0, picked.1.as_str()), (Some(28_800), "ETA 2824-2"));
+        let now = open(&mut app);
+        assert_eq!(now, if kept { picked } else { was.clone() }, "{folder}");
+        app.pick_bph(None);
+        settle(&mut app);
+        let now = open(&mut app).0;
+        assert_eq!(now, if kept { None } else { was.0 }, "{folder}");
+        assert_eq!(row().is_some(), kept, "{folder}");
+        let file = || std::fs::read_to_string(take.join("session.toml")).unwrap();
+        let before = file();
+        app.bench.keeping.take_keep = Some((
+            take.clone(),
+            String::new(),
+            AnalysisSave {
+                rx: std::sync::mpsc::channel().1,
+                progress: Default::default(),
+                cancel: Default::default(),
+                total_s: 1.0,
+            },
+        ));
+        if kept {
+            let shown = app.bench.take.bph;
+            app.pick_bph(Some(21_600));
+            app.pick_calibre("Unitas 6497-2".into());
+            assert_eq!(app.bench.take.bph, shown);
+            assert_eq!(app.bench.take.calibre, "ETA 2824-2");
+            let said = app.message.as_ref().map(|(m, _)| m.clone()).unwrap();
+            assert!(said.contains("The calibre can't change yet"), "{said}");
+        }
+        assert_eq!(file(), before);
+        app.bench.keeping.take_keep = None;
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}

@@ -194,6 +194,23 @@ pub fn mark_watch_rate(dir: &std::path::Path) -> Result<bool, String> {
     crate::recorder::put_key(dir, WATCH_RATE_KEY, true.into())
 }
 
+/// The beat rate `bph` picked for the take in `dir` once it was opened,
+/// none for Auto, as its `session.json` says it (#4225): a rate stands
+/// although the take was recorded on Auto ([`mark_watch_rate`]), and Auto
+/// although it was recorded at a rate. A take with no `session.json` is
+/// left without one.
+pub(crate) fn keep_picked_rate(dir: &std::path::Path, bph: Option<u32>) -> Result<(), String> {
+    use crate::recorder::put_key;
+    match bph {
+        Some(_) if recorded_on_auto(dir) => mark_watch_rate(dir).map(|_| ()),
+        None if !recorded_on_auto(dir) && crate::recorder::recorded_setup(dir).is_some() => {
+            put_key(dir, WATCH_RATE_KEY, false.into())?;
+            put_key(dir, "bph", serde_json::Value::Null).map(|_| ())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// The take in `dir` read as it was recorded (Peter, 26 Nov 2026, on
 /// #2357): where `a`'s beat rate is the session file's or the calibre's,
 /// not given for this reading, and the take was recorded on Auto

@@ -59,11 +59,11 @@ pub use glitch_gap::{GLITCH_GAP_MIN_S, GLITCH_SPAN_S};
 pub use on_disk::{
     gone_before_s, mend_positions, mend_stopped, sound_not_in, sound_on_disk_s, NotIn, SO_FAR,
 };
-pub(crate) use recorded::{heard_longest, put_key};
 pub use recorded::{
-    keep_settle, recorded_setup, saved_ranges, settle_kept, Moved, RecordedSetup, SavedRange,
-    MOVED_TO,
+    auto_picked, keep_settle, recorded_setup, saved_ranges, settle_kept, Moved, RecordedSetup,
+    SavedRange, MOVED_TO,
 };
+pub(crate) use recorded::{heard_longest, put_key};
 use released::HeldWhole;
 pub use saved_flac::{holding_wav, keep_saved_as_flac, keep_saved_as_flac_unless};
 pub(crate) use settle::once_let_go;

@@ -925,7 +925,7 @@ impl TimegrapherApp {
             .test
             .guided_saved
             .as_ref()
-            .filter(|_| self.bench.test.guided.is_none() && !self.results_at_old_lift())
+            .filter(|_| self.bench.test.guided.is_none() && !self.results_at_old_settings())
     }
 
     /// An opened take's six positions as the pane's This Take shows them,

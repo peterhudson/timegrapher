@@ -2743,16 +2743,83 @@ pub fn unname_take(take: &Path) -> Result<(), String> {
     }
 }
 
-/// The lift angle picked for the take in `take`, opened, and whether it is
-/// `known`, put into its session file: the take reopens and lists with it
-/// (#4190).
-pub fn keep_take_lift(take: &Path, lift: f64, known: bool) -> Result<(), String> {
+/// What was picked for a take, opened: each set where it was.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TakePick<'a> {
+    /// The calibre, empty for none.
+    pub calibre: Option<&'a str>,
+    /// The lift angle, and whether it is known rather than assumed.
+    pub lift: Option<(f64, bool)>,
+    /// The beat rate, none inside for Auto.
+    pub bph: Option<Option<u32>>,
+}
+
+/// `pick` put into the session file of the take in `take`: it reopens and
+/// lists with it (#4190, #4225). Auto is a take's as it was recorded
+/// ([`crate::set_rate::keep_picked_rate`]); one that can't say so, and whose
+/// calibre gives a beat rate, is refused with nothing written.
+pub fn keep_take_pick(
+    take: &Path,
+    pick: &TakePick,
+    user: &crate::calibre_store::UserCalibres,
+) -> Result<(), String> {
     let file = take.join(take::MANIFEST);
     let Some((_, mut doc)) = session_doc(&file)? else {
         return Ok(());
     };
-    set_lift(&mut doc, lift, known);
-    write_atomic(&file, doc.to_string().as_bytes())
+    if let Some(c) = pick.calibre {
+        set_calibre(&mut doc, c, user);
+    }
+    if let Some((lift, known)) = pick.lift {
+        set_lift(&mut doc, lift, known);
+    }
+    match pick.bph {
+        Some(Some(b)) => doc["bph"] = toml_edit::value(i64::from(b)),
+        Some(None) => {
+            let calibre = doc.get("calibre").and_then(|i| i.as_str());
+            let rate = calibre
+                .and_then(|c| take::calibre_named(c, user))
+                .and_then(|c| crate::set_rate::calibre_rate(&c));
+            if let Some(b) = rate.filter(|_| crate::recorder::recorded_setup(take).is_none()) {
+                return Err(format!(
+                    "it has no {} to say Auto in, so it opens at its calibre's {b} bph",
+                    take::RECORD
+                ));
+            }
+            doc.remove("bph");
+        }
+        None => {}
+    }
+    write_atomic(&file, doc.to_string().as_bytes())?;
+    match pick.bph {
+        Some(bph) => crate::set_rate::keep_picked_rate(take, bph),
+        None => Ok(()),
+    }
+}
+
+/// Put the calibre `name` into the session file `doc`, with its own wheels
+/// for one of the user's; empty takes it out.
+fn set_calibre(
+    doc: &mut toml_edit::DocumentMut,
+    name: &str,
+    user: &crate::calibre_store::UserCalibres,
+) {
+    use crate::calibre_store::{Catalog, Entry};
+    doc.remove("wheels");
+    if name.is_empty() {
+        doc.remove("calibre");
+        return;
+    }
+    doc["calibre"] = toml_edit::value(name);
+    if let Some(Entry::Custom(custom)) = Catalog::new(user).find(name) {
+        if !custom.wheels.is_empty() {
+            let mut t = toml_edit::Table::new();
+            for wheel in &custom.wheels {
+                t.insert(&wheel.name, toml_edit::value(wheel.period_s));
+            }
+            doc["wheels"] = toml_edit::Item::Table(t);
+        }
+    }
 }
 
 /// A take's session file, as written and to edit; none where it has none.
@@ -2774,7 +2841,6 @@ pub fn settings_of(
     w: &Watch,
     user: &crate::calibre_store::UserCalibres,
 ) -> bool {
-    use crate::calibre_store::{Catalog, Entry};
     let number = |doc: &toml_edit::DocumentMut, key: &str| {
         doc.get(key)
             .and_then(|i| i.as_float().or(i.as_integer().map(|n| n as f64)))
@@ -2782,17 +2848,7 @@ pub fn settings_of(
     let mut changed = false;
     if let Some(c) = w.calibre.as_deref().filter(|c| !c.is_empty()) {
         if doc.get("calibre").and_then(|i| i.as_str()) != Some(c) {
-            doc["calibre"] = toml_edit::value(c);
-            doc.remove("wheels");
-            if let Some(Entry::Custom(custom)) = Catalog::new(user).find(c) {
-                if !custom.wheels.is_empty() {
-                    let mut t = toml_edit::Table::new();
-                    for wheel in &custom.wheels {
-                        t.insert(&wheel.name, toml_edit::value(wheel.period_s));
-                    }
-                    doc["wheels"] = toml_edit::Item::Table(t);
-                }
-            }
+            set_calibre(doc, c, user);
             changed = true;
         }
     }

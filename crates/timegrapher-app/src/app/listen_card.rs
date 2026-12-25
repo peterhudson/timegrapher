@@ -985,14 +985,20 @@ impl TimegrapherApp {
         if let Some(p) = picked {
             self.pick_calibre(p);
         } else if bph != self.bench.take.bph {
-            self.change_bph(bph);
+            self.pick_bph(bph);
         }
     }
 
     /// A calibre picked on the Calibre card. The one already named,
     /// picked again over a take read on Auto or at another rate, reads the
-    /// take at its beat rate, as its chip says (Hugh 65 on #2432).
+    /// take at its beat rate, as its chip says (Hugh 65 on #2432). A take
+    /// opened from the Watches folder keeps it, with the lift angle and
+    /// beat rate it brings (#4225).
     pub(super) fn pick_calibre(&mut self, name: String) {
+        if self.pick_waits("calibre") {
+            return;
+        }
+        let was = self.bench.take.bph;
         let again = self.cal.current_name(&name) == self.bench.take.calibre;
         let rate = self.cal.bph(&self.bench.take.calibre);
         match rate.filter(|_| again && !self.read_at_calibre_rate()) {
@@ -1003,6 +1009,14 @@ impl TimegrapherApp {
             }
             None => self.set_calibre(name),
         }
+        let calibre = self.bench.take.calibre.clone();
+        let bph = self.bench.take.bph;
+        let pick = library::TakePick {
+            calibre: Some(&calibre),
+            lift: Some((self.bench.take.lift_deg, self.lift_known())),
+            bph: (bph.is_some() || was.is_some()).then_some(bph),
+        };
+        self.keep_pick_in_take("calibre", pick);
     }
 
     /// Whether the calibre sets the beat rate: a watch's calibre the
@@ -1306,10 +1320,21 @@ impl TimegrapherApp {
 
     /// The beat rate picked on the Calibre card: the take's on show, and
     /// the watch's where the card sets it, its lift angle left as it is
-    /// (#4200).
+    /// (#4200). A take opened from the Watches folder keeps it, unless it
+    /// can't be read at it (#4225).
     pub(super) fn pick_bph(&mut self, bph: Option<u32>) {
+        if self.pick_waits("beat rate") {
+            return;
+        }
         self.change_bph(bph);
         self.save_to_watch(|w| w.bph = bph);
+        if self.bench.take.bph == bph {
+            let pick = library::TakePick {
+                bph: Some(bph),
+                ..Default::default()
+            };
+            self.keep_pick_in_take("beat rate", pick);
+        }
     }
 
     /// What the card sets saved to the watch picked by `set`, when it is
@@ -1799,12 +1824,16 @@ impl TimegrapherApp {
     /// kept in the session file of a take opened from the Watches folder
     /// (#4190).
     pub(super) fn pick_lift(&mut self, lift: f64) {
-        if self.lift_waits() {
+        if self.pick_waits("lift angle") {
             return;
         }
         self.set_lift(lift);
         self.save_to_watch(|w| w.lift = Some(lift));
-        self.keep_lift_in_take();
+        let pick = library::TakePick {
+            lift: Some((self.bench.take.lift_deg, self.lift_known())),
+            ..Default::default()
+        };
+        self.keep_pick_in_take("lift angle", pick);
     }
 
     /// The Lift field's hover, before what it adds about saving: how to
