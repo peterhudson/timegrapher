@@ -439,7 +439,12 @@ fn a_pick_reaches_the_session_folder_its_take_is_listed_in() {
         std::fs::create_dir_all(d).unwrap();
         take(d, own, json);
     }
-    let entries = "[[recording]]\nfile = \"DU\"\n\n[[recording]]\nfile = \"DD\"\n";
+    // One it lists outside it, as a file written by hand can.
+    let outside = scratch("nested-outside");
+    take(&outside, own, json);
+    let up = format!("../{}", outside.file_name().unwrap().to_str().unwrap());
+    let entries = ["DU", "DD", &up].map(|f| format!("[[recording]]\nfile = \"{f}\"\n"));
+    let entries = entries.join("\n");
     std::fs::write(
         dir.join(MANIFEST),
         format!("bph = 18000\nlift = 52.0\n\n{entries}"),
@@ -459,6 +464,7 @@ fn a_pick_reaches_the_session_folder_its_take_is_listed_in() {
         );
     }
     assert_eq!(text(&other), own);
+    assert_eq!(text(&outside), own, "outside the session folder");
     keep_take_pick(&other, &pick, &user).unwrap();
     assert!(text(&other).contains("bph = 21600"), "alone");
     // The session folder has no session.json to say Auto in.
@@ -476,4 +482,5 @@ fn a_pick_reaches_the_session_folder_its_take_is_listed_in() {
     assert_eq!(all.map(|d| text(d)), was);
     assert!(!recorded_on_auto(&one));
     let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&outside);
 }
