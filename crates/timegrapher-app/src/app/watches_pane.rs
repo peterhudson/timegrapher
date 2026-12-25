@@ -1953,15 +1953,12 @@ impl TimegrapherApp {
             .start(dir, key, read, ctx);
     }
 
-    /// Make the library at its folder when there is none yet.
+    /// Make the library at its folder when there is none yet, never where
+    /// the one chosen in Settings isn't there ([`Self::look_for_library`]).
     pub(super) fn ensure_library(&mut self) {
+        self.look_for_library();
         if matches!(self.library, Ok(None)) {
-            self.library = match self.library_root() {
-                Some(root) => {
-                    library::Library::open_or_create_with(&root, library::Clocks::Later).map(Some)
-                }
-                None => Err("there is no folder for it: choose one in Settings".into()),
-            };
+            self.make_library();
         }
     }
 

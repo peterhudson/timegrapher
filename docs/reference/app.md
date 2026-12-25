@@ -3550,8 +3550,11 @@ its copy was finished, which Choose Another… then finds; a copy cut
 short leaves its files at the new place without a `library.toml`, which
 is not a Watches folder and can be deleted),
 **Choose Another…** (a Watches folder elsewhere, or an empty folder
-for a new one; nothing is moved) and, once another is chosen, **Use the
-Default**. Only one copy of the app at a time can change your watches: a
+for a new one, made there at once; nothing is moved) and, once another is chosen, **Use the
+Default**. A folder chosen that isn't there, its drive not connected, is
+said in the Watches list and in Settings; no new one is made in its
+place, and it is looked for again on coming back to the window, on
+Listen and on Add Watch (#4261). Only one copy of the app at a time can change your watches: a
 second copy opens them to read only and says so in Settings, until the
 first closes or turns to another folder and it takes them over, and the folder can't be moved while
 another copy has it open. A take

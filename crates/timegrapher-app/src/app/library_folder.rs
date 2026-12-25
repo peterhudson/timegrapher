@@ -120,8 +120,10 @@ impl TimegrapherApp {
         self.library_dir.clone().or_else(library::default_location)
     }
 
-    /// Read the library afresh: none yet where its folder holds no
-    /// `library.toml`.
+    /// Read the library afresh: none yet where the default folder holds no
+    /// `library.toml`. A folder chosen in Settings held one when it was
+    /// chosen ([`Self::use_library`]), so without one it isn't there, most
+    /// likely with its drive (#4261).
     pub(super) fn read_library(&mut self) {
         let was = match &self.library {
             Ok(Some(l)) => Some(l.root.clone()),
@@ -136,6 +138,10 @@ impl TimegrapherApp {
                 // on the reading thread (#2413).
                 library::Library::open_with(&root, library::Clocks::Later).map(Some)
             }
+            Some(root) if self.library_dir.is_some() => Err(format!(
+                "there is no Watches folder at {}. Is its drive connected?",
+                root.display()
+            )),
             _ => Ok(None),
         };
         // Another Watches folder: the old one's clocks waiting to be read
@@ -283,11 +289,44 @@ impl TimegrapherApp {
         self.use_library(Some(dir));
     }
 
-    /// Use the library at `dir` (`None`: the default) from now on.
+    /// Use the library at `dir` (`None`: the default) from now on, made
+    /// there now where a folder chosen has none yet: later, one without
+    /// is a drive that isn't there ([`Self::read_library`]).
     pub(super) fn use_library(&mut self, dir: Option<PathBuf>) {
         // The default chosen by name is the default.
         self.library_dir = dir.filter(|d| Some(d) != library::default_location().as_ref());
         self.read_library();
+        if (self.library_dir.as_deref()).is_some_and(|d| !library::Library::is_library(d)) {
+            self.make_library();
+        }
+    }
+
+    /// Make the library at its folder.
+    pub(super) fn make_library(&mut self) {
+        self.library = match self.library_root() {
+            Some(root) => {
+                library::Library::open_or_create_with(&root, library::Clocks::Later).map(Some)
+            }
+            None => Err("there is no folder for it: choose one in Settings".into()),
+        };
+    }
+
+    /// Read the folder chosen in Settings again where it wasn't there, or
+    /// no longer is: its drive may have come or gone since (#4261). Not
+    /// while it is moved. Whether it was read.
+    pub(super) fn look_for_library(&mut self) -> bool {
+        let there = matches!(&self.library, Ok(Some(l)) if library::Library::is_library(&l.root));
+        if there || self.library_dir.is_none() || self.library_moving.is_some() {
+            return false;
+        }
+        let why = self.library.as_ref().err().cloned();
+        self.read_library();
+        // What was refused for it is no longer so.
+        if self.library.is_ok() {
+            self.message
+                .take_if(|(m, _)| why.is_some_and(|w| m.contains(&w)));
+        }
+        true
     }
 
     /// Read the Watches folder again when the window comes back to the
@@ -602,7 +641,7 @@ impl TimegrapherApp {
     /// written; not while it is moved, as on focus (#2664, #2718). The
     /// move's end reads it again either way.
     pub(super) fn scan_library(&mut self) {
-        if self.library_moving.is_some() {
+        if self.library_moving.is_some() || self.look_for_library() {
             return;
         }
         if let Ok(Some(l)) = &mut self.library {
@@ -714,6 +753,114 @@ mod tests {
         assert!(dir.join("audio-001.flac").is_file());
         assert!(!dir.join("audio-001.wav").exists());
         assert!(!read_only(&app), "kept when the folder is read again");
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// The chosen Watches folder's drive isn't there as the app opens, its
+    /// empty place left (#4261): the list says so, nothing is made in that
+    /// place, and the watches are back with the drive, on coming back to
+    /// the window or on the next Listen. Gone again while the app runs, a
+    /// new watch or a Listen puts nothing in its place either.
+    #[test]
+    fn a_watches_folder_whose_drive_is_missing_is_said_and_found_again() {
+        let base = std::env::temp_dir().join(format!("tg-app-no-drive-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (root, drive) = (base.join("Watches"), base.join("unplugged"));
+        drop({
+            let mut lib = library::Library::create(&root).unwrap();
+            lib.add(&library::Watch::new("Alpha")).unwrap();
+            lib
+        });
+        let unplug = || {
+            std::fs::rename(&root, &drive).unwrap();
+            std::fs::create_dir(&root).unwrap();
+        };
+        let plug = || {
+            assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0, "left empty");
+            std::fs::remove_dir(&root).unwrap();
+            std::fs::rename(&drive, &root).unwrap();
+        };
+        let watches = |app: &TimegrapherApp| match &app.library {
+            Ok(Some(l)) => l.watches.len(),
+            _ => 0,
+        };
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let listed = |app: &mut TimegrapherApp| {
+            let out = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.watch_pane(ui));
+            });
+            format!("{:?}", out.shapes)
+        };
+        let focus = |app: &mut TimegrapherApp| {
+            let back = egui::RawInput {
+                events: vec![egui::Event::WindowFocused(true)],
+                ..Default::default()
+            };
+            let _ = ctx.run(back, |ctx| app.reread_library_on_focus(ctx));
+        };
+        unplug();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.library_dir = Some(root.clone());
+        app.read_library();
+        let words = "Is its drive connected?";
+        let drawn = listed(&mut app);
+        assert!(drawn.contains(words), "{drawn}");
+        assert!(!drawn.contains("No watches yet"), "{drawn}");
+        assert!(!app.quick_listen_ready(true));
+        let (said, _) = app.message.clone().expect("refused, and said");
+        assert!(said.contains(words), "{said}");
+        plug();
+        focus(&mut app);
+        assert_eq!(watches(&app), 1, "back with the drive");
+        assert_eq!(app.message, None, "said no longer");
+        // Gone while the app runs, before it looks: a new watch.
+        unplug();
+        app.watches_view.watch_form = Some(watches::Form {
+            watch: library::Watch::new("Beta"),
+            new: true,
+            error: None,
+        });
+        app.save_watch_form();
+        let refused = |app: &TimegrapherApp| {
+            let form = app.watches_view.watch_form.as_ref();
+            form.and_then(|f| f.error.clone())
+        };
+        let why = refused(&app).expect("not added");
+        assert!(why.contains(words), "{why}");
+        // The drive back, the same press adds it, the window never left.
+        plug();
+        app.save_watch_form();
+        assert_eq!((refused(&app), watches(&app)), (None, 2));
+        // Gone again: Listen has nowhere in it to keep the take.
+        unplug();
+        app.watches_view.pick(watches_view::Picked::UNSORTED);
+        assert!(app.watch_takes_dir().is_some());
+        app.start_microphone();
+        assert_eq!(app.watch_takes_dir(), None);
+        plug();
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// An empty folder chosen in Settings is made a Watches folder there
+    /// and then, so opening the app again finds it; one that can't be made
+    /// says why (#4261).
+    #[test]
+    fn an_empty_folder_chosen_is_made_a_watches_folder_at_once() {
+        let base = std::env::temp_dir().join(format!("tg-app-new-folder-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("empty")).unwrap();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.choose_library(base.join("empty"));
+        assert!(library::Library::is_library(&base.join("empty")));
+        app.read_library();
+        assert!(matches!(&app.library, Ok(Some(l)) if l.watches.is_empty()));
+        std::fs::write(base.join("file"), "x").unwrap();
+        app.use_library(Some(base.join("file").join("in it")));
+        let why = app.library.as_ref().map(|_| ()).expect_err("not made");
+        assert!(!why.contains("drive"), "{why}");
         drop(app);
         let _ = std::fs::remove_dir_all(&base);
     }

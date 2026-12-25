@@ -233,6 +233,8 @@ impl TimegrapherApp {
         clocks.left_out.iter().for_each(|why| applog::warn(why));
         self.ensure_devices();
         self.stop();
+        // Never into the place of a drive gone since (#4261).
+        self.look_for_library();
         if let Some(s) = self.bench.take.mic_setup.take() {
             self.set_watch_setup(s);
         }

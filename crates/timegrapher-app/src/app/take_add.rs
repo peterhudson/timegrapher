@@ -648,15 +648,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// A first-time user (Vernon on #2857): no Watches folder yet. Add to
-    /// Watches… shows, and on save the folder is made with the watch and
-    /// the copy in it, the original untouched.
+    /// A first-time user (Vernon on #2857): a new Watches folder, no watch
+    /// in it yet. Add to Watches… shows, and on save the watch is in the
+    /// folder with the copy in it, the original untouched.
     #[test]
-    fn add_to_watches_makes_the_watches_folder_for_a_first_user() {
+    fn add_to_watches_adds_the_first_watch_for_a_first_user() {
         let (mut app, base, _, from) = with_take("own-first");
         let root = base.join("New Watches");
         app.use_library(Some(root.clone()));
-        assert!(matches!(app.library, Ok(None)), "no Watches folder yet");
+        assert!(lib(&mut app).watches.is_empty(), "no watch yet");
         opened(&mut app, &from, "Rolex Submariner 41mm");
         let o = app.own_watch_add().unwrap();
         assert_eq!((o.into, o.refused), (None, None));

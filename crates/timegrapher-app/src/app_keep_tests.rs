@@ -44,8 +44,9 @@ fn the_watches_pane_adds_a_watch_and_saves_its_takes_into_it() {
         drawn.contains("No watches yet") && drawn.contains("New Watch…"),
         "{drawn}"
     );
-    // Nothing is made on disk until the first watch.
-    assert!(!root.exists());
+    // A folder chosen is made at once: one without a library, later, is a
+    // drive that isn't there (#4261).
+    assert!(library::Library::is_library(&root));
 
     let mut w = library::Watch::new("Pepsi");
     w.lift = Some(53.0);

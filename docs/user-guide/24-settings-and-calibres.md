@@ -47,6 +47,10 @@ installation; the table says which start on.
 | **Move Watches…** | Moves the whole folder into one you pick, after asking. Onto another disk it is copied, checked, and only then removed. It is refused while takes are still being kept as FLAC. | To move the takes to a larger disk. |
 | **Choose Another…** | Uses a Watches folder elsewhere, or starts a new one in an empty folder; nothing is moved. **Use the Default** then goes back. | A folder kept in sync with another computer, or a second bench. |
 
+If the folder you chose is on a drive that isn't connected, the Watches
+list says so. Connect the drive and come back to the window: your
+watches are listed again.
+
 Only one copy of the app at a time can change the watches: a second
 copy opens them to read only and says so here. Close the first, and
 the copy left takes over within a few seconds. The folder can't be
