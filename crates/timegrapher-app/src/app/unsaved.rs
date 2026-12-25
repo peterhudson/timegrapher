@@ -607,7 +607,7 @@ pub(super) fn move_kept(dir: &Path, parent: &Path) -> Result<PathBuf, String> {
     let name = dir.file_name().ok_or("The kept sound has no folder name")?;
     let to = library::unused_dir(parent, &name.to_string_lossy());
     timegrapher_core::recorder::remove_stale_lock(dir);
-    if std::fs::rename(dir, &to).is_ok() {
+    if timegrapher_core::recorder::rename_settled(dir, &to).is_ok() {
         return Ok(to);
     }
     match copy_tree(dir, &to) {

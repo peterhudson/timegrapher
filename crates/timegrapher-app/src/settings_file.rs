@@ -6,7 +6,7 @@
 
 use crate::settings::{self, Settings};
 use std::path::{Path, PathBuf};
-use timegrapher_core::{clockstore, library};
+use timegrapher_core::{clockstore, library, recorder};
 
 /// Where the settings are kept.
 pub fn path() -> Option<PathBuf> {
@@ -99,7 +99,7 @@ fn kept_words(file: &Path, kept: &std::io::Result<PathBuf>) -> String {
 
 /// The settings in `file`; none with no file there.
 fn read(file: &Path) -> Result<Option<settings::Whole>, String> {
-    let text = match std::fs::read_to_string(file) {
+    let text = match recorder::read_settled(file) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("{}: {e}", file.display())),
@@ -121,7 +121,7 @@ fn aside(file: &Path) -> std::io::Result<PathBuf> {
         part(file.extension())
     );
     let to = file.with_file_name(name);
-    std::fs::rename(file, &to)?;
+    recorder::rename_settled(file, &to)?;
     Ok(to)
 }
 
