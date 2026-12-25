@@ -51,12 +51,18 @@ pub(crate) fn most_whole(along: f64) -> f64 {
 /// highest and the last, each where it was read, so the line covers what
 /// it covered and one odd reading still shows. A gap ([`gap_before`]) or a
 /// reading missing is one with no value (NaN) in its place, as what is
-/// left is no longer evenly spaced ([`runs_thinned`]).
+/// left is no longer evenly spaced ([`runs_thinned`]); one no longer than
+/// a column is too short to see and isn't kept.
 pub(crate) fn thinned(points: &[[f64; 2]], column_s: f64) -> Vec<[f64; 2]> {
+    thinned_by(points, |_| column_s)
+}
+
+/// [`thinned`], with the column's length at a time given by `column_s`.
+pub(crate) fn thinned_by(points: &[[f64; 2]], column_s: impl Fn(f64) -> f64) -> Vec<[f64; 2]> {
     let mut out = Vec::new();
     // The points of the column so far that show, by where they are.
-    let mut column: Option<(i64, [usize; 4])> = None;
-    let close = |column: &mut Option<(i64, [usize; 4])>, out: &mut Vec<[f64; 2]>| {
+    let mut column: Option<((f64, f64), [usize; 4])> = None;
+    let close = |column: &mut Option<((f64, f64), [usize; 4])>, out: &mut Vec<[f64; 2]>| {
         if let Some((_, mut shown)) = column.take() {
             shown.sort_unstable();
             let mut before = None;
@@ -67,18 +73,22 @@ pub(crate) fn thinned(points: &[[f64; 2]], column_s: f64) -> Vec<[f64; 2]> {
             }
         }
     };
+    let (mut before, mut broken) = (f64::NEG_INFINITY, false);
     for (i, p) in points.iter().enumerate() {
-        let missing = !p[1].is_finite();
-        if missing || gap_before(points, i) {
+        broken |= gap_before(points, i);
+        if !p[1].is_finite() {
+            broken = true;
+            continue;
+        }
+        let long = column_s(p[0]);
+        if std::mem::take(&mut broken) && p[0] - before > long {
             close(&mut column, &mut out);
-            if out.last().is_some_and(|l| l[1].is_finite()) {
+            if !out.is_empty() {
                 out.push([p[0], f64::NAN]);
             }
         }
-        if missing {
-            continue;
-        }
-        let at = (p[0] / column_s).floor() as i64;
+        before = p[0];
+        let at = (long, (p[0] / long).floor());
         if column.is_some_and(|(c, _)| c != at) {
             close(&mut column, &mut out);
         }

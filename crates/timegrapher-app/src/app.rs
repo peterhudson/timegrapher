@@ -1525,7 +1525,8 @@ const DURATION: Format = Format {
 #[derive(Clone)]
 struct ChartLine {
     name: String,
-    pts: Vec<[f64; 2]>,
+    /// Its value in a reading.
+    of: fn(&TrendPoint) -> Option<f64>,
     color: Color32,
     style: LineStyle,
     /// The swatch beside its value under the pointer.
