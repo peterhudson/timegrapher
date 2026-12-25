@@ -761,6 +761,12 @@ impl TimegrapherApp {
         self.bench.recording.input == Input::File && !self.bench.keeping.opened_path.is_empty()
     }
 
+    /// The recording opened whose read failed, so nothing of it shows.
+    fn take_not_read(&self) -> Option<PathBuf> {
+        (self.opened_recording() && self.bench.session.state() == session::State::Idle)
+            .then(|| PathBuf::from(&self.bench.keeping.opened_path))
+    }
+
     /// The recording opened, a lone file or a take, when the library can
     /// take it: outside the library by core's one import-path guard
     /// ([`library::not_already_in`], links followed).
@@ -1504,7 +1510,8 @@ impl TimegrapherApp {
 
     /// A beat rate picked, or Auto. A take on show is read again at it,
     /// with the settings and masks as they are now, since its readings
-    /// were worked out at the old one; one opening is read at it anyway.
+    /// were worked out at the old one; one opening is read at it anyway. One
+    /// whose last read failed is read again too (#4061).
     pub(super) fn change_bph(&mut self, bph: Option<u32>) {
         // Its take is read at the rate it started with as its sound comes,
         // and there is no sound to read again (#4021). The rate Auto found
@@ -1515,7 +1522,7 @@ impl TimegrapherApp {
         }
         self.bench.take.auto_picked = bph.is_none();
         let shown = (!self.running() && !self.bench.recording.opening)
-            .then(|| self.take_on_show())
+            .then(|| self.take_on_show().or_else(|| self.take_not_read()))
             .flatten();
         if !self.set_live_bph(bph) || shown.is_some() {
             self.bench.recording.anchor = None;
@@ -1532,8 +1539,10 @@ impl TimegrapherApp {
     pub(super) fn read_on_show_again(&mut self, take: &Path) {
         let masked = self.bench.take.masked.clone();
         let was = self.bench.take.carried_positions.clone();
-        // Still opening, it has none yet: the reading takes its file's.
-        if was.is_some() || self.bench.recording.batch.is_none() {
+        // Still opening, or its read failed, it has none yet: the reading
+        // takes its file's.
+        let none_yet = self.bench.recording.batch.is_some() || self.take_not_read().is_some();
+        if was.is_some() || !none_yet {
             self.bench.take.carried_positions = Some((
                 self.positions_now(),
                 self.bench.take.opened_positions.clone(),
