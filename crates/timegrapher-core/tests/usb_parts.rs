@@ -4,12 +4,13 @@
 //! its analysis and a live reading all call.
 
 use std::path::{Path, PathBuf};
+use timegrapher_core::analysis::{analyze, AnalysisConfig};
 use timegrapher_core::analysis_take::{self, StoredUsbClock};
 use timegrapher_core::audio::{self, Audio};
 use timegrapher_core::clock;
 use timegrapher_core::keeper::{KeepAs, Keeper};
 use timegrapher_core::stream::StreamConfig;
-use timegrapher_core::synth::{generate, SynthConfig};
+use timegrapher_core::synth::{generate, Rng, SynthConfig};
 use timegrapher_core::usbclock::{self, LiveClock, UsbClock};
 
 /// The card of #2987's metronome: 11.574 ppm slow, so a true rate of 0
@@ -443,4 +444,96 @@ fn a_stretch_from_a_file_join_skips_the_file_before_it_unread() {
         .unwrap();
     assert_eq!(span, sound[1][..at(1.0)]);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A made-up watch as steady as a real one can be (#3857): the same sound
+/// at every beat, at `rate_s_per_day(t)`, each beat `scatter_s` off (SD),
+/// in a stand's faint noise, and no USB lines.
+fn steady_watch(seconds: f64, scatter_s: f64, rate_s_per_day: impl Fn(f64) -> f64) -> Vec<f32> {
+    let mut rng = Rng::new(3857);
+    let mut x: Vec<f64> = (0..at(seconds)).map(|_| 0.004 * rng.normal()).collect();
+    let mut t = 0.05;
+    while t < seconds - 0.05 {
+        let beat = t + scatter_s * rng.normal();
+        for (from, gain, hz, tau) in [
+            (0.0, 0.35, 5200.0, 0.00025),
+            (0.0035, 0.25, 3800.0, 0.00035),
+            (0.0078, 1.0, 6100.0, 0.00045),
+        ] {
+            let start = beat + from;
+            for (i, v) in x.iter_mut().enumerate().skip(at(start) + 1).take(at(0.004)) {
+                let s = i as f64 / f64::from(FS) - start;
+                let rise = 1.0 - (-s / 0.00005).exp();
+                *v += gain * rise * (-s / tau).exp() * (std::f64::consts::TAU * hz * s).sin();
+            }
+        }
+        t += timegrapher_core::synth::period(0.125, rate_s_per_day(t));
+    }
+    x.iter().map(|&v| (0.5 * v) as f32).collect()
+}
+
+/// `x` with the bus's true 3 to 10 kHz lines as a card `ppm` fast hears
+/// them.
+fn with_lines(mut x: Vec<f32>, ppm: f64) -> Vec<f32> {
+    for k in 3..=10 {
+        let w = std::f64::consts::TAU * 1000.0 * f64::from(k) * (1.0 - ppm * 1e-6);
+        for (i, v) in x.iter_mut().enumerate() {
+            *v += (0.001 * (w * i as f64 / f64::from(FS)).sin()) as f32;
+        }
+    }
+    x
+}
+
+/// The rate `analyze` heads the reading of `x` with, s/d.
+fn rate_of(x: &[f32]) -> f64 {
+    let audio = Audio {
+        samples: x.to_vec(),
+        sample_rate: FS,
+    };
+    let s = analyze(&audio, &AnalysisConfig::default()).summary;
+    s.rate_corrected_s_per_day.or(s.rate_s_per_day).unwrap()
+}
+
+/// A steady watch's own beat stands on whole kilohertz too, off by its
+/// rate: +5 s/d as the lines of a card 57.9 ppm slow, and then the watch
+/// read +0.0. It gives no USB clock, live at any length or saved, so no
+/// clock error is carried to the position after it either (#3857).
+#[test]
+fn a_steady_watchs_own_beat_is_not_taken_for_usb_lines() {
+    for scatter_s in [20e-6, 45e-6] {
+        let turned = 125.0;
+        let x = steady_watch(250.0, scatter_s, |t| if t < turned { 5.0 } else { -6.0 });
+        let mut live = usbclock::Live::new(FS);
+        let mut reads = Vec::new();
+        for block in x.chunks(4800) {
+            live.push(block);
+            if let Some(t) = live.due() {
+                live.set(usbclock::measure_at(&live.samples(t), FS, t));
+                reads.push(t);
+                assert_eq!(live.clock(), LiveClock::NoLines { over_s: t });
+            }
+        }
+        assert_eq!(reads, [30.0, 60.0, 120.0, 240.0]);
+        let dir = scratch(&format!("steady-{:.0}", scatter_s * 1e6));
+        let (files, sound) = take(&dir, &[&x[..at(turned)]], &[]);
+        assert_eq!(clock::usb_lines(&files), Ok(None));
+        assert!((rate_of(&sound[0]) - 5.0).abs() < 0.05);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// With real USB lines in the sound, those are read, not the beat: the
+/// watch of [`a_steady_watchs_own_beat_is_not_taken_for_usb_lines`] on a
+/// card 13 ppm fast, and one that runs true on a card 19 ppm slow, whose
+/// beat falls just where the lines do (Norm 263 on #3857).
+#[test]
+fn a_steady_watch_with_usb_lines_is_read_on_them() {
+    for (card_ppm, rate) in [(13.0, 5.0), (-19.0, 0.0)] {
+        // Its rate as this card hears it.
+        let heard = rate + clock::rate_error_s_per_day(card_ppm);
+        let x = with_lines(steady_watch(120.0, 45e-6, |_| heard), card_ppm);
+        let read = usbclock::measure(&x, FS).expect("the lines");
+        assert!((read.ppm - card_ppm).abs() < 0.2, "{read:?}");
+        assert!((rate_of(&x) - rate).abs() < 0.05, "{}", rate_of(&x));
+    }
 }
