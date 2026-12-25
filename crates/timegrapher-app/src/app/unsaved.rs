@@ -3,7 +3,7 @@
 //! (2c of #1514), offered back at the next start.
 
 use super::*;
-use timegrapher_core::recorder::RecordedSetup;
+use timegrapher_core::recorder::{hours_gone, mend_positions, RecordedSetup};
 
 /// A session that was never saved or thrown away: the app quit without
 /// asking (on macOS, Cmd+Q and Quit in the app menu or the Dock), or was
@@ -502,10 +502,6 @@ pub(super) fn kept_sounds(scratch: &Path) -> Vec<KeptSound> {
                 n.ends_with(".wav") || n.ends_with(".flac")
             });
             let parts = !has_sound && checkpoint::only(&dir);
-            let names: Vec<String> = files
-                .iter()
-                .map(|f| f.file_name().to_string_lossy().to_lowercase())
-                .collect();
             if !has_sound && !parts {
                 return None;
             }
@@ -513,9 +509,9 @@ pub(super) fn kept_sounds(scratch: &Path) -> Vec<KeptSound> {
                 .ok()
                 .and_then(|b| serde_json::from_slice(&b).ok());
             let started = started_of(about.as_ref());
-            let partial = !parts && hours_missing(about.as_ref(), &names);
+            let partial = !parts && about.as_ref().is_some_and(|a| hours_gone(&dir, a));
             if partial {
-                if let Err(e) = timegrapher_core::recorder::mend_positions(&dir) {
+                if let Err(e) = mend_positions(&dir) {
                     applog::warn(&format!(
                         "couldn't bring {}'s positions to the sound left: {e}",
                         dir.display()
@@ -564,20 +560,6 @@ fn mended_length(dir: &Path) -> Option<f64> {
             dir.display()
         ));
         timegrapher_core::recorder::sound_on_disk_s(dir)
-    })
-}
-
-/// Whether a sound file the session file `about` lists is in none of
-/// `names` (the folder's files, in lower case), as itself or as the FLAC
-/// it was kept as: an hour kept in its take alone (#2040).
-fn hours_missing(about: Option<&serde_json::Value>, names: &[String]) -> bool {
-    let Some(listed) = about.and_then(|a| a["segments"].as_array()) else {
-        return false;
-    };
-    listed.iter().filter_map(|s| s.as_str()).any(|s| {
-        let s = s.to_lowercase();
-        let flac = timegrapher_core::flac::kept_name(Path::new(&s));
-        !names.contains(&s) && !names.iter().any(|n| Path::new(n) == flac)
     })
 }
 

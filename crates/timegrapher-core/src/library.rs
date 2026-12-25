@@ -73,8 +73,9 @@ pub const CACHE_FILE: &str = ".cache.json";
 /// `by_position` (#3593). 11: a turned run is placed in its sound, and a
 /// stop that was lost sound isn't confirmed (#3735). 12: `stand_notes`
 /// are facts, `session.json`'s too (#3191). 13: a take gained
-/// `complication_test` (#3652).
-const CACHE_FORMAT: u32 = 13;
+/// `complication_test` (#3652). 14: a take's last part is as long as its
+/// own sound (#4227).
+const CACHE_FORMAT: u32 = 14;
 pub const LOCK_FILE: &str = ".library.lock";
 /// The folder of takes not yet filed under a watch.
 pub const UNSORTED: &str = "Unsorted";
@@ -2643,6 +2644,12 @@ fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool)
     if let Some(m) = &manifest {
         stand_notes.extend(note::in_entries(&m.recordings));
     }
+    // Its first hours gone with the take it was recorded into, its
+    // session.json still says the whole take's length (#4227): the sound
+    // left says its own.
+    let part = audio
+        && !incomplete
+        && (about.as_ref()).is_some_and(|a| crate::recorder::hours_gone(dir, a));
     let name = file_name(dir);
     let take = Take {
         named_start: started_utc.is_none().then(|| named_start(&name)).flatten(),
@@ -2656,7 +2663,10 @@ fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool)
         duration_s: crate::checkpoint::only(dir)
             .then(|| kept_length(dir))
             .flatten()
-            .or_else(|| about.as_ref().and_then(|a| at(a, "duration_s")))
+            .or_else(|| {
+                let whole = about.as_ref().filter(|_| !part)?;
+                at(whole, "duration_s")
+            })
             .or_else(|| {
                 let m = manifest.as_ref().filter(|_| audio && !incomplete)?;
                 sound_length(dir, m)
