@@ -1196,8 +1196,8 @@ fn means_hover(n: usize, over: [(usize, bool); 2]) -> String {
     format!("\n\nRate: {rate}.\nAmplitude: {amplitude}.")
 }
 
-/// The hover's words for a Complication Test stopped early, which has no
-/// results to open (#3652).
+/// The hover's words for a Complication Test stopped before its last Off
+/// (#3652).
 const COMPLICATION_PART: &str =
     "The test was stopped before all three of its stretches, off, on and off, were measured, so \
      it has no On less Off.";
