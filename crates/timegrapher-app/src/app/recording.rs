@@ -37,12 +37,6 @@ pub(super) struct Recording {
     pub(super) capture: Option<Capture>,
     /// The input being opened for Listen, off the frame (#2698).
     pub(super) opening_input: Option<opening::Opening>,
-    /// The masks and the painted positions of the recording on show when
-    /// that input was asked for: changed since, they are asked about before
-    /// listening lets them go (#4025).
-    pub(super) marks_at_listen: Option<(Vec<(f64, f64)>, Layers)>,
-    /// What waited on an input let go to ask about them, for the answer.
-    pub(super) after_ask: Vec<opening::AfterOpen>,
     pub(super) live: Option<LiveAnalyzer>,
     /// Counts the takes put on this bench, listened to, opened or the
     /// Bench cleared, so what follows the take can tell a new one: the
@@ -126,8 +120,6 @@ impl Default for Recording {
             live_usb: None,
             capture: None,
             opening_input: None,
-            marks_at_listen: None,
-            after_ask: Vec::new(),
             live: None,
             take_no: 0,
             source_label: String::new(),

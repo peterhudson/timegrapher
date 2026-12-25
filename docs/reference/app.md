@@ -1545,7 +1545,8 @@ Full Wind…** with no watch; a take picked there is read at its
 own beat rate, never the Bench's, and at the lift on show where it is of
 the same watch, kept in its folder or named for it; a take of another
 watch keeps its own lift, core `library::beside_settings`, #2879; read
-again once that lift changes or the take is saved with other masks, #2915): the
+again once that lift or the watch on show changes, or the take is saved with
+other masks, #2915): the
 pane shows those results as
 a Full Wind table with when that test began, the watch and the calibre,
 its rows in the order the next test runs them (under another table, in
@@ -1734,7 +1735,7 @@ watch's Dynamic Poise takes at the other wind, newest first, any age, each
 read in the background as its own table reads it, at its own beat rate,
 never the Bench's, and at the lift of the take on show where it is of the
 same watch (core `library::beside_settings`, #2879), and again once that
-lift, the take's session file or its wind changes (#4028), and labelled by core's
+lift, the watch on show, the take's session file or its wind changes (#4028), and labelled by core's
 `poise_picture::test_labels` ("2026-11-29 10.02 · 8 positions · 258–268°",
 stepping down to the name, then the time, where the toolbar is narrow);
 a take kept before Wind was kept is listed at either. Under a separator,
@@ -2597,8 +2598,7 @@ the File menu (Ctrl+S, Cmd+S on a Mac) writes them, and New Session, opening
 another recording, a take of a watch, the Listen icon on the Listen card,
 the Positions Test pane's Start Test, or quitting asks first when they've
 changed; they stay on show until
-listening starts, and one painted while the microphone opens is asked about
-once it has (#4025). On a take it changes only `masked` on the session file's
+listening starts. On a take it changes only `masked` on the session file's
 entries for what was opened, written whole through a file beside it;
 comments and everything else stay as they were. A lone file, or a folder
 with no session file, gets a new `session.toml` with what saving a take

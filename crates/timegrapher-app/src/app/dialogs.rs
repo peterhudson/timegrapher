@@ -113,7 +113,6 @@ impl TimegrapherApp {
                 self.confirm = None;
                 self.station_removing = None;
                 self.bench.test.guided_after_ask = None;
-                self.bench.recording.after_ask.clear();
                 return;
             }
             None => return,
@@ -367,7 +366,6 @@ impl TimegrapherApp {
             self.confirm = None;
             self.station_removing = None;
             self.bench.test.guided_after_ask = None;
-            self.bench.recording.after_ask.clear();
         }
     }
 

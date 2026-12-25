@@ -1873,6 +1873,87 @@ fn the_rest_of_a_take_moved_while_recorded_into_is_never_thrown_away() {
     }
 }
 
+/// Its folder put back once the app has quit, the next start doesn't call
+/// that rest a copy of a take that lacks it (Walter 303 on #4067). Another
+/// take in its place holds nothing of it, however long.
+#[test]
+fn the_rest_of_a_take_put_back_after_quitting_is_no_spare_copy() {
+    let (mut app, base, take, _tx) = recording_into_its_take("rest-back-later", |r| {
+        r.write(&silence(2, 100)).unwrap();
+        r.pause().unwrap();
+        r.resume("test");
+    });
+    // As it goes, so the note of its take is written.
+    let r = app.bench.session.recorder.as_mut().unwrap();
+    r.write(&silence(6, 200)).unwrap();
+    app.stream_tick();
+    app.wait_for_save();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while app.bench.session.recorder.as_ref().unwrap().releasing() {
+        assert!(std::time::Instant::now() < until, "let go in time");
+        app.tidy_recording();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let left = base.join("unsaved");
+    let note = timegrapher_core::recorder::STREAMED_TO;
+    let dir = app.recording_dir().unwrap();
+    assert!(dir.join(note).is_file(), "as it goes");
+    let aside = base.join("aside");
+    std::fs::rename(&take, &aside).unwrap();
+    let r = app.bench.session.recorder.as_mut().unwrap();
+    r.write(&silence(30, 300)).unwrap();
+    app.bench_exit(true);
+    // Another recording in its place, the same files longer.
+    super::unsaved::copy_tree(&aside, &take).unwrap();
+    let file = take.join("session.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let was = library::started_utc_in(&dir).unwrap();
+    std::fs::write(&file, text.replace(&was, "2026-01-01T00:00:00Z")).unwrap();
+    let note_text = std::fs::read(dir.join(note)).unwrap();
+    let other = kept_sounds(&left);
+    assert_eq!((other.len(), &other[0].streamed_to), (1, &None));
+    std::fs::remove_dir_all(&take).unwrap();
+    std::fs::rename(&aside, &take).unwrap();
+    std::fs::write(dir.join(note), note_text).unwrap();
+    let back = kept_sounds(&left);
+    assert_eq!(back[0].streamed_to.as_deref(), Some(take.as_path()));
+    let said = back[0].notice();
+    assert!(said.contains("the take there lacks 0:3"), "{said}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Its take holding every second, there is no rest to keep: the take moved
+/// then, nothing says there is (#4033).
+#[test]
+fn a_take_moved_once_it_holds_every_second_leaves_no_rest() {
+    let base = std::env::temp_dir().join(format!("otg-no-rest-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let info = TimegrapherApp::with_devices(Vec::new(), None).info("", 48000, 16);
+    let mut r = Recorder::start(&base.join("unsaved"), info).unwrap();
+    r.keep_saved_hours_in_copy();
+    r.write(&silence(2, 100)).unwrap();
+    r.pause().unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.session.listen();
+    app.bench.session.recorder = Some(r);
+    let take = base.join("saved");
+    app.save_into(&take);
+    app.wait_for_save();
+    let take = app.bench.session.saved_to().expect("saved").to_path_buf();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while app.bench.session.recorder.as_ref().unwrap().releasing() {
+        assert!(std::time::Instant::now() < until, "let go in time");
+        app.tidy_recording();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    std::fs::rename(&take, base.join("aside")).unwrap();
+    let r = app.bench.session.recorder.as_ref().unwrap();
+    assert!(!r.hours_reachable(), "the take alone held it");
+    assert_eq!(app.rest_left(), None);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Hugh 4 and Trevor on #2060: saved into another folder after an hour
 /// went to the first take alone, the first take deleted leaves the sound
 /// whole where it was saved last: "Saved", and saved again there with no

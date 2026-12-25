@@ -1819,6 +1819,11 @@ fn a_take_set_against_is_read_again_once_changed() {
     let lower = of(&land(&mut app));
     assert_eq!(lower.0, Some(lift - 7.0));
     assert!(lower.1 < first.1 - 10.0, "{lower:?} from {first:?}");
+    // Another watch on the Bench, the lift the same: at the take's own.
+    app.bench.take.watch = "Another".into();
+    assert_eq!(land(&mut app).lift_angle_deg, Some(49.0));
+    app.bench.take.watch = "W".into();
+    assert_eq!(of(&land(&mut app)), lower);
     app.set_lift(lift - 3.0);
     app.compare_with_each_frame(&ctx);
     assert!(app.bench.test.compare_take.is_some(), "being read");
@@ -1831,6 +1836,21 @@ fn a_take_set_against_is_read_again_once_changed() {
     app.save_marks();
     assert!(!app.marks_unsaved(), "{:?}", app.message);
     assert_eq!(land(&mut app).positions.len(), at - 1);
+    // A test running against it is left alone.
+    app.bench.test.guided = Some(guided::Test::new());
+    app.set_lift(lift - 1.0);
+    app.compare_with_each_frame(&ctx);
+    assert!(app.bench.test.compare_take.is_none());
+    app.bench.test.guided = None;
+    app.set_lift(lift);
+    // Set against none: another lift doesn't bring it back.
+    app.set_compare_with(None, false);
+    app.set_lift(lift - 1.0);
+    app.compare_with_each_frame(&ctx);
+    assert!(app.bench.test.compare_take.is_none());
+    app.set_lift(lift);
+    app.read_compare_take(dir.clone());
+    land(&mut app);
     // Moved: what was read stays.
     std::fs::rename(&dir, base.join("aside")).unwrap();
     app.set_lift(lift - 7.0);

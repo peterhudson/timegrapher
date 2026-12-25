@@ -10,9 +10,15 @@ use timegrapher_core::stand::note::{self, StandNote};
 use timegrapher_core::take;
 
 /// What a take is read on: its session file as it was, the lift on show
-/// with whether it is known, and its hours since full wind. Any of them
-/// otherwise, it is read again (#4028, #2915).
-pub(super) type Basis = (poise_pane::Stamp, (f64, bool), Option<f64>);
+/// with whether it is known, its hours since full wind, and the watch on
+/// show, by name and folder: only a take of that watch is read at that
+/// lift. Any of them otherwise, it is read again (#4028, #2915).
+pub(super) type Basis = (
+    poise_pane::Stamp,
+    (f64, bool),
+    Option<f64>,
+    (String, Option<PathBuf>),
+);
 
 /// A take being read to compare with, and its folder's name.
 pub(super) struct Reading {
@@ -296,11 +302,13 @@ impl TimegrapherApp {
         });
         let file = dir.join(take::MANIFEST);
         let lift = (self.bench.take.lift_deg, self.lift_known());
-        (poise_pane::stamp(&file), lift, wind_h)
+        let watch = self.bench.take.watch.clone();
+        let watch = (watch, self.open_watch().map(|e| e.dir.clone()));
+        (poise_pane::stamp(&file), lift, wind_h, watch)
     }
 
     /// Read the take set against again once it would be read on anything
-    /// else: another lift on show, or a mask saved in it (#2915). Not one
+    /// else: another lift or watch on show, or a mask saved in it (#2915). Not one
     /// moved or deleted since, nor while a test runs against it.
     fn compare_take_again(&mut self) {
         let changed = self.bench.test.compare_read.as_ref().filter(|(dir, was)| {

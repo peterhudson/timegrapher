@@ -828,5 +828,22 @@ fn a_take_compared_with_is_read_again_once_changed() {
     app.set_lift(app.bench.take.lift_deg - 7.0);
     let now = land(&mut app).1;
     assert!(now < amplitude - 10.0, "{now} from {amplitude}");
+    // Another watch on the Bench, the lift the same: at the take's own.
+    app.bench.take.watch = "Another".into();
+    let own = land(&mut app).1;
+    assert!(own > now + 10.0, "{own} from {now}");
+    // Damaged, then damaged again: each is said.
+    app.bench.test.guided = None;
+    app.bench.recording.live = None;
+    app.bench.test.test_ready = Some(NewTake::Poise);
+    app.bench.test.poise_compare.picked = Some(take.clone());
+    for bad in ["not a session file", "nor is this, longer"] {
+        std::fs::write(take.join(timegrapher_core::take::MANIFEST), bad).unwrap();
+        app.message = None;
+        for _ in 0..2 {
+            assert!(app.poise_other(&ctx).is_none());
+        }
+        assert!(app.message.is_some(), "{bad}");
+    }
     let _ = std::fs::remove_dir_all(&base);
 }

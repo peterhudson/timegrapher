@@ -174,10 +174,7 @@ impl TimegrapherApp {
         self.bench.take.masks_let_go = true;
         match self.bench.test.guided_after_ask.take() {
             Some((kind, half)) => self.start_guided_test(kind, half),
-            None => {
-                self.start_microphone();
-                self.after_ask_opened();
-            }
+            None => self.start_microphone(),
         }
         self.bench.take.masks_let_go = false;
     }
@@ -2909,7 +2906,7 @@ pub(super) fn recordings_info(
 pub(super) fn streamed_to(dir: &Path) -> Option<PathBuf> {
     let note = dir.join(timegrapher_core::recorder::STREAMED_TO);
     let take = PathBuf::from(std::fs::read_to_string(&note).ok()?.trim());
-    if take.is_dir() {
+    if take.is_dir() && library::started_utc_in(&take) == library::started_utc_in(dir) {
         return Some(take);
     }
     let _ = std::fs::remove_file(&note);
