@@ -1651,8 +1651,8 @@ fn say_break(lost: &breaks::Live) {
         breaks::Live::Glitch => {
             eprintln!("  {}", timegrapher_core::breaks::GLITCH_TEXT);
         }
-        // The end of a backlog culled after a break: said with the break.
-        breaks::Live::Block(_) | breaks::Live::Cut => {}
+        // The start of the sound that came late before a break: said with it.
+        breaks::Live::Block(_) | breaks::Live::Late | breaks::Live::Cut => {}
     }
 }
 

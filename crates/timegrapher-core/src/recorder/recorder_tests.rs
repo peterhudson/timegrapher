@@ -827,6 +827,57 @@ fn a_take_of_a_few_seconds_has_a_clock_log_to_fit() {
     }
 }
 
+/// Sound that came late gives the clock log no line until the break after
+/// it (#3899), or a pause ends it; a crash's cut logs on as before.
+#[test]
+fn sound_that_came_late_writes_no_clock_line() {
+    use crate::breaks::Live;
+    let base = std::env::temp_dir().join(format!("tg-late-{}", std::process::id()));
+    let info = SessionInfo {
+        watch: String::new(),
+        position: "DU".into(),
+        lift_deg: 52.0,
+        bph: Some(28800),
+        device: "test".into(),
+        sample_rate: 8000,
+        bits: 16,
+        software: "test".into(),
+        calibre: String::new(),
+        escapement: None,
+    };
+    let mut r = Recorder::start(&base, info).unwrap();
+    let t0 = SystemTime::now();
+    let mut blocks = 0;
+    // `n` blocks of 0.1 s, and how many lines the log holds after them.
+    let mut hear = |r: &mut Recorder, n: u64| {
+        for _ in 0..n {
+            blocks += 1;
+            let at = t0 + Duration::from_millis(100 * blocks);
+            let samples = vec![0.1; 800];
+            r.write(&Block { samples, at }).unwrap();
+        }
+        fs::read_to_string(r.dir().join("clock.csv"))
+            .unwrap()
+            .lines()
+            .count()
+    };
+    let start = hear(&mut r, 1);
+    r.lost_at(&Live::Cut);
+    assert_eq!(hear(&mut r, 1), start + 1, "after a crash");
+    r.lost_at(&Live::Late);
+    assert_eq!(hear(&mut r, 150), start + 1, "late sound");
+    r.lost_at(&Live::Break(34.0));
+    assert_eq!(hear(&mut r, 1), start + 2, "after its break");
+    r.lost_at(&Live::Late);
+    hear(&mut r, 20);
+    r.pause().unwrap();
+    assert_eq!(hear(&mut r, 1), start + 3, "after a pause");
+    let gaps: Vec<f64> = r.breaks.iter().map(|b| b.gap_s).collect();
+    assert_eq!(gaps[..3], [0.0, 0.0, 34.0]);
+    drop(r);
+    fs::remove_dir_all(base).unwrap();
+}
+
 #[test]
 fn pauses_and_saves_a_copy_while_recording() {
     let base = std::env::temp_dir().join(format!("tg-copy-{}", std::process::id()));
