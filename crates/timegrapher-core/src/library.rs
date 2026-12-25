@@ -2751,6 +2751,10 @@ fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool)
 /// recorded at a set rate, or whose session.json can't be read, keeps
 /// that file as it is.
 ///
+/// A take begun with no watch, with no wind given, takes its hours since
+/// this watch's full wind, as one given its watch on the Bench does
+/// (#4236). No reading rests on it.
+///
 /// Whether what the take is read with changed, so it is read again. The
 /// one rule for every move of a take into a watch: the app's and
 /// `timegrapher watches move-take` (#2453).
@@ -2763,6 +2767,7 @@ pub fn file_take_under(
     let Some((text, mut doc)) = session_doc(&file)? else {
         return Ok(false);
     };
+    crate::full_wind::given_watch(take, &mut doc, w.full_wind.as_deref());
     if !w.name.is_empty() {
         doc["watch"] = toml_edit::value(w.name.as_str());
     }

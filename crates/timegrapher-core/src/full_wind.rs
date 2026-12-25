@@ -92,11 +92,21 @@ pub fn set_take_wind_h(take: &Path, wind_h: Option<f64>) -> Result<(), String> {
     let mut doc: toml_edit::DocumentMut = text
         .parse()
         .map_err(|e| format!("{}: {e}", file.display()))?;
-    let entries = doc
-        .get_mut("recording")
-        .and_then(|r| r.as_array_of_tables_mut())
+    let entries =
+        entries_of(&mut doc).ok_or_else(|| format!("{} lists no recordings", file.display()))?;
+    put_wind_h(entries, wind_h);
+    crate::library::write_atomic(&file, doc.to_string().as_bytes())
+}
+
+/// The entries of a session file `doc`; none where it lists none.
+fn entries_of(doc: &mut toml_edit::DocumentMut) -> Option<&mut toml_edit::ArrayOfTables> {
+    doc.get_mut("recording")?
+        .as_array_of_tables_mut()
         .filter(|a| !a.is_empty())
-        .ok_or_else(|| format!("{} lists no recordings", file.display()))?;
+}
+
+/// Put `wind_h` in each of `entries`, or take it out where none.
+fn put_wind_h(entries: &mut toml_edit::ArrayOfTables, wind_h: Option<f64>) {
     for e in entries.iter_mut() {
         match wind_h {
             Some(h) => {
@@ -107,7 +117,31 @@ pub fn set_take_wind_h(take: &Path, wind_h: Option<f64>) -> Result<(), String> {
             }
         }
     }
-    crate::library::write_atomic(&file, doc.to_string().as_bytes())
+}
+
+/// The take in `take`, its session file `doc`, given a watch last wound at
+/// `full_wind` (UTC, as kept with it): its hours since then, where the take
+/// was begun with no watch, names none, and has no wind of its own (#4236).
+/// None for a watch wound after the take began ([`wind_h_at_start`]).
+pub(crate) fn given_watch(take: &Path, doc: &mut toml_edit::DocumentMut, full_wind: Option<&str>) {
+    let blank = |w: Option<&str>| w.is_none_or(|w| w.trim().is_empty());
+    let about: Option<serde_json::Value> = std::fs::read(take.join(take::RECORD))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok());
+    let wind_h = about.as_ref().and_then(|a| {
+        let begun_on = a.get("watch").and_then(serde_json::Value::as_str);
+        let named = doc.get("watch").and_then(|w| w.as_str());
+        let began = crate::library::started_utc_of(a)?;
+        let wound = unix_of_utc(full_wind?)?;
+        (blank(begun_on) && blank(named))
+            .then(|| wind_h_at_start(wound, unix_of_utc(&began)?))
+            .flatten()
+    });
+    if let (Some(_), Some(entries)) = (wind_h, entries_of(doc)) {
+        if entries.iter().all(|e| !e.contains_key("wind_h")) {
+            put_wind_h(entries, wind_h);
+        }
+    }
 }
 
 #[cfg(test)]

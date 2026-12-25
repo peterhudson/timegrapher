@@ -484,3 +484,44 @@ fn a_pick_reaches_the_session_folder_its_take_is_listed_in() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&outside);
 }
+
+/// A take begun with no watch and no wind, filed under a watch, takes its
+/// hours since that watch's full wind (#4236): never over one of its own,
+/// never from a watch wound after it began, and never for a take begun on
+/// a watch or named for one. It isn't read again for it.
+#[test]
+fn a_take_with_no_watch_takes_the_wind_of_the_one_it_is_filed_under() {
+    let dir = scratch("wind");
+    let user = UserCalibres::default();
+    let entry = "[[recording]]\nfile = \".\"\n";
+    let own_wind = format!("{entry}wind_h = 2.0\n");
+    let named = format!("watch = \"Pepsi\"\n{entry}");
+    let two = format!("{entry}{entry}");
+    let (before, after) = ("2026-12-24T07:00:00.000Z", "2026-12-24T12:30:00.000Z");
+    for (toml, begun_on, wound, want) in [
+        (entry, "", Some(before), Some(5.0)),
+        (&two, "", Some(before), Some(5.0)),
+        (entry, "", Some(after), None),
+        (entry, "", None, None),
+        (&own_wind, "", Some(before), Some(2.0)),
+        (&named, "", Some(before), None),
+        (entry, "Pepsi", Some(before), None),
+    ] {
+        let json = format!(
+            "{{\"watch\": \"{begun_on}\", \"started_utc\": \"2026-12-24T12:00:00.000Z\", \
+             \"lift_deg\": 52.0, \"bph\": 28800}}"
+        );
+        take(&dir, toml, &json);
+        let mut w = Watch::new("Own");
+        w.full_wind = wound.map(str::to_string);
+        assert_eq!(file_take_under(&dir, &w, &user), Ok(false), "{toml} {json}");
+        let text = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+        let m: timegrapher_core::session::Manifest = toml::from_str(&text).unwrap();
+        assert_eq!(m.watch.as_deref(), Some("Own"));
+        assert!(
+            m.recordings.iter().all(|r| r.wind_h == want),
+            "{text} {json} {wound:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

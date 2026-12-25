@@ -1479,3 +1479,39 @@ fn after_a_take_the_wind_field_sets_the_watchs_again() {
     assert_eq!(h, 2.0);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A Quick Listen's take saved whole, then filed with File Under a Watch,
+/// has the watch's wind in its file, its row and on its card, opened again
+/// with the watch's settings or not (Walter 303 on #4236).
+#[test]
+fn a_take_filed_under_a_watch_has_its_wind_in_its_file() {
+    for reads_again in [false, true] {
+        let (mut app, base) = with_watch(&format!("4236-{reads_again}"), "Pepsi");
+        app.set_wound(Some(guided::unix_now() - 5.0 * 3600.0));
+        let mut w = app.open_watch().unwrap().watch.clone();
+        w.lift = reads_again.then_some(47.0);
+        if let Ok(Some(lib)) = &mut app.library {
+            lib.update(&w).unwrap();
+        }
+        app.pick_unsorted();
+        begin_take(&mut app, &base.join("live"));
+        let _tx = queued_capture(&mut app, &base);
+        app.stop_listening();
+        app.save_again();
+        app.wait_for_save();
+        let from = app.bench.session.saved_to().expect("saved").to_path_buf();
+        app.move_take(&from, &w.id);
+        let row = app.open_watch().unwrap().takes[0].clone();
+        assert_eq!(row.wind_h, Some(5.0), "{reads_again}: {:?}", app.message);
+        let began = Instant::now();
+        while app.bench.recording.batch.is_some() {
+            assert!(began.elapsed().as_secs() < 60, "still opening");
+            app.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let words = app.wind_field().words.value;
+        assert_eq!(words, "Began 5.0 h after full", "{reads_again}");
+        app.bench.session.discard_recording();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
