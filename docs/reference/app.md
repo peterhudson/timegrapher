@@ -3827,7 +3827,10 @@ without asking, except a Quick Listen take's: New Session, opening a
 recording, starting a take of a watch, closing the window and File > Quit
 ask whether to save it first, while unsaved Quick Listen sound goes
 without a question, unless a watch is picked, a New Test set up over it
-or its station removed, and the hover on its "Not saved" says so. Until it is
+or its station removed, and the hover on its "Not saved" says so. Closing
+the window and File > Quit also ask about masks, positions and settings
+changed and not saved on any other tab, one tab at a time, each shown as it
+is asked about; Cancel calls the whole quit off (#4091). Until it is
 saved it is kept in a folder of the app's own (`timegrapher/unsaved`
 under `~/.local/share` on Linux, `~/Library/Application Support` on a
 Mac, `%LOCALAPPDATA%` on Windows), which the system doesn't clear. When

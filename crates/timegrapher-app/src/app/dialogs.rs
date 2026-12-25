@@ -399,8 +399,11 @@ impl TimegrapherApp {
             Confirm::CloseToListen(true) => self.new_take(NewTake::Listen, false),
             Confirm::CloseToListen(false) => self.quick_listen(false),
             Confirm::Quit => {
-                self.may_close = true;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                self.bench.keeping.quit_answered = true;
+                if !self.quit_asks_next() {
+                    self.may_close = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
             }
             Confirm::CloseBench => self.close_bench_now(true),
         }

@@ -612,6 +612,30 @@ impl TimegrapherApp {
             || self.marks_unsaved()
     }
 
+    /// Ask before quitting about the next tab that would lose something and
+    /// has no answer yet, showing it: the one on show as ever, any other for
+    /// its changes alone, as its sound is offered back at the next start
+    /// (#4091). A take recording into its folder saves them as quitting stops
+    /// it. Returns whether it asks.
+    pub(super) fn quit_asks_next(&mut self) -> bool {
+        let shown = self.shown_at;
+        if self.bench.keeping.quit_answered || !self.needs_save_confirmation() {
+            let loses = |a: &mut Self| {
+                !a.bench.keeping.quit_answered
+                    && (a.marks_unsaved() || !a.streams() && a.metadata_unsaved())
+            };
+            let other = (0..self.bench_count())
+                .find(|&i| i != shown && self.with_bench(i, loses) == Some(true));
+            let Some(i) = other else {
+                return false;
+            };
+            self.show_bench(i);
+            self.watches_view.view = View::Bench;
+        }
+        self.confirm = Some(Confirm::Quit);
+        true
+    }
+
     /// Unsaved sound from Quick Listen goes without a question: listening
     /// again, opening a recording or quitting lets it go. Save keeps it. A
     /// take of a watch, or picking one, asks.
