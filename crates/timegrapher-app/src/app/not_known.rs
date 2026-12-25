@@ -106,12 +106,14 @@ impl TimegrapherApp {
     }
 
     /// Whether the card names none: its stand's isn't known or was knocked
-    /// from it in a test, the E-STOP stopped it part way, or the take opened never was in one
+    /// from it in a test, the E-STOP stopped it part way, the app asks
+    /// whether it matches its drawing (#3992), or the take opened never was in one
     /// ([`Self::opened_not_known`]) or is a run whose results can't be read.
     pub(super) fn names_no_position(&self) -> bool {
         self.position_not_known()
             || self.held_part_way()
             || self.held_lost()
+            || self.stand_asks() && !self.opened_position()
             || self.knocked()
             || self.run_lost()
             || self.bench.test.reserve_unread

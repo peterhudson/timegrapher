@@ -96,8 +96,11 @@ impl TimegrapherApp {
                 }
             }
             Some(0) => {
-                // Saved before: the rest goes to the same copy.
-                self.save_again();
+                // Saved before: the rest goes to the same copy. A run that
+                // keeps no sound is saved by ending it.
+                if !self.kept_run_ends() {
+                    self.save_again();
+                }
                 self.wait_for_kept();
                 if self.bench.keeping.saving.is_some() {
                     return; // asked again, or carried on, once it is written
@@ -123,7 +126,7 @@ impl TimegrapherApp {
 
     /// The question's first button: "Save…" where it may ask for a folder.
     fn save_button(&self, masks: bool) -> &'static str {
-        match masks || self.kept_waits() {
+        match masks || self.kept_running() || self.kept_waits() {
             true => "Save",
             false => "Save…",
         }
@@ -184,6 +187,8 @@ impl TimegrapherApp {
             && self.watch_takes_dir().is_some();
         if let Some(fault) = fault {
             fault.to_string()
+        } else if let Some(left) = self.rest_left_text() {
+            left
         } else if masks {
             "Changes to the masked stretches or positions haven't been saved to the \
              recording's session file and will be thrown away."
@@ -291,6 +296,8 @@ impl TimegrapherApp {
             " The take keeps all it has recorded.".to_string()
         } else if self.quick_unsaved() {
             " The Quick Listen sound hasn't been saved and will be thrown away.".to_string()
+        } else if let Some(left) = self.rest_left_text() {
+            format!(" {left}")
         } else if self.exit_keeps(false) {
             format!(" The {unsaved} of sound not saved is offered again at the next start.")
         } else if self.unsaved_s() > 0.0 {
@@ -399,8 +406,11 @@ impl TimegrapherApp {
             Confirm::CloseToListen(true) => self.new_take(NewTake::Listen, false),
             Confirm::CloseToListen(false) => self.quick_listen(false),
             Confirm::Quit => {
-                self.may_close = true;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                self.bench.keeping.quit_answered = Some(self.needs_save_confirmation());
+                if !self.quit_asks_next() {
+                    self.may_close = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
             }
             Confirm::CloseBench => self.close_bench_now(true),
         }
@@ -450,6 +460,29 @@ impl TimegrapherApp {
                 && (!need.started || parse_local_minute(&a.started).is_some()))
     }
 
+    /// The settings couldn't be read as the app opened (#4001): what it
+    /// opened on, and where the old file is. A sheet, since listening
+    /// clears the status bar's message, and before Set Up the Microphone,
+    /// which settings started afresh would ask for.
+    pub(super) fn settings_unread_dialog(&mut self, ctx: &egui::Context) {
+        let Some(said) = &self.settings_unread else {
+            return;
+        };
+        let mut ok = None;
+        theme::sheet(egui::Id::new("settings unread")).show(ctx, |ui| {
+            ui.set_width(360.0);
+            let title = "Your settings couldn't be read";
+            ui.label(RichText::new(title).font(theme::semibold(15.0)));
+            ui.add_space(4.0);
+            ui.label(said);
+            ui.add_space(8.0);
+            ok = theme::dialog_buttons(ui, &[DialogButton::new(Role::Default, "OK", "")]);
+        });
+        if ok.is_some() {
+            self.settings_unread = None;
+        }
+    }
+
     /// The window Open asks in, while it is open.
     /// Set Up the Microphone, at the first launch: which microphone, and
     /// its level set against the watch on the stand, in three numbered
@@ -460,6 +493,7 @@ impl TimegrapherApp {
         if !self.setup_sheet
             || self.bench.keeping.open_ask.is_some()
             || self.confirm.is_some()
+            || self.settings_unread.is_some()
             || self.mic_refused().is_some()
         {
             return;
@@ -548,8 +582,8 @@ impl TimegrapherApp {
     /// a longer reason from the system grows it.
     fn sheet_status(&self, ui: &mut egui::Ui) {
         let pal = theme::pal(ui);
-        let failure = match &self.message {
-            Some((m, true)) => Some(m.clone()),
+        let failure = match self.message_here() {
+            Some((m, true)) => Some(m),
             _ => self.bench.recording.meter.gain_error.clone(),
         };
         let listening = self.running() && self.bench.session.mic();
@@ -1219,7 +1253,7 @@ impl TimegrapherApp {
             .session
             .recording_fault()
             .map(|f| f.description());
-        let m = match (&fault, &self.message) {
+        let m = match (&fault, &self.message_here()) {
             (Some(fault), Some((message, true))) => {
                 let fault = plain_error(fault);
                 if message.starts_with(&fault) {

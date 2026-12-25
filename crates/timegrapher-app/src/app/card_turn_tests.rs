@@ -1669,3 +1669,169 @@ fn listening_is_late_only_while_sound_waits() {
     app.stop_listening();
     assert_eq!(app.late_s(), 0.0, "stopped");
 }
+
+/// A position picked just after the computer woke, while the gap rule
+/// still holds the sound to tell how much was lost: the turn, by hand or by
+/// the stand, is placed after the lost time and what came before the pick,
+/// and the Settle counts from there (#4003).
+#[test]
+fn a_pick_while_lost_time_is_worked_out_settles_after_it() {
+    use timegrapher_core::capture::{Block, Event};
+    for by_stand in [false, true] {
+        let log = Log::default();
+        open_fakes(&log);
+        let mut app = match by_stand {
+            true => idle(),
+            false => TimegrapherApp::with_devices(Vec::new(), None),
+        };
+        let dir =
+            std::env::temp_dir().join(format!("otg-pick-held-{by_stand}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        app.bench.recording.quick_listen = true;
+        app.reset_session(48_000, "held".into());
+        app.bench.session.set_settle_s(10.0);
+        app.bench.session.listen();
+        let info = app.info("held", 48_000, 16);
+        app.bench.session.recorder = Some(Recorder::start(&dir.join("live"), info).unwrap());
+        let tx = queued_capture(&mut app, &dir);
+        // 30 s heard, 20 s asleep, and 1 s heard since, still held.
+        let start = std::time::SystemTime::now() - Duration::from_secs(51);
+        let send = |k: u64| {
+            let at =
+                start + Duration::from_millis(20 * (k + 1) + if k < 1500 { 0 } else { 20_000 });
+            let samples = vec![0.0; 960];
+            tx.send(Event::Audio(Block { at, samples })).unwrap();
+        };
+        (0..1500).for_each(send);
+        while app.poll_for(Duration::from_secs(60)) > 0 {}
+        (1500..1550).for_each(send);
+        app.poll();
+        assert!(app.bench.recording.gaps.as_ref().unwrap().holds());
+        assert!((heard(&app) - 30.0).abs() < 1e-3);
+        app.pick_position(Position::CrownDown);
+        for k in 1550..3000 {
+            if k < 1625 {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            send(k);
+            app.poll();
+        }
+        while app.poll_for(Duration::from_secs(60)) > 0 {}
+        app.poll();
+        assert!((heard(&app) - 80.0).abs() < 1e-3, "{}", heard(&app));
+        assert_eq!(app.bench.take.position, Position::CrownDown);
+        let spans = app.engine_masked();
+        assert!(covers(spans.clone(), 30.0, 60.9), "{by_stand}: {spans:?}");
+        assert!(!covers(spans.clone(), 30.0, 66.0), "{by_stand}: {spans:?}");
+        drop(app);
+        std::fs::remove_dir_all(dir).ok();
+    }
+}
+
+/// While the app asks whether the stand matches its drawing, the card names
+/// no position and holds nothing, though the stand was known before: it is
+/// not yet where the card's turn goes (#3992).
+#[test]
+fn while_a_known_stand_asks_the_card_names_no_position() {
+    let log = Log::default();
+    open_fakes_unconfirmed(&log);
+    let (mut app, _gone) = listening("asks-known");
+    let id = app.station().stand.clone().unwrap();
+    app.stands.connected = Some(vec![found(&id)]);
+    app.stand_motion(&id).set_lost(false);
+    let now = Some(heard(&app));
+    app.pick_position(Position::CrownDown);
+    let began = Instant::now();
+    while app.asking_stand().is_none() {
+        assert!(began.elapsed() < Duration::from_secs(5), "never asked");
+        app.follow_card_turn_at(now);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(app.known_position_name(), "Not known");
+    assert_eq!(app.position_sub_line(), None);
+    // Over an opened take the card still names the take's position.
+    let mic = std::mem::take(&mut app.bench.session);
+    app.bench.session.replay();
+    assert!(app.stand_asks() && !app.names_no_position());
+    app.bench.session = mic;
+    app.stand_matches();
+    follow_until_let_go(&mut app, now);
+    assert_eq!(app.known_position_name(), "Crown Down");
+    let held = Some(position_card::HELD_LINE.to_string());
+    assert_eq!(app.position_sub_line(), held);
+}
+
+/// The E-STOP over a take opened from another position: the card doesn't
+/// say the take's is held, and All Clear names where the stand is (#3992).
+#[test]
+fn an_opened_takes_position_is_never_held_by_the_e_stop() {
+    crate::app::e_stop::tests::open_reads(None);
+    let mut app = paired(synthetic(20.0, 0.0));
+    let id = app.station().stand.clone().unwrap();
+    app.stands.connected = Some(vec![found(&id)]);
+    let motion = app.stand_motion(&id);
+    motion.starts(Some(&CorePosition::H9.into()));
+    motion.ended(true);
+    assert!(app.opened_position());
+    assert_ne!(app.shown_position(), Position::CrownDown);
+    app.e_stop();
+    assert_eq!(app.position_sub_line(), None);
+    assert_eq!(app.row_words(0).unwrap().at, "Crown Down");
+}
+
+/// What one station's bench says is led by its name on every other tab,
+/// and by none on its own (#3992).
+#[test]
+fn a_message_on_another_tab_names_its_station() {
+    let mut app = idle();
+    app.add_station();
+    app.add_bench(1).unwrap();
+    app.show_bench(0);
+    let here = |a: &TimegrapherApp| a.message_here().unwrap();
+    app.with_bench(1, |a| a.stand_error("The Positions Test stopped.".into()));
+    let stopped = "Station 2: The Positions Test stopped.";
+    assert_eq!(here(&app), (stopped.to_string(), true));
+    // Another station's save under it names its own.
+    app.done_msg("Saved.".into());
+    let both = format!("{stopped}\nStation 1: Saved.");
+    assert_eq!(here(&app), (both, true));
+    app.show_bench(1);
+    let own = "The Positions Test stopped.\nStation 1: Saved.";
+    assert_eq!(here(&app).0, own);
+    app.info_msg("Saved.".into());
+    assert_eq!(here(&app), ("Saved.".to_string(), false));
+    app.show_bench(0);
+    assert_eq!(here(&app).0, "Station 2: Saved.");
+    // Words that begin with the name say it once.
+    let crash = "Station 2 still records after a crash at 10:00.";
+    app.with_bench(1, |a| a.error(crash.into()));
+    assert_eq!(here(&app).0, crash);
+    // Renamed since, it is still its own tab's, and led by the new name.
+    app.info_msg("Saved.".into());
+    app.stations[0].name = "Bravo".into();
+    assert_eq!(here(&app).0, "Saved.");
+    app.show_bench(1);
+    assert_eq!(here(&app).0, "Bravo: Saved.");
+    // Its station removed, it names none; one before it removed, it follows.
+    app.message_from = Some(super::tabs::TabOf::default());
+    app.station_removed(0);
+    assert_eq!(app.message_from, None);
+    let mut second = super::tabs::TabOf::default();
+    second.station = 1;
+    app.message_from = Some(second);
+    app.station_removed(0);
+    assert_eq!(app.message_from, Some(super::tabs::TabOf::default()));
+}
+
+/// A take that couldn't be opened leaves no tab, so its error names none.
+#[test]
+fn a_take_that_doesnt_open_names_no_tab() {
+    let bad = std::env::temp_dir().join(format!("otg-bad-{}.wav", std::process::id()));
+    std::fs::write(&bad, b"no sound").unwrap();
+    let mut app = idle();
+    app.open_take_tab(bad.clone());
+    assert_eq!(app.bench_count(), 1);
+    let said = app.message_here().unwrap().0;
+    assert!(said.starts_with("Can't read "), "{said}");
+    std::fs::remove_file(bad).ok();
+}

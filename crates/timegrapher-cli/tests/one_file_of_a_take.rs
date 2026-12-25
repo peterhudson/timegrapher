@@ -156,3 +156,27 @@ fn long_says_all_that_was_left_out() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The one sound file of a take the app saved, whose session file lists
+/// the folder, reads as that take by its bare name as by a path (#4044).
+#[test]
+fn a_bare_file_name_is_read_as_its_take() {
+    let entry =
+        "settle_s = 0\n[[recording]]\nfile = \".\"\nposition = \"DU\"\nstart_s = 0\nend_s = 30\n";
+    let dir = take("bare", &[("a.wav", "60")], entry);
+    for name in ["a.wav", "./a.wav"] {
+        let analyze = doc(&dir, &["analyze", name, "--json"]);
+        let m = &analyze["take"]["readings"][0]["measurement"];
+        assert_eq!((&m["start_s"], &m["end_s"]), (&json!(0.0), &json!(30.0)));
+        for command in [
+            &["long", name, "--json", "--out", "out"][..],
+            &["series", name, "--json"],
+        ] {
+            let settings = &doc(&dir, command)["input"]["settings"];
+            assert_eq!(settings["stretches"], json!([[0.0, 30.0]]), "{command:?}");
+            let session = Path::new(".").join("session.toml");
+            assert_eq!(settings["take"], json!(session), "{command:?}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

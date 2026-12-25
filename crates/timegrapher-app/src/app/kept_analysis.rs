@@ -209,7 +209,7 @@ impl TimegrapherApp {
                          The test carries on, and its take is still kept when it ends."
                     );
                     applog::error(&m);
-                    self.message = Some((m, true));
+                    self.say(m, true);
                 }
                 self.bench.recording.kept_live.said = failed;
             }
@@ -302,6 +302,7 @@ impl TimegrapherApp {
     /// Every file of the recording but its sound, as the take keeps them:
     /// its session file saying it has no sound, and the test's results.
     fn kept_companions(&mut self) -> Result<NamedFiles, String> {
+        self.reserve_read_now();
         let mut manifest = self.take_manifest();
         manifest.audio = Some(false);
         let result = self
@@ -334,6 +335,21 @@ impl TimegrapherApp {
         k.run.is_some() && !self.running()
             || (k.writing.iter()).any(|(_, dir)| self.is_recording(dir))
             || (k.unwritten.iter()).any(|(u, _)| self.is_recording(&u.recording))
+    }
+
+    /// A run that keeps its analysis alone ends, if under way, as Stop Test
+    /// ends it, and its take goes in its watch, or in Unsorted Takes with
+    /// none picked. Returns whether there was one to end or to place.
+    pub(super) fn kept_run_ends(&mut self) -> bool {
+        let runs = self.kept_running() && self.running();
+        if runs {
+            self.stop_listening();
+        }
+        let asked = self.kept_running() && self.bench.test.test_keep.take().is_some();
+        if asked {
+            self.save_reserve();
+        }
+        runs || asked
     }
 
     /// Save, while [`Self::kept_waits`]: the write that failed is tried
@@ -784,6 +800,7 @@ impl TimegrapherApp {
         if self.moving_refuses(parent) {
             return;
         }
+        self.reserve_read_now();
         let mut manifest = self.take_manifest();
         manifest.audio = Some(false);
         let prepared = (|| -> Result<_, String> {

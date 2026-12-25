@@ -1251,7 +1251,7 @@ mod tests {
 
     /// A take of `sound` kept in 100 ms blocks, the listening holding each
     /// beat rate of `held` from its second on, `wait` between the blocks.
-    fn kept_held(sound: &[f32], held: &[(f64, u32)], wait: std::time::Duration) -> Stored {
+    fn kept_held(sound: &[f32], held: &[(f64, Option<u32>)], wait: std::time::Duration) -> Stored {
         let keeper = Keeper::start(KeepAs {
             sample_rate: 48_000,
             bytes_per_frame: 2,
@@ -1263,7 +1263,7 @@ mod tests {
         });
         for (i, b) in sound.chunks(4800).enumerate() {
             let at = i as f64 / 10.0;
-            keeper.held(held.iter().rev().find(|h| h.0 <= at).map(|h| h.1));
+            keeper.held(held.iter().rev().find(|h| h.0 <= at).and_then(|h| h.1));
             assert!(keeper.push(b));
             std::thread::sleep(wait);
         }
@@ -1283,17 +1283,20 @@ mod tests {
             audio::load(&paths[0]).unwrap().samples
         };
         let fast = std::time::Duration::ZERO;
-        let (after, held) = (sound(60.0), [(10.0, 14_400), (64.0, 21_600)]);
+        let (after, held) = (sound(60.0), [(10.0, Some(14_400)), (64.0, Some(21_600))]);
         let kept = kept_held(&after, &held, fast);
         assert_eq!(kept.log.bph, 21_600);
         let slow = kept_held(&after, &held, std::time::Duration::from_millis(3));
         assert!(kept_files(&kept) == kept_files(&slow), "its pace shows");
         // The rate held is what is read at, till a watch is heard at it.
-        let other = kept_held(&after, &[(0.0, 14_400)], fast);
+        let other = kept_held(&after, &[(0.0, Some(14_400))], fast);
         assert_eq!(other.log.bph, 14_400);
         let start = sound(0.0);
-        let with = kept_held(&start, &[(3.0, 21_600), (50.0, 14_400)], fast);
+        let with = kept_held(&start, &[(3.0, Some(21_600)), (50.0, Some(14_400))], fast);
         assert!(kept_files(&with) == kept_files(&kept_held(&start, &[], fast)));
+        // A rate held and then let go is held no more (Vernon 412).
+        let gone = kept_held(&start, &[(0.0, Some(14_400)), (5.0, None)], fast);
+        assert!(kept_files(&gone) == kept_files(&with));
         let _ = std::fs::remove_dir_all(dir);
     }
 

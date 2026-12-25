@@ -183,7 +183,12 @@ pub fn positions_listed(
             .flat_map(|r| text_report::conditions(&label(r.position), r.bph_set, &r.measurement)),
     );
     let run = crate::take::run_note(readings).map(String::from);
-    for n in notes.chain(ix.beat_error_note(label)).chain(run) {
+    let left_out = pf.left_out.map(String::from);
+    for n in notes
+        .chain(ix.beat_error_note(label))
+        .chain(left_out)
+        .chain(run)
+    {
         out += &line(&[n], sep);
     }
     if let Some(c) = earlier.and_then(|e| comparison(e, (figures, list), h.names, sep)) {
