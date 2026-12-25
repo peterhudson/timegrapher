@@ -3,11 +3,12 @@
 //! or with other masks (#4223): moved to a watch with another, say. The
 //! Watches list's row (#3691), the pane of a 24 hour half or a test of
 //! positions picked opened (#3696), and a 24 hour half's full-wind test
-//! (#4224) show these; the pane follows a lift angle picked on the Calibre
-//! card too (#4211).
+//! (#4224) show these; the pane follows a lift angle or beat rate picked on
+//! the Calibre card too (#4211, #4225).
 //! `positions-test.json` stays as the test wrote it.
 
 use super::*;
+use timegrapher_core::recorder;
 use timegrapher_core::take::{EntryError, EntrySettings};
 
 /// The results of the take opened, being read again for its pane.
@@ -43,7 +44,9 @@ pub(super) fn outdated(dir: &Path) -> bool {
     let lift = (full.lift_angle_deg).is_some_and(|l| l != now.amplitude.lift_deg);
     let bph = matches!((full.bph, now.bph), (Some(then), Some(now)) if then != now);
     let masked = (full.positions.iter().zip(&m.recordings)).any(|(k, e)| k.masked != e.masked);
-    lift || bph || masked || then.amplitude.escapement != now.amplitude.escapement
+    let auto = full.bph.is_some() && recorder::auto_picked(dir);
+    let escapement = then.amplitude.escapement != now.amplitude.escapement;
+    lift || bph || auto || masked || escapement
 }
 
 /// Note in `full` the masks session file `m` gives each of its positions,
@@ -88,28 +91,43 @@ pub(super) fn read_again(
     note_masks(&mut full, m);
     let now = &settings.stream.analysis;
     full.lift_angle_deg = Some(now.amplitude.lift_deg);
-    full.bph = now.bph.or(full.bph);
+    full.bph = match recorder::auto_picked(dir) {
+        true => None,
+        false => now.bph.or(full.bph),
+    };
     Ok(full)
 }
 
-/// [`read_again`] on the take's own settings, at `lift` where one is given.
-pub(super) fn read_own(dir: &Path, lift: Option<f64>) -> Result<guided::FullWind, String> {
+/// The lift angle and beat rate a take is on show at: none for the rate it
+/// opened with, on Auto, and none inside for Auto picked since.
+type At = (f64, Option<Option<u32>>);
+
+/// [`read_again`] on the take's own settings, `at` others where given.
+pub(super) fn read_own(dir: &Path, at: Option<At>) -> Result<guided::FullWind, String> {
     let (m, _) = read_manifest(dir)?.ok_or("it has no session file")?;
     let mut settings = library::own_settings(&m)?;
-    if let Some(lift) = lift {
-        settings.stream.analysis.amplitude.lift_deg = lift;
+    if let Some((lift, bph)) = at {
+        let a = &mut settings.stream.analysis;
+        a.amplitude.lift_deg = lift;
+        if let Some(bph) = bph {
+            timegrapher_core::set_rate::set(a, bph, None, None);
+        }
     }
-    read_again(dir, &m, &settings)
+    let mut full = read_again(dir, &m, &settings)?;
+    if let Some((_, Some(bph))) = at {
+        full.bph = bph;
+    }
+    Ok(full)
 }
 
 impl TimegrapherApp {
     /// Read the results of the take opened from `dir` again for its pane,
-    /// on a thread of their own, at `lift` where one is given.
-    pub(super) fn read_results_again(&mut self, dir: &Path, lift: Option<f64>) {
+    /// on a thread of their own, `at` a lift angle and beat rate where given.
+    pub(super) fn read_results_again(&mut self, dir: &Path, at: Option<At>) {
         let (tx, rx) = std::sync::mpsc::channel();
         let base = dir.to_path_buf();
         std::thread::spawn(move || {
-            let _ = tx.send(read_own(&base, lift));
+            let _ = tx.send(read_own(&base, at));
         });
         let dir = dir.to_path_buf();
         self.bench.results.bg.results_again = Some(ResultsAgain { dir, rx });
@@ -120,7 +138,7 @@ impl TimegrapherApp {
     pub(super) fn poll_results_again(&mut self) {
         use std::sync::mpsc::TryRecvError;
         let Some(r) = &self.bench.results.bg.results_again else {
-            return self.read_results_at_lift();
+            return self.read_results_as_on_show();
         };
         let read = match r.rx.try_recv() {
             Err(TryRecvError::Empty) => return,
@@ -131,38 +149,52 @@ impl TimegrapherApp {
         self.bench.results.bg.results_again = None;
         match read {
             Ok(full) => {
+                self.bench.results.bg.results_on_auto = full.bph.is_none();
                 self.bench.test.guided_saved = Some(full);
                 self.saved_test_wind(&dir);
-                // Another lift picked while they were read.
-                self.read_results_at_lift();
+                // Another lift or rate picked while they were read.
+                self.read_results_as_on_show();
             }
             Err(why) => self.error(format!("The test's results couldn't be read again: {why}")),
         }
     }
 
     /// Whether the opened take's results on show were read at another lift
-    /// angle than the take is on show at (#4211).
-    pub(super) fn results_at_old_lift(&self) -> bool {
-        let read_at = (self.bench.test.guided_saved.as_ref()).and_then(|f| f.lift_angle_deg);
-        self.take_on_show().is_some() && read_at.is_some_and(|l| l != self.bench.take.lift_deg)
+    /// angle (#4211) or beat rate (#4225) than the take is on show at.
+    pub(super) fn results_at_old_settings(&self) -> bool {
+        let Some(full) = self.bench.test.guided_saved.as_ref() else {
+            return false;
+        };
+        let take = &self.bench.take;
+        let lift = full.lift_angle_deg.is_some_and(|l| l != take.lift_deg);
+        let bph = match (full.bph, take.bph) {
+            (Some(then), Some(now)) => then != now,
+            (Some(_), None) => take.auto_picked,
+            (None, Some(_)) => self.bench.results.bg.results_on_auto,
+            (None, None) => false,
+        };
+        self.take_on_show().is_some() && (lift || bph)
     }
 
-    /// Read them again at that one, where they were.
-    fn read_results_at_lift(&mut self) {
-        if !self.results_at_old_lift() {
+    /// Read them again at those, where they were.
+    fn read_results_as_on_show(&mut self) {
+        if !self.results_at_old_settings() {
             return;
         }
         if let Some(take) = self.take_on_show() {
             let dir = take_dir(&take).unwrap_or(&take);
             self.bench.test.guided_saved = None;
-            self.read_results_again(dir, Some(self.bench.take.lift_deg));
+            let take = &self.bench.take;
+            let bph = (take.bph.is_some() || take.auto_picked).then_some(take.bph);
+            let at = (take.lift_deg, bph);
+            self.read_results_again(dir, Some(at));
         }
     }
 
     /// Whether the opened take's results are being read again, or about to
     /// be.
     pub(super) fn results_reading(&self) -> bool {
-        self.bench.results.bg.results_again.is_some() || self.results_at_old_lift()
+        self.bench.results.bg.results_again.is_some() || self.results_at_old_settings()
     }
 
     /// Whether they are, from a take in `root`: its sound is open.
@@ -321,7 +353,7 @@ pub(super) mod tests {
         app.poll();
         app.pick_lift(53.0);
         let at_53 = read(&mut app).expect("read again");
-        assert_eq!(at_53, read_own(&dir, Some(53.0)).unwrap());
+        assert_eq!(at_53, read_own(&dir, Some((53.0, None))).unwrap());
         assert_eq!(at_53.lift_angle_deg, Some(53.0));
         for (now, was) in at_53.positions.iter().zip(&mine.positions) {
             let (now, was) = (now.amplitude_deg.unwrap(), was.amplitude_deg.unwrap());
@@ -330,6 +362,67 @@ pub(super) mod tests {
         app.pick_lift(46.0);
         assert_eq!(read(&mut app).as_ref(), Some(&mine), "picked back");
         assert_eq!(kept(&dir).unwrap(), mine, "its file");
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// So does a beat rate picked, and Auto: a test taken at a rate its
+    /// watch doesn't beat at gets its figures (#4225).
+    #[test]
+    fn an_opened_tests_table_follows_a_beat_rate_picked() {
+        let dir = std::env::temp_dir().join(format!("otg-again-rate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut mine = finished(&dir);
+        mine.stops = (["DU", "DD"].iter())
+            .map(|p| {
+                timegrapher_core::session::Position::parse(p)
+                    .unwrap()
+                    .into()
+            })
+            .collect();
+        let right = mine.clone();
+        // As it was taken: at 28800, with no figures.
+        mine.bph = Some(28_800);
+        mine.positions = ["DU", "DD"].map(kept_row).to_vec();
+        std::fs::write(dir.join(guided::RESULTS_FILE), mine.to_json()).unwrap();
+        let manifest = dir.join(timegrapher_core::take::MANIFEST);
+        let wrong = session(46.0, &["DU", "DD"]).replace("21600", "28800");
+        std::fs::write(&manifest, wrong).unwrap();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.open_recording(&dir, false);
+        let read = |app: &mut TimegrapherApp| {
+            let began = Instant::now();
+            while app.results_reading() || app.bench.recording.batch.is_some() {
+                assert!(began.elapsed().as_secs() < 300, "never read");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                app.poll();
+            }
+            app.positions_saved().cloned()
+        };
+        assert_eq!(read(&mut app).as_ref(), Some(&mine), "as the test kept it");
+        app.pick_bph(Some(21_600));
+        assert_eq!(read(&mut app).as_ref(), Some(&right));
+        app.pick_bph(None);
+        let auto = read(&mut app).expect("read again");
+        assert_eq!(auto.bph, None);
+        for (now, set) in auto.positions.iter().zip(&right.positions) {
+            let (now, set) = (now.rate_s_per_day.unwrap(), set.rate_s_per_day.unwrap());
+            assert!((now - set).abs() < 0.5, "{set} {now}");
+        }
+        // Auto kept in the take: opened again, its table is Auto's.
+        let json = r#"{"lift_deg": 46.0, "bph": 28800}"#;
+        std::fs::write(dir.join("session.json"), json).unwrap();
+        let pick = library::TakePick {
+            bph: Some(None),
+            ..Default::default()
+        };
+        library::keep_take_pick(&dir, &pick, &Default::default()).unwrap();
+        app.open_recording(&dir, false);
+        assert_eq!(read(&mut app), Some(auto));
+        // Then a rate that can't be kept.
+        app.pick_bph(Some(28_800));
+        let wrong = read(&mut app).expect("read again");
+        assert_eq!(wrong.bph, Some(28_800), "a rate picked after Auto");
         drop(app);
         let _ = std::fs::remove_dir_all(&dir);
     }

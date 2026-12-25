@@ -1470,7 +1470,7 @@ fn a_position_with_no_saved_reading_keeps_no_listened_figure() {
 }
 
 /// A test like `t` ended whole, with no beat to read its stops by.
-fn unread(t: Test) -> Test {
+pub(super) fn unread(t: Test) -> Test {
     let mut t = t.timed(1.0, 2.0);
     for i in 0..t.order().len() {
         t.tick(4.0 * i as f64);

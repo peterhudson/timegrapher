@@ -888,10 +888,13 @@ passes drops to the app (Windows, macOS and X11; not Wayland).
 However it is opened, a watch's take opens as that watch's, whichever was
 picked in Watches: the bar, the cards and Watches change to it, and a
 calibre, lift angle or beat rate set then goes to it and to no other
-(#3662). A lift angle picked on the card is written to the take's
-`session.toml` too, so it reopens and lists with it (#4190). The table of a
-test kept in it is read again at that lift too, "Reading the take…"
-meanwhile (#4211). One in Unsorted Takes opens there. A recording that isn't
+(#3662). A lift angle, beat rate (Auto too) or calibre picked on the card is
+written to the take's `session.toml` too, so it reopens and lists with it
+(#4190, #4225); its `session.json` then says that a beat rate was set, or
+Auto. A take `timegrapher record` made is in a session folder that lists it:
+that folder's `session.toml` and its other takes' get the pick too. The table of a
+test kept in it is read again at that lift or beat rate too, "Reading the
+take…" meanwhile (#4211). One in Unsorted Takes opens there. A recording that isn't
 in the watches leaves the watch picked as it was, to be kept in it (#1966),
 or with **Just Open It** picks none; nothing set on the cards is saved to a
 watch.
@@ -3830,7 +3833,9 @@ says why as Listen starts, and so does the hover on "Not saved" (#3844). The Wat
     (beta)"), and its lift angle shows on the card and is set just as a
     lever's is. Its hovers and `timegrapher calibres` say how its takes
     are read (the beat error is the unlock's alone; the amplitude is an
-    estimate). A pin lever or detent calibre is not measured yet: "Not
+    estimate). The Positions table, the saved CSV of a test and
+    `timegrapher session` say once, under the figures, that the amplitude
+    is an estimate, in the Amplitude card's words (#4226). A pin lever or detent calibre is not measured yet: "Not
     supported yet" stands in its menu line, in the table's Lift Angle
     column and on the card in place of Lift, and its hover says
     Open Timegrapher measures Swiss lever escapements only (#1872, #2331).

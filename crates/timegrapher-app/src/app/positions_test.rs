@@ -404,6 +404,7 @@ impl TimegrapherApp {
             .and_then(|t| guided::FullWind::from_json(&t).ok())
             .filter(|f| f.against.is_some() || !f.stops.is_empty());
         self.bench.results.bg.results_again = None;
+        self.bench.results.bg.results_on_auto = false;
         if self.bench.test.guided_saved.is_some() && results_again::outdated(dir) {
             self.bench.test.guided_saved = None;
             self.read_results_again(dir, None);
@@ -944,7 +945,7 @@ impl TimegrapherApp {
             .test
             .guided_saved
             .as_ref()
-            .filter(|_| self.bench.test.guided.is_none() && !self.results_at_old_lift())
+            .filter(|_| self.bench.test.guided.is_none() && !self.results_at_old_settings())
     }
 
     /// An opened take's six positions as the pane's This Take shows them,
