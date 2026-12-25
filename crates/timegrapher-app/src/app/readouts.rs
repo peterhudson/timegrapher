@@ -743,7 +743,15 @@ impl TimegrapherApp {
         if let Some(r) = r {
             // Another watch's beats, heard at another rate (#3450).
             let other = r.other_rate().filter(|_| !self.cards_masked());
-            return no_beat(r).then(|| wait_words(other.unwrap_or(quiet)));
+            // Listening, this one's at another rate than the one set: no
+            // wait, as on the strip (#4059).
+            return no_beat(r).then(|| match self.set_rate_wrong(r) {
+                Some((heard, to_do)) => {
+                    let read_at = r.bph.unwrap_or_default();
+                    (Wait::OtherRate { heard, read_at }.title(), to_do)
+                }
+                None => wait_words(other.unwrap_or(quiet)),
+            });
         }
         // A masked moment says so, not a settle counted inside it (Walter
         // 260 on #3302), live and still held too (#3821).
@@ -789,6 +797,26 @@ impl TimegrapherApp {
             _ => None,
         });
         named.or_else(|| self.other_rate_wanted().map(|_| measure::Wait::Analysing))
+    }
+
+    /// While listening, the beat rate the reading `r` heard where it isn't
+    /// the one set, and what to do: waiting won't read the watch (#3743).
+    /// None at a moment nothing is read, masked or in no known position.
+    fn set_rate_wrong(&self, r: &LiveReading) -> Option<(u32, String)> {
+        let heard = r.caveats.iter().find_map(|c| match *c {
+            Caveat::SetRateDisagrees { heard } => Some(heard),
+            _ => None,
+        });
+        let reads = self.running() && !self.cards_masked() && !self.cards_not_known();
+        let heard = heard.filter(|_| reads)?;
+        let to_do = match self.kept_running() {
+            true => RATE_KEPT.to_string(),
+            false => format!(
+                "To read it, set the beat rate to {heard} on the Calibre card, or check \
+                 that the right watch is picked there."
+            ),
+        };
+        Some((heard, to_do))
     }
 
     /// Whether the moment the cards show is masked: the strip's newest
@@ -2472,7 +2500,11 @@ impl TimegrapherApp {
         &self,
         reading: Option<&LiveReading>,
     ) -> (String, String, Option<String>) {
-        if let Some((title, text)) = reading.and_then(|r| self.waiting(Some(r))) {
+        let named = reading.and_then(|r| self.set_rate_wrong(r));
+        // A stretch with no beat at the rate set is no wait once another is
+        // named (#4059).
+        let waits = reading.filter(|_| named.is_none());
+        if let Some((title, text)) = waits.and_then(|r| self.waiting(Some(r))) {
             return (title, text, None);
         }
         if let Some(w) = self.rate_named() {
@@ -2483,22 +2515,7 @@ impl TimegrapherApp {
             no_regular_beat,
         );
         let hover = reading.and_then(no_watch_why);
-        let named = reading.and_then(|r| {
-            r.caveats.iter().find_map(|c| match c {
-                Caveat::SetRateDisagrees { heard } => Some(*heard),
-                _ => None,
-            })
-        });
-        // Waiting won't read a watch at another rate than the one set
-        // (#3743).
-        let below = match named.filter(|_| self.running()) {
-            Some(_) if self.kept_running() => RATE_KEPT.to_string(),
-            Some(heard) => format!(
-                "To read it, set the beat rate to {heard} on the Calibre card, or check \
-                 that the right watch is picked there."
-            ),
-            None => no_watch_below(self.running()).to_string(),
-        };
+        let below = named.map_or_else(|| no_watch_below(self.running()).to_string(), |n| n.1);
         (line, below, hover)
     }
 

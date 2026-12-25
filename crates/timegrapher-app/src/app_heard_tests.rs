@@ -828,3 +828,61 @@ fn a_silence_in_a_take_that_hears_a_watch_names_no_rate() {
     assert_eq!(said.as_deref(), Some("No Beats Heard"));
     let _ = std::fs::remove_dir_all(base);
 }
+
+/// Listening at another beat rate than the watch's, once that rate is named
+/// the strip and the cards say so with what to do, never that no beats are
+/// heard yet; a masked moment still says Masked (#4059).
+#[test]
+fn a_rate_named_while_listening_is_never_said_unheard() {
+    use timegrapher_core::capture::{Block, Event};
+    use timegrapher_core::measure::Wait;
+    let base = std::env::temp_dir().join(format!("tg-rate-named-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let cfg = SynthConfig {
+        bph: 28_800,
+        duration_s: 45.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.put_bph(Some(21_600));
+    app.reset_session(48000, "listening".into());
+    app.bench.session.listen();
+    let tx = super::tests::queued_capture(&mut app, &base);
+    let (mut named, mut beatless) = (0, 0);
+    for (k, samples) in audio.samples.chunks(48_000).enumerate() {
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(3 + k as u64);
+        let samples = samples.to_vec();
+        tx.send(Event::Audio(Block { samples, at })).unwrap();
+        while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+        let limits = app.status_limits();
+        let Some(r) = app.card_reading().filter(|r| !r.watch_heard) else {
+            continue;
+        };
+        if !limits.iter().any(|(short, _)| short == "28800 bph heard") {
+            continue;
+        }
+        named += 1;
+        let (line, to_do, _) = app.no_watch_words(Some(&r));
+        assert_eq!(
+            line, "Heard at 28800 bph, not at the beat rate set",
+            "{k} s"
+        );
+        assert!(to_do.starts_with("To read it, set the beat rate to 28800"));
+        let (title, _) = app.cards_unheard().expect("words for the figures");
+        assert_ne!(title, Wait::NoBeats.title(), "{k} s");
+        beatless += usize::from(r.no_beat());
+    }
+    assert!(
+        named > 5 && beatless > 0,
+        "{named} named, {beatless} beatless"
+    );
+    let end = app.strip_end_s();
+    app.put_masked(vec![(end - 1.0, end + 1.0)]);
+    let mut r = app.card_reading().unwrap_or_else(|| panic!("a reading"));
+    (r.beats_used, r.finding_beat) = (0, false);
+    r.caveats = vec![Caveat::SetRateDisagrees { heard: 28_800 }];
+    assert_eq!(app.no_watch_words(Some(&r)).0, Wait::Masked.title());
+    let _ = std::fs::remove_dir_all(base);
+}
