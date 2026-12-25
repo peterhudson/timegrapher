@@ -136,6 +136,7 @@ pub(crate) fn find(
     let fs = f64::from(read.sample_rate);
     let mut left = may_lock(feed, pieces(&silent(read), fs), fs, &cfg.analysis)?;
     let mut out: Vec<OtherRate> = Vec::new();
+    let live = crate::live::LiveConfig::default();
     let all = left.clone();
     // Where the sound read for a watch ended, and its rate.
     let mut tried: Vec<(usize, u32)> = Vec::new();
@@ -154,13 +155,20 @@ pub(crate) fn find(
                 continue;
             };
             let since_s = since as f64 / fs;
-            // The end of a watch already found, locked on to again.
-            let again = |o: &OtherRate| o.bph == bph && o.from_s <= since_s && since < o.end(fs);
+            // A watch already found, locked on to again: a lock is of the
+            // window of sound from there on.
+            let to_s = since_s + live.window_s;
+            let again = |o: &OtherRate| o.bph == bph && o.from_s < to_s && since < o.end(fs);
             if let Some(o) = out.iter().find(|o| again(o)) {
                 left.extend(p.after(o, fs));
+                left.extend(p.before(o, fs));
                 continue;
             }
             let to = heard_to(&all, p, bph);
+            // No further than a watch already named after it.
+            let on = |o: &OtherRate| (o.from_s * fs) as usize;
+            let next = out.iter().map(on).filter(|&f| f > since).min();
+            let to = next.map_or(to, |f| f.min(to));
             if tried.contains(&(to, bph)) || out.iter().any(|o| p.within(o, fs)) {
                 continue;
             }
@@ -172,12 +180,22 @@ pub(crate) fn find(
             if out.iter().all(|x| follows(x, &o) || follows(&o, x)) {
                 left.retain(|p| !p.within(&o, fs));
                 left.extend(p.after(&o, fs));
+                left.extend(p.before(&o, fs));
                 out.push(o);
                 at_once = 1;
             }
         }
     }
     out.sort_by(|a, b| a.from_s.total_cmp(&b.from_s));
+    // One watch found in two turns is one: less than a pass of live's
+    // between them.
+    out.dedup_by(|b, a| {
+        let one = a.bph == b.bph && b.from_s - a.to_s < live.update_s;
+        if one {
+            a.to_s = a.to_s.max(b.to_s);
+        }
+        one
+    });
     // Read on into the next watch, one ends where that one starts.
     for i in 1..out.len() {
         out[i - 1].to_s = out[i - 1].to_s.min(out[i].from_s);
@@ -226,6 +244,17 @@ impl Piece {
         left.listen.0 = o.end(fs);
         let left_s = left.listen.1 as f64 / fs - o.to_s;
         (left_s >= SHORT_SPAN_S).then_some(left)
+    }
+
+    /// This piece listened to up to the start of `o`, where
+    /// [`SHORT_SPAN_S`] or more is left and that is less than it was: Auto
+    /// locks on to the watch heard longest in a piece, and another can come
+    /// before it (Norm 268 on #4151).
+    fn before(&self, o: &OtherRate, fs: f64) -> Option<Piece> {
+        let mut left = self.clone();
+        left.listen.1 = (o.from_s * fs) as usize;
+        let left_s = o.from_s - left.listen.0 as f64 / fs;
+        (left.listen.1 < self.listen.1 && left_s >= SHORT_SPAN_S).then_some(left)
     }
 
     /// Whether `o` leaves no part of it long enough to name.

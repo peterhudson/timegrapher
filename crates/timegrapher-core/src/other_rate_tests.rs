@@ -885,3 +885,40 @@ fn a_lead_after_another_watch_counts_its_noise_alone() {
     assert!((lead(&m) - (all - 30.0)).abs() < 1e-9, "{:?}", m.caveats);
     assert_eq!(named(&m), [(21_600, 0.0, 30.0)]);
 }
+
+/// A watch put on for less time than the one after it is named too: Auto
+/// locks on to the longer one first (Norm 268 on #4151). Felix 89's rows,
+/// and one at real watches' rates.
+#[test]
+fn a_shorter_watch_before_a_longer_one_is_named() {
+    for on in [
+        &[(21_600, 12.0), (25_200, 30.0)][..],
+        &[(18_000, 14.0), (36_000, 14.0)],
+        &[(18_000, 20.0), (36_000, 20.0)],
+        &[(21_600, 20.0), (18_000, 20.0), (36_000, 20.0)],
+    ] {
+        let mut x = watch(28_800, 58.0, A, 1);
+        let mut named = Vec::new();
+        for (&(bph, s), seed) in on.iter().zip(2..) {
+            let from = x.len() as f64 / f64::from(FS);
+            x.extend(watch(bph, s, B, seed));
+            named.push((bph, from, from + s));
+        }
+        x.extend(watch(28_800, 56.0, A, 9));
+        finds(&heard(&x).other_rates, &named);
+    }
+}
+
+/// A watch that fades is named once, though its loud part is found before
+/// its faint one.
+#[test]
+fn a_second_watch_that_fades_is_named_once() {
+    let mut x = watch(28_800, 60.0, A, 1);
+    for (s, snr_db, seed) in [(14.0, 5.0, 2), (30.0, 20.0, 3)] {
+        x.extend(weaker(21_600, s, snr_db, seed));
+    }
+    x.extend(watch(28_800, 60.0, A, 4));
+    let named = heard(&x).other_rates;
+    assert_eq!(named.len(), 1, "{named:?}");
+    assert_eq!(named[0].bph, 21_600);
+}
