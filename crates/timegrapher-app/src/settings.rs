@@ -258,9 +258,10 @@ pub struct PaneSettings {
     /// Read leniently ([`kept`]): a layout this build can't read (one
     /// holding a later build's pane) is none, the default layout, and
     /// never costs the rest of the settings (#3075).
-    #[serde(deserialize_with = "kept")]
+    #[serde(deserialize_with = "kept", serialize_with = "tiles_in_order")]
     pub panes: Option<egui_tiles::Tree<Pane>>,
     /// The rows and columns of `panes` whose divider was dragged by hand.
+    #[serde(serialize_with = "tiles_in_order")]
     pub panes_dragged: Vec<egui_tiles::TileId>,
     /// The version of the layout in `panes`: an older one is replaced by
     /// the default.
@@ -283,6 +284,21 @@ fn kept<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
 ) -> Result<Option<T>, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
     Ok(serde_json::from_value(value).ok())
+}
+
+/// A layout's tree, or its list of tiles, with the tiles a set holds (the
+/// panes hidden or dragged) by number: a set's own order is another at each
+/// start, and the same settings are to be the same text (#4292).
+fn tiles_in_order<S: serde::Serializer>(tiles: &impl Serialize, s: S) -> Result<S::Ok, S::Error> {
+    let mut kept = serde_json::to_value(tiles).map_err(serde::ser::Error::custom)?;
+    let set = match kept.is_array() {
+        true => Some(&mut kept),
+        false => kept.pointer_mut("/tiles/invisible"),
+    };
+    if let Some(set) = set.and_then(|s| s.as_array_mut()) {
+        set.sort_by_key(|tile| tile.as_u64());
+    }
+    kept.serialize(s)
 }
 
 /// [`kept`], with the type's own default where this build can't read it
