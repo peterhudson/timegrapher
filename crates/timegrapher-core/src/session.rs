@@ -3473,6 +3473,23 @@ mod reading_coverage_tests {
         }
     }
 
+    /// A steady watch whose beats jump 3 ms across a gap every 40 s runs at
+    /// one rate, not two: the windows over the gaps, which would read 26 s/d
+    /// slow, are no level of it (#3936, Vernon 412).
+    #[test]
+    fn windows_over_count_gaps_are_no_second_rate_level() {
+        let mut log = long_log(12);
+        for from_s in (0..18).map(|i| 24.5 + 40.0 * i as f64) {
+            log.beats
+                .retain(|b| !(from_s..from_s + 1.2).contains(&b.time));
+            for b in log.beats.iter_mut().filter(|b| b.time > from_s) {
+                b.time += 0.003;
+            }
+        }
+        let states = measure(&log, None, 0.0, 720.0).rate_states;
+        assert!(states.fitted && !states.two_levels, "{states:?}");
+    }
+
     /// A 10 s reading with a gap in it gives no rate, as no 10 s run of
     /// beats is there to fit, and says none of its windows gave one; the
     /// watch is still heard, so its amplitude stands. One with 10 s clear

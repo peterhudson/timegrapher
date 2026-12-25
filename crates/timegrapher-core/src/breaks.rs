@@ -1359,6 +1359,50 @@ mod tests {
         assert!((f[0].1 - 0.6).abs() < 1e-6, "{f:?}");
     }
 
+    /// A rise is told from the least late block of the clock log's last
+    /// line, as the recorder logs it, not from the block that line fell
+    /// due at (#3923), and only from that line's: 0.1 s blocks, the lines
+    /// at about 3, 13 and 23 s.
+    #[test]
+    fn a_rise_is_told_from_the_least_late_block_of_the_last_line() {
+        let t0 = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        let breaks = |late: &dyn Fn(usize) -> f64| -> Vec<(usize, f64)> {
+            let mut w = GapWatch::new(1_000);
+            let (mut n, mut found) = (0, Vec::new());
+            for k in 0..350 {
+                let at = 0.1 * (k + 1) as f64 + late(k);
+                for l in w.push(Block {
+                    samples: vec![0.0; 100],
+                    at: t0 + std::time::Duration::from_secs_f64(at),
+                }) {
+                    match l {
+                        Live::Block(_) => n += 1,
+                        Live::Break(g) => found.push((n, g)),
+                        l => panic!("{l:?}"),
+                    }
+                }
+            }
+            found
+        };
+        // Every block 0.3 s late from 10 to 15 s, the 13 s line's too, then
+        // 0.6 s lost: a break of all of it, though 0.3 s past that block.
+        let f = breaks(&|k| match k {
+            100..150 => 0.3,
+            150.. => 0.6,
+            _ => 0.0,
+        });
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!(f[0].0 == 150 && (f[0].1 - 0.6).abs() < 1e-6, "{f:?}");
+        // 0.3 s lost at 5 s and at 24 s, a whole line between: neither is
+        // a break, and they don't add up.
+        let f = breaks(&|k| match k {
+            50..240 => 0.3,
+            240.. => 0.6,
+            _ => 0.0,
+        });
+        assert!(f.is_empty(), "{f:?}");
+    }
+
     #[test]
     fn sound_the_input_dropped_is_a_break_however_short() {
         // Blocks of 0.1 s at 48 kHz arriving on time, and `lost` frames
