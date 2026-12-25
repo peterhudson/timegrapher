@@ -19,8 +19,11 @@ name: CI
 # (.github/ci/changes.py). Pushes to main always run everything.
 #
 # A draft pull request runs none of that: each push to a draft runs one
-# quick Linux job, `quick (ubuntu-24.04)` (fmt, clippy and the core crate's
+# quick Linux job, `quick (ubuntu-24.04 1/2)` (fmt, clippy and the core crate's
 # tests but its heaviest, which the full suite runs: the job's last step).
+# When only the app or the MCP server changes and the app's tests are among
+# those to run, they are shared between it and `quick (ubuntu-24.04 2/2)`,
+# which otherwise ends in seconds.
 # None of the eight required checks passes there: mcp-renderer
 # reports "skipped", and the other seven are matrix jobs, which GitHub
 # never makes when skipped, so it shows them as expected. GitHub never merges a draft, so that lets no merge through. The
@@ -554,11 +557,17 @@ jobs:
   # top): what most often fails first, on one Linux runner, while the
   # reviews go on. It tests core, or a narrow run's packages. Not a
   # required check, and never run off a draft.
+  # The app's tests take 36 minutes on one runner, 46 with the build
+  # (25 Dec, #4233), so two run half of them each (changes.py --quick).
   # It builds as Linux's test build does (same toolchain and CARGO_*
   # settings), so it restores their rust cache; it saves none, as the
   # repository's caches sit near GitHub's 10 GB limit.
   quick:
-    name: quick (ubuntu-24.04)
+    name: quick (ubuntu-24.04 ${{ matrix.part }}/2)
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     needs: mode
     if: ${{ needs.mode.outputs.quick == 'true' }}
     runs-on: ubuntu-24.04
@@ -577,14 +586,18 @@ jobs:
       - name: Full or light run
         id: changes
         shell: bash
-        run: python3 .github/ci/changes.py "${{ github.event_name }}" HEAD^1 HEAD | tee -a "$GITHUB_OUTPUT"
+        run: python3 .github/ci/changes.py "${{ github.event_name }}" HEAD^1 HEAD --quick ${{ matrix.part }} | tee -a "$GITHUB_OUTPUT"
       - name: Release CI gate tests (offline)
+        if: matrix.part == 1
         run: python3 -m unittest discover -s .github/scripts -p 'test_release_ci_gate.py' -v
       - name: CI watchdog tests (offline)
+        if: matrix.part == 1
         run: python3 -m unittest discover -s .github/watchdog -p 'test_ci_watchdog.py' -v
       - name: Packaging script tests (offline)
+        if: matrix.part == 1
         run: python3 -m unittest discover -s packaging -p 'test_*.py' -v
       - name: Light-run rule tests (offline)
+        if: matrix.part == 1
         run: python3 -m unittest discover -s .github/ci -p 'test_*.py' -v
       - uses: dtolnay/rust-toolchain@stable
         if: steps.changes.outputs.full != 'false'
@@ -600,9 +613,9 @@ jobs:
         if: steps.changes.outputs.full != 'false'
         run: .github/ci/apt-install.sh libasound2-dev
       - run: cargo fmt --check
-        if: steps.changes.outputs.full != 'false'
+        if: matrix.part == 1 && steps.changes.outputs.full != 'false'
       - run: cargo clippy --locked --all-targets ${{ steps.changes.outputs.packages }} -- -D warnings
-        if: steps.changes.outputs.full != 'false'
+        if: matrix.part == 1 && steps.changes.outputs.full != 'false'
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
         if: steps.changes.outputs.full != 'false'
         with:
@@ -616,7 +629,7 @@ jobs:
         # them, quick's core tests took 26.7 of the job's 28.2 minutes on
         # #2696), and the tests named `_on_main`, which run on main only
         # (#3207).
-        run: cargo nextest run --locked --release --no-fail-fast --profile pr-off-linux ${{ steps.changes.outputs.packages || '-p timegrapher-core' }}
+        run: cargo nextest run --locked --release --no-fail-fast --profile pr-off-linux ${{ steps.changes.outputs.packages || '-p timegrapher-core' }} ${{ steps.changes.outputs.partition }}
 
   # The public corpus's takes (docs/developer/regress.md), read three ways side by
   # side, each in its own job so none waits for another:
