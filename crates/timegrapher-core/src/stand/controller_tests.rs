@@ -1923,12 +1923,12 @@ fn a_servo_that_does_not_read_as_before_is_not_moved() {
     }
 }
 
-/// A servo that sags as its turns are forgotten, within the rest a move
+/// A servo that sags all through its forget, within the rest a move
 /// allows it, goes on.
 #[test]
 fn a_sag_while_forgetting_is_no_lost_frame() {
     let bus = sim(1000);
-    bus.bus().set_sag(ROTATION, 20, 7);
+    bus.bus().set_sag(ROTATION, 20, 2);
     let mut raw = Bus::new(bus.clone());
     raw.set_torque(ROTATION, Torque::On).unwrap();
     raw.set_torque(ROTATION, Torque::Off).unwrap();
