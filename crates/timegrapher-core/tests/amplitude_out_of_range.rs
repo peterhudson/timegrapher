@@ -487,6 +487,13 @@ fn an_unlock_too_faint_is_worded_with_its_counts() {
              noise, and only 5 of 75 windows read both sides, under the 10% an amplitude needs."
         )
     );
+    // Live, three windows are the floor where the share isn't (Norm 262 on
+    // #4198).
+    let live = of(8, 1, 9).long(None).unwrap();
+    assert!(
+        live.ends_with("only 1 of 9 windows read both sides, under the 3 an amplitude needs."),
+        "{live}"
+    );
     assert_eq!(
         of(1, 0, 1).long(None).as_deref(),
         Some(

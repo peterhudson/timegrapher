@@ -906,6 +906,18 @@ fn out_of_range_short(lift_deg: f64) -> String {
     )
 }
 
+/// The floor that withholds an amplitude of `both` windows read on both
+/// sides, in a span of `n`: "under the 10% an amplitude needs", or a live
+/// reading's few (`live::figures`), "under the 3 an amplitude needs".
+fn under_what_it_needs(both: usize, n: usize) -> String {
+    let floor = if crate::confidence::too_few_windows(both, n) {
+        format!("{:.0}%", crate::confidence::MIN_WINDOW_SHARE * 100.0)
+    } else {
+        crate::confidence::MIN_VALUES.to_string()
+    };
+    format!("under the {floor} an amplitude needs")
+}
+
 /// [`Caveat::AmplitudeOutOfRange`] as a sentence, at the lift angle
 /// `lift_deg` where known (#2578; Norm 60 on #2625 for a few windows read
 /// on both sides).
@@ -920,18 +932,9 @@ fn out_of_range_text(c: OutOfRange, lift_deg: Option<f64>) -> String {
     let both = match c.two_sided {
         0 => "no window read both sides inside it".to_string(),
         k => {
-            let few = crate::confidence::too_few_windows(k, c.windows_in_span);
-            let needs = if few {
-                format!(
-                    "under the {:.0}%",
-                    crate::confidence::MIN_WINDOW_SHARE * 100.0
-                )
-            } else {
-                // A live reading's few (`live::figures`).
-                format!("under the {}", crate::confidence::MIN_VALUES)
-            };
+            let needs = under_what_it_needs(k, c.windows_in_span);
             format!(
-                "only {k} of {} windows read both sides inside it, {needs} an amplitude needs",
+                "only {k} of {} windows read both sides inside it, {needs}",
                 c.windows_in_span
             )
         }
@@ -1064,9 +1067,9 @@ fn unlock_too_faint_text(c: UnlockTooFaint) -> String {
     let both = match c.two_sided {
         0 => "no window read both sides".to_string(),
         k => format!(
-            "only {k} of {n} window{} read both sides, under the {:.0}% an amplitude needs",
+            "only {k} of {n} window{} read both sides, {}",
             plural(n),
-            crate::confidence::MIN_WINDOW_SHARE * 100.0
+            under_what_it_needs(k, n)
         ),
     };
     format!(
