@@ -860,6 +860,30 @@ fn a_masked_stretch_is_cut_like_a_break() {
     assert_eq!(a.reading_at(90.0, 60.0).span_s, before.span_s);
 }
 
+/// A settling is left out as a mask is, but only what was masked by hand
+/// is called masked (#2182).
+#[test]
+fn only_a_mask_by_hand_is_called_masked() {
+    let mut log = viewer_phase_log(10.0, 200.0);
+    log.jumps.clear();
+    let read = |by_hand: &[(f64, f64)], holes: &[(f64, f64)]| {
+        let mut a = LiveAnalyzer::from_log(log.clone(), LiveConfig::default());
+        a.set_masked_and_holes(by_hand, holes);
+        let r = a.reading_at(90.0, 60.0);
+        let masked = r.caveats.iter().find_map(|c| match c {
+            Caveat::Masked { seconds } => Some(*seconds),
+            _ => None,
+        });
+        (a.masked().to_vec(), r.rate_s_per_day, r.span_s, masked)
+    };
+    let (settle, hand) = ((55.0, 75.0), (78.0, 83.0));
+    let all = read(&[settle, hand], &[]);
+    let one = read(&[hand], &[settle]);
+    assert_eq!((&one.0, one.1, one.2), (&all.0, all.1, all.2));
+    assert_eq!((one.3, all.3), (Some(5.0), Some(25.0)));
+    assert_eq!(read(&[], &[settle]).3, None);
+}
+
 /// A reading is whole only when its averaging time reaches into no
 /// cut and each 2 s of it holds a beat.
 #[test]

@@ -57,7 +57,7 @@ fn a_take(test: &str, name: &str) -> PathBuf {
 }
 
 /// Read the take on show whole.
-fn read_whole(app: &mut TimegrapherApp) {
+pub(super) fn read_whole(app: &mut TimegrapherApp) {
     let t = Instant::now();
     while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
         app.poll();

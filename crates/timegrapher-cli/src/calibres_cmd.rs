@@ -349,6 +349,7 @@ fn print_one(cat: &Catalog, e: Entry) {
             Origin::Shipped => "table",
             Origin::User => "you",
             Origin::Counts => "counts",
+            Origin::BeatRate => "beat rate",
             Origin::Unknown => "",
         };
         let mut line = format!("  {:<16} {period}  {from}", s.name);

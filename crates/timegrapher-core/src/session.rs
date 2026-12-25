@@ -967,7 +967,7 @@ pub fn floor_figures(
 
 impl WindowFigures {
     /// Why these give no unlock beat error, where they give none: its
-    /// signs disagreeing (#1439), its sides disagreeing in every window
+    /// signs disagreeing (#1439), its sides disagreeing in most windows
     /// (#1788), else not found.
     pub fn drop_why(&self) -> crate::measure::DropWhy {
         use crate::measure::DropWhy;

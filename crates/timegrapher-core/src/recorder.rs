@@ -300,6 +300,9 @@ pub struct Recorder {
     /// Paused: the host time of the last frame before the pause, until
     /// listening carries on.
     paused_at: Option<SystemTime>,
+    /// Paused ([`Recorder::pause`]) since the last block, not only where
+    /// sound was lost ([`Recorder::pause_here`]).
+    paused: bool,
     /// Sound lost before the next block ([`Recorder::sound_lost`]).
     lost_s: Option<f64>,
     /// The blocks written now came late, after a gap whose break is
@@ -410,6 +413,12 @@ fn io_err(e: hound::Error) -> io::Error {
     }
 }
 
+/// When `b`'s first frame was heard: a block arrives with its last.
+fn first_at(b: &Block, fs: f64) -> SystemTime {
+    let long = std::time::Duration::from_secs_f64(b.samples.len() as f64 / fs);
+    b.at.checked_sub(long).unwrap_or(b.at)
+}
+
 impl Recorder {
     /// Start a recording in a new folder under `parent`, named after the
     /// start time, the watch and the position.
@@ -456,6 +465,7 @@ impl Recorder {
             last_block: None,
             least_late: None,
             paused_at: None,
+            paused: false,
             lost_s: None,
             late: false,
             glitch: Default::default(),
@@ -562,12 +572,7 @@ impl Recorder {
             self.open_segment()?;
         }
         let fs = self.info.sample_rate as f64;
-        // A block arrives with its last frame; its first came earlier.
-        let first =
-            b.at.checked_sub(std::time::Duration::from_secs_f64(
-                b.samples.len() as f64 / fs,
-            ))
-            .unwrap_or(b.at);
+        let first = first_at(b, fs);
         let gap_s = match first.duration_since(before) {
             Ok(d) => d.as_secs_f64(),
             Err(e) => -e.duration().as_secs_f64(),
@@ -657,11 +662,25 @@ impl Recorder {
     /// Append a block of audio.
     pub fn write(&mut self, b: &Block) -> io::Result<()> {
         let fs = self.info.sample_rate as u64;
+        let paused = std::mem::take(&mut self.paused);
+        if paused && self.frames == 0 {
+            // The take begins at its first frame, not where it was made
+            // (#3831).
+            self.started_utc = utc(first_at(b, fs as f64));
+        }
         if let Some(gap) = self.lost_s.take() {
             // As if paused where the gap began: the break lists the gap.
+            // Lost beside a pause, with no block between, it is one break of
+            // both, from the last frame before the two (#3831). Where only
+            // sound was lost, its own gap says how much: none before sound
+            // that came late (#3899).
             let first_s = b.samples.len() as f64 / fs as f64 + gap;
-            self.paused_at =
+            let lost =
                 b.at.checked_sub(std::time::Duration::from_secs_f64(first_s.max(0.0)));
+            self.paused_at = match (self.paused_at, lost) {
+                (Some(at), Some(lost)) if paused => Some(at.min(lost)),
+                (at, lost) => lost.or(at),
+            };
         }
         if let Some(before) = self.paused_at.take() {
             let device = self
@@ -890,6 +909,7 @@ impl Recorder {
     /// starts a new file and a [`Break`].
     pub fn pause(&mut self) -> io::Result<()> {
         self.pause_here()?;
+        self.paused = true;
         self.late = false;
         // Listening again starts a new hour, so this one is done: it is
         // kept as FLAC while paused, and a save then holds it so. A pause

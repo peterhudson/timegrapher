@@ -1149,7 +1149,7 @@ impl TimegrapherApp {
         let name = take_name(to);
         let lead = self.kept_lead(k);
         let what = format!(
-            "{lead}Open Timegrapher stopped while \"{name}\" was recording into its folder: the take \
+            "{lead}The recording of \"{name}\" into its folder was cut off: the take \
              there holds all but its last few seconds. A copy with those seconds is \
              kept too, {}. Open the take, or delete the copy?",
             size_text(k.bytes),

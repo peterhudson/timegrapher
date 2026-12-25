@@ -2327,6 +2327,62 @@ fn a_stopped_take_masked_after_a_pause_reads_its_sound_time() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// The computer frozen or asleep for 130 s at 0:15 while a take records:
+/// the take counts the time away once, as the strip does, whether the
+/// sound server went on and kept the first 44 s of its sound (Linux), or
+/// the input stopped too and only what its buffer held came, or nothing
+/// (macOS and Windows, Walter 303 on #4153).
+#[test]
+fn a_freeze_while_recording_is_counted_once() {
+    use timegrapher_core::capture::{Block, Event};
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let cfg = SynthConfig {
+        bph: 28_800,
+        duration_s: 45.0,
+        ..Default::default()
+    };
+    let once = generate(&cfg, |_| 280.0, |_| 0.0);
+    for kept_s in [44.0, 0.3, 0.0] {
+        let name = format!("tg-freeze-{kept_s}-{}", std::process::id());
+        let base = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.reset_session(48000, "frozen".into());
+        app.bench.session.listen();
+        let info = app.info("frozen", 48000, 16);
+        app.bench.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
+        let tx = super::tests::queued_capture(&mut app, &base);
+        let mut hear = |sound: &[f32], arrives: &dyn Fn(f64) -> f64| {
+            for (k, samples) in sound.chunks(960).enumerate() {
+                let at = arrives((k + 1) as f64 * 0.02);
+                let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(3.0 + at);
+                let samples = samples.to_vec();
+                tx.send(Event::Audio(Block { samples, at })).unwrap();
+                while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+            }
+        };
+        let frames = |s: f64| (s * 48_000.0) as usize;
+        hear(&once.samples[..frames(15.0)], &|t| t);
+        hear(&once.samples[..frames(kept_s)], &|t| 145.0 + t * 1e-3);
+        hear(&once.samples[frames(15.0)..], &|t| 145.0 + t);
+        let rec = app.bench.session.recorder.as_ref().unwrap();
+        let gaps: Vec<f64> = rec.breaks().iter().map(|b| b.gap_s).collect();
+        let lost: f64 = gaps.iter().sum();
+        assert!(
+            (lost - (130.0 - kept_s)).abs() < 0.25,
+            "{kept_s} s kept: {gaps:?}"
+        );
+        let live_s = app.bench.recording.live.as_ref().unwrap().duration_s();
+        assert!(
+            (rec.duration_s() + lost - live_s).abs() < 0.05,
+            "{kept_s} s kept: {live_s} s on the strip, {gaps:?}"
+        );
+        drop(tx);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 /// A take kept, then carried on and stopped again, as Restart carries on
 /// a Positions Test that ended whole (#3012), has no Stop read: masked
 /// just before a sound kept after it carried on, from the mask's end to

@@ -1485,6 +1485,12 @@ impl TimegrapherApp {
         if let Some(note) = r.and_then(|_| measure::amplitude_over_note(over_s, average_s)) {
             behind += &format!(" {note}");
         }
+        // Too few of its windows found it, where the card doesn't say why
+        // it is empty itself (#4161).
+        let few = r.and_then(|r| r.amplitude_not_found);
+        if let Some(few) = few.filter(|_| !amplitude_said(caveats)) {
+            behind += &format!(" {}", few.text());
+        }
         let whole_amplitude = whole.as_ref().and_then(|w| Some((w, w.m.amplitude_deg?)));
         if let Some((w, v)) = whole_amplitude {
             let se = w.m.confidence.and_then(|c| c.amplitude.se);
@@ -1493,7 +1499,8 @@ impl TimegrapherApp {
                 format!("2 s windows {}° to {}°", deg(a), deg(b))
             });
             let text = format!("{}°", with_pm(v, se, base::AMPLITUDE, false));
-            let big = big_stretch(floored_stretch(over_s, average_s));
+            let read_over_s = over_s.or(few.map(|f| f.over_s));
+            let big = big_stretch(floored_stretch(read_over_s, average_s));
             behind += &whole_text(&c.whole_breaks, text, spread, (w.span, &big));
         }
         // Out of Range's own sentence names the lift (Walter 86, Hugh 67).
@@ -1627,11 +1634,10 @@ impl TimegrapherApp {
         self.calibre_rate_not_read_at()
             .filter(|_| self.take_shows_rate_and_lift())
             .map(|(cb, read)| {
-                let to_do = if self.kept_running() {
-                    RATE_KEPT.to_string()
-                } else {
-                    format!("Pick the calibre again to read the take at {cb} bph.")
-                };
+                let to_do = self.rate_kept().map_or_else(
+                    || format!("Pick the calibre again to read the take at {cb} bph."),
+                    str::to_string,
+                );
                 (
                     format!("{calibre} is {cb} bph"),
                     format!("The {calibre} beats at {cb} bph. This take is {read}. {to_do}"),
@@ -1925,7 +1931,10 @@ impl TimegrapherApp {
         // A masked moment has no readings to limit: the cards say Masked,
         // not that its beats span too little (#3303).
         let shown = self.shown_on_cards().filter(|_| !self.cards_masked());
-        let r = shown.as_ref().filter(|r| heard(Some(r)));
+        // Nor has one with no watch heard, its beat rate known or not
+        // ([`heard`] passes one with none): no share of a watch's beats is
+        // found in noise (#2968).
+        let r = shown.as_ref().filter(|r| r.watch_heard);
         let amplitude_empty = r.and_then(|r| r.amplitude_deg).is_none();
         let mut caveats = self.shown_caveats(r);
         let set_rate = |c: &&Caveat| matches!(c, Caveat::SetRateDisagrees { .. });
@@ -2022,7 +2031,7 @@ impl TimegrapherApp {
             );
             popover(&resp, &mut |ui| self.update_notice(ui));
         }
-        if let Some(k) = self.last_run.kept.first() {
+        if let Some(k) = self.kept_offered() {
             // Named by what the first one offered is (Hugh on #1806).
             let tip = match k.parts {
                 true => {

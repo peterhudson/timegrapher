@@ -185,8 +185,9 @@ fn esc_lets_go_of_a_stand_nothing_drives() {
                 lets_go(&mut app, "Set Up opening");
             }
         }
+        // No look that it turns: the app's last word to let go may still be
+        // on its way (#3928).
         bench::sim_left_turning(1);
-        assert!(bench::sim_torque_on(1));
         tests::press_esc(&mut app);
         lets_go(&mut app, &format!("Set Up on {set_up:?}"));
         app.stands.setup = None;
