@@ -1040,7 +1040,10 @@ impl TimegrapherApp {
                 _ => None,
             };
             if let Some((p, name)) = went {
-                self.watches_view.pick(p);
+                match p.watch.clone() {
+                    Some(id) => self.pick_with_wind(&id),
+                    None => self.watches_view.pick(p),
+                }
                 // The take as saved names that watch now (#3043).
                 if saved_here {
                     self.bench.session.watch_moved(&name);

@@ -1384,3 +1384,39 @@ fn a_thrown_away_test_leaves_a_later_wind_of_the_watch() {
     assert_eq!(app.wound_unix(), later);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A Quick Listen kept in Unsorted Takes, then filed under a watch, takes
+/// its wind too: on its card and in its next save.
+#[test]
+fn a_quick_listen_filed_under_a_watch_takes_its_wind() {
+    let (mut app, base) = with_watch("4193-filed", "Pepsi");
+    app.set_wound(Some(guided::unix_now() - 5.0 * 3600.0));
+    let id = app.open_watch().unwrap().watch.id.clone();
+    app.pick_unsorted();
+    begin_take(&mut app, &base.join("live"));
+    app.save_again();
+    app.wait_for_save();
+    let from = app.bench.session.saved_to().expect("saved").to_path_buf();
+    let Ok(Some(lib)) = &mut app.library else {
+        panic!("no library")
+    };
+    let to = lib.move_take(&from, &id).unwrap();
+    app.take_moved(&from, &to);
+    assert_eq!(app.take_wind_h(), Some(5.0));
+    app.bench.session.discard_recording();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The take gone, the card's Wind is the watch's again: set there, it is
+/// the watch's, though another station set it while the take was on show
+/// (#4187).
+#[test]
+fn after_a_take_the_wind_field_sets_the_watchs_again() {
+    let (mut app, base) = two_on_one_watch("4187-after");
+    app.with_bench(1, |a| a.pick_wind(WindPick::Now)).unwrap();
+    app.new_session();
+    app.pick_wind(WindPick::HoursAgo(2.0));
+    let h = full_wind::hours_since(app.wound_unix().expect("given"), guided::unix_now());
+    assert_eq!(h, 2.0);
+    let _ = std::fs::remove_dir_all(&base);
+}
