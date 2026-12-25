@@ -793,6 +793,9 @@ at the end. The file is decoded again and checked sample for sample before
 it is written (core's `excerpt`), and it is never written over: a FILE
 already there exits 1 and is left as it was. A take kept as its analysis
 alone has no sound to cut and exits 1. It never opens the microphone.
+Where the take lost sound at a break, the file doesn't say so, and its USB
+lines give a slightly different clock: take figures from the take, not from
+its excerpt (#2994).
 
 `--json` prints `timegrapher.excerpt/1`: `out` (FILE as given), `from_s`
 and `to_s` (the stretch cut), `duration_s`, `sample_rate`, `channels`,

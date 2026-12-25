@@ -1396,11 +1396,11 @@ impl LiveAnalyzer {
         self.newest = Default::default();
         let old = self.cfg.analysis.amplitude.lift_deg;
         if lift_deg > 0.0 && lift_deg != old {
-            if let Some(bph) = self.numbered_bph() {
-                // A swing is two beats, at the balance's own period (#2228).
-                let own = self.beats.partition_point(|b| b.time < self.rate_since());
-                let osc_period_s = 2.0 * crate::timing::own_beat_period_s(&self.beats[own..], bph);
-                self.relift_windows(old, lift_deg);
+            let numbered = self.numbered_bph().is_some();
+            if let Some(osc_period_s) = numbered
+                .then(|| self.relift_windows(old, lift_deg))
+                .flatten()
+            {
                 // Each profile at the new lift (`TickProfile::at_lift`): an
                 // amplitude it has is scaled to it, through the same gate;
                 // one with none is read from its own edges (#1539, #2228).

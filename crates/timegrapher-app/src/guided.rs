@@ -37,6 +37,7 @@ use free_marks::{
 pub use free_marks::{opened_readings, FreeMarks};
 pub(crate) use table_cols::poise_table_ws;
 use table_cols::{cols, live_cells, Cols};
+use timegrapher_core::analysis::lock_rate_of;
 use timegrapher_core::clock::ClockFit;
 use timegrapher_core::figure_text::base_digits::{AMPLITUDE, BEAT_ERROR, RATE};
 use timegrapher_core::figure_text::{
@@ -1367,11 +1368,14 @@ impl Test {
     /// Read each position's stretch of the session, as `session` reads a
     /// recording after its settling time.
     pub fn finish(&mut self, log: &BeatLog, clock: Option<&ClockFit>, masked: &[(f64, f64)]) {
+        let lock_rate = lock_rate_of(log);
         let readings = self
             .spans
             .iter()
             .enumerate()
-            .filter_map(|(i, &(_, from, to))| self.reading(i, from, to, log, clock, masked))
+            .filter_map(|(i, &(_, from, to))| {
+                self.reading(i, (from, to), (log, lock_rate), clock, masked)
+            })
             .collect();
         self.readings = Some(readings);
     }
@@ -1475,13 +1479,14 @@ impl Test {
     }
 
     /// Step `i`'s stretch of the session, `from` to `to` seconds, leaving
-    /// out the stretches `masked` as `session` does.
+    /// out the stretches `masked` as `session` does. `lock_rate` is `log`'s
+    /// ([`lock_rate_of`]), read once for every step: finding it goes through
+    /// the whole take's beats (#3572).
     fn reading(
         &self,
         i: usize,
-        from: f64,
-        to: f64,
-        log: &BeatLog,
+        (from, to): (f64, f64),
+        (log, lock_rate): (&BeatLog, Option<f64>),
         clock: Option<&ClockFit>,
         masked: &[(f64, f64)],
     ) -> Option<Reading> {
@@ -1499,7 +1504,7 @@ impl Test {
             session::measure_reading(log, clock, &jumps, masked, (from, to), &stops);
         // On Auto, a lock off every standard rate gives no rate in s/d, as
         // `session` reads the saved take's positions (#2253).
-        measurement.judge_lock(self.bph_set, log);
+        measurement.judge_lock_at(self.bph_set, log, lock_rate);
         self.reading_of(i, to - from, log.bph, measurement)
     }
 
