@@ -168,7 +168,7 @@ pub fn positions_listed(
     if let Some(e) = earlier {
         out += &comparison(e, (figures, list), &name);
     }
-    out += &notes(readings, &ix, &name);
+    out += &notes_with(readings, &ix, pf.left_out, &name);
     out
 }
 
@@ -453,7 +453,18 @@ fn comparison(
 /// condition found in a position's sound, a bullet each, the position
 /// named by `name`.
 fn notes(readings: &[Reading], ix: &StateIndices, name: &dyn Fn(Position) -> String) -> String {
+    notes_with(readings, ix, None, name)
+}
+
+/// [`notes`], with `left_out` ([`PositionsFigures::left_out`]) among them.
+fn notes_with(
+    readings: &[Reading],
+    ix: &StateIndices,
+    left_out: Option<&str>,
+    name: &dyn Fn(Position) -> String,
+) -> String {
     let mut lines = ix.beat_error_lines(name);
+    lines.extend(left_out.map(String::from));
     lines.extend(crate::take::run_note(readings).map(String::from));
     for r in readings {
         lines.extend(conditions(&name(r.position), r.bph_set, &r.measurement));

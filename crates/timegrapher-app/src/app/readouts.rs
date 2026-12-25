@@ -1387,8 +1387,8 @@ impl TimegrapherApp {
         let stated = |j: &f64| timegrapher_core::beats::scatter_stated(*j, r.bph_set);
         if let Some(j) = r.jitter_us.filter(stated) {
             t += &format!(
-                "\n\nJitter {j:.0} µs: how far single beats land from the \
-                 rate's straight line, the spread of the dots across the strip."
+                "\n\nJitter {j:.0} µs: how far single beats land from a \
+                 straight line within 10 s windows, the spread of the dots across the strip."
             );
         }
         t

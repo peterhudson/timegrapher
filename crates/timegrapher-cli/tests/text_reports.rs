@@ -639,10 +639,10 @@ fn a_poise_sessions_reports_name_no_h_in_hour_down() {
 }
 
 /// A session holding typed angles (a My List test's stops, #3062 step
-/// A1d2) reads each by its written form and reports the take as a list
-/// of its stops in the order read: each typed stop its own row by its
-/// name, never taken for dial up though it lies on dial up's angles, and
-/// the Average and largest difference over the four, its count named.
+/// A1d2) reads each by its written form and reports each typed stop as a
+/// row under the six by its name, never taken for dial up though it lies
+/// on dial up's angles, and in neither the Average nor the largest
+/// difference, as the JSON has them (#4055).
 #[test]
 fn a_session_with_typed_angles_reports_them_as_rows() {
     let dir = scratch("typed");
@@ -687,17 +687,14 @@ fn a_session_with_typed_angles_reports_them_as_rows() {
     assert!(row("Wrist Out ").contains("+20.0"), "{text}");
     assert!(row("Flat ").contains("-10.0"), "{text}");
     assert!(row("Dial Up (DU)").contains("+2.0"), "{text}");
-    assert!(row("Average ").contains("+4.5"), "{text}");
-    assert!(
-        row("Largest Difference over 4 stops").contains("30.0"),
-        "{text}"
-    );
+    assert!(row("Average ").contains("+4.0"), "{text}");
+    assert!(row("Largest Difference ").contains(" 4.0 "), "{text}");
+    assert_eq!(text.matches("the other positions read").count(), 1);
     let csv = csv_report(&dir, &doc, "positions-report.csv").expect("a positions CSV");
     assert!(csv.contains("\nWrist Out,20.0,"), "{csv}");
-    assert!(
-        csv.contains("\nLargest Difference over 4 stops,30.0,"),
-        "{csv}"
-    );
+    assert!(csv.contains("\nAverage,4.0,"), "{csv}");
+    assert!(csv.contains("\nLargest Difference,4.0,"), "{csv}");
+    assert_eq!(csv.matches("the other positions read").count(), 1);
     // The JSON report stays over the named positions (Max 146): the
     // typed readings are in neither its states nor its position lines.
     let state = &doc["report"]["states"][0];

@@ -36,7 +36,7 @@ The words this guide uses, each with where to read more.
 | **Ie, Im** | The change in mean rate, and the largest change in one position (crown right left out), from full wind to 24 hours after. | Chapter 20, M8 |
 | **Impulse** | The second sound of a beat: the escape wheel pushing the pallet stone. Usually the quietest. | Chapter 1 |
 | **Isochronism** | Whether the rate stays the same as the amplitude falls. | Chapter 19, M12 |
-| **Jitter** | How far single beats land from the steady line the rate gives. | Chapter 5 |
+| **Jitter** | How far single beats land from a steady line within 10 s windows. | Chapter 5 |
 | **JSON** (JavaScript Object Notation) | A text format programs read; the command line prints it with `--json`. | Chapter 25 |
 | **Lift angle** | The small arc the balance passes through from unlock to drop, set by the movement's design. Every amplitude is in proportion to it. | Chapter 1, M4 |
 | **Limits** | The farthest each servo of a motorised stand may turn each way from 6 Down, kept by Set Up. Inside the stand's reach. | Chapter 3c |

@@ -666,8 +666,9 @@ Each reading is:
   (median of the 2 s windows); this is the value the report shows first.
   The beat error from the drop (the same fit as the rate) is
   shown beside it, and used when no unlock is found. Both are shown as a
-  size. Which beat is longer is not shown: Tick is the first beat the
-  analysis locks on, so the sign can change from one run to the next.
+  size. Which beat is longer is not shown: Tick is the side that comes
+  late over the first few seconds, or the first beat heard where the beat
+  error is nearer zero than 0.1 ms, so a take starts positive.
   `summary.json` keeps the signed values;
 - amplitude, the median of the 2 s windows, with Tick and Tock beside it
   (the two kinds of beat, one per pallet stone, since the sound can't

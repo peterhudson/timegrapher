@@ -849,7 +849,10 @@ pub fn comparison(
     let lifts = LiftGap::of(lifts);
     let rows = later
         .iter()
-        .filter_map(|f| {
+        .enumerate()
+        // One row a position, read twice or not (#4054).
+        .filter(|(i, f)| !later[..*i].iter().any(|g| g.0 == f.0))
+        .filter_map(|(_, f)| {
             let p = f.0;
             let a = first.positions.iter().find(|v| v.position == p)?;
             let b = last.positions.iter().find(|v| v.position == p)?;
@@ -889,6 +892,25 @@ mod tests {
             Some(source),
             FigureSes::NONE,
         )
+    }
+    /// A position read twice has one row, where it was first read, of its
+    /// readings' mean (#4054).
+    #[test]
+    fn a_position_read_twice_has_one_row() {
+        use BeatErrorSource::Unlock as U;
+        let at = |p: Position, amp: f64| {
+            let mut r = row(p, 0.2, U);
+            r.2 = Some(amp);
+            r
+        };
+        let (cd, du) = (Position::ALL[3], Position::ALL[0]);
+        let full = [at(cd, 280.0), at(du, 300.0), at(cd, 290.0)];
+        let later = [at(cd, 240.0), at(du, 260.0), at(cd, 250.0)];
+        let six: [&[Position]; 2] = [&Position::ALL; 2];
+        let c = comparison(&full, 24.0, &later, [Some(52.0); 2], six).unwrap();
+        let rows: Vec<_> = c.rows.iter().map(|(p, v)| (*p, v[3], v[4], v[5])).collect();
+        let want = |p, a, b| (p, Some(a), Some(b), Some(b - a));
+        assert_eq!(rows, [want(cd, 285.0, 245.0), want(du, 300.0, 260.0)]);
     }
     /// Two halves read at different lifts give no amplitude change and
     /// say both lifts; the same lift gives what it gave before lifts were

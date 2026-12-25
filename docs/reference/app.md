@@ -989,8 +989,8 @@ Beside the rate, when it is at least 0.05 s/d, is its ± figure: the
 estimated standard error from short-window rates, scaled to the averaging
 time. It is not the covariance error of the fitted beat-time slope.
 The rate's hover gives how many beats the readings used and
-the jitter: how far single beats land from the steady line the rate and
-beat error are fitted to (a robust standard deviation, in microseconds),
+the jitter: how far single beats land from a steady line within 10 s
+windows (the windows' median robust standard deviation, in microseconds),
 which is the spread of the dots across the strip; smaller means less
 scatter. Noise, a muffled sound and the stand add to it as well as the
 watch. The **?** on
