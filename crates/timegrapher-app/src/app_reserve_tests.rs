@@ -3314,3 +3314,81 @@ fn an_analysis_only_tests_take_keeps_a_change_made_after_stop() {
     drop((app, again));
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// `lead_s` seconds of quiet noise, with `knocks` in it at random places,
+/// then 80 s of a watch at `bph` and +5 s/d, `snr_db` over the same noise.
+fn watch_after(lead_s: f64, knocks: usize, (bph, snr_db, seed): (u32, f64, u64)) -> Vec<f32> {
+    let cfg = SynthConfig {
+        bph,
+        rate_s_per_day: 5.0,
+        snr_db,
+        beat_error_ms: 0.4,
+        duration_s: 80.0,
+        seed,
+        ..Default::default()
+    };
+    let watch = generate(&cfg, |_| 280.0, |_| 0.0).samples;
+    let mut r = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut random = move || {
+        r ^= r << 13;
+        r ^= r >> 7;
+        r ^= r << 17;
+        (r >> 11) as f64 / (1u64 << 53) as f64
+    };
+    // Twelve evenly spread numbers add up to nearly a normal one.
+    let noise =
+        |random: &mut dyn FnMut() -> f64| 0.003 * ((0..12).map(|_| random()).sum::<f64>() - 6.0);
+    let n = (lead_s * 48_000.0) as usize;
+    let mut heard: Vec<f32> = (0..n).map(|_| noise(&mut random) as f32).collect();
+    for _ in 0..knocks {
+        let (at, gain) = (random() * (n - 1500) as f64, 0.05 + 0.4 * random());
+        for (i, v) in heard[at as usize..][..1500].iter_mut().enumerate() {
+            *v += (gain * (2.0 * random() - 1.0) * (-(i as f64) / 300.0).exp()) as f32;
+        }
+    }
+    let rms = |x: &[f32]| (x.iter().map(|v| f64::from(v * v)).sum::<f64>() / 960.0).sqrt();
+    let quiet = watch.chunks_exact(960).map(rms).fold(f64::MAX, f64::min);
+    heard.extend(watch.iter().map(|v| v * (0.003 / quiet) as f32));
+    heard
+}
+
+/// #4048: an Analysis Only test's take opens at the beat rate the Bench
+/// showed, its watch heard and read right, though knocks or a quiet minute
+/// came before it. Guessed from them, the first four were kept at another
+/// rate, or with a whole take's rate thousands of s/d off.
+#[test]
+fn an_analysis_only_tests_take_opens_at_the_rate_the_bench_showed() {
+    let heard = [
+        (20.0, 80, (28_800, 18.0, 1)),
+        (20.0, 80, (28_800, 18.0, 2)),
+        (20.0, 80, (28_800, 18.0, 3)),
+        (60.0, 0, (21_600, 18.0, 4)),
+        (60.0, 240, (28_800, 18.0, 1)),
+    ];
+    let one = |(lead_s, knocks, watch): (f64, usize, (u32, f64, u64))| {
+        let case = format!("{lead_s}-{knocks}-{}-{}", watch.0, watch.2);
+        let (mut app, base, _, tx) = analysis_only_ready(&format!("ao-{case}"), |_| {});
+        hear(&mut app, &tx, &watch_after(lead_s, knocks, watch), None);
+        app.stop_listening();
+        let take = kept_take(&mut app);
+        let again = super::tests::reopened(&take);
+        for a in [&app, &again] {
+            let bph = a.bench.recording.live.as_ref().unwrap().bph();
+            assert_eq!(bph, Some(watch.0), "{case}");
+            let r = a.card_reading().unwrap();
+            assert!(r.watch_heard, "{case}");
+            let whole = a.whole_take().unwrap().m;
+            assert!(whole.watch_heard, "{case}");
+            for rate in [r.rate_s_per_day, whole.rate_s_per_day] {
+                assert!((rate.unwrap() - 5.0).abs() < 0.5, "{case}: {rate:?}");
+            }
+        }
+        drop((app, again));
+        let _ = std::fs::remove_dir_all(&base);
+    };
+    std::thread::scope(|s| {
+        for h in heard {
+            s.spawn(move || one(h));
+        }
+    });
+}

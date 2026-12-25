@@ -642,17 +642,22 @@ impl Kept {
 
 /// Keep block `b` in `session`'s recording: its sound written, and read
 /// as it comes by `kept`'s reading when the take is kept as its analysis
-/// alone.
+/// alone, at `bph` where that is the beat rate the Bench holds and no
+/// watch is heard in it yet.
 pub(super) fn keep_block(
     session: &mut crate::session::Session,
     kept: &Kept,
     b: &timegrapher_core::capture::Block,
+    bph: Option<u32>,
 ) -> Result<(), CaptureFailure> {
     // An error stops the queued sound being processed, and no later
     // input error replaces it.
     if let Some(r) = session.recorder.as_mut() {
         r.write(b)
             .map_err(|e| CaptureFailure::Recording(e.to_string()))?;
+    }
+    if let Some(k) = &kept.run {
+        k.held(bph);
     }
     match &kept.run {
         Some(k) if !k.push(&b.samples) => Err(CaptureFailure::Recording(

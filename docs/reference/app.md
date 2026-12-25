@@ -2027,7 +2027,8 @@ is kept in the picked watch's history, named by its local start time and
 sound is read as it comes and never written, and the take is kept as its
 analysis alone, written when the test ends and kept on the disk in parts
 every 10 minutes meanwhile ([sessions.md](sessions.md#parts-kept-while-a-take-is-recorded)).
-A mask or a setting
+On Auto, its sound is read at the beat rate the Bench holds until a watch
+is heard in it, and at that rate from then on (#4048). A mask or a setting
 changed once the test is stopped goes into its session files with Save
 Again; its analysis stays as it was kept (#4047).
 One the app stopped in is called unsaved until it is in Watches, and its

@@ -2425,7 +2425,12 @@ impl TimegrapherApp {
                 return Ok(());
             }
         };
-        kept_analysis::keep_block(&mut self.bench.session, &self.bench.recording.kept_live, &b)?;
+        kept_analysis::keep_block(
+            &mut self.bench.session,
+            &self.bench.recording.kept_live,
+            &b,
+            live.bph(),
+        )?;
         if let Some(t) = self.bench.recording.clock_track.as_mut() {
             t.push(b.samples.len(), b.at);
         }
