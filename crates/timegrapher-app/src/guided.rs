@@ -530,6 +530,8 @@ pub struct Test {
     pub full: Option<(FullWind, f64)>,
     /// Its figures read again from its sound as saved, as it ends (#1958).
     pub saved_read: SavedRead,
+    /// What it was last read again from is its analysis alone (#2070).
+    pub from_kept: bool,
     /// When live's template built again took over (core's
     /// `LiveAnalyzer::template_switch_s`) as the positions so far were
     /// read: the beats are timed again then, so a switch since reads them
@@ -639,6 +641,7 @@ impl Test {
             began_unix: unix_now(),
             full: None,
             saved_read: SavedRead::NotRead,
+            from_kept: false,
             read_after_switch: None,
             read_ppm: None,
             names: Default::default(),

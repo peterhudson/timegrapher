@@ -78,15 +78,15 @@ impl TimegrapherApp {
             return;
         }
         let settings = self.entry_settings(&m);
-        let kept = self.bench.keeping.analysis_kept_to.is_some();
         let Some(t) = (self.bench.test.guided.as_mut()).filter(|t| match t.saved_read {
             guided::SavedRead::Pending | guided::SavedRead::Reading => true,
-            guided::SavedRead::Read | guided::SavedRead::Failed(_) => kept,
+            guided::SavedRead::Read | guided::SavedRead::Failed(_) => t.from_kept,
             guided::SavedRead::NotRead => false,
         }) else {
             return;
         };
         t.saved_read = guided::SavedRead::Reading;
+        t.from_kept = timegrapher_core::analysis_take::is_analysis_only(dir);
         let (tx, rx) = std::sync::mpsc::channel();
         let read_dir = dir.to_path_buf();
         let spawned = std::thread::Builder::new()
@@ -175,7 +175,7 @@ impl TimegrapherApp {
     /// results: where the take is now, which may have moved while it was
     /// read (Desmond on #2067); its analysis alone is a take of its own.
     pub(super) fn results_dir(&self, read: PathBuf) -> PathBuf {
-        if timegrapher_core::analysis_take::is_analysis_only(&read) {
+        if (self.bench.test.guided.as_ref()).is_some_and(|t| t.from_kept) {
             return read;
         }
         self.bench

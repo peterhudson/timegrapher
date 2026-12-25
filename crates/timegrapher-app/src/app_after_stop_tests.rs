@@ -370,6 +370,9 @@ fn a_test_kept_as_its_analysis_is_read_again_from_it() {
         as_session(app, &kept, &table);
     };
     keep(&mut app, &base);
+    // As where the kept analysis couldn't be read: the sound still is.
+    let test = app.bench.test.guided.as_mut().unwrap();
+    test.saved_read = guided::SavedRead::Failed("gone".into());
     app.save_into(&base.join("full"));
     app.wait_for_save();
     let table = landed(&mut app);
@@ -381,6 +384,73 @@ fn a_test_kept_as_its_analysis_is_read_again_from_it() {
     app.set_masked(vec![(20.0, 24.0)]);
     keep(&mut app, &base.join("masked"));
     assert_eq!(std::fs::read_to_string(&results).unwrap(), was);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Wait for the analysis asked for to be written, but not for the test to
+/// be read again from it: where it is.
+fn analysis_kept(app: &mut TimegrapherApp, parent: &Path) -> PathBuf {
+    app.start_analysis_save(parent);
+    while app.bench.keeping.analysis_save.is_some() {
+        app.poll_analysis_save();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let (kept, _) = app.bench.keeping.analysis_kept_to.clone().expect("kept");
+    kept
+}
+
+/// Wait for the finished test to be read again.
+fn test_read_again(app: &mut TimegrapherApp) {
+    let t = std::time::Instant::now();
+    while app.bench.results.bg.test_read.is_some() {
+        app.poll();
+        assert!(t.elapsed().as_secs() < 120, "still reading");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// A kept analysis moved while its test is read again from it: the take
+/// saved in full keeps its own results (#2070).
+#[test]
+fn a_kept_analysis_moved_while_read_leaves_the_takes_results() {
+    let base = base("kept-moved");
+    let mut app = guided_stopped(&base, guided::Test::new());
+    app.save_into(&base.join("full"));
+    app.wait_for_save();
+    test_read_again(&mut app);
+    let full = app.bench.session.saved_to().expect("saved").to_path_buf();
+    let results = full.join(guided::RESULTS_FILE);
+    let was = std::fs::read_to_string(&results).unwrap();
+    app.set_masked(Vec::from([(20.0, 24.0)]));
+    let kept = analysis_kept(&mut app, &base.join("masked"));
+    assert!(app.bench.results.bg.test_read.is_some(), "reading");
+    std::fs::rename(&kept, base.join("moved")).unwrap();
+    test_read_again(&mut app);
+    assert_eq!(std::fs::read_to_string(&results).unwrap(), was);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A test read from its sound stays so: its analysis kept after, and the
+/// take saved again, start no reading (#2070).
+#[test]
+fn a_test_read_from_its_sound_is_not_read_again_for_a_kept_analysis() {
+    let base = base("kept-after");
+    let mut app = guided_stopped(&base, guided::Test::new());
+    app.save_into(&base.join("full"));
+    app.wait_for_save();
+    // Still being read from the sound: the analysis kept doesn't take over.
+    analysis_kept(&mut app, &base.join("early"));
+    test_read_again(&mut app);
+    let results = |app: &TimegrapherApp| {
+        let full = app.bench.session.saved_to().expect("saved");
+        std::fs::read_to_string(full.join(guided::RESULTS_FILE)).unwrap()
+    };
+    assert!(!results(&app).contains("listened"), "{}", results(&app));
+    analysis_kept(&mut app, &base.join("late"));
+    assert!(app.bench.results.bg.test_read.is_none(), "kept after");
+    app.save_into(&base.join("full"));
+    app.wait_for_save();
+    assert!(app.bench.results.bg.test_read.is_none(), "saved again");
     let _ = std::fs::remove_dir_all(&base);
 }
 
