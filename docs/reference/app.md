@@ -3926,7 +3926,9 @@ Analysis Only, Save ends the test and keeps its take, and a quit that can't ask
 (below) does so too. Quitting ends any other Power Reserve Test as well, on
 every tab, and its run is kept with its sound (#4124), also in a folder it was
 saved in at the question just before (#4131). A save while the test runs has
-its run so far, which Quit Without Saving leaves as it was saved (#4191). Until sound is saved it is kept in a folder of the app's own (`timegrapher/unsaved`
+its run so far, and one while a Positions or Dynamic Poise Test runs has the
+positions finished, as Stop Test keeps them. Quit Without Saving leaves the
+take as it was saved (#4191). Until sound is saved it is kept in a folder of the app's own (`timegrapher/unsaved`
 under `~/.local/share` on Linux, `~/Library/Application Support` on a
 Mac, `%LOCALAPPDATA%` on Windows), which the system doesn't clear. When
 the app quits without asking (on a Mac, Cmd+Q and Quit in the app menu or

@@ -873,10 +873,17 @@ impl Test {
     /// full-wind test's for the 24 hour half, or a 24 hour half's with the
     /// results it was set against. None for an unfinished test.
     pub fn kept(&self, about: &About) -> Option<FullWind> {
-        if self.kind != Kind::Positions {
+        self.readings.as_ref()?;
+        self.kept_so_far(about)
+    }
+
+    /// [`Self::kept`], and an unfinished test's too, as Stop Test would
+    /// keep it: the positions it has finished, once there is one (#4191).
+    pub fn kept_so_far(&self, about: &About) -> Option<FullWind> {
+        if self.kind != Kind::Positions || !self.has_results() {
             return None;
         }
-        let readings = self.readings.as_ref()?;
+        let readings = self.readings_so_far();
         Some(FullWind {
             format: RESULTS_FORMAT.into(),
             began_utc: self.began_utc(),
@@ -904,7 +911,7 @@ impl Test {
                 .collect(),
             wind_h: self.wind_h(),
             against: self.full.as_ref().map(|f| Box::new(f.0.clone())),
-            listened: self.listened(),
+            listened: self.readings.is_none() || self.listened(),
             stops: if self.list == List::Picked {
                 self.stops.clone()
             } else {
@@ -1136,6 +1143,12 @@ impl Test {
     /// Whether a position's stretch is measured but not yet read.
     pub fn needs_reading(&self) -> bool {
         self.readings.is_none() && self.done.len() < self.spans.len()
+    }
+
+    /// Whether there are results to keep: the test finished, or a position
+    /// has.
+    pub fn has_results(&self) -> bool {
+        self.readings.is_some() || !self.done.is_empty()
     }
 
     /// The readings so far: each position measured, in order.

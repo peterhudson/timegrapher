@@ -1169,15 +1169,16 @@ impl TimegrapherApp {
     pub(super) fn results_files(&self) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
         let about = self.guided_about();
         let mut files = Vec::new();
-        if let Some(k) = self.bench.test.guided.as_ref().and_then(|t| t.kept(&about)) {
+        let guided = self.bench.test.guided.as_ref();
+        if let Some(k) = guided.and_then(|t| t.kept_so_far(&about)) {
             let text = serde_json::to_string_pretty(&k)
                 .map_err(|e| format!("Couldn't prepare {}: {e}", guided::RESULTS_FILE))?;
             files.push((guided::RESULTS_FILE, (text + "\n").into_bytes()));
         }
         // A Dynamic Poise Test's take is marked as one, so its row names the
         // test and never one stop's figures (#2002).
-        let poise = |t: &guided::Test| t.kind == guided::Kind::Poise && t.readings.is_some();
-        if self.bench.test.guided.as_ref().is_some_and(poise) {
+        let poise = |t: &guided::Test| t.kind == guided::Kind::Poise && t.has_results();
+        if guided.is_some_and(poise) {
             // With its Wind and the test it was set against (#2672).
             files.push((library::POISE_TEST_FILE, self.poise_mark().text().into()));
         }
