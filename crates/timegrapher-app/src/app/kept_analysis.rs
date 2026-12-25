@@ -824,6 +824,12 @@ impl TimegrapherApp {
     /// Read the session's sound again for its analysis, in the background,
     /// then write it as a take with no sound inside `parent`.
     pub(super) fn start_analysis_save(&mut self, parent: &Path) {
+        if self.run_waits() {
+            return self.info_msg(format!(
+                "{} Save its analysis once that is done.",
+                dialogs::RUN_WAITS
+            ));
+        }
         if self.moving_refuses(parent) {
             return;
         }

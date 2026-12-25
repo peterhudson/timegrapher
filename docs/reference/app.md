@@ -2128,7 +2128,14 @@ run mix its positions, so they are left out." until they come.
 The lift angle or the masks changed after a run ends move its table with the
 cards, and a beat rate or an escapement set for the take just stopped has the
 run read again at it, its length too (#4058); its take's record follows when
-the change is saved. An opened run's table follows a lift angle or a mask
+the change is saved. A run found at a beat rate already saved goes into its
+take at once, on the settings the take was saved with, whatever else has been
+changed since. Until it is there, whatever would let the take go (Quit, New
+Session, another take, closing its tab) waits first: "Reading the Run…"
+carries on by itself once it is, or at once with **Don't Wait**, asking then
+about any other change, and Save Analysis Only is put off. A quit that can't
+ask, as Cmd+Q on a Mac, waits for it too, the window standing still (#4087).
+An opened run's table follows a lift angle or a mask
 only on show.
 A stand that can't turn the watch to the first position
 stops the test before it begins: "The Power Reserve Test stopped before
@@ -3887,7 +3894,8 @@ saves work, as quitting stops it and saves it whole; one whose last save
 failed, or whose folder has gone, is (#4117). Cancel calls the whole quit off,
 and a take still recording goes on (#4091). For a Power Reserve Test with
 Analysis Only, Save ends the test and keeps its take, and a quit that can't ask
-(below) does so too. Until sound is
+(below) does so too. Quitting ends any other Power Reserve Test as well, on
+every tab, and its run is kept with its sound (#4124). Until sound is
 saved it is kept in a folder of the app's own (`timegrapher/unsaved`
 under `~/.local/share` on Linux, `~/Library/Application Support` on a
 Mac, `%LOCALAPPDATA%` on Windows), which the system doesn't clear. When
@@ -4154,7 +4162,9 @@ A stopped, saved or opened take is read at one beat rate, on Auto that of
 the watch heard the longest as you listened, which its `session.json` keeps.
 A sound file on its own is read at the rate Auto finds in it. A part of 10 s or more where another watch is
 heard at another beat rate is left out of the readings, as a mask is, and
-named with its times; a Positions Test's table says how much of a position
+named with its times, from its first beat there to its last (each of several
+such watches put on in turn is named, except one on for less than about a
+minute between two turns of another, #4100); a Positions Test's table says how much of a position
 that was, "Dial Down (DD): 40 s heard at 21600 bph left out" (#3723). A card there says that beat rate where a figure would
 be ("21600 bph Heard"). To read the other watch, set the beat rate to its
 own, in the take just stopped or opened: its sound is read again at that rate
