@@ -606,7 +606,9 @@ impl TimegrapherApp {
     /// Station `i`'s microphone as its clock is kept: the input its bench
     /// listens to, as it is timed (the system default's own endpoint,
     /// say), or last did, until another is picked (#4174); else its
-    /// microphone by its id, and its name as the system lists it.
+    /// microphone by its id, and its name as the system lists it. One kept
+    /// by its USB port goes by the card in it, as clocks do, also before
+    /// the inputs are listed (#4141).
     pub(super) fn station_input(&self, i: usize) -> Option<clockstore::InputId> {
         let mic = self.station_mic(i);
         let heard = self.bench_of_station(i).and_then(|b| {
@@ -619,12 +621,15 @@ impl TimegrapherApp {
             return Some(t.input());
         }
         let id = mic?;
+        let card = recording::inputs::card_id(id);
+        let id = card.as_deref().unwrap_or(id);
         let name = (self.bench.recording.devices.iter())
             .find(|d| d.id == id)
             .map(|d| d.name.clone())
             .unwrap_or_else(|| id.strip_prefix("alsa:").unwrap_or(id).to_string());
         Some(clockstore::InputId {
             id: Some(id.to_string()),
+            port: Some(self.switch_key(id)).filter(|port| capture::kept_by_port(port)),
             name,
         })
     }
@@ -637,10 +642,11 @@ impl TimegrapherApp {
         let Some(input) = self.station_input(i) else {
             return Ok(None);
         };
+        let twin = self.has_twin(&input);
         match &self.kept_clocks {
-            Ok(s) => match s.for_input(&input, self.has_twin(&input)) {
+            Ok(s) => match s.for_input(&input, twin) {
                 clockstore::Kept::One(c) => Ok(Some(c.clone())),
-                clockstore::Kept::Ambiguous => Err(clockstore::ambiguous_text(&input)),
+                clockstore::Kept::Ambiguous => Err(clockstore::unused_text(&input, twin)),
                 clockstore::Kept::None => Ok(None),
             },
             Err(e) => Err(format!("The kept corrections can't be read: {e}")),

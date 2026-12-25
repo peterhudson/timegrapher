@@ -21,6 +21,7 @@ fn the_settings_folder_holds_the_store_of_corrections() {
     store.set(DeviceClock {
         device: "USB Mic".into(),
         id: None,
+        port: None,
         ppm: 12.5,
         ppm_sd: None,
         span_s: 600.0,

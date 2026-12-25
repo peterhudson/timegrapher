@@ -229,6 +229,7 @@ impl TimegrapherApp {
             Ok(s) => s,
             Err(e) => return self.error(format!("Can't load the input's clock correction: {e}")),
         };
+        clocks.left_out.iter().for_each(|why| applog::warn(why));
         self.ensure_devices();
         self.stop();
         if let Some(s) = self.bench.take.mic_setup.take() {

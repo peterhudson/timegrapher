@@ -1273,6 +1273,7 @@ fn a_stopped_takes_rate_hover_names_its_clock_as_its_file_does() {
     let kept = DeviceClock {
         device: "short return".into(),
         id: None,
+        port: None,
         ppm: -20.0,
         ppm_sd: None,
         span_s: 600.0,

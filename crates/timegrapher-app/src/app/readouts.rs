@@ -1914,7 +1914,13 @@ impl TimegrapherApp {
         );
         let now = timegrapher_core::recorder::utc(std::time::SystemTime::now());
         let d = clockstore::DeviceClock::from_fit(&t.device, fit, now, "measure");
-        Some(d.with_id(t.id.clone()))
+        Some(d.with_id(t.id.clone()).with_port(t.port.clone()))
+    }
+
+    /// Keep `d` in the store `s`, beside a twin's where one is listed.
+    pub(super) fn keep_in(&self, s: &mut clockstore::ClockStore, d: clockstore::DeviceClock) {
+        let twin = self.has_twin(&d.input());
+        s.keep(d, twin);
     }
 
     /// Keep the microphone's clock as timed: corrected rates from now on,
@@ -1924,7 +1930,7 @@ impl TimegrapherApp {
             return;
         };
         let saved = clockstore::ClockStore::update(|s| {
-            s.set(d.clone());
+            self.keep_in(s, d.clone());
             Ok(())
         });
         match saved {

@@ -54,6 +54,9 @@ name = "stand_still_at"
 name = "stored_clock"
 
 [[test]]
+name = "stored_clock_port"
+
+[[test]]
 name = "take_note"
 
 [dependencies]
