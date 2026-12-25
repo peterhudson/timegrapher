@@ -131,10 +131,12 @@ pub struct HeardRead {
     /// it, the pauses the clock shows, and the short gaps the runs are
     /// joined with. A pause it doesn't show is a gap in `breaks`.
     pub unread_s: f64,
-    /// The lock's rate ([`crate::analysis::lock_rate_of`]) from before the
-    /// join put the beats on `clock`, on the sound card's own; none for a
-    /// take read whole, whose log is on it still (#4012).
-    pub lock_rate: Option<f64>,
+    /// The take's beats read, from before the join put them on `clock`, for
+    /// whoever judges the lock ([`crate::analysis::lock_rate_of`]) on the
+    /// sound card's own; none for a take read whole, whose `log` is on it
+    /// still (#4012). Finding that rate here would go through every beat for
+    /// the app's panes too, which never ask for it (#4284).
+    pub before_join: Option<BeatLog>,
 }
 
 /// A take's beat `log`, cut at `breaks` with its masks by hand `masked`
@@ -174,7 +176,7 @@ pub fn heard_read<P>(
             masked,
             unheard,
             runs: None,
-            lock_rate: None,
+            before_join: None,
         };
     };
     let runs = heard.map_or_else(|| s.read.clone(), |h| h.trimmed(&s.read));
@@ -209,7 +211,7 @@ pub fn heard_read<P>(
         masked,
         unheard,
         runs: Some(runs),
-        lock_rate: crate::analysis::lock_rate_of(&log),
+        before_join: Some(log),
     }
 }
 

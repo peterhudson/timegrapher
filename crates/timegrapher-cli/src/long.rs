@@ -831,6 +831,7 @@ fn read_take(
         .runs
         .as_deref()
         .and_then(|spans| joined::pauses_unseen(spans, &read.on_take, fit));
+    let lock_rate = (read.before_join.as_ref()).and_then(timegrapher_core::analysis::lock_rate_of);
     let (log, breaks, masked, stretches) = (read.log, read.breaks, read.masked, read.runs);
     let name = files.first().cloned().unwrap_or_else(|| base.clone());
     let wheels = wheels_of(&m);
@@ -858,7 +859,7 @@ fn read_take(
         wind_h,
         time_out: read.time_out,
         unread_s: read.unread_s,
-        lock_rate: read.lock_rate,
+        lock_rate,
     })
 }
 
