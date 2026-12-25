@@ -980,8 +980,10 @@ impl TimegrapherApp {
 
     /// The hours of a run kept before they were read over whole rounds,
     /// read again in the background once its take has opened and shown,
-    /// never written into the take (#3430).
-    fn old_hours_shown(&mut self, ctx: &egui::Context) {
+    /// never written into the take (#3430); and those of an ended test,
+    /// where what they were read on has changed since (#4058).
+    pub(super) fn old_hours_shown(&mut self, ctx: &egui::Context) {
+        self.reserve_follows();
         let key = self.bench.take.rev;
         let Some(read) = self.old_hours_reader() else {
             self.bench.results.bg.old_hours = None;
@@ -1001,8 +1003,13 @@ impl TimegrapherApp {
     /// Show the run `r`, its hours read again, with room for its charts.
     pub(super) fn old_hours_read(&mut self, r: power_reserve::Results) {
         let h = reserve::run_h(&r.hours, false, self.bench.panes_view.reserve_series);
+        let (outdated, read_on) = (self.reserve_outdated(), self.reserve_reads_on());
         if let Some(t) = self.bench.test.reserve.as_mut() {
             t.results = Some(r);
+            t.read_on = Some(read_on);
+        }
+        if outdated {
+            self.reserve_read_again();
         }
         grow_row(
             &mut self.bench.panes_view.panes.tiles,

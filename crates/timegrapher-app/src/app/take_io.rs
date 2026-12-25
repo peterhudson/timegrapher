@@ -882,6 +882,9 @@ impl TimegrapherApp {
             return;
         }
         self.wait_for_so_far();
+        if streamed == Streamed::No {
+            self.reserve_read_now();
+        }
         let metadata = self.bench.session.metadata_snapshot(self.save_metadata());
         // Prepare all required metadata before starting the saved-copy update.
         let prepared = (|| -> Result<_, String> {

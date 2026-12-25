@@ -1,0 +1,84 @@
+//! An ended Power Reserve Test's run read again where what it was read on
+//! is changed after it ended: a lift angle or a mask on its beats, a beat
+//! rate or an escapement once the take just stopped is read again at it, so
+//! its table agrees with the cards (#4058). A save writes what the table
+//! says then. Of an opened take only the hours are read again, for a lift
+//! angle or a mask, and nothing is written.
+
+use super::*;
+use crate::reserve::ReadOn;
+
+impl TimegrapherApp {
+    /// What the pane's run would be read on now.
+    pub(super) fn reserve_reads_on(&self) -> ReadOn {
+        let take = &self.bench.take;
+        ReadOn {
+            lift_deg: take.lift_deg,
+            bph: take.bph,
+            escapement: self.escapement(),
+            masked: take.masked.clone(),
+        }
+    }
+
+    /// Whether the pane's ended run was read on something else than now,
+    /// and there are beats to read it from: a take being read again at
+    /// another beat rate has none yet.
+    pub(super) fn reserve_outdated(&self) -> bool {
+        let read_on = (self.bench.test.reserve.as_ref())
+            .filter(|t| !t.running() && self.reserve_is_test())
+            .and_then(|t| t.read_on.as_ref());
+        let live = self.bench.recording.live.as_ref();
+        read_on.is_some_and(|on| *on != self.reserve_reads_on())
+            && live.is_some_and(|l| !l.beats().is_empty())
+    }
+
+    /// Before the ended run is read again: an opened one is taken to be read
+    /// on the settings its take opened with, and one heard here at another
+    /// beat rate is another run, its first and last beat found again.
+    pub(super) fn reserve_follows(&mut self) {
+        let now = self.reserve_reads_on();
+        let opened = self.bench.recording.live.is_some() && self.bench.recording.batch.is_none();
+        if let Some(t) = self.bench.test.reserve.as_mut() {
+            if !t.running() && t.read_on.is_none() && opened {
+                t.read_on = Some(now.clone());
+            }
+        }
+        if !self.reserve_outdated() || self.bench.session.recorder.is_none() {
+            return;
+        }
+        let (Some(t), Some(live)) = (
+            self.bench.test.reserve.as_mut(),
+            self.bench.recording.live.as_ref(),
+        ) else {
+            return;
+        };
+        if t.read_on.as_ref().is_some_and(|on| on.bph != now.bph) {
+            let bph = live.bph();
+            t.read_at(live.beats(), bph, live.lost());
+            self.read_reserve();
+            self.reserve_read_again();
+        }
+    }
+
+    /// The run on show follows what it rests on at once, for a save.
+    pub(super) fn reserve_read_now(&mut self) {
+        self.reserve_follows();
+        if let Some(r) = self.old_hours_reader().and_then(|read| read()) {
+            self.old_hours_read(r);
+        }
+    }
+
+    /// The run was read again: written into the take that is saved with
+    /// what it was read on, and over the run so far beside the sound. Any
+    /// other change waits for a save, as the take's settings do.
+    pub(super) fn reserve_read_again(&mut self) {
+        if self.bench.session.recorder.is_none() {
+            return;
+        }
+        self.keep_cycle_results();
+        let saved = (self.bench.session.saved_to()).filter(|_| !self.metadata_unsaved());
+        if let Some(take) = saved.map(Path::to_path_buf) {
+            self.write_reserve_into(take);
+        }
+    }
+}

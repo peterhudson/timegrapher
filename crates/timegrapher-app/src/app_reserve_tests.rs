@@ -3275,3 +3275,158 @@ fn an_analysis_only_test_keeps_the_beat_rate_it_started_with() {
     drop((app, again));
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A Power Reserve Test of Reverso's with 60 s of a 28,800 watch at 280°
+/// heard, its sound kept, set up by `prep` and stopped: the app, its folder
+/// and its take, the stopped take read whole.
+fn reserve_kept(name: &str, prep: fn(&mut TimegrapherApp)) -> (TimegrapherApp, PathBuf, PathBuf) {
+    let base = std::env::temp_dir().join(format!("tg-app-reserve-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let root = base.join("Timegrapher Data");
+    let mut lib = library::Library::create(&root).unwrap();
+    lib.add(&library::Watch::new("Reverso")).unwrap();
+    let reverso = lib.find("Reverso").unwrap().watch.id.clone();
+    drop(lib);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.use_library(Some(root));
+    app.pick_watch(&reverso);
+    prep(&mut app);
+    app.reset_session(48_000, "a run".into());
+    app.bench.session.listen();
+    let info = app.info("", 48_000, 16);
+    app.bench.session.recorder = Some(Recorder::start(&base.join("unsaved"), info).unwrap());
+    let tx = queued_capture(&mut app, &base);
+    let at = app.bench.take.position;
+    app.bench.test.reserve = Some(reserve::Test::new(at, true, String::new(), 0.0));
+    app.bench.test.reserve_read_s = 0.0;
+    let cfg = SynthConfig {
+        duration_s: 60.0,
+        ..Default::default()
+    };
+    let ticks = generate(&cfg, |_| 280.0, |_| 0.0).samples;
+    hear(&mut app, &tx, &ticks, None);
+    app.stop_listening();
+    app.wait_for_save();
+    app.reserve_saved();
+    let take = app.bench.session.saved_to().expect("kept").to_path_buf();
+    frames_until(&mut app, |a| a.stop_read_waits().is_none());
+    (app, base, take)
+}
+
+/// The window's frames, as they read the pane's run again, until `done`.
+#[track_caller]
+fn frames_until(app: &mut TimegrapherApp, done: impl Fn(&TimegrapherApp) -> bool) {
+    let ctx = egui::Context::default();
+    let t = Instant::now();
+    loop {
+        app.poll_stop_read();
+        app.old_hours_shown(&ctx);
+        if done(app) {
+            return;
+        }
+        assert!(t.elapsed().as_secs() < 120, "never came");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// The run the pane shows.
+fn run_shown(app: &TimegrapherApp) -> power_reserve::Results {
+    let t = app.bench.test.reserve.as_ref().unwrap();
+    t.results.clone().expect("its results")
+}
+
+/// The run kept in the take's folder.
+fn run_kept(take: &Path) -> power_reserve::Results {
+    power_reserve::read_in(take).unwrap().expect("its results")
+}
+
+/// #4058: a lift angle put right after a Power Reserve Test stops reaches
+/// its hour table, and its take once saved; so does a mask. The rate and
+/// the run stay as they were, and the old lift gives the old table. Opened
+/// again, the table follows the lift too, and the file stays.
+#[test]
+fn an_ended_runs_table_follows_a_lift_angle_put_right() {
+    let (mut app, base, take) = reserve_kept("lift", |a| a.set_lift(44.0));
+    let first = run_shown(&app);
+    let amplitude = |r: &power_reserve::Results| r.hours[0].amplitude_deg.expect("an amplitude");
+    assert!((amplitude(&first) - 237.0).abs() < 4.0, "{first:?}");
+    assert_eq!(
+        in_the_sound(&app, Some(first.clone())),
+        Some(run_kept(&take))
+    );
+    let written = std::fs::read_to_string(take.join(power_reserve::FILE)).unwrap();
+
+    app.set_lift(52.0);
+    frames_until(&mut app, |a| run_shown(a) != first);
+    let right = run_shown(&app);
+    assert!((amplitude(&right) - 280.0).abs() < 4.0, "{right:?}");
+    // On the clock of the take read whole, as the cards are.
+    let rate = |r: &power_reserve::Results| r.hours[0].rate_s_per_day.expect("a rate");
+    assert!((rate(&right) - rate(&first)).abs() < 1e-6, "{right:?}");
+    assert_eq!((right.run_s, right.ending), (first.run_s, first.ending));
+    let now = std::fs::read_to_string(take.join(power_reserve::FILE)).unwrap();
+    assert_eq!(now, written, "nothing written until it is saved");
+    app.set_lift(44.0);
+    frames_until(&mut app, |a| run_shown(a) != right);
+    let back = run_shown(&app);
+    assert!(
+        (amplitude(&back) - amplitude(&first)).abs() < 1e-3,
+        "{back:?}"
+    );
+
+    // Saved at once, before a frame has read it again.
+    app.set_lift(52.0);
+    app.save_again();
+    app.wait_for_save();
+    assert_eq!(run_shown(&app), right);
+    assert_eq!(
+        in_the_sound(&app, Some(right.clone())),
+        Some(run_kept(&take))
+    );
+
+    app.set_masked(vec![(20.0, 40.0)]);
+    frames_until(&mut app, |a| run_shown(a) != right);
+    let masked = run_shown(&app).hours[0].read_s;
+    assert!(masked < right.hours[0].read_s - 15.0, "{masked}");
+
+    let mut opened = TimegrapherApp::with_devices(Vec::new(), None);
+    opened.start_batch(&take);
+    read_through(&mut opened);
+    frames_until(&mut opened, |a| a.bench.recording.live.is_some());
+    let shown = run_shown(&opened);
+    assert_eq!(shown, run_kept(&take), "as it was kept");
+    opened.set_lift(44.0);
+    frames_until(&mut opened, |a| run_shown(a) != shown);
+    assert!((amplitude(&run_shown(&opened)) - 237.0).abs() < 4.0);
+    assert_eq!(run_kept(&take), shown, "the file stays");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// #4058: a run heard at a beat rate set by mistake, which found no run of
+/// the watch, is read again once the right one is set, its length and its
+/// table too; saved before that is done, its take has them once it is.
+#[test]
+fn an_ended_run_is_read_again_at_the_beat_rate_put_right() {
+    let (mut app, base, take) = reserve_kept("rate", |a| a.put_bph(Some(21_600)));
+    let wrong = app.bench.test.reserve.as_ref().unwrap().results.clone();
+    assert!(wrong.as_ref().is_none_or(|r| r.run_s < 50.0), "{wrong:?}");
+    app.change_bph(Some(28_800));
+    app.save_again();
+    app.wait_for_save();
+    let ran = |a: &TimegrapherApp| {
+        let t = a.bench.test.reserve.as_ref().unwrap();
+        t.results.as_ref().is_some_and(|r| r.run_s > 55.0)
+    };
+    frames_until(&mut app, ran);
+    let right = run_shown(&app);
+    assert_eq!(right.ending, power_reserve::Ending::ByHand);
+    let hour = &right.hours[0];
+    assert!(
+        (hour.amplitude_deg.unwrap() - 280.0).abs() < 4.0,
+        "{hour:?}"
+    );
+    assert_eq!(hour.bph, Some(28_800));
+    assert_eq!(in_the_sound(&app, Some(right)), Some(run_kept(&take)));
+    let _ = std::fs::remove_dir_all(&base);
+}
