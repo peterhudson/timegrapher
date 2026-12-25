@@ -429,8 +429,10 @@ fn short_stalls(kept: f64) -> [Freeze; 3] {
 
 #[test]
 fn a_short_stall_that_kept_most_of_its_sound_is_one_break_of_the_rest() {
+    // The time is lost where the sound kept ends (#3899).
+    let lost = [(AT_S + 3.0, 1.0)];
     for f in short_stalls(3.0) {
-        check_to(12.0, "4 s, 3 s kept", &[f], &[(AT_S, 1.0)]);
+        check_to(12.0, "4 s, 3 s kept", &[f], &lost);
         // A second stall soon after, its sound all kept, is no break. One
         // that starts within about 1 s is still judged with the first.
         let second = Freeze {
@@ -438,7 +440,7 @@ fn a_short_stall_that_kept_most_of_its_sound_is_one_break_of_the_rest() {
             ..freeze(2.0, 2.0)
         };
         let what = "4 s, 3 s kept, then 2 s";
-        check_to(12.0, what, &[f, second], &[(AT_S, 1.0)]);
+        check_to(12.0, what, &[f, second], &lost);
     }
 }
 
@@ -455,7 +457,7 @@ fn a_stall_under_a_second_that_lost_half_its_sound_is_one_break() {
     let h = hear(0.02, &arrivals(0.02, &[freeze(0.8, 0.4)]), None);
     let lost = h.lost();
     assert_eq!(lost.len(), 1, "{lost:?}");
-    assert!((lost[0].0 - AT_S).abs() < 0.25, "{lost:?}");
+    assert!((lost[0].0 - (AT_S + 0.4)).abs() < 0.1, "{lost:?}");
     assert!((lost[0].1 - 0.4).abs() < 0.05, "{lost:?}");
     assert!(h.ahead_s.abs() < 0.1, "{} s ahead", h.ahead_s);
 }
