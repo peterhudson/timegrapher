@@ -440,7 +440,8 @@ impl TimegrapherApp {
     }
 
     /// Whether the take just stopped has beats still to come: not yet read
-    /// again at the beat rate set, or read and not yet in the live engine, which [`Self::poll_stop_read`] does on a later frame.
+    /// again at the beat rate set, or read and not yet in the live engine,
+    /// which [`Self::poll_stop_read`] does on a later frame.
     pub(in crate::app) fn stop_read_to_come(&self) -> bool {
         let Some(s) = self.bench.results.bg.stop_read.as_ref() else {
             return false;
