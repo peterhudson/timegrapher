@@ -19,8 +19,12 @@ pub(super) struct KeptSound {
     pub(super) duration_s: Option<f64>,
     pub(super) bytes: u64,
     /// The take it was recording into as it went, which holds all of it
-    /// but its last few seconds.
+    /// but its last few seconds, or lacks what `take_lacks` says.
     pub(super) streamed_to: Option<PathBuf>,
+    /// What that take lacks, in words, when it is more than its last few
+    /// seconds or can't be known: this is then the only place it is, and
+    /// is offered as sound never saved (#4032).
+    pub(super) take_lacks: Option<String>,
     /// A Power Reserve Test kept as its analysis alone: no sound, its
     /// analysis kept in parts up to `duration_s` ([`checkpoint::only`]).
     pub(super) parts: bool,
@@ -76,6 +80,16 @@ impl KeptSound {
                 "An unsaved Power Reserve Test was found (Analysis Only){started}{recorded}, \
                  {size}. Open it, move it to a folder of your own, or delete it?"
             )
+        } else if let (Some(take), Some(lacks)) = (&self.streamed_to, &self.take_lacks) {
+            let long = self
+                .duration_s
+                .map_or(String::new(), |d| format!(", {} long", length_text(d)));
+            format!(
+                "Open Timegrapher stopped while \"{}\" was recording into its folder, and the \
+                 take there {lacks}. A copy with that sound is kept here{long}, {size}. Open the \
+                 copy, move it into a folder of your own, or delete it?",
+                take_name(take)
+            )
         } else if self.partial {
             format!(
                 "Sound from an earlier session wasn't saved{started}, {size}. Only its last part \
@@ -100,6 +114,25 @@ impl KeptSound {
         } else {
             "Sound"
         }
+    }
+}
+
+/// The take `take`'s name, as the start notice gives it.
+pub(super) fn take_name(take: &Path) -> String {
+    take.file_name().map_or_else(
+        || take.display().to_string(),
+        |n| n.to_string_lossy().into(),
+    )
+}
+
+/// What `take` lacks of the sound left in `dir`, for
+/// [`KeptSound::take_lacks`].
+fn take_lacks(dir: &Path, take: &Path) -> Option<String> {
+    use timegrapher_core::recorder::{sound_not_in, NotIn};
+    match sound_not_in(dir, take) {
+        NotIn::Seconds => None,
+        NotIn::Lacks(s) => Some(format!("lacks {} of its sound", length_text(s))),
+        NotIn::Unknown => Some("may lack some of its sound".to_string()),
     }
 }
 
@@ -413,11 +446,13 @@ pub(super) fn kept_sounds(scratch: &Path) -> Vec<KeptSound> {
                 (false, false) => mended_length(&dir),
             };
             let streamed_to = take_io::streamed_to(&dir);
+            let take_lacks = streamed_to.as_deref().and_then(|t| take_lacks(&dir, t));
             Some(KeptSound {
                 started,
                 duration_s,
                 bytes: tree_bytes(&dir),
                 streamed_to,
+                take_lacks,
                 parts,
                 partial,
                 device_id: (about.as_ref())

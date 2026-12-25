@@ -176,6 +176,7 @@ impl TimegrapherApp {
     /// lost: the files' fault, the unsaved masks, or the sound and settings.
     pub(super) fn confirm_text(&self, fault: Option<&str>, masks: bool, metadata: bool) -> String {
         let unsaved = length_text(self.unsaved_s());
+        let what = self.holds_word();
         let test = self.bench.test.guided.is_some() || self.bench.test.reserve.is_some();
         let into_unsorted = self.unsaved_held()
             && self.open_watch().is_none()
@@ -194,14 +195,14 @@ impl TimegrapherApp {
         } else if metadata && self.unsaved_s() <= 0.0 {
             "Changes to this session's settings or position history haven't been saved and will be thrown away.".to_string()
         } else if metadata {
-            format!("This session's {unsaved} of sound and changes to its settings or position history haven't been saved and will be thrown away.")
+            format!("This session's {unsaved} of {what} and changes to its settings or position history haven't been saved and will be thrown away.")
         } else if into_unsorted {
             format!(
                 "This Quick Listen's {unsaved} of sound hasn't been saved. Save… keeps it in \
                  Unsorted Takes; otherwise it is thrown away."
             )
         } else {
-            format!("This session's {unsaved} of sound hasn't been saved and will be thrown away.")
+            format!("This session's {unsaved} of {what} hasn't been saved and will be thrown away.")
         }
     }
 
@@ -283,6 +284,7 @@ impl TimegrapherApp {
     pub(super) fn close_bench_text(&self) -> String {
         let name = self.tab_name(self.shown_at);
         let unsaved = length_text(self.unsaved_s());
+        let what = self.holds_word();
         let kept = if self.kept_running() {
             let place = (self.open_watch()).map_or("Unsorted Takes", |e| e.watch.name.as_str());
             format!(" Its Power Reserve Test ends, and its analysis is kept in {place}.")
@@ -295,9 +297,9 @@ impl TimegrapherApp {
         } else if let Some(left) = self.rest_left_text() {
             format!(" {left}")
         } else if self.exit_keeps(false) {
-            format!(" The {unsaved} of sound not saved is offered again at the next start.")
+            format!(" The {unsaved} of {what} not saved is offered again at the next start.")
         } else if self.unsaved_s() > 0.0 {
-            format!(" The {unsaved} of sound not saved will be thrown away.")
+            format!(" The {unsaved} of {what} not saved will be thrown away.")
         } else {
             String::new()
         };
@@ -984,6 +986,8 @@ impl TimegrapherApp {
         }
         match move_kept(dir, parent) {
             Ok(to) => {
+                // Moved, it is a take of its own, a copy of none.
+                let _ = std::fs::remove_file(to.join(timegrapher_core::recorder::STREAMED_TO));
                 self.last_run.kept.retain(|k| k.dir != dir);
                 self.info_msg(format!("Moved the unsaved {what} to {}.", to.display()));
             }
@@ -997,7 +1001,7 @@ impl TimegrapherApp {
         let Some(k) = self.last_run.kept.first().cloned() else {
             return;
         };
-        if let Some(to) = k.streamed_to.clone() {
+        if let Some(to) = k.streamed_to.clone().filter(|_| k.take_lacks.is_none()) {
             return self.streamed_notice(ui, &k, &to);
         }
         let (mut open, mut move_to, mut delete, mut later) = (false, false, false, false);
@@ -1049,9 +1053,7 @@ impl TimegrapherApp {
     /// copy.
     fn streamed_notice(&mut self, ui: &mut egui::Ui, k: &KeptSound, to: &Path) {
         let (mut open, mut delete, mut later) = (false, false, false);
-        let name = to
-            .file_name()
-            .map_or_else(|| to.display().to_string(), |n| n.to_string_lossy().into());
+        let name = take_name(to);
         let lead = self.kept_lead(k);
         let what = format!(
             "{lead}Open Timegrapher stopped while \"{name}\" was recording into its folder: the take \
@@ -1103,13 +1105,16 @@ impl TimegrapherApp {
             // all but its last few seconds. One rule, the notice's.
             let kept = self.last_run.kept.iter().find(|k| k.dir == dir);
             let copy = kept.is_some_and(|k| k.streamed_to.is_some());
+            let lacks = kept.and_then(|k| k.take_lacks.as_ref());
             let partial = kept.is_some_and(|k| k.partial);
-            ui.label(if copy {
-                "Its take keeps all of it but the last few seconds, which can't be got back."
+            ui.label(if let Some(lacks) = lacks {
+                format!("Its take {lacks}. This is the only copy of it, so it can't be got back.")
+            } else if copy {
+                "Its take keeps all of it but the last few seconds, which can't be got back.".into()
             } else if partial {
-                "This last part was never saved anywhere else, so it can't be got back."
+                "This last part was never saved anywhere else, so it can't be got back.".into()
             } else {
-                "It was never saved anywhere else, so it can't be got back."
+                "It was never saved anywhere else, so it can't be got back.".into()
             });
             ui.add_space(8.0);
             // Nothing that can't be got back is the default: Return does

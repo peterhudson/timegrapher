@@ -298,6 +298,7 @@ fn an_unsaved_take_asked_about_leaves_the_microphones_session() {
         duration_s: None,
         bytes: 0,
         streamed_to: None,
+        take_lacks: None,
         parts: false,
         partial: false,
         device_id: None,

@@ -1539,6 +1539,11 @@ fn opened_after_a_crash(from: &Path, to: &Path) -> TimegrapherApp {
             std::fs::copy(e.path(), to.join(e.file_name())).unwrap();
         }
     }
+    opened_in_place(to)
+}
+
+/// The take in `to`, opened in an app of its own.
+fn opened_in_place(to: &Path) -> TimegrapherApp {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.start_batch(to);
     let began = Instant::now();

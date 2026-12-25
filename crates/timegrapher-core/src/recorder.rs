@@ -56,7 +56,7 @@ mod session_file_tests;
 mod settle;
 use closed_hour::{open_closed_hour, open_in_place};
 pub use glitch_gap::{GLITCH_GAP_MIN_S, GLITCH_SPAN_S};
-pub use on_disk::{mend_stopped, sound_on_disk_s};
+pub use on_disk::{mend_stopped, sound_not_in, sound_on_disk_s, NotIn};
 pub(crate) use recorded::heard_longest;
 pub use recorded::{recorded_setup, saved_ranges, Moved, RecordedSetup, SavedRange, MOVED_TO};
 use released::HeldWhole;
@@ -192,6 +192,11 @@ const SEGMENT_S: u64 = 3600;
 /// this much more has been heard ([`Recorder::begin_stream_save`]): a
 /// crash or a power cut costs no more.
 pub const STREAM_EVERY_S: f64 = 5.0;
+
+/// How far past what is heard an Analysis Only recording's file masks it
+/// while its stand hasn't reached the first position, seconds: the file is
+/// written again every half of this.
+pub const MASKED_AHEAD_S: f64 = 30.0;
 /// In a recording folder whose take records into its copy as it goes, the
 /// file naming that copy's folder: sound left here after a crash is
 /// already there, but for its last few seconds. Never copied with a save.

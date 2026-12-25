@@ -2173,6 +2173,55 @@ fn a_failed_analysis_only_test_still_keeps_its_analysis() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// An Analysis Only test has no sound, so nothing says its sound is kept
+/// or will be thrown away: not while it runs, nor after a write that
+/// failed (#3996).
+#[test]
+fn an_analysis_only_test_never_speaks_of_its_sound() {
+    let (mut app, base, _, tx) = analysis_only_heard("ao-words");
+    let says = |app: &TimegrapherApp| {
+        let r = app.bench.session.recorder.as_ref().unwrap();
+        let (text, _, hover) = app.recording_state(r, &theme::LIGHT);
+        assert_eq!(text, "Not saved");
+        hover
+    };
+    assert_eq!(
+        says(&app),
+        "The test's analysis is kept as it goes, without its sound, and becomes a take when \
+         the test ends."
+    );
+    let takes = app.open_watch().unwrap().dir.join(library::TAKES);
+    let _ = std::fs::remove_dir_all(&takes);
+    std::fs::write(&takes, b"").unwrap();
+    app.stop_listening();
+    for _ in 0..1000 {
+        app.reserve_follow();
+        if app.kept_retry_in().is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(app.kept_retry_in().is_some(), "{:?}", app.message);
+    assert_eq!(
+        says(&app),
+        "The test's analysis, kept without its sound, is being written as a take. Keep the app \
+         open until it's saved."
+    );
+    for metadata in [false, true] {
+        let asked = app.confirm_text(None, false, metadata);
+        assert!(asked.contains("0:28 of analysis"), "{asked}");
+        assert!(!asked.contains("sound"), "{asked}");
+    }
+    // A new session's sound is its own, the last one's still to write.
+    app.new_session();
+    let info = app.info("", 48000, 16);
+    app.bench.session.recorder = Some(Recorder::start(&base.join("next"), info).unwrap());
+    assert!(app.kept_retry_in().is_some());
+    assert_eq!((app.kept_hover(), app.holds_word()), (None, "sound"));
+    drop(tx);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A Power Reserve Test kept as its analysis only whose take can't be
 /// written holds it in the app and writes it again; written once a new
 /// session has begun, it leaves the new session's recording alone and

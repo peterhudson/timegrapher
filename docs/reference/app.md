@@ -501,7 +501,10 @@ minute, and the status bar says "Can't be saved" until the take holds it
 again (#2061). Only the new
 sound is written each time. After a crash, the next start says the take
 holds all but its last few seconds, and offers **Open Take** or **Delete
-Copy…** for the copy left on this computer with those seconds. A Positions or Power Reserve Test of a watch
+Copy…** for the copy left on this computer with those seconds. Where the
+take couldn't be written for a while before the crash (a full drive), it
+says instead how much of the sound the take lacks, and offers the copy as
+unsaved sound (#4032). A Positions or Power Reserve Test of a watch
 picked records into the watch the same way, and its results are written
 as it ends. One with no watch picked asks where it goes as it ends, so
 until then its sound is kept only on this computer, and it is offered
@@ -3840,7 +3843,11 @@ offer back, and the question before it goes says so, and which folder to put
 back to save it all (#4033). Keep in a Watch… > New Watch…
 refuses before its form opens, not after it is filled in. The message names the take and offers **Open Take** (the take
 itself, opened where it is), **Delete Copy…** (asking first, and saying
-that only those last seconds are lost) and **Later**. If that take has
+that only those last seconds are lost) and **Later**. If the take lacks
+more than 10 s of what is left in the copy, or that can't be told, the
+message says how much ("the take there lacks 0:36 of its sound") and offers
+the copy as unsaved sound: **Open**, **Move To…**, **Delete…** (the
+question says so too) and **Later** (#4032). If that take has
 since been moved or deleted, what is left of the copy is the only one, and it is offered
 as unsaved sound like any other. Where the take held its earlier hours
 alone, the message gives no length and says "Only its last part is here:
