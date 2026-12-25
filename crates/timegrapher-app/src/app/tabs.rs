@@ -897,11 +897,8 @@ impl TimegrapherApp {
         // keeping its analysis alone as Stop Test does (#3896).
         if self.plan_running() {
             self.stop_plan();
-        } else if self.kept_running() && self.running() {
-            self.stop_listening();
-            if self.bench.test.test_keep.take().is_some() {
-                self.save_reserve();
-            }
+        } else if self.running() {
+            self.kept_run_ends();
         }
         // One that couldn't be written is written again in a minute, so the
         // station stays until it is.

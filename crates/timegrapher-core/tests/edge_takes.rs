@@ -3,6 +3,7 @@
 //! and where it holds enough of the watch, reads the watch it was made
 //! from.
 
+use timegrapher_core::breaks::Break;
 use timegrapher_core::edge_takes::{self, Truth};
 use timegrapher_core::session::Measurement;
 
@@ -70,6 +71,11 @@ fn every_edge_take_reads_as_it_was_made() {
                 edge_takes::caveat_codes(m),
                 read.breaks
             ));
+            // The small step before the sleep is a break of its own (#4040).
+            let small = |b: &Break| (b.audio_s - 30.0).abs() < 0.2 && (b.gap_s - 0.4).abs() < 0.01;
+            if t.id == "edge_sleep_jump" && !read.breaks.iter().any(small) {
+                here.push(format!("{}: no 0.4 s break at 30 s", t.id));
+            }
             here.extend(
                 differences(t, n, m)
                     .into_iter()

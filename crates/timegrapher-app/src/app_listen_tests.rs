@@ -621,6 +621,12 @@ fn sound_left_with_its_earlier_hours_gone_says_only_its_last_part_is_here() {
     let notice = kept[0].notice();
     assert!(notice.contains("Only its last part is here"), "{notice}");
     assert!(!notice.contains(" long"), "{notice}");
+    // And where the take is still there and lacks some of the sound.
+    let mut full = kept[0].clone();
+    full.streamed_to = Some(take.clone());
+    full.take_lacks = Some("lacks 0:36 of its sound".into());
+    let notice = full.notice();
+    assert!(notice.contains("It holds only the last part"), "{notice}");
     app.last_run.kept = kept;
     let ctx = theme_ctx();
     let said = delete_says(&ctx, &mut app);
@@ -1560,6 +1566,42 @@ fn the_only_copy_of_a_take_is_offered_again() {
     }
 }
 
+/// #4060: a take whose folder can't be made says so in red until the save
+/// tried again a minute later works; another message since stays.
+#[test]
+fn a_failed_saves_message_goes_once_a_save_works() {
+    for other in [None, Some("said since")] {
+        let held = std::sync::Arc::new(());
+        let hold = |r: &mut Recorder| r.hold_hours_for(&held);
+        let name = format!("said-until-{}", other.is_some());
+        let (mut app, base, take, _tx) = recording_into_its_take(&name, hold);
+        let takes = take.parent().unwrap();
+        std::fs::remove_dir_all(takes).unwrap();
+        std::fs::write(takes, "in its place").unwrap();
+        let r = app.bench.session.recorder.as_mut().unwrap();
+        r.write(&silence(6, 3)).unwrap();
+        app.stream_tick();
+        app.wait_for_save();
+        let said = app.message.clone().expect("said");
+        assert!(
+            said.1 && said.0.contains("Couldn't add the sound"),
+            "{said:?}"
+        );
+        assert_eq!(status_now(&app).0, "Not saved");
+        if let Some(m) = other {
+            app.info_msg(m.into());
+        }
+        std::fs::remove_file(takes).unwrap();
+        std::fs::create_dir_all(takes).unwrap();
+        app.bench.keeping.stream_wait = std::time::Instant::now().checked_sub(2 * STREAM_RETRY);
+        app.stream_tick();
+        app.wait_for_save();
+        assert_eq!(status_now(&app).0, "Saved");
+        assert_eq!(app.message.as_ref().map(|m| m.0.as_str()), other);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 /// #3897: so is a take deleted since it was saved whole and nobody has
 /// looked, and one whose folder is there but whose last save failed, for
 /// however little it lacks. One saved whole leaves nothing behind. A new
@@ -1670,6 +1712,10 @@ fn a_take_that_couldnt_be_added_to_is_not_saved() {
 fn a_watches_folder_moved_while_recording_is_not_made_again() {
     let (mut app, base, take, _tx) = recording_into_its_take("root-moved", |_| {});
     let (root, away) = (base.join("Timegrapher Data"), base.join("away"));
+    // Windows moves no folder with an open file in it, as its lock is.
+    if let Ok(Some(l)) = &mut app.library {
+        l.unlock();
+    }
     std::fs::rename(&root, &away).unwrap();
     let r = app.bench.session.recorder.as_mut().unwrap();
     r.write(&silence(6, 300)).unwrap();

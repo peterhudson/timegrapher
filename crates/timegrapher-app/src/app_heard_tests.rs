@@ -413,6 +413,8 @@ fn a_drifting_watchs_line_and_chip_give_one_number() {
     }
     app.poll();
     app.refresh_trend();
+    let base = std::env::temp_dir().join(format!("tg-drifting-line-{}", std::process::id()));
+    let _tx = super::tests::queued_capture(&mut app, &base);
     let ctx = themed();
     for average in [10.0, 60.0] {
         app.bench.take.average_s = average;
@@ -423,6 +425,10 @@ fn a_drifting_watchs_line_and_chip_give_one_number() {
             _ => None,
         });
         assert_eq!(named, Some(m.whole()), "{average} s: {r:?}");
+        // Listening, its rate is read, so its figures stay (Vernon 412 on
+        // #4069).
+        assert!(app.running() && r.rate_s_per_day.is_some());
+        assert_eq!(app.cards_unheard(), None, "{average} s: its figures stay");
         let texts = drawn(&mut app, &ctx, 2560.0, None);
         let line = timegrapher_core::figure_text::true_minus(&heard_line_text(&m, 28_800));
         assert!(
@@ -437,6 +443,7 @@ fn a_drifting_watchs_line_and_chip_give_one_number() {
             all(&texts)
         );
     }
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// The hover's advice, followed in the take `app`, reads it: its
@@ -826,5 +833,93 @@ fn a_silence_in_a_take_that_hears_a_watch_names_no_rate() {
     app.bench.panes_view.strip_end = Some(12.0);
     let said = app.cards_unheard().map(|w| w.0);
     assert_eq!(said.as_deref(), Some("No Beats Heard"));
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// Listening at another beat rate than the watch's, once that rate is named
+/// the strip and the cards say so with what to do, never that no beats are
+/// heard yet; a masked moment still says Masked (#4059).
+#[test]
+fn a_rate_named_while_listening_is_never_said_unheard() {
+    use super::readouts::card_wait;
+    use timegrapher_core::capture::{Block, Event};
+    use timegrapher_core::measure::Wait;
+    let base = std::env::temp_dir().join(format!("tg-rate-named-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let cfg = SynthConfig {
+        bph: 28_800,
+        duration_s: 45.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.put_bph(Some(21_600));
+    app.reset_session(48000, "listening".into());
+    app.bench.session.listen();
+    let tx = super::tests::queued_capture(&mut app, &base);
+    let (mut named, mut beatless) = (0, 0);
+    let mut seen = std::collections::BTreeSet::new();
+    for (k, samples) in audio.samples.chunks(48_000).enumerate() {
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(3 + k as u64);
+        let samples = samples.to_vec();
+        tx.send(Event::Audio(Block { samples, at })).unwrap();
+        while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+        let limits = app.status_limits();
+        let Some(r) = app.card_reading() else {
+            continue;
+        };
+        if !limits.iter().any(|(short, _)| short == "28800 bph heard") {
+            continue;
+        }
+        // On every card with no figure, whether its beats are none, too few
+        // or not regular (Walter 297 on #4069).
+        let unheard = app.cards_unheard();
+        let figure = r.watch_heard && r.rate_s_per_day.is_some();
+        if let Some((title, _)) = card_wait(unheard.as_ref(), Some(&r), figure, false) {
+            seen.insert(title);
+        }
+        if r.watch_heard {
+            continue;
+        }
+        named += 1;
+        let (line, to_do, _) = app.no_watch_words(Some(&r));
+        assert_eq!(
+            line, "Heard at 28800 bph, not at the beat rate set",
+            "{k} s"
+        );
+        assert!(to_do.starts_with("To read it, set the beat rate to 28800"));
+        beatless += usize::from(r.no_beat());
+    }
+    assert!(
+        named > 5 && beatless > 0,
+        "{named} named, {beatless} beatless"
+    );
+    // "Listening" is the first 10 s of any listen.
+    let seen: Vec<_> = seen.into_iter().collect();
+    assert_eq!(seen, ["28800 bph Heard", "Listening"]);
+    let end = app.strip_end_s();
+    app.put_masked(vec![(end - 1.0, end + 1.0)]);
+    let mut r = app.card_reading().unwrap_or_else(|| panic!("a reading"));
+    (r.beats_used, r.finding_beat) = (0, false);
+    r.caveats = vec![Caveat::SetRateDisagrees { heard: 28_800 }];
+    assert_eq!(app.no_watch_words(Some(&r)).0, Wait::Masked.title());
+    // Nor while the stand's position isn't known (Vernon 412 on #4069).
+    app.put_masked(Vec::new());
+    app.bench.take.not_known = Some(not_known::NotKnown {
+        from: 0.0,
+        to: end + 1.0,
+        open: true,
+        named: false,
+    });
+    let title = Wait::PositionNotKnown.title();
+    assert_eq!(app.no_watch_words(Some(&r)).0, title);
+    // Beats there, but not regular at the rate set: the rate heard and what
+    // to do, on the cards too (Walter 297 on #4069).
+    app.bench.take.not_known = None;
+    (r.beats_used, r.watch_heard, r.bph) = (40, false, Some(21_600));
+    let (title, to_do) = app.cards_state(Some(r)).2.expect("words");
+    assert_eq!(title, "28800 bph Heard");
+    assert!(to_do.starts_with("To read it, set the beat rate to 28800"));
     let _ = std::fs::remove_dir_all(base);
 }

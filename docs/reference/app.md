@@ -2109,6 +2109,11 @@ round has closed past it. The record marks such hours `hours_read`
 hours shown: opened, its hours are read again from the take's beats in the
 background and nothing is written into it, the pane saying "The hours kept with this
 run mix its positions, so they are left out." until they come.
+The lift angle or the masks changed after a run ends move its table with the
+cards, and a beat rate or an escapement set for the take just stopped has the
+run read again at it, its length too (#4058); its take's record follows when
+the change is saved. An opened run's table follows a lift angle or a mask
+only on show.
 A stand that can't turn the watch to the first position
 stops the test before it begins: "The Power Reserve Test stopped before
 it began" over "The stand couldn't turn the watch: {why}.", and its 0 s
@@ -2959,9 +2964,19 @@ position start fresh, since the next watch on the pickup may differ.
 Going back to v1.2 keeps the settings v1.2 knows, on its starting panes,
 and coming up again brings back the rest, with what was changed in v1.2
 (#3800).
-The settings are written at Quit, about every 30 s while the window is
-drawn, and at once when the Watches folder or the stations change or
-Settings closes (#4036).
+The settings are kept in `settings.json` in the timegrapher settings folder
+(below), written beside itself and moved into place, so a save on a full
+disk leaves the last ones whole; `app.ron`, the window library's own file,
+which can be left cut short there, holds a second copy and the window's
+size and place. `settings.json` is the one read, with what v1.2 changed in
+`app.ron` over it where v1.2 ran last; `app.ron` is read where a full disk
+took that and refused `settings.json`, or where `settings.json` could be
+neither read nor moved aside as the app opened. A settings file that can't be read is kept beside it as
+"settings unread" (or "app unread") and the time, never written over, and
+**Your settings couldn't be read** says so as the app opens, before Set Up
+the Microphone asks (#4001). They are written at Quit, about every 30 s
+while the window is drawn, and at once when the Watches folder or the
+stations change or Settings closes (#4036).
 
 **Log and crash records.** The app writes a log, `logs/timegrapher.log`, in
 the timegrapher settings folder (`~/.config/timegrapher` on Linux,
@@ -3830,7 +3845,15 @@ without asking, except a Quick Listen take's: New Session, opening a
 recording, starting a take of a watch, closing the window and File > Quit
 ask whether to save it first, while unsaved Quick Listen sound goes
 without a question, unless a watch is picked, a New Test set up over it
-or its station removed, and the hover on its "Not saved" says so. Until it is
+or its station removed, and the hover on its "Not saved" says so. Closing
+the window and File > Quit ask by the same rule on every tab, about changes
+not saved (masks, positions, and a saved take's settings, such as its lift
+angle, beat rate or watch) as about sound: one tab at a time, each shown as
+it is asked about. A take recording into its folder isn't asked about, as
+quitting stops it and saves it whole. Cancel calls the whole quit off, and a
+take still recording goes on (#4091). For a Power Reserve Test with Analysis
+Only, Save ends the test and keeps its take, and a quit that can't ask
+(below) does so too. Until sound is
 saved it is kept in a folder of the app's own (`timegrapher/unsaved`
 under `~/.local/share` on Linux, `~/Library/Application Support` on a
 Mac, `%LOCALAPPDATA%` on Windows), which the system doesn't clear. When
@@ -3875,7 +3898,9 @@ that only those last seconds are lost) and **Later**. If the take lacks
 more than 10 s of what is left in the copy, or that can't be told, the
 message says how much ("the take there lacks 0:36 of its sound") and offers
 the copy as unsaved sound: **Open**, **Move To…**, **Delete…** (the
-question says so too) and **Later** (#4032). If that take has
+question says so too) and **Later** (#4032). Where that copy lacks
+earlier hours, it gives no length and says "It holds only the last part
+of what was heard." If that take has
 since been moved or deleted, what is left of the copy is the only one, and it is offered
 as unsaved sound like any other. Where the take held its earlier hours
 alone, the message gives no length and says "Only its last part is here:
@@ -3911,7 +3936,8 @@ the full sentence in the hover, saying what the figures need and, where
 it can, when reading starts: "Settling, 20 s" counting down while the watch settles
 after a move, or in a guided test's first position (no figure is shown
 in either); "Waiting for Beats" while listening with no beat heard at
-all; "Waiting for More Beats" on a card whose figure needs more beats
+all, or, where only a watch at another rate than the one set is heard,
+that rate as in Watches above (#4059); "Waiting for More Beats" on a card whose figure needs more beats
 than a short stretch holds yet ("More Beats" where those words don't
 fit at the card's size); "Waiting for Start" while a test is set up;
 "Analysing" while a recording is read; "Not Listening" when nothing is
@@ -3979,7 +4005,7 @@ when. It holds:
 | File | Contents |
 | --- | --- |
 | `audio-001.flac`, ... | The audio as captured, mono, 16-bit whatever the microphone gives, in files of at most an hour; listening again after Pause starts a new file, and a break where listening ran on (the computer sleeping, a glitch) goes on in the same one. The hour being recorded is a WAV, kept as FLAC once it closes (checked sample for sample, then the WAV deleted) |
-| `clock.csv` | System time against frames captured, every 10 s, and on both sides of each break; frames run on across a break, with no line made up for the gap |
+| `clock.csv` | System time against frames captured, every 10 s at the block of sound that arrived least late since the last line (#3923), and on both sides of each break; frames run on across a break, with no line made up for the gap |
 | `session.json` | Watch, calibre (left out when none), `escapement` (only when the take's own session file set one, as `session.toml`'s), position, lift angle, beat rate, device, `device_id` (the input's endpoint id, telling it from another input of the same name; left out for a file), `device_twin` (true when another input offered then had the same name, so a clock kept by that name alone isn't used for it, opened as live; left out otherwise), start and end, position changes (one to no position from where nobody knew it, #3658, so a take cut off there opens masked from there), the readings at the end, `bph_heard_longest` (only on Auto where watches at two beat rates or more were heard: the rate of the one heard the longest at Stop, which the take is read at, still on Auto, #3450), `bph_from_watch` (true once the take, with its sound, was moved into a watch that sets its beat rate, so that rate stands though the take was recorded on Auto), `stand_notes` (only when a motorised stand flagged a reading: see [Session files](sessions.md)), and (only once the take has a break, such as the computer sleeping while it listened) `breaks`: one entry per break with `frame` (frames in the take before it), `audio_s`, `segment` (the file the sound after it starts in), `utc` (host time of its first frame), `gap_s` (host time missing, from the clock log either side; at a glitch, from when the sound arrived in the second either side) and `device` (the input after it) |
 | `session.toml` | The session file `timegrapher session` reads: watch, calibre (with the wheels of a custom one), lift angle, beat rate, and one `[[recording]]` per stretch in one position with its `start_s` and `end_s` (for a take saved during a Positions Test, the test's own measured stretches, after each settling and for its measuring time, so `timegrapher session` reads the seconds its table did, with `wind_h` in the 24 hour half) |
 | `poise-test.json` | Only for a Dynamic Poise Test's take: marks it as one, so the Watches list names the test (format `timegrapher.poise-test/1`, and the test's name; no figures, which are the take's own stops). Optional, for a test run with a watch picked (#2672): `wind` (`full_wind` or `let_down`) and `compare_with` (the take folder of the test it was set against: its name where it is beside this take, else its whole path). A mark without them reads as before, and builds before this one ignore them |
