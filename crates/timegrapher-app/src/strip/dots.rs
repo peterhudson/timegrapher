@@ -2,7 +2,7 @@
 //! rest on changes, so a frame costs no more at thirty hours on show than
 //! at thirty seconds (#1857).
 
-use super::{side_colors, Frame, MASKED_BEAT, MAX_BEATS_PER_PX};
+use super::{side_colors, stands_s, Frame, Geom, MASKED_BEAT, MAX_BEATS_PER_PX};
 use eframe::egui::{self, Color32, Pos2, Rect};
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
@@ -23,6 +23,8 @@ pub(super) struct Dot {
 #[derive(Clone)]
 pub(super) struct Dots {
     key: u64,
+    /// The time at the strip's newest end and its length, as placed.
+    paper: (f64, f64),
     pub radius: f32,
     pub list: Arc<Vec<Dot>>,
 }
@@ -39,7 +41,11 @@ impl Frame<'_> {
         let ctx = self.painter.ctx();
         let id = egui::Id::new("strip dots").with(self.painter.layer_id());
         let kept = ctx.data(|d| d.get_temp::<Dots>(id));
-        if let Some(dots) = kept.filter(|d| d.key == key) {
+        let (g, stands) = (&self.g, self.stands_s());
+        let holds = |(end, span): (f64, f64)| {
+            (g.end - end).abs() <= stands && (g.span - span).abs() <= stands
+        };
+        if let Some(dots) = kept.filter(|d| d.key == key && holds(d.paper)) {
             return dots;
         }
         let dots = self.place_dots(beats, period_s, anchor, key);
@@ -47,20 +53,38 @@ impl Frame<'_> {
         dots
     }
 
+    /// How long dots placed while listening stand, s ([`stands_s`]).
+    fn stands_s(&self) -> f64 {
+        match self.extras.past_gen {
+            Some(_) => stands_s(self.g.span, f64::from(self.g.len())),
+            None => 0.0,
+        }
+    }
+
     /// Everything the dots' places and colours rest on, hashed: the
     /// strip's shape and span, the beats on show (their generation where
-    /// given, else their count and a sample through them), the anchor,
+    /// given, else their count and a sample through them; listening, the
+    /// generation of those before the newest alone), the anchor,
     /// the clock and breaks, the masks and settles, and the theme.
     fn dots_key(&self, beats: &[Beat], period_s: f64, anchor: Anchor) -> u64 {
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        let shown = self.shown(beats);
-        shown.len().hash(&mut h);
-        let sample = shown.iter().step_by((shown.len() / 64).max(1));
-        for b in sample.chain(shown.last()) {
-            (b.index, b.time.to_bits(), b.quality.to_bits()).hash(&mut h);
-        }
-        format!("{:?}", (self.g, anchor)).hash(&mut h);
         let e = self.extras;
+        if self.stands_s() == 0.0 {
+            let shown = self.shown(beats);
+            shown.len().hash(&mut h);
+            let sample = shown.iter().step_by((shown.len() / 64).max(1));
+            for b in sample.chain(shown.last()) {
+                (b.index, b.time.to_bits(), b.quality.to_bits()).hash(&mut h);
+            }
+            e.beats_gen.hash(&mut h);
+        }
+        // How far the paper has moved is judged by itself.
+        let paper = Geom {
+            end: 0.0,
+            span: 0.0,
+            ..self.g
+        };
+        format!("{:?}", (paper, anchor)).hash(&mut h);
         let spans = e
             .masked
             .iter()
@@ -71,7 +95,7 @@ impl Frame<'_> {
             (a.to_bits(), b.to_bits()).hash(&mut h);
         }
         (e.masked.len(), e.settles.len(), e.breaks.len()).hash(&mut h);
-        (e.clock.map(|c| c.fingerprint()), e.beats_gen).hash(&mut h);
+        (e.clock.map(|c| c.fingerprint()), e.past_gen).hash(&mut h);
         (self.vis.dark_mode, self.vis.extreme_bg_color).hash(&mut h);
         h.finish()
     }
@@ -83,11 +107,10 @@ impl Frame<'_> {
     /// colour within [`CELL`] of one drawn already are left out, so it
     /// draws no more than its dots can show.
     fn place_dots(&self, beats: &[Beat], period_s: f64, anchor: Anchor, key: u64) -> Dots {
-        let (g, r, extras) = (&self.g, self.g.r, self.extras);
+        let (g, extras) = (&self.g, self.extras);
         let shown = self.shown(beats);
         // Dots shrink when the strip is crowded.
-        let along = if g.horizontal { r.width() } else { r.height() };
-        let per_px = shown.len() as f32 / along.max(1.0);
+        let per_px = shown.len() as f32 / g.len();
         let radius = (2.2 / per_px.max(1.0).sqrt()).clamp(0.8, 2.2);
         let every = (per_px / MAX_BEATS_PER_PX).ceil().max(1.0) as i64;
         let colors = side_colors(self.vis.dark_mode);
@@ -114,6 +137,7 @@ impl Frame<'_> {
         }
         Dots {
             key,
+            paper: (g.end, g.span),
             radius,
             list: Arc::new(list),
         }

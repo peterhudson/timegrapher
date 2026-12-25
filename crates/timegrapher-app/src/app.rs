@@ -2079,6 +2079,7 @@ impl TimegrapherApp {
         }
         points.retain(|p| self.bench.session.replay_reading_allowed(p.t));
         self.bench.results.trend = points;
+        self.bench.results.trend_run += 1;
         self.bench.results.trend_key = self.trend_now();
     }
 
@@ -2110,6 +2111,7 @@ impl TimegrapherApp {
             let trend = &mut self.bench.results.trend;
             trend.retain(|p| p.t < from_s);
             trend.extend(live.trend_from(from_s, self.bench.take.average_s));
+            self.bench.results.trend_run += 1;
             if self.bench.results.bg.trend.is_some() {
                 self.read_run_again();
             }

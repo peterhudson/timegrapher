@@ -91,6 +91,7 @@ impl TimegrapherApp {
     pub(super) fn clear_trends(&mut self) {
         self.bench.results.strip_points = None;
         self.bench.results.trend.clear();
+        self.bench.results.trend_run += 1;
         self.bench.results.trend_read_to = None;
     }
 
@@ -3153,7 +3154,8 @@ impl TimegrapherApp {
         match trend {
             Some(points) => self.put_trend(points),
             None => {
-                (self.bench.results.trend, self.bench.results.strip_points) = (Vec::new(), None)
+                (self.bench.results.trend, self.bench.results.strip_points) = (Vec::new(), None);
+                self.bench.results.trend_run += 1;
             }
         }
         self.bench.recording.source_label = label;
