@@ -417,6 +417,35 @@ fn whole(p: &[Beat]) -> bool {
     periods > 0.0 && span(p) * (1.0 + 2.0 / periods) >= MIN_PIECE_S - 1e-9
 }
 
+/// The share of a stretch's beats, from its first to its last, that must
+/// have been found for a rate to count it beside one with as many
+/// (Norm 268 on #3824). Where a nearly stopped watch follows the take's own,
+/// a few of its beats fall near the first one's places, and a stretch of them
+/// reads hundreds of s/d. In the corpus's takes no stretch of one watch has
+/// under 0.80 of its beats, its dying watch's last minute; such wrong ones
+/// had 0.32 to 0.46.
+const MIN_PIECE_FOUND: f64 = 0.5;
+
+/// The stretches between `cuts` a rate is read from: each long enough
+/// ([`whole`]), but for those with under [`MIN_PIECE_FOUND`] of their beats
+/// found where another has that share.
+fn read_pieces<'a>(beats: &'a [Beat], cuts: &[f64]) -> Vec<&'a [Beat]> {
+    let found = |p: &&[Beat]| {
+        let held = p
+            .last()
+            .zip(p.first())
+            .map_or(0, |(b, a)| b.index - a.index)
+            + 1;
+        p.len() as f64 >= MIN_PIECE_FOUND * held as f64
+    };
+    let mut read = pieces(beats, cuts);
+    read.retain(|p| whole(p));
+    if read.iter().any(|p| found(p) && fit_coef(p).is_some()) {
+        read.retain(found);
+    }
+    read
+}
+
 /// Whether the beats from `a` to `b` themselves span [`MIN_PIECE_S`], for
 /// the watch's last beat (`beats::last_watch_beat_s`). Not [`whole`]'s
 /// rule: that asks how long a stretch between two cuts is, this how long
@@ -431,15 +460,14 @@ pub(crate) fn spans_piece(a: &Beat, b: &Beat) -> bool {
 /// used: a beat-weighted mean of the stretches' fits, not the time gained
 /// over the time heard (that is [`rate_over_run`]).
 /// The beat error is combined as [`signed_across`] says. Stretches
-/// shorter than [`MIN_PIECE_S`] are left out. With no cuts this is
-/// [`fit`].
+/// shorter than [`MIN_PIECE_S`], or with too few of their beats found
+/// ([`MIN_PIECE_FOUND`]), are left out. With no cuts this is [`fit`].
 pub fn fit_pieces(beats: &[Beat], bph: u32, cuts: &[f64]) -> Option<TimingFit> {
     if cuts.is_empty() {
         return fit(beats, bph);
     }
-    let fits: Vec<TimingFit> = pieces(beats, cuts)
+    let fits: Vec<TimingFit> = read_pieces(beats, cuts)
         .into_iter()
-        .filter(|p| whole(p))
         .filter_map(|p| fit(p, bph))
         .collect();
     let n: usize = fits.iter().map(|f| f.beats_used).sum();
@@ -468,8 +496,11 @@ pub fn fit_pieces(beats: &[Beat], bph: u32, cuts: &[f64]) -> Option<TimingFit> {
 /// first to the last that each stretch's fit keeps, over the stretches it
 /// reads (Norm 119 on #2833). None where there is no fit.
 fn fitted_span_s(beats: &[Beat], cuts: &[f64]) -> Option<f64> {
-    (pieces(beats, cuts).into_iter())
-        .filter(|p| cuts.is_empty() || whole(p))
+    let read = match cuts {
+        [] => vec![beats],
+        _ => read_pieces(beats, cuts),
+    };
+    (read.into_iter())
         .filter_map(crate::measure::fit_span::fitted_ends)
         .map(|(a, b)| b - a)
         .reduce(|a, b| a + b)
@@ -500,7 +531,7 @@ pub(crate) fn rests_on_enough(beats: &[Beat], cuts: &[f64], over_s: f64) -> bool
 pub fn rate_over_run(beats: &[Beat], bph: u32, cuts: &[f64], end_s: f64) -> Option<f64> {
     let nominal = 3600.0 / bph as f64;
     let (mut gained, mut heard) = (0.0, 0.0);
-    for p in pieces(beats, cuts).into_iter().filter(|p| whole(p)) {
+    for p in read_pieces(beats, cuts) {
         let (first, last) = (p.first()?, p.last()?);
         let at = |run: &[Beat], b: &Beat| -> Option<f64> {
             let (c, _) = fit_coef(run)?;
@@ -547,7 +578,7 @@ pub fn slice_s(duration_s: f64) -> f64 {
 /// (#2093, #3490).
 pub fn fit_run(beats: &[Beat], bph: u32, cuts: &[f64]) -> Option<TimingFit> {
     let mut f = fit_pieces(beats, bph, cuts)?;
-    let heard = pieces(beats, cuts).into_iter().filter(|p| whole(p));
+    let heard = read_pieces(beats, cuts).into_iter();
     if heard.map(span).sum::<f64>() >= GAINED_FROM_S {
         if let Some(rate) = rate_over_run(beats, bph, cuts, slice_s(span(beats))) {
             f.rate_s_per_day = rate;
@@ -576,9 +607,8 @@ pub fn signed_across(parts: &[(f64, f64)]) -> Option<f64> {
 /// combines them as sizes. Other beat-error figures over the same beats
 /// follow this one decision ([`median_signed`]), so they keep one sign.
 pub fn sign_turns(beats: &[Beat], bph: u32, cuts: &[f64]) -> bool {
-    let be: Vec<f64> = pieces(beats, cuts)
+    let be: Vec<f64> = read_pieces(beats, cuts)
         .into_iter()
-        .filter(|p| whole(p))
         .filter_map(|p| fit(p, bph))
         .map(|f| f.beat_error_ms)
         .collect();
@@ -1107,6 +1137,34 @@ mod tests {
             .zip(&r)
             .filter(|(b, _)| b.time > 190.0)
             .all(|(_, r)| r.is_finite()));
+    }
+
+    /// As a Reverso and then the corpus's dying 28,800 watch read, joined at
+    /// one level (Norm 268 on #3824): of the second watch's 40 s, one beat in
+    /// three falls near the first one's places, 180 s/d slow of them.
+    #[test]
+    fn a_stretch_with_under_half_its_beats_counts_only_beside_no_better_one() {
+        for own_s in [150.0, 2400.0] {
+            let to = own_s + 40.0;
+            let mut beats = take(2.86, &[(0.0, own_s), (own_s, to)]);
+            beats.retain(|b| b.time < own_s || b.index % 3 == 0);
+            for b in beats.iter_mut().filter(|b| b.time >= own_s) {
+                b.time += (b.time - own_s) * 180.0 / 86400.0;
+            }
+            let cuts = [own_s];
+            let own = beats.partition_point(|b| b.time < own_s);
+            let rate = |beats: &[Beat], cuts: &[f64]| {
+                let f = fit_run(beats, 28800, cuts).unwrap();
+                f.rate_s_per_day
+            };
+            let got = rate(&beats, &cuts);
+            assert!((got - 2.86).abs() < 0.01, "{own_s} s: {got}");
+            assert!(!sign_turns(&beats, 28800, &cuts));
+            // Alone, such stretches are all there is to read.
+            let second = [own_s + 20.0];
+            let alone = rate(&beats[own..], &second);
+            assert!(alone < -150.0, "{own_s} s: {alone}");
+        }
     }
 
     #[test]
