@@ -52,6 +52,12 @@ pub(super) struct Results {
     /// What the readings in [`Self::trend`] were read on: the revision
     /// and Average Over.
     pub(super) trend_key: TrendKey,
+    /// Whether what the readings hear is chance, and what that rests on
+    /// (`TimegrapherApp::heard_by_chance`).
+    pub(super) chance: std::cell::RefCell<Option<(ChanceKey, bool)>>,
+    /// Whether the whole take reads as a watch, as last asked
+    /// (`TimegrapherApp::watch_in_whole`).
+    pub(super) watch_in_whole: std::cell::RefCell<Option<WatchInWhole>>,
     /// The end of the read as a file the run was last read again on, in a
     /// take's first minute.
     pub(super) trend_read_to: Option<f64>,
@@ -106,6 +112,8 @@ impl Default for Results {
             trend: Vec::new(),
             trend_run: 0,
             trend_key: TrendKey::default(),
+            chance: Default::default(),
+            watch_in_whole: Default::default(),
             trend_read_to: None,
             sparks: Default::default(),
             whole_take: Default::default(),
@@ -121,6 +129,30 @@ impl Default for Results {
             sound_job: None,
         }
     }
+}
+
+/// What whether the readings hear a watch by chance rests on.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct ChanceKey {
+    /// `TimegrapherApp::read_for`.
+    pub(super) read_for: (TrendKey, bool),
+    /// [`Results::trend_read_to`]: the first minute's readings are read
+    /// again as each comes.
+    pub(super) read_to: Option<f64>,
+    pub(super) readings: usize,
+    pub(super) position: Position,
+    /// A run turned through positions: its visits.
+    pub(super) visits: Option<(usize, u64)>,
+}
+
+/// Whether a whole take read as a watch, and what it was asked on.
+pub(super) struct WatchInWhole {
+    /// `TimegrapherApp::read_for`.
+    pub(super) read_for: (TrendKey, bool),
+    /// How many readings heard a watch, and how many none.
+    pub(super) heard: usize,
+    pub(super) unheard: usize,
+    pub(super) watch: bool,
 }
 
 /// The steadiness run in the background: the [`Revision`] it reads, and

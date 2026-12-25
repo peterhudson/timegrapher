@@ -360,14 +360,93 @@ impl TimegrapherApp {
     }
 
     /// The stretches left out where no watch is heard at the beat rate
-    /// held: those no reading hears one in, and [`Self::other_rate`].
+    /// held: those no reading hears one in, the whole take where what is
+    /// heard is chance ([`Self::heard_by_chance`]), and
+    /// [`Self::other_rate`].
     pub(super) fn unheard(&self) -> Vec<(f64, f64)> {
-        core_session::with_holes(&self.heard().unheard(), &self.other_rate())
+        let unheard = if self.heard_by_chance() {
+            self.heard().left_out()
+        } else {
+            self.heard().unheard()
+        };
+        core_session::with_holes(&unheard, &self.other_rate())
     }
 
     /// What tells which stretches of the take a watch is heard in: its
-    /// readings at the Average Over ([`timegrapher_core::heard_read::Heard`]).
+    /// readings at the Average Over ([`timegrapher_core::heard_read::Heard`]),
+    /// none of them where what they hear is chance
+    /// ([`Self::heard_by_chance`]).
     pub(super) fn heard(&self) -> timegrapher_core::heard_read::Heard<'_> {
+        let mut heard = self.heard_by_readings();
+        if self.heard_by_chance() {
+            heard.trend = &[];
+        }
+        heard
+    }
+
+    /// Whether what the readings hear in the position now is no more than
+    /// chance gives, as on an empty stand
+    /// ([`timegrapher_core::heard_read::Heard::by_chance`], #4294). Asked
+    /// again only as a reading comes ([`results::ChanceKey`]): the panes ask
+    /// several times a frame, and a long take has readings by the 100,000.
+    fn heard_by_chance(&self) -> bool {
+        let results = &self.bench.results;
+        let key = results::ChanceKey {
+            read_for: self.read_for(),
+            read_to: results.trend_read_to,
+            readings: results.trend.len(),
+            position: self.bench.take.position,
+            visits: self.visits_key(),
+        };
+        if let Some((k, chance)) = results.chance.borrow().as_ref() {
+            if *k == key {
+                return *chance;
+            }
+        }
+        let runs = self.current_runs().read;
+        let heard = self.heard_by_readings();
+        let chance = heard.by_chance(&runs, || self.watch_in_whole());
+        *results.chance.borrow_mut() = Some((key, chance));
+        chance
+    }
+
+    /// What the readings were read on, and whether they are a take's just
+    /// stopped, read as saved.
+    fn read_for(&self) -> (TrendKey, bool) {
+        (self.bench.results.trend_key, self.stopped_take().is_some())
+    }
+
+    /// Whether the whole take reads as a watch
+    /// ([`timegrapher_core::longrun::whole_reading`]), kept until a reading
+    /// comes that could change it: a take that reads as a watch still does
+    /// with more of one heard, and one that doesn't, with more of none.
+    fn watch_in_whole(&self) -> bool {
+        let results = &self.bench.results;
+        let read_for = self.read_for();
+        let heard = results.trend.iter().filter(|p| p.heard).count();
+        let unheard = results.trend.len() - heard;
+        let mut kept = results.watch_in_whole.borrow_mut();
+        if let Some(k) = kept.as_ref().filter(|k| k.read_for == read_for) {
+            if (k.watch && unheard <= k.unheard) || (!k.watch && heard <= k.heard) {
+                return k.watch;
+            }
+        }
+        let log = self.engine_shown().and_then(steady::log_of);
+        let watch = log.is_some_and(|log| {
+            let (clock, breaks) = (self.take_rate_clock(), self.breaks_read(&log));
+            timegrapher_core::longrun::whole_reading(&log, clock, &breaks).watch_heard
+        });
+        *kept = Some(results::WatchInWhole {
+            read_for,
+            heard,
+            unheard,
+            watch,
+        });
+        watch
+    }
+
+    /// The readings at the Average Over, whatever they hear.
+    fn heard_by_readings(&self) -> timegrapher_core::heard_read::Heard<'_> {
         timegrapher_core::heard_read::Heard {
             trend: &self.bench.results.trend,
             average_s: self.charted_average_s(),
@@ -460,15 +539,20 @@ impl TimegrapherApp {
         heard: Option<timegrapher_core::heard_read::Heard>,
         clock: Option<&timegrapher_core::clock::ClockFit>,
     ) -> HeardRead {
+        let breaks = self.breaks_read(&log);
+        let runs = (!self.bench.session.stretches().is_empty()).then_some(runs);
+        timegrapher_core::heard_read::heard_read(log, breaks, Vec::new(), runs, heard, clock)
+    }
+
+    /// The breaks `log` is read at: the take's own, with every other jump
+    /// in it where no position is marked.
+    fn breaks_read(&self, log: &BeatLog) -> Vec<timegrapher_core::breaks::Break> {
         let opened = self.bench.take.take_breaks.clone().unwrap_or_default();
-        let whole = self.bench.session.stretches().is_empty();
-        let breaks = if whole {
-            steady::reading_breaks(opened, &log)
+        if self.bench.session.stretches().is_empty() {
+            steady::reading_breaks(opened, log)
         } else {
             opened
-        };
-        let runs = (!whole).then_some(runs);
-        timegrapher_core::heard_read::heard_read(log, breaks, Vec::new(), runs, heard, clock)
+        }
     }
 
     /// A Steadiness pane's toolbar: which series, its settings and

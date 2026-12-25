@@ -2886,7 +2886,10 @@ high and a low amplitude. Rate, amplitude and beat error count either
 the readings (**Values: Readings**, the default, averaged over Average
 Over as on the charts and the strip) or each 2 seconds of beats (**2 s**,
 the finest the engine measures them, with more scatter; none reaches
-across a break or into a masked stretch).
+across a break or into a masked stretch). Neither counts a stretch no
+reading hears a watch in, nor a take that reads whole as no watch and has no
+three readings together that hear one: in a long take of the stand's noise,
+one can pass by chance (#4294). Steadiness and Isochronism read alike.
 **Show: Probability** (the default) is a normal probability plot, the
 probability paper of flood-frequency analysis: each value against its rank,
 on a vertical scale spaced in standard deviations and labelled in percent

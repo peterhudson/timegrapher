@@ -404,6 +404,39 @@ fn the_empty_stands_profile_withholds_with_the_cards() {
     assert!(withheld > 0, "the cards withhold on the empty stand");
 }
 
+/// The empty stand, in which one reading passes by chance, has no watch in
+/// the panes either (#4294): Distributions gives no figure from its
+/// readings or its 2 s values, and says so in the cards' words, and
+/// Steadiness counts no beats heard. Its 2 s rates gave -553 s/d from that
+/// one reading. Needs only `TIMEGRAPHER_CORPUS`.
+#[test]
+fn the_empty_stands_distributions_give_no_figure() {
+    let required = std::env::var_os("TIMEGRAPHER_REQUIRE_CORPUS").is_some();
+    let Some(root) = std::env::var_os("TIMEGRAPHER_CORPUS").map(PathBuf::from) else {
+        assert!(!required, "TIMEGRAPHER_CORPUS is needed");
+        eprintln!("SKIP: set TIMEGRAPHER_CORPUS to open the empty stand");
+        return;
+    };
+    let mut app = opened(&root.join("takes").join("ym42_DU_65h_excerpt_emptystand"));
+    let by_chance = app.bench.results.trend.iter().filter(|p| p.heard).count();
+    assert!(by_chance > 0, "no reading passes by chance");
+    app.refresh_rate_2s();
+    app.update_dist_readings(None);
+    for kind in [
+        SeriesKind::Rate,
+        SeriesKind::Amplitude,
+        SeriesKind::BeatError,
+    ] {
+        for short in [true, false] {
+            let values = app.hist_values(kind, short, &theme::DARK).0;
+            assert_eq!(values, Vec::<f64>::new(), "{kind:?}, 2 s: {short}");
+        }
+    }
+    let none = timegrapher_core::measure::NO_WATCH_TITLE;
+    assert_eq!(app.too_few_words(true), none);
+    assert_eq!(app.heard_in_position(), 0.0);
+}
+
 /// A watch that stops, heard live (#3375): the guide clip's first 30 s,
 /// then the empty stand, fed as listening feeds it, its figures read as a
 /// file. From 30 to 50 s at Average Over 10 s the cards give figures or

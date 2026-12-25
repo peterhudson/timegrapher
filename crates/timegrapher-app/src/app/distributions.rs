@@ -409,7 +409,7 @@ impl TimegrapherApp {
     /// it: how many visits, and their times summed (bits), so it is read
     /// again when its visits come to light or change, not as each block of
     /// sound comes (Norm 210 on #3179).
-    fn visits_key(&self) -> Option<(usize, u64)> {
+    pub(super) fn visits_key(&self) -> Option<(usize, u64)> {
         self.reserve_visits().map(|v| {
             let at: f64 = (v.iter().filter(|v| v.counts()))
                 .map(|v| v.from_s + v.to_s.unwrap_or(0.0))
@@ -1706,6 +1706,51 @@ mod plot_cache_tests {
                 "a 2 s rate over {from}..{to} reaches into {u}..{v}"
             );
         }
+    }
+
+    /// One reading that hears a watch counts where the take as a whole
+    /// reads as one: too few readings end to end are chance only in a take
+    /// that reads as no watch (#4294).
+    #[test]
+    fn one_reading_heard_counts_in_a_take_that_reads_as_a_watch() {
+        let mut app = super::super::tests::synthetic(400.0, 5.0);
+        app.bench.take.average_s = 10.0;
+        for p in &mut app.bench.results.trend {
+            p.heard = (199.0..=201.0).contains(&p.t);
+        }
+        app.refresh_rate_2s();
+        let rates = &app.bench.panes_view.dist.rate_2s.values;
+        assert!((1..=10).contains(&rates.len()), "{rates:?}");
+        assert!(!app.position_windows().is_empty());
+        assert!(app.heard_in_position() > 0.0);
+    }
+
+    /// A take that read as no watch is kept as one while more of none is
+    /// heard, so a long empty stand isn't read whole at each reading, and is
+    /// read again once another reading hears a watch (#4294).
+    #[test]
+    fn no_watch_is_asked_again_only_when_one_is_heard() {
+        let mut app = super::super::tests::synthetic(400.0, 5.0);
+        app.bench.take.average_s = 10.0;
+        let last = *app.bench.results.trend.last().unwrap();
+        for p in &mut app.bench.results.trend {
+            p.heard = (199.0..=201.0).contains(&p.t);
+        }
+        let results = &app.bench.results;
+        let heard = results.trend.iter().filter(|p| p.heard).count();
+        *results.watch_in_whole.borrow_mut() = Some(super::results::WatchInWhole {
+            read_for: (results.trend_key, false),
+            heard,
+            unheard: 0,
+            watch: false,
+        });
+        assert_eq!(app.heard_in_position(), 0.0);
+        let mut hears = |heard: bool| {
+            app.bench.results.trend.push(TrendPoint { heard, ..last });
+            app.heard_in_position()
+        };
+        assert_eq!(hears(false), 0.0);
+        assert!(hears(true) > 0.0);
     }
 
     /// The Amplitude plot is worked out again when listening brings a
