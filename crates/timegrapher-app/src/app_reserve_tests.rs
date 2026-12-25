@@ -1,6 +1,7 @@
 //! The Power Reserve test, headless: where it runs, what it keeps and
 //! how its take is filed.
 
+use super::listen_tests::press_in;
 use super::tests::{painted_text, queued_capture, screen, synthetic};
 use super::*;
 use timegrapher_core::synth::{generate, SynthConfig};
@@ -1950,6 +1951,135 @@ fn an_analysis_only_test_its_stand_stopped_still_says_why() {
         error && kept.is_some_and(|k| k.starts_with("Kept ")),
         "{all}"
     );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// #3896, Felix 89: Remove Station ends an Analysis Only run started by
+/// hand as Stop Test does. Its analysis is kept in the watch, or in Unsorted
+/// Takes with none picked, and the question says so, promising no sound.
+#[test]
+fn remove_station_keeps_an_analysis_only_runs_analysis() {
+    for picked in [true, false] {
+        let (mut app, base, recording, _tx) = analysis_only_heard(&format!("ao-remove-{picked}"));
+        if !picked {
+            app.watches_view.pick(watches_view::Picked::UNSORTED);
+        }
+        let place = if picked { "Pepsi" } else { "Unsorted Takes" };
+        let takes = app.reserve_takes_dir().unwrap();
+        app.add_station();
+        app.station_tabs_settled();
+        app.remove_station_asked(0);
+        assert_eq!(app.confirm.take(), Some(Confirm::CloseBench), "asked");
+        assert_eq!(
+            app.close_bench_text(),
+            format!(
+                "Station 1 is listening. Removing it stops it and closes its tab. Its Power \
+                 Reserve Test ends, and its analysis is kept in {place}."
+            )
+        );
+        app.close_bench_now(false);
+        assert_eq!(app.stations.len(), 1, "{:?}", app.message);
+        let take = the_take_in(&takes);
+        assert!(take.join(analysis_take::DIR).is_dir());
+        assert!(take.join(power_reserve::FILE).is_file());
+        assert!(!recording.exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// The one take in `takes`.
+fn the_take_in(takes: &Path) -> PathBuf {
+    let mut all: Vec<_> = std::fs::read_dir(takes)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.join(MANIFEST).is_file())
+        .collect();
+    assert_eq!(all.len(), 1, "{all:?}");
+    all.remove(0)
+}
+
+/// #3896: an analysis that can't be written is held by the app alone, so
+/// its station stays until it is.
+#[test]
+fn a_station_stays_until_its_analysis_is_written() {
+    let (mut app, base, _, _tx) = analysis_only_heard("ao-remove-fails");
+    let takes = app.reserve_takes_dir().unwrap();
+    let _ = std::fs::remove_dir_all(&takes);
+    std::fs::write(&takes, "in its place").unwrap();
+    app.add_station();
+    app.station_tabs_settled();
+    app.remove_station_asked(0);
+    app.confirm = None;
+    app.close_bench_now(false);
+    assert_eq!(app.stations.len(), 2, "stays");
+    let said = app.message.clone().unwrap().0;
+    assert!(said.contains("written again in a minute"), "{said}");
+    std::fs::remove_file(&takes).unwrap();
+    app.kept_write_now();
+    kept_take(&mut app);
+    app.remove_station_asked(0);
+    assert_eq!((app.confirm.clone(), app.stations.len()), (None, 1));
+    the_take_in(&takes);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Save in the question a failed write asks tries that write again, never
+/// a copy of sound the run doesn't keep, whose folder would stand in the
+/// analysis's place (Felix 88 on #3985). So it does where the write was
+/// refused before it began.
+#[test]
+fn save_in_the_question_writes_the_analysis_of_a_run_that_keeps_no_sound() {
+    for refused in [false, true] {
+        let (mut app, base, _, _tx) = analysis_only_heard(&format!("ao-remove-save-{refused}"));
+        let takes = app.reserve_takes_dir().unwrap();
+        let _ = std::fs::remove_dir_all(&takes);
+        match (refused, app.library.as_mut()) {
+            (true, Ok(Some(l))) => l.read_only = Some("it can only be read".into()),
+            _ => std::fs::write(&takes, "in its place").unwrap(),
+        }
+        app.add_station();
+        app.station_tabs_settled();
+        app.remove_station_asked(0);
+        app.confirm = None;
+        app.close_bench_now(false);
+        app.remove_station_asked(0);
+        assert_eq!(app.confirm, Some(Confirm::CloseBench), "asked again");
+        let said = app.confirm_text(None, false, false);
+        let want = "This test's 0:28 of analysis hasn't been saved and will be thrown away.";
+        assert_eq!(said, want);
+        press_in(&mut app, "Save", |a, ctx| a.confirm_dialog(ctx));
+        assert_eq!(app.stations.len(), 2, "{refused}: still can't be written");
+        assert_eq!(app.confirm, Some(Confirm::CloseBench), "still asks");
+        match (refused, app.library.as_mut()) {
+            (true, Ok(Some(l))) => l.read_only = None,
+            _ => std::fs::remove_file(&takes).unwrap(),
+        }
+        press_in(&mut app, "Save", |a, ctx| a.confirm_dialog(ctx));
+        assert_eq!(
+            (app.confirm.clone(), app.stations.len()),
+            (None, 1),
+            "{refused}: {:?}",
+            app.message
+        );
+        assert!(the_take_in(&takes).join(analysis_take::DIR).is_dir());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// Remove Without Saving takes the station, its analysis written or not
+/// (Vernon 416 on #3985).
+#[test]
+fn a_station_removed_without_saving_goes_with_its_analysis_unwritten() {
+    let (mut app, base, _, _tx) = analysis_only_heard("ao-remove-answered");
+    let takes = app.reserve_takes_dir().unwrap();
+    let _ = std::fs::remove_dir_all(&takes);
+    std::fs::write(&takes, "in its place").unwrap();
+    app.add_station();
+    app.station_tabs_settled();
+    app.remove_station_asked(0);
+    app.confirm = None;
+    app.close_bench_now(true);
+    assert_eq!(app.stations.len(), 1, "{:?}", app.message);
     let _ = std::fs::remove_dir_all(&base);
 }
 

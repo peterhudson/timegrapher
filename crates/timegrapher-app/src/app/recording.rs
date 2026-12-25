@@ -214,7 +214,8 @@ impl TimegrapherApp {
     }
 
     /// The inputs `devices` listed: the bench's microphone kept if it is
-    /// among them, else the first no other station has (#1862).
+    /// among them, else the first no other station has (#1862), or still
+    /// its own, gone, where there is none (#3456).
     pub(super) fn inputs_listed(&mut self, devices: Vec<InputDevice>) {
         self.bench.recording.devices = devices;
         self.bench.recording.devices_listed = true;
@@ -238,7 +239,11 @@ impl TimegrapherApp {
             .is_some_and(|d| self.bench.recording.devices.iter().any(|x| &x.id == d));
         // A take's own tab has no microphone to keep or pick.
         if let Some(station) = self.shown_station().filter(|_| !there) {
-            self.bench.recording.device = self.first_free_mic(station);
+            let free = self.first_free_mic(station);
+            // One still opening, and gone, is let go.
+            if free.is_some() || self.opening_input() {
+                self.bench.recording.device = free;
+            }
         }
     }
 

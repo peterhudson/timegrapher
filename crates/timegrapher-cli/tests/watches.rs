@@ -632,3 +632,58 @@ fn list_before_the_first_watch_lists_none() {
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(config_dir());
 }
+
+/// A Complication Test's take is named for its test, with no reading in
+/// the document nor figures in the text: its Off and On stretches are
+/// never averaged as one (#3652).
+#[test]
+fn a_complication_tests_take_has_no_one_reading() {
+    let root = library("complication");
+    let name = "2026-10-20 14.32 Dial Up";
+    let dir = root.join("Pepsi").join(TAKES).join(name);
+    let stretch = |i: usize, c: Option<&str>| {
+        let (from, to) = (i * 13, i * 13 + 13);
+        format!(
+            "\n[[recording]]\nfile = \".\"\nposition = \"DU\"\nstart_s = {from}\n\
+             end_s = {to}\n{}",
+            c.map_or(String::new(), |c| format!("complication = \"{c}\"\n"))
+        )
+    };
+    let session = |test: &[Option<&str>]| {
+        let of: String = (test.iter().enumerate())
+            .map(|(i, c)| stretch(i, *c))
+            .collect();
+        std::fs::write(
+            dir.join("session.toml"),
+            format!("bph = 28800\nsettle_s = 0\n{of}"),
+        )
+        .unwrap();
+    };
+    let lib = root.to_string_lossy().into_owned();
+    let show = |json: &[&str]| {
+        let args = [&["watches", "show", "Pepsi", "--library", &lib], json].concat();
+        let out = run(&args);
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let reading = || {
+        let doc: Value = serde_json::from_str(&show(&["--json"])).unwrap();
+        let takes = doc["takes"].as_array().unwrap();
+        (takes.iter().find(|t| t["name"] == name).unwrap())["reading"].clone()
+    };
+    let (off, on) = (Some("off"), Some("on"));
+    // The whole test, then one stopped after its On stretch.
+    for test in [&[off, on, off][..], &[off, on]] {
+        session(test);
+        assert_eq!(reading(), Value::Null, "{test:?}");
+        let text = show(&[]);
+        let line = (text.lines().find(|l| l.contains(&format!("{name}: ")))).unwrap();
+        assert!(line.contains(": Complication Test · Dial Up · "), "{line}");
+        assert!(!line.contains("s/d") && !line.contains('°'), "{line}");
+    }
+    // The same stretches with no test's marks.
+    session(&[None; 3]);
+    assert_ne!(reading(), Value::Null, "an ordinary take has its reading");
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(config_dir());
+}

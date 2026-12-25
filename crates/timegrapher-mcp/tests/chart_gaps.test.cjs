@@ -64,3 +64,12 @@ test("a saved chart's box gives every line read at its time, and leaves out one 
   assert.equal(at(10), "0:10 Average Amplitude 270° Amplitude from Tick 280° Amplitude from Tock 260°");
   assert.equal(at(11), "0:11 Average Amplitude 271° Amplitude from Tick 281°");
 });
+
+test("a chart a few seconds long writes each time once (#3951)", () => {
+  for (const span of [2, 4, 7]) {
+    const amplitude = Array.from({ length: span + 1 }, (_, i) => [11 + i, 270 + i]);
+    const labels = [...context.stripCards({ amplitude }).matchAll(/<text[^>]*>(\d+:\d\d)<\/text>/g)].map((m) => m[1]);
+    assert.ok(labels.length >= 2, `${span} s: ${labels}`);
+    assert.equal(new Set(labels).size, labels.length, `${span} s: ${labels}`);
+  }
+});

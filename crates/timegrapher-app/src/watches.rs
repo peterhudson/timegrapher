@@ -11,6 +11,7 @@ use crate::theme::{self, DialogButton, Role};
 use eframe::egui::{self, RichText, Sense, Vec2};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use timegrapher_core::complication::Saved;
 use timegrapher_core::figure_text::true_minus;
 use timegrapher_core::library::{length_text, size_text, Reading, TakeTest};
 use timegrapher_core::library::{Field, FieldKind, FromCalibre, Library, Take, Watch, WatchEntry};
@@ -995,16 +996,13 @@ pub fn positions_means(dir: &std::path::Path) -> Option<(usize, [Option<f64>; 3]
 }
 
 /// Whether a take's row shows a dim dash for its figures: a Power
-/// Reserve Test's, as they are hour by hour in the take; and a Positions
+/// Reserve Test's, as they are hour by hour in the take; a Complication
+/// Test's, as they are off and on in it (#3652); and a Positions
 /// Test or a Dynamic Poise Test with none, stopped before any position
 /// was measured, not blanks (#2007, #2010). One rule for its cells and
 /// their dimming (Vernon on #2021).
 fn dashed(t: &Take, test: Option<(TakeTest, [Option<f64>; 3])>) -> bool {
-    t.is_power_reserve()
-        || matches!(
-            test,
-            Some((TakeTest::Poise | TakeTest::Positions, [None, None, None]))
-        )
+    t.is_power_reserve() || matches!(test, Some((_, [None, None, None])))
 }
 
 /// The guided test a take's row names, with the figures its saved
@@ -1014,8 +1012,14 @@ fn dashed(t: &Take, test: Option<(TakeTest, [Option<f64>; 3])>) -> bool {
 pub fn row_test(dir: &std::path::Path) -> Option<(TakeTest, [Option<f64>; 3])> {
     match timegrapher_core::library::take_test(dir)? {
         TakeTest::Positions => positions_means(dir).map(|m| (TakeTest::Positions, m.1)),
-        TakeTest::Poise => Some((TakeTest::Poise, [None; 3])),
+        test => Some((test, [None; 3])),
     }
+}
+
+/// [`row_test`] for the take `t` in the folder `dir`, a Complication
+/// Test's too, which its session file tells.
+fn take_row_test(t: &Take, dir: &std::path::Path) -> Option<(TakeTest, [Option<f64>; 3])> {
+    row_test(dir).or_else(|| t.test(dir).map(|k| (k, [None; 3])))
 }
 
 /// A Positions Test take's count of positions, its Mean row, and its
@@ -1068,7 +1072,8 @@ fn positions_summary(dir: &std::path::Path) -> Option<TestSummary> {
 /// figures read in, [`poise_figures`]): a Positions Test's figures are its
 /// Mean row, a Dynamic Poise Test's its pane's Average row (#2010), and
 /// a dash when either has none; a Power Reserve Test's are hour by hour
-/// in the take, so its row shows a dash. Never a test's last window as if
+/// in the take and a Complication Test's off and on, so their rows show
+/// a dash. Never a test's last window as if
 /// it stood for the test.
 ///
 /// Its positions are named in `names`, as the strip and the tests name
@@ -1167,8 +1172,14 @@ fn means_hover(n: usize, over: [(usize, bool); 2]) -> String {
     format!("\n\nRate: {rate}.\nAmplitude: {amplitude}.")
 }
 
+/// The hover's words for a Complication Test stopped early, which has no
+/// results to open (#3652).
+const COMPLICATION_PART: &str =
+    "The test was stopped before all three of its stretches, off, on and off, were measured, so \
+     it has no results.";
+
 /// The hover's words for a test whose figures are part by part in its
-/// take, `by` ("hour by hour", "stop by stop"): one format for each
+/// take, `by` ("hour by hour", "with the complication off and on"): one format for each
 /// (Hugh on #2021).
 fn in_the_take(by: &str) -> String {
     format!("\n\nRate, Amplitude and Beat Error are given {by} in the take: open it to see them.")
@@ -1241,7 +1252,7 @@ pub const OPEN_IN_TAB: (&str, &str) = (
 /// A take as "+" › Open a Take lists it: its start, then its position,
 /// as the takes table words them ("2026-12-17 09:02 · DU").
 pub fn take_menu_words(t: &Take, dir: &Path, names: Names) -> String {
-    let cells = take_cells(t, row_test(dir), None, names);
+    let cells = take_cells(t, take_row_test(t, dir), None, names);
     match cells[1].is_empty() {
         true => cells[0].clone(),
         false => format!("{} · {}", cells[0], cells[1]),
@@ -1716,15 +1727,17 @@ fn take_hover(
     let reserve = t.is_power_reserve();
     let on_show = cx.on_bench(dir);
     // `count` comes only with a Positions Test's results, read already.
-    let test = count
-        .map(|_| TakeTest::Positions)
-        .or_else(|| timegrapher_core::library::take_test(dir));
+    let test = count.map(|_| TakeTest::Positions).or_else(|| t.test(dir));
     let row = cx.readings.poise().of(dir);
     let unread = (reserve && t.power_reserve.is_none()).then_some(dir);
     let why = unread.and_then(|d| timegrapher_core::power_reserve::read_in(d).err());
     let mut figures = match row {
         _ if why.is_some() => format!("\n\n{}", why.unwrap_or_default()),
         _ if t.by_position => in_the_take("hour by hour, and by position,"),
+        _ if t.complication_test == Some(Saved::Part) => format!("\n\n{COMPLICATION_PART}"),
+        _ if test == Some(TakeTest::Complication) => {
+            in_the_take("with the complication off and on")
+        }
         Some(PoiseRow::Positions(s)) => s.2.clone(),
         // A Positions Test's results being read again (#3691).
         Some(_) if test == Some(TakeTest::Positions) => String::new(),
@@ -1801,7 +1814,7 @@ fn being_written_hover(station: Option<&str>) -> String {
 /// take still being recorded shows a dim dash after Started, never the
 /// positions or figures of its first write (#2027; Gus on #2032).
 fn row_cells(t: &Take, dir: &Path, cx: &TakesContext, names: Names) -> ([String; 7], bool) {
-    let row = row_test(dir);
+    let row = take_row_test(t, dir);
     let poise = cx.readings.poise().of(dir);
     if poise_unread(row, poise) && !cx.being_written(dir) {
         // Its figures blank, as any take's until they are worked out; the
@@ -1868,7 +1881,7 @@ fn poise_unread(test: Option<(TakeTest, [Option<f64>; 3])>, poise: Option<&Poise
         Some((TakeTest::Positions, _)) => {
             poise.is_some_and(|p| !matches!(p, PoiseRow::Positions(_)))
         }
-        None => false,
+        Some((TakeTest::Complication, _)) | None => false,
     }
 }
 
@@ -2530,6 +2543,7 @@ mod tests {
             duration_s: None,
             positions: Vec::new(),
             by_position: false,
+            complication_test: None,
             at_end: None,
             power_reserve: None,
             wind_h: None,
@@ -2737,6 +2751,7 @@ mod tests {
             duration_s: Some(1800.0),
             positions: vec!["DU".into()],
             by_position: false,
+            complication_test: None,
             at_end: Some(timegrapher_core::library::AtEnd {
                 rate_s_per_day: Some(1.0),
                 amplitude_deg: Some(250.0),
@@ -2849,6 +2864,7 @@ mod tests {
             duration_s: Some(116.0),
             positions: vec!["DU".into()],
             by_position: false,
+            complication_test: None,
             at_end: None,
             power_reserve: Some(timegrapher_core::power_reserve::Summary {
                 run_s: 113.6,
@@ -2963,6 +2979,7 @@ mod tests {
             duration_s: Some(60.0),
             positions: vec!["DU".into()],
             by_position: false,
+            complication_test: None,
             at_end: None,
             power_reserve: None,
             wind_h: None,
@@ -3114,6 +3131,7 @@ mod tests {
             duration_s: Some(153.0),
             positions: vec!["DU".into()],
             by_position: false,
+            complication_test: None,
             at_end: None,
             power_reserve: None,
             wind_h: None,
@@ -3157,6 +3175,7 @@ mod tests {
                 .map(String::from)
                 .to_vec(),
             by_position: false,
+            complication_test: None,
             at_end: None,
             power_reserve: None,
             wind_h: None,
@@ -3266,6 +3285,7 @@ mod tests {
             duration_s: None,
             positions: Vec::new(),
             by_position: false,
+            complication_test: None,
             at_end: None,
             power_reserve: None,
             wind_h: None,
