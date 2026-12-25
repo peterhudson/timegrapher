@@ -407,6 +407,10 @@ impl LiveAnalyzer {
     /// they are here.
     fn take_over(&mut self, mut l: LiveAnalyzer, from_s: f64) {
         l.rebuild.rereading = false;
+        // A lock's sound is read again once. On a quiet watch the copy can
+        // let its lock go and find it again: still the watch held here, and
+        // its sound since the lock is no longer held to be read (#3980).
+        l.rebuild.done |= l.template.is_some();
         l.rebuild.switch_s = Some(self.duration_s());
         let first = |b: &[Beat]| b.partition_point(|b| b.time < from_s);
         let (old, new) = (first(&self.beats), first(&l.beats));
@@ -779,6 +783,47 @@ mod tests {
         assert!(a[..k(BACK_S)].iter().all(|x| *x == Answer::NoWatch));
         assert!(a[k(BACK_S)..].iter().all(|x| *x != Answer::NoWatch));
         assert!(a[k(BACK_S + 20.0)..].iter().all(|x| *x == Answer::Watch));
+    }
+
+    /// A quiet watch's sound is read again once: read a second time, only
+    /// from a minute after its lock, the beats of that minute were lost
+    /// (#3980).
+    #[test]
+    fn a_quiet_watch_heard_for_minutes_keeps_every_minutes_beats() {
+        let cfg = SynthConfig {
+            bph: 21_600,
+            duration_s: 200.0,
+            snr_db: 14.0,
+            ..Default::default()
+        };
+        let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+        let mut l = LiveAnalyzer::new(cfg.sample_rate, LiveConfig::default());
+        for c in audio.samples.chunks(4800) {
+            l.push(c);
+        }
+        assert!(l.template_switch_s().is_some(), "read again");
+        // Six beats a second, and hardly one missed.
+        for from in (0..180).step_by(20).map(f64::from) {
+            let heard = |b: &&Beat| b.is_good() && (from..from + 20.0).contains(&b.time);
+            let n = l.beats().iter().filter(heard).count();
+            assert!(n > 110, "{n} of 120 beats from {from} s");
+        }
+    }
+
+    /// A copy that takes over with its lock let go leaves the next lock to
+    /// be read again; one with a lock has had its turn.
+    #[test]
+    fn the_next_lock_after_a_takeover_with_none_is_read_again() {
+        for held in [true, false] {
+            let mut l = heard(20.0, |_, _| {});
+            let mut copy = l.clone();
+            copy.forget_rebuild();
+            if !held {
+                copy.template = None;
+            }
+            l.take_over(copy, 0.0);
+            assert_eq!(l.rebuild.done, held);
+        }
     }
 
     /// A watch lifted off before its first chunk is whole, three times

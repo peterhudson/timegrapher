@@ -1364,6 +1364,7 @@ fn a_takes_clock_corrects_the_readings_drawn() {
         None,
         Some(&fit),
         true,
+        &Config::default(),
         &std::sync::atomic::AtomicU8::new(0),
     );
     let shift = timegrapher_core::clock::rate_error_s_per_day(20.0);

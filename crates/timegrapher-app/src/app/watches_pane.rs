@@ -230,6 +230,17 @@ impl TimegrapherApp {
         }
     }
 
+    /// Why the watch picked doesn't take the session's sound as it is
+    /// heard: this copy of the app can only read the library. None with no
+    /// watch picked, and for a Quick Listen, which says its own.
+    pub(super) fn watch_only_read(&self) -> Option<&str> {
+        let picked = !self.bench.recording.quick_listen && self.open_watch().is_some();
+        match &self.library {
+            Ok(Some(l)) if picked => l.read_only.as_deref(),
+            _ => None,
+        }
+    }
+
     /// The library's watches, or what stands in for them.
     fn watch_list_card(&mut self, ui: &mut egui::Ui) {
         let pal = theme::pal(ui);
@@ -336,9 +347,12 @@ impl TimegrapherApp {
     /// While the Bench listens, its page shows and the Bench is left as it
     /// is: looking at a watch never files the take in it (#3489), nor a
     /// take stopped and not saved (#3565), nor moves a test
-    /// set up for another watch (#3577).
+    /// set up for another watch (#3577), nor puts away the take of a tab
+    /// of its own, which would go with it (#3454); one from outside the
+    /// Watches folder stays through any pick ([`Self::pick_watch`]).
     pub(super) fn list_pick(&mut self, id: String) {
-        if self.running() {
+        let own_tab = self.bench.take_only && !self.shown_outside_watches();
+        if self.running() || own_tab {
             return (self.watches_view).look_at(watches_view::Picked::watch(id));
         }
         let again = id.clone();
@@ -1446,6 +1460,13 @@ impl TimegrapherApp {
     /// with the settings and masks as they are now, since its readings
     /// were worked out at the old one; one opening is read at it anyway.
     pub(super) fn change_bph(&mut self, bph: Option<u32>) {
+        // Its take is read at the rate it started with as its sound comes,
+        // and there is no sound to read again (#4021). The rate Auto found
+        // here can be set: the take is read the same with it (#4048).
+        let heard = (self.bench.recording.live.as_ref()).and_then(|l| l.bph());
+        if self.kept_running() && bph != self.bench.take.bph && (bph.is_none() || bph != heard) {
+            return self.info_msg(RATE_KEPT.into());
+        }
         self.bench.take.auto_picked = bph.is_none();
         let shown = (!self.running() && !self.bench.recording.opening)
             .then(|| self.take_on_show())
@@ -1943,6 +1964,14 @@ impl TimegrapherApp {
         // when the watch is saved, so the command line lists it too.
         w.archived = false;
         self.ensure_library();
+        // What the form doesn't show is as the watch has it now: a test may
+        // have wound it or let it down since the form opened (#4024).
+        let now = (self.library.as_ref().ok().and_then(Option::as_ref))
+            .and_then(|l| l.watches.iter().find(|e| e.watch.id == w.id));
+        if let Some(e) = now {
+            w.full_wind = e.watch.full_wind.clone();
+            w.balance_kept = e.watch.balance_kept.clone();
+        }
         let done = match &mut self.library {
             Ok(Some(lib)) if f.new => lib.add(&w).map(|_| ()),
             Ok(Some(lib)) => lib.update(&w),

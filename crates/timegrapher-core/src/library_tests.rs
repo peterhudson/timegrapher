@@ -269,6 +269,7 @@ fn a_tests_facts_leave_out_its_last_window() {
         duration_s: Some(120.0),
         positions: vec!["DU".into()],
         by_position: false,
+        complication_test: None,
         at_end: Some(AtEnd {
             rate_s_per_day: Some(3.5),
             amplitude_deg: Some(281.0),
@@ -1522,6 +1523,7 @@ fn a_takes_facts_read_show_its_own_reading() {
         duration_s: Some(3725.0),
         positions: vec!["DU".into(), "Crown Left at 45°".into()],
         by_position: false,
+        complication_test: None,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -2932,4 +2934,44 @@ fn a_run_that_cant_be_read_is_listed_with_no_position_or_figures() {
         assert!(!facts.join(" ").contains("s/d"), "{facts:?}");
     }
     let _ = fs::remove_dir_all(dir.parent().unwrap());
+}
+
+/// A Complication Test's take is known by its session file's stretches,
+/// Off, On and Off again, or those done when it was stopped: its facts
+/// name the test and give no figures (#3652). One that lists none of them
+/// is an ordinary take.
+#[test]
+fn a_complication_tests_take_names_its_test() {
+    let dir = std::env::temp_dir().join(format!("tg-complication-take-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    take(&dir, &[("a.wav", "DU")], 1, "2026-12-23T11:00:00Z");
+    let listed = |stretches: &[&str]| {
+        let mut toml = String::from("bph = 28800\n");
+        for (i, c) in stretches.iter().enumerate() {
+            let (a, b) = (i * 60 + 10, i * 60 + 60);
+            toml += &format!(
+                "\n[[recording]]\nfile = \"a.wav\"\nposition = \"DU\"\n\
+                 start_s = {a}\nend_s = {b}\ncomplication = \"{c}\"\n"
+            );
+        }
+        fs::write(dir.join("session.toml"), toml).unwrap();
+        read_take(&dir, 0).unwrap()
+    };
+    use crate::complication::Saved;
+    for (stretches, saved) in [
+        (&["off", "on", "off"][..], Saved::Whole),
+        (&["off", "on"], Saved::Part),
+        (&["off"], Saved::Part),
+    ] {
+        let t = listed(stretches);
+        assert_eq!(t.complication_test, Some(saved), "{stretches:?}");
+        assert_eq!(t.test(&dir), Some(TakeTest::Complication));
+        let facts = t.facts(t.test(&dir));
+        assert_eq!(facts, ["Complication Test", "Dial Up", "2:00"]);
+    }
+    let plain = "bph = 28800\n\n[[recording]]\nfile = \"a.wav\"\nposition = \"DU\"\n";
+    fs::write(dir.join("session.toml"), plain).unwrap();
+    let t = read_take(&dir, 0).unwrap();
+    assert_eq!((t.complication_test, t.test(&dir)), (None, None));
+    let _ = fs::remove_dir_all(&dir);
 }

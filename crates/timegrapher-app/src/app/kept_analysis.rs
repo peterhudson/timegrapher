@@ -163,10 +163,7 @@ impl TimegrapherApp {
             .as_ref()
             .is_some_and(|(_, at)| at.elapsed() >= STREAM_RETRY);
         if again {
-            if let Some((u, _)) = self.bench.recording.kept_live.unwritten.take() {
-                let at = u.recording.clone();
-                self.write_kept(at, Box::new(move || Ok(u)));
-            }
+            self.write_kept_again();
         }
     }
 
@@ -262,6 +259,30 @@ impl TimegrapherApp {
         Ok(files)
     }
 
+    /// Whether the session's test has ended and its analysis isn't written
+    /// yet: no take holds it, and there is no sound to save in its place.
+    pub(super) fn kept_waits(&self) -> bool {
+        let k = &self.bench.recording.kept_live;
+        k.run.is_some() && !self.running()
+            || (k.writing.iter()).any(|(_, dir)| self.is_recording(dir))
+            || (k.unwritten.iter()).any(|(u, _)| self.is_recording(&u.recording))
+    }
+
+    /// Save, while [`Self::kept_waits`]: the write that failed is tried
+    /// again now, or the one refused is started.
+    pub(super) fn write_kept_again(&mut self) {
+        if let Some((u, _)) = self.bench.recording.kept_live.unwritten.take() {
+            let at = u.recording.clone();
+            self.write_kept(at, Box::new(move || Ok(u)));
+        } else if self.kept_running() {
+            // Under the ask where it goes, Save answers it.
+            self.bench.test.test_keep = None;
+            self.save_reserve();
+        } else {
+            self.kept_writing_busy();
+        }
+    }
+
     /// Write the take `from` gives, on a thread of its own.
     fn write_kept(
         &mut self,
@@ -300,12 +321,15 @@ impl TimegrapherApp {
     }
 
     /// Wait for a take kept as its analysis alone being written, if there
-    /// is one: its bench goes next ([`Self::bench_exit`]).
-    pub(super) fn wait_for_kept(&mut self) {
+    /// is one: its bench goes next ([`Self::bench_exit`]). Whether it is
+    /// still unwritten, a write that failed being tried again.
+    pub(super) fn wait_for_kept(&mut self) -> bool {
         if let Some((rx, recording)) = self.bench.recording.kept_live.writing.take() {
             let written = rx.recv().unwrap_or_else(|_| part_way());
             self.kept_written_as(&recording, written);
         }
+        let k = &self.bench.recording.kept_live;
+        k.run.is_some() || k.unwritten.is_some()
     }
 
     fn kept_written_as(&mut self, recording: &Path, written: Written) {

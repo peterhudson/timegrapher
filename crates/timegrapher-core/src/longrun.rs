@@ -634,7 +634,7 @@ impl LongReport {
             return Some(format!("{none}. {}", crate::session::NO_READINGS));
         }
         if self.awaiting {
-            return Some(crate::session::no_readings_yet(&self.caveats));
+            return Some(crate::session::no_readings_yet());
         }
         crate::measure::off_standard(&self.caveats)
             .and_then(|o| crate::measure::Caveat::OffStandardRate(o).long(None))

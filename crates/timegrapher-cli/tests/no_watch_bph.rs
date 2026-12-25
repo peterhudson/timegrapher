@@ -506,6 +506,62 @@ fn analyze_short(config: &Path, wav: &Path, extra: &[String], bph: Option<u32>, 
     for words in ["expected", "s of beats", "beats found"] {
         assert!(!text.contains(words), "analyze, {at}: {words}\n{text}");
     }
+    // The Rate line names no beats: none span anything in noise (#3837).
+    let line = text.lines().find(|l| l.starts_with("Rate")).unwrap();
+    assert_eq!(
+        line,
+        format!(
+            "Rate         {}",
+            timegrapher_core::session::no_readings_yet()
+        ),
+        "{at}"
+    );
+}
+
+/// A session of 8 s of noise names no beats: its text report and `long`
+/// say the sound is too short, and its JSON finds none missing (#3837).
+#[test]
+fn a_session_of_short_noise_names_no_beats() {
+    let dir = Dir(std::env::temp_dir().join(format!("otg-session-hiss-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&dir.0);
+    let takes = dir.0.join("takes");
+    std::fs::create_dir_all(&takes).unwrap();
+    let config = dir.0.join("config");
+    let wav = takes.join("DU.wav");
+    timegrapher_core::audio::write_wav(
+        &wav,
+        &timegrapher_core::audio::Audio {
+            samples: timegrapher_core::edge_takes::silence(8.0, 1),
+            sample_rate: 48_000,
+        },
+    )
+    .unwrap();
+    let out = dir.0.join("out");
+    let args: [&OsStr; 7] = [
+        "session".as_ref(),
+        takes.as_os_str(),
+        "--settle".as_ref(),
+        "0".as_ref(),
+        "--out".as_ref(),
+        out.as_os_str(),
+        "--json".as_ref(),
+    ];
+    let doc = json(&config, &args);
+    let m = &doc["readings"][0]["measurement"];
+    // What MCP reads the wait from.
+    assert_eq!((&m["watch_heard"], &m["beats"]), (&true.into(), &0.into()));
+    let caveats = m["caveats"].to_string();
+    assert!(caveats.contains("short_span"), "{caveats}");
+    assert!(!caveats.contains("beats_missing"), "{caveats}");
+    tg(&config, &args[..6]);
+    let report = std::fs::read_to_string(out.join("positions-report.txt")).unwrap();
+    let said = report.split_whitespace().collect::<Vec<_>>().join(" ");
+    let why = timegrapher_core::measure::waiting_text();
+    assert!(said.contains(&format!("Dial Up (DU): {why}")), "{report}");
+    assert!(!said.contains("s of beats"), "{report}");
+    let long = tg(&config, &["long".as_ref(), wav.as_os_str()]);
+    assert!(long.contains(&why), "{long}");
+    assert!(!long.contains("beats span"), "{long}");
 }
 
 /// A watch heard over 10 s or more keeps its count and its share on
