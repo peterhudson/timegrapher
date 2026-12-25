@@ -95,6 +95,32 @@ fn a_short_stop_is_one_of_its_test_read_alone() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A position whose watch beats at another rate than its test's names that
+/// rate as one of the test's, not as a take read alone at a rate set
+/// (Vernon 407 on #4042).
+#[test]
+fn another_rate_is_named_as_in_the_whole_test() {
+    let entries = "settle_s = 20\n\
+         [[recording]]\nfile = \"du.wav\"\nposition = \"DU\"\n\
+         [[recording]]\nfile = \"dd.wav\"\nposition = \"DD\"\n";
+    let dir = take("other-rate", &[("du.wav", "40")], entries);
+    let made = tg(
+        &dir,
+        &["synth", "dd.wav", "--duration", "40", "--bph", "21600"],
+    );
+    assert!(made.status.success(), "{made:?}");
+    let session = doc(&dir, &["session", ".", "--json"]);
+    let whole = &session["readings"][1]["measurement"]["caveats"];
+    let codes: Vec<_> = (whole.as_array().unwrap().iter())
+        .map(|c| c["code"].as_str().unwrap())
+        .collect();
+    assert!(codes.contains(&"other_rate_heard"), "{codes:?}");
+    let analyze = doc(&dir, &["analyze", "dd.wav", "--json"]);
+    let alone = &analyze["take"]["readings"][0]["measurement"]["caveats"];
+    assert_eq!(alone, whole);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A take that is all settling gives `session`'s reason and no figures.
 #[test]
 fn a_take_that_is_all_settling_gives_no_figures() {
