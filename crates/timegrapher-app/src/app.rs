@@ -53,6 +53,7 @@ mod bench;
 mod card_scope;
 mod card_turn;
 mod charts;
+#[cfg(test)]
 use charts::chart_key;
 pub use charts::{lane_text, lane_width, paint_key, LANE_AFTER_TITLE, LANE_GAP};
 pub use poise_pane::POISE_VIEWS;

@@ -1,7 +1,7 @@
 //! The Charts and Distributions panes, headless: what each plots and
 //! where its values come from.
 
-use super::tests::{painted_text, synthetic, synthetic_varying, themed};
+use super::tests::{painted_text, quiet_input, synthetic, synthetic_varying, themed};
 use super::*;
 use distributions::RateTwoS;
 
@@ -1491,6 +1491,11 @@ fn every_pixel_of_a_long_chart_reaches_its_readings() {
     // Tock, Tick and the average over them, each told from the others.
     let pal = &theme::DARK;
     assert_eq!(colours, [pal.tock, pal.tick, pal.trace_amplitude]);
+    // And so are their marks in the key, the picture's of Export… too.
+    let key = app.drawn_key([false, true, false], pal);
+    let marks: Vec<_> = key.into_iter().map(|(_, c, under)| (c, under)).collect();
+    let solid = [pal.trace_amplitude, pal.tick, pal.tock].map(|c| (c, None));
+    assert_eq!(marks, solid);
 }
 
 /// The charts zoom in to two seconds and no further, as the strip does:
@@ -1525,4 +1530,53 @@ fn the_charts_zoom_in_no_further_than_the_strip() {
     }
     let near = pass(vec![at]);
     assert!((near - 2.0).abs() < 1e-6, "{near}");
+}
+
+/// What a chart draws is worked out again when its readings are read again,
+/// though at the same times; and as new ones come in while listening, once
+/// they have moved it far enough to see. Stopped, it always draws them all
+/// (Vernon 418 on #4305).
+#[test]
+fn a_charts_lines_stand_only_while_its_readings_do() {
+    let base = std::env::temp_dir().join(format!("tg-4264-{}", std::process::id()));
+    std::fs::create_dir_all(&base).unwrap();
+    let mut app = synthetic(40.0, 5.0);
+    let like = *app.bench.results.trend.last().expect("a reading");
+    let run = long_run(like, 65);
+    let last = *run.last().expect("a reading");
+    let draw = |app: &mut TimegrapherApp| {
+        let lines = charts::chart_lines(SeriesKind::Rate, 10.0, &theme::DARK).0;
+        let take = (0.0, last.t + 100.0);
+        app.chart_drawn(SeriesKind::Rate, &lines, Some(take), 2400.0)
+    };
+    let same = std::sync::Arc::ptr_eq;
+    let add = |app: &mut TimegrapherApp, after: f64| {
+        let t = last.t + after;
+        app.bench.results.trend.push(TrendPoint { t, ..last });
+    };
+    app.put_trend(run.clone());
+    let first = draw(&mut app);
+    let mut other = run;
+    for p in &mut other {
+        p.rate_s_per_day = Some(9.0);
+    }
+    app.put_trend(other);
+    let read = draw(&mut app);
+    assert!(!same(&first, &read));
+    assert_eq!(read.runs[0][0][0][1], 9.0);
+    add(&mut app, 0.5);
+    let stopped = draw(&mut app);
+    assert!(!same(&read, &stopped));
+    // Listening, a quarter of a pixel is some 24 s.
+    let (capture, _tx) = quiet_input(&base);
+    app.bench.recording.capture = Some(capture);
+    add(&mut app, 10.0);
+    assert!(same(&stopped, &draw(&mut app)));
+    add(&mut app, 30.0);
+    let on = draw(&mut app);
+    assert!(!same(&stopped, &on));
+    app.bench.results.trend.pop();
+    assert!(!same(&on, &draw(&mut app)));
+    app.bench.recording.capture = None;
+    let _ = std::fs::remove_dir_all(&base);
 }

@@ -198,15 +198,10 @@ impl TimegrapherApp {
         let mut values = at.map_or_else(Vec::new, |x| {
             lane_values(&series, (x, trend), (reading, unit, decimals), pal)
         });
-        let mut key = chart_key(steady::SERIES.map(|k| k == reading), pal);
-        // Crowded, its lines are solid, and so are their marks.
         if drawn.crowded {
-            let mark = |color: &mut Color32, under: &mut Option<Color32>| {
-                *color = under.take().unwrap_or(*color);
-            };
-            key.iter_mut().for_each(|(_, c, u)| mark(c, u));
-            values.iter_mut().for_each(|(_, c, u, _)| mark(c, u));
+            values.iter_mut().for_each(|(_, c, u, _)| solid_mark(c, u));
         }
+        let key = self.drawn_key(steady::SERIES.map(|k| k == reading), pal);
         paint_lane(
             ui,
             lane,
@@ -222,6 +217,26 @@ impl TimegrapherApp {
             }
         }
         (moved, hover, at_newest)
+    }
+
+    /// [`chart_key`], its marks as the charts `shown` last drew their lines:
+    /// solid where crowded.
+    pub(super) fn drawn_key(
+        &self,
+        shown: [bool; 3],
+        pal: &theme::Palette,
+    ) -> Vec<(&'static str, Color32, Option<Color32>)> {
+        let mut all = Vec::new();
+        for reading in steady::SERIES {
+            let only = steady::SERIES.map(|k| k == reading && shown[k as usize]);
+            let mut key = chart_key(only, pal);
+            let kept = &self.bench.results.chart_kept[reading as usize];
+            if kept.as_ref().is_some_and(|k| k.drawn.crowded) {
+                key.iter_mut().for_each(|(_, c, u)| solid_mark(c, u));
+            }
+            all.extend(key);
+        }
+        all
     }
 
     /// What is painted over a chart's lines: a test's phases, the positions'
@@ -276,6 +291,12 @@ impl TimegrapherApp {
 
 /// A line's unbroken runs of points.
 pub(super) type Runs = Vec<Vec<[f64; 2]>>;
+
+/// Make a dashed line's mark, `color` over `under`, that of the same line
+/// drawn solid: its key's colour alone.
+fn solid_mark(color: &mut Color32, under: &mut Option<Color32>) {
+    *color = under.take().unwrap_or(*color);
+}
 
 /// The time `lo..hi` and half as much again either side.
 fn with_room((lo, hi): (f64, f64)) -> (f64, f64) {
@@ -592,15 +613,16 @@ pub(super) fn draw_chart(
     }
     let mut lines: Vec<_> = series.iter().zip(&drawn.runs).collect();
     // Crowded, each line is solid in its key's colour, the reading's own on
-    // top: a line drawn whole filled its own dashes, going over each pixel
+    // top, and none see-through, as strokes over one another filled it up: a line drawn whole filled its own dashes, going over each pixel
     // many times; thinned it would leave holes, a highest reading in one of
     // them (#4264).
     if drawn.crowded {
         lines.reverse();
     }
+    let card = theme::palette(p.ctx().style().visuals.dark_mode).card;
     for (l, runs) in lines {
         let (color, style) = match drawn.crowded {
-            true => (l.key, LineStyle::Solid),
+            true => (card.blend(l.key), LineStyle::Solid),
             false => (l.color, l.style),
         };
         let w = if l.main { 1.8_f32 } else { 1.2_f32 };
