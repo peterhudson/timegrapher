@@ -17,6 +17,7 @@
 //! ([`UsbClock::applies`], #2283).
 
 use realfft::num_complex::Complex;
+use rustfft::FftPlanner;
 use serde::Serialize;
 
 /// The card's error from the USB lines. Written with a `withheld` reason,
@@ -129,6 +130,17 @@ const SEARCH_PPM: f64 = 200.0;
 /// A line counts when its peak is this far above the median of its search
 /// range, dB.
 const MIN_SNR_DB: f64 = 20.0;
+/// Where the sound beside a line is heard, Hz from it. Each standard beat
+/// with two harmonics on whole kilohertz has one here too, about as strong
+/// ([`crate::STANDARD_BPH`]; #3857).
+const BESIDE_HZ: [i32; 4] = [-240, -120, 120, 240];
+/// Least median lead of the agreeing lines, dB, for them to be the USB
+/// bus's and not the harmonics of a steady watch's beat, which stand on
+/// whole kilohertz too, off by the watch's rate. A line's lead is its
+/// height less the highest at [`BESIDE_HZ`]. On the corpus's microphones
+/// USB lines lead by 14.0 dB or more, a watch's own beat by 3.0 at most
+/// (Norm 263 on #3857).
+const MIN_LEAD_DB: f64 = 8.0;
 /// Lines further than this from their median are dropped, ppm.
 const AGREE_PPM: f64 = 1.0;
 /// Shortest recording worth measuring, seconds.
@@ -186,34 +198,80 @@ fn baseband(x: &[f32], table: &[Complex<f64>], block: usize) -> Option<Vec<Compl
     Some(z)
 }
 
-/// Frequency offset of the line nearest `f0`, ppm, and its height above
-/// the noise, dB, heard over the unbroken stretches `parts`. Each stretch
-/// keeps a phase of its own, as sound lost at a break shifts each line's
-/// phase by an unknown amount: the line's power is the sum of the
-/// stretches' powers, |S₁(ν)|² + |S₂(ν)|² + …, the most likely reading of
-/// one frequency with an unknown phase in each (Norm 156 on #2991). With
-/// one stretch it is that stretch's power.
-fn line(parts: &[&[f32]], fs: u32, f0: u32) -> Option<(f64, f64)> {
-    let period = (fs / gcd(fs, f0)) as usize;
-    let table: Vec<Complex<f64>> = (0..period)
-        .map(|i| {
-            let a = -2.0 * std::f64::consts::PI * f0 as f64 * i as f64 / fs as f64;
-            Complex::new(a.cos(), a.sin())
+/// The sound within [`SEARCH_PPM`] of `f0`, heard over the unbroken
+/// stretches of a recording. Each stretch keeps a phase of its own, as
+/// sound lost at a break shifts each line's phase by an unknown amount: a
+/// line's power is the sum of the stretches' powers, |S₁(ν)|² + |S₂(ν)|² +
+/// …, the most likely reading of one frequency with an unknown phase in
+/// each (Norm 156 on #2991). With one stretch it is that stretch's power.
+struct Near {
+    f0: f64,
+    /// Each stretch's [`baseband`].
+    zs: Vec<Vec<Complex<f64>>>,
+    /// Length of a baseband block, seconds.
+    dt: f64,
+    /// Grid step, Hz: a quarter of the longest stretch's resolution.
+    step: f64,
+    /// Where on the grid the sound is strongest, in steps from `f0`;
+    /// `None` when that is an end of the search.
+    peak: Option<i64>,
+    /// The median power on the grid.
+    floor: f64,
+}
+
+impl Near {
+    /// The sound near `f0` in `parts`; `None` with no stretch long enough
+    /// or no sound there.
+    fn read(parts: &[&[f32]], fs: u32, f0: u32) -> Option<Near> {
+        let period = (fs / gcd(fs, f0)) as usize;
+        let table: Vec<Complex<f64>> = (0..period)
+            .map(|i| {
+                let a = -2.0 * std::f64::consts::PI * f0 as f64 * i as f64 / fs as f64;
+                Complex::new(a.cos(), a.sin())
+            })
+            .collect();
+        let block = block_len(fs);
+        let zs: Vec<Vec<Complex<f64>>> = parts
+            .iter()
+            .filter_map(|x| baseband(x, &table, block))
+            .collect();
+        let longest = zs.iter().map(Vec::len).max()?;
+        let dt = block as f64 / fs as f64;
+        let step = 0.25 / (longest as f64 * dt);
+        let m = (f0 as f64 * SEARCH_PPM * 1e-6 / step).ceil() as i64;
+        // The grid's powers: its step is that of an FFT over four times the
+        // longest stretch.
+        let n = 4 * longest;
+        let fft = FftPlanner::new().plan_fft_forward(n);
+        let mut p = vec![0.0; 2 * m as usize + 1];
+        for z in &zs {
+            let mut s = z.clone();
+            s.resize(n, Complex::new(0.0, 0.0));
+            fft.process(&mut s);
+            for (p, i) in p.iter_mut().zip(-m..) {
+                *p += s[i.rem_euclid(n as i64) as usize].norm_sqr();
+            }
+        }
+        let i = (0..p.len()).max_by(|&a, &b| p[a].total_cmp(&p[b]))?;
+        let peak = (i > 0 && i + 1 < p.len()).then_some(i as i64 - m);
+        let floor = crate::dsp::upper_median(&mut p);
+        (floor > 0.0).then_some(Near {
+            f0: f64::from(f0),
+            zs,
+            dt,
+            step,
+            peak,
+            floor,
         })
-        .collect();
-    let block = block_len(fs);
-    let zs: Vec<Vec<Complex<f64>>> = parts
-        .iter()
-        .filter_map(|x| baseband(x, &table, block))
-        .collect();
-    let longest = zs.iter().map(Vec::len).max()?;
-    let dt = block as f64 / fs as f64;
-    let t_total = longest as f64 * dt;
-    let power = |df: f64| -> f64 {
-        zs.iter()
+    }
+
+    /// The power `df` Hz from `f0`.
+    fn power(&self, df: f64) -> f64 {
+        self.zs
+            .iter()
             .map(|z| {
-                let step = Complex::from_polar(1.0, -2.0 * std::f64::consts::PI * df * dt);
-                let mut rot = Complex::from_polar(1.0, -std::f64::consts::PI * df * dt);
+                let step = Complex::from_polar(1.0, -2.0 * std::f64::consts::PI * df * self.dt);
+                let mut rot = Complex::from_polar(1.0, -std::f64::consts::PI * df * self.dt);
                 let mut s = Complex::new(0.0, 0.0);
                 for &v in z {
                     s += v * rot;
@@ -222,28 +280,41 @@ fn line(parts: &[&[f32]], fs: u32, f0: u32) -> Option<(f64, f64)> {
                 s.norm_sqr()
             })
             .sum()
-    };
-    // Coarse grid at a quarter of the longest stretch's resolution, then a
-    // parabola on the log power through the peak and its neighbours.
-    let span = f0 as f64 * SEARCH_PPM * 1e-6;
-    let step = 0.25 / t_total;
-    let m = (span / step).ceil() as i64;
-    let grid: Vec<f64> = (-m..=m).map(|i| i as f64 * step).collect();
-    let p: Vec<f64> = grid.iter().map(|&d| power(d)).collect();
-    let (i, &peak) = p.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1))?;
-    let floor = crate::dsp::upper_median(&mut p.clone());
-    if floor <= 0.0 || i == 0 || i + 1 == p.len() {
-        return None;
     }
-    let snr_db = 10.0 * (peak / floor).log10();
-    let (a, b, c) = (p[i - 1].ln(), peak.ln(), p[i + 1].ln());
-    let den = a - 2.0 * b + c;
-    let frac = if den < 0.0 { 0.5 * (a - c) / den } else { 0.0 };
-    let df = grid[i] + frac * step;
-    // A line at f0 true hertz is heard at f0 × card_scale card hertz
-    // ([`crate::clock::card_scale`]), so df / f0 is card_scale − 1, which
-    // is −ppm × 1e-6: taken from df directly, with no 1 + df / f0 to round.
-    Some((-df / f0 as f64 * 1e6, snr_db))
+
+    /// The height of the sound `df` Hz from `f0` above the noise, dB.
+    fn height_db(&self, df: f64) -> f64 {
+        10.0 * (self.power(df) / self.floor).log10()
+    }
+
+    /// The strongest line: its frequency offset as the card's error, ppm,
+    /// and its height above the noise, dB.
+    fn line(&self) -> Option<(f64, f64)> {
+        // A parabola on the log power through the grid's peak and its
+        // neighbours.
+        let at = |i: i64| i as f64 * self.step;
+        let i = self.peak?;
+        let [a, b, c] = [i - 1, i, i + 1].map(|i| self.power(at(i)).ln());
+        let den = a - 2.0 * b + c;
+        let frac = if den < 0.0 { 0.5 * (a - c) / den } else { 0.0 };
+        let df = at(i) + frac * self.step;
+        // A line at f0 true hertz is heard at f0 × card_scale card hertz
+        // ([`crate::clock::card_scale`]), so df / f0 is card_scale − 1,
+        // which is −ppm × 1e-6: taken from df directly, with no 1 + df / f0
+        // to round.
+        Some((-df / self.f0 * 1e6, self.height_db(at(i))))
+    }
+}
+
+/// A line's lead, dB ([`MIN_LEAD_DB`]): the height `db` of the one at
+/// `f0`, read at `ppm`, less the highest of the sound beside it.
+fn lead_db(parts: &[&[f32]], fs: u32, f0: u32, ppm: f64, db: f64) -> f64 {
+    let beside = BESIDE_HZ
+        .iter()
+        .filter_map(|&d| Near::read(parts, fs, f0.saturating_add_signed(d)))
+        .map(|n| n.height_db(-ppm * 1e-6 * n.f0))
+        .fold(f64::NEG_INFINITY, f64::max);
+    db - beside
 }
 
 /// The card's clock error from the USB lines in `x`, one unbroken
@@ -271,13 +342,13 @@ pub fn split_at<'a>(x: &'a [f32], cuts: &[usize]) -> Vec<&'a [f32]> {
 
 /// The card's clock error from the USB lines in `parts`, a recording's
 /// unbroken stretches of sound in order, or `None` when fewer than two
-/// lines stand clear and agree. The one reader of the lines: a saved
-/// take's ([`crate::clock::usb_lines`]), a take kept as its analysis
-/// ([`crate::keeper`]) and a live one ([`Live`]) all read them here, so
-/// they cut and count alike (Norm 156 on #2991). The first
-/// [`MAX_DURATION_S`] of sound are read, across every stretch; a stretch
-/// too short to read adds nothing, and its sound doesn't count towards
-/// the [`MIN_DURATION_S`] needed.
+/// lines stand clear, agree and stand alone ([`MIN_LEAD_DB`]). The one
+/// reader of the lines: a saved take's ([`crate::clock::usb_lines`]), a
+/// take kept as its analysis ([`crate::keeper`]) and a live one ([`Live`])
+/// all read them here, so they cut and count alike (Norm 156 on #2991).
+/// The first [`MAX_DURATION_S`] of sound are read, across every stretch; a
+/// stretch too short to read adds nothing, and its sound doesn't count
+/// towards the [`MIN_DURATION_S`] needed.
 pub fn measure_parts(parts: &[&[f32]], fs: u32) -> Option<UsbClock> {
     let block = block_len(fs);
     let mut left = (MAX_DURATION_S * fs as f64) as usize;
@@ -295,20 +366,26 @@ pub fn measure_parts(parts: &[&[f32]], fs: u32) -> Option<UsbClock> {
     }
     // Below 2 kHz sampling no line fits under the Nyquist limit.
     let top = HIGHEST_HZ.min((fs / 2).saturating_sub(1000));
-    let mut ppm: Vec<f64> = (LOWEST_HZ..=top)
+    // Each line's f0, ppm and height.
+    let mut lines: Vec<(u32, f64, f64)> = (LOWEST_HZ..=top)
         .step_by(1000)
-        .filter_map(|f0| line(&read, fs, f0))
-        .filter(|&(_, snr)| snr >= MIN_SNR_DB)
-        .map(|(p, _)| p)
+        .filter_map(|f0| Near::read(&read, fs, f0)?.line().map(|(p, db)| (f0, p, db)))
+        .filter(|&(_, _, db)| db >= MIN_SNR_DB)
         .collect();
-    if ppm.len() < 2 {
+    if lines.len() < 2 {
         return None;
     }
-    let mid = crate::dsp::median(&mut ppm.clone());
-    ppm.retain(|p| (p - mid).abs() <= AGREE_PPM);
-    if ppm.len() < 2 {
+    let mid = crate::dsp::median(&mut lines.iter().map(|l| l.1).collect::<Vec<_>>());
+    lines.retain(|l| (l.1 - mid).abs() <= AGREE_PPM);
+    if lines.len() < 2 {
         return None;
     }
+    let mut leads =
+        crate::cores::on_every_core(&lines, |&(f0, p, db)| lead_db(&read, fs, f0, p, db));
+    if crate::dsp::median(&mut leads) < MIN_LEAD_DB {
+        return None;
+    }
+    let ppm: Vec<f64> = lines.iter().map(|l| l.1).collect();
     let lo = ppm.iter().copied().fold(f64::INFINITY, f64::min);
     let hi = ppm.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     Some(UsbClock {

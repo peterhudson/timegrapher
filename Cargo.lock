@@ -4121,6 +4121,7 @@ dependencies = [
  "hound",
  "libc",
  "realfft",
+ "rustfft",
  "serde",
  "serde_json",
  "serialport",

@@ -4087,7 +4087,8 @@ ran" (#1882). An input that only stalls (the computer busy, a USB hiccup) is
 waited out for as long as a watch is given without a beat, 10 min, with the
 status line saying so until sound arrives again. Any time lost is a break,
 as after a sleep, and a late backlog is read as it is, so one stall never
-ends a run of days (#2004).
+ends a run of days (#2004). Where the input kept only the first of the sound,
+the time lost comes after it (#3899).
 
 A crash in the app's own work on a station while it records doesn't stop it: the
 take goes on with a break there, no sound lost, the other stations are

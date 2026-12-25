@@ -284,6 +284,11 @@ pub struct Recorder {
     paused_at: Option<SystemTime>,
     /// Sound lost before the next block ([`Recorder::sound_lost`]).
     lost_s: Option<f64>,
+    /// The blocks written now came late, after a gap whose break is
+    /// listed after them ([`crate::breaks::Live::Late`]): none is a line of
+    /// the clock log, which would show the time lost before its break
+    /// (#3899).
+    late: bool,
     glitch: glitch_gap::GlitchGap,
     /// The input listened to after the pause, when it was named.
     resumed_on: Option<String>,
@@ -433,6 +438,7 @@ impl Recorder {
             last_block: None,
             paused_at: None,
             lost_s: None,
+            late: false,
             glitch: Default::default(),
             resumed_on: None,
             device_id: None,
@@ -683,9 +689,10 @@ impl Recorder {
     /// A clock log line for the latest block, unless the last line is
     /// already for it: every 10 s, and wherever the sound stops (a pause,
     /// a save, the end), so a take of a few seconds still has two lines
-    /// to read its clock from.
+    /// to read its clock from. None for a block that came late
+    /// ([`Recorder::lost_at`]).
     fn log_last_block(&mut self) -> io::Result<()> {
-        if let Some((at, frames)) = self.last_block {
+        if let Some((at, frames)) = self.last_block.filter(|_| !self.late) {
             if self.logged != Some(at) {
                 let unix = at.duration_since(UNIX_EPOCH).unwrap_or_default();
                 writeln!(
@@ -852,6 +859,7 @@ impl Recorder {
     /// starts a new file and a [`Break`].
     pub fn pause(&mut self) -> io::Result<()> {
         self.pause_here()?;
+        self.late = false;
         // Listening again starts a new hour, so this one is done: it is
         // kept as FLAC while paused, and a save then holds it so. A pause
         // that could not be noted leaves the hour as it is, for recovery.
@@ -894,13 +902,22 @@ impl Recorder {
     /// Note the sound lost at `l`, a break the gap rule gave back
     /// ([`crate::breaks::GapWatch`]): at a glitch as
     /// [`Recorder::sound_glitched`], any other as [`Recorder::sound_lost`]
-    /// of its gap. Nothing at a block.
+    /// of its gap. Nothing at a block. The sound from a
+    /// [`crate::breaks::Live::Late`] to the break after it came late, and
+    /// gives the clock log no line (#3899).
     pub fn lost_at(&mut self, l: &crate::breaks::Live) {
+        use crate::breaks::Live;
         match l {
-            crate::breaks::Live::Block(_) => {}
-            crate::breaks::Live::Glitch => self.sound_glitched(),
-            other => self.sound_lost(other.lost_s()),
+            Live::Block(_) => return,
+            Live::Glitch => return self.sound_glitched(),
+            Live::Late => {
+                self.late = true;
+                self.glitch.unmeasured();
+            }
+            Live::Break(_) => self.late = false,
+            Live::Dropped(_) | Live::Cut => {}
         }
+        self.sound_lost(l.lost_s());
     }
 
     /// Carry on after [`Recorder::pause`], listening to `device` at the

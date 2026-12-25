@@ -2367,7 +2367,7 @@ impl TimegrapherApp {
         let counts = &mut self.bench.recording.counts;
         match &l {
             Live::Block(b) => counts.arrived(b.at),
-            Live::Cut => {}
+            Live::Late | Live::Cut => {}
             Live::Break(_) | Live::Dropped(_) | Live::Glitch => counts.broke(l.lost_s()),
         }
         let taken = self.take_block(l);
@@ -2383,18 +2383,18 @@ impl TimegrapherApp {
         ) else {
             return Ok(());
         };
-        // A cut ends a backlog culled after a break: a break with no time
-        // lost, said with the break before it.
+        // Late sound starts with a break of no time lost, said with the
+        // one at its end.
         let gap = l.lost_s();
         let said = match l {
             Live::Break(_) => Some(break_text(gap, false)),
             Live::Dropped(_) => Some(break_text(gap, true)),
             Live::Glitch => Some(timegrapher_core::breaks::GLITCH_TEXT.to_string()),
-            Live::Block(_) | Live::Cut => None,
+            Live::Block(_) | Live::Late | Live::Cut => None,
         };
         let b = match l {
             Live::Block(b) => b,
-            Live::Break(_) | Live::Dropped(_) | Live::Cut | Live::Glitch => {
+            Live::Break(_) | Live::Dropped(_) | Live::Late | Live::Cut | Live::Glitch => {
                 // The computer slept or the input stalled: carry on, as
                 // after a pause, with the time between out, in the same
                 // file (#2605).
