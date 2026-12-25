@@ -1682,6 +1682,11 @@ fn masks_that_cant_be_saved_to_another_take_stop_no_plan() {
         another_take(&mut b, &old);
         masked_in_the_wait(&mut b, &old);
         std::fs::write(old.join(MANIFEST), "not = [a session file").unwrap();
+        b.until(T0 + 24.0 * H, "the second half began", |a| {
+            a.guided_running()
+        });
+        let said = message(&b);
+        assert!(said.contains("masked stretches"), "{said} (#4133)");
         second_half_runs(&mut b);
         assert!(b.run().stopped.is_none(), "same name {same_name}");
     }
@@ -1713,10 +1718,46 @@ fn a_change_that_cant_be_saved_to_another_take_stops_no_plan() {
         "the change being saved"
     );
     b.app.wait_for_save();
-    let said = message(&b);
+    let said = message(&b).to_string();
     assert!(said.starts_with("Saving the recording failed"), "{said}");
     b.until(due, "the second half began", |a| a.guided_running());
+    assert_eq!(message(&b), said, "still to be read (#4133)");
     assert!(b.run().stopped.is_none());
+}
+
+/// What couldn't be saved is still said once the next step's first sound
+/// is saved, which is another take's (#4133).
+#[test]
+fn what_couldnt_be_saved_outlives_the_next_takes_save() {
+    let (mut b, take, _) = lift_changed("other-save-after");
+    let other = b.watch_dir.with_file_name("another-watch");
+    let moved = other.join(library::TAKES).join(take.file_name().unwrap());
+    std::fs::create_dir_all(&moved).unwrap();
+    for f in std::fs::read_dir(&take).unwrap().flatten() {
+        std::fs::copy(f.path(), moved.join(f.file_name())).unwrap();
+    }
+    b.app.take_moved(&take, &moved);
+    std::fs::remove_file(moved.join(MANIFEST)).unwrap();
+    std::fs::create_dir(moved.join(MANIFEST)).unwrap();
+    b.until(T0 + 24.5 * H, "the second half began", |a| {
+        a.guided_running()
+    });
+    assert!(
+        message(&b).starts_with("Saving the recording failed"),
+        "{}",
+        message(&b)
+    );
+    hear_on(&mut b, "its take is saved into", |a| {
+        a.heard_s() > 8.0
+            && a.bench.session.saved_to().is_some()
+            && a.bench.keeping.saving.is_none()
+    });
+    b.app.wait_for_save();
+    assert!(
+        message(&b).starts_with("Saving the recording failed"),
+        "{}",
+        message(&b)
+    );
 }
 
 /// Masks on a recording that is no take in the Watches folder: nothing is
