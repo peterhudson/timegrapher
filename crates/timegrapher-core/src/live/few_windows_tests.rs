@@ -122,6 +122,7 @@ fn two_windows_of_the_minute_give_no_figure_and_three_do() {
             assert_eq!(four(&r), [None; 4], "{found}");
             assert_eq!(r.amplitude_error_deg, None);
             assert_eq!(r.beat_error_unlock_error_ms, None);
+            assert_eq!((r.amplitude_over_s, r.unlock_over_s), (None, None));
             assert_eq!(
                 r.beat_error_source,
                 Some(crate::session::BeatErrorSource::Drop)
@@ -155,6 +156,44 @@ fn a_longer_average_is_read_from_its_own_windows() {
     let six = read(6);
     assert_eq!(six.amplitude_deg, Some(270.0));
     assert_eq!(six.amplitude_over_s, None);
+}
+
+/// A figure withheld takes its ± with it, though its few windows and the
+/// take's before them would give one.
+#[test]
+fn a_figure_withheld_has_no_plus_minus() {
+    let read = |found: usize| {
+        let mut log = viewer_phase_log(10.0, 10.0);
+        log.jumps.clear();
+        log.duration_s = 240.0;
+        log.beats = (0..1920)
+            .map(|index| Beat {
+                index,
+                time: index as f64 * 0.125,
+                quality: 1.0,
+            })
+            .collect();
+        log.amplitude_windows = (0..120)
+            .map(|k| {
+                let x = (k * k * 7 % 23) as f64;
+                let found = k < 60 || k >= 120 - found;
+                window(
+                    k as f64 * 2.0,
+                    found.then_some((265.0 + x, 0.4 + x / 100.0)),
+                )
+            })
+            .collect();
+        let r = LiveAnalyzer::from_log(log, LiveConfig::default()).reading_at(239.9, 120.0);
+        (
+            (r.amplitude_deg.is_some(), r.amplitude_error_deg.is_some()),
+            (
+                r.beat_error_unlock_ms.is_some(),
+                r.beat_error_unlock_error_ms.is_some(),
+            ),
+        )
+    };
+    assert_eq!(read(5), ((false, false), (false, false)));
+    assert_eq!(read(6), ((true, true), (true, true)));
 }
 
 /// Read over the minute, a 10 s reading's figures and their ±s are those
@@ -206,6 +245,39 @@ fn a_reading_rests_on_the_minute() {
     };
     assert_ne!(on(270.0), on(235.0));
     assert_eq!(on(270.0), on(270.0));
+    // The unlock alone found in few: the amplitude is the reading's own.
+    let on = |be: f64| {
+        let mut log = viewer_phase_log(10.0, 10.0);
+        log.amplitude_windows = (0..30)
+            .map(|k| {
+                let mut w = window(k as f64 * 2.0, Some((270.0, if k == 5 { be } else { 0.4 })));
+                w.beat_error_unlock_ms = w.beat_error_unlock_ms.filter(|_| k % 5 == 0);
+                w
+            })
+            .collect();
+        let live = LiveAnalyzer::from_log(log, LiveConfig::default());
+        live.rests_on(END_S, 10.0).expect("settled")
+    };
+    assert_ne!(on(0.4), on(3.0));
+}
+
+/// Where the minute gives no unlock beat error either, the reason said is
+/// the minute's, whose windows were asked last.
+#[test]
+fn why_there_is_no_unlock_figure_is_the_minutes() {
+    let live = minute(|k| match k {
+        25.. => (k == 27).then_some(TRUE),
+        _ if k % 5 < 3 => Some((270.0, -0.9 - k as f64 * 1e-4)),
+        _ => Some((270.0, 0.6 + k as f64 * 1e-4)),
+    });
+    let r = live.reading_at(END_S, 10.0);
+    assert_eq!(r.beat_error_unlock_ms, None);
+    let why = measure::DropWhy::UnlockInconsistent;
+    assert!(
+        r.caveats.contains(&Caveat::BeatErrorFromDrop { why }),
+        "{:?}",
+        r.caveats
+    );
 }
 
 /// A take of 20 s holds no minute, and two of its ten windows are over a
@@ -224,6 +296,26 @@ fn two_windows_of_a_short_take_give_no_figure_and_three_do() {
         (r.amplitude_deg, r.amplitude_over_s),
         (Some(270.0), Some(20.0))
     );
+}
+
+/// The reading's own windows read out of the range, beside an amplitude
+/// from the minute: nothing says that none is given.
+#[test]
+fn an_amplitude_of_the_minute_is_not_said_to_be_missing() {
+    let mut log = viewer_phase_log(10.0, 10.0);
+    log.amplitude_windows = (0..30)
+        .map(|k| {
+            let mut w = window(k as f64 * 2.0, (k < 25).then_some(TRUE));
+            if k >= 25 {
+                w.edit_extra(|x| x.culled_ms = [Some([-20.0, 0.0]); 2]);
+            }
+            w
+        })
+        .collect();
+    let r = LiveAnalyzer::from_log(log, LiveConfig::default()).reading_at(END_S, 10.0);
+    assert_eq!(r.amplitude_deg, Some(270.0));
+    let said = (r.caveats.iter()).any(|c| matches!(c, Caveat::AmplitudeOutOfRange(_)));
+    assert!(!said, "{:?}", r.caveats);
 }
 
 /// A side read outside the range in most windows, with two of a short

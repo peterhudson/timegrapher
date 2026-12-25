@@ -33,7 +33,7 @@ impl<'a> LiveFigures<'a> {
     /// Each of `figures`, read from a live reading's `own` windows, where
     /// 60% of them or more gave it ([`Coverage::is_thin`]). A figure found
     /// in fewer is read from the last `minute`'s instead, or from its own
-    /// where they are as many, and not given where fewer than
+    /// where they reach as far back, and not given where fewer than
     /// [`confidence::MIN_VALUES`] or a tenth of those gave it (Norm
     /// on #3977 and #3817): in a noisy take a false edge is found now and
     /// then, and in a few windows it is the median.
@@ -57,8 +57,9 @@ impl<'a> LiveFigures<'a> {
             }
             .is_thin()
         };
-        let minute = ([mean, even, odd, unlock].into_iter().any(thin)
-            && own.cells < confidence::MIN_NOISE_VALUES)
+        let minute = [mean, even, odd, unlock]
+            .into_iter()
+            .any(thin)
             .then(minute)
             .filter(|m| m.from_s < own.from_s);
         let held = minute.as_ref().unwrap_or(&own);

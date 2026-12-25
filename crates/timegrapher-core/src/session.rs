@@ -3386,6 +3386,14 @@ mod reading_coverage_tests {
         assert_eq!((c.windows_used, c.windows_in_span), (15, 15));
     }
 
+    /// A stretch from the middle of a cell takes the cell in where its
+    /// middle lies inside.
+    #[test]
+    fn a_stretch_takes_in_the_cell_it_starts_in() {
+        let cells = |from: f64| window_cells(&Cuts::none(), 60.0, 2.0, from, from + 10.0);
+        assert_eq!([10.0, 10.5, 11.0, 11.5].map(cells), [5; 4]);
+    }
+
     /// The clock of a sound card `ppm` slow, over [`log`]'s minute.
     fn off_by(ppm: f64) -> ClockFit {
         let at = |t: f64| (t, 1.79e9 + t * (1.0 + ppm * 1e-6));

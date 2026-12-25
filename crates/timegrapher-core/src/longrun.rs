@@ -1304,40 +1304,33 @@ mod tests {
         assert!((ours.rate_s_per_day + 0.864).abs() < 0.01, "{ours:?}");
     }
 
-    /// A run's amplitude and unlock beat error need a tenth of its 2 s
-    /// windows, as every reading's do, and its slices' a tenth of their own
-    /// (#3817): given and withheld as `analyze`'s and `session`'s are, on
-    /// the same count, whatever is withheld beside them.
-    #[test]
-    fn too_few_windows_give_no_figure_over_a_run_or_in_a_slice() {
-        // 4800 windows, so 480 are a tenth; slices of 24 s hold 12 each.
-        let duration_s = 9600.0;
-        let log = |amplitudes: usize, unlocks: usize| BeatLog {
+    /// 9600 s of sound with `beats` and 4800 windows of 2 s, the k-th with
+    /// an amplitude and an unlock beat error where these say so.
+    fn run_of_windows(
+        beats: Vec<Beat>,
+        amplitude: impl Fn(usize) -> bool,
+        unlock: impl Fn(usize) -> bool,
+    ) -> BeatLog {
+        BeatLog {
             lock_template_kept: false,
             rate_guessed: false,
             other_rates: Vec::new(),
             sample_rate: 48000,
-            duration_s,
+            duration_s: 9600.0,
             bph: 18000,
             lift_deg: 52.0,
             escapement: Default::default(),
-            beats: (0..48_000)
-                .map(|i| Beat {
-                    time: i as f64 * 0.2 + 0.05,
-                    index: i,
-                    quality: 1.0,
-                })
-                .collect(),
+            beats,
             amplitude_windows: (0..4800)
                 .map(|k| {
                     let start_s = k as f64 * 2.0;
                     crate::amplitude::AmplitudeWindow {
                         start_s,
                         end_s: start_s + 2.0,
-                        even_deg: (k < amplitudes).then_some(250.0),
-                        odd_deg: (k < amplitudes).then_some(250.0),
+                        even_deg: amplitude(k).then_some(250.0),
+                        odd_deg: amplitude(k).then_some(250.0),
                         beat_error_ms: None,
-                        beat_error_unlock_ms: (k < unlocks).then_some(0.3),
+                        beat_error_unlock_ms: unlock(k).then_some(0.3),
                         even_unlock_ms: None,
                         odd_unlock_ms: None,
                         even_drop_ms: None,
@@ -1354,9 +1347,26 @@ mod tests {
             by_count: vec![],
             snippets: Vec::new(),
             sound_answers: Vec::new(),
-        };
-        for (amplitudes, unlocks) in [(480, 479), (479, 480), (13, 14)] {
-            let log = log(amplitudes, unlocks);
+        }
+    }
+
+    /// A run's amplitude and unlock beat error need a tenth of its 2 s
+    /// windows, as every reading's do, and its slices' a tenth of their own
+    /// (#3817): given and withheld as `analyze`'s and `session`'s are, on
+    /// the same count, whatever is withheld beside them.
+    #[test]
+    fn too_few_windows_give_no_figure_over_a_run_or_in_a_slice() {
+        // 4800 windows, so 480 are a tenth; slices of 24 s hold 12 each.
+        let duration_s = 9600.0;
+        let beats: Vec<Beat> = (0..48_000)
+            .map(|i| Beat {
+                time: i as f64 * 0.2 + 0.05,
+                index: i,
+                quality: 1.0,
+            })
+            .collect();
+        for (amplitudes, unlocks) in [(480, 479), (479, 480), (13, 14), (14, 13)] {
+            let log = run_of_windows(beats.clone(), |k| k < amplitudes, |k| k < unlocks);
             let r = analyse_with_breaks(&log, None, &[], &LongConfig::default());
             let m = crate::session::measure(&log, None, 0.0, duration_s);
             let given = (amplitudes >= 480, unlocks >= 480);
@@ -1365,6 +1375,14 @@ mod tests {
             assert_eq!(long, (m.amplitude_deg, m.beat_error_unlock_ms));
             assert_eq!(r.amplitude_p05.is_some(), given.0);
             assert_eq!(r.amplitude_p95.is_some(), given.0);
+            // A co-axial's note on its amplitude comes with the amplitude.
+            let co_axial = BeatLog {
+                escapement: crate::escapement::Escapement::CoAxial,
+                ..log.clone()
+            };
+            let c = analyse_with_breaks(&co_axial, None, &[], &LongConfig::default());
+            let said = c.caveats.contains(&crate::measure::Caveat::CoaxialEstimate);
+            assert_eq!(said, given.0);
             // A slice by its own windows: its last holds none, one or two
             // of its twelve, and it needs two.
             for (k, s) in r.slices.iter().enumerate() {
@@ -1373,6 +1391,43 @@ mod tests {
                 assert_eq!(slice, (held(amplitudes) >= 2, held(unlocks) >= 2), "{k}");
             }
         }
+    }
+
+    /// With breaks, the cells are counted as the windows are: none across a
+    /// break, and each in the slice it lies in on true time, the gaps in.
+    #[test]
+    fn a_runs_cells_are_counted_clear_of_its_breaks_on_true_time() {
+        // Ten breaks of 120 s, each in the middle of a cell: 4790 cells are
+        // left, of which 479 are a tenth, and the window across the first
+        // break isn't used. The last slice holds one of its twelve.
+        let breaks: Vec<Break> = (1..=10)
+            .map(|k| Break {
+                audio_s: 800.0 * f64::from(k) + 1.0,
+                gap_s: 120.0,
+            })
+            .collect();
+        let before = |t: f64| breaks.iter().filter(|b| b.audio_s <= t).count() as i64;
+        let beats = (0..48_000)
+            .map(|i| {
+                let time = i as f64 * 0.2 + 0.05;
+                Beat {
+                    time,
+                    index: i + 600 * before(time),
+                    quality: 1.0,
+                }
+            })
+            .collect();
+        let found = |k: usize| k == 4799 || k < 479;
+        let log = run_of_windows(beats, found, found);
+        let r = analyse_with_breaks(&log, None, &breaks, &LongConfig::default());
+        assert_eq!(r.amplitude_deg, Some(250.0));
+        assert_eq!(r.beat_error_unlock_ms, Some(0.3));
+        let last = r.slices.iter().rfind(|s| s.start_s < 10_799.0).unwrap();
+        assert!(last.end_s > 10_799.0 - 1e-6, "{last:?}");
+        assert_eq!(
+            (last.amplitude_deg, last.beat_error_unlock_ms),
+            (None, None)
+        );
     }
 
     /// A window that reaches across a break is culled from the long run's
