@@ -159,7 +159,9 @@ Work through them in this order. The reasons are in
    beats were heard, but no run of them lasted 10 s: ask for a longer
    recording. With `skips_places`, the watch beats at another rate than
    the one read at: check the beat rate set; where `set_rate_disagrees`
-   is there too, its `heard` is the rate to read at. Readings that are
+   is there too, its `heard` is the rate to read at. With `rate_guessed`,
+   it may be noise or a very quiet watch: set the beat rate and read it
+   again, or bring the microphone closer. Readings that are
    absent (null) beside `watch_heard` false mean the same. Then
    `caveats` (on `analyze`, on each `session` reading, and on `long` and
    `series`): what limits the readings, each code with
