@@ -165,18 +165,34 @@ pub fn lead_s(
     let part = window_part_s(&log.amplitude_windows);
     let windows = scatter_windows(&holes, &beats, log.bph, map(from_s), map(to_s), part);
     let jumps: Vec<f64> = log.jumps.iter().map(|&j| map(j)).collect();
-    let listed = breaks.iter().map(|b| b.audio_s);
-    let listed = listed.filter(|t| !log.jumps.contains(t)).map(|t| {
+    // The app's log holds the listed ones among its jumps too, so one of no
+    // length alone is a jump nothing lists.
+    let unlisted = |b: &&Break| b.gap_s == 0.0 && log.jumps.contains(&b.audio_s);
+    let listed = breaks.iter().filter(|b| !unlisted(b)).map(|b| {
+        let t = b.audio_s;
         let near = (log.jumps.iter()).filter(|&&j| (j - t).abs() <= crate::breaks::JUMP_MATCH_S);
-        (t - crate::clean::EDGE_S, near.copied().fold(t, f64::max))
+        (t, near.copied().fold(t, f64::max))
     });
     let left_out = masked.iter().copied().chain(listed);
     let on_time: Vec<(f64, f64)> = left_out.map(|(a, b)| (map(a), map(b))).collect();
-    let lead_t = watch_lead_masked(&windows, log.bph, &jumps, &on_time)?;
+    let Some(lead_t) = watch_lead_masked(&windows, log.bph, &jumps, &on_time) else {
+        return lead_after_another(log, masked, from_s, in_range.first()?.time);
+    };
     in_range
         .iter()
         .find(|b| map(b.time) >= lead_t - 1e-9)
         .map(|b| b.time)
+}
+
+/// `first_s`, the first beat from `from_s` on, where another watch was heard
+/// before it and nothing for a second or more: the take's own is read from
+/// its own start then ([`crate::other_rate`]'s `read_own`), with no beats in
+/// the noise before it to judge, and they aren't beats it missed (Vernon 412
+/// on #4217).
+fn lead_after_another(log: &BeatLog, masked: Spans<'_>, from_s: f64, first_s: f64) -> Option<f64> {
+    let before = |o: &crate::other_rate::OtherRate| o.to_s > from_s && o.to_s <= first_s;
+    let left_s = first_s - from_s - masked_within(masked, from_s, first_s);
+    (log.other_rates.iter().any(before) && left_s >= 1.0).then_some(first_s)
 }
 
 /// [`measure_reading`] of the stretch from `from_s` to `to_s`, its lead

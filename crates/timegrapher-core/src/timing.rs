@@ -440,7 +440,9 @@ fn read_pieces<'a>(beats: &'a [Beat], cuts: &[f64]) -> Vec<&'a [Beat]> {
     };
     let mut read = pieces(beats, cuts);
     read.retain(|p| whole(p));
-    if read.iter().any(|p| found(p) && fit_coef(p).is_some()) {
+    // A fit of a long take takes a while, so only where one may be left out.
+    let short = !read.iter().all(found);
+    if short && read.iter().any(|p| found(p) && fit_coef(p).is_some()) {
         read.retain(found);
     }
     read
@@ -1160,11 +1162,38 @@ mod tests {
             let got = rate(&beats, &cuts);
             assert!((got - 2.86).abs() < 0.01, "{own_s} s: {got}");
             assert!(!sign_turns(&beats, 28800, &cuts));
+            let span = fitted_span_s(&beats, &cuts).unwrap();
+            assert!((span - own_s).abs() < 2.0, "{span}");
+            let mut turned = beats.clone();
+            for b in &mut turned {
+                let late = (b.index % 2 == 0) == (b.time < own_s);
+                b.time += if late { 0.0004 } else { 0.0 };
+            }
+            assert!(!sign_turns(&turned, 28800, &cuts));
             // Alone, such stretches are all there is to read.
             let second = [own_s + 20.0];
             let alone = rate(&beats[own..], &second);
             assert!(alone < -150.0, "{own_s} s: {alone}");
         }
+    }
+
+    /// The time a run's rate changes its rule at is counted on the stretches
+    /// it is read from: 40 s of a second watch take no take past it.
+    #[test]
+    fn a_stretch_left_out_is_no_part_of_the_time_heard() {
+        let own_s = GAINED_FROM_S - 20.0;
+        let mut beats = take(0.0, &[(0.0, own_s + 40.0)]);
+        beats.retain(|b| b.time < own_s || b.index % 3 == 0);
+        // Its rate changes, so the two rules read it differently.
+        for b in &mut beats {
+            b.time += 0.05 * (b.time / own_s).powi(3);
+        }
+        let own = &beats[..beats.partition_point(|b| b.time < own_s)];
+        let line = fit(own, 28800).unwrap().rate_s_per_day;
+        let gained = rate_over_run(own, 28800, &[], slice_s(own_s)).unwrap();
+        assert!((line - gained).abs() > 0.1, "{line} {gained}");
+        let got = fit_run(&beats, 28800, &[own_s]).unwrap().rate_s_per_day;
+        assert!((got - line).abs() < 1e-9, "{got}, not {line}");
     }
 
     #[test]

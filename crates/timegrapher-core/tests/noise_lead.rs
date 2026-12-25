@@ -568,12 +568,13 @@ fn a_watch_fading_in_or_after_noise_reads_as_the_watch() {
 
 /// A clean first stretch too short to be confirmed before a listed break is
 /// the watch's, not a lead of noise (#2996): 10.1 s at 12,000 bph, 1.2 s of
-/// sound lost, then the rest.
+/// sound lost, then the rest. So it is in the log the app makes of an opened
+/// take, which holds the listed break among its jumps.
 #[test]
 fn a_clean_start_before_a_listed_break_is_read() {
-    use timegrapher_core::{breaks::Break, session, stream};
-    let cut_s = 10.1;
+    use timegrapher_core::{breaks::Break, live::LiveAnalyzer, session, stream};
     let watch = watch_at(12_000, 60.0);
+    let cut_s = 10.1;
     let at = |s: f64| (s * f64::from(watch.sample_rate)) as usize;
     let mut clean = watch.samples[..at(cut_s)].to_vec();
     clean.extend_from_slice(&watch.samples[at(cut_s + 1.2)..]);
@@ -585,7 +586,15 @@ fn a_clean_start_before_a_listed_break_is_read() {
     cfg.analysis.bph = Some(12_000);
     let lead = |samples: &[f32]| {
         let log = stream::analyze_samples(samples, watch.sample_rate, &cfg);
-        session::lead_s(&log, None, &breaks, &[], 0.0, log.duration_s)
+        let mut opened = LiveAnalyzer::from_log(log.clone(), Default::default());
+        opened.set_breaks(vec![cut_s]);
+        let mut in_app = log.clone();
+        in_app.jumps = opened.breaks().to_vec();
+        assert!(in_app.jumps.contains(&cut_s));
+        // The beats found again a moment after the break, in another count.
+        let mut later = in_app.clone();
+        later.jumps.push(cut_s + 3.0);
+        [log, in_app, later].map(|l| session::lead_s(&l, None, &breaks, &[], 0.0, l.duration_s))
     };
-    assert_eq!(lead(&clean), None);
+    assert_eq!(lead(&clean), [None; 3]);
 }

@@ -1225,9 +1225,9 @@ pub enum Caveat {
     /// The take's entries name `count` positions, so what goes with the
     /// amplitude across it may go with the position instead (#651).
     Positions { count: usize },
-    /// The first `seconds` of the stretch were noise before the watch was
-    /// heard, and are left out of the readings
-    /// ([`crate::session::watch_lead_s`], #844).
+    /// `seconds` of noise in the stretch before the watch was heard, left out
+    /// of the readings ([`crate::session::watch_lead_s`], #844): not where
+    /// the readings start where another watch came before it (#3702).
     LeadLeftOut { seconds: f64 },
     /// The template built from the first 47 s read both sides in fewer
     /// amplitude windows than the one a short window gave, as live locks
@@ -1470,7 +1470,9 @@ impl Caveat {
             Caveat::Positions { count } => format!(
                 "{count} positions: a rate change with position can read as one with amplitude"
             ),
-            Caveat::LeadLeftOut { seconds } => format!("first {seconds:.0} s left out"),
+            Caveat::LeadLeftOut { seconds } => {
+                format!("{seconds:.0} s of noise left out before the watch")
+            }
             Caveat::LockTemplateKept => "beat shape kept from lock-on".to_string(),
             Caveat::PeriodMayBeNoise { .. } => "cycle may be noise".to_string(),
             Caveat::PeriodSearchUncalibrated { .. } => {
@@ -1565,8 +1567,8 @@ impl Caveat {
                  position can show as one that goes with the amplitude."
             ),
             Caveat::LeadLeftOut { seconds } => format!(
-                "The first {seconds:.0} s held no regular beat before the watch was heard, \
-                 and are left out of the readings."
+                "{seconds:.0} s before the watch was heard held no regular beat, and are left \
+                 out of the readings."
             ),
             Caveat::LockTemplateKept => lock_template_kept_text(),
             Caveat::PeriodMayBeNoise { .. }
@@ -3149,9 +3151,9 @@ mod tests {
         ),
         (
             Caveat::LeadLeftOut { seconds: 31.6 },
-            "first 32 s left out",
-            "The first 32 s held no regular beat before the watch was heard, and are left \
-             out of the readings.",
+            "32 s of noise left out before the watch",
+            "32 s before the watch was heard held no regular beat, and are left out of the \
+             readings.",
         ),
         (
             Caveat::PeriodMayBeNoise {

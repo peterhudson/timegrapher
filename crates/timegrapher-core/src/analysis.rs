@@ -588,14 +588,16 @@ pub fn reads_better(again: &Summary, first: &Summary) -> bool {
 }
 
 /// A read's beats kept by its rate fit (at most as many as it holds), and
-/// the beats its span after any lead holds at its rate, counting the
-/// beats at both ends as the kept ones are counted.
+/// the beats its span holds at its rate, any lead of noise and other
+/// watch's parts left out, counting the beats at both ends as the kept ones
+/// are counted.
 fn kept_of(s: &Summary) -> Option<(f64, f64)> {
-    let lead = s.caveats.iter().find_map(|c| match c {
-        crate::measure::Caveat::LeadLeftOut { seconds } => Some(*seconds),
-        _ => None,
+    let left_out = s.caveats.iter().map(|c| match c {
+        crate::measure::Caveat::LeadLeftOut { seconds } => *seconds,
+        crate::measure::Caveat::OtherRateHeard { from_s, to_s, .. } => to_s - from_s,
+        _ => 0.0,
     });
-    let span = s.duration_s - lead.unwrap_or(0.0);
+    let span = s.duration_s - left_out.sum::<f64>();
     let held = crate::beats::expected_beats(span, s.bph) + 1.0;
     s.overall
         .filter(|_| span > 0.0)
