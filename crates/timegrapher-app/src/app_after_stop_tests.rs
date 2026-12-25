@@ -273,6 +273,11 @@ fn listening_on_after_stop_lets_the_stopped_takes_clock_go() {
 /// `test` run on a card 100 ppm fast, two stretches measured, then
 /// Stop, and the Stop read in.
 fn guided_stopped(base: &Path, test: guided::Test) -> TimegrapherApp {
+    guided_stopped_at(base, test, None)
+}
+
+/// [`guided_stopped`] with the beat rate set to `bph` as it is heard.
+fn guided_stopped_at(base: &Path, test: guided::Test, bph: Option<u32>) -> TimegrapherApp {
     let _ = std::fs::remove_dir_all(base);
     std::fs::create_dir_all(base).unwrap();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
@@ -281,7 +286,10 @@ fn guided_stopped(base: &Path, test: guided::Test) -> TimegrapherApp {
     let info = app.info("after stop", 48000, 16);
     app.bench.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
     let tx = super::tests::queued_capture(&mut app, base);
-    app.bench.test.guided = Some(test.timed(5.0, 40.0));
+    app.change_bph(bph);
+    let mut test = test.timed(5.0, 40.0);
+    test.bph_set = bph;
+    app.bench.test.guided = Some(test);
     app.bench.session.set_settle_s(5.0);
     let ctx = egui::Context::default();
     for (k, samples) in watch(28_800, 200.0).samples.chunks(960).enumerate() {
@@ -402,24 +410,53 @@ fn landed(app: &mut TimegrapherApp) {
     }
 }
 
-/// The beat rate put right after a guided test, as the app asks: its rows
-/// are read again at it, from the beats read again at it before the take
-/// is saved, else from the saved take, and Auto after a wrong rate reads
-/// them at the rate heard (#4188).
+/// A test run at a wrong beat rate, put right as the app asks, before its
+/// take is saved or after: its empty rows are filled from the saved take,
+/// and a save writes them (#4188).
+#[test]
+fn a_test_run_at_a_wrong_beat_rate_is_filled_once_it_is_put_right() {
+    for (what, first) in [("wrong-saved", true), ("wrong-unsaved", false)] {
+        let base = base(what);
+        let mut app = guided_stopped_at(&base, guided::Test::new(), Some(21_600));
+        let save = |app: &mut TimegrapherApp| {
+            app.save_into(&base.join("full"));
+            app.wait_for_save();
+            landed(app);
+        };
+        if first {
+            save(&mut app);
+            assert_eq!(guided_rates(&app), [0.0; 0], "{what}: a wrong rate");
+        }
+        app.change_bph(Some(28_800));
+        landed(&mut app);
+        if !first {
+            save(&mut app);
+        }
+        assert_eq!(guided_rates(&app).len(), 2, "{what}");
+        app.save_again();
+        app.wait_for_save();
+        landed(&mut app);
+        let dir = app.bench.session.saved_to().expect("saved");
+        let file = std::fs::read_to_string(dir.join(guided::RESULTS_FILE)).unwrap();
+        assert_eq!(file.matches("rate_s_per_day").count(), 2, "{file}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// A wrong beat rate set after a guided test is saved, then put right: its rows
+/// are read again at it, and Auto after a wrong rate reads them at the
+/// rate heard (#4188).
 #[test]
 fn a_beat_rate_put_right_after_a_test_fills_its_rows() {
-    for (what, saved, test) in [
-        ("rate-heard", false, guided::Test::new()),
-        ("rate-saved", true, guided::Test::new()),
-        ("rate-poise", true, guided::Test::poise()),
+    for (what, test) in [
+        ("rate-positions", guided::Test::new()),
+        ("rate-poise", guided::Test::poise()),
     ] {
         let base = base(what);
         let mut app = guided_stopped(&base, test);
-        if saved {
-            app.save_into(&base.join("full"));
-            app.wait_for_save();
-            landed(&mut app);
-        }
+        app.save_into(&base.join("full"));
+        app.wait_for_save();
+        landed(&mut app);
         let right = guided_rates(&app);
         assert_eq!(right.len(), 2, "{what}");
         for put_right in [Some(28_800), None] {
@@ -486,12 +523,18 @@ fn a_calibre_picked_after_a_test_reads_its_rows_for_its_escapement() {
         rows.map(|r| serde_json::to_value(&r.measurement).unwrap())
             .collect::<Vec<_>>()
     };
+    // Set beforehand, and no lift in the table: the calibre picked changes
+    // the escapement alone.
+    app.change_bph(Some(28_800));
+    landed(&mut app);
     let lever = rows(&app);
-    app.pick_calibre("Omega 3861".into());
+    assert_eq!(guided_rates(&app).len(), 2);
+    app.pick_calibre("Omega 9900".into());
     app.keep_escapement();
     landed(&mut app);
     let picked = rows(&app);
     assert_ne!(picked, lever);
+    assert_eq!(guided_rates(&app).len(), 2);
     app.save_again();
     app.wait_for_save();
     landed(&mut app);

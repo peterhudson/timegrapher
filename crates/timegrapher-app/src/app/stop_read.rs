@@ -311,7 +311,6 @@ impl TimegrapherApp {
         }
         let session = &self.bench.session;
         live.put_read(&read.live, |t| session.elapsed_of(t).unwrap_or(t));
-        self.reread_finished_test();
     }
 
     /// The stopped take's beats and clock put at the session's times, for
