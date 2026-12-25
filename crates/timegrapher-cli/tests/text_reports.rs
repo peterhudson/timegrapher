@@ -714,3 +714,26 @@ fn a_session_with_typed_angles_reports_them_as_rows() {
         .collect();
     assert_eq!(lanes, ["DU", "DD"]);
 }
+
+/// Typed angles with no dial up or down, only a 45° stop beside them,
+/// still have a positions report to be rows of (Vernon 412 on #4071).
+#[test]
+fn typed_angles_beside_poise_stops_keep_their_positions_report() {
+    let dir = scratch("typed-poise");
+    let mut toml = String::from("bph = 28800\nlift = 52\n\n");
+    for (i, (pos, rate)) in [("7H30", 2.0), ("Wrist Out (tilt 30°, rotation 90°)", 20.0)]
+        .into_iter()
+        .enumerate()
+    {
+        let f = format!("s{i}.wav");
+        watch_wav(&dir.join(&f), rate, 270.0, i as u64 + 71);
+        toml += &entry(&f, pos, 0.0);
+    }
+    let doc = session(&dir, &toml);
+    let text = report(&doc, "positions-report.txt").expect("a positions report");
+    let row = text.lines().find(|l| l.starts_with("Wrist Out "));
+    assert!(row.is_some_and(|l| l.contains("+20.0")), "{text}");
+    let csv = csv_report(&dir, &doc, "positions-report.csv").expect("a positions CSV");
+    assert!(csv.contains("\nWrist Out,20.0,"), "{csv}");
+    assert!(report(&doc, "poise-report.txt").is_some());
+}

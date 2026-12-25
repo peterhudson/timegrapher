@@ -529,24 +529,26 @@ pub fn of_beats(env: &[f32], fs: f64, beats: &[Beat], bph: u32) -> ShapeReport {
     analyze(env, fs, beats, beat_s, &ShapeConfig::default())
 }
 
-/// How far inside its template's search an unlock must lie for its whole
-/// rise to be seen, seconds.
-const EDGE_S: f64 = 0.001;
-
 /// Seconds before the beat the templates of sides at `times` (even, odd)
 /// start: `cfg.pre_s`, or [`UnlockWindow::long`]'s at a low amplitude,
-/// where both sides' unlocks lie before what `cfg.pre_s` reaches and the
-/// impulse would be taken for them (#4053), as amplitude has it (#1623).
+/// where a side's unlock lies before what `cfg.pre_s` reaches and the
+/// impulse would be taken for it (#4053). The two sides must agree, as
+/// amplitude has it: a sound of its own before one side's unlock reads as
+/// a long unlock on that side alone (#1703).
 fn reaching(env: &[f32], fs: f64, times: [&[f64]; 2], osc_s: f64, cfg: &ShapeConfig) -> f64 {
     let long = UnlockWindow::long(osc_s);
-    let beyond = |times: &[f64]| -> Option<f64> {
+    let unlock = |times: &[f64]| -> Option<f64> {
         let tmpl = median_window(env, fs, times, long.pre_s, cfg.post_s)?;
         let e = edges(&tmpl, fs, long.origin(fs), cfg.onset_fraction)?;
-        let unlock_s = e.unlock / fs - long.pre_s;
-        (unlock_s < FLOOR_S + EDGE_S - cfg.pre_s).then_some(unlock_s)
+        Some(e.unlock / fs - long.pre_s)
     };
-    match (beyond(times[0]), beyond(times[1])) {
-        (Some(e), Some(o)) if sides_agree(e, o, 1.0, SIDES_UNLOCK_AGREE_SHARE) => long.pre_s,
+    match (unlock(times[0]), unlock(times[1])) {
+        (Some(e), Some(o))
+            if e.min(o) < FLOOR_S - cfg.pre_s
+                && sides_agree(e, o, 1.0, SIDES_UNLOCK_AGREE_SHARE) =>
+        {
+            long.pre_s
+        }
         _ => cfg.pre_s,
     }
 }
