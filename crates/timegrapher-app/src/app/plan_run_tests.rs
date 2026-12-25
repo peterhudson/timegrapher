@@ -182,6 +182,7 @@ impl Bench {
                 self.opened += 1;
                 let (capture, tx) = quiet_input(&self.base.join(format!("input-{}", self.opened)));
                 self.app.opened_with(capture);
+                self.app.bench.recording.audio_at = Some(Instant::now());
                 self.input = Some(tx);
             }
             assert!(
@@ -4902,6 +4903,7 @@ fn end_day_after(b: &mut Bench, i: usize, now: f64) {
             if a.opening_input() {
                 let (capture, tx) = quiet_input(&base);
                 a.opened_with(capture);
+                a.bench.recording.audio_at = Some(Instant::now());
                 b.input = Some(tx);
             }
             a.poll();
@@ -5679,6 +5681,7 @@ fn a_cycle_that_heard_no_sound_stops_the_plan() {
     b.timings(5.0, 20.0);
     b.app.start_plan_at(T0);
     b.until(T0, "settling", |a| a.settling_left().is_some());
+    b.app.bench.recording.audio_at = None;
     b.app.bench.recording.opened_at -= std::time::Duration::from_secs(4);
     b.until(T0 + H, "the plan stopped", |a| {
         a.bench
