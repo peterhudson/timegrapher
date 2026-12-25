@@ -1042,7 +1042,10 @@ impl TimegrapherApp {
                 _ => None,
             };
             if let Some((p, name)) = went {
-                self.watches_view.pick(p);
+                match p.watch.clone() {
+                    Some(id) => self.pick_with_wind(&id),
+                    None => self.watches_view.pick(p),
+                }
                 // The take as saved names that watch now (#3043).
                 if saved_here {
                     self.bench.session.watch_moved(&name);
@@ -1417,8 +1420,7 @@ impl TimegrapherApp {
             self.confirm = Some(Confirm::PickWatch(Some(id.to_string())));
             return;
         }
-        self.watches_view
-            .pick(watches_view::Picked::watch(id.to_string()));
+        self.pick_with_wind(id);
         self.forget_quick_wind();
         // The watch picked shows, not the list left over from before.
         self.watches_view.list_for = None;

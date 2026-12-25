@@ -113,6 +113,27 @@ impl PartialEq for Code<'_> {
 }
 
 impl RecordedSetup {
+    /// Its moves counted from the first sound still there, the `gone_s`
+    /// before it gone with its take (#4167): the last of those is where
+    /// that sound starts. Where `gone_s` isn't known, a take that moved is
+    /// one whose positions nobody knows.
+    fn moved_back(&mut self, gone_s: Option<f64>) {
+        let Some(gone_s) = gone_s else {
+            if !self.moves.is_empty() {
+                (self.position, self.first_position) = (None, Some(String::new()));
+                self.moves.clear();
+            }
+            return;
+        };
+        let before = self.moves.iter().filter(|m| m.0 <= gone_s).count();
+        if gone_s > 0.0 {
+            if let Some((_, code)) = self.moves.drain(..before).next_back() {
+                self.first_position = Some(code);
+            }
+            self.moves.iter_mut().for_each(|m| m.0 -= gone_s);
+        }
+    }
+
     /// Whether nobody ever knew the position it was heard in: written
     /// empty, and the watch never moved (#3449).
     pub fn unplaced(&self) -> bool {
@@ -218,7 +239,7 @@ pub fn recorded_setup(dir: &Path) -> Option<RecordedSetup> {
     let w: Written = serde_json::from_str(&text).ok()?;
     let lift = w.lift_deg?;
     let marked = w.bph_from_watch == serde_json::Value::Bool(true);
-    Some(RecordedSetup {
+    let mut r = RecordedSetup {
         watch: w.watch,
         position: w.position.filter(|p| !p.trim().is_empty()),
         lift_deg: input_domain::lift_deg(lift).ok(),
@@ -239,7 +260,9 @@ pub fn recorded_setup(dir: &Path) -> Option<RecordedSetup> {
             .filter_map(|n| Some((n.audio_s, n.text.strip_prefix(MOVED_TO)?.to_string())))
             .filter(|(_, code)| code.is_empty() || session::Position::parse(code).is_some())
             .collect(),
-    })
+    };
+    r.moved_back(on_disk::gone_before_s(dir));
+    Some(r)
 }
 
 /// The beat rate heard the longest, as [`Recorder::heard_longest`] kept it

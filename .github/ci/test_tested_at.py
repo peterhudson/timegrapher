@@ -3,13 +3,15 @@ push to main whose tree a pull request's full run already tested; and of
 ci.yml's wiring of it. No network or git."""
 
 import datetime
+import json
 import pathlib
+import re
 import sys
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import tested_at  # noqa: E402
-from tested_at import MACOS_HALVES, REQUIRED_JOBS  # noqa: E402
+from tested_at import MACOS_JOBS, PULL_REQUEST_MACOS_JOBS, REQUIRED_JOBS  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 WORKFLOW = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
@@ -25,7 +27,7 @@ class FakeApi:
         self.head_tree = over.get("head_tree", TREE)
         self.runs = over.get("runs", [
             {"id": i, "name": n, "status": "completed", "conclusion": "success"}
-            for i, n in enumerate(REQUIRED_JOBS + MACOS_HALVES)])
+            for i, n in enumerate(REQUIRED_JOBS + PULL_REQUEST_MACOS_JOBS)])
 
     def get(self, path):
         if path == f"/commits/{MAIN}/pulls":
@@ -65,8 +67,8 @@ class Rule(unittest.TestCase):
         self.assertIsNone(ask(FakeApi(head_tree="u" * 40)))
 
     def test_every_required_check_must_have_passed_at_the_head(self):
-        # macOS's halves too: test (macos-latest) also passes without them.
-        for missing in REQUIRED_JOBS + MACOS_HALVES:
+        # macOS's jobs too: test (macos-latest) also passes without them.
+        for missing in REQUIRED_JOBS + PULL_REQUEST_MACOS_JOBS:
             runs = [r for r in FakeApi().runs if r["name"] != missing]
             self.assertIsNone(ask(FakeApi(runs=runs)), missing)
         for conclusion in ("skipped", "failure", "cancelled", None):
@@ -93,13 +95,13 @@ class Rule(unittest.TestCase):
 NOW = datetime.datetime(2026, 12, 22, 12, tzinfo=datetime.timezone.utc)
 
 
-def halves(hours_ago, *conclusions):
-    """Main's two macOS halves, started hours_ago before NOW, and beside
+def macos(hours_ago, *conclusions):
+    """Main's three macOS jobs, started hours_ago before NOW, and beside
     them, as in a real run, jobs that say nothing about macOS's tests."""
     at = (NOW - datetime.timedelta(hours=hours_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
     return [{"name": n, "conclusion": c, "started_at": at}
             for n, c in [("test (windows-latest 1/2)", "failure"),
-                         *zip(MACOS_HALVES, conclusions or ("success", "success")),
+                         *zip(MACOS_JOBS, conclusions or ("success",) * 3),
                          ("test (macos-latest)", "success")]]
 
 
@@ -116,36 +118,48 @@ class MainRuns:
         return {"jobs": self.runs[int(path.split("/")[3])][1]}
 
 
+class JobNames(unittest.TestCase):
+    def test_they_are_ci_ymls(self):
+        """A name no run has would run macOS's tests on every push to main."""
+        parts = [json.loads(p) for p in re.search(
+            r"os: \[macos-latest\]\n +part: \$\{\{ fromJSON\(github\.event_name == 'pull_request' "
+            r"&& '(.*?)' \|\| '(.*?)'\) \}\}\n", WORKFLOW).groups()]
+        job = WORKFLOW.split("\n  test-macos:\n", 1)[1]
+        self.assertTrue(job.startswith("    name: test (${{ matrix.os }} ${{ matrix.part }})\n"))
+        self.assertEqual([tuple(f"test (macos-latest {p})" for p in ps) for ps in parts],
+                         [PULL_REQUEST_MACOS_JOBS, MACOS_JOBS])
+
+
 class RecentPass(unittest.TestCase):
     def ask(self, *runs):
         return tested_at.macos_passed_at(MainRuns(*runs), NOW, log=lambda _: None)
 
     def test_a_pass_stands_for_four_hours(self):
         self.assertEqual(tested_at.MACOS_HOURS, 4)
-        self.assertEqual(self.ask(("push", halves(3.9))), "0")
-        self.assertEqual(self.ask(("workflow_dispatch", halves(1))), "0")
-        self.assertIsNone(self.ask(("push", halves(4))))
-        # The half that started first decides.
-        self.assertIsNone(self.ask(("push", halves(4.1)[:2] + halves(3.5)[2:])))
+        self.assertEqual(self.ask(("push", macos(3.9))), "0")
+        self.assertEqual(self.ask(("workflow_dispatch", macos(1))), "0")
+        self.assertIsNone(self.ask(("push", macos(4))))
+        # The job that started first decides.
+        self.assertIsNone(self.ask(("push", macos(4.1)[:2] + macos(3.5)[2:])))
         self.assertIsNone(self.ask())
 
-    def test_skipped_halves_do_not_extend_it(self):
-        skipped = halves(1, "skipped", "skipped")
-        self.assertEqual(self.ask(("push", halves(3)), ("push", skipped), ("push", [])), "0")
-        self.assertIsNone(self.ask(("push", halves(5)), ("push", skipped)))
+    def test_skipped_jobs_do_not_extend_it(self):
+        skipped = macos(1, "skipped", "skipped", "skipped")
+        self.assertEqual(self.ask(("push", macos(3)), ("push", skipped), ("push", [])), "0")
+        self.assertIsNone(self.ask(("push", macos(5)), ("push", skipped)))
 
-    def test_a_half_that_did_not_pass_last_runs_them_again(self):
+    def test_a_job_that_did_not_pass_last_runs_them_again(self):
         for last in ("failure", "cancelled", "timed_out", "skipped", None):
-            self.assertIsNone(self.ask(("push", halves(2)), ("push", halves(1, "success", last))), last)
-        self.assertEqual(self.ask(("push", halves(2, "failure", "success")), ("push", halves(1))), "1")
+            self.assertIsNone(self.ask(("push", macos(2)), ("push", macos(1, "success", "success", last))), last)
+        self.assertEqual(self.ask(("push", macos(2, "failure", "success", "success")), ("push", macos(1))), "1")
 
     def test_a_pull_request_from_a_branch_named_main_does_not_count(self):
-        self.assertIsNone(self.ask(("pull_request", halves(1))))
-        self.assertEqual(self.ask(("push", halves(2)), ("pull_request", halves(1, "failure", "failure"))), "0")
+        self.assertIsNone(self.ask(("pull_request", macos(1))))
+        self.assertEqual(self.ask(("push", macos(2)), ("pull_request", macos(1, "failure", "failure", "failure"))), "0")
 
     def test_a_push_uses_it_only_when_the_pull_request_was_not_enough(self):
         now = datetime.datetime.now(datetime.timezone.utc)
-        jobs = [dict(j, started_at=now.strftime("%Y-%m-%dT%H:%M:%SZ")) for j in halves(0)]
+        jobs = [dict(j, started_at=now.strftime("%Y-%m-%dT%H:%M:%SZ")) for j in macos(0)]
 
         def get(self, path):
             api = MainRuns(("push", jobs)) if path.startswith("/actions/") else FakeApi(compare="diverged")
@@ -198,8 +212,8 @@ class PullRequest(unittest.TestCase):
         self.assertEqual(self.ask(author=None), none)
         self.assertEqual(self.ask(committer={"login": tested_at.GATES_ACCOUNT}), none)
         self.assertEqual(self.ask(commit={"verification": {"verified": False}}), none)
-        # After a second merge, the halves skipped at the head before.
-        for run in range(len(REQUIRED_JOBS + MACOS_HALVES)):
+        # After a second merge, the jobs skipped at the head before.
+        for run in range(len(REQUIRED_JOBS + PULL_REQUEST_MACOS_JOBS)):
             runs = FakeApi().runs
             runs[run] = dict(runs[run], conclusion="skipped")
             self.assertEqual(self.ask(runs), none, runs[run]["name"])

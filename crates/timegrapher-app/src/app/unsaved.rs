@@ -333,6 +333,7 @@ impl TimegrapherApp {
             return self.drop_test_so_far();
         }
         let text = toml::to_string_pretty(&self.take_manifest()).unwrap_or_default();
+        let text = timegrapher_core::recorder::SO_FAR.to_string() + &text;
         let same = !now && last.is_some_and(|(_, _, t)| *t == text);
         if let Some(r) = self.bench.session.recorder.as_mut().filter(|_| !same) {
             // The sound it lists is on the disk first.
@@ -513,6 +514,14 @@ pub(super) fn kept_sounds(scratch: &Path) -> Vec<KeptSound> {
                 .and_then(|b| serde_json::from_slice(&b).ok());
             let started = started_of(about.as_ref());
             let partial = !parts && hours_missing(about.as_ref(), &names);
+            if partial {
+                if let Err(e) = timegrapher_core::recorder::mend_positions(&dir) {
+                    applog::warn(&format!(
+                        "couldn't bring {}'s positions to the sound left: {e}",
+                        dir.display()
+                    ));
+                }
+            }
             // Of a test kept in parts, as far as its parts reach; none
             // for one with hours missing, whose session file counts them.
             // Of sound, the sound on disk, its session file brought up to

@@ -54,7 +54,7 @@ PASSED_STEPS = {"success", "skipped"}
 # Checks that only report other jobs (ci.yml), each with the start of the
 # names of the jobs it reports: `test (ubuntu-24.04)` fails when Linux's
 # build or one of its three parts does, both of Windows's when one of its
-# does, and `test (macos-latest)` when one of macOS's halves does. Beside
+# does, and `test (macos-latest)` when one of macOS's parts does. Beside
 # such a failure it says nothing of its own, so the jobs it reports decide.
 SUMMARY_JOBS = {"test (ubuntu-24.04)": ("test (ubuntu-24.04 ",),
                 "test (windows-latest 1/2)": ("test (windows-latest part ", "test (windows-latest build)"),

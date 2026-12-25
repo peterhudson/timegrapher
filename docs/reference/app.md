@@ -994,7 +994,10 @@ Paper Strip: with the strip moved back off the newest beats, Rate,
 Amplitude and Beat Error and their sparklines are read over Average Over
 ending at the strip's newest edge. The strip's own label says when
 ("at 0:40"), and each figure's hover says it was set by the Paper Strip;
-the status bar stays live. Under 10 s, amplitude and the unlock beat error
+the status bar stays live. Where a stopped take has sound after its last
+position's reading ends, as a test cut short does, the cards, the Tick Tock
+Profile and the Scope end with that reading, and the hovers say when (#4186).
+Under 10 s, amplitude and the unlock beat error
 are read over the last 10 s instead, since a shorter span holds too few
 lift readings; rate and the drop beat error keep the time chosen, and the
 Amplitude and Beat Error hovers say so (#1951). Where fewer than 60% of
@@ -1781,7 +1784,10 @@ Positions Test. A Dynamic Poise test keeps no results for 24 hours after.
 toolbar has **Wind** (**Full Wind** or **Let Down**) and **Compare With**,
 both fixed while a test runs. At Full Wind, Start Test sets the watch's
 wind to now, as the Positions Test's full-wind step does; at Let Down the
-Listen card's wind is left as it is. Compare With lists **None**, then the
+Listen card's wind is left as it is. In every test, a take keeps the wind
+it began with: the watch's, set since on another station, in Watches or by
+the command line, is only the next take's (#4187). A Quick Listen with no
+wind takes its watch's when it is saved into one. Compare With lists **None**, then the
 watch's Dynamic Poise takes at the other wind, newest first, any age, each
 read in the background as its own table reads it, at its own beat rate,
 never the Bench's, and at the lift of the take on show where it is of the
@@ -3987,7 +3993,9 @@ as unsaved sound like any other. Where the take held its earlier hours
 alone, the message gives no length and says "Only its last part is here:
 the take it was recording into held the rest, and has since been moved
 or deleted", Delete… says that last part can't be got back, and Open
-reads the part that is there. A Power Reserve Test with Analysis Only
+reads the part that is there. Its positions and masks are counted from the
+start of that part. Where an hour is gone from the middle, they can't be,
+so it opens in no position, all of it masked, and the status bar says why (#4167). A Power Reserve Test with Analysis Only
 that stopped before its take was written leaves no sound but its
 analysis kept in parts: the next start offers it the same way, "An
 unsaved Power Reserve Test was found (Analysis Only): started …,
