@@ -1427,9 +1427,10 @@ mod tests {
         assert!(app.bench.recording.clock.is_none());
     }
 
-    /// Twins the menu labels alike keep their ids in Settings, a kept
-    /// clock whose name isn't shared keeps its plain name, and Forget on
-    /// one twin's row asks with that twin's own figures (#2406).
+    /// Twins have the menu's names in Settings while they are listed and
+    /// their ids when they aren't, a kept clock whose name isn't shared
+    /// keeps its plain name, and Forget on one twin's row asks with that
+    /// twin's own figures (#2406).
     #[test]
     fn rows_and_forget_of_twins_labelled_alike() {
         let input = |id: &str, name: &str| capture::InputDevice {
@@ -1465,12 +1466,13 @@ mod tests {
         store.set(b.clone());
         store.set(kept("alsa:hw:CARD=Solo,DEV=0", "Solo Mic", 5.0, "27"));
         app.kept_clocks = Ok(store);
+        // As the menu tells them apart (#4176).
         assert_eq!(
             app.kept_row_names(),
-            ["USB Audio (wasapi:1)", "USB Audio (wasapi:2)", "Solo Mic"]
+            ["USB Audio (1)", "USB Audio (2)", "Solo Mic"]
         );
-        // A name no other kept clock has stays plain where the menu
-        // labels its input otherwise.
+        // Unplugged, by their whole ids. A name no other kept clock has
+        // stays plain where the menu labels its input otherwise.
         app.bench.recording.devices = vec![input("alsa:hw:CARD=Solo,DEV=0", "Solo Mic")];
         assert_eq!(
             app.kept_row_names(),
