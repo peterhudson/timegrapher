@@ -399,8 +399,7 @@ after winding, that test's results for the same test 24 hours later; run
 24 hours after, its results with `wind_h` and the full-wind results it
 was set against (`against`). Either half's file holds `listened: true`
 when its figures are the ones heard while listening, not read again from
-the saved take: the read failed, never finished, or never ran (a take
-kept by Save Analysis Only); see [app.md](app.md). A guided test's app copy also holds `test-marks.json`
+the saved take: the read failed, never finished, or never ran; see [app.md](app.md). A guided test's app copy also holds `test-marks.json`
 (format `timegrapher.test-marks/1`), the test's marks for the strip;
 `session` and `record` neither read nor write it. `record` never writes
 `positions-test.json`. Its keys, among them the watch, calibre, beat rate, lift angle and
@@ -793,6 +792,9 @@ at the end. The file is decoded again and checked sample for sample before
 it is written (core's `excerpt`), and it is never written over: a FILE
 already there exits 1 and is left as it was. A take kept as its analysis
 alone has no sound to cut and exits 1. It never opens the microphone.
+Where the take lost sound at a break, the file doesn't say so, and its USB
+lines give a slightly different clock: take figures from the take, not from
+its excerpt (#2994).
 
 `--json` prints `timegrapher.excerpt/1`: `out` (FILE as given), `from_s`
 and `to_s` (the stretch cut), `duration_s`, `sample_rate`, `channels`,

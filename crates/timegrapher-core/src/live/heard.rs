@@ -883,11 +883,16 @@ impl LiveAnalyzer {
 
 /// Takes the verdict of no watch out of the `caveats` of a reading that is
 /// finding the beat: that is a wait, never beside a verdict on the same
-/// sound (Norm 261, #3380). Beats that came regularly in a run too short
-/// to read are no such verdict, and are said (Norm 261 on #3371).
+/// sound (Norm 261, #3380). Two reasons are no such verdict, and are said:
+/// beats that came regularly in a run too short to read (Norm 261 on
+/// #3371), and places skipped at a set rate beside the rate the watch is
+/// heard at, which they are the reason for (Norm 142 on #2904).
 pub(super) fn drop_no_watch_verdict(caveats: &mut Vec<Caveat>) {
+    let other_rate = (caveats.iter()).any(|c| matches!(c, Caveat::SetRateDisagrees { .. }));
     caveats.retain(|c| match c {
-        Caveat::NoWatch { reason } => reason.beats_were_regular(),
+        Caveat::NoWatch { reason } => {
+            reason.beats_were_regular() || (other_rate && *reason == NoWatchReason::SkipsPlaces)
+        }
         _ => true,
     });
 }

@@ -593,7 +593,14 @@ impl Measurement {
     /// set, naming the beat rate heard over this reading
     /// ([`crate::set_rate::disagrees_with`]).
     pub fn judge_lock(&mut self, bph_set: Option<u32>, log: &BeatLog) {
-        if crate::analysis::lock_off_standard(bph_set, log) {
+        self.judge_lock_at(bph_set, log, crate::analysis::lock_rate_of(log));
+    }
+
+    /// [`Self::judge_lock`] with the lock's rate read already: finding it
+    /// goes through every beat of the take, so whoever reads several
+    /// stretches of one log reads it once (#3572).
+    pub fn judge_lock_at(&mut self, bph_set: Option<u32>, log: &BeatLog, lock_rate: Option<f64>) {
+        if crate::timing::OffStandard::of(bph_set, log.bph, lock_rate).is_some() {
             self.read_off_standard(log.bph);
         }
         let no_watch = crate::measure::no_watch_reason_in(&self.caveats);
@@ -609,7 +616,7 @@ impl Measurement {
                     self.start_s,
                 ),
             None,
-            crate::analysis::lock_rate_of(log),
+            lock_rate,
             self.measured(log.bph).map(|m| m.bph),
         );
         if let Some(heard) = heard {

@@ -434,6 +434,23 @@ impl TimegrapherApp {
             .is_some_and(|s| s.dir.starts_with(take))
     }
 
+    /// Whether the read of the take just stopped waits for its folder's move.
+    pub(in crate::app) fn stop_read_held(&self) -> bool {
+        (self.bench.results.bg.stop_read.as_ref()).is_some_and(|s| s.held)
+    }
+
+    /// Whether the take just stopped has beats still to come: not yet read
+    /// again at the beat rate set, or read and not yet in the live engine,
+    /// which [`Self::poll_stop_read`] does on a later frame.
+    pub(in crate::app) fn stop_read_to_come(&self) -> bool {
+        let Some(s) = self.bench.results.bg.stop_read.as_ref() else {
+            return false;
+        };
+        let live = self.bench.recording.live.as_ref();
+        let none_yet = live.is_none_or(|l| l.beats().is_empty());
+        (s.read.as_ref()).is_none_or(|r| none_yet && !r.live.beats().is_empty())
+    }
+
     /// The take just stopped, still being read: the cards wait for it.
     pub(in crate::app) fn stop_read_waits(&self) -> Option<&StopRead> {
         self.bench

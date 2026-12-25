@@ -1316,17 +1316,19 @@ mod tests {
     }
 
     /// A read still finding the beat takes live's verdict of no watch off
-    /// the reading, but for a run too short; a read with figures leaves it
-    /// (Norm 262 on #3380).
+    /// the reading, but for a run too short, or places skipped beside the
+    /// rate it is heard at; a read with figures leaves it (Norm 262 on
+    /// #3380).
     #[test]
     fn a_read_finding_the_beat_drops_lives_no_watch_verdict() {
-        use measure::NoWatchReason::{Scatter, TooShort};
+        use measure::NoWatchReason::{Scatter, SkipsPlaces, TooShort};
         let mut live = LiveAnalyzer::new(48_000, LiveConfig::default());
         live.push(&watch(28_800));
         let heard = live.reading(10.0);
         assert!(heard.watch_heard && !heard.finding_beat, "{heard:?}");
-        let said = |reason, finding_beat| {
+        let said = |reason, finding_beat, other: Option<u32>| {
             let mut own = heard.clone();
+            (own.caveats).extend(other.map(|heard| Caveat::SetRateDisagrees { heard }));
             measure::add(&mut own.caveats, Caveat::NoWatch { reason });
             let mut read = heard.clone();
             read.finding_beat = finding_beat;
@@ -1334,9 +1336,13 @@ mod tests {
             assert_eq!(r.finding_beat, finding_beat);
             measure::no_watch_reason_in(&r.caveats)
         };
-        assert_eq!(said(Scatter, true), None);
-        assert_eq!(said(TooShort, true), Some(TooShort));
-        assert_eq!(said(Scatter, false), Some(Scatter));
+        assert_eq!(said(Scatter, true, None), None);
+        assert_eq!(said(SkipsPlaces, true, None), None);
+        assert_eq!(said(TooShort, true, None), Some(TooShort));
+        assert_eq!(said(Scatter, false, None), Some(Scatter));
+        let other = Some(21_600);
+        assert_eq!(said(Scatter, true, other), None);
+        assert_eq!(said(SkipsPlaces, true, other), Some(SkipsPlaces));
     }
 
     /// A synthetic watch at `bph`, 20 s, that stops: 6 s of digital

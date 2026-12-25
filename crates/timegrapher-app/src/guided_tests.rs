@@ -2052,7 +2052,6 @@ fn a_test_stopped_with_nothing_measured_says_so_not_a_fault() {
         SavedRead::Pending,
         SavedRead::Reading,
         failed.clone(),
-        SavedRead::NoSound,
     ];
     for (mut t, line) in [
         (
@@ -2196,6 +2195,87 @@ fn a_click_on_the_banner_never_scrolls_the_pane() {
             test.advance(now);
         }
         now += 0.5;
+    }
+}
+
+/// The banner is held above what scrolls: with the table wheeled to its
+/// end, and on a pane so narrow that the charts go over the table, what
+/// the test waits for and its next Start are in view, where they were
+/// before the wheel (#2153, #2180). A pane too short for the banner and
+/// some of the table scrolls it away, so the table can be read (Walter 297
+/// on #4122).
+#[test]
+fn the_banner_stays_in_view_however_far_the_pane_is_scrolled() {
+    let sizes = [(2560.0, 400.0), (1000.0, 400.0), (760.0, 520.0)];
+    let short = [(1000.0, 230.0), (560.0, 220.0)];
+    let all = (sizes.map(|s| (s, true)).into_iter()).chain(short.map(|s| (s, false)));
+    for ((w, h), held) in all {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut test = Test::new().timed(2.0, 4.0);
+        test.tick(0.0);
+        let phase = test.tick(10.0);
+        assert_eq!(phase, Phase::Turn);
+        test.done = six_readings()[..1].to_vec();
+        let start = format!("Start {} Measurement", test.step_code(1));
+        let title = phase_words(&test, phase).0;
+        let frame = |wheel: f32, now: f64| {
+            let at = egui::pos2(100.0, h - 40.0);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(w, h))),
+                time: Some(now),
+                events: vec![
+                    egui::Event::PointerMoved(at),
+                    egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: Vec2::new(0.0, wheel),
+                        modifiers: Default::default(),
+                    },
+                ],
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let first = (List::Six, "Dial Up");
+                    let card = ("Current Position", false, [true; 3], false, first);
+                    let test = (Some(&test), Some(phase));
+                    let none = (None, None, None, None);
+                    pane(
+                        ui, test.0, test.1, none.0, none.1, none.2, none.3, 2.0, false, None, card,
+                    );
+                });
+            });
+            let y = |words: &str| {
+                out.shapes.iter().find_map(|c| match &c.shape {
+                    egui::Shape::Text(s) if s.galley.text() == words => {
+                        let r = s.galley.rect.translate(s.pos.to_vec2());
+                        c.clip_rect.contains_rect(r).then_some(r.top())
+                    }
+                    _ => None,
+                })
+            };
+            (y(&title), y(&start), y("This Test"))
+        };
+        let mut now = 10.0;
+        let mut before = frame(0.0, now);
+        for _ in 0..3 {
+            now += 0.1;
+            before = frame(0.0, now);
+        }
+        assert!(before.0.is_some(), "{w}: {before:?}");
+        assert!(!held || before.1.is_some(), "{w}: {before:?}");
+        let mut after = before;
+        for _ in 0..20 {
+            now += 0.1;
+            after = frame(-400.0, now);
+        }
+        let banner = (after.0, after.1);
+        if held {
+            assert_ne!(after.2, before.2, "{w}: the pane scrolled");
+            assert_eq!(banner, (before.0, before.1), "{w} by {h}");
+        } else {
+            assert_eq!(banner, (None, None), "{w} by {h}: still in view");
+        }
     }
 }
 

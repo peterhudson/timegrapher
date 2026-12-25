@@ -1216,6 +1216,38 @@ mod tests {
     use super::*;
     use crate::synth::{generate, SynthConfig};
 
+    /// A whole take whose good beats span under 4 s is fitted on none of
+    /// them by `analyze`, as by `session`; from 4 s on it is (#2833).
+    #[test]
+    fn analyze_gives_no_rate_on_a_short_fit() {
+        let cfg = SynthConfig {
+            duration_s: 30.0,
+            ..Default::default()
+        };
+        let a = generate(&cfg, |_| 280.0, |_| 0.0);
+        let sc = crate::stream::StreamConfig::default();
+        let mut log = crate::stream::analyze_samples(&a.samples, a.sample_rate, &sc);
+        let all = log.beats.clone();
+        for (s, fitted) in [(3.5, false), (4.5, true)] {
+            log.beats.clone_from(&all);
+            for b in &mut log.beats {
+                if !(12.0..12.0 + s).contains(&b.time) {
+                    b.quality = 0.0;
+                }
+            }
+            let fits = fit_take(
+                &log.beats,
+                &[],
+                (&[], &[]),
+                log.bph,
+                0.0,
+                30.0,
+                &AnalysisConfig::default(),
+            );
+            assert_eq!(fits.overall.is_some(), fitted, "{s} s");
+        }
+    }
+
     /// `analyze`'s 10 s rates are read across no count gap, as `session`'s
     /// aren't: 3 ms lost with 1.2 s of beats is no 26 s/d. How the beats
     /// scatter, which says whether a watch is heard, is read from every
