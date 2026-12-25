@@ -560,6 +560,9 @@ mod tests {
         };
         let tock = drop(&[(0.0, 1.0), (2.3, 0.7)], (0.0, 2.3, 0.42));
         assert!((tock - 2.3).abs() < 0.05, "{tock} ms");
+        // One lumpy sound, falling only to 0.75 of its second lump.
+        let lumpy = drop(&[(0.0, 1.0), (2.3, 0.7)], (0.0, 2.3, 0.525));
+        assert!(lumpy.abs() < 0.05, "{lumpy} ms");
         // The higher of the two first, and last.
         for (a, b) in [(1.0, 0.8), (0.8, 1.0)] {
             let sounds = [(-2.5, a), (0.0, b), (2.2, 0.6)];

@@ -158,3 +158,12 @@ fn a_co_axial_reading_with_its_sides_unknown_says_nothing_of_its_beat_error() {
     assert_eq!(r.beat_error_unlock_ms, None);
     assert!(!said(&r), "{:?}", r.caveats);
 }
+
+/// A lock by timing on a lever keeps each side's template too, for a
+/// co-axial set after it (#2616).
+#[test]
+fn a_lock_by_timing_keeps_each_sides_template() {
+    let mut l = LiveAnalyzer::new(48_000, config(Escapement::SwissLever));
+    l.lock_by_timing(&watch(12.0), 21_600, 12.0);
+    assert!(l.template.expect("locked").sides.is_some());
+}

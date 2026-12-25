@@ -547,3 +547,29 @@ fn live_set_to_another_escapement_times_its_later_beats_for_it() {
         assert_ne!(beats(was, was, 20), want);
     }
 }
+
+/// The same once live has built its template again from the first chunk
+/// (#1327), while a lever was set.
+#[test]
+fn a_co_axial_set_after_the_template_is_built_again_is_timed_as_one() {
+    let (synth, samples) = sides_differ();
+    let beats = |from: Escapement, to: Escapement| {
+        let c = LiveConfig {
+            analysis: cfg(from).analysis,
+            ..Default::default()
+        };
+        let mut live = LiveAnalyzer::new(synth.sample_rate, c);
+        let (before, after) = samples.split_at(70 * synth.sample_rate as usize);
+        live.push(before);
+        assert!(live.template_switch_s().is_some(), "built again");
+        live.set_escapement(to);
+        live.push(after);
+        let late = live.beats().iter().filter(|b| b.time > 75.0);
+        late.map(|b| b.time).collect::<Vec<f64>>()
+    };
+    let (lever, co_axial) = (Escapement::SwissLever, Escapement::CoAxial);
+    let want = beats(co_axial, co_axial);
+    assert!(want.len() > 200, "{} beats", want.len());
+    assert_eq!(beats(lever, co_axial), want);
+    assert_ne!(beats(lever, lever), want);
+}
