@@ -150,6 +150,11 @@ pub struct KeptRow {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub stand_notes: Vec<StandNote>,
+    /// The masks its take's session file gave its stretch when it was read
+    /// ([`session::RecordingEntry::masked`]), to tell a mask changed since
+    /// (#4223). Absent for none, and in a save from before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub masked: Vec<[f64; 2]>,
 }
 
 impl KeptRow {
@@ -199,6 +204,11 @@ impl FullWind {
         ]
     }
 
+    /// Whether `other` is this same test's results, read as they may be.
+    pub fn same_test(&self, other: &FullWind) -> bool {
+        self.began_unix == other.began_unix
+    }
+
     /// Hours since this test began, at `now_unix`.
     pub fn hours_ago(&self, now_unix: f64) -> f64 {
         (now_unix - self.began_unix) / 3600.0
@@ -228,18 +238,23 @@ impl FullWind {
 /// for the one testing to pick from. A 24 hour half's results are never
 /// among them.
 pub fn full_winds_in(takes: &std::path::Path, now_unix: f64) -> Vec<FullWind> {
-    let Ok(dir) = std::fs::read_dir(takes) else {
-        return Vec::new();
-    };
-    let mut out: Vec<FullWind> = dir
-        .flatten()
-        .filter_map(|e| std::fs::read_to_string(e.path().join(RESULTS_FILE)).ok())
-        .filter_map(|t| FullWind::from_json(&t).ok())
-        .filter(|f| f.wind_h.is_none())
+    let mut out: Vec<FullWind> = full_winds(takes)
+        .map(|(_, f)| f)
         .filter(|f| FULL_WIND_HOURS.contains(&f.hours_ago(now_unix)))
         .collect();
     out.sort_by(|a, b| b.began_unix.total_cmp(&a.began_unix));
     out
+}
+
+/// Every full-wind test kept in the takes folder `takes`, with its take's
+/// folder.
+pub fn full_winds(takes: &std::path::Path) -> impl Iterator<Item = (std::path::PathBuf, FullWind)> {
+    let dirs = std::fs::read_dir(takes).into_iter().flatten().flatten();
+    dirs.filter_map(|e| {
+        let text = std::fs::read_to_string(e.path().join(RESULTS_FILE)).ok()?;
+        Some((e.path(), FullWind::from_json(&text).ok()?))
+    })
+    .filter(|(_, f)| f.wind_h.is_none())
 }
 
 /// A full-wind test as the list to pick from names it: when it began and

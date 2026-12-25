@@ -823,6 +823,9 @@ impl TimegrapherApp {
                 }
                 self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
                 self.bench.take.opened_positions = Some(self.positions_now());
+                if self.bench.test.guided.is_none() {
+                    self.load_saved_results(take_dir(&path).unwrap_or(&path));
+                }
                 // Where their positions are to be read, the reading takes them
                 // up: not before, or a take that can't be read has its next
                 // save over them (#3999).
@@ -1220,7 +1223,9 @@ impl TimegrapherApp {
     pub(super) fn results_files(&self) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
         let about = self.guided_about();
         let mut files = Vec::new();
-        if let Some(k) = self.bench.test.guided.as_ref().and_then(|t| t.kept(&about)) {
+        if let Some(mut k) = self.bench.test.guided.as_ref().and_then(|t| t.kept(&about)) {
+            // A mask changed reads the test again, so its figures are on these.
+            results_again::note_masks(&mut k, &self.take_manifest());
             let text = serde_json::to_string_pretty(&k)
                 .map_err(|e| format!("Couldn't prepare {}: {e}", guided::RESULTS_FILE))?;
             files.push((guided::RESULTS_FILE, (text + "\n").into_bytes()));

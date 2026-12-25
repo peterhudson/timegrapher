@@ -50,6 +50,7 @@ fn the_full_wind_tests_offered_are_those_from_12_to_36_hours_ago() {
                 beat_error_source: None,
                 ses: timegrapher_core::session::FigureSes::NONE,
                 stand_notes: Vec::new(),
+                masked: Vec::new(),
             }],
             stops: Vec::new(),
         };
@@ -83,6 +84,7 @@ fn a_full_wind_choice_says_when_and_what_it_measured() {
         beat_error_source: None,
         ses: timegrapher_core::session::FigureSes::NONE,
         stand_notes: Vec::new(),
+        masked: Vec::new(),
     };
     let mut f = FullWind {
         wind_h: None,
@@ -1318,6 +1320,7 @@ fn an_opened_24_hour_half_shows_its_table_and_comparison() {
         beat_error_source: None,
         ses: timegrapher_core::session::FigureSes::NONE,
         stand_notes: Vec::new(),
+        masked: Vec::new(),
     };
     let full = FullWind {
         format: RESULTS_FORMAT.into(),
@@ -1373,6 +1376,7 @@ fn an_opened_24_hour_half_shows_no_empty_table_line() {
         beat_error_source: None,
         ses: timegrapher_core::session::FigureSes::NONE,
         stand_notes: Vec::new(),
+        masked: Vec::new(),
     };
     let full = FullWind {
         format: RESULTS_FORMAT.into(),

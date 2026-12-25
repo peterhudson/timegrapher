@@ -1044,6 +1044,7 @@ fn a_ready_test_finds_the_picked_watchs_full_wind() {
             beat_error_source: Some(timegrapher_core::session::BeatErrorSource::Unlock),
             ses: timegrapher_core::session::FigureSes::NONE,
             stand_notes: Vec::new(),
+            masked: Vec::new(),
         }],
         stops: Vec::new(),
     };
@@ -1326,6 +1327,7 @@ fn a_ready_tests_full_wind_search_sees_the_time_and_the_takes() {
             beat_error_source: Some(timegrapher_core::session::BeatErrorSource::Unlock),
             ses: timegrapher_core::session::FigureSes::NONE,
             stand_notes: Vec::new(),
+            masked: Vec::new(),
         }],
         stops: Vec::new(),
     };

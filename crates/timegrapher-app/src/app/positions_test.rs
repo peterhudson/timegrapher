@@ -391,6 +391,14 @@ impl TimegrapherApp {
     /// Results the take isn't read as any more are read again first
     /// ([`results_again`], #3696).
     pub(super) fn load_saved_test(&mut self, dir: &Path) {
+        self.load_saved_results(dir);
+        self.saved_test_wind(dir);
+        self.load_test_marks(dir);
+    }
+
+    /// Its results alone, as its take is read now: once masks are saved
+    /// into it too (#4223).
+    pub(super) fn load_saved_results(&mut self, dir: &Path) {
         self.bench.test.guided_saved = std::fs::read_to_string(dir.join(guided::RESULTS_FILE))
             .ok()
             .and_then(|t| guided::FullWind::from_json(&t).ok())
@@ -400,8 +408,6 @@ impl TimegrapherApp {
             self.bench.test.guided_saved = None;
             self.read_results_again(dir, None);
         }
-        self.saved_test_wind(dir);
-        self.load_test_marks(dir);
     }
 
     /// The Positions Test, if that is the guided test on the Bench.

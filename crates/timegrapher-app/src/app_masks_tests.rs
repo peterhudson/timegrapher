@@ -591,6 +591,7 @@ fn results_loaded_from_a_file_stay_while_the_test_waits() {
             beat_error_source: None,
             ses: timegrapher_core::session::FigureSes::NONE,
             stand_notes: Vec::new(),
+            masked: Vec::new(),
         }],
         stops: Vec::new(),
     };
@@ -677,6 +678,7 @@ fn full_wind_results_load_and_the_next_test_is_set_against_them() {
                 beat_error_source: Some(timegrapher_core::session::BeatErrorSource::Unlock),
                 ses: timegrapher_core::session::FigureSes::NONE,
                 stand_notes: Vec::new(),
+                masked: Vec::new(),
             })
             .collect(),
         stops: Vec::new(),
@@ -788,6 +790,7 @@ fn an_opened_24_hour_half_brings_back_its_results() {
             beat_error_source: None,
             ses: timegrapher_core::session::FigureSes::NONE,
             stand_notes: Vec::new(),
+            masked: Vec::new(),
         }],
         wind_h: None,
         against: None,

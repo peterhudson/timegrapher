@@ -679,7 +679,8 @@ under it its calibre, beat rate, lift angle and added fields, with
   figures its table shows ("Mean of the six positions" in the row's hover, or
   "the mean of 5 of the 6 positions measured" where one gave no reading),
   worked out again from the take, blank meanwhile, where the take is read
-  at another lift angle or beat rate now than the test's results were, as
+  at another lift angle, beat rate or escapement now than the test's results
+  were, or with other masks (#4223), as
   after a move to another watch (`positions-test.json` stays as it was),
   and a Power Reserve Test's shows its run time as its Length and a dim
   "—" for the figures, which are hour by hour in the take ("open it", the
@@ -1610,10 +1611,17 @@ test's results as `positions-test.json` too, with `wind_h` and `against`
 (below), so the take opens on This Test, N h After Full Wind, the
 Full Wind Against N Hours table and the Full Wind table again (with no
 Remove, as nothing is loaded), built from the saved figures alone, and Watches lists it as a Positions Test (#1347). Moved to a watch
-with another lift angle or beat rate, its own figures are worked out again
-from the take first, the pane saying "Reading the take…" (#3696); the
+with another lift angle or beat rate, or saved with other masks (#4223),
+its own figures are worked out again
+from the take first, the pane saying "Reading the take…" (#3696), a
+position with under 10 s left having none; the
 full-wind test's stay as they were. Compare With
-never offers such a file, and Load Full Wind… refuses one.
+never offers such a file, and Load Full Wind… refuses one. A full-wind test
+picked in Compare With, loaded from its take's folder, or paired by a
+plan's 24 Hours After step is likewise read again first where its take is
+read otherwise now than its results were, and again when that changes
+before Start Test (#4224); a plan's step starts meanwhile and
+goes on against the new figures.
 
 `positions-test.json` (format `timegrapher.positions-test/1`; later
 versions add keys) holds `format`, `began_utc` and `began_unix` (when the
@@ -1627,7 +1635,8 @@ CR, as in `session.toml`), `rate_s_per_day`, `amplitude_deg` and
 only on a reading a motorised stand flagged (#3053): the faults, as
 [`session.json` keeps them](sessions.md), with no stretch. Core's words for
 them show under the saved table and under the Full Wind table of a test
-set against it.
+set against it. `masked` holds the masks the reading was made with, as
+`session.toml` lists them, only where there were any (#4223).
 Files saved before
 `bph`, `lift_angle_deg`, `settle_s` and `measure_s` were kept still load.
 A 24 hours after test's file adds `wind_h` (the hours since the
