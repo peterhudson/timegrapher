@@ -190,9 +190,9 @@ impl TimegrapherApp {
     /// microphone itself on macOS.
     fn input_agc(&self, set: Option<bool>) -> Option<Result<bool, String>> {
         if cfg!(windows) {
-            // The input by the name the system gives it, the system
-            // default's when none is picked; Windows sets the one input.
-            let name = self
+            // The input by its id, the system default's when none is picked:
+            // another's name can hold this one's (#4169).
+            let id = self
                 .bench
                 .recording
                 .devices
@@ -201,17 +201,17 @@ impl TimegrapherApp {
                     Some(id) => &d.id == id,
                     None => d.is_default,
                 })
-                .map(|d| d.name.clone())?;
+                .map(|d| d.id.clone())?;
             let first =
                 |r: Result<Vec<mixer::EndpointAgc>, String>| r.map(|v| v.into_iter().next());
-            let found = match first(mixer::endpoint_agc(Some(&name), None)) {
+            let found = match first(mixer::endpoint_agc(Some(&id), None)) {
                 Ok(Some(f)) => f,
                 Ok(None) => return None,
                 Err(e) => return Some(Err(e)),
             };
             return Some(match set {
                 Some(want) if found.before != Some(want) => {
-                    match first(mixer::endpoint_agc(Some(&name), Some(want))) {
+                    match first(mixer::endpoint_agc(Some(&id), Some(want))) {
                         Ok(Some(mixer::EndpointAgc { error: Some(e), .. })) | Err(e) => Err(e),
                         Ok(Some(mixer::EndpointAgc { after: Some(v), .. })) => Ok(v),
                         _ => Err("the input didn't say whether it changed".into()),
@@ -567,7 +567,7 @@ impl TimegrapherApp {
     /// choice for the app. The Listen card's headphones icon switches it.
     pub(super) fn hearing_group(&mut self, ui: &mut egui::Ui) {
         let hearing = &mut self.bench.recording.hearing;
-        hearing.list_outputs(false);
+        hearing.group_shown(ui.ctx().cumulative_pass_nr());
         theme::wide_group(ui, "Headphones", None, |g| {
             // As wide as the output's name needs, at the right of its row.
             let shown = hearing.output_label(hearing.output.as_deref());

@@ -204,7 +204,9 @@ impl TimegrapherApp {
         };
         let ears = &mut self.bench.recording.hearing;
         ears.hear_from(from);
-        if let Some(e) = ears.tend(live) {
+        let failed = ears.tend(live);
+        self.stands.pairing.mic_cards.append(&mut ears.cards);
+        if let Some(e) = failed {
             self.error(format!("Can't hear the microphone: {e}"));
         }
     }
@@ -338,8 +340,11 @@ impl TimegrapherApp {
             }
         }
         let p = &mut self.stands.pairing;
+        // The card by its name: ALSA lists each by its number too, which
+        // follows plug order.
+        let named = capture::choices(&devices);
         for (id, port) in ports {
-            if port != id {
+            if port != id && named.iter().any(|c| c.id == id) {
                 p.mic_cards.insert(port.clone(), id.clone());
             }
             p.mic_ports.insert(id, port);

@@ -161,8 +161,9 @@ pub struct Settings {
     /// device opened (the system default's own when it is picked), or its
     /// USB port, as `agc_on`.
     pub usb_whine_on: Vec<String>,
-    /// The card last seen in the USB port each microphone is kept by, for
-    /// v1.2 ([`CARDS_KEY`]) while nothing is plugged in there.
+    /// The card last seen in the USB port each microphone, and the
+    /// headphones' output, is kept by, for v1.2 ([`CARDS_KEY`]) while
+    /// nothing is plugged in there.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub mic_cards: BTreeMap<String, String>,
     /// The field the Watches view's list shows under each name (List
@@ -483,13 +484,18 @@ impl Station {
 }
 
 /// Settings > General > Headphones as the settings keep it (#2236): the
-/// output the microphone is heard on, by id (`None` is the system's own),
-/// and how loud, 0 to 1. Whether it is heard is not kept: the headphones
-/// icon is off each time the app starts.
+/// output the microphone is heard on, by where it is plugged in
+/// ([`capture::kept_id`]; `None` is the system's own), and how loud, 0 to 1.
+/// Whether it is heard is not kept: the headphones icon is off each time
+/// the app starts.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HearingSettings {
     pub hearing_output: Option<String>,
+    /// That output's card by name, where no other could have its name: it
+    /// is found by it in another USB port.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hearing_card: Option<String>,
     pub hearing_volume: f32,
 }
 
@@ -497,6 +503,7 @@ impl Default for HearingSettings {
     fn default() -> Self {
         Self {
             hearing_output: None,
+            hearing_card: None,
             hearing_volume: crate::app::HEARING_VOLUME,
         }
     }
@@ -735,7 +742,7 @@ fn entry(storage: &dyn eframe::Storage, key: &str) -> Option<Whole> {
 }
 
 /// What goes under [`KEY`] with `whole` under [`WHOLE_KEY`]: no layout, and
-/// each microphone by its card.
+/// each microphone, and the headphones' output, by its card.
 fn shared(whole: &Whole) -> Whole {
     let mut all = without_layout(whole.clone());
     let cards = all.remove(CARDS_KEY).unwrap_or_default();
@@ -744,7 +751,9 @@ fn shared(whole: &Whole) -> Whole {
             *mic = card.clone();
         }
     };
-    all.get_mut("device").into_iter().for_each(by_card);
+    for key in ["device", "hearing_output"] {
+        all.get_mut(key).into_iter().for_each(by_card);
+    }
     let stations = all.get_mut("stations").and_then(|s| s.as_array_mut());
     let mics = stations.into_iter().flatten();
     mics.filter_map(|s| s.get_mut("mic")).for_each(by_card);
@@ -788,7 +797,8 @@ fn store_with(
     let Ok(serde_json::Value::Object(mut whole)) = serde_json::to_value(s) else {
         return;
     };
-    let mics = s.stations.iter().map(|s| &s.mic).chain([&s.device]);
+    let mics = s.stations.iter().map(|s| &s.mic);
+    let mics = mics.chain([&s.device, &s.hearing.hearing_output]);
     let card_of = |mic: &String| card_of(mic).or_else(|| s.mic_cards.get(mic).cloned());
     let card = |mic: &String| Some((mic.clone(), card_of(mic)?.into()));
     let switched = s.agc_on.iter().chain(&s.usb_whine_on);
@@ -799,10 +809,10 @@ fn store_with(
 }
 
 impl Settings {
-    /// Give each station, the microphone kept beside them, and each
-    /// input's switches the USB port they have in `whole` where they still
-    /// have the card name `cards` says was written for that port. Any
-    /// other is what v1.2 changed it to, and stays.
+    /// Give each station, the microphone kept beside them, the headphones'
+    /// output, and each input's switches the USB port they have in `whole`
+    /// where they still have the card name `cards` says was written for
+    /// that port. Any other is what v1.2 changed it to, and stays.
     fn mics_by_port(&mut self, whole: &Settings, cards: &serde_json::Value) {
         let card = |port: &String| cards.get(port)?.as_str();
         let switches = [
@@ -825,6 +835,8 @@ impl Settings {
             }
         };
         back(&mut self.device, &whole.device);
+        let output = &mut self.hearing.hearing_output;
+        back(output, &whole.hearing.hearing_output);
         for s in &mut self.stations {
             // A lone "Station 1" is in no list: its microphone is `device`.
             let was = whole.stations.iter().find(|w| w.name == s.name);
@@ -1186,6 +1198,32 @@ mod tests {
             let on = [port(2), "default".into(), card(4)];
             assert_eq!(back.unwrap().usb_whine_on, on);
         }
+    }
+
+    /// The headphones' output kept by its USB port (#4170) goes to v1.2 by
+    /// its card's name, unplugged at Quit or not, and comes back by its
+    /// port, unless v1.2 picked another.
+    #[test]
+    fn an_output_kept_by_its_usb_port_is_found_by_v1_2_and_keeps_its_port() {
+        let (port, card) = ("alsa:usb:1-2.3,DEV=0", "alsa:hw:CARD=Device,DEV=0");
+        let mut s = newer(Vec::new());
+        s.hearing.hearing_output = Some(port.into());
+        let mut kept = Entries::default();
+        for there in [true, false] {
+            store_with(&mut kept, &s, |id| {
+                (there && id == port).then(|| card.into())
+            });
+            let shared: Settings = serde_json::from_str(&kept.0[KEY]).unwrap();
+            assert_eq!(shared.hearing.hearing_output.as_deref(), Some(card));
+            s.mic_cards = [(port.into(), card.into())].into();
+        }
+        run_v1_2(&mut kept);
+        let back = |kept: &Entries| load(kept).unwrap().hearing.hearing_output;
+        assert_eq!(back(&kept).as_deref(), Some(port));
+        let mut v: serde_json::Value = serde_json::from_str(&kept.0[KEY]).unwrap();
+        v["hearing_output"] = "alsa:hw:CARD=PCH,DEV=0".into();
+        kept.0.insert(KEY.into(), v.to_string());
+        assert_eq!(back(&kept).as_deref(), Some("alsa:hw:CARD=PCH,DEV=0"));
     }
 
     /// A station removed, or a stand taken off one, in v1.2 stays so
