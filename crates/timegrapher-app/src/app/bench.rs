@@ -472,6 +472,9 @@ impl TimegrapherApp {
         self.stop();
         if runs {
             self.finish_reserve();
+            if let Some(t) = self.bench.test.reserve.as_mut() {
+                (t.owed, t.new_run) = (true, true);
+            }
         }
         // A save being written finishes first: quitting part way would
         // leave half a take, and the sound it copies is let go below.
@@ -483,8 +486,12 @@ impl TimegrapherApp {
         if (streamed || asked) && self.kept_take() && !self.nothing_heard() {
             self.save_again();
             self.wait_for_save();
-        } else if !answered {
+        } else if !answered || runs && !self.needs_save_confirmation() {
             self.save_last_seconds();
+        }
+        // A take saved while its test ran, at the question, lacks its run.
+        if self.unsaved_s() == 0.0 {
+            self.reserve_write_owed();
         }
         if !answered {
             self.wait_for_run();

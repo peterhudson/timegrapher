@@ -4136,6 +4136,40 @@ fn a_quit_while_a_test_runs_keeps_its_run() {
     }
 }
 
+/// #4131: a test with no watch picked, saved in a folder of the user's while
+/// it runs, as Save… at the quit question does, has its run in that take
+/// once the app has quit. A quit without saving more than 5 s heard since
+/// leaves the take as it was.
+#[test]
+fn a_test_saved_at_the_quit_question_keeps_its_run() {
+    for since in [0, 2, 12] {
+        let (mut app, base, tx) = reserve_listening(&format!("asked-{since}"), |a| {
+            a.watches_view.watch_open = None;
+        });
+        let folder = base.join("mine");
+        std::fs::create_dir_all(&folder).unwrap();
+        app.save_into(&folder);
+        app.wait_for_save();
+        let take = app.bench.session.saved_to().expect("saved").to_path_buf();
+        assert!(app.reserve_running() && !app.needs_save_confirmation());
+        assert!(power_reserve::read_in(&take).unwrap().is_none());
+        if since > 0 {
+            hear(&mut app, &tx, &vec![0.001; since * 48_000], None);
+            let t = Instant::now();
+            while app.unsaved_s() < since as f64 - 0.1 {
+                assert!(t.elapsed().as_secs() < 60, "{} s", app.unsaved_s());
+                app.poll_for(std::time::Duration::from_millis(200));
+            }
+        }
+        assert_eq!(app.needs_save_confirmation(), since > 5);
+        app.bench_exit(true);
+        let run = power_reserve::read_in(&take).unwrap();
+        assert_eq!(run.is_some_and(|r| r.run_s > 55.0), since <= 5, "{since}");
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 /// #4087: Save Analysis Only waits for the run of a take never saved too,
 /// here a test with no watch picked.
 #[test]
