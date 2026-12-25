@@ -932,7 +932,7 @@ fn assess_take(
     // as a saved take's reading says it (#2625).
     let clear: Vec<&AmplitudeWindow> = fits.clear.iter().collect();
     let read = heard.no_watch.is_none() && !heard.awaiting;
-    crate::session::say_out_of_range_floored(
+    crate::session::say_no_amplitude_why_floored(
         &mut assessment.caveats,
         &clear,
         &fits.figures,

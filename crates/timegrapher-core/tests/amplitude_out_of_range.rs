@@ -203,7 +203,9 @@ fn the_rule_counts_out_of_range_sides_where_no_amplitude_is_given() {
     assert_eq!(measure::out_of_range(&[], false, 0), None);
     // The assessment says it only where a watch is heard: with no regular
     // beat, no readings are given and no reason for one (Vernon 123).
-    let refs = [&neither, &bare];
+    // Two windows read out of range beside one with nothing found: as many
+    // of each would be the sound's fault, not the lift's (#2822).
+    let refs = [&neither, &neither, &bare];
     let heard = |watch_heard| measure::Context {
         watch_heard,
         ..Default::default()

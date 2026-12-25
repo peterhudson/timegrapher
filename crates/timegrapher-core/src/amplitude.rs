@@ -841,6 +841,25 @@ impl AmplitudeWindow {
         self.extra().not_apart_ms
     }
 
+    /// Each side whose unlock the sound didn't give: withheld as too
+    /// faint, or never found. Not one left out for another reason: read
+    /// out of range, an outlier, a drop not apart, or a side misread (Norm
+    /// 121 on #2822).
+    pub fn unlock_too_faint(&self) -> [bool; 2] {
+        let x = self.extra();
+        let unlock = [self.even_unlock_ms, self.odd_unlock_ms];
+        let deg = [self.even_deg, self.odd_deg];
+        [0, 1].map(|k| {
+            let found = deg[k].is_some()
+                || unlock[k].is_some()
+                || x.culled_ms[k].is_some()
+                || x.outlier_deg[k].is_some()
+                || x.not_apart_ms[k].is_some()
+                || x.side_misread;
+            x.faint_withheld[k] || !found
+        })
+    }
+
     /// Sets each side's not-apart edges ([`Extra::not_apart_ms`]).
     pub fn set_not_apart(&mut self, c: Culled) {
         self.edit_extra(|x| x.not_apart_ms = c);

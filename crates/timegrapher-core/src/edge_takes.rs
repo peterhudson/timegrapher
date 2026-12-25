@@ -263,12 +263,12 @@ fn session_takes() -> Vec<EdgeTake> {
     ]
 }
 
-/// What `edge_no_unlock` carries: the unlocks found on noise read out of
-/// range, which is said, as it has no amplitude (#2578).
+/// What `edge_no_unlock` carries: no unlock is found but a few on noise,
+/// so the sound is why it has no amplitude, not the lift (#2822).
 const NO_UNLOCK: &[&str] = &[
     "beat_error_from_drop",
     "reading_windows",
-    "amplitude_out_of_range",
+    "unlock_too_faint",
 ];
 
 /// Takes that test the clock sources and the lift, a silent unlock, and the later short and pause takes.
