@@ -2978,7 +2978,9 @@ neither read nor moved aside as the app opened. A settings file that can't be re
 **Your settings couldn't be read** says so as the app opens, before Set Up
 the Microphone asks (#4001). They are written at Quit, about every 30 s
 while the window is drawn, and at once when the Watches folder or the
-stations change or Settings closes (#4036).
+stations change or Settings closes (#4036). While `settings.json` can't be
+written, the status bar says **Settings Not Saved…**, and why once clicked,
+until a save works (#4057).
 
 **Log and crash records.** The app writes a log, `logs/timegrapher.log`, in
 the timegrapher settings folder (`~/.config/timegrapher` on Linux,
@@ -3071,7 +3073,8 @@ loudness, not the shape of the tick, so hum, knocks or a holder that
 smears the sound aren't caught by it. Then how much sound the session
 holds and whether it is saved, and the latest message. It repeats
 nothing the cards show. On the right are its notices, one short word
-each for what needs you: an error, behind a red failure icon; **Crashed Last Time…**
+each for what needs you: an error, behind a red failure icon; **Settings Not Saved…** while they
+can't be; **Crashed Last Time…**
 after a crash; **Unsaved Take Found…** for sound kept from an earlier
 session; **Open Timegrapher 0.2.0 Available…**. A click opens the whole
 message over the window with its buttons. Nothing ever appears above the

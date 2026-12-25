@@ -2049,6 +2049,17 @@ impl TimegrapherApp {
             );
             popover(&resp, &mut |ui| self.crash_notice(ui));
         }
+        if let Some(why) = &self.settings_unsaved {
+            let resp = status_item(
+                ui,
+                "Settings Not Saved…",
+                Some(theme::Alert::Bad),
+                "Click for the whole message",
+            );
+            popover(&resp, &mut |ui| {
+                notice(ui, Some(theme::Alert::Bad), &settings_unsaved(why), |_| {});
+            });
+        }
         let error = self.bench.session.recording_fault().is_some()
             || matches!(self.message, Some((_, true)));
         if error && !self.setup_sheet {
@@ -3176,6 +3187,14 @@ pub(super) fn error_short(m: &str) -> String {
     } else {
         format!("{first}…")
     }
+}
+
+/// What the status bar's Settings Not Saved… opens (#4057).
+fn settings_unsaved(why: &str) -> String {
+    format!(
+        "Your settings couldn't be saved, so changes to them may be missing at the next start. \
+         The app keeps trying while it is open.\n{why}"
+    )
 }
 
 /// The recording's state once the take it was saved in was found no

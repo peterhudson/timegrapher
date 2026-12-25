@@ -1642,6 +1642,8 @@ pub struct TimegrapherApp {
     settings_were: Option<(Option<PathBuf>, usize, bool)>,
     /// What became of settings that couldn't be read, till OK is pressed.
     settings_unread: Option<String>,
+    /// Why the last save of the settings failed, till one works (#4057).
+    settings_unsaved: Option<String>,
     update_dialog: Option<dialogs::UpdateDialog>,
     /// Look for a newer release each time the app starts.
     check_at_start: bool,
@@ -1974,6 +1976,7 @@ impl TimegrapherApp {
             settings_file: None,
             settings_were: None,
             settings_unread: None,
+            settings_unsaved: None,
             update_dialog: None,
             check_at_start: true,
             keep_awake: true,
@@ -3343,7 +3346,8 @@ impl eframe::App for TimegrapherApp {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         let (s, file) = (self.settings(), self.settings_file.as_deref());
-        if let Err(e) = crate::settings_file::save(storage, file, &s) {
+        self.settings_unsaved = crate::settings_file::save(storage, file, &s).err();
+        if let Some(e) = &self.settings_unsaved {
             applog::error(&format!("The settings couldn't be saved: {e}"));
         }
     }
