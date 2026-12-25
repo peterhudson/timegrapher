@@ -4138,7 +4138,9 @@ A stopped, saved or opened take is read at one beat rate, on Auto that of
 the watch heard the longest as you listened, which its `session.json` keeps.
 A sound file on its own is read at the rate Auto finds in it. A part of 10 s or more where another watch is
 heard at another beat rate is left out of the readings, as a mask is, and
-named with its times; a Positions Test's table says how much of a position
+named with its times, from its first beat there to its last (each of several
+such watches put on in turn is named, except one on for less than about a
+minute between two turns of another, #4100); a Positions Test's table says how much of a position
 that was, "Dial Down (DD): 40 s heard at 21600 bph left out" (#3723). A card there says that beat rate where a figure would
 be ("21600 bph Heard"). To read the other watch, set the beat rate to its
 own, in the take just stopped or opened: its sound is read again at that rate

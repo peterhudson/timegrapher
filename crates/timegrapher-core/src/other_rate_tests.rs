@@ -458,14 +458,16 @@ fn the_first_look_misses_no_part_long_enough_to_name() {
 }
 
 /// `sound` read as [`heard`] does: the other watches found in it, with how
-/// many times over the sound with no beat at the take's rate was given.
+/// many times over the sound with no beat at the take's rate was given. More
+/// than 20 times over, the search is taken to have no end.
 fn heard_and_given(sound: &[f32], silent_s: f64) -> (Vec<OtherRate>, f64) {
     let cfg = StreamConfig::default();
     let mut log = stream::analyze_samples(sound, FS, &cfg);
     let given = std::sync::atomic::AtomicUsize::new(0);
     let feed = |spans: &[(usize, usize)], take: &mut dyn FnMut(usize, &[f32])| {
         feed_held(sound, spans, &mut |i, block| {
-            given.fetch_add(block.len(), std::sync::atomic::Ordering::Relaxed);
+            let so_far = given.fetch_add(block.len(), std::sync::atomic::Ordering::Relaxed);
+            assert!((so_far as f64) < 20.0 * silent_s * f64::from(FS), "no end");
             take(i, block);
         })
     };
@@ -575,6 +577,78 @@ fn a_watch_put_on_straight_after_the_one_found_keeps_its_name() {
     }
 }
 
+/// Each of two watches put on within a minute is named, the second only to
+/// its own end where the first watch is back before it is put on again
+/// (Norm on #4100).
+#[test]
+fn each_watch_put_on_within_a_minute_is_named() {
+    let on = |rates: &[(u32, f64)]| {
+        let mut x = watch(28_800, 75.0, A, 1);
+        for (i, &(bph, s)) in rates.iter().enumerate() {
+            x.extend(watch(
+                bph,
+                s,
+                if bph == 28_800 { A } else { B },
+                i as u64 + 2,
+            ));
+        }
+        heard(&x).other_rates
+    };
+    let two = [(21_600, 25.0), (18_000, 25.0)];
+    let named = [(21_600, 75.0, 100.0), (18_000, 100.0, 125.0)];
+    finds(&on(&two), &named);
+    let back = [&two[..], &[(28_800, 75.0), (18_000, 40.0)]].concat();
+    finds(
+        &on(&back),
+        &[&named[..], &[(18_000, 200.0, 240.0)]].concat(),
+    );
+}
+
+/// A second watch that fades for some seconds is left out whole: those
+/// seconds don't come back into the first one's rate (Norm on #4100).
+#[test]
+fn a_second_watch_that_fades_stays_out_of_the_first_ones_rate() {
+    let mut x = watch(21_600, 150.0, A, 1);
+    let parts = [
+        (60.0, 20.0),
+        (12.0, 6.0),
+        (30.0, 20.0),
+        (15.0, 4.0),
+        (30.0, 20.0),
+    ];
+    for (i, (s, snr_db)) in parts.into_iter().enumerate() {
+        x.extend(weaker(18_000, s, snr_db, i as u64 + 2));
+    }
+    let audio = crate::audio::Audio {
+        sample_rate: FS,
+        samples: x,
+    };
+    let s = crate::analysis::analyze(&audio, &Default::default()).summary;
+    assert!((s.rate_s_per_day.unwrap() - A.0).abs() < 0.3, "{s:?}");
+}
+
+/// The search ends where the second watch drops one beat in three from some
+/// second on, though Auto locks on to it again where its part ends, which
+/// can fall just past a sample (Felix 88 on #4123).
+#[test]
+fn a_second_watch_that_drops_beats_is_not_searched_for_ever() {
+    for (bph, whole_s, seed) in [(21_600, 18.7, 6), (18_000, 12.3, 3)] {
+        let mut second = watch(bph, 58.0, B, seed);
+        let beat = 3600.0 / f64::from(bph) * f64::from(FS);
+        let quiet = stand(58.0);
+        for k in (whole_s * f64::from(FS)) as usize..second.len() {
+            if ((k as f64 / beat) as usize).is_multiple_of(3) {
+                second[k] = quiet[k];
+            }
+        }
+        let mut x = watch(28_800, 75.0, A, 1);
+        x.extend(second);
+        let (found, given) = heard_and_given(&x, 58.0);
+        finds(&found, &[(bph, 75.0, 75.0 + whole_s)]);
+        assert!(given < 5.0, "given {given} times");
+    }
+}
+
 /// The end of a watch already found is not read again from that watch's
 /// start, where a short one after it shares its last minute (Vernon 412 on
 /// #3780).
@@ -584,7 +658,7 @@ fn a_watch_found_is_not_read_again_from_its_last_minute() {
     x.extend(watch(18_000, 500.0, B, 2));
     x.extend(watch(17_280, 30.0, B, 3));
     let (found, given) = heard_and_given(&x, 530.0);
-    finds(&found, &[(18_000, 330.0, 830.0)]);
+    finds(&found, &[(18_000, 330.0, 830.0), (17_280, 830.0, 860.0)]);
     assert!(given < 3.0, "given {given} times");
 }
 
