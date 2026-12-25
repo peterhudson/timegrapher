@@ -161,8 +161,9 @@ pub struct Settings {
     /// device opened (the system default's own when it is picked), or its
     /// USB port, as `agc_on`.
     pub usb_whine_on: Vec<String>,
-    /// The card last seen in the USB port each microphone is kept by, for
-    /// v1.2 ([`CARDS_KEY`]) while nothing is plugged in there.
+    /// The card last seen in the USB port each microphone, and the
+    /// headphones' output, is kept by, for v1.2 ([`CARDS_KEY`]) while
+    /// nothing is plugged in there.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub mic_cards: BTreeMap<String, String>,
     /// The field the Watches view's list shows under each name (List
@@ -1195,17 +1196,22 @@ mod tests {
     }
 
     /// The headphones' output kept by its USB port (#4170) goes to v1.2 by
-    /// its card's name and comes back by its port, unless v1.2 picked
-    /// another.
+    /// its card's name, unplugged at Quit or not, and comes back by its
+    /// port, unless v1.2 picked another.
     #[test]
     fn an_output_kept_by_its_usb_port_is_found_by_v1_2_and_keeps_its_port() {
         let (port, card) = ("alsa:usb:1-2.3,DEV=0", "alsa:hw:CARD=Device,DEV=0");
         let mut s = newer(Vec::new());
         s.hearing.hearing_output = Some(port.into());
         let mut kept = Entries::default();
-        store_with(&mut kept, &s, |id| (id == port).then(|| card.into()));
-        let shared: Settings = serde_json::from_str(&kept.0[KEY]).unwrap();
-        assert_eq!(shared.hearing.hearing_output.as_deref(), Some(card));
+        for there in [true, false] {
+            store_with(&mut kept, &s, |id| {
+                (there && id == port).then(|| card.into())
+            });
+            let shared: Settings = serde_json::from_str(&kept.0[KEY]).unwrap();
+            assert_eq!(shared.hearing.hearing_output.as_deref(), Some(card));
+            s.mic_cards = [(port.into(), card.into())].into();
+        }
         run_v1_2(&mut kept);
         let back = |kept: &Entries| load(kept).unwrap().hearing.hearing_output;
         assert_eq!(back(&kept).as_deref(), Some(port));

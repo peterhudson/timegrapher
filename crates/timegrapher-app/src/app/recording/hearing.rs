@@ -10,6 +10,7 @@
 //! hearing opens on none, refused when a test asks ([`REFUSE`]).
 
 use crate::away::Away;
+use std::collections::BTreeMap;
 use timegrapher_core::capture::{output_choices, Capture, InputChoice, OutputDevice};
 
 /// The microphone heard on an output.
@@ -120,6 +121,9 @@ pub(in crate::app) struct Headphones {
     pub(in crate::app) outputs: Vec<OutputDevice>,
     /// Where those are plugged in, each its id and what it is kept by.
     ports: Vec<(String, String)>,
+    /// The card in each USB port just listed, for the settings to keep
+    /// ([`Settings::mic_cards`](crate::settings::Settings::mic_cards)).
+    pub(in crate::app) cards: BTreeMap<String, String>,
     listing: Option<Away<Result<Vec<OutputDevice>, String>>>,
     listed: bool,
     /// The Output menu was open last frame.
@@ -145,6 +149,7 @@ impl Default for Headphones {
             volume: crate::app::HEARING_VOLUME,
             outputs: Vec::new(),
             ports: Vec::new(),
+            cards: BTreeMap::new(),
             listing: None,
             listed: false,
             menu_open: false,
@@ -310,6 +315,10 @@ impl Headphones {
             if let Ok(Ok(list)) = answer {
                 let port = |o: &OutputDevice| (o.id.clone(), super::inputs::kept_id(&o.id));
                 self.ports = list.iter().map(port).collect();
+                let by_port = self.ports.iter().filter(|(id, port)| id != port);
+                self.cards = by_port
+                    .map(|(id, port)| (port.clone(), id.clone()))
+                    .collect();
                 // One kept by its card's name, as before #4170.
                 self.output = (self.output.take()).map(|id| self.kept_as(&id).to_string());
                 self.outputs = list;
@@ -673,6 +682,37 @@ mod tests {
         });
         listed(&mut old, [1, 2]);
         assert_eq!(old.kept().hearing_output, Some(port(2)));
+    }
+
+    /// The card last seen in the picked output's port is kept for v1.2,
+    /// though unplugged at Quit (Felix 97 on #4283).
+    #[test]
+    fn the_card_last_seen_in_an_outputs_port_is_kept() {
+        use crate::app::recording::inputs::PORTS;
+        let (card, port) = ("alsa:hw:CARD=DAC,DEV=0", "alsa:usb:1-2.3,DEV=0");
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        let list = |app: &mut TimegrapherApp, there: bool| {
+            PORTS.set(
+                there
+                    .then(|| (card.into(), port.into()))
+                    .into_iter()
+                    .collect(),
+            );
+            let dac = OutputDevice {
+                id: card.into(),
+                name: "USB DAC".into(),
+                is_default: false,
+            };
+            let listed = there.then_some(dac).into_iter().collect();
+            app.bench.recording.hearing.listing = Some(Away::answered(Ok(listed)));
+            app.tend_hearing();
+        };
+        list(&mut app, true);
+        app.bench.recording.hearing.set_output(Some(port.into()));
+        list(&mut app, false);
+        let kept = app.settings();
+        assert_eq!(kept.hearing.hearing_output.as_deref(), Some(port));
+        assert_eq!(kept.mic_cards, BTreeMap::from([(port.into(), card.into())]));
     }
 
     /// The outputs are listed again as the Output menu opens, once, not on

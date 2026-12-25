@@ -204,7 +204,9 @@ impl TimegrapherApp {
         };
         let ears = &mut self.bench.recording.hearing;
         ears.hear_from(from);
-        if let Some(e) = ears.tend(live) {
+        let failed = ears.tend(live);
+        self.stands.pairing.mic_cards.append(&mut ears.cards);
+        if let Some(e) = failed {
             self.error(format!("Can't hear the microphone: {e}"));
         }
     }
