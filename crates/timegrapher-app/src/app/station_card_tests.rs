@@ -993,6 +993,54 @@ fn a_cards_clock_is_that_of_the_microphone_picked() {
     assert_eq!(ppm(&app), Some(20.0));
 }
 
+/// While a station listens, its card's clock is that of the microphone
+/// heard, though another is named by then (#4174).
+#[test]
+fn a_listening_cards_clock_is_that_of_the_microphone_heard() {
+    let base = std::env::temp_dir().join(format!("otg-card-heard-{}", std::process::id()));
+    let mut app = three();
+    let (mut capture, _tx) = quiet_input(&base);
+    capture.is_file = false;
+    let rec = &mut app.bench.recording;
+    rec.capture = Some(capture);
+    rec.timed_as = rec.device.replace("coreaudio:b".into());
+    rec.clock_track = Some(ClockTrack {
+        device: "A Mic".into(),
+        id: Some("coreaudio:a".into()),
+        shown: "A Mic".into(),
+        tracker: timegrapher_core::clock::ClockTracker::new(48_000),
+        next_s: CLOCK_MEASURE_S,
+        fit: None,
+    });
+    let id = |app: &TimegrapherApp| app.station_input(0).unwrap().id;
+    assert_eq!(id(&app).as_deref(), Some("coreaudio:a"));
+    app.bench.recording.capture = None;
+    assert_eq!(id(&app).as_deref(), Some("coreaudio:b"), "after Stop");
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// The system default was heard, then that same input is picked by its
+/// own id: the clock is still that of the input as it was heard, under the
+/// name it was timed by (#4174).
+#[test]
+fn an_input_heard_as_the_default_keeps_its_clock_when_picked() {
+    let mut app = three();
+    let rec = &mut app.bench.recording;
+    rec.timed_as = None;
+    rec.device = Some("coreaudio:b".into());
+    rec.clock_track = Some(ClockTrack {
+        device: "B Mic, as heard".into(),
+        id: Some("coreaudio:b".into()),
+        shown: "System default".into(),
+        tracker: timegrapher_core::clock::ClockTracker::new(48_000),
+        next_s: CLOCK_MEASURE_S,
+        fit: None,
+    });
+    let input = app.station_input(0).unwrap();
+    assert_eq!(input.id.as_deref(), Some("coreaudio:b"));
+    assert_eq!(input.name, "B Mic, as heard");
+}
+
 /// A clock kept by a name two inputs share shows on no card, so it is
 /// listed under the grid, with its Forget (Vernon 340 on #3246).
 #[test]

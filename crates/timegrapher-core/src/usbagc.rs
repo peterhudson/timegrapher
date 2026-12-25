@@ -1055,6 +1055,10 @@ mod tests {
         assert!(mic(0x1420_0000, Some("A1:7")).is_input(&id("A1:7")));
         assert!(!mic(0x1420_0000, Some("A1:7")).is_input(&id("A1:8")));
         assert!(!mic(0x1420_0000, Some(" ")).is_input("coreaudio:BuiltInMicrophoneDevice"));
+        // No serial number is no match on an empty one, and one written
+        // with spaces around it is still its own.
+        assert!(!mic(0x1430_0000, Some(" ")).is_input(&id("")));
+        assert!(mic(0x1430_0000, Some(" A1:7 ")).is_input(&id("A1:7")));
     }
 
     #[test]
