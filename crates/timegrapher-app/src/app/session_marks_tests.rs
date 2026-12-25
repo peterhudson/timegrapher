@@ -233,6 +233,7 @@ fn changed_and_opened(
             position,
             start_s,
             end_s,
+            file: None,
         })
         .collect();
     let painted = entries_of(&before.0, &before.1);

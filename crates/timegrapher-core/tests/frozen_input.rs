@@ -38,13 +38,16 @@ fn freeze(len: f64, kept: f64) -> Freeze {
     }
 }
 
-/// Each block of a 40 min take: true seconds by its end, and its arrival.
+/// Each block of a take of 40 min, or to 500 s past its last freeze: true
+/// seconds by its end, and its arrival.
 fn arrivals(block_s: f64, freezes: &[Freeze]) -> Vec<(f64, f64)> {
     let step = block_s * (1.0 - CARD_PPM * 1e-6);
     let mut todo = freezes.iter().peekable();
     let (mut t, mut free, mut seed) = (0.0, 0.0f64, 7u64);
+    let end = freezes.iter().map(|f| f.at + f.len + 500.0);
+    let end = end.fold(2400.0, f64::max);
     let mut out = Vec::new();
-    while t < 2400.0 {
+    while t < end {
         if let Some(f) = todo.next_if(|f| t >= f.at) {
             let (from, wake) = (t, t + f.len);
             free = wake.max(free);
@@ -93,6 +96,8 @@ struct Heard {
     /// The clock log's lines.
     log: Vec<(f64, f64)>,
     blocks: usize,
+    /// Each block's end in the take's time, seconds.
+    ends: Vec<f64>,
 }
 
 impl Heard {
@@ -127,14 +132,22 @@ fn hear(block_s: f64, arrivals: &[(f64, f64)], told: Told) -> Heard {
     out.extend(w.finish());
     let (mut audio, mut gaps) = (0.0, 0.0);
     let mut last: Option<SystemTime> = None;
+    // As the recorder logs: no line for sound that came late.
+    let mut late = false;
     let mut h = Heard {
         breaks: Vec::new(),
         ahead_s: 0.0,
         log: Vec::new(),
         blocks: 0,
+        ends: Vec::new(),
     };
     for l in out {
         let gap_s = l.lost_s();
+        match l {
+            Live::Late => late = true,
+            Live::Break(_) => late = false,
+            _ => {}
+        }
         let Live::Block(b) = l else {
             gaps += gap_s;
             h.breaks.push(Break {
@@ -147,7 +160,8 @@ fn hear(block_s: f64, arrivals: &[(f64, f64)], told: Told) -> Heard {
         assert_eq!(b.samples[0], h.blocks as f32, "blocks out of order");
         h.blocks += 1;
         audio += block_s;
-        if clock_line_due(audio, last, b.at) {
+        h.ends.push(audio + gaps);
+        if !late && clock_line_due(audio, last, b.at) {
             last = Some(b.at);
             let at = b.at.duration_since(UNIX_EPOCH).unwrap().as_secs_f64();
             h.log.push((audio, at));
@@ -193,21 +207,25 @@ fn a_freeze_that_kept_all_its_sound_is_no_break() {
 
 #[test]
 fn a_freeze_that_kept_some_sound_is_one_break_of_the_rest() {
-    for (len, kept) in [(12.0, 8.0), (40.0, 30.0)] {
+    for (len, kept) in [(12.0, 8.0), (40.0, 30.0), (80.0, 46.0)] {
         let f = [freeze(len, kept)];
-        check("some kept", &f, &[(AT_S, len - kept)]);
-        // The late sound ends in a jump, so a cut goes there.
+        check("some kept", &f, &[(AT_S + kept, len - kept)]);
+        // Nothing says the late sound follows the sound before it, so a
+        // cut goes at its start.
         let h = hear(0.1, &arrivals(0.1, &f), None);
         let cut = h.breaks.iter().find(|b| b.gap_s == 0.0).expect("a cut");
-        assert!((cut.audio_s - (AT_S + kept)).abs() < 0.25, "{cut:?}");
+        assert!((cut.audio_s - AT_S).abs() < 0.25, "{cut:?}");
     }
 }
 
 #[test]
 fn a_sleep_is_one_break_whatever_sound_was_kept() {
     for kept in [0.0, 4.0, 9.0] {
-        check("asleep", &[freeze(600.0, kept)], &[(AT_S, 600.0 - kept)]);
+        let lost = (AT_S + kept, 600.0 - kept);
+        check("asleep", &[freeze(600.0, kept)], &[lost]);
     }
+    let lost = (AT_S + 0.3, 2400.0 - 0.3);
+    check("asleep for 40 min", &[freeze(2400.0, 0.3)], &[lost]);
 }
 
 #[test]
@@ -343,6 +361,40 @@ fn a_drop_or_a_glitch_during_the_late_sound_keeps_its_place() {
     assert!(h.ahead_s.abs() < 0.25, "{} s ahead", h.ahead_s);
 }
 
+/// #3899: the time lost is at the end of the sound that was kept, so that
+/// sound sits at its true time in the take.
+#[test]
+fn sound_that_came_late_sits_at_its_true_time() {
+    let a = arrivals(0.1, &[freeze(80.0, 46.0)]);
+    let h = hear(0.1, &a, None);
+    let first = a.iter().position(|b| b.1 - b.0 > 1.0).unwrap();
+    let off = |k: usize| h.ends[k] - a[k].0;
+    let kept = a[first..].iter().take_while(|b| b.1 - b.0 > 1.0).count();
+    assert_eq!(kept, 460, "46 s of late sound");
+    for k in first..first + kept {
+        assert!((off(k) - off(first - 1)).abs() < 1e-3, "block {k}");
+    }
+}
+
+#[test]
+fn a_drop_or_a_glitch_in_late_sound_before_a_loss_keeps_its_place() {
+    let a = arrivals(0.1, &[freeze(80.0, 46.0)]);
+    let k = a.iter().position(|b| b.0 > AT_S + 20.0).unwrap();
+    let mut dropped = a.clone();
+    dropped.drain(k..k + 20);
+    let drop: Told = Some((k, |w| w.lost(2 * FS as u64)));
+    let glitch: Told = Some((k, |w| w.glitch()));
+    for (heard, told, gap) in [(&dropped, drop, 2.0), (&a, glitch, 0.0)] {
+        let h = hear(0.1, heard, told);
+        assert_eq!(h.breaks.len(), 3, "{:?}", h.breaks);
+        assert_eq!(h.breaks[0].gap_s, 0.0);
+        assert!((h.breaks[1].audio_s - k as f64 * 0.1).abs() < 1e-6);
+        assert_eq!(h.breaks[1].gap_s, gap);
+        assert!((h.breaks[2].gap_s - 34.0).abs() < 0.25, "{:?}", h.breaks);
+        assert!(h.ahead_s.abs() < 0.25, "{} s ahead", h.ahead_s);
+    }
+}
+
 #[test]
 fn an_input_that_ends_during_the_late_sound_loses_nothing() {
     let slow = Freeze {
@@ -377,8 +429,10 @@ fn short_stalls(kept: f64) -> [Freeze; 3] {
 
 #[test]
 fn a_short_stall_that_kept_most_of_its_sound_is_one_break_of_the_rest() {
+    // The time is lost where the sound kept ends (#3899).
+    let lost = [(AT_S + 3.0, 1.0)];
     for f in short_stalls(3.0) {
-        check_to(12.0, "4 s, 3 s kept", &[f], &[(AT_S, 1.0)]);
+        check_to(12.0, "4 s, 3 s kept", &[f], &lost);
         // A second stall soon after, its sound all kept, is no break. One
         // that starts within about 1 s is still judged with the first.
         let second = Freeze {
@@ -386,7 +440,7 @@ fn a_short_stall_that_kept_most_of_its_sound_is_one_break_of_the_rest() {
             ..freeze(2.0, 2.0)
         };
         let what = "4 s, 3 s kept, then 2 s";
-        check_to(12.0, what, &[f, second], &[(AT_S, 1.0)]);
+        check_to(12.0, what, &[f, second], &lost);
     }
 }
 
@@ -403,7 +457,7 @@ fn a_stall_under_a_second_that_lost_half_its_sound_is_one_break() {
     let h = hear(0.02, &arrivals(0.02, &[freeze(0.8, 0.4)]), None);
     let lost = h.lost();
     assert_eq!(lost.len(), 1, "{lost:?}");
-    assert!((lost[0].0 - AT_S).abs() < 0.25, "{lost:?}");
+    assert!((lost[0].0 - (AT_S + 0.4)).abs() < 0.1, "{lost:?}");
     assert!((lost[0].1 - 0.4).abs() < 0.05, "{lost:?}");
     assert!(h.ahead_s.abs() < 0.1, "{} s ahead", h.ahead_s);
 }

@@ -495,7 +495,9 @@ save it whole again. If the earlier part the take held alone is
 gone too, it says "Can't be saved", and its hover gives the refusal's
 reason. Stop and quitting
 add the last seconds and close the take with no question. A save that
-fails says so, and the next is tried a minute later. A write refused
+fails says so, and the next is tried a minute later. A watch's folder, or
+the whole Watches folder, moved or deleted meanwhile is not made again:
+the save fails, and works once the folder is back (#3989). A write refused
 because the take no longer holds the sound is said once, not every
 minute, and the status bar says "Can't be saved" until the take holds it
 again (#2061). Only the new
@@ -529,7 +531,9 @@ calibre (or, with **List Shows** in the toolbar, one of the fields added
 to the watches, such as Customer; the choice is kept between runs, and
 shows the calibre while no watch has that field), how many takes it has and the date of the last, and the space
 they use once it is 1 MB or more; a "—" while the Bench records a take
-into it, as that take's row has, until it stops, and its hover says so (#2034). The row picked is marked. While a search is typed, a line under the
+into it, as that take's row has, until it stops, and its hover says so (#2034). The row picked is marked. Under the rows, a line with a warning mark names
+each watch or take whose folder can't be read (its `watch.toml` damaged, say): "Explorer II can't be read". A
+search leaves these lines. Its hover gives the file and what is wrong with it, and a click shows the folder, which is left as it is (#4038). While a search is typed, a line under the
 list says how many it shows of how many, "1 of 4 watches", and what it
 found in each row's name and the line under it is in the accent blue.
 While the bench on show listens, a Quick Listen or a watch's take, a
@@ -746,7 +750,13 @@ Linux),
 lift angle and beat rate it had, #3506), **Set Wind**,
 **Note…** and **Delete…** (asking
 first, with its size; it can't be undone; deleting the take on show
-leaves the window empty, as at the start). Keep Analysis Only…, Move To
+leaves the window empty, as at the start). Keep Analysis Only… first saves
+into the take what its station changed since its last save, a lift angle
+say, the window carrying on meanwhile; where that fails, the take keeps
+its sound (#3983). While it
+works, and while a take is copied into a watch, Save refuses that take's
+masks and positions, says why and keeps them unsaved until it is done
+(#3998, #4022). Keep Analysis Only…, Move To
 and Delete… are greyed out on the take the Bench is
 recording into. On one another station is recording, the status bar
 names the station to press Stop on, and on one being played says to
@@ -803,14 +813,16 @@ changes that take, not the watch. With a watch picked, **Stop** saves
 the take into it, as **Save** does, with no question, in a folder named by when the take
 started (in this computer's time), never renamed after, so not by its
 positions, which it may change as it goes (#1980);
-Save Again then saves into the same take, and Save As… still asks.
+Save Again then saves into the same take, and Save As… still asks. A
+note written on the take since stays; where its session file can't be
+read and may hold one, the save is refused, saying so (#4004).
 The Watches view reads the folder again each time the window comes back
 to the front, so a take another program added meanwhile
 (`timegrapher watches add-take`, which works while the app is open, or a
 sync) is listed without a restart; only takes whose files changed are
 read again.
 Watches another copy of the app has open are read only until that copy
-closes or turns to another folder; this one then takes them over within a few seconds, with no click (#3491). Until then New Watch…, Edit…, Add Photos… and a photo's Delete… are
+closes or turns to another folder; this one then takes them over within a few seconds, with no click (#3491). A take open here then shows the masks and positions the other copy saved in it. Where some were changed here too, they stay unsaved, and Save keeps the masks added and brought back in both; positions painted in both are refused, with the reason (#3999). Until then New Watch…, Edit…, Add Photos… and a photo's Delete… are
 off, Save refuses masks and positions painted on a take there, says why and keeps them unsaved, the Listen icon says Quick Listen can't keep its take, and Save…
 asks where. **New Session**, in the File menu, clears what is shown,
 and lets go of a recording opened, listening or not (listening carries
@@ -1216,7 +1228,8 @@ due with the window hidden (#3424). A plan stops, saying why, when a
 step's input or recording fails, a Cycle ends at the Power Reserve
 Test's time limit with its Until not met (#3421), or a Positions Test or
 Dynamic Poise heard no regular beat in any position (#3870), its takes
-kept. The
+kept. It stops too, saying so, when a step's take couldn't be saved
+(#3960). The
 run file in the watch's folder notes when each step began and ended
 and which take it kept. A Cycle's Power Reserve Test keeps the true time
 from the run's wind to its first beat, the stand's first turn and any
@@ -1419,7 +1432,9 @@ positions test:
   "Settling, 1 s", never "Not marked". A position already read keeps its
   figures; only its Duration counts down. A 45° stop is listed from its
   mark. Stopped or opened there is no countdown, and a guided test's row
-  keeps its own "Settling…" (#2966).
+  keeps its own "Settling…" (#2966). While the stand still turns, or is held
+  by the E-STOP, the row shows the whole Settle and its hover says the
+  settle isn't counted yet (core `measure::SETTLE_NOT_COUNTED`, #3975).
 - **A run turned through positions on a stand** settles after each turn as
   a move does, the first turn from Start Test too (#3484, #3720): from the
   turn's start to the end of the Settle the
@@ -1648,7 +1663,8 @@ card's position stays where the stand is until Start Test); Start Test on the Li
 starts it. Cancel Test, or the test's take thrown away, puts the card
 back to the position and the 6 or 10 it had before New Test; with a stand,
 to the position the stand has the watch in now (#3447). The toolbar has **View** first (**Plot**, **Dial** and **Balance**, each
-lit or not, those lit side by side where there is room, kept between runs), then New Test, then, with a watch picked in Watches, **Wind** and **Compare With** (below), then Settle and Each Position, the Positions Test's own,
+lit or not, those lit side by side where there is room, kept between runs), then New Test, then, with a watch picked in Watches, **Wind** and **Compare With** (below), then Settle and Each Position, the Positions Test's own
+(an opened test's take shows its own times, as words, #3905),
 then **Copy** and Export…, with **Info** at the right. The banner works as
 the Positions Test's, naming each stop by the hour at the top ("Done:
 Crown Down (9H, 1 of 8)", "Turn the watch 45°, to 7:30 Up (7H30) at the top",
@@ -2022,6 +2038,10 @@ is kept in the picked watch's history, named by its local start time and
 sound is read as it comes and never written, and the take is kept as its
 analysis alone, written when the test ends and kept on the disk in parts
 every 10 minutes meanwhile ([sessions.md](sessions.md#parts-kept-while-a-take-is-recorded)).
+On Auto, its sound is read at the beat rate the Bench holds until a watch
+is heard in it, and at that rate from then on (#4048). A mask or a setting
+changed once the test is stopped goes into its session files with Save
+Again; its analysis stays as it was kept (#4047).
 One the app stopped in is called unsaved until it is in Watches, and its
 Info panel says its beats and readings are kept without sound (#3617). The Watches view lists it as "Power Reserve 46 h 12 min", adding
 how it ended when the watch didn't stop it ("Stopped by hand while the
@@ -2649,7 +2669,8 @@ can't be read (#3757).
   Positions Test table and saved takes all read it. Times are
   kept to a tenth of a second. A take saved with painting showing also
   lists the positions recorded under it, as `[[recorded]]` entries in
-  its `session.toml`, so Remove Painting works after it is opened again;
+  its `session.toml` (each with its recording's `file` where the folder
+  holds several, #3961), so Remove Painting works after it is opened again;
   readings, here and on the command line, take the positions shown.
 - On a recording opened from disk it is saved as masks are: a change
   marks it unsaved, and **Save** writes one entry per stretch in place of
@@ -2682,7 +2703,9 @@ the strip runs down):
   keep it), so nothing there changes what the test measured (#2263); on
   any other opened take the field starts at the settling that take was
   read with, counted, as a new one is, from where the stand's masked turn
-  ended (#3750). A change painted with the Position Brush starts at the
+  ended (#3750); where every settling in it was cut short, at the Settle
+  it was taken with (#3889). In a settling cut short by the next move or
+  by Stop, the cards count to where it would have ended. A change painted with the Position Brush starts at the
   fade. The plot behind the beats takes the same at a sixth of the
   strength.
 - Masked stretches are grey hatching over it, named "Masked", or
@@ -2881,8 +2904,8 @@ empty and shown as "not read" in the key under the map, which is titled
 with what the colour measures and its unit (**Timing Swing (ms)** for the
 rate's map, the timing's swing at each period, not a rate in s/d;
 **Amplitude Swing (°)**; **Beat Error Swing (ms)**); the wheels' turns are
-dotted across it and named by short names (**4th Wheel**, **Esc Wheel**)
-in a narrow lane right of the map, each level with its line, sliding
+dotted across it and named a word to a line (**Fourth Wheel**, **Escape
+Wheel**) in a narrow lane right of the map, each level with its line, sliding
 apart where two would touch, with the full name and period on the
 pointer; **dB Scale** in the toolbar
 colours the sizes in decibels below the brightest, over the map's own
@@ -2936,6 +2959,9 @@ position start fresh, since the next watch on the pickup may differ.
 Going back to v1.2 keeps the settings v1.2 knows, on its starting panes,
 and coming up again brings back the rest, with what was changed in v1.2
 (#3800).
+The settings are written at Quit, about every 30 s while the window is
+drawn, and at once when the Watches folder or the stations change or
+Settings closes (#4036).
 
 **Log and crash records.** The app writes a log, `logs/timegrapher.log`, in
 the timegrapher settings folder (`~/.config/timegrapher` on Linux,
@@ -3682,8 +3708,10 @@ says why as Listen starts, and so does the hover on "Not saved" (#3844). The Wat
     Repair or move the file, then restart before making changes to keep; the
     app does not silently reload it or merge temporary edits. An ordinary save
     error also leaves edits in memory and preserves pending legacy settings
-    until a later save succeeds. These protections do not add numerical
-    validation or concurrent-edit/crash-recovery guarantees to the catalogue.
+    until a later save succeeds. With the app open twice, each save reads the
+    file again and changes only what was changed in that copy, so a calibre
+    added in the other stays (#4027). These protections do not add numerical
+    validation to the catalogue.
   - **Share with the Project….** It opens a GitHub issue in the browser,
     filled in with what you added to the calibre (periods and tooth and
     leaf counts), to look over and send.
@@ -4087,7 +4115,8 @@ ran" (#1882). An input that only stalls (the computer busy, a USB hiccup) is
 waited out for as long as a watch is given without a beat, 10 min, with the
 status line saying so until sound arrives again. Any time lost is a break,
 as after a sleep, and a late backlog is read as it is, so one stall never
-ends a run of days (#2004).
+ends a run of days (#2004). Where the input kept only the first of the sound,
+the time lost comes after it (#3899).
 
 A crash in the app's own work on a station while it records doesn't stop it: the
 take goes on with a break there, no sound lost, the other stations are

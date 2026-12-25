@@ -260,14 +260,7 @@ impl TimegrapherApp {
             "microphone opened: {label}, {} Hz, {}-bit",
             c.sample_rate, c.bits
         ));
-        // A new take: nothing of it masked yet.
-        self.put_masked(Vec::new());
-        self.bench.take.opened_masks = None;
-        self.bench.take.opened_positions = None;
-        self.put_take_clock(None, None);
-        self.put_take_breaks(None, None);
-        self.bench.take.masking = false;
-        self.bench.take.brush = None;
+        self.no_marks_yet();
         // Read through the input's Reduce USB Whine as Listen starts, for
         // the whole take (Norm on #3015, Q4).
         let key = c.device_id.clone().unwrap_or_else(|| self.whine_key());

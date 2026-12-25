@@ -52,14 +52,14 @@ When the line falls and then rises back to a peak, the readings
 **In the picture** are the first 12 hours of the Dandong 3235 run-down
 from chapter 8: 4317 rate readings, so the band is narrow, ±0.03. The
 readings are far from independent. Each 10 s reading resembles the next
-by 0.43, and the resemblance lasts about a minute before it first falls
+by 0.42, and the resemblance lasts about a minute before it first falls
 inside the band. After that the line swings well outside the band on
 both sides in a slow wave, up near 4 and 8 to 9 minutes, down near 2
-and 6 minutes: the same rise and fall every few minutes that Cycle
+and 6 to 7 minutes: the same rise and fall every few minutes that Cycle
 (chapter 12) folds. The Ljung–Box p is under 10⁻³⁰⁰. So a ± worked out
 as if each reading were a fresh draw would be far too small, which is
 why the app's ± allows for it (M7). By the lag-1 resemblance alone, the
-4317 readings carry about as much evidence as 1,700 independent ones.
+4317 readings carry about as much evidence as 1,800 independent ones.
 
 ## What It Can't Tell You
 

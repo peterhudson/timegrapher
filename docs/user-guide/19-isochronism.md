@@ -1,6 +1,6 @@
 # 19. Isochronism
 
-![Isochronism, the Curve view, over the first 44 hours of a run-down from full wind, marks 1 to 6](images/isochronism.png)
+![Isochronism, the Curve view, over the first 44 hours of a run-down from full wind, marks 1 to 5](images/isochronism.png)
 
 **What it shows:** the rate at each amplitude. As the mainspring lets
 down, the balance swings less, and a watch's rate moves with it. The pane
@@ -24,18 +24,18 @@ below shows the whole run, and why the Curve stops there.
 | --- | --- | --- |
 | 1 | **View** | **Curve** (this view) or **Walk** (below). Kept between runs. |
 | 2 | **Export…** | Saves the pane as a picture, PNG or SVG. |
-| 3 | The slope | The title line, "Rate · +0.952 ± 0.005 s/d per degree, 207° to 251°": a straight line through every reading. The **i** in the toolbar gives the finding in full and how the slope and its ± are read. |
+| 3 | The slope | The title line, "Rate · +0.95 ± 0.01 s/d per degree, 207° to 251°": a straight line through every reading. The **i** in the toolbar gives the finding in full and how the slope and its ± are read. |
 | 4 | The ends | The facts box: the median rate in the lowest and the highest 2° step. |
 | 5 | A dot and its bar | The median rate in one 2° step of amplitude, and a bar over the middle half of its readings. |
 
-**In the picture,** the dots climb in a near-straight line from
-−98.7 s/d at 207° to −57.5 s/d at 251°: the slope is +0.952 ± 0.005 s/d per degree. This watch
+**In the picture,** the dots climb from −97.8 s/d at 207° to −57.8 s/d
+at 251°, a slope of +0.95 ± 0.01 s/d per degree. This watch
 loses about 1 s/d more for each degree of amplitude it loses, so over
 these 44 hours of the wind its rate moved by 40 s/d. That is its
 isochronism, the figure an adjustment of the hairspring or the
 escapement would aim to flatten, and a take from after the adjustment,
-read the same way, shows how far it moved. The three lowest steps sit a
-few s/d under the line just above 207°: the start of what the Walk view
+read the same way, shows how far it moved. The lowest step breaks the
+climb: it sits above the two beside it, the start of what the Walk view
 shows next.
 
 ## The Walk View
@@ -56,9 +56,9 @@ dot gives its time and figures.
 | Mark | Part | What it shows |
 | --- | --- | --- |
 | 1 | The start | A ring at the first 5 minutes, labelled "Start". |
-| 2 | The end | A large dot at the last, with its hour: "58 h". |
+| 2 | The end | A large dot at the last, with its hour: "59 h". |
 | 3 | The trail | Dot to dot in time order, shading from each dot's colour to the next's. |
-| 4 | The key | The colours from 0 h to the take's end, "58 h since start". |
+| 4 | The key | The colours from 0 h to the take's end, "59 h since start". |
 
 **In the picture,** the watch starts at 255° and −40 s/d, top right,
 and for the first 44 hours walks down and to the left: less amplitude,
@@ -69,9 +69,10 @@ gains 15 to 30 s/d while the amplitude hardly moves. Those jumps don't
 follow the amplitude: something else changed the rate at those
 moments. A Curve view over the whole run, which has no time in it,
 would fold them in with the isochronism and bend the curve, which is
-why the picture above stops at 44 hours. From about 52 hours the rate holds near −36 s/d down to
-140°, and the walk ends at 124° at 58 hours. Charts (chapter 8) and the
-Paper Strip show what happened at those hours.
+why the picture above stops at 44 hours. From about 51 hours the rate
+holds near −36 s/d down to 140°, then falls, and the walk ends at 86° at
+59 hours, its last hours mostly faint. Charts (chapter 8) and the Paper
+Strip show what happened at those hours.
 
 Use it to see the path the watch took: a steady walk down in amplitude,
 a step after a knock, or a return to where it was. Both views span the

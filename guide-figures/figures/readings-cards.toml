@@ -2,14 +2,15 @@
 # cards across the top.
 output = "readings-cards.png"
 
-# 1 position, 2 position buttons, 3 Watch line, 4 Calibre, 5 Lift and beat
-# rate, 6 Listen, 7 Save, 8 length and state, 9 Average Over, 10 Rate,
-# 11 a sparkline, 12 a card's "?", 13 Amplitude, 14 Beat Error, 15 the
-# Current Position card's 6 | 10.
-marks = [[1, 202, 186], [2, 302, 216], [3, 522, 137], [4, 566, 174],
-         [5, 566, 216], [6, 652, 138], [7, 690, 200], [8, 772, 172],
-         [9, 787, 216], [10, 985, 176], [11, 846, 213], [12, 1076, 137],
-         [13, 1292, 176], [14, 1655, 176], [15, 205, 144]]
+# 1 position, 2 the picker, 3 Watch line, 4 Calibre, 5 Lift and beat rate,
+# 6 Listen, 7 Save, 8 length and state, 9 Average Over, 10 Rate, 11 a
+# sparkline, 12 a card's "?", 13 Amplitude, 14 Beat Error, 15 the Current
+# Position card's 6 | 10, 16 Wind, 17 the headphones.
+marks = [[1, 212, 175], [2, 303, 233], [3, 522, 137], [4, 566, 174],
+         [5, 566, 216], [6, 652, 138], [7, 690, 200], [8, 818, 175],
+         [9, 729, 240], [10, 1080, 180], [11, 985, 221], [12, 1168, 137],
+         [13, 1342, 176], [14, 1655, 176], [15, 199, 144], [16, 863, 240],
+         [17, 717, 137]]
 
 layout = ["column", [0.615, "Strip"], [0.385, ["tabs", "Sound", "Scope"]]]
 

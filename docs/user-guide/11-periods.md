@@ -18,67 +18,57 @@ regular beat.
 | 1 | **Rate**, **Amplitude**, **Beat Error** | Show or hide each series. | Rate alone at first. A fault at a wheel can show in one series and not another. |
 | 2 | **dB Scale** | Draws the scores in decibels below the tallest, from 0 dB at the top down to −30 dB. Off: linear. | A small line beside a tall one still shows. |
 | 3 | **Wheel Periods** | Marks the calibre's wheels' periods. On at first, and one setting for this pane only. | To match a line to a wheel. |
-| 4 | **Export…** | Saves the pane as a picture. | |
+| 4 | **Mesh** | Marks each pinion's mesh ([below](#mesh-lines)). On at first, and one setting for this pane only. | To match a line to one wheel's teeth passing one pinion. |
+| | **Export…** | Saves the pane as a picture. | |
 
 ## The Plot
 
 | Mark | Part | What it shows |
 | --- | --- | --- |
-| 5 | The strongest line | When the search keeps a line, the strongest kept gets a dot and a note: its period and, when it matches one, the wheel whose turn it matches, "5 s, Escape Wheel". In the picture no line is kept (below), so the mark is on the tallest. |
+| 5 | The strongest line | The strongest line the search keeps gets a dot and a note: its period and, when it matches one, the wheel whose turn it matches, "5 s, Escape Wheel". |
 | 6 | The dashed line | The score a period needs for the search to list it: its 1% false-alarm level over the whole search. |
 | 7 | A wheel's period | A grey dotted line, named above the plot (inside its top on a short pane). |
 | 8 | Half a wheel's period | A fainter dotted line marked ×2: where a wheel that is off centre shows, twice a turn. Not drawn where another wheel already turns at that period. |
-| 9 | Another line | A line away from the wheels' marks. Here 4 min, just under the dashed line: the cycle Cycle folds (chapter 12). |
+| 9 | A mesh | A faint, loosely dashed line, named under the plot. |
 
 With no calibre picked, or none of its wheels known, one minute and one
 hour are marked in grey instead.
 
 ## Mesh Lines
 
-**Mesh**, beside **Wheel Periods** in the toolbar (not yet in the
-picture), marks each pinion's **mesh**: the time one tooth of a wheel
-takes to engage, drive and leave the pinion it drives. That is the
-wheel's turn ÷ its teeth, the same as the pinion's turn ÷ its leaves. A
-line at a mesh's period points at that wheel and pinion, where the
-amplitude can step as each tooth passes.
+A pinion's **mesh** is the time one tooth of a wheel takes to engage,
+drive and leave the pinion it drives: the wheel's turn ÷ its teeth, the
+same as the pinion's turn ÷ its leaves. A line at a mesh's period points
+at that wheel and pinion, where the amplitude can step as each tooth
+passes.
 
 - **Where they come from.** The calibre's tooth and leaf counts
   (chapter 24, Teeth and Leaves). A calibre with no counts has no mesh
   lines.
-- **How they look.** A faint, loosely dashed line, named under the plot
-  by its pinion: **Fourth Pinion Mesh**, **Third Pinion Mesh**. The
-  pointer on one says what it is: "Fourth Pinion Mesh: 6.67 s, the time
-  one tooth of the third wheel takes to pass through the fourth pinion's
-  leaves."
+- **The pointer** on one says what it is: "Fourth Pinion Mesh: 5.45 s, the
+  time one tooth of the third wheel takes to pass through the fourth
+  pinion's leaves."
 - **Left to a wheel.** A mesh within 3% of a wheel's or a ×2's period is
   left to that line while Wheel Periods is on. With Wheel Periods off,
   each mesh is marked under its own name, and the minute and hour lines
   don't show.
-- **On at first,** and one setting for this pane only, like Wheel Periods.
-  A mesh faster than the plot's shortest period isn't drawn, such as the
+- A mesh faster than the plot's shortest period isn't drawn, such as the
   escape pinion's, which is under a second.
 
 **In the picture** are the first 12 hours of the Dandong 3235 run-down
-from chapter 8. Two lines stand far above the rest, each exactly on a
-wheel's mark. The tallest is at 5 s, the escape wheel's turn (it turns
-once in twice its teeth in beats: 20 teeth at 28,800 bph give 5 s,
-15 teeth give 3.75 s). The next is at 30 s, half the fourth wheel's
-minute, with a smaller line at the minute itself. A disturbance that is
-sharp rather than smooth spreads over the **harmonics** of its period,
-a half, a third, a quarter of it, and they can stand taller than the
-period itself. So in a few seconds' look the plot points at two wheels
-of the train, the escape wheel and the fourth wheel, and at nothing in
-between.
+from chapter 8. The tallest line is at 5 s, the escape wheel's turn (it
+turns once in twice its teeth in beats: 20 teeth at 28,800 bph give 5 s,
+15 teeth give 3.75 s). It is far above the rest, so it has the dot. The
+smaller lines sit on marks too: the fourth wheel's minute and half
+minute, 45 s at the third pinion's mesh, and 4 min 17 s at the centre
+pinion's, the cycle that Cycle folds (chapter 12). The lines at 22.5 s
+and 2 min 15 s are a half and three times the 45 s. A disturbance that
+is sharp rather than smooth spreads over the **harmonics** of its
+period, a half, a third, a quarter of it.
 
-Yet no line has a dot, and the headline names only the level change at
-47 minutes (chapter 15). The plot shows each period's score before any
-line is taken out; a line is kept only if, once the stronger ones are
-taken out, it still passes the dashed line, explains at least 0.5% of
-the movement in the beat timing, and passes the correction across every
-test (chapter 9). Here the 5 s line is the tallest, so it is picked
-first, and still it is not kept: it explains under 0.5% of the beat
-timing's movement once the slow change is taken off. A tall score is
-not by itself a named line.
+The plot shows each period's score before any line is taken out. A tall
+score is not by itself a named line, nor does it say how big the swing
+is: the 5 s line is a swing of only 0.1 ms in the beat timing.
 
 ## How It Is Worked Out
 
@@ -94,9 +84,9 @@ not by itself a named line.
   once a turn scores best on eight.
 - **The strongest period is taken out and the search repeats,** so one
   fault isn't listed at several periods.
-- **A line is listed** only when it passes the dashed 1% line, explains
-  at least 0.5% of the variation, and passes Holm's correction across
-  every test (chapter 9).
+- **A line is listed** only when it passes the dashed 1% line, isn't too
+  small to matter ([M10](m10-finding-cycles.md)), and passes Holm's
+  correction across every test (chapter 9).
 - **A line matches a wheel** when their periods agree to within 1%, or to
   the take's resolution (the period squared over the take's length),
   whichever is wider.

@@ -432,6 +432,12 @@ pub fn wait_short_title(title: &str) -> Option<String> {
     (title == format!("{under} Heard")).then_some(under)
 }
 
+/// [`Wait::Settling`]'s sentence while the stand still turns, or is held by
+/// the E-STOP: the settle isn't counted down yet, so no seconds (#3975).
+pub const SETTLE_NOT_COUNTED: &str = "The figures need the watch settled in its new position: the \
+                                      settle is counted once the stand is there, or after All \
+                                      Clear.";
+
 /// The whole seconds of a settle still to come, as every countdown says
 /// them: rounded up, so it reads 1 s until the settle is over, never 0 s
 /// (#2044), but a rounding error over a whole second is that second: a
