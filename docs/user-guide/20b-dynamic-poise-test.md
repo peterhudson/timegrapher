@@ -110,7 +110,8 @@ With a test in **Compare With**, the pane shows both:
   is clear of the noise, else **Not stated**; and **Two Amplitudes**,
   whether one heavy spot fits both waves, or why they can't be compared.
 - **Plot and Dial** draw both tests at one scale, each wave with its own
-  dotted mean, and without the Fastest names, which the lines give.
+  dotted mean where its stops go evenly round, and without the Fastest
+  names, which the lines give.
 - **Info** names each test by its wind ("Full wind at 280° against let
   down at 171°") and gives the whole answer: the bound on any part that doesn't
   follow the amplitude, and, where one heavy spot doesn't explain both,

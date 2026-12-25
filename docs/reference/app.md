@@ -1781,8 +1781,8 @@ spot's rows' place and on their edge, core's two rows, `Comparison::heavy_rows`:
 heavy spot fits both waves", "one heavy spot does not fit both waves", or
 "can't compare: " and why); the plot and
 the dial draw both at one scale (`poise_picture::scale_of`), each wave
-with its own dotted mean, and without the Fastest names, which the lines
-give; with two tests, each mean's name keeps off both waves' lines and
+with its own dotted mean where its stops go evenly round, and without the
+Fastest names, which the lines give; with two tests, each mean's name keeps off both waves' lines and
 fastest lines too. Info's third paragraph is core's whole
 `Comparison::text`, after this test's fit and the 219.5° note. Core
 names each test by its hours since full wind where given, else the

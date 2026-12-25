@@ -2285,19 +2285,32 @@ fn poise_stops_in_recordings_of_their_own_name_their_own_length() {
     }
 }
 
-/// Of recordings of different lengths the shortest is the one that needs
-/// the readings: one long one doesn't stand for the others (#2963).
+/// Recordings of different lengths, or holding different numbers of
+/// stops, are told the length that serves the stop most alone, whichever
+/// recording holds the fewest readings (#2963; Felix 88 on 7 and 1).
 #[test]
-fn a_long_recording_does_not_shorten_the_length_the_others_need() {
-    let (long, short) = Position::UPRIGHT.split_at(1);
-    let mut rows = rows_of_take(400.0, 0.0, long);
-    rows.extend(short.chunks(1).flat_map(|p| rows_of_take(60.0, 0.0, p)));
-    let read = rows
-        .iter()
-        .filter_map(|r| Some((r.position, r.measurement.as_ref()?)));
-    let fit = timegrapher_core::poise::shown_fit(read).expect("eight stops fit");
-    let pool = fit.rate_pool.expect("the reason");
-    assert_eq!((pool.share, pool.stop_s), (1, 305.0), "{}", fit.text);
+fn unlike_recordings_name_the_length_the_stop_most_alone_needs() {
+    let share = |first: usize, first_s: f64, in_take: usize, rest_s: f64| {
+        let (a, b) = Position::UPRIGHT.split_at(first);
+        let mut rows = rows_of_take(first_s, 0.0, a);
+        rows.extend(b.chunks(in_take).flat_map(|p| rows_of_take(rest_s, 0.0, p)));
+        let read = rows
+            .iter()
+            .filter_map(|r| Some((r.position, r.measurement.as_ref()?)));
+        let fit = timegrapher_core::poise::shown_fit(read).expect("eight stops fit");
+        let pool = fit.rate_pool.expect("the reason");
+        (pool.values, pool.share, pool.stop_s)
+    };
+    // One long, seven short, each its own.
+    let (_, alone, length) = share(1, 400.0, 1, 60.0);
+    assert_eq!((alone, length), (1, 305.0));
+    // Seven in one and the eighth alone: the eighth's readings the fewer,
+    // then the seven's.
+    let (eighth, alone, length) = share(7, 45.0, 1, 200.0);
+    assert_eq!((alone, length), (1, 305.0));
+    let (seven, alone, length) = share(7, 30.0, 1, 200.0);
+    assert_eq!((alone, length), (1, 305.0));
+    assert!(seven < eighth, "{seven} {eighth}");
 }
 
 /// Stops that start off the 5 s window grid, as a live test's do, hold one

@@ -325,7 +325,7 @@ pub struct ShortPool {
     pub values: usize,
     pub needed: usize,
     pub stops: usize,
-    /// How many of the stops share a recording, and so its pool.
+    /// The fewest stops that share a recording, and so its pool.
     pub share: usize,
     pub stop_s: f64,
     /// The fewest any one stop holds.
@@ -350,32 +350,40 @@ impl ShortPool {
         measurements: impl IntoIterator<Item = &'a crate::session::Measurement>,
     ) -> Option<Self> {
         use crate::confidence::{rate_value_count, NoPm, MIN_NOISE_VALUES};
-        let (mut windows, mut stops, mut short, mut few) = (0, 0, false, false);
-        let (mut values, mut fewest) = (usize::MAX, usize::MAX);
+        let (mut short, mut few, mut fewest) = (false, false, usize::MAX);
+        // Each stop's readings in its pool, and its own windows.
+        let mut held: Vec<(usize, usize)> = Vec::new();
         for m in measurements {
-            values = values.min(m.confidence.map_or(0, |c| c.rate_pool_values));
-            let rate = m.confidence.map(|c| c.rate);
-            match rate.map(|r| (r.se, r.no_pm)) {
+            match m.confidence.map(|c| c.rate).map(|r| (r.se, r.no_pm)) {
                 Some((Some(_), _)) => {}
                 Some((None, Some(NoPm::PoolShort))) => short = true,
                 Some((None, Some(NoPm::TooFew))) => few = true,
                 _ => return None,
             }
-            windows += m.coverage.rate.windows_used;
-            fewest = fewest.min(rate_value_count(m.coverage.rate.windows_used));
-            stops += 1;
+            let windows = m.coverage.rate.windows_used;
+            held.push((m.confidence.map_or(0, |c| c.rate_pool_values), windows));
+            fewest = fewest.min(rate_value_count(windows));
         }
         // The pool takes every other window of the stops' windows in
         // turn, across one stop's end into the next's (Norm on #2041), so
         // its count is its own, and each stop needs the windows for its own
         // least and its share of the pool's, wherever it falls on their
         // grid. The pool is a recording's own: stops measured in recordings
-        // of their own don't fill it together (#2963, Norm).
+        // of their own don't fill it together (#2963, Norm). Stops of one
+        // recording carry one count, so those with a count are read
+        // together, and the length is what the stops sharing least need.
         if !(short || few) {
             return None;
         }
-        let share = (stops * values) as f64 / rate_value_count(windows) as f64;
-        let share = (share.round() as usize).clamp(1, stops);
+        let stops = held.len();
+        let values = held.iter().map(|h| h.0).min()?;
+        let sharing = |values: usize| {
+            let alike = held.iter().filter(|h| h.0 == values);
+            let (n, windows) = alike.fold((0, 0), |(n, w), h| (n + 1, w + h.1));
+            let share = (n * values) as f64 / rate_value_count(windows) as f64;
+            (share.round() as usize).clamp(1, n)
+        };
+        let share = held.iter().map(|h| sharing(h.0)).min()?;
         Some(ShortPool {
             values,
             needed: MIN_NOISE_VALUES,
