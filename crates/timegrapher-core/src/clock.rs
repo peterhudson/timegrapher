@@ -92,6 +92,11 @@ pub struct ClockFit {
     /// rule.
     #[serde(skip)]
     judged: bool,
+    /// The log's last entry before a step too small to be one of the log's
+    /// breaks on its own ([`small_step`]), where one was found: a listed
+    /// break there is still placed as one the log missed.
+    #[serde(skip)]
+    small_after: Option<f64>,
     /// Knots of the mapping: audio seconds and true seconds, both from the
     /// first entry's values.
     #[serde(skip)]
@@ -420,6 +425,54 @@ fn take_out_offsets(p: &mut [(f64, f64)], gaps: &mut [Break]) {
     }
 }
 
+/// The steps in `p`: those forward, which are breaks (with `at`,
+/// [`breaks::from_clock_at`]), those back ([`breaks::steps_back`]), and with
+/// `small`, one too small for either ([`small_step`]), which is in the one
+/// or the other too: up, sound may be missing there, as at a glitch.
+fn steps_of(p: &[Entry], at: &[f64], small: bool) -> (Vec<Break>, Vec<Break>, Option<Break>) {
+    let mut gaps = breaks::from_clock_at(p, at);
+    let mut back = breaks::steps_back(p, &gaps);
+    let steps: Vec<Break> = gaps.iter().chain(&back).copied().collect();
+    let small = small.then(|| small_step(p, &steps)).flatten();
+    match small {
+        Some(s) if s.gap_s > 0.0 => {
+            gaps.push(s);
+            gaps.sort_by(|a, b| a.audio_s.total_cmp(&b.audio_s));
+        }
+        Some(s) => back.push(s),
+        None => {}
+    }
+    (gaps, back, small)
+}
+
+/// [`take_out_offsets`] once more on the entries kept: the offsets at
+/// `steps` were set with late entries in, and moved by them (#3611).
+fn offsets_again(p: &mut [Entry], steps: &mut [Break]) {
+    let mut rest = steps.to_vec();
+    rest.iter_mut().for_each(|s| s.gap_s = 0.0);
+    take_out_offsets(p, &mut rest);
+    for (s, r) in steps.iter_mut().zip(&rest) {
+        s.gap_s += r.gap_s;
+    }
+}
+
+/// Leaves out the entries more than 5 robust SDs off the line through `p`,
+/// late ones [`breaks::late_entries`] doesn't tell. They are few: where
+/// more would go than [`MAX_DROPPED`], the log falls in groups, and the
+/// rest would claim a ± it hasn't got (#3637).
+fn leave_out_far(p: &mut Vec<Entry>) {
+    let (a, b) = line(p);
+    let res: Vec<f64> = p.iter().map(|q| q.1 - (a + b * q.0)).collect();
+    let sd = robust_sd(&res).max(1e-4);
+    let m = median(&mut res.clone());
+    let near = |r: &f64| (*r - m).abs() < 5.0 * sd;
+    let far = res.iter().filter(|r| !near(r)).count();
+    if far as f64 <= MAX_DROPPED * p.len() as f64 {
+        let mut res = res.iter();
+        p.retain(|_| near(res.next().expect("one for each entry")));
+    }
+}
+
 /// The local-fit points every 10 minutes along `p`, each from the entries
 /// within [`DRIFT_HALF_S`] of it, where there are at least three.
 fn drift_knots(p: &[(f64, f64)]) -> Vec<(f64, f64)> {
@@ -519,9 +572,123 @@ fn slope_sd_within(p: &[(f64, f64)], gaps: &[Break], b: f64) -> f64 {
     }
 }
 
+/// The smallest step [`small_step`] takes for one, seconds.
+const SMALL_STEP_S: f64 = 0.03;
+/// And the smallest in the log's own scatter, one entry's.
+const SMALL_STEP_SCATTERS: f64 = 6.0;
+
+/// The one step in `p` (sorted, late entries left out) too small for
+/// [`breaks::from_clock_at`] and [`breaks::steps_back`] (under
+/// [`breaks::MIN_GAP_S`]), at the first entry after it: sound lost with
+/// nothing told, or the system clock set a little (below zero: back).
+/// Fitted across, it reads as the card's own error, up to 1.5 times the
+/// step over the span, with a ± that doesn't show it (Norm 262's ruling on
+/// #4040). A step is tried at each entry of each stretch between `steps`,
+/// with one slope throughout, and the place that leaves the least scatter
+/// is kept, if [`breaks::HELD_ENTRIES`] or more lie either side of it. It
+/// counts from [`SMALL_STEP_S`] and [`SMALL_STEP_SCATTERS`] up, the scatter
+/// from neighbours' differences so the step doesn't widen it, and only
+/// where the entries next to it show half of it too: a slow drift of the
+/// card bends the line with no step anywhere. Where another is found once
+/// it is out, neither counts: a log whose times jump back every few minutes
+/// (corpus take `ym42_DD_30min`) is right only over many of its jumps.
+fn small_step(p: &[Entry], steps: &[Break]) -> Option<Break> {
+    let found = one_small_step(p, steps)?;
+    let mut out = steps.to_vec();
+    out.push(found);
+    one_small_step(p, &out).is_none().then_some(found)
+}
+
+/// [`small_step`], with no look for another.
+fn one_small_step(p: &[Entry], steps: &[Break]) -> Option<Break> {
+    const SIDE: usize = breaks::HELD_ENTRIES;
+    let n = p.len();
+    if n < 2 * SIDE {
+        return None;
+    }
+    let mid = p.iter().map(|q| q.0).sum::<f64>() / n as f64;
+    let off: Vec<Entry> = p.iter().map(|q| (q.0 - mid, q.1 - q.0)).collect();
+    let apart: Vec<f64> = off.windows(2).map(|w| w[1].1 - w[0].1).collect();
+    let least = (SMALL_STEP_SCATTERS * crate::dsp::robust_sd_from_steps(&apart)).max(SMALL_STEP_S);
+    // Running sums of 1, x, y, xx, xy and yy, for any stretch's own.
+    let mut sums = vec![[0.0; 6]];
+    for &(x, y) in &off {
+        let mut s = sums[sums.len() - 1];
+        for (s, v) in s.iter_mut().zip([1.0, x, y, x * x, x * y, y * y]) {
+            *s += v;
+        }
+        sums.push(s);
+    }
+    let over =
+        |a: usize, b: usize| -> [f64; 6] { std::array::from_fn(|k| sums[b][k] - sums[a][k]) };
+    // A stretch's xx, xy and yy about its own means.
+    let own = |a: usize, b: usize| {
+        let [n, x, y, xx, xy, yy] = over(a, b);
+        [xx - x * x / n, xy - x * y / n, yy - y * y / n]
+    };
+    let mut ends: Vec<usize> = steps
+        .iter()
+        .map(|g| p.partition_point(|q| q.0 < g.audio_s))
+        .chain([0, n])
+        .collect();
+    ends.sort_unstable();
+    ends.dedup();
+    let stretches: Vec<(usize, usize)> = ends.windows(2).map(|w| (w[0], w[1])).collect();
+    let mut all = [0.0; 3];
+    for &(a, b) in &stretches {
+        all = std::array::from_fn(|k| all[k] + own(a, b)[k]);
+    }
+    let mut best: Option<(f64, f64, usize, (usize, usize))> = None;
+    for &(a, b) in &stretches {
+        let whole = own(a, b);
+        for i in a + 2..b.saturating_sub(1) {
+            let (l, r) = (own(a, i), own(i, b));
+            let [xx, xy, yy]: [f64; 3] = std::array::from_fn(|k| all[k] - whole[k] + l[k] + r[k]);
+            let left = yy - xy * xy / xx;
+            if xx > 0.0 && best.is_none_or(|b| left < b.0) {
+                best = Some((left, xy / xx, i, (a, b)));
+            }
+        }
+    }
+    let (_, slope, i, (a, b)) = best?;
+    // Nearer an end the place is tried, so the step isn't put further in,
+    // but too few entries show it.
+    if i - a < SIDE || b - i < SIDE {
+        return None;
+    }
+    let gap_s = {
+        let level = |a, b| {
+            let [n, x, y, ..] = over(a, b);
+            (y - slope * x) / n
+        };
+        level(i, b) - level(a, i)
+    };
+    // Medians, so one entry late alone next to the place is no step.
+    let near = {
+        let level = |a: usize, b: usize| {
+            median(
+                &mut off[a..b]
+                    .iter()
+                    .map(|&(x, y)| y - slope * x)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        level(i, b.min(i + NEAR_STEP)) - level(a.max(i.saturating_sub(NEAR_STEP)), i)
+    };
+    (gap_s.abs() >= least && near * gap_s.signum() >= 0.5 * gap_s.abs()).then_some(Break {
+        audio_s: p[i].0,
+        gap_s,
+    })
+}
+
+/// How many entries either side of a step show it in [`small_step`].
+const NEAR_STEP: usize = 2 * breaks::HELD_ENTRIES;
+
 /// Two log entries closer than this, in audio seconds, either side of a
-/// step are the recorder's pair at a pause (its lines are otherwise 10 s
-/// apart): a capture block is far shorter.
+/// step are the recorder's pair at a pause: a capture block is far
+/// shorter. Two of its regular lines can lie as close, the last block of
+/// one 10 s and the first of the next (#3923); a step between them is
+/// placed at the first, nearer where it fell.
 pub const PAUSE_PAIR_S: f64 = 1.0;
 
 /// Longest span of audio a clock log may cover, seconds: a month, past
@@ -541,11 +708,14 @@ impl ClockFit {
     /// Fit `(audio_s, true_s)` pairs. Entries more than 5 robust SDs off a
     /// first straight-line fit are dropped (a timestamp taken late because
     /// the logger was descheduled), unless they are more than
-    /// [`MAX_DROPPED`] of the log: then all are kept. Runs over four hours are mapped with
-    /// local line fits over two hours, every ten minutes, so slow
-    /// temperature drift of the crystal is followed.
+    /// [`MAX_DROPPED`] of the log: then all are kept. Each stretch either
+    /// side of a step has its own offset, down to one step under
+    /// [`breaks::MIN_GAP_S`] (from 30 ms, #4040); a step forward is a break.
+    /// Runs over four hours are mapped with local line fits over two hours,
+    /// every ten minutes, so slow temperature drift of the crystal is
+    /// followed.
     pub fn new(pairs: &[(f64, f64)]) -> Result<ClockFit, ClockError> {
-        Self::fit_at(pairs, &[], &[])
+        Self::fit_at(pairs, &[], &[], true)
     }
 
     /// [`ClockFit::new`] for correcting rates: the clock error is applied
@@ -701,7 +871,14 @@ impl ClockFit {
     /// with that gap, so the step neither bends the rate nor frees a
     /// stretch's offset. A late entry ([`breaks::late_entries`]) is left
     /// out, but a break the log shows at one stays there.
-    fn fit_at(pairs: &[(f64, f64)], at: &[f64], known: &[Break]) -> Result<ClockFit, ClockError> {
+    /// With `small`, one step under [`breaks::MIN_GAP_S`] is looked for too
+    /// ([`small_step`]).
+    fn fit_at(
+        pairs: &[(f64, f64)],
+        at: &[f64],
+        known: &[Break],
+        small: bool,
+    ) -> Result<ClockFit, ClockError> {
         let (mut p, origin) = from_origin(pairs)?;
         let ran_s = p[p.len() - 1].1;
         let stepped = |x: f64| -> f64 {
@@ -730,8 +907,8 @@ impl ClockFit {
         // after it have their own offset too, but it is no break, as the
         // sound and true time ran on (#3406).
         let at: Vec<f64> = at.iter().map(|a| a - origin.0).collect();
-        let mut gaps: Vec<Break> = breaks::from_clock_at(&p, &at);
-        let back = breaks::steps_back(&p, &gaps);
+        let (mut gaps, back, small) = steps_of(&p, &at, small);
+        let small_at = small.and_then(|s| gaps.iter().position(|g| g.audio_s == s.audio_s));
         let entry_before = entries_before(&mut gaps, &entries, &at, origin.0);
         if ran_s - back.iter().map(|b| b.gap_s).sum::<f64>() <= 0.0 {
             return Err(ClockError::NotIncreasing);
@@ -741,26 +918,12 @@ impl ClockFit {
         if !steps.is_empty() {
             take_out_offsets(&mut p, &mut steps);
         }
-        let total = p.len();
-        let (a, b) = line(&p);
-        let res: Vec<f64> = p.iter().map(|q| q.1 - (a + b * q.0)).collect();
-        let sd = robust_sd(&res).max(1e-4);
-        let mut med = res.clone();
-        let m = median(&mut med);
-        let near = |r: &f64| (*r - m).abs() < 5.0 * sd;
-        // Late entries are few. Where more would go, the log falls in
-        // groups, and the rest would claim a ± it hasn't got (#3637).
-        let far = res.iter().filter(|r| !near(r)).count();
-        if far as f64 <= MAX_DROPPED * total as f64 {
-            p = p
-                .into_iter()
-                .zip(&res)
-                .filter(|(_, r)| near(r))
-                .map(|(q, _)| q)
-                .collect();
-        }
+        leave_out_far(&mut p);
         if p.len() < 3 {
             return Err(ClockError::TooFewPoints(p.len()));
+        }
+        if !steps.is_empty() {
+            offsets_again(&mut p, &mut steps);
         }
         let (a, b, mut b_sd) = line_sd(&p);
         if !steps.is_empty() {
@@ -795,9 +958,11 @@ impl ClockFit {
             entry_before,
             entries: pairs.to_vec(),
             judged: false,
+            small_after: None,
             knots,
             origin,
         };
+        fit.small_after = small_at.map(|i| fit.entry_before[i]);
         let ss: f64 = p
             .iter()
             .map(|q| {
@@ -867,6 +1032,7 @@ impl ClockFit {
             entry_before: Vec::new(),
             entries: Vec::new(),
             judged: false,
+            small_after: None,
             knots: vec![(0.0, 0.0), (d, d * b)],
             origin: (0.0, 0.0),
         }
@@ -936,7 +1102,10 @@ impl ClockFit {
             .iter()
             .filter(|l| l.gap_s.abs() < breaks::MIN_GAP_S)
             .filter(|l| {
-                !self.breaks.iter().zip(&self.entry_before).any(|(b, &e)| {
+                let found = self.breaks.iter().zip(&self.entry_before);
+                // One found as a small step alone is still to be placed.
+                let mut found = found.filter(|(_, &e)| Some(e) != self.small_after);
+                !found.any(|(b, &e)| {
                     let end = self.entry_after(e).max(b.audio_s);
                     l.audio_s > e - 1e-6
                         && l.audio_s <= end
@@ -953,10 +1122,12 @@ impl ClockFit {
             // first after the log's last entry before its step. A listed
             // gap the log is too coarse to show (#2605) is a known step
             // (#2613); one of no known length frees the offset after it.
-            let mut at: Vec<f64> = self.entry_before.clone();
+            // The small step is looked for again, with these in.
+            let mut at = self.entry_before.clone();
+            at.retain(|&e| Some(e) != self.small_after);
             at.extend(&missed);
             known.sort_by(|a, b| a.audio_s.total_cmp(&b.audio_s));
-            if let Ok(f) = Self::fit_at(&self.entries, &at, &known) {
+            if let Ok(f) = Self::fit_at(&self.entries, &at, &known, true) {
                 let usb = self.withheld.filter(|w| w.reason == "usb_lines");
                 let (judged, ppm) = (self.judged, self.ppm);
                 let correction_ppm = self.correction_ppm;
@@ -1202,9 +1373,11 @@ impl ClockTracker {
         self.frames as f64 / self.fs
     }
 
-    /// The fit so far; `None` until there are a few seconds of entries.
+    /// The fit so far; `None` until there are a few seconds of entries. A
+    /// step under [`breaks::MIN_GAP_S`] isn't looked for while the sound
+    /// still comes (#4040).
     pub fn fit(&self) -> Option<ClockFit> {
-        ClockFit::new(&self.pairs).ok()
+        ClockFit::fit_at(&self.pairs, &[], &[], false).ok()
     }
 }
 
@@ -1592,6 +1765,227 @@ mod tests {
             .collect()
     }
 
+    /// A made-up log of a card 20 ppm slow, an entry every 10 s
+    /// taken up to 30 ms late, one in 100 much later, and the system time
+    /// `step_s` ahead from `at_s` on.
+    fn stepped_log(span_s: f64, step_s: f64, at_s: f64, seed: u64) -> Vec<Entry> {
+        let mut rng = Rng::new(seed);
+        (0..=(span_s / 10.0) as usize)
+            .map(|i| {
+                let audio = i as f64 * 10.0;
+                let spike = if rng.next_f64() < 0.01 { 0.2 } else { 0.0 };
+                let late = 0.03 * rng.next_f64() + spike;
+                let step = if audio >= at_s { step_s } else { 0.0 };
+                (audio, 1.7e9 + audio * card_scale(-20.0) + step + late)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_late_line_near_a_pause_is_covered_by_the_fits_sd() {
+        // #3611: a perfect card, an hour, 2 ms of jitter, a pause or the
+        // system clock set back at 30 min, and one late line. Read as much
+        // as 17.7 ± 0.9 ppm out.
+        for step_s in [100.0, -100.0] {
+            for (late_s, at_min) in [
+                (0.0, 25.0),
+                (2.0, 10.0),
+                (2.0, 25.0),
+                (2.0, 29.17),
+                (0.5, 29.17),
+            ] {
+                let mut pairs = noisy_log(361, 10.0, 0.0, 0.002, 180, step_s, 3);
+                pairs[(at_min * 6.0) as usize].1 += late_s;
+                let fit = ClockFit::for_rates(&pairs).unwrap();
+                let what = format!("{step_s} s, {late_s} s late at {at_min} min");
+                assert!(fit.corrects(), "{what}");
+                assert!(
+                    fit.ppm.abs() < 3.0 * fit.ppm_sd,
+                    "{what}: {} ± {}",
+                    fit.ppm,
+                    fit.ppm_sd
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn late_lines_near_a_pause_do_not_move_the_rate() {
+        // A 60 s pause at 15 min of 40: the late lines were left out only
+        // once each side's offset was set with them, up to 13 ppm out.
+        for seed in 1..=100 {
+            let fit = ClockFit::new(&stepped_log(2400.0, 60.0, 900.0, seed)).unwrap();
+            assert_eq!(fit.breaks.len(), 1);
+            assert!((fit.ppm + 20.0).abs() < 5.0, "seed {seed}: {}", fit.ppm);
+        }
+    }
+
+    #[test]
+    fn a_step_too_small_for_a_break_does_not_bend_the_rate() {
+        // #4040: 40 minutes with a step at 15 min. Fitted across, 0.49 s
+        // read hundreds of ppm.
+        for seed in 1..=20 {
+            for step_s in [0.0, 0.49, 0.1, -0.2] {
+                let pairs = stepped_log(2400.0, step_s, 900.0, seed);
+                let fit = ClockFit::new(&pairs).unwrap();
+                let what = format!("seed {seed}, step {step_s}: {fit:?}");
+                assert!((fit.ppm + 20.0).abs() < 5.0, "{what}");
+                // Up, sound may be missing there: a break. The system clock
+                // set back is none.
+                assert_eq!(fit.breaks.len(), (step_s > 0.0) as usize, "{what}");
+                for b in &fit.breaks {
+                    assert!((b.audio_s - 900.0).abs() <= 60.0, "{what}");
+                    assert!((b.gap_s - step_s).abs() < 0.03, "{what}");
+                }
+            }
+        }
+        // While the sound still comes, it isn't looked for.
+        let mut live = ClockTracker::new(48_000);
+        live.pairs = stepped_log(2400.0, 0.3, 900.0, 1);
+        assert!(live.fit().unwrap().breaks.is_empty());
+    }
+
+    #[test]
+    fn a_wide_scatter_shows_no_small_step() {
+        // Ten minutes with lines up to 0.1 s late.
+        for seed in 1..=40 {
+            let mut rng = Rng::new(seed);
+            let pairs: Vec<Entry> = (0..60)
+                .map(|i| {
+                    (
+                        i as f64 * 10.0,
+                        1.7e9 + i as f64 * 10.0 + 0.1 * rng.next_f64(),
+                    )
+                })
+                .collect();
+            let fit = ClockFit::new(&pairs).unwrap();
+            assert!(fit.breaks.is_empty(), "seed {seed}: {:?}", fit.breaks);
+        }
+    }
+
+    #[test]
+    fn a_step_under_30_ms_is_none() {
+        let at = |step_s| ClockFit::new(&noisy_log(241, 10.0, -20.0, 0.001, 90, step_s, 1));
+        assert!(at(0.02).unwrap().breaks.is_empty());
+        assert_eq!(at(0.04).unwrap().breaks.len(), 1);
+    }
+
+    #[test]
+    fn a_system_clock_set_slowly_is_no_step() {
+        // 0.1 s over six minutes of twenty, as time services do it.
+        let mut pairs = noisy_log(120, 10.0, -20.0, 0.001, 0, 0.0, 1);
+        for q in &mut pairs {
+            q.1 += 0.1 * ((q.0 - 480.0) / 360.0).clamp(0.0, 1.0);
+        }
+        let fit = ClockFit::new(&pairs).unwrap();
+        assert!(fit.breaks.is_empty(), "{:?}", fit.breaks);
+    }
+
+    #[test]
+    fn a_listed_pause_keeps_the_small_step_elsewhere() {
+        // 0.3 s lost with nothing told at 15 min, 0.02 s listed at 30 min.
+        let mut fit = ClockFit::new(&stepped_log(2400.0, 0.3, 900.0, 1)).unwrap();
+        fit.place_breaks(&[Break {
+            audio_s: 1800.0,
+            gap_s: 0.02,
+        }]);
+        assert_eq!(fit.breaks.len(), 2, "{:?}", fit.breaks);
+        assert!((fit.breaks[0].gap_s - 0.3).abs() < 0.03, "{:?}", fit.breaks);
+    }
+
+    #[test]
+    fn late_lines_near_a_pause_do_not_move_its_length() {
+        let fit = ClockFit::new(&stepped_log(2400.0, 60.0, 900.0, 1)).unwrap();
+        assert!(
+            (fit.breaks[0].gap_s - 60.0).abs() < 0.01,
+            "{:?}",
+            fit.breaks
+        );
+    }
+
+    #[test]
+    fn a_card_that_drifts_smoothly_gains_no_step() {
+        // Seven hours, 1 to 20 ppm of drift one way or there and back, with
+        // from almost no jitter to 30 ms.
+        for ppm in [1.0, 5.0, 20.0] {
+            for (there_and_back, jitter_s) in
+                [(false, 1e-4), (false, 0.03), (true, 1e-4), (true, 0.03)]
+            {
+                let mut rng = Rng::new(5);
+                let span = 25_200.0;
+                let pairs: Vec<Entry> = (0..=2520)
+                    .map(|i| {
+                        let (x, u) = (i as f64 * 10.0, i as f64 / 2520.0);
+                        let turn = std::f64::consts::TAU;
+                        let bend = if there_and_back {
+                            (1.0 - (turn * u).cos()) / turn
+                        } else {
+                            u * u / 2.0
+                        };
+                        let late = jitter_s * rng.next_f64();
+                        (x, 1.7e9 + x + ppm * 1e-6 * span * bend + late)
+                    })
+                    .collect();
+                let fit = ClockFit::new(&pairs).unwrap();
+                let what = format!("{ppm} ppm, {there_and_back}, {jitter_s}");
+                assert!(fit.breaks.is_empty(), "{what}: {:?}", fit.breaks);
+                assert!(fit.residual_ms < 1000.0 * ppm * 1e-6 * span, "{what}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_log_that_jumps_back_every_few_minutes_has_no_one_step() {
+        // As corpus take ym42_DD_30min's: a line a minute, each some 17 ms
+        // later than the last, back by 0.1 s every 7 or 8.
+        let ms = [
+            0, 13, 29, 43, 56, 71, 85, 101, -6, 16, 36, 52, 69, 85, 101, 119, 11, 28, 44, 59, 79,
+            93, 111, 130, 22, 38, 54, 72, 90,
+        ];
+        let pairs: Vec<Entry> = (0..29)
+            .map(|i| {
+                (
+                    60.0 * i as f64,
+                    1.79e9 + 60.0 * i as f64 + ms[i] as f64 / 1e3,
+                )
+            })
+            .collect();
+        let fit = ClockFit::new(&pairs).unwrap();
+        assert!(fit.breaks.is_empty());
+        assert!((fit.ppm + 26.0).abs() < 1.0, "{}", fit.ppm);
+    }
+
+    #[test]
+    fn a_small_step_the_log_shows_is_moved_to_its_listed_break() {
+        // 0.2 s lost at 300 s, found by the log and listed: one break, at
+        // the listed second.
+        let mut fit = ClockFit::new(&short_pause_log(30)).unwrap();
+        assert_eq!(fit.breaks.len(), 1, "{:?}", fit.breaks);
+        assert!((fit.ppm + 20.0).abs() < 0.1, "ppm {}", fit.ppm);
+        for _ in 0..2 {
+            fit.place_breaks(&[Break {
+                audio_s: 300.0,
+                gap_s: 0.2,
+            }]);
+            assert_eq!(fit.breaks.len(), 1, "{:?}", fit.breaks);
+            assert!((fit.breaks[0].audio_s - 300.0).abs() < 1e-9);
+            assert!((fit.breaks[0].gap_s - 0.2).abs() < 1e-3);
+            assert!((fit.ppm + 20.0).abs() < 0.1, "ppm {}", fit.ppm);
+        }
+    }
+
+    /// A card 20 ppm slow, logged every 10 s, stopped and resumed at 300 s
+    /// with 0.2 s lost, and `after` lines from there on.
+    fn short_pause_log(after: usize) -> Vec<Entry> {
+        let k = 1.0 + 20e-6;
+        let before = (0..=30).map(|i| (i as f64 * 10.0, 0.0));
+        let after = (0..after).map(|i| (300.01 + i as f64 * 10.0, 0.2));
+        before
+            .chain(after)
+            .map(|(a, off)| (a, 1.79e9 + a * k + off))
+            .collect()
+    }
+
     #[test]
     fn a_short_noisy_log_leaves_the_rate_as_heard() {
         // As on a 42 s take: 6 entries with tens of ms of jitter, from a
@@ -1806,15 +2200,16 @@ unix_s,frames
         assert_eq!(usb.ppm, -12.0);
         assert_eq!(usb.withheld.unwrap().reason, "usb_lines");
 
-        // The other way: a 0.2 s step at 95 s leaves the first line unsure,
+        // The other way: a 0.2 s step at 165 s, too near the end for the
+        // log to show it ([`small_step`]), leaves the first line unsure,
         // and with the break listed there, of its own length or of none
         // known, the log measures its card 20 ppm slow.
-        let stepped = noisy_log(20, 10.0, -20.0, 0.0001, 9, 0.2, 3);
+        let stepped = noisy_log(20, 10.0, -20.0, 0.0001, 16, 0.2, 3);
         for gap_s in [0.0, 0.2] {
             let mut fit = ClockFit::for_rates(&stepped).unwrap();
             assert_eq!(fit.withheld.unwrap().reason, UNSURE);
             fit.place_breaks(&[Break {
-                audio_s: 95.0,
+                audio_s: 165.0,
                 gap_s,
             }]);
             assert!(fit.withheld.is_none(), "gap {gap_s}: {fit:?}");
@@ -1855,12 +2250,8 @@ unix_s,frames
     #[test]
     fn a_known_correction_rates_a_withheld_log() {
         let known = -20.0;
-        let cut = |gap_s| {
-            [Break {
-                audio_s: 95.0,
-                gap_s,
-            }]
-        };
+        let cut_at = |audio_s, gap_s| [Break { audio_s, gap_s }];
+        let cut = |gap_s| cut_at(95.0, gap_s);
         // Withheld from the first: ten seconds apart, 27 ms of jitter, and
         // a pause of 30 s.
         let short = noisy_log(12, 10.0, 0.0, 0.027, 5, 30.0, 7);
@@ -1888,12 +2279,13 @@ unix_s,frames
         assert!(fit.corrects());
         assert_eq!(fit.ppm, known);
 
-        // Withheld at first, and passing once it is in: the log's own.
-        let stepped = noisy_log(20, 10.0, 15.0, 0.0001, 9, 0.2, 3);
+        // Withheld at first, by a step too near the end for the log to show
+        // it, and passing once it is in: the log's own.
+        let stepped = noisy_log(20, 10.0, 15.0, 0.0001, 16, 0.2, 3);
         let mut fit = ClockFit::for_rates(&stepped).unwrap();
         fit.or_correction(known);
         assert_eq!(fit.ppm, known);
-        fit.place_breaks(&cut(0.2));
+        fit.place_breaks(&cut_at(165.0, 0.2));
         assert!(fit.withheld.is_none(), "{fit:?}");
         assert!((fit.ppm - 15.0).abs() < 5.0, "{fit:?}");
 
@@ -2363,20 +2755,11 @@ unix_s,frames
 
     #[test]
     fn a_short_listed_pause_does_not_bend_the_rate() {
-        // A card 20 ppm slow, logged every 10 s, stopped and resumed at
-        // 300 s with 0.2 s lost: too small a step for the log alone to call
-        // a break, so fitted straight through it bends the rate.
+        // 0.2 s lost with only 3 lines after it: too small and too near the
+        // end for the log alone to call a break, so fitted straight through
+        // it bends the rate.
         let k = 1.0 + 20e-6;
-        let mut pairs: Vec<(f64, f64)> = (0..=30)
-            .map(|i| {
-                let a = i as f64 * 10.0;
-                (a, 1.79e9 + a * k)
-            })
-            .collect();
-        pairs.extend((0..30).map(|i| {
-            let a = 300.01 + i as f64 * 10.0;
-            (a, 1.79e9 + a * k + 0.2)
-        }));
+        let pairs = short_pause_log(3);
         let mut fit = ClockFit::new(&pairs).unwrap();
         assert!(fit.breaks.is_empty());
         assert!((fit.ppm + 20.0).abs() > 100.0, "ppm {}", fit.ppm);
@@ -2392,7 +2775,7 @@ unix_s,frames
         assert!((fit.breaks[0].gap_s - 0.2).abs() < 1e-3, "{:?}", fit.breaks);
         assert!((fit.ppm + 20.0).abs() < 0.1, "ppm {}", fit.ppm);
         assert!((fit.map(200.0) - 200.0 * k).abs() < 1e-3);
-        assert!((fit.map(400.0) - (400.0 * k + 0.2)).abs() < 1e-3);
+        assert!((fit.map(315.0) - (315.0 * k + 0.2)).abs() < 1e-3);
         // A second placing finds nothing more to do.
         let again = fit.clone();
         fit.place_breaks(&[Break {
@@ -2413,7 +2796,7 @@ unix_s,frames
         let mut pairs: Vec<(f64, f64)> = (0..=15).map(|i| line(i as f64 * 10.0, 0.0)).collect();
         pairs.extend((0..15).map(|i| line(150.01 + i as f64 * 10.0, 60.0)));
         pairs.push(line(300.0, 60.0));
-        pairs.extend((0..30).map(|i| line(300.01 + i as f64 * 10.0, 60.2)));
+        pairs.extend((0..3).map(|i| line(300.01 + i as f64 * 10.0, 60.2)));
         let mut fit = ClockFit::new(&pairs).unwrap();
         assert_eq!(fit.breaks.len(), 1, "{:?}", fit.breaks);
         fit.place_breaks(&[

@@ -457,6 +457,11 @@ impl TimegrapherApp {
         // A stand turning the watch stops where it is, torque off, before
         // the app goes (#3030).
         self.bench.test.stand = None;
+        // A run keeping its analysis alone has no sound to offer back at the
+        // next start, so it is kept as a take unless let go (#4091).
+        if !answered {
+            self.kept_run_ends();
+        }
         let knew = self.saved_copy_gone();
         // A take recording into its folder takes its last seconds too.
         let streamed = self.streams();

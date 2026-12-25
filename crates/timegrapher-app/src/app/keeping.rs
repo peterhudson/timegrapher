@@ -50,6 +50,10 @@ pub(super) struct Keeping {
     /// Quitting once the save that ends a take recording into its folder
     /// is written.
     pub(super) close_after_save: bool,
+    /// The question at Quit was answered for this bench, so it isn't asked
+    /// again ([`TimegrapherApp::quit_asks_next`]): whether what it holds may
+    /// go. Not once saved, as it may hear more while others are asked about.
+    pub(super) quit_answered: Option<bool>,
     /// The recording whose sound the user said may go, by its folder, and
     /// whether its take was known gone then (#3897;
     /// [`TimegrapherApp::may_let_go`]).
@@ -87,6 +91,7 @@ impl Default for Keeping {
             stream_wait: None,
             save_said: None,
             close_after_save: false,
+            quit_answered: None,
             let_go: None,
             after_save: Vec::new(),
             no_sound: None,

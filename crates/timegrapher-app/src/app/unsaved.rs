@@ -84,9 +84,14 @@ impl KeptSound {
             let long = self
                 .duration_s
                 .map_or(String::new(), |d| format!(", {} long", length_text(d)));
+            let last = if self.partial {
+                " It holds only the last part of what was heard."
+            } else {
+                ""
+            };
             format!(
                 "Open Timegrapher stopped while \"{}\" was recording into its folder, and the \
-                 take there {lacks}. A copy with that sound is kept here{long}, {size}. Open the \
+                 take there {lacks}. A copy with that sound is kept here{long}, {size}.{last} Open the \
                  copy, move it into a folder of your own, or delete it?",
                 take_name(take)
             )

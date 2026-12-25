@@ -1,6 +1,7 @@
 //! The Power Reserve test, headless: where it runs, what it keeps and
 //! how its take is filed.
 
+use super::benches_tests::{closes, quit_answer};
 use super::listen_tests::press_in;
 use super::tests::{painted_text, queued_capture, screen, synthetic};
 use super::*;
@@ -2087,6 +2088,99 @@ fn save_leaves_a_run_that_keeps_no_sound_going_and_answers_where_it_goes() {
     app.wait_for_kept();
     assert!(!app.kept_waits());
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Quit asks about an Analysis Only run on any tab. Save ends it and keeps
+/// its take; Quit Without Saving lets it go (#4091).
+#[test]
+fn quit_asks_about_a_run_that_keeps_no_sound_on_any_tab() {
+    for (hidden, ended, press) in [
+        (true, false, "Save"),
+        (true, true, "Save"),
+        (true, false, "Quit Without Saving"),
+        (false, false, "Save"),
+    ] {
+        let (mut app, base, recording, _tx) = analysis_only_heard("ao-quit");
+        if ended {
+            app.watches_view.pick(watches_view::Picked::UNSORTED);
+            app.stop_listening();
+            assert!(app.bench.test.test_keep.is_some(), "asked where it goes");
+        }
+        let takes = app.reserve_takes_dir().unwrap();
+        app.add_station();
+        app.station_tabs_settled();
+        app.show_bench(usize::from(hidden));
+        assert!(!closes(&mut app), "{hidden}: asked");
+        assert_eq!(app.shown_at, 0, "the run's tab shows");
+        let said = app.confirm_text(None, false, false);
+        assert!(
+            said.contains(" 0:28 of analysis hasn't been saved"),
+            "{said}"
+        );
+        assert!(quit_answer(&mut app, press), "{press}: closes");
+        eframe::App::on_exit(&mut app, None);
+        if press == "Save" {
+            let take = the_take_in(&takes);
+            assert!(take.join(analysis_take::DIR).is_dir());
+            assert!(take.join(power_reserve::FILE).is_file());
+        } else {
+            assert_eq!(takes.read_dir().map_or(0, Iterator::count), 0, "let go");
+        }
+        assert!(!recording.exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// #4091, Vernon 418: an Analysis Only run that has ended but couldn't be
+/// written is asked about on another tab too, until Save writes it.
+#[test]
+fn quit_asks_about_an_analysis_that_could_not_be_written() {
+    let (mut app, base, _, _tx) = analysis_only_heard("ao-quit-fails");
+    let takes = app.reserve_takes_dir().unwrap();
+    let _ = std::fs::remove_dir_all(&takes);
+    std::fs::write(&takes, "in its place").unwrap();
+    app.stop_listening();
+    app.wait_for_kept();
+    assert!(app.kept_waits() && !app.kept_running(), "its write failed");
+    app.add_station();
+    app.station_tabs_settled();
+    app.show_bench(1);
+    assert!(!closes(&mut app));
+    assert_eq!(app.shown_at, 0);
+    assert!(!quit_answer(&mut app, "Save"), "still can't be written");
+    std::fs::remove_file(&takes).unwrap();
+    assert!(quit_answer(&mut app, "Save"), "{:?}", app.message);
+    the_take_in(&takes);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The Mac Dock's Quit and a logout can't be asked about: an Analysis Only
+/// run on any tab is kept as Stop Test keeps it (#4091).
+#[test]
+fn a_quit_that_cannot_ask_keeps_a_run_that_keeps_no_sound() {
+    for (hidden, picked, ended) in [
+        (true, true, false),
+        (false, true, false),
+        (false, false, false),
+        (true, false, true),
+    ] {
+        let (mut app, base, _, _tx) = analysis_only_heard("ao-dock");
+        if !picked {
+            app.watches_view.pick(watches_view::Picked::UNSORTED);
+        }
+        if ended {
+            app.stop_listening();
+        }
+        let takes = app.reserve_takes_dir().unwrap();
+        app.add_station();
+        app.station_tabs_settled();
+        app.show_bench(usize::from(hidden));
+        eframe::App::on_exit(&mut app, None);
+        let take = the_take_in(&takes);
+        assert!(take.join(analysis_take::DIR).is_dir());
+        assert!(take.join(power_reserve::FILE).is_file());
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
 
 /// Remove Without Saving takes the station, its analysis written or not

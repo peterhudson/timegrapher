@@ -621,6 +621,12 @@ fn sound_left_with_its_earlier_hours_gone_says_only_its_last_part_is_here() {
     let notice = kept[0].notice();
     assert!(notice.contains("Only its last part is here"), "{notice}");
     assert!(!notice.contains(" long"), "{notice}");
+    // And where the take is still there and lacks some of the sound.
+    let mut full = kept[0].clone();
+    full.streamed_to = Some(take.clone());
+    full.take_lacks = Some("lacks 0:36 of its sound".into());
+    let notice = full.notice();
+    assert!(notice.contains("It holds only the last part"), "{notice}");
     app.last_run.kept = kept;
     let ctx = theme_ctx();
     let said = delete_says(&ctx, &mut app);
@@ -1703,6 +1709,10 @@ fn a_take_that_couldnt_be_added_to_is_not_saved() {
 fn a_watches_folder_moved_while_recording_is_not_made_again() {
     let (mut app, base, take, _tx) = recording_into_its_take("root-moved", |_| {});
     let (root, away) = (base.join("Timegrapher Data"), base.join("away"));
+    // Windows moves no folder with an open file in it, as its lock is.
+    if let Ok(Some(l)) = &mut app.library {
+        l.unlock();
+    }
     std::fs::rename(&root, &away).unwrap();
     let r = app.bench.session.recorder.as_mut().unwrap();
     r.write(&silence(6, 300)).unwrap();

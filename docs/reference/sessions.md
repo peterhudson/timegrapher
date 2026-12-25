@@ -685,9 +685,10 @@ Each reading is:
   and Tock `amplitude_odd_deg`);
 - jitter, and the median and the 5th to 95th percentile of rate in 10 s
   windows: how steady the rate is. A 10 s window is used only when each
-  2 s of it holds a good beat (one the fit times from) and it reaches
-  into no cut (#1432); it needs no beat at
-  or after its end, so a stretch of exactly 10 s has one. The headline rate covers
+  2 s of it holds a good beat (one the fit times from), no two good beats
+  in it are more than 1 s apart with none between (#3936; it still counts
+  as a window the stretch could hold), and it reaches
+  into no cut (#1432); it needs no beat at or after its end, so a stretch of exactly 10 s has one. The headline rate covers
   the whole reading (each stretch between cuts, as above), the average the
   hands keep; where the rate wanders with dips (the Yacht-Master crown
   left), the 10 s median sits a few s/d above it, as tg's median reading
