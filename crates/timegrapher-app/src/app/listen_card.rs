@@ -1922,9 +1922,31 @@ impl TimegrapherApp {
     /// Seconds of settling still to come now: after a move, or in a
     /// guided test's opening settle, which no move starts. One answer for
     /// the readings, the cards, the signal and the strip (Trevor on
-    /// #2036).
+    /// #2036). Over, with no beat heard past it, once the sound is
+    /// [`timegrapher_core::clean::GAP_S`] past its end, longer than a
+    /// watch's newest beat lags the sound (#4090).
     pub(super) fn settling_left(&self) -> Option<f64> {
-        self.settle_left_at(self.latest_s())
+        let at = self.settle_asked_s();
+        let left = self.settle_left_at(at)?;
+        let silent = self.running()
+            && self.heard_s() >= at + left + timegrapher_core::clean::GAP_S
+            && self.settle_left_at(self.heard_s()).is_none();
+        (!silent).then_some(left)
+    }
+
+    /// The second the settle now is asked at: the newest beat, or, while
+    /// listening, the start of a settle begun since it (#3816, #4090).
+    pub(super) fn settle_asked_s(&self) -> f64 {
+        let latest = self.latest_s();
+        if !self.running() {
+            return latest;
+        }
+        let move_s = self.bench.session.settles().last().map(|s| s.0);
+        let turn_s = self.cycle_settles(self.heard_s()).last().map(|s| s.0);
+        [move_s, turn_s]
+            .into_iter()
+            .flatten()
+            .fold(latest, f64::max)
     }
 
     /// When stopped inside the settle after a move: when that move was,

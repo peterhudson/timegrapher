@@ -2118,8 +2118,9 @@ impl TimegrapherApp {
         if let Some(at) = self.stopped_in_settle() {
             return Some(live.reading_at(at.next_down(), average));
         }
-        // Nothing is read while the watch settles after a move.
-        if self.settling_left().is_some() {
+        // Nothing is read while the watch settles after a move, nor of its
+        // beats from then once it falls silent (#4090).
+        if self.settle_left_at(self.settle_asked_s()).is_some() {
             return None;
         }
         let reading = if !self.running() {
