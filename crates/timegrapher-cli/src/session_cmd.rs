@@ -521,12 +521,7 @@ pub(crate) fn take_of(
     lift: Option<f64>,
     calibre: Option<String>,
 ) -> Option<serde_json::Value> {
-    let dir = file.parent()?;
-    let dir = if dir.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        dir
-    };
+    let dir = timegrapher_core::take_path::folder(file)?;
     let session_file = dir.join(take::MANIFEST);
     if !session_file.is_file() {
         return None;
@@ -543,10 +538,7 @@ pub(crate) fn take_of(
 /// entries naming the file, and the folder they are read from: none when
 /// there is no session file or no entry names the file.
 pub(crate) fn listing_of(file: &Path) -> Result<Option<(Manifest, PathBuf)>, String> {
-    let dir = match file.parent() {
-        Some(d) if !d.as_os_str().is_empty() => d,
-        _ => Path::new("."),
-    };
+    let dir = timegrapher_core::take_path::folder(file).unwrap_or(file);
     let session_file = dir.join(take::MANIFEST);
     if !session_file.is_file() {
         return Ok(None);

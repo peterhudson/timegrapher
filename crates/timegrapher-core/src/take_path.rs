@@ -11,9 +11,15 @@ use crate::session::{Manifest, RecordingEntry};
 use crate::take::MANIFEST;
 
 /// The folder a path's take would be in: the path itself when it is a
-/// folder, else the folder the file is in.
+/// folder, else the folder the file is in, which is `.` for a bare file
+/// name (#4044).
 pub fn folder(path: &Path) -> Option<&Path> {
-    path.is_dir().then_some(path).or_else(|| path.parent())
+    if path.is_dir() {
+        return Some(path);
+    }
+    let dir = path.parent()?;
+    let bare = dir.as_os_str().is_empty();
+    Some(if bare { Path::new(".") } else { dir })
 }
 
 /// The session file in `path`'s take folder ([`folder`]), parsed and with
@@ -94,7 +100,7 @@ pub fn lists(dir: &Path, file: &str, path: &Path) -> bool {
             && recordings_in(path).is_ok_and(|files| files.iter().any(|p| same(p, &named))))
         || (!path.is_dir()
             && named.is_dir()
-            && path.parent().is_some_and(|p| same(p, &named))
+            && folder(path).is_some_and(|p| same(p, &named))
             && recordings_in(&named).is_ok_and(|f| f.len() == 1 && same(&f[0], path)))
 }
 
