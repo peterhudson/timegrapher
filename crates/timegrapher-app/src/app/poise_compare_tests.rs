@@ -874,5 +874,10 @@ fn a_test_compared_with_shows_no_position_after_an_hour_gone() {
         .filter_map(|r| Some((r.position.common(), r.measurement.rate_s_per_day?.round())))
         .collect();
     assert_eq!(rates, [("CU", 5.0)]);
+    // Its results read again, as a moved test's row in Watches is: why not.
+    let m = library::manifest_of(&dir).unwrap();
+    let settings = library::own_settings(&m).unwrap();
+    let why = crate::app::test_read::read_saved(&dir, &m, &settings).err();
+    assert!(why.is_some_and(|w| w.contains("sound is gone before this position's end")));
     let _ = std::fs::remove_dir_all(&base);
 }

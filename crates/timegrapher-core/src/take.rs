@@ -430,7 +430,10 @@ impl std::fmt::Display for NoReading {
             NoReading::Slipped(why) => write!(f, "{}", why.text()),
             NoReading::BeforeRun => write!(f, "before the run began"),
             NoReading::SoundGone => {
-                write!(f, "some of the take's sound, before it or in it, is gone")
+                write!(
+                    f,
+                    "some of the take's sound is gone before this position's end"
+                )
             }
         }
     }

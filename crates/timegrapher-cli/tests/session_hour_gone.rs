@@ -58,7 +58,7 @@ fn a_position_after_an_hour_gone_is_left_out() {
         .collect();
     assert_eq!(
         left,
-        ["some of the take's sound, before it or in it, is gone"; 2]
+        ["some of the take's sound is gone before this position's end"; 2]
     );
     let folder = dir.join("out");
     let long = ["long", "--out", folder.to_str().unwrap()];
