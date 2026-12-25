@@ -455,6 +455,31 @@ fn first_beat(
     Ok(first.map(|t| from + n(t)))
 }
 
+/// Where to read a watch from, samples: just before its first beat, in the
+/// sound from `stretch` to `to`, at the rate `cfg` sets, where it beats at
+/// `since`.
+fn starts_at(
+    feed: Feed,
+    (stretch, since, to): Sound,
+    (bph, sample_rate): (u32, u32),
+    cfg: &StreamConfig,
+) -> Result<usize, AudioError> {
+    let n = |s: f64| (s * f64::from(sample_rate)) as usize;
+    let live = crate::live::LiveConfig::default();
+    // Back a window at a time while the watch beats from the very start:
+    // the lock can come later than its first beat.
+    let (mut from, mut first) = (since, since);
+    while let Some(at) = first_beat(feed, (from, to), (bph, sample_rate), cfg)? {
+        first = at;
+        if from == stretch || at - from > n(live.update_s) {
+            break;
+        }
+        from = from.saturating_sub(n(live.window_s)).max(stretch);
+    }
+    let onset = first.saturating_sub(n(crate::beats::ONSET_LEAD_S));
+    Ok(onset.max(stretch))
+}
+
 /// The watch heard at `bph` in the sound locked on to at it, by the usual
 /// verdict for [`SHORT_SPAN_S`] or more, from its first beat to its last.
 fn watch_in(
@@ -465,21 +490,8 @@ fn watch_in(
 ) -> Result<Option<OtherRate>, AudioError> {
     let mut at_rate = cfg.clone();
     at_rate.analysis.bph = Some(bph);
-    let n = |s: f64| (s * f64::from(sample_rate)) as usize;
-    let live = crate::live::LiveConfig::default();
-    // Back a window at a time while the watch beats from the very start:
-    // the lock can come later than its first beat.
-    let (mut from, mut first) = (since, since);
-    while let Some(at) = first_beat(feed, (from, to), (bph, sample_rate), &at_rate)? {
-        first = at;
-        if from == stretch || at - from > n(live.update_s) {
-            break;
-        }
-        from = from.saturating_sub(n(live.window_s)).max(stretch);
-    }
-    let from = first
-        .saturating_sub(n(crate::beats::ONSET_LEAD_S))
-        .max(stretch);
+    let sound = (stretch, since, to);
+    let from = starts_at(feed, sound, (bph, sample_rate), &at_rate)?;
     let log = stream::analyze_span(feed, (from, to), sample_rate, &at_rate)?;
     let beating = beating(&log.beats);
     let (Some(first), Some(last)) = (beating.first(), beating.last()) else {
@@ -498,13 +510,17 @@ fn watch_in(
     }))
 }
 
+/// Reads a recording's sound from a sample on, as a recording of its own.
+pub(crate) type ReadFrom<'a> = &'a dyn Fn(usize, &StreamConfig) -> Result<BeatLog, AudioError>;
+
 /// Finds in `log`, `feed`'s sound read with `cfg`, each stretch another watch
 /// is heard in at another beat rate ([`find`]), and leaves it out
-/// ([`leave_out`]).
+/// ([`read_own`]).
 pub(crate) fn find_and_leave_out(
     log: &mut BeatLog,
     cfg: &StreamConfig,
     feed: Feed,
+    read_from: ReadFrom,
 ) -> Result<(), AudioError> {
     if log.bph == 0 || log.rate_guessed {
         return Ok(());
@@ -517,6 +533,42 @@ pub(crate) fn find_and_leave_out(
         sample_rate: log.sample_rate,
     };
     let others = find(&read, cfg, feed)?;
+    read_own(log, cfg, others, feed, read_from)
+}
+
+/// Leaves `others` out of `log` ([`leave_out`]). Where one of them ends before
+/// the first beat heard of the take's own watch, the sound is read again at
+/// the same rate from where that watch starts after the last such end
+/// ([`starts_at`]). A read keeps the shape of the first beats it locks on to,
+/// and timed on another watch's, a co-axial read up to 7 s/d and 1.5 ms of
+/// beat error out (Norm 268 on #3702).
+pub(crate) fn read_own(
+    log: &mut BeatLog,
+    cfg: &StreamConfig,
+    others: Vec<OtherRate>,
+    feed: Feed,
+    read_from: ReadFrom,
+) -> Result<(), AudioError> {
+    let own = beating(&log.beats).first().map_or(0.0, |b| b.0);
+    let before = others.iter().map(|o| o.to_s).filter(|&t| t <= own);
+    if let Some(end_s) = before.reduce(f64::max) {
+        let mut cfg = cfg.clone();
+        cfg.analysis.bph = Some(log.bph);
+        let fs = f64::from(log.sample_rate);
+        let at = |t: f64| (t * fs).round() as usize;
+        let sound = (at(end_s), at(own), at(log.duration_s));
+        let start = starts_at(feed, sound, (log.bph, log.sample_rate), &cfg)?;
+        // On the grid its sound is judged on, so those answers keep their
+        // places.
+        let every = crate::sound_answers::ANSWER_EVERY_S;
+        let from_s = (start as f64 / fs / every).floor() * every;
+        let from_s = from_s.max((end_s / every).ceil() * every);
+        let mut again = read_from(at(from_s), &cfg)?;
+        again.start_at(from_s);
+        again.duration_s = log.duration_s;
+        again.clipped_samples = log.clipped_samples;
+        *log = again;
+    }
     leave_out(log, others);
     Ok(())
 }

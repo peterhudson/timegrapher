@@ -220,8 +220,10 @@ pub(crate) fn measure_from_lead_joined(
     read: &[(f64, f64)],
     counted_from: f64,
 ) -> Measurement {
-    // Another watch's part is no lead of noise: left out as masks are.
-    let cut = super::with_holes(masked, &crate::other_rate::spans(&log.other_rates));
+    // Another watch's part is no lead of noise: left out as masks are, and
+    // not counted in one (#3702).
+    let others = crate::other_rate::spans(&log.other_rates);
+    let cut = super::with_holes(masked, &others);
     let lead = lead_s(log, clock, breaks, &cut, from_s, to_s);
     let mut m = measure_reading_joined(
         log,
@@ -232,7 +234,9 @@ pub(crate) fn measure_from_lead_joined(
         read,
     );
     if let Some(t) = lead {
-        let seconds = t - counted_from;
+        let before = crate::other_rate::within(&log.other_rates, masked, (from_s, t));
+        m.name_other_rates(&before);
+        let seconds = t - counted_from - masked_within(&others, counted_from, t);
         crate::measure::add(
             &mut m.caveats,
             crate::measure::Caveat::LeadLeftOut { seconds },
