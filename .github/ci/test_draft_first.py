@@ -115,10 +115,9 @@ class DraftRule(unittest.TestCase):
         # A job with `needs:` is made only when what it needs ends. If it
         # were skipped under its own name on the draft run, that "skipped"
         # would stand for it, and read as passing, until then. A skipped
-        # matrix job takes its unexpanded name instead. Only quick, which
-        # is no required check, may skip under its own name.
+        # matrix job takes its unexpanded name instead.
         for name, text in jobs().items():
-            if name != "quick" and re.search(r"(?m)^    needs: ", text):
+            if re.search(r"(?m)^    needs: ", text):
                 job_name = re.search(r"(?m)^    name: (.*)$", text).group(1)
                 self.assertIn("${{ matrix.", job_name, name)
                 self.assertRegex(text, r"(?m)^    strategy:\n(      .*\n)*?      matrix:\n", name)

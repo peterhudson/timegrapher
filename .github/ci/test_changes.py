@@ -151,6 +151,27 @@ class Narrow(unittest.TestCase):
             self.assertEqual(changes.plan(event, [], "mcp"),
                              {"full": "true", "pages": "false", "packages": ""})
 
+    def test_quicks_two_jobs_share_the_apps_tests_and_no_others(self):
+        def parts(changed):
+            plans = [changes.plan("pull_request", changed, part=p) for p in "12"]
+            return [(p["full"], p["partition"]) for p in plans]
+        app = [("M", "crates/timegrapher-app/src/app.rs")]
+        mcp = [("M", "crates/timegrapher-mcp/src/views.rs")]
+        core = [("M", "crates/timegrapher-core/src/live.rs")]
+        shared = [("true", "--partition slice:1/2"), ("true", "--partition slice:2/2")]
+        for changed in (app, app + mcp):
+            self.assertEqual(parts(changed), shared)
+        for changed in (mcp, core, app + core):
+            self.assertEqual(parts(changed), [("true", ""), ("false", "")])
+        self.assertEqual(parts([("M", "docs/reference/gui.md")]), [("false", ""), ("false", "")])
+        # Both parts are made, each asks for its own, and one that fails
+        # doesn't end the other.
+        quick = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        quick = quick.split("\n  quick:\n", 1)[1].split("\n  regress:\n", 1)[0]
+        self.assertIn("      fail-fast: false\n      matrix:\n        part: [1, 2]\n", quick)
+        self.assertIn("HEAD^1 HEAD --quick ${{ matrix.part }} |", quick)
+        self.assertRegex(quick, r"cargo nextest run .* \$\{\{ steps\.changes\.outputs\.partition \}\}\n")
+
     def test_narrow_crates_are_workspace_members_and_never_core_or_cli(self):
         members = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
         for crate, (packages, checks) in changes.NARROW.items():
