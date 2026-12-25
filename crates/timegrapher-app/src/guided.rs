@@ -530,6 +530,8 @@ pub struct Test {
     pub full: Option<(FullWind, f64)>,
     /// Its figures read again from its sound as saved, as it ends (#1958).
     pub saved_read: SavedRead,
+    /// What it was last read again from is its analysis alone (#2070).
+    pub from_kept: bool,
     /// When live's template built again took over (core's
     /// `LiveAnalyzer::template_switch_s`) as the positions so far were
     /// read: the beats are timed again then, so a switch since reads them
@@ -597,16 +599,13 @@ pub enum SavedRead {
     /// Finished, its figures the listening's until its take is saved and
     /// read again: as it ends, or once its masks change.
     Pending,
-    /// Being read again from its sound.
+    /// Being read again from its take.
     Reading,
     /// Read again: its figures are the take's as saved.
     Read,
     /// It couldn't be read again, and why: its figures are the
     /// listening's.
     Failed(String),
-    /// Its take was kept by Save Analysis Only, with no sound to read it
-    /// again from: its figures are the listening's (#2070).
-    NoSound,
 }
 
 impl Test {
@@ -642,6 +641,7 @@ impl Test {
             began_unix: unix_now(),
             full: None,
             saved_read: SavedRead::NotRead,
+            from_kept: false,
             read_after_switch: None,
             read_ppm: None,
             names: Default::default(),
@@ -1400,7 +1400,7 @@ impl Test {
     pub fn listened(&self) -> bool {
         matches!(
             self.saved_read,
-            SavedRead::Pending | SavedRead::Reading | SavedRead::Failed(_) | SavedRead::NoSound
+            SavedRead::Pending | SavedRead::Reading | SavedRead::Failed(_)
         )
     }
 
@@ -1428,12 +1428,6 @@ impl Test {
                 "These are the figures heard while listening: the saved take couldn't be \
                  analysed again ({why}). Opened again, the take may read differently."
             )),
-            SavedRead::NoSound => Some(
-                "These are the figures heard while listening: the take was saved without its \
-                 sound, so it couldn't be analysed again. Opened again, the take may read \
-                 differently."
-                    .to_string(),
-            ),
             SavedRead::NotRead | SavedRead::Pending | SavedRead::Read => None,
         }
     }
