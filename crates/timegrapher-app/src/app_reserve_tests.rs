@@ -3229,3 +3229,54 @@ fn results_waiting_to_be_written_follow_their_take_to_its_watch() {
     }
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// #4021: an Analysis Only test's take is read as its sound comes, at the
+/// beat rate it started with, so another isn't taken while it runs: the
+/// take opens at the rate the Bench showed. The rate Auto found can
+/// be set. No field takes a rate meanwhile, and neither the
+/// strip nor the calibre's chip asks for one: they say what to do.
+#[test]
+fn an_analysis_only_test_keeps_the_beat_rate_it_started_with() {
+    let (mut app, base, _, _tx) = analysis_only_heard("ao-rate");
+    let bph = |a: &TimegrapherApp| a.bench.recording.live.as_ref().unwrap().bph();
+    assert_eq!((app.bench.take.bph, bph(&app)), (None, Some(28_800)));
+    app.change_bph(Some(21_600));
+    assert_eq!((app.bench.take.bph, bph(&app)), (None, Some(28_800)));
+    assert_eq!(app.message.take().unwrap().0, RATE_KEPT);
+    super::typed_rate_tests::type_rate(&mut app, &super::tests::themed(), "21600");
+    assert_eq!((app.bench.take.bph, bph(&app)), (None, Some(28_800)));
+    assert!(app.message.is_none(), "no field took it: {:?}", app.message);
+    let menu = super::watch_line_tests::line_menu(&mut app, true);
+    assert_eq!(
+        menu[0], "Beat Rate: Auto 28800",
+        "nor does the narrow card's menu"
+    );
+    let mut other = app.card_reading().unwrap();
+    other.watch_heard = false;
+    other.caveats = vec![Caveat::SetRateDisagrees { heard: 21_600 }];
+    assert_eq!(app.no_watch_words(Some(&other)).1, RATE_KEPT);
+    // The chip is a Quick Listen's: a watch's calibre sets its own rate.
+    let watch = app.watches_view.watch_open.take();
+    app.bench.take.calibre = "Hangzhou HZ2B00A".into();
+    let chip = app.calibre_chips().remove(0).1;
+    assert!(chip.ends_with(RATE_KEPT), "{chip}");
+    app.bench.take.calibre.clear();
+    app.watches_view.watch_open = watch;
+    app.change_bph(Some(28_800));
+    assert_eq!(app.bench.take.bph, Some(28_800));
+    assert!(app.message.is_none(), "{:?}", app.message);
+    // Nor back to Auto, which would find it afresh.
+    app.change_bph(None);
+    assert_eq!(app.bench.take.bph, Some(28_800));
+    assert_eq!(app.message.take().unwrap().0, RATE_KEPT);
+    app.stop_listening();
+    let take = kept_take(&mut app);
+    let again = super::tests::reopened(&take);
+    assert_eq!(bph(&again), Some(28_800));
+    assert!(again.card_reading().is_some_and(|r| r.watch_heard));
+    // Ended, it is a take like any other.
+    app.change_bph(Some(21_600));
+    assert_eq!(app.bench.take.bph, Some(21_600));
+    drop((app, again));
+    let _ = std::fs::remove_dir_all(&base);
+}

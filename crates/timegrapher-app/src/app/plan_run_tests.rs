@@ -728,10 +728,17 @@ fn the_status_bar_and_title_name_the_plan_and_its_step() {
     b.app.stop_plan_at(T0 + 120.0);
 }
 
-/// A Hold Dial Up for 12 h, then the Full Wind test, then 24 Hours After
-/// (Norm 190 on #3095): run until the 24 h step is due, the Full Wind
-/// test's results kept beside its take as begun at `full_began`.
+/// [`held_full_kept`], run until the 24 h step is due.
 fn held_then_full(tag: &str, full_began: f64) -> Bench {
+    let mut b = held_full_kept(tag, full_began);
+    b.app.plan_tick_at(T0 + 24.0 * H);
+    b
+}
+
+/// A Hold Dial Up for 12 h, then the Full Wind test, then 24 Hours After
+/// (Norm 190 on #3095): run until the Full Wind test is over, its results
+/// kept beside its take as begun at `full_began`.
+fn held_full_kept(tag: &str, full_began: f64) -> Bench {
     let plan = Plan {
         name: "Held First".into(),
         steps: vec![
@@ -761,7 +768,6 @@ fn held_then_full(tag: &str, full_began: f64) -> Bench {
         full_wind(full_began).to_json(),
     )
     .unwrap();
-    b.app.plan_tick_at(T0 + 24.0 * H);
     b
 }
 
@@ -794,6 +800,28 @@ fn a_24_h_step_with_no_pair_from_this_run_stops_the_plan() {
             "The plan stopped\nStep 3 has no Full Wind Positions Test from this run of the plan \
              to compare with."
         )
+    );
+}
+
+/// Another run's take under the Full Wind test's name, its own moved away
+/// while the plan waited, is never the 24 h step's pair (#3946), though it
+/// too began after this run's wind.
+#[test]
+fn a_24_h_step_is_never_paired_with_another_runs_take() {
+    let mut b = held_full_kept("not-own", T0 + 12.0 * H);
+    let link = b.kept_take(1);
+    let take = b.run().steps[1].take.clone().unwrap();
+    let file = b.watch_dir.join(library::TAKES).join(take).join(MANIFEST);
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains(&link.run), "{text}");
+    std::fs::write(&file, text.replace(&link.run, "0f0f0f0f0f0f0f0f")).unwrap();
+    b.app.plan_tick_at(T0 + 24.0 * H);
+    assert!(!b.app.plan_running_at(T0 + 24.0 * H));
+    assert_eq!(b.run().steps[2].take, None);
+    let said = b.app.message.as_ref().map(|m| m.0.as_str());
+    assert!(
+        said.is_some_and(|m| m.contains("no Full Wind Positions Test from this run")),
+        "{said:?}"
     );
 }
 

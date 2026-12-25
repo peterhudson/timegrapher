@@ -1014,6 +1014,15 @@ impl Run {
         }
     }
 
+    /// Whether the take in the folder `dir` is step `i`'s: its session file
+    /// names the run and the step ([`Self::link`]). Its folder's name alone
+    /// may be another watch's take, begun in the same minute and filed here
+    /// since (#3932).
+    pub fn made(&self, i: usize, dir: &std::path::Path) -> Result<bool, String> {
+        let take = crate::take_path::take_of(dir)?;
+        Ok(take.is_some_and(|(m, _)| m.plan_run == Some(self.link(i))))
+    }
+
     fn step_mut(&mut self, i: usize) -> Result<&mut StepRun, String> {
         if self.stopped.is_some() {
             return Err("the plan was stopped".into());

@@ -672,7 +672,7 @@ fn list_shows_is_kept_between_runs() {
 }
 
 /// What the Watch line's menu draws, in order.
-fn line_menu(app: &mut TimegrapherApp, rates_here: bool) -> Vec<String> {
+pub(super) fn line_menu(app: &mut TimegrapherApp, rates_here: bool) -> Vec<String> {
     let ctx = themed();
     let mut text = String::new();
     for _ in 0..2 {
