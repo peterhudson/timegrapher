@@ -19,6 +19,7 @@ use super::stand_drawing::{Pose, StandDrawing};
 use super::stand_find::{left_out_line, Heard, LeftOut, Mic};
 use super::*;
 use crate::settings::Tape;
+use std::collections::BTreeMap;
 use std::time::Instant;
 use timegrapher_core::capture::InputDevice;
 use timegrapher_core::stand::pairing::{self, Kept, Listed, StandId, LIST_EVERY_S};
@@ -57,6 +58,10 @@ pub(crate) struct Pairing {
     /// written back as it was. Any other is written by where it is
     /// plugged in ([`capture::kept_id`]).
     pub(super) read_mics: Vec<String>,
+    /// Where each input was plugged in when it was last listed
+    /// ([`capture::kept_id`]), by its id. One unplugged since keeps its
+    /// place (#4116).
+    pub(super) mic_ports: BTreeMap<String, String>,
 }
 
 impl Default for Pairing {
@@ -89,6 +94,20 @@ impl Default for Pairing {
             stopped: false,
             set_up_next: Vec::new(),
             read_mics: Vec::new(),
+            mic_ports: BTreeMap::new(),
+        }
+    }
+}
+
+impl Pairing {
+    /// Microphone `m` as the settings keep it: as they gave it while that
+    /// is in doubt, else by where it was plugged in when last listed, even
+    /// unplugged since (#4116).
+    pub(super) fn mic_kept(&self, m: &str) -> String {
+        match self.mic_ports.get(m) {
+            _ if self.read_mics.iter().any(|r| r == m) => m.to_string(),
+            Some(port) => port.clone(),
+            None => recording::inputs::kept_id(m),
         }
     }
 }
@@ -297,7 +316,7 @@ impl TimegrapherApp {
 
     /// Station `i`'s microphone is surely the one it has: written by where
     /// it is plugged in from now on.
-    fn mic_sure(&mut self, i: usize) {
+    pub(super) fn mic_sure(&mut self, i: usize) {
         if let Some(m) = self.station_mic(i).map(str::to_string) {
             self.stands.pairing.read_mics.retain(|r| *r != m);
         }
@@ -413,12 +432,9 @@ impl TimegrapherApp {
     fn relist_inputs(&mut self) {
         self.stands.pairing.inputs_at = Some(Instant::now());
         if let Some(devices) = (self.stands.pairing.inputs)() {
-            let rec = &self.bench.recording;
-            let open = (self.bench.running()).then(|| (rec.device.clone(), rec.unplugged.clone()));
-            self.inputs_listed(devices);
-            if let Some(open) = open {
-                let rec = &mut self.bench.recording;
-                (rec.device, rec.unplugged) = open;
+            self.follow_inputs(devices);
+            if !self.bench.running() {
+                self.settle_input();
             }
         }
     }

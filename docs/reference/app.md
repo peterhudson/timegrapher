@@ -3163,6 +3163,11 @@ Every Input, else "(not connected)" after it once the inputs are listed, kept
 while no other microphone is free (#3456); while another stands in for it,
 the menu names that one, and the station's own is still kept, greyed for
 the other stations, and used again when it is back (#4046);
+a USB microphone on Linux goes by the port it was in when last listed,
+even unplugged since, and never by a name its twin may have now (#4116);
+its caption warns "This station's own microphone isn't connected. This one
+stands in.", or, for one kept by a name two may have, that it may be the
+wrong one, until one is picked in the menu;
 an input that won't open, or stops, says its cause in one line, as
 core words it (`capture::error_cause`: "This microphone isn't
 connected.", "This input is busy or missing.", "The computer fell behind reading this input.", "The sound

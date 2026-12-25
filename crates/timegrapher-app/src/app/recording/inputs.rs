@@ -10,7 +10,7 @@
 //! core's own error for that.
 
 #[cfg(not(test))]
-pub(in crate::app) use timegrapher_core::capture::{list, open_input};
+pub(in crate::app) use timegrapher_core::capture::{kept_id, list, open_input};
 
 use crate::away::Away;
 use timegrapher_core::capture::Capture;
@@ -22,6 +22,17 @@ thread_local! {
     /// The inputs a test has plugged in.
     pub(in crate::app) static PLUGGED_IN: std::cell::RefCell<Vec<InputDevice>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    /// Where a test has them plugged in: each its id and what core's
+    /// `kept_id` makes of it.
+    pub(in crate::app) static PORTS: std::cell::RefCell<Vec<(String, String)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Where the input `id` is plugged in, by [`PORTS`].
+#[cfg(test)]
+pub(in crate::app) fn kept_id(id: &str) -> String {
+    let port = PORTS.with_borrow(|p| p.iter().find(|(i, _)| i == id).map(|(_, k)| k.clone()));
+    port.unwrap_or_else(|| id.to_string())
 }
 
 /// The inputs [`PLUGGED_IN`]: none, unless a test says.

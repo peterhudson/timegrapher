@@ -238,24 +238,59 @@ impl TimegrapherApp {
         self.inputs_listed(inputs::list().unwrap_or_default());
     }
 
-    /// The inputs `devices` listed: the bench's microphone kept if it is
-    /// among them, else the first no other station has (#1862), or still
-    /// its own, gone, where there is none (#3456).
+    /// The inputs `devices` listed, and the bench on one of them.
     pub(super) fn inputs_listed(&mut self, devices: Vec<InputDevice>) {
+        self.follow_inputs(devices);
+        self.settle_input();
+    }
+
+    /// The inputs `devices` listed. A station's microphone is the one
+    /// where its own was plugged in, whatever it is called now: Linux
+    /// gives a USB card's name to its twin when they are plugged in again
+    /// in another order (#3220, #4116). With no twin, one moved to
+    /// another port is found by its name.
+    pub(super) fn follow_inputs(&mut self, devices: Vec<InputDevice>) {
+        let ports: Vec<(String, String)> = (devices.iter())
+            .map(|d| (d.id.clone(), inputs::kept_id(&d.id)))
+            .collect();
+        let stations: Vec<Option<String>> =
+            self.stations_kept().into_iter().map(|s| s.mic).collect();
+        let sure = |i: usize, m: &str| {
+            let others = stations.iter().enumerate().filter(|&(j, _)| j != i);
+            let others: Vec<&str> = others.filter_map(|(_, m)| m.as_deref()).collect();
+            capture::kept_mic_sure(&devices, m, &others)
+        };
+        let pairing = &self.stands.pairing;
+        let follow = |i: usize, mic: &mut String| {
+            let kept = pairing.mic_kept(mic);
+            let there = ports.iter().find(|(id, port)| *port == kept || *id == kept);
+            match there {
+                Some((id, _)) => mic.clone_from(id),
+                // Its name is another's: gone, and kept by its place.
+                None if ports.iter().any(|(id, _)| id == mic) && !sure(i, mic) => *mic = kept,
+                None => {}
+            }
+        };
+        for (i, s) in self.stations.iter_mut().enumerate() {
+            s.mic.iter_mut().for_each(|m| follow(i, m));
+        }
+        for b in std::iter::once(&mut self.bench).chain(&mut self.hidden) {
+            let rec = &mut b.recording;
+            rec.device.iter_mut().for_each(|m| follow(b.station, m));
+            if let Some((own, other)) = &mut rec.unplugged {
+                follow(b.station, own);
+                other.iter_mut().for_each(|m| follow(b.station, m));
+            }
+        }
+        self.stands.pairing.mic_ports.extend(ports);
         self.bench.recording.devices = devices;
         self.bench.recording.devices_listed = true;
-        // A microphone kept by where it is plugged in opens by its id now,
-        // and is sure (#3220).
-        let found: Vec<(usize, String)> = (0..self.stations.len())
-            .filter_map(|i| {
-                let m = self.station_mic(i)?;
-                let d = capture::kept_input(&self.bench.recording.devices, m)?;
-                (d.id != m).then(|| (i, d.id.clone()))
-            })
-            .collect();
-        for (i, id) in found {
-            *self.station_mic_mut(i) = Some(id);
-        }
+    }
+
+    /// The bench's microphone kept if it is listed, else the first no
+    /// other station has (#1862), or still its own, gone, where there is
+    /// none (#3456).
+    pub(super) fn settle_input(&mut self) {
         self.back_on_its_own();
         let there = self
             .bench
@@ -277,10 +312,8 @@ impl TimegrapherApp {
     /// again, unless it listens now.
     fn back_on_its_own(&mut self) {
         let rec = &self.bench.recording;
-        let own = rec
-            .away()
-            .and_then(|m| capture::kept_input(&rec.devices, m));
-        let Some(own) = own.map(|d| d.id.clone()) else {
+        let own = (rec.away()).filter(|own| rec.devices.iter().any(|d| d.id == *own));
+        let Some(own) = own.map(str::to_string) else {
             return;
         };
         if rec.capture.is_none() && !self.opening_input() {
