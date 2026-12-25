@@ -406,6 +406,28 @@ fn a_test_cut_short_opens_with_its_positions_as_measured() {
     }
 }
 
+/// The session file kept while a guided test runs says that its times
+/// count from the take's start, so that a last part left alone is known to
+/// need them moved back (#4167); the take saved from it doesn't.
+#[test]
+fn a_test_so_far_says_where_its_times_count_from() {
+    let base = std::env::temp_dir().join(format!("tg-app-so-far-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (mut app, kept) = two_positions_measured(&base);
+    app.poll();
+    let so_far = |dir: &Path| {
+        let text = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+        text.starts_with(timegrapher_core::recorder::SO_FAR)
+    };
+    assert!(so_far(&kept));
+    let saved = base.join("saved");
+    app.save_into(&saved);
+    app.wait_for_save();
+    let take = std::fs::read_dir(&saved).unwrap().next().unwrap().unwrap();
+    assert!(!so_far(&take.path()));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// The last part of a take whose first hour went with it, found at the
 /// next start: each position is read on its own sound (#4167), from the
 /// moves noted as it was heard and from a guided test's session file. With
