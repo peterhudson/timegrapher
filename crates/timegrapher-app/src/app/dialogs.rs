@@ -15,8 +15,7 @@ impl TimegrapherApp {
     /// The question before throwing away unsaved sound.
     pub(super) fn confirm_dialog(&mut self, ctx: &egui::Context) {
         let Some(what) = self.confirm.clone() else {
-            self.bench.keeping.no_wait = false;
-            return;
+            return self.bench.keeping.no_wait = false;
         };
         // A save is being written (its Save… started it, or one before):
         // wait for it. Once nothing is left unsaved, carry on; otherwise
