@@ -3213,7 +3213,8 @@ above, where the tab is listening, runs a test plan or holds sound not
 saved) and touches
 nothing saved. A Power Reserve Test there with Analysis Only ends as Stop
 Test ends it, its analysis kept in its watch or in Unsorted Takes, and where
-that can't be written the station stays until it is (#3896). The **Add Station** tile adds a station named "Station N" by the first
+that can't be written the station stays until it is (#3896): pressed again,
+it says the analysis hasn't been saved, and **Save** tries that again. The **Add Station** tile adds a station named "Station N" by the first
 number no station is shown as, on the first microphone listed that no station
 has, none when every one is taken or none are listed yet. Under it,
 **Find Stands** opens the pairing screen (Pairing stands, below). Until a
