@@ -1903,6 +1903,8 @@ fn a_cycle_steps_row_held_settling_keeps_its_count() {
         hear_run_on(&mut b, 8 + k, 1, 0, T0 + (8 + k) as f64);
         let marks = b.app.free_marks(&table_read(&b.app, &ctx));
         assert_eq!(marks.settling, Some((CorePosition::CH, left)), "{k} s on");
+        let masked = timegrapher_core::measure::Wait::Masked.title();
+        assert_eq!(b.app.cards_unheard().map(|w| w.0), Some(masked), "{k} s on");
     }
 }
 
@@ -2006,6 +2008,7 @@ fn a_cycles_turn_under_way_is_settling_from_its_start() {
     assert_eq!(b.app.stopped_in_settle(), Some(from));
     let r = b.app.card_reading().and_then(|r| r.rate_s_per_day);
     assert!(r.is_some(), "Dial Up's own figures");
+    assert_eq!(b.app.cards_unheard(), None, "and on the cards");
 }
 
 /// #3816: from the turn's start to the end of its Settle the cards say
