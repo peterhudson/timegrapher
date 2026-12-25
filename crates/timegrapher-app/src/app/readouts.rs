@@ -236,9 +236,10 @@ fn lay_cards(
 }
 
 /// The reading the cards show: none when the beats scatter like noise,
-/// which is no watch.
+/// which is no watch. One with no beat rate and no beat waits instead
+/// ([`no_beat`]).
 pub(super) fn heard(r: Option<&LiveReading>) -> bool {
-    r.is_none_or(|r| r.watch_heard || r.bph.is_none())
+    r.is_none_or(|r| r.watch_heard || r.bph.is_none() && no_beat(r))
 }
 
 /// The Rate card's figure, signed, to its ±'s decimals.

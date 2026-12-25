@@ -1078,7 +1078,11 @@ the beats were miscounted), **No regular beat found (the beats found are too
 scattered to time)**. Where the beats were regular but no run of them
 between pauses lasted 10 s, they show **No regular beat found (the beats
 were regular, but no run of them lasted the 10 s a reading needs)**
-(core's `measure::too_short`, #2257). When nothing in the take has
+(core's `measure::too_short`, #2257). On Auto, where listening never
+locked on and the rate was only guessed, a scatter of 0.35% of a beat or
+more shows **No regular beat found (the beat rate was only guessed, and
+the beats found are too uneven to tell from noise)** (core's
+`NoWatchReason::RateGuessed`, #3894). When nothing in the take has
 had a regular beat after its first few seconds, the strip shows the
 sounds that might be beats as faint dots, under the line **No regular
 beat found yet. The faint dots are sounds that might be beats.** Once
@@ -1222,7 +1226,9 @@ held in a single position among them, as a Power Reserve Test
 the wait and not saved (a lift angle set on the last take, masks on a take
 opened from the Watches folder) is saved before the next step starts, with
 no question, as nobody may be there; one to the plan's own take that can't
-be saved stops the plan and stays on the Bench. Masks on a recording that
+be saved stops the plan and stays on the Bench. One to another take that
+can't be saved is let go, and the status bar says why as the step starts
+(#4133). Masks on a recording that
 is no take in the Watches folder aren't saved, and nothing is written
 beside it (#3915). Each step
 keeps its own take in the watch the plan was started on, even where
@@ -2221,7 +2227,9 @@ the silences of 30 s or more inside the run), `times` (below) and
 1, 2, ...), `span_s` (true seconds, 3,600 but for the last),
 `rate_s_per_day`, `amplitude_deg`, `beat_error_ms` (signed, from the
 unlock) and `read_s` (seconds of whole 10 s readings), each value null
-when not read. A cycled run's also holds `hours_read`, `whole_rounds`: each
+when not read. An hour's `no_watch` caveat at a rate only guessed is kept
+as `"rate_guessed": true` with no `reason`, so that v1.2.1 can read the
+file (#4115). A cycled run's also holds `hours_read`, `whole_rounds`: each
 hour is the mean of its positions over whole rounds (above).
 Every time in it, a cycle's visits' too, is in seconds of the take's own
 sound, which leaves out sound the app lost, and `times`, `sound`, says so
@@ -3893,8 +3901,9 @@ failed, or whose folder has gone, is (#4117). Cancel calls the whole quit off,
 and a take still recording goes on (#4091). For a Power Reserve Test with
 Analysis Only, Save ends the test and keeps its take, and a quit that can't ask
 (below) does so too. Quitting ends any other Power Reserve Test as well, on
-every tab, and its run is kept with its sound (#4124). Until sound is
-saved it is kept in a folder of the app's own (`timegrapher/unsaved`
+every tab, and its run is kept with its sound (#4124), also in a folder it was
+saved in at the question just before (#4131), unless Quit Without Saving
+lets it go. Until sound is saved it is kept in a folder of the app's own (`timegrapher/unsaved`
 under `~/.local/share` on Linux, `~/Library/Application Support` on a
 Mac, `%LOCALAPPDATA%` on Windows), which the system doesn't clear. When
 the app quits without asking (on a Mac, Cmd+Q and Quit in the app menu or
