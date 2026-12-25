@@ -472,43 +472,32 @@ fn a_co_axial_reads_the_same_wherever_it_starts() {
     );
 }
 
-/// Set to another escapement while listening, the beats from there on are
-/// timed for it (Norm on #2616): to a lever, exactly as if it had been set
-/// from the start; to a co-axial, each side on one of its sounds
-/// throughout, though from less sound that may be the other one.
+/// Set to another escapement while listening, soon after the watch is found
+/// or later, the beats from there on are timed exactly as if it had been set
+/// from the start (#2616).
 #[test]
 fn live_set_to_another_escapement_times_its_later_beats_for_it() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/omega8500_coaxial_DU_50s.flac");
     let a = timegrapher_core::audio::load(&path).unwrap();
-    let beats = |from: Escapement, to: Escapement| {
+    let beats = |from: Escapement, to: Escapement, at_s: usize| {
         let mut c = LiveConfig::default();
         c.analysis.bph = Some(25_200);
         c.analysis.amplitude.escapement = from;
         let mut live = LiveAnalyzer::new(a.sample_rate, c);
-        let (before, after) = a.samples.split_at(20 * a.sample_rate as usize);
+        let (before, after) = a.samples.split_at(at_s * a.sample_rate as usize);
         live.push(before);
         live.set_escapement(to);
         live.push(after);
         let late = live.beats().iter().filter(|b| b.time > 25.0);
         late.map(|b| b.time).collect::<Vec<f64>>()
     };
-    for (was, set) in [
-        (Escapement::SwissLever, Escapement::CoAxial),
-        (Escapement::CoAxial, Escapement::SwissLever),
-    ] {
-        let (got, want) = (beats(was, set), beats(set, set));
-        assert_eq!(got.len(), want.len());
-        let gaps: Vec<f64> = got.iter().zip(&want).map(|(a, b)| a - b).collect();
-        for side in 0..2 {
-            let side: Vec<f64> = gaps.iter().skip(side).step_by(2).copied().collect();
-            let most = side.iter().copied().fold(f64::MIN, f64::max);
-            let least = side.iter().copied().fold(f64::MAX, f64::min);
-            println!("{set:?} {least} to {most}");
-            if set == Escapement::SwissLever {
-                assert_eq!((least, most), (0.0, 0.0));
-            }
-            assert!(most - least < 2e-4, "{set:?}: {least} to {most} s");
+    let (lever, co_axial) = (Escapement::SwissLever, Escapement::CoAxial);
+    for (was, set) in [(lever, co_axial), (co_axial, lever)] {
+        let want = beats(set, set, 20);
+        for at_s in [6, 20] {
+            assert_eq!(beats(was, set, at_s), want, "to {set:?} at {at_s} s");
         }
+        assert_ne!(beats(was, was, 20), want);
     }
 }

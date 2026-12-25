@@ -1418,11 +1418,10 @@ impl LiveAnalyzer {
     /// Read for escapement `escapement` from now on (#2313): the windows
     /// kept so far read again for it as a kept take's are
     /// ([`amplitude::kept_for`]), so every reading, the ones before the
-    /// change too, is the new escapement's, and the beats from here on
-    /// timed with its templates ([`Self::sides_again`]). The beats before
-    /// stay where the old one timed them until the sound is read again, as
-    /// at a Stop (Norm on #2616). Nothing moves when it is the one already
-    /// read for.
+    /// change too, is the new escapement's, and the beats from here on are
+    /// timed for it ([`Self::beats_in`]). The beats before stay where the
+    /// old one timed them until the sound is read again, as at a Stop (Norm
+    /// on #2616). Nothing moves when it is the one already read for.
     pub fn set_escapement(&mut self, escapement: crate::escapement::Escapement) {
         self.newest = Default::default();
         if escapement == self.cfg.analysis.amplitude.escapement {
@@ -1430,36 +1429,9 @@ impl LiveAnalyzer {
         }
         amplitude::kept_for(&mut self.amp, escapement);
         self.cfg.analysis.amplitude.escapement = escapement;
-        self.sides_again();
-        let sides = self.template.as_ref().and_then(|t| t.sides.clone());
-        // It has heard too little yet to cut its own.
-        self.in_shadow(|l| {
-            l.set_escapement(escapement);
-            if let Some(t) = &mut l.template {
-                t.sides = sides;
-            }
-        });
+        self.in_shadow(|l| l.set_escapement(escapement));
         self.in_view(|l| l.set_escapement(escapement));
         self.in_held(|l| l.set_escapement(escapement));
-    }
-
-    /// Each side's own templates cut again for the escapement set, from the
-    /// sound held: a co-axial has them, a lever none
-    /// ([`crate::templates::side_templates`]). The template both share is
-    /// the same for either.
-    fn sides_again(&mut self) {
-        let (Some(mut t), Some(bph)) = (self.template.clone(), self.bph) else {
-            return;
-        };
-        t.sides = None;
-        let a = &self.cfg.analysis;
-        if a.amplitude.escapement.is_co_axial() {
-            let env = envelope(&self.buf, self.fs, &a.envelope);
-            let beats = t.detect_after_at(&env, self.fs, bph, None, 0.0).0;
-            t.sides = crate::templates::side_templates(&env, self.fs, &beats);
-        }
-        self.relock_template(&t);
-        self.template = Some(t);
     }
 
     /// Keep up to `n` beats from now on, the oldest dropped beyond them.
@@ -1881,7 +1853,10 @@ impl LiveAnalyzer {
     ) -> (u32, Vec<Beat>) {
         let fs = self.fs;
         match (&self.template, self.bph) {
-            (Some(t), Some(bph)) => (bph, t.detect_after_at(env, fs, bph, None, off).0),
+            (Some(t), Some(bph)) => {
+                let t = t.read_for(self.cfg.analysis.amplitude.escapement);
+                (bph, t.detect_after_at(env, fs, bph, None, off).0)
+            }
             _ => {
                 let bph = bph_set.unwrap_or_else(|| beats::guess_bph(env, fs));
                 let escapement = self.cfg.analysis.amplitude.escapement;
@@ -1889,7 +1864,7 @@ impl LiveAnalyzer {
                 let (b, t) = (d.beats, d.template);
                 let win_s = x.len() as f64 / fs;
                 if self.may_lock(bph, &b, win_s) && locks_on(x, env, fs, &b, self.cfg.min_snr) {
-                    self.template = Some(t);
+                    self.template = Some(t.with_sides(env, fs, &b));
                     self.bph = Some(bph);
                     self.found_bph = bph_set.is_none();
                     self.logged_bph = Some(bph);

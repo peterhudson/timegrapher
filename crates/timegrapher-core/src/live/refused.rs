@@ -82,7 +82,10 @@ impl LiveAnalyzer {
         let x = &buf[(first - self.buf0) as usize..];
         let off = first as f64 / fs;
         let env = envelope(x, fs, &self.cfg.analysis.envelope);
-        let found = t.detect_after_at(&env, fs, bph, None, off).0;
+        let found = t
+            .read_for(self.cfg.analysis.amplitude.escapement)
+            .detect_after_at(&env, fs, bph, None, off)
+            .0;
         let taken = self.take_heard(x, &env, &found, (off, None), (from, to), (bph, true));
         if taken {
             self.taken_late.push((from, to));

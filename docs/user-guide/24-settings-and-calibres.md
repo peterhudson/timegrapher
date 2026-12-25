@@ -166,7 +166,8 @@ read as a Swiss lever. Pick another
 calibre while listening and the readings follow it. A take kept without
 its sound can't be timed again for another escapement: its beats stay
 where the first one put them, so its beat error can be a few tenths of a
-ms off.
+ms off, and its amplitude some degrees. The same goes for a co-axial take that v1.2 or earlier kept
+without its sound.
 
 - **The Calibre menu** tags it **Co-axial (beta)**. The hover on its
   name on the Calibre card, and on its row in Manage Calibres, says:

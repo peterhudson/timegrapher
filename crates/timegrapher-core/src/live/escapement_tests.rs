@@ -77,8 +77,6 @@ fn the_templates_reread_is_read_for_the_escapement_set() {
     let mut l = LiveAnalyzer::new(48_000, config(Escapement::SwissLever));
     assert!(fed(&mut l, true), "set while the reread runs");
     assert!(l.template_switch_s().is_some(), "the reread took over");
-    let sides = l.template.as_ref().map(|t| t.sides.is_some());
-    assert_eq!(sides, Some(true), "with a template for each side");
     let r = l.reading(20.0);
     assert_eq!(r.beat_error_source, Some(BeatErrorSource::Unlock));
     assert_reads_as(&r, &want.reading(20.0));

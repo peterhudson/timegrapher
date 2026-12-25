@@ -87,6 +87,24 @@ impl From<Vec<f32>> for Template {
 }
 
 impl Template {
+    /// This template with each side's own, cut from the `beats` it was cut
+    /// from ([`side_templates`]). Live keeps them whatever it reads for, so
+    /// that a co-axial picked while listening is timed as one picked before
+    /// it was.
+    pub(crate) fn with_sides(mut self, env: &[f32], fs: f64, beats: &[Beat]) -> Template {
+        self.sides = self.sides.or_else(|| side_templates(env, fs, beats));
+        self
+    }
+
+    /// This template as `escapement` is read on it: a lever on the shared
+    /// one alone.
+    pub(crate) fn read_for(&self, escapement: Escapement) -> Template {
+        Template {
+            sides: self.sides.clone().filter(|_| escapement.is_co_axial()),
+            ..self.clone()
+        }
+    }
+
     /// The beats of `env` tracked on these templates
     /// ([`crate::beats::detect_carried`]).
     pub fn detect_after_at(
