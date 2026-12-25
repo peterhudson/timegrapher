@@ -484,8 +484,9 @@ impl Station {
 
 /// Settings > General > Headphones as the settings keep it (#2236): the
 /// output the microphone is heard on, by where it is plugged in
-/// ([`capture::kept_id`]; `None` is the system's own), and how loud, 0 to 1. Whether it is heard is not kept: the headphones
-/// icon is off each time the app starts.
+/// ([`capture::kept_id`]; `None` is the system's own), and how loud, 0 to 1.
+/// Whether it is heard is not kept: the headphones icon is off each time
+/// the app starts.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HearingSettings {
