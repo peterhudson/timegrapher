@@ -1119,6 +1119,43 @@ fn a_take_at_another_rate_than_its_calibre_says_so_on_the_watch_line() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// While a take opens, the Listen card gives the length its file has,
+/// not 0:00 (#2129); a file that doesn't say reads 0:00 as before.
+#[test]
+fn a_take_opening_shows_its_length() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let (_tx, rx) = std::sync::mpsc::channel();
+    app.bench.recording.batch = Some(Batch {
+        rx,
+        progress: Default::default(),
+        cancel: Default::default(),
+        duration_s: Some(8203.0),
+        label: String::new(),
+        started: Instant::now(),
+        files: 1,
+        first: String::new(),
+        last: String::new(),
+        stretches: Vec::new(),
+        settles: Vec::new(),
+        order_note: None,
+    });
+    let ctx = super::tests::themed();
+    for w in [1000.0, 1610.0] {
+        let mut text = String::new();
+        for _ in 0..3 {
+            let size = Vec2::new(w, 800.0);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            text = super::tests::painted_text(&ctx.run(input, |ctx| app.panels(ctx)));
+        }
+        assert!(text.lines().any(|l| l == "2:16:43"), "{w}: {text}");
+    }
+    app.bench.recording.batch.as_mut().unwrap().duration_s = None;
+    assert_eq!(app.take_length_text(), "0:00");
+}
+
 /// An analysis whose thread ends without answering is a failure, said in
 /// the status line, not a window left saying Analysing (#1891).
 #[test]
