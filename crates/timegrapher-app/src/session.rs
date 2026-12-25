@@ -1354,9 +1354,11 @@ impl Session {
         }
     }
 
-    /// Kept sound not in the last saved copy, seconds.
+    /// Kept sound not in the last saved copy, seconds: all of it once that
+    /// copy was found gone (#3897).
     pub fn unsaved_s(&self) -> f64 {
         match &self.recorder {
+            Some(r) if r.saved_copy_gone() => r.duration_s(),
             Some(r) => (r.duration_s() - self.saved_through_s()).max(0.0),
             None => 0.0,
         }

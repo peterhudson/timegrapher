@@ -227,6 +227,7 @@ fn part_of(log: &BeatLog, lo: f64, hi: f64) -> BeatLog {
         sided: log.sided.clone(),
         by_count: log.by_count.clone(),
         snippets: heard.cloned().collect(),
+        sound_answers: log.sound_answers.clone(),
         lock_template_kept: log.lock_template_kept,
         rate_guessed: log.rate_guessed,
         other_rates: log.other_rates.clone(),

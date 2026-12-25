@@ -548,8 +548,10 @@ fn a_cycle_that_cant_be_read_is_named_and_the_rest_are_read() {
             .join(format!("take {step}"));
         std::fs::create_dir_all(&dir).unwrap();
         crate::audio::write_wav(&dir.join("a.wav"), &audio).unwrap();
-        let toml =
-            format!("bph = 28800\n\n[[recording]]\nfile = 'a.wav'\nposition = '{position}'\n");
+        let toml = format!(
+            "bph = 28800\nplan_run = {{ run = '6c3ab5aa1dce68e1', step = {step} }}\n\n\
+             [[recording]]\nfile = 'a.wav'\nposition = '{position}'\n"
+        );
         std::fs::write(dir.join(take::MANIFEST), toml).unwrap();
     };
     keep(2, "DU");
@@ -628,6 +630,79 @@ fn a_cycle_that_cant_be_read_is_named_and_the_rest_are_read() {
         ["Steps 2, 4, 6 are left out: their takes are no longer here."]
     );
     assert_eq!(r.caption, "Run-down of Mixed: 0 takes");
+}
+
+/// A take is read as a step only where its session file names this run and
+/// this step (#3932): another run's take of the step's folder name, this
+/// run's take of another step and a take naming no run are each left out
+/// and said so, never read; the step's own take, moved away and back, is
+/// read again, kept as its analysis alone too (#3875).
+#[test]
+fn a_take_of_the_steps_name_is_read_only_where_it_names_the_step() {
+    let watch = std::env::temp_dir().join(format!("otg-run-down-own-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&watch);
+    let takes = watch.join(crate::library::TAKES);
+    let cfg = crate::synth::SynthConfig {
+        bph: 28_800,
+        duration_s: 10.0,
+        ..Default::default()
+    };
+    let audio = crate::synth::generate(&cfg, |_| 280.0, |_| 0.0);
+    let keep = |dir: &Path, position: &str, link: Option<(&str, u32)>| {
+        std::fs::create_dir_all(dir).unwrap();
+        crate::audio::write_wav(&dir.join("a.wav"), &audio).unwrap();
+        let link = link.map_or(String::new(), |(run, step)| {
+            format!("plan_run = {{ run = '{run}', step = {step} }}\n")
+        });
+        let toml =
+            format!("bph = 28800\n{link}\n[[recording]]\nfile = '.'\nposition = '{position}'\n");
+        std::fs::write(dir.join(take::MANIFEST), toml).unwrap();
+    };
+    let run = mixed_run(RunDownPositions::One("DU".into()));
+    let own = run.id().to_string();
+    for (step, position) in [(2, "DU"), (4, "CL"), (6, "DU")] {
+        let dir = takes.join(format!("take {step}"));
+        keep(&dir, position, Some((&own, step)));
+    }
+    // What is left out, the takes counted, and whether Crown Left, only
+    // step 4's, was read.
+    let said = || {
+        let r = read(&watch, &run.plan, &run).unwrap();
+        let cl = r.by_position.iter().any(|p| p.position == "CL");
+        let n = r.caption.trim_start_matches("Run-down of Mixed: ");
+        (r.unread, n[..1].to_string(), cl)
+    };
+    let whole = (Vec::new(), "3".to_string(), true);
+    assert_eq!(said(), whole);
+
+    let four = takes.join("take 4");
+    let away = watch.join("away");
+    std::fs::rename(&four, &away).unwrap();
+    let out = |why: &str| (vec![format!("Step 4 is {why}")], "2".to_string(), false);
+    assert_eq!(said(), out("left out: its take is no longer here."));
+    let others = [
+        ("another run's", Some(("0f0f0f0f0f0f0f0f", 4))),
+        ("another step's", Some((own.as_str(), 2))),
+        ("no run's", None),
+    ];
+    for (whose, link) in others {
+        keep(&four, "CL", link);
+        assert_eq!(
+            said(),
+            out("left out: the take filed under its name wasn't made by this step."),
+            "{whose}"
+        );
+        std::fs::remove_dir_all(&four).unwrap();
+    }
+    std::fs::rename(&away, &four).unwrap();
+    assert_eq!(said(), whole);
+
+    let plan = crate::analysis_take::plan_keep(&four, &Default::default()).unwrap();
+    let kept = crate::analysis_take::write_kept(&four, &plan, serde_json::Value::Null, |_| {});
+    std::fs::remove_dir_all(&four).unwrap();
+    std::fs::rename(kept.unwrap(), &four).unwrap();
+    assert_eq!(said(), whole, "kept as its analysis alone");
+    let _ = std::fs::remove_dir_all(&watch);
 }
 
 /// The run is read at its last Cycle's rate, the take that ran down

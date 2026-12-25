@@ -206,6 +206,32 @@ pub(crate) fn one_side_filled(beats: &[Beat], bph: u32, span_s: f64) -> Option<i
     (half == Some(true) && noise).then_some(side)
 }
 
+/// Whether the beats `beats` (numbered at `bph`) over `span_s` seconds are
+/// a watch's at each side alone, the mirror of [`one_side_filled`] (Norm
+/// 262 on #3538). Each side's good beats
+/// - fill at least half of its slots, and are as many as a fit is solved
+///   over; and
+/// - scatter about their own median at the fitted period (their robust SD)
+///   by less than [`crate::beats::NOISE_DOUBT_FRACTION`] of a beat, so the
+///   beat error is no scatter.
+///
+/// Between the beats of a watch at half of `bph` there is only noise, which
+/// lands anywhere, while a quieter side is still on time.
+pub(crate) fn both_sides_beat(beats: &[Beat], bph: u32, span_s: f64) -> bool {
+    let Some((coef, _)) = fit_coef(beats) else {
+        return false;
+    };
+    let half_filled = crate::beats::expected_beats(span_s, bph) / 4.0;
+    let most = crate::beats::NOISE_DOUBT_FRACTION * 3600.0 / bph as f64;
+    [0, 1].into_iter().all(|side| {
+        let off: Vec<f64> = (beats.iter())
+            .filter(|b| b.is_good() && b.index.rem_euclid(2) == side)
+            .map(|b| residual(b, &coef))
+            .collect();
+        off.len() >= FIT_MIN_BEATS && off.len() as f64 >= half_filled && robust_sd(&off) < most
+    })
+}
+
 /// The beat period to measure shape and profiles with: the fitted one, or
 /// the nominal 3600/bph when there is no fit (#807).
 pub fn beat_period_s(fit: Option<&TimingFit>, bph: u32) -> f64 {
@@ -1253,6 +1279,46 @@ mod tests {
         }
         beats.sort_by(|a, b| a.time.total_cmp(&b.time));
         assert_eq!(one_side_filled(&beats, 43_200, 10.0), None);
+    }
+
+    /// Each side is judged alone, on its own median (#3538): a watch at
+    /// 43,200 whose Tocks come 2 ms late has its beats at both sides; a
+    /// 21,600 one has noise at one of them, and a side with beats in under
+    /// half its slots, or too few for a fit, is not told from noise.
+    #[test]
+    fn a_watch_has_its_beats_at_both_sides() {
+        let late: Vec<Beat> = every(1, 120, 43_200)
+            .into_iter()
+            .map(|b| Beat {
+                time: b.time + 2e-3 * (b.index % 2) as f64,
+                ..b
+            })
+            .collect();
+        assert!(both_sides_beat(&late, 43_200, 10.0));
+        assert!(!both_sides_beat(&twice_the_rate(0), 43_200, 10.0));
+        assert!(!both_sides_beat(&twice_the_rate(1), 43_200, 10.0));
+        // Beats in `part` of 60 of one side's slots, on time.
+        let quieter = |part: i64| -> Vec<Beat> {
+            let keep = |b: &Beat| b.index % 2 == 0 || b.index < 2 * part;
+            late.iter().copied().filter(keep).collect()
+        };
+        assert!(both_sides_beat(&quieter(30), 43_200, 10.0));
+        assert!(!both_sides_beat(&quieter(29), 43_200, 10.0));
+        assert!(!both_sides_beat(&quieter(5), 43_200, 1.0));
+    }
+
+    /// Noise that fills every slot between a 21,600 watch's beats is still
+    /// no side of a watch at 43,200: it scatters (#3538).
+    #[test]
+    fn noise_in_every_slot_between_is_no_side() {
+        let noisy: Vec<Beat> = every(1, 120, 43_200)
+            .into_iter()
+            .map(|b| Beat {
+                time: b.time + (b.index % 2) as f64 * ((b.index * 7919 % 17) as f64 - 8.0) * 0.5e-3,
+                ..b
+            })
+            .collect();
+        assert!(!both_sides_beat(&noisy, 43_200, 10.0));
     }
 
     /// A whole window's beats, one more than its span's slots as the ends

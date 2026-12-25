@@ -789,7 +789,8 @@ fn heard_span_s(beats: &[Beat], masked: &[(f64, f64)]) -> f64 {
 }
 
 /// Leave the masked stretches out of a beat log: their beats, the
-/// amplitude windows that reach into them, and their clipped beats.
+/// amplitude windows that reach into them, their clipped beats, and what
+/// was answered of their sound ([`crate::sound_answers`]).
 pub fn mask_log(log: &mut BeatLog, masked: &[(f64, f64)]) {
     if masked.is_empty() {
         return;
@@ -797,6 +798,9 @@ pub fn mask_log(log: &mut BeatLog, masked: &[(f64, f64)]) {
     log.beats.retain(|b| !in_mask(masked, b.time));
     log.amplitude_windows.retain(|w| !window_in_mask(masked, w));
     log.clipped_beats.retain(|&t| !in_mask(masked, t));
+    for &(a, b) in masked {
+        crate::sound_answers::forget(&mut log.sound_answers, a, b);
+    }
 }
 
 /// Whether the amplitude window `w` reaches into one of the masked
@@ -1379,12 +1383,11 @@ pub(crate) fn measure_reading_joined(
     let jitter_us = judged.jitter_us;
     // Where regularity is not judged, the beats' averaged sound (outside
     // the masks) says whether a watch is heard.
+    let cuts: Vec<f64> = on_time.iter().map(|b| b.audio_s).collect();
     let beat_sound = log.beat_sound(
-        &log.beats[stretch_beats(&log.beats, judged.from_s, to_s)]
-            .iter()
-            .filter(|b| !masked.iter().any(|m| b.time >= m.0 && b.time < m.1))
-            .copied()
-            .collect::<Vec<_>>(),
+        (judged.from_s, to_s),
+        &cuts,
+        masked,
         &crate::amplitude::AmplitudeConfig {
             lift_deg: log.lift_deg,
             ..Default::default()
@@ -2593,18 +2596,22 @@ impl Manifest {
     /// Check the four persisted analysis scalars at a manifest consumption
     /// boundary. Parsing, construction and serialization do not call this.
     /// Valid fields keep their values and precedence; no watch ranges are added.
+    /// Each refusal names the field, its range and the value found.
     pub fn validate_analysis_inputs(&self) -> Result<(), String> {
         if let Some(value) = self.bph {
-            crate::input_domain::bph(u64::from(value)).map_err(|e| format!("bph: {e}"))?;
+            crate::input_domain::bph(u64::from(value))
+                .map_err(|e| format!("bph: {e}, not {value}"))?;
         }
         if let Some(value) = self.lift {
-            crate::input_domain::lift_deg(value).map_err(|e| format!("lift: {e}"))?;
+            crate::input_domain::lift_deg(value).map_err(|e| format!("lift: {e}, not {value}"))?;
         }
         if let Some(value) = self.escape_teeth {
-            crate::input_domain::escape_teeth(value).map_err(|e| format!("escape_teeth: {e}"))?;
+            crate::input_domain::escape_teeth(value)
+                .map_err(|e| format!("escape_teeth: {e}, not {value}"))?;
         }
         if let Some(value) = self.card_ppm {
-            crate::input_domain::card_ppm(value).map_err(|e| format!("card_ppm_fast: {e}"))?;
+            crate::input_domain::card_ppm(value)
+                .map_err(|e| format!("card_ppm_fast: {e}, not {value}"))?;
         }
         Ok(())
     }

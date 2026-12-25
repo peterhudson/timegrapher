@@ -1097,6 +1097,124 @@ fn a_run_down_with_no_wind_given_is_never_read_as_full_wind() {
     assert!(!w.headline.contains("full wind"), "{}", w.headline);
 }
 
+/// 24 h after full wind counts the time left out before it (#3823). Where
+/// it falls in time left out, the next stretch stands for it when its half
+/// hour ends by 25 h; otherwise the last half hour is read.
+#[test]
+fn the_wind_down_finds_24_h_past_the_time_left_out() {
+    let n = 26 * 360;
+    let amp: Vec<f64> = (0..n).map(|i| 300.0 - i as f64 / 180.0).collect();
+    let read = |time_out: Vec<(f64, f64)>| {
+        let cfg = Config {
+            wind_h: Some(0.0),
+            time_out,
+            ..Default::default()
+        };
+        let (rate, be) = (grid(amp.clone(), 10.0), grid(vec![0.1; n], 10.0));
+        wind_down(&rate, &grid(amp.clone(), 10.0), &be, &cfg).unwrap()
+    };
+    let end = |time_out: Vec<(f64, f64)>| {
+        let w = read(time_out);
+        (w.at_24h, w.end.from_h, w.end.amplitude_deg.unwrap())
+    };
+    // 24 h itself is read: 4 h of it left out, it is 20 h into the read.
+    let (at_24h, from_h, amplitude) = end(vec![(0.0, 0.0), (36_000.0, 14_400.0)]);
+    assert!(at_24h && (from_h - 24.0).abs() < 0.01, "{from_h}");
+    assert!(
+        (amplitude - (300.0 - 2.0 * 20.25)).abs() < 0.1,
+        "{amplitude}"
+    );
+    // Half an hour of sound from 24 h on that spreads past 25 h, ten
+    // minutes of it an hour later, is not the state at 24 h.
+    let spread = vec![(0.0, 0.0), (86_400.0 + 1200.0, 3600.0)];
+    assert!(!end(spread).0);
+    // A watch first heard an hour in: 24 h is 23 h into the read.
+    let (at_24h, from_h, amplitude) = end(vec![(0.0, 3600.0)]);
+    assert!(at_24h && (from_h - 24.0).abs() < 0.01, "{from_h}");
+    assert!(
+        (amplitude - (300.0 - 2.0 * 23.25)).abs() < 0.1,
+        "{amplitude}"
+    );
+    // The hours apart are between the stretches' middles, in the take: 20
+    // min left out 10 min into the last one is before its middle.
+    let w = read(vec![(87_000.0, 1200.0)]);
+    let apart = w.hours_apart;
+    assert!(
+        w.at_24h && (apart - 24.0 - 1.0 / 3.0).abs() < 0.01,
+        "{apart}"
+    );
+    // It falls in 20 min left out from 23 h 50 min: the read goes on at 24 h 10 min.
+    let (at_24h, from_h, _) = end(vec![(0.0, 0.0), (85_800.0, 1200.0)]);
+    assert!(
+        at_24h && (from_h - 24.0 - 1.0 / 6.0).abs() < 0.01,
+        "{from_h}"
+    );
+    // In 2 h left out from 23 h: 25 h is not 24 h.
+    let (at_24h, from_h, _) = end(vec![(0.0, 0.0), (82_800.0, 7200.0)]);
+    assert!(!at_24h && (from_h - 27.5).abs() < 0.01, "{from_h}");
+}
+
+/// A trend's size per hour is per hour of the take, the time left out of
+/// it counted (Norm on #3823): 2 h down 20°, with 2 h left out half way, is
+/// a slope of the four, and the turn of a curve is where it is in the take.
+/// The tests and the ends read as with nothing left out.
+#[test]
+fn a_trend_is_per_hour_of_the_take() {
+    let y: Vec<f64> = (0..720).map(|i| 300.0 - i as f64 / 36.0).collect();
+    let trend = |y: &[f64], time_out: Vec<(f64, f64)>| {
+        let cfg = Config {
+            time_out,
+            ..Default::default()
+        };
+        let g = grid(y.to_vec(), 10.0);
+        let kind = SeriesKind::Amplitude;
+        check_series(kind, g, None, None, None, &[], &cfg)
+            .trend
+            .unwrap()
+    };
+    let (read, take) = (trend(&y, vec![]), trend(&y, vec![(3600.0, 7200.0)]));
+    assert!((read.per_hour + 10.0).abs() < 1e-6, "{}", read.per_hour);
+    // Least squares over an hour either side of two: 5/6 over 7/3 of it.
+    let want = -25.0 / 7.0;
+    assert!(
+        (take.per_hour - want).abs() < 0.05,
+        "{} {want}",
+        take.per_hour
+    );
+    assert_eq!((read.start, read.end), (take.start, take.end));
+    assert_eq!(read.explained, take.explained);
+    // A rise and fall about 80 min into the read turns 200 min into the take.
+    let hill = |i: i32| 300.0 - (f64::from(i) / 480.0 - 1.0).powi(2) * 40.0;
+    let y: Vec<f64> = (0..720).map(hill).collect();
+    let turn = |time_out| trend(&y, time_out).turn.expect("a turn").0;
+    let (read, take) = (turn(vec![]), turn(vec![(3600.0, 7200.0)]));
+    assert!((read - 4800.0).abs() < 10.0, "{read}");
+    assert_eq!(take - read, 7200.0);
+}
+
+/// The isochronism bins' hours count the time left out before a reading
+/// (#3823).
+#[test]
+fn the_isochronism_bins_count_the_time_left_out() {
+    let amp: Vec<f64> = (0..720).map(|i| 300.0 - f64::from(i) / 36.0).collect();
+    let bins = |time_out: Vec<(f64, f64)>| {
+        let cfg = Config {
+            wind_h: Some(2.0),
+            time_out,
+            ..Default::default()
+        };
+        let g = grid(amp.clone(), 10.0);
+        isochronism_curve(&g, &g, &[1.0; 720], &cfg).unwrap().bins
+    };
+    // The lowest amplitude is read last.
+    let (read, take) = (bins(vec![]), bins(vec![(3600.0, 7200.0)]));
+    assert!((take[0].to_h - read[0].to_h - 2.0).abs() < 1e-9);
+    assert!((take[0].from_h - read[0].from_h - 2.0).abs() < 1e-9);
+    assert_eq!(take[0].to_wind_h, Some(take[0].to_h + 2.0));
+    let first = |b: &[AmplitudeBin]| b[b.len() - 1].from_h;
+    assert_eq!(first(&take), first(&read));
+}
+
 /// Hours in a series' words: since full wind only when it was given
 /// (#1665).
 #[test]
@@ -2016,6 +2134,7 @@ fn a_window_goes_in_the_cell_its_middle_lies_in() {
         sided: vec![],
         by_count: vec![],
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let g = windows_grid(&log, None, &[], &|w| w.mean());
     assert_eq!((g.t0, g.step), (0.0, 2.0));

@@ -4169,6 +4169,39 @@ fn a_test_with_a_rate_and_no_amplitude_goes_on() {
     assert!(b.run().steps[0].take.is_some() && b.run().stopped.is_none());
 }
 
+/// #3897, Felix 89: a plan asks nobody as it goes on to its next step, so
+/// the only copy of a step's take whose folder went is kept for the next
+/// start. One its take holds whole leaves nothing.
+#[test]
+fn a_step_whose_takes_folder_went_keeps_its_only_copy() {
+    for gone in [false, true] {
+        let mut b = bench(&format!("step-gone-{gone}"), &[four_steps()]);
+        b.app.start_plan_at(T0);
+        b.until(T0, "the test began", |a| a.guided_running());
+        assert!(!hear_until(&mut b, 6, T0, |a| !a.guided_running()));
+        let copy = b.app.recording_dir().unwrap();
+        // Its own copy stays, though the take held it whole (#3981).
+        let held = std::sync::Arc::new(());
+        let r = b.app.bench.session.recorder.as_mut().unwrap();
+        r.hold_hours_for(&held);
+        b.app.wait_for_save();
+        if gone {
+            let takes = b.watch_dir.join("takes");
+            std::fs::remove_dir_all(&takes).unwrap();
+            std::fs::write(&takes, "in its place").unwrap();
+        }
+        b.app.stop_test();
+        let read = guided::tests::whole(guided::Test::new(), Some(3.0), None);
+        b.app.bench.test.guided = Some(read);
+        b.until(T0, "the next step began", |a| a.plan_step() == Some(1));
+        let kept = crate::app::unsaved::kept_sounds(copy.parent().unwrap());
+        let ours: Vec<_> = kept.iter().filter(|k| k.dir == copy).collect();
+        assert_eq!(ours.len(), usize::from(gone), "{gone}");
+        assert!(ours.iter().all(|k| k.duration_s >= Some(5.0)), "whole");
+        let _ = std::fs::remove_dir_all(&copy);
+    }
+}
+
 /// The microphone unplugged part way through a Positions Test: the plan
 /// stops as for a Cycle, naming the input, not the stand (#3421).
 #[test]

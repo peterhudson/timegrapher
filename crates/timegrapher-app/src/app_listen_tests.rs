@@ -1400,7 +1400,9 @@ fn the_command_set_runs_once_listening_stops_not_on_saves_as_it_goes() {
 }
 
 /// A kept Quick Listen recording into its take, 3 s heard, `before`
-/// done to its recording first; and its take.
+/// done to its recording first; and its take. The recording's own copy of
+/// an hour the take holds goes once it is FLAC, at any moment: a test that
+/// then deletes the take, and wants that copy, has `before` hold it (#3981).
 fn recording_into_its_take(
     name: &str,
     before: impl FnOnce(&mut Recorder),
@@ -1503,6 +1505,214 @@ fn a_take_deleted_while_recorded_into_is_put_back_by_its_next_write() {
     let heard = timegrapher_core::audio::load(&wav).unwrap().samples.len();
     assert_eq!(heard, 15 * 48000, "the whole sound again");
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// #3897, Felix 89: the folder a take records into goes and can't be made
+/// again. Its station removed, or the app quit, listening or stopped first,
+/// the recording's own copy is the only one, and the next start offers all
+/// of it. The question says so.
+#[test]
+fn the_only_copy_of_a_take_is_offered_again() {
+    type End = fn(&mut TimegrapherApp);
+    let quit: End = |a| eframe::App::on_exit(a, None);
+    let remove: End = |a| {
+        a.add_station();
+        a.station_tabs_settled();
+        a.remove_station_asked(0);
+        assert_eq!(a.confirm.take(), Some(Confirm::CloseBench), "asked");
+        if a.running() {
+            let said = a.close_bench_text();
+            assert!(said.ends_with(dialogs::TAKE_NOT_SAVING), "{said}");
+        } else {
+            assert!(a.confirm_text(None, false, false).contains("0:06"));
+        }
+        a.close_bench_now(false);
+        assert_eq!(a.stations.len(), 1, "removed");
+    };
+    let ends = [
+        ("remove", remove, false),
+        ("stop-remove", remove, true),
+        ("quit", quit, false),
+        ("stop-quit", quit, true),
+    ];
+    for (tag, end, stopped) in ends {
+        let name = format!("only-copy-{tag}");
+        let held = std::sync::Arc::new(());
+        let hold = |r: &mut Recorder| r.hold_hours_for(&held);
+        let (mut app, base, take, _tx) = recording_into_its_take(&name, hold);
+        let r = app.bench.session.recorder.as_mut().unwrap();
+        r.write(&silence(3, 3)).unwrap();
+        let takes = take.parent().unwrap();
+        std::fs::remove_dir_all(takes).unwrap();
+        std::fs::write(takes, "in its place").unwrap();
+        if stopped {
+            app.stop_listening();
+            app.wait_for_save();
+            assert!(app.line_pick_asks(), "{tag}: a new Listen asks first");
+        }
+        end(&mut app);
+        let said = app.message.as_ref().map(|m| m.0.clone());
+        assert!(said.is_some_and(|m| m.contains("failed")), "{tag}: said");
+        let kept = unsaved::kept_sounds(&base.join("unsaved"));
+        let lengths: Vec<_> = kept.iter().map(|k| k.duration_s).collect();
+        assert_eq!(lengths, [Some(6.0)], "{tag}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// #3897: so is a take deleted since it was saved whole and nobody has
+/// looked, and one whose folder is there but whose last save failed, for
+/// however little it lacks. One saved whole leaves nothing behind. A new
+/// session nobody was asked about does the same.
+#[test]
+fn a_quit_keeps_what_the_take_lacks() {
+    let cases = [("whole", 0), ("deleted", 1), ("last-save", 1)];
+    for (n, (tag, kept)) in cases.into_iter().chain(cases).enumerate() {
+        let name = format!("quit-lacks-{n}-{tag}");
+        let held = std::sync::Arc::new(());
+        let hold = |r: &mut Recorder| r.hold_hours_for(&held);
+        let (mut app, base, take, _tx) = recording_into_its_take(&name, hold);
+        let r = app.bench.session.recorder.as_mut().unwrap();
+        r.write(&silence(2, 3)).unwrap();
+        if tag == "last-save" {
+            // Its session file can't be put in place.
+            std::fs::remove_file(take.join(MANIFEST)).unwrap();
+            std::fs::create_dir_all(take.join(MANIFEST).join("in its place")).unwrap();
+        }
+        app.stop_listening();
+        app.wait_for_save();
+        let failed = app.message.as_ref().is_some_and(|m| m.0.contains("failed"));
+        assert_eq!(failed, tag == "last-save", "{tag}: {:?}", app.message);
+        if tag == "deleted" {
+            std::fs::remove_dir_all(&take).unwrap();
+        }
+        match n < cases.len() {
+            true => eframe::App::on_exit(&mut app, None),
+            false => app.new_session(),
+        }
+        let found = unsaved::kept_sounds(&base.join("unsaved"));
+        assert_eq!(found.len(), kept, "{name}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// Vernon 416 on #3956: a new session begun while a take records into its
+/// folder, or once it is paused, adds the seconds heard since its last
+/// write, so its sound is there whole and nothing is offered back. Sound
+/// the user said may go isn't added.
+#[test]
+fn a_new_session_adds_the_last_seconds_to_the_take() {
+    for (tag, paused, said, whole_s) in [
+        ("listening", false, false, 5.0),
+        ("paused", true, false, 5.0),
+        ("said", false, true, 3.0),
+    ] {
+        let name = format!("new-tail-{tag}");
+        let (mut app, base, take, _tx) = recording_into_its_take(&name, |_| {});
+        let r = app.bench.session.recorder.as_mut().unwrap();
+        r.write(&silence(2, 3)).unwrap();
+        if paused {
+            app.pause();
+        }
+        if said {
+            app.may_let_go();
+        }
+        app.new_session();
+        let found = unsaved::kept_sounds(&base.join("unsaved"));
+        assert_eq!(found.len(), 0, "{tag}");
+        let heard = unsaved::kept_sounds(take.parent().unwrap());
+        let whole: Vec<_> = heard.iter().map(|k| k.duration_s).collect();
+        assert_eq!(whole, [Some(whole_s)], "{tag}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// #3897, Walter 299: the window closed on a take whose folder went a
+/// moment before. Its last save fails, so the quit asks, and no answer is
+/// taken as given: whatever ends the app then, the only copy stays.
+#[test]
+fn closing_on_a_take_whose_folder_went_asks_and_keeps_it() {
+    for (more_s, asks) in [(1, false), (4, true)] {
+        let name = format!("close-gone-{more_s}");
+        let held = std::sync::Arc::new(());
+        let hold = |r: &mut Recorder| r.hold_hours_for(&held);
+        let (mut app, base, take, _tx) = recording_into_its_take(&name, hold);
+        let r = app.bench.session.recorder.as_mut().unwrap();
+        r.write(&silence(more_s, 3)).unwrap();
+        let takes = take.parent().unwrap();
+        std::fs::remove_dir_all(takes).unwrap();
+        std::fs::write(takes, "in its place").unwrap();
+        let ctx = egui::Context::default();
+        for _ in 0..2 {
+            let mut input = egui::RawInput::default();
+            let root = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+            root.events.push(egui::ViewportEvent::Close);
+            let _ = ctx.run(input, |ctx| app.close_requests(ctx));
+        }
+        assert!(!app.running(), "{name}: stopped");
+        let asked = (app.confirm == Some(Confirm::Quit), app.may_close);
+        assert_eq!(asked, (asks, false), "{name}");
+        eframe::App::on_exit(&mut app, None);
+        let found = unsaved::kept_sounds(&base.join("unsaved"));
+        let lengths: Vec<_> = found.iter().map(|k| k.duration_s).collect();
+        assert_eq!(lengths, [Some((3 + more_s) as f64)], "{name}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// #3897: a take gone since anyone looked is found gone only as its session
+/// ends: by New Session, by another take opened or listened to, or by an
+/// answer given while the take was there. Nobody was asked about the only
+/// copy, so it stays; so does one known gone that nobody was asked about,
+/// as a plan goes on to its next step (Felix 89). A take still there, or
+/// known gone and answered, leaves nothing.
+#[test]
+fn a_take_found_gone_as_its_session_ends_is_kept() {
+    type End = fn(&mut TimegrapherApp);
+    let new: End = |a| a.new_session();
+    let another: End = |a| a.reset_session(48000, "another".into());
+    let quit: End = |a| a.bench_exit(true);
+    let said: End = |a| {
+        a.may_let_go();
+        a.new_session()
+    };
+    // Whether the user was asked: then what they knew gone goes.
+    let ends = [
+        ("new", new, false),
+        ("new-listening", new, false),
+        ("another", another, false),
+        ("said", said, true),
+        ("quit", quit, true),
+    ];
+    for (tag, end, asked) in ends {
+        let known_kept = usize::from(!asked);
+        for (deleted, known, kept) in [
+            (false, false, 0),
+            (true, false, 1),
+            (true, true, known_kept),
+        ] {
+            let name = format!("found-gone-{tag}-{deleted}-{known}");
+            let held = std::sync::Arc::new(());
+            let hold = |r: &mut Recorder| r.hold_hours_for(&held);
+            let (mut app, base, take, _tx) = recording_into_its_take(&name, hold);
+            if tag != "new-listening" {
+                app.stop_listening();
+                app.wait_for_save();
+            }
+            if deleted {
+                std::fs::remove_dir_all(&take).unwrap();
+            }
+            if known {
+                window_back(&mut app);
+                assert_eq!(app.unsaved_s(), 3.0, "{name}");
+            }
+            end(&mut app);
+            let found = unsaved::kept_sounds(&base.join("unsaved"));
+            let lengths: Vec<_> = found.iter().map(|k| k.duration_s).collect();
+            assert_eq!(lengths, vec![Some(3.0); kept], "{name}");
+            let _ = std::fs::remove_dir_all(&base);
+        }
+    }
 }
 
 /// The same with an hour the take held alone: its next write is refused
@@ -1950,4 +2160,186 @@ fn the_cards_settle_line_writes_its_length_as_the_field_does() {
     assert!(
         position_card::settle_hint(20.0).starts_with("Each change of position settles for 20 s (")
     );
+}
+
+/// A new session deletes sound never saved where the user said it may go,
+/// by Don't Save or a test's Throw Away, where a test's stand failed before
+/// it began, and a Quick Listen's; anything else over 5 s is kept for the
+/// next start. An answer holds for the recording it was about alone (#3897).
+#[test]
+fn sound_the_user_let_go_is_not_offered_again() {
+    type End = fn(&mut TimegrapherApp);
+    let new: End = |a| a.new_session();
+    let dont_save: End = |a| {
+        a.confirm = Some(Confirm::NewSession);
+        press_in(a, "Don't Save", |a, ctx| a.confirm_dialog(ctx));
+    };
+    let throw_away: End = |a| {
+        a.bench.test.test_keep = Some(TestKeep::Positions);
+        press_in(a, "Throw Away", |a, ctx| a.test_keep_dialog(ctx));
+    };
+    let before_begun: End = |a| a.stopped_before_begun("Cycle", "The stand stopped", false);
+    let quick: End = |a| {
+        a.bench.recording.quick_listen = true;
+        a.new_session()
+    };
+    let another: End = |a| {
+        let dir = std::path::PathBuf::from("another recording");
+        a.bench.keeping.let_go = Some((dir, false));
+        a.new_session()
+    };
+    for (tag, end, secs, kept) in [
+        ("nobody asked", new, 6, 1),
+        ("under 5 s", new, 4, 0),
+        ("dont save", dont_save, 6, 0),
+        ("throw away", throw_away, 6, 0),
+        ("before begun", before_begun, 6, 0),
+        ("quick listen", quick, 6, 0),
+        ("another's answer", another, 6, 1),
+    ] {
+        let base = std::env::temp_dir().join(format!("tg-app-let-go-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.bench.recording.quick_listen = false;
+        app.bench.session.listen();
+        let mut r = Recorder::start(&base.join("unsaved"), app.info("", 48000, 16)).unwrap();
+        r.write(&silence(secs, 0)).unwrap();
+        app.bench.session.recorder = Some(r);
+        app.bench
+            .session
+            .pause(f64::from(secs as u32))
+            .unwrap()
+            .unwrap();
+        end(&mut app);
+        assert!(app.bench.session.recorder.is_none(), "{tag}: a new session");
+        let found = unsaved::kept_sounds(&base.join("unsaved"));
+        assert_eq!(found.len(), kept, "{tag}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// Press `button` in the dialog `draw` shows.
+fn press_in(
+    app: &mut TimegrapherApp,
+    button: &str,
+    draw: impl Fn(&mut TimegrapherApp, &egui::Context),
+) {
+    let ctx = super::tests::themed();
+    let mut at = None;
+    for frame in 0..4 {
+        let mut events = Vec::new();
+        if let Some(pos) = at.filter(|_| frame == 3) {
+            events.push(egui::Event::PointerMoved(pos));
+            events.extend([true, false].map(|pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            }));
+        }
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| draw(app, ctx));
+        if frame < 3 {
+            at = out.shapes.iter().find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == button => {
+                    Some(t.galley.rect.translate(t.pos.to_vec2()).center())
+                }
+                _ => None,
+            });
+            assert!(frame == 0 || at.is_some(), "no {button}");
+        }
+    }
+}
+
+/// A take saved by hand, with no watch open, takes the seconds heard since,
+/// at a new session as at a quit: it is there whole, and nothing is offered
+/// back. Quit Without Saving adds none (#3897).
+#[test]
+fn a_take_saved_by_hand_takes_its_last_seconds() {
+    type End = fn(&mut TimegrapherApp);
+    let new: End = |a| a.new_session();
+    let quit: End = |a| eframe::App::on_exit(a, None);
+    let declined: End = |a| a.bench_exit(true);
+    for (tag, end, whole_s) in [
+        ("new", new, 5.0),
+        ("quit", quit, 5.0),
+        ("no", declined, 3.0),
+    ] {
+        let (mut app, base, take, _tx) = recording_into_its_take(&format!("hand-{tag}"), |_| {});
+        app.bench.recording.quick_listen = false;
+        assert!(!app.kept_take() && app.bench.session.saved_to().is_some());
+        let r = app.bench.session.recorder.as_mut().unwrap();
+        r.write(&silence(2, 3)).unwrap();
+        app.pause();
+        end(&mut app);
+        assert!(
+            unsaved::kept_sounds(&base.join("unsaved")).is_empty(),
+            "{tag}"
+        );
+        let there = unsaved::kept_sounds(take.parent().unwrap());
+        let whole: Vec<_> = there.iter().map(|k| k.duration_s).collect();
+        assert_eq!(whole, [Some(whole_s)], "{tag}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// A take deleted in the Watches view whose last save had failed: the sound
+/// it lacks goes with it (#3897).
+#[test]
+fn a_take_deleted_after_its_last_save_failed_leaves_nothing() {
+    let (mut app, base, take, _tx) = recording_into_its_take("deleted-lacking", |_| {});
+    let r = app.bench.session.recorder.as_mut().unwrap();
+    r.write(&silence(2, 3)).unwrap();
+    // Its session file can't be put in place.
+    std::fs::remove_file(take.join(MANIFEST)).unwrap();
+    std::fs::create_dir_all(take.join(MANIFEST).join("in its place")).unwrap();
+    app.stop_listening();
+    app.wait_for_save();
+    assert_eq!(app.unsaved_s(), 2.0);
+    app.answer_take_ask(watches::Ask::Delete {
+        take: take.clone(),
+        bytes: 0,
+    });
+    assert!(app.bench.session.recorder.is_none());
+    let found = unsaved::kept_sounds(&base.join("unsaved"));
+    assert!(found.is_empty(), "{} left", found.len());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Seconds heard for a watch and never saved, too few to ask about, make no
+/// take in it as a new session begins (#3897).
+#[test]
+fn a_new_session_saves_no_take_of_a_few_seconds_never_saved() {
+    let (mut app, base, _take, _tx) = recording_into_its_take("few-never-saved", |_| {});
+    let Ok(Some(lib)) = &mut app.library else {
+        panic!("no library")
+    };
+    lib.add(&library::Watch::new("Pepsi")).unwrap();
+    app.stop_listening();
+    app.wait_for_save();
+    app.new_session();
+    let pepsi = match &app.library {
+        Ok(Some(l)) => l.watches[0].watch.id.clone(),
+        _ => panic!(),
+    };
+    app.pick_watch(&pepsi);
+    app.bench.recording.quick_listen = false;
+    app.bench.session.listen();
+    let mut r = Recorder::start(&base.join("unsaved"), app.info("", 48000, 16)).unwrap();
+    r.write(&silence(3, 50)).unwrap();
+    app.bench.session.recorder = Some(r);
+    app.bench.session.pause(3.0).unwrap().unwrap();
+    assert!(app.kept_take() && app.bench.session.saved_to().is_none());
+    app.new_session();
+    let takes = base
+        .join("Timegrapher Data")
+        .join("Pepsi")
+        .join(library::TAKES);
+    let made = std::fs::read_dir(&takes).map_or(0, |d| d.count());
+    assert_eq!(made, 0);
+    assert!(unsaved::kept_sounds(&base.join("unsaved")).is_empty());
+    let _ = std::fs::remove_dir_all(&base);
 }

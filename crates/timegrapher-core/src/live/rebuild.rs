@@ -758,6 +758,29 @@ mod tests {
         }
     }
 
+    /// The sound read again is answered anew (#3528): the answers it gave
+    /// at first go with that read, and those before the lock stand.
+    #[test]
+    fn sound_read_again_is_answered_anew() {
+        use crate::sound_answers::{Answer, SoundAnswers};
+        const BACK_S: f64 = 40.0;
+        let mut turned = false;
+        let l = heard_in_turn(&[(true, 20.0), (false, 20.0), (true, 80.0)], |l| {
+            if !turned && l.duration_s() >= BACK_S + 40.0 {
+                assert_eq!(l.template_switch_s(), None);
+                let all = vec![Answer::NoWatch; l.sound_answers().len()];
+                l.sound_answers = SoundAnswers::from_answers(all);
+                turned = true;
+            }
+        });
+        assert!(turned && l.template_switch_s().is_some());
+        let k = |t: f64| (t / crate::sound_answers::ANSWER_EVERY_S) as usize;
+        let a = l.sound_answers();
+        assert!(a[..k(BACK_S)].iter().all(|x| *x == Answer::NoWatch));
+        assert!(a[k(BACK_S)..].iter().all(|x| *x != Answer::NoWatch));
+        assert!(a[k(BACK_S + 20.0)..].iter().all(|x| *x == Answer::Watch));
+    }
+
     /// A watch lifted off before its first chunk is whole, three times
     /// over: nothing takes over, and the sound gathered is let go.
     #[test]

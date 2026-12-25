@@ -6,8 +6,9 @@
 use std::path::PathBuf;
 use timegrapher_core::analysis::AnalysisConfig;
 use timegrapher_core::audio::{write_wav, Audio};
-use timegrapher_core::stream::rate_locked_in;
+use timegrapher_core::stream::{rate_locked_in, StreamConfig};
 use timegrapher_core::synth::{generate, SynthConfig};
+use timegrapher_core::take::heard_at_other_rate;
 
 /// The synth watch at `bph` and `snr_db`, its noise drawn from `seed`,
 /// `duration_s` long.
@@ -196,4 +197,58 @@ fn a_quiet_watch_is_never_named_at_twice_its_rate() {
             "{bph} bph at {snr_db} dB, seed {seed}"
         );
     }
+}
+
+/// Nor does a stretch of a quiet watch whose 10 s guess once named twice
+/// its rate (#2914): each names the watch's rate or none, wherever it
+/// starts.
+#[test]
+fn a_quiet_stretch_is_named_at_its_rate_or_none() {
+    for (bph, snr_db, seed) in [(21_600, 10.0, 2), (18_000, 11.0, 1), (21_600, 10.0, 3)] {
+        let a = watch(bph, snr_db, seed, 40.0);
+        for from in [0.0, 10.0, 20.0] {
+            let tag = format!("stretch-{bph}-{snr_db}-{seed}-{from}");
+            let r = locked(&a, (from, 40.0), &[], &tag);
+            assert!(
+                r.is_none() || r == Some(bph),
+                "{bph} bph at {snr_db} dB, seed {seed}, from {from} s: {r:?}"
+            );
+        }
+    }
+}
+
+/// A watch at the rate set, one side of it lost in noise, sounds like one
+/// at half that rate, so a quiet one's half is not named beside it, nor any
+/// whole fraction (Norm 262 on #3538). Set to a rate it can't be half of,
+/// the same sound is named.
+#[test]
+fn a_whole_fraction_of_the_rate_set_is_not_named() {
+    let mut c = SynthConfig {
+        duration_s: 40.0,
+        bph: 28_800,
+        snr_db: 10.0,
+        seed: 4,
+        ..Default::default()
+    };
+    c.odd_gains = Some(c.sounds.map(|s| s.gain * 0.5));
+    let p = written(&generate(&c, |_| 280.0, |_| 0.0), "fraction");
+    let named = |bph| {
+        let mut stream = StreamConfig::default();
+        stream.analysis.bph = Some(bph);
+        heard_at_other_rate(std::slice::from_ref(&p), (0.0, 40.0), &[], &stream)
+    };
+    let got = [28_800, 25_200].map(named);
+    std::fs::remove_file(&p).ok();
+    assert_eq!(got, [None, Some(14_400)]);
+}
+
+/// A loud watch set to twice its rate by mistake is told its own.
+#[test]
+fn a_loud_watch_at_half_the_rate_set_is_named() {
+    let p = written(&watch(14_400, 30.0, 1, 40.0), "loud-half");
+    let mut stream = StreamConfig::default();
+    stream.analysis.bph = Some(28_800);
+    let got = heard_at_other_rate(std::slice::from_ref(&p), (0.0, 40.0), &[], &stream);
+    std::fs::remove_file(&p).ok();
+    assert_eq!(got, Some(14_400));
 }

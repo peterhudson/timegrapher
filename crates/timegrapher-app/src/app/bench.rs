@@ -90,6 +90,15 @@ impl Bench {
         self.session.saved_to().map(Path::to_path_buf)
     }
 
+    /// The take this bench shows or saves into, where it is the take at
+    /// `path` ([`timegrapher_core::take_path::shares_marks`]), or the one
+    /// take in the folder there, as opening it finds it ([`take_folder`]).
+    pub(super) fn has_take(&self, path: &Path) -> Option<PathBuf> {
+        let path = &take_folder(path).unwrap_or_else(|_| path.to_path_buf());
+        let mut takes = self.take_on_show().into_iter().chain(self.take_held());
+        takes.find(|t| timegrapher_core::take_path::shares_marks(t, path))
+    }
+
     /// A bench listening to the first of `devices`, or reading `file`.
     pub(super) fn new(devices: Vec<InputDevice>, file: Option<&PathBuf>) -> Self {
         let device = capture::choices(&devices).first().map(|c| c.id.clone());
@@ -444,6 +453,7 @@ impl TimegrapherApp {
         // A stand turning the watch stops where it is, torque off, before
         // the app goes (#3030).
         self.bench.test.stand = None;
+        let knew = self.saved_copy_gone();
         // A take recording into its folder takes its last seconds too.
         let streamed = self.streams();
         self.stop();
@@ -455,9 +465,15 @@ impl TimegrapherApp {
         if (streamed || asked) && self.kept_take() {
             self.save_again();
             self.wait_for_save();
+        } else if !answered {
+            self.save_last_seconds();
         }
         // A plan stopped by this notes its take while it is still held.
         self.finish_stop();
+        self.look_at_saved_copy();
+        // An answer given while the take was there says nothing of the only
+        // copy left (#3897).
+        let answered = answered && (knew || !self.saved_copy_gone());
         // Sound the user hasn't been asked about is kept for the next start to
         // offer back: on macOS, Cmd+Q and Quit in the app menu or the Dock
         // quit without the window's close being asked first, uncancellable.
@@ -471,10 +487,15 @@ impl TimegrapherApp {
 
     /// Whether [`Self::bench_exit`] keeps the bench on show's sound not
     /// saved for the next start to offer back, rather than throwing it
-    /// away: more than 5 s of it, not a Quick Listen's, and not answered.
+    /// away: more than 5 s of it, or any its take's last save couldn't add
+    /// (#3897), not a Quick Listen's, and not answered.
     /// The question before a tab closes says the same ([`Self::close_bench_text`]).
     pub(super) fn exit_keeps(&self, answered: bool) -> bool {
-        !answered && self.unsaved_s() > 5.0 && !self.quick_unsaved()
+        let least = match self.bench.session.saved_to() {
+            Some(_) => 0.0,
+            None => 5.0,
+        };
+        !answered && self.unsaved_s() > least && !self.quick_unsaved()
     }
 
     /// Each bench's figures for a soak note, in tab order, taking the

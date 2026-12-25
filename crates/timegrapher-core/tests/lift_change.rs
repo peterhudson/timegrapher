@@ -69,6 +69,7 @@ fn a_lone_wrong_sound_stays_out_after_a_live_lift_change() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let mut l = LiveAnalyzer::from_log(log, LiveConfig::default());
     // At 45° it would read 345° against its neighbours' 276°.

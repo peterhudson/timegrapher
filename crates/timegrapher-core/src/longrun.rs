@@ -85,7 +85,8 @@ pub struct LongReport {
     /// The beats of a watch found: 0 where no regular beat is heard
     /// ([`crate::measure::watch_beats`]).
     pub beats_found: usize,
-    /// Share of the expected beats found with a clean match, 0..1: 0
+    /// Share of the beats expected in the time read
+    /// ([`LongConfig::unread_s`]) found with a clean match, 0..1: 0
     /// where no regular beat is heard ([`crate::measure::watch_count`]).
     pub clean_fraction: f64,
     pub clock: Option<ClockFit>,
@@ -431,7 +432,7 @@ fn analyse_figures(
     }
     let rates: Vec<f64> = slices.iter().filter_map(|s| s.rate_s_per_day).collect();
     let amps: Vec<f64> = slices.iter().filter_map(|s| s.amplitude_deg).collect();
-    let listened = duration - holes.breaks().iter().map(|b| b.gap_s).sum::<f64>();
+    let listened = duration - holes.breaks().iter().map(|b| b.gap_s).sum::<f64>() - cfg.unread_s;
     let expected = crate::beats::expected_beats(listened, log.bph);
     let beat_error_unlock_ms = timing::median_signed(uv.into_iter(), turned);
     // A co-axial's beat error is the unlock's alone, or none, said (#2313).
@@ -1185,6 +1186,7 @@ mod tests {
             sided: vec![],
             by_count: vec![],
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let r = analyse(&log, None, &LongConfig::default());
         assert!(r.no_watch().is_none(), "{:?}", r.caveats);
@@ -1237,6 +1239,7 @@ mod tests {
             sided: vec![],
             by_count: vec![],
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let r = analyse(&log, None, &LongConfig::default());
         let c = r
@@ -1325,6 +1328,7 @@ mod tests {
             sided: vec![],
             by_count: vec![],
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let breaks = [Break {
             audio_s: 201.0,
@@ -1399,6 +1403,7 @@ mod tests {
                 sided: vec![],
                 by_count: if flip { vec![200.0] } else { vec![] },
                 snippets: Vec::new(),
+                sound_answers: Vec::new(),
             }
         };
         let breaks = [Break {

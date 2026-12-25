@@ -116,6 +116,49 @@ fn start_at_full_wind_sets_full_wind_now() {
     assert_eq!(app.wind_field().words.value, "Full 0.0 h ago");
 }
 
+/// A copy of the app that may only read the Watches folder sets no wind
+/// there, from the card or by Set Wind, and says why (#3944); a take
+/// opened from outside that folder still takes it.
+#[test]
+fn wind_is_never_written_into_a_folder_only_read() {
+    let (mut app, base) = with_watch("only-read", "Yacht-Master");
+    let root = app.library_root().unwrap();
+    let inside = root
+        .join(library::UNSORTED)
+        .join(library::TAKES)
+        .join("Theirs");
+    let outside = base.join("From a USB Stick");
+    let toml = "[[recording]]\nfile = \".\"\nposition = \"DU\"\n";
+    for take in [&inside, &outside] {
+        std::fs::create_dir_all(take).unwrap();
+        std::fs::write(take.join(MANIFEST), toml).unwrap();
+    }
+    let why = "Another copy of the app has it open";
+    if let Ok(Some(l)) = &mut app.library {
+        l.read_only = Some(why.into());
+    }
+    let text = |take: &Path| std::fs::read_to_string(take.join(MANIFEST)).unwrap();
+    app.bench.keeping.opened_path = inside.display().to_string();
+    app.bench.session.analyse();
+    app.pick_wind(WindPick::HoursBefore(14.0));
+    assert_eq!(text(&inside), toml, "from the card");
+    let said = |app: &TimegrapherApp| app.message.as_ref().is_some_and(|m| m.0.contains(why));
+    assert!(said(&app), "{:?}", app.message);
+    app.message = None;
+    app.set_take_wind(&inside, Some(14.0));
+    assert_eq!(text(&inside), toml, "from Watches");
+    assert!(said(&app), "{:?}", app.message);
+
+    app.bench.keeping.opened_path = outside.display().to_string();
+    app.pick_wind(WindPick::HoursBefore(14.0));
+    assert!(
+        text(&outside).contains("wind_h = 14.0"),
+        "{}",
+        text(&outside)
+    );
+    let _ = std::fs::remove_dir_all(base);
+}
+
 /// A take on show, a reopened 24 hour half among them, shows its own wind
 /// in the Wind field, set there from its start (Hugh on #1947), or by Set
 /// Wind, written into its session file; never while it's being kept.
@@ -1055,4 +1098,28 @@ fn every_position_fits_the_compact_position_card() {
             assert!(off.abs() < 1.0, "{name} is centred: {off}");
         }
     }
+}
+
+/// A recording added to a watch whose session file spells its lift angle
+/// `lift_angle` keeps that one spelling when the lift is filled in, and
+/// opens afterwards (#3935).
+#[test]
+fn a_lift_filled_in_keeps_the_spelling_it_has() {
+    let take = std::env::temp_dir().join(format!("otg-fill-lift-{}", std::process::id()));
+    std::fs::create_dir_all(&take).unwrap();
+    let fill = Fill {
+        bph: None,
+        lift: Some((52.0, true)),
+        position: None,
+        started_utc: None,
+        duration_s: 0.0,
+    };
+    for key in ["lift", "lift_angle"] {
+        let toml = format!("{key} = 55.0\nlift_known = false\n\n[[recording]]\nfile = \".\"\n");
+        std::fs::write(take.join(MANIFEST), toml).unwrap();
+        fill_take(&take, &library::Watch::new("Pepsi"), &fill).unwrap();
+        let (m, _) = read_manifest(&take).expect(key).unwrap();
+        assert_eq!((m.lift, m.lift_known), (Some(52.0), Some(true)), "{key}");
+    }
+    let _ = std::fs::remove_dir_all(&take);
 }

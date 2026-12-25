@@ -20,14 +20,15 @@ fn stretch(
             .collect();
         (v.len() >= 30).then(|| median(&mut v))
     };
+    let hours = |s: f64| cfg.take_s(s) / 3600.0;
     Stretch {
         beat_error_source: selected.beat_error_source,
         beat_error_sources: selected.beat_error_sources,
         caveats: selected.caveats(),
-        from_h: from_s / 3600.0,
-        to_h: to_s / 3600.0,
-        from_wind_h: super::hours_since_wind(cfg.wind_h, from_s / 3600.0),
-        to_wind_h: super::hours_since_wind(cfg.wind_h, to_s / 3600.0),
+        from_h: hours(from_s),
+        to_h: hours(to_s),
+        from_wind_h: super::hours_since_wind(cfg.wind_h, hours(from_s)),
+        to_wind_h: super::hours_since_wind(cfg.wind_h, hours(to_s)),
         readings: (0..rate.y.len())
             .filter(|&i| rate.time(i) >= from_s && rate.time(i) < to_s && rate.y[i].is_finite())
             .count(),
@@ -77,7 +78,14 @@ fn wind_down_by(
     if t_end - t_start < 2.0 * 3600.0 {
         return None;
     }
-    let at24 = cfg.wind_h.map(|w| t_start + (24.0 - w) * 3600.0);
+    // 24 h after full wind, or the next sound read where it falls in time
+    // left out: only where the half hour from there ends by 25 h, since
+    // half an hour of sound can spread over hours (Norm on #3823).
+    let at24 = cfg.wind_h.and_then(|w| {
+        let want = (24.0 - w) * 3600.0;
+        let at = cfg.read_from(want);
+        (cfg.take_s(at + WIND_STRETCH_S) - want <= 3600.0).then_some(at)
+    });
     let (end_from, at_24h) = match at24 {
         Some(at24) if at24 > t_start + WIND_STRETCH_S && at24 + WIND_STRETCH_S <= t_end => {
             (at24, true)
@@ -98,7 +106,8 @@ fn wind_down_by(
     } else {
         (selected.values.len() == 2).then(|| selected.values[1].1 - selected.values[0].1)
     };
-    let hours_apart = (end_from - t_start) / 3600.0;
+    let middle = |from: f64| cfg.take_s(from + WIND_STRETCH_S / 2.0);
+    let hours_apart = (middle(end_from) - middle(t_start)) / 3600.0;
     // Hours since full wind only when the wind was given (#1665).
     let span = super::wind::from_to_words(start.from_h, end.from_h, cfg.wind_h);
     let headline = match (rate_change, amplitude_change) {
@@ -195,6 +204,7 @@ mod tests {
             sided: vec![],
             by_count: vec![],
             snippets: vec![],
+            sound_answers: Vec::new(),
             amplitude_windows: (0..n)
                 .map(|i| AmplitudeWindow {
                     start_s: i as f64 * 2.0,

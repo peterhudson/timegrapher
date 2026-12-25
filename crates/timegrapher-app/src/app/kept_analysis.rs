@@ -400,6 +400,7 @@ impl TimegrapherApp {
             sided: vec![],
             by_count: vec![],
             snippets: vec![],
+            sound_answers: Vec::new(),
         };
         let cfg = timegrapher_core::stream::StreamConfig::default();
         let stored = analysis_take::from_log(log, &cfg, 2, serde_json::Value::Null);

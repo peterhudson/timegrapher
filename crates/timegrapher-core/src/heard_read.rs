@@ -5,11 +5,13 @@
 //! own time, before any join, as a mask is (#2451). One set-up for the
 //! readings the heard flags come from ([`reading_engine`]) and one cut
 //! ([`heard_read`]), which the app's Steadiness, Isochronism and
-//! Distributions panes and `timegrapher series` all read through, so they
-//! read the same beats.
+//! Distributions panes, `timegrapher series` and `timegrapher long` all
+//! read through, so they read the same beats.
 
 use crate::breaks::Break;
+use crate::clean;
 use crate::clock::ClockFit;
+use crate::joined::{join_parts, Part, JOIN_S};
 use crate::live::{LiveAnalyzer, LiveConfig, TrendReading};
 use crate::stream::BeatLog;
 use crate::take_context::Stretches;
@@ -120,6 +122,15 @@ pub struct HeardRead {
     /// The runs read, each from its first heard instant to its last
     /// ([`Heard::trimmed`]), when the take is read in positions.
     pub runs: Option<Vec<(f64, f64)>>,
+    /// From where on the time read, and the seconds to add from there on to
+    /// be true seconds from the take's first sound: each run's in a take
+    /// read in positions; for one read whole, none or a gap listed before
+    /// its first sound. What [`crate::steadiness::Config::time_out`] counts.
+    pub time_out: Vec<(f64, f64)>,
+    /// Seconds of the log's time not read: what `masked` leaves out inside
+    /// it, the pauses the clock shows, and the short gaps the runs are
+    /// joined with. A pause it doesn't show is a gap in `breaks`.
+    pub unread_s: f64,
 }
 
 /// A take's beat `log`, cut at `breaks` with its masks by hand `masked`
@@ -131,8 +142,8 @@ pub struct HeardRead {
 /// heard instant, joined end to end on `clock` ([`crate::joined::join`]):
 /// an unheard stretch inside a run keeps its time and its breaks' gaps.
 /// A take with every reading heard reads exactly as with no cut, and as
-/// with no `heard` at all, which is how `long` and `bundle` read a take:
-/// its holes alone left out.
+/// with no `heard` at all, which is how `bundle` reads a take, and `long`
+/// one no watch is heard in: its holes alone left out.
 pub fn heard_read<P>(
     mut log: BeatLog,
     mut breaks: Vec<Break>,
@@ -151,6 +162,8 @@ pub fn heard_read<P>(
     crate::session::leave_out(&mut log, &mut breaks, &mut masked, &cut);
     let Some(s) = stretches else {
         return HeardRead {
+            unread_s: crate::session::masked_within(&masked, 0.0, log.duration_s),
+            time_out: time_out(&[((0.0, 0.0), 0.0)], (clock, &breaks), (clock, &breaks)),
             log,
             on_take: breaks.clone(),
             breaks,
@@ -160,15 +173,59 @@ pub fn heard_read<P>(
         };
     };
     let runs = heard.map_or_else(|| s.read.clone(), |h| h.trimmed(&s.read));
-    let (joined, joined_breaks) = crate::joined::join(&log, &runs, &breaks, clock);
+    let part = Part {
+        log: &log,
+        spans: &runs,
+        breaks: &breaks,
+        clock,
+    };
+    let joined = join_parts(std::slice::from_ref(&part)).expect("one part");
+    let landed: Vec<_> = runs
+        .iter()
+        .zip(&joined.spans[0])
+        .filter_map(|(r, at)| Some((*r, at.as_ref()?.0)))
+        .collect();
+    // A pause the clock shows is time on it already, with no gap left in
+    // the joined breaks to take off; one it doesn't show keeps its gap.
+    let shown = clock.map_or(&[][..], |c| &c.breaks[..]);
+    let within: f64 = landed
+        .iter()
+        .map(|&((a, b), _)| {
+            let paused = shown.iter().filter(|p| p.audio_s > a && p.audio_s < b);
+            crate::session::masked_within(&masked, a, b) + paused.map(|p| p.gap_s).sum::<f64>()
+        })
+        .sum();
     HeardRead {
-        log: joined,
-        breaks: joined_breaks,
+        time_out: time_out(&landed, (clock, &breaks), (None, &joined.breaks)),
+        unread_s: within + JOIN_S * landed.len().saturating_sub(1) as f64,
+        log: joined.log,
+        breaks: joined.breaks,
         on_take: breaks,
         masked,
         unheard,
         runs: Some(runs),
     }
+}
+
+/// [`HeardRead::time_out`] of the runs `landed`, each with where it starts
+/// in the log read, the take and the log each on its clock with its breaks.
+fn time_out(
+    landed: &[((f64, f64), f64)],
+    take: (Option<&ClockFit>, &[Break]),
+    read: (Option<&ClockFit>, &[Break]),
+) -> Vec<(f64, f64)> {
+    let take = clean::Cuts::new(take.0, take.1, &[]);
+    let read = clean::Cuts::new(read.0, read.1, &[]);
+    let mut out: Vec<(f64, f64)> = landed
+        .iter()
+        .map(|((from, _), at)| (*from, read.true_time(*at)))
+        .map(|(from, at)| (at, take.true_time(from) - take.true_time(0.0) - at))
+        .collect();
+    // Time read that is the take's own wants nothing added.
+    if out.iter().all(|o| o.1.abs() < 1e-9) {
+        out.clear();
+    }
+    out
 }
 
 #[cfg(test)]
