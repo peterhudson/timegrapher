@@ -1082,6 +1082,33 @@ fn a_rename_is_followed_only_once_it_is_saved() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A name taken in another copy of the app since isn't taken in a rename
+/// either: the other's calibre stays, and this one keeps its name (Felix 88
+/// on #4027).
+#[test]
+fn a_rename_leaves_a_name_another_copy_took() {
+    let (dir, path) = store_fixture("rename-twice");
+    let mut one = Calibres::open(Some(path.clone()));
+    let name = one.new_custom("Rn A");
+    let mut two = Calibres::open(Some(path.clone()));
+    two.new_custom("Grandad");
+    two.user.custom[1].bph = Some(18_000);
+    assert!(two.save());
+    let t = Typing::new();
+    t.type_into(&mut one, &name, "custom name", "Grandad");
+    let change = t.enter(&mut one, &name);
+    assert!(change.renamed.is_none());
+    // Another name is free, and its change lands on its own calibre.
+    t.type_into(&mut one, &name, "custom name", "Rn B");
+    let change = t.enter(&mut one, &name);
+    assert_eq!(change.renamed.as_deref(), Some("Rn B"));
+    let mut kept = Calibres::open(Some(path)).user.custom;
+    kept.sort_by(|a, b| a.name.cmp(&b.name));
+    let kept: Vec<_> = kept.iter().map(|c| (c.name.as_str(), c.bph)).collect();
+    assert_eq!(kept, [("Grandad", Some(18_000)), ("Rn B", None)]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Delete Calibre, once it has asked, hands on the calibre as it was, for its watches to keep
 /// what it gave, once the catalogue is saved (#3556).
 #[test]
@@ -2109,4 +2136,26 @@ fn a_long_maker_name_takes_the_larger_share() {
     c.search = longest.calibre.clone();
     let (seen, _) = texts_at(&ctx, &mut c, (2560.0, 1440.0), vec![]);
     assert!(seen.iter().any(|(s, _)| *s == maker), "{maker}: {seen:?}");
+}
+
+/// #4027: the app open twice, a calibre added in each: both are kept, and
+/// neither takes the other's name.
+#[test]
+fn a_calibre_added_in_another_copy_of_the_app_is_kept() {
+    let dir = std::env::temp_dir().join(format!("otg-cal-twice-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("calibres.json");
+    let mut one = Calibres::open(Some(path.clone()));
+    let mut two = Calibres::open(Some(path.clone()));
+    one.new_custom("");
+    one.new_custom("Grandad Pocket");
+    assert_eq!(two.new_custom(""), "My Calibre 3");
+    assert_ne!(two.new_custom("Grandad Pocket"), "Grandad Pocket");
+    assert_eq!(two.problem, None);
+    let names =
+        |c: &Calibres| -> Vec<String> { c.user.custom.iter().map(|c| c.name.clone()).collect() };
+    let all = names(&Calibres::open(Some(path)));
+    assert_eq!(all.len(), 4, "{all:?}");
+    assert_eq!(names(&two), all);
+    let _ = std::fs::remove_dir_all(&dir);
 }

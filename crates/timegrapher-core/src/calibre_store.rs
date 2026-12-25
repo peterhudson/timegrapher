@@ -228,6 +228,34 @@ impl UserCalibres {
         crate::library::write_atomic(path, (text + "\n").as_bytes())
     }
 
+    /// The file at `path` with this store's changes since `was`, the file
+    /// as last read or written here: what another copy of the app has saved
+    /// there meanwhile stays (#4027). With no file there, this store whole.
+    pub fn over(&self, was: &Self, path: &Path) -> Result<Self, String> {
+        if !path.exists() {
+            return Ok(self.clone());
+        }
+        let now = Self::load(path)?;
+        let wheel = |w: &UserWheel| (w.calibre.clone(), w.name.clone());
+        let count = |c: &UserCount| (c.calibre.clone(), c.arbor.clone());
+        Ok(UserCalibres {
+            schema: self.schema.clone(),
+            wheels: changed_over(now.wheels, &was.wheels, &self.wheels, wheel),
+            custom: changed_over(now.custom, &was.custom, &self.custom, |c| c.name.clone()),
+            counts: changed_over(now.counts, &was.counts, &self.counts, count),
+        })
+    }
+
+    /// Save this store's changes since `was` over the file at `path`
+    /// ([`UserCalibres::over`]), read and written under one lock; the
+    /// store as written.
+    pub fn save_over(&self, was: &Self, path: &Path) -> Result<Self, String> {
+        let _lock = crate::temp_lock::file("calibres", path)?;
+        let all = self.over(was, path)?;
+        all.save(path)?;
+        Ok(all)
+    }
+
     /// Set the turn of `wheel` on a calibre, table or custom; it replaces
     /// any period the user gave that wheel before.
     pub fn set_wheel(&mut self, calibre: &str, wheel: &str, period_s: f64, note: Option<String>) {
@@ -320,6 +348,28 @@ impl UserCalibres {
         self.custom.retain(|c| c.name != name);
         self.counts.retain(|c| c.calibre != name);
     }
+}
+
+/// The list `now` with what changed from `was` to `mine`: entries, each
+/// known by its `key`, put, changed or taken out.
+fn changed_over<T: Clone + PartialEq, K: PartialEq>(
+    mut now: Vec<T>,
+    was: &[T],
+    mine: &[T],
+    key: impl Fn(&T) -> K,
+) -> Vec<T> {
+    now.retain(|x| {
+        let k = key(x);
+        let has = |list: &[T]| list.iter().any(|y| key(y) == k);
+        has(mine) || !has(was)
+    });
+    for x in mine.iter().filter(|x| !was.contains(x)) {
+        match now.iter_mut().find(|y| key(y) == key(x)) {
+            Some(y) => *y = x.clone(),
+            None => now.push(x.clone()),
+        }
+    }
+    now
 }
 
 /// A calibre from the table or from the user.
@@ -723,6 +773,46 @@ mod tests {
             notes: None,
         });
         u
+    }
+
+    /// #4027: each copy of the app saves only its own changes: what the
+    /// other added, changed or deleted since is kept, and a file that
+    /// can't be read is left alone.
+    #[test]
+    fn a_save_keeps_what_another_copy_saved_meanwhile() {
+        let dir = std::env::temp_dir().join(format!("tg-cal-two-{}", std::process::id()));
+        let path = dir.join("calibres.json");
+        let _ = std::fs::remove_dir_all(&dir);
+        let named = |name: &str| CustomCalibre {
+            name: name.into(),
+            ..store().custom[0].clone()
+        };
+        let mut was = store();
+        was.put_custom(named("Theirs to delete"));
+        was.put_custom(named("Mine to rename"));
+        let was = was.save_over(&UserCalibres::default(), &path).unwrap();
+        let (mut theirs, mut mine) = (was.clone(), was.clone());
+        theirs.put_custom(named("Grandad Pocket"));
+        theirs.remove_custom("Theirs to delete");
+        theirs.set_wheel("Rolex 3235", "escape wheel", 7.0, None);
+        theirs.save_over(&was, &path).unwrap();
+        mine.rename_custom("Mine to rename", "Renamed");
+        mine.set_count("My Movement", "fourth wheel", Some(80), Some(10));
+        mine.clear_wheel("Rolex 4130", "third wheel");
+        let saved = mine.save_over(&was, &path).unwrap();
+        let names: Vec<&str> = saved.custom.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["My Movement", "Grandad Pocket", "Renamed"]);
+        assert_eq!(saved.wheels.len(), 1);
+        assert_eq!(saved.wheels[0].period_s, 7.0);
+        assert_eq!(saved.counts, mine.counts);
+        assert_eq!(UserCalibres::load(&path).unwrap(), saved);
+        std::fs::write(&path, "{").unwrap();
+        assert!(mine.save_over(&was, &path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"{");
+        // Deleted meanwhile, it is written whole.
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(mine.save_over(&was, &path).unwrap(), mine);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

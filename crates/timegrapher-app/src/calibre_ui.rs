@@ -34,6 +34,9 @@ pub const RECENT: usize = 6;
 /// The user's calibres and the menu's own state.
 pub struct Calibres {
     pub user: UserCalibres,
+    /// The file as last read or saved here: a save writes only what has
+    /// changed since (#4027).
+    kept: UserCalibres,
     /// Where the user's additions are kept; `None` keeps them in memory
     /// (tests, or no settings folder).
     path: Option<PathBuf>,
@@ -361,7 +364,7 @@ impl Calibres {
         let mut c = Calibres::in_memory();
         if let Some(p) = &path {
             match UserCalibres::load(p) {
-                Ok(u) => c.user = u,
+                Ok(u) => (c.kept, c.user) = (u.clone(), u),
                 Err(e) => {
                     let problem = format!(
                         "Your calibres couldn't be read: {e}. Catalogue edits are only in memory; \
@@ -381,6 +384,7 @@ impl Calibres {
     pub fn in_memory() -> Self {
         Calibres {
             user: UserCalibres::default(),
+            kept: UserCalibres::default(),
             path: None,
             blocked_load: None,
             pending_legacy: Vec::new(),
@@ -408,6 +412,17 @@ impl Calibres {
         }
     }
 
+    /// Take in what another copy of the app has saved since, before a name
+    /// is looked for: it may have taken it (#4027). A file that can't be
+    /// read is said by the save that follows.
+    fn take_in_other_copies(&mut self) {
+        if let (Some(p), None) = (&self.path, &self.blocked_load) {
+            if let Ok(all) = self.user.over(&self.kept, p) {
+                self.user = all;
+            }
+        }
+    }
+
     /// True only after a disk save. A failed load is not retried implicitly:
     /// this instance never observed the existing catalogue it would replace.
     fn save(&mut self) -> bool {
@@ -416,8 +431,9 @@ impl Calibres {
             return false;
         }
         let Some(p) = &self.path else { return false };
-        match self.user.save(p) {
-            Ok(()) => {
+        match self.user.save_over(&self.kept, p) {
+            Ok(all) => {
+                (self.kept, self.user) = (all.clone(), all);
                 self.pending_legacy.clear();
                 self.problem = None;
                 true
@@ -620,6 +636,7 @@ impl Calibres {
     /// A new custom calibre, named `typed` when that is free, else "My
     /// Calibre N", with nothing else known: its name.
     fn new_custom(&mut self, typed: &str) -> String {
+        self.take_in_other_copies();
         let typed = typed.trim();
         let name = if !typed.is_empty() && self.find(typed).is_none() {
             typed.to_string()
@@ -2061,7 +2078,7 @@ impl Calibres {
     /// A custom calibre's name, maker, beat rate and lift angle.
     fn custom_editor(&mut self, ui: &mut egui::Ui, name: &str, place: &str) -> Change {
         let mut change = Change::default();
-        let Some(i) = self.user.custom.iter().position(|c| c.name == name) else {
+        let Some(mut i) = self.user.custom.iter().position(|c| c.name == name) else {
             return change;
         };
         let before = self.user.custom[i].clone();
@@ -2115,22 +2132,26 @@ impl Calibres {
         escapement_row(ui, c, place);
         let renamed = typed_name.map_or_else(|| before.name.clone(), |t| t.trim().to_string());
         if renamed != before.name {
+            self.user.custom[i].name = before.name.clone();
+            self.take_in_other_copies();
             // A name another calibre has, or none, isn't taken.
             let free = !renamed.is_empty()
                 && Catalog::new(&self.user)
                     .find(&renamed)
-                    .is_none_or(|e| e.is_custom() && e.name() == self.user.custom[i].name);
+                    .is_none_or(|e| e.is_custom() && e.name() == before.name);
+            // Its place, which may have moved: none where another copy
+            // deleted it.
+            match (self.user.custom.iter()).position(|c| c.name == before.name) {
+                Some(now) => i = now,
+                None => return change,
+            }
             if free {
-                self.user.custom[i].name = before.name.clone();
                 self.user.rename_custom(&before.name, &renamed);
                 ui.data_mut(|d| d.remove::<String>(taken_id));
                 change.renamed = Some(renamed);
-            } else {
-                self.user.custom[i].name = before.name.clone();
-                if !renamed.is_empty() {
-                    ui.data_mut(|d| d.insert_temp(taken_id, renamed));
-                    ui.ctx().request_repaint();
-                }
+            } else if !renamed.is_empty() {
+                ui.data_mut(|d| d.insert_temp(taken_id, renamed));
+                ui.ctx().request_repaint();
             }
         }
         if self.user.custom.get(i) != Some(&before) {
