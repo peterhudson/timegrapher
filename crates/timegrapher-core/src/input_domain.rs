@@ -36,7 +36,7 @@ pub fn bph_set_aside_text(whose: &str, bph: u32) -> String {
 }
 
 /// A beat rate typed as text: [`bph`] of a whole number, else refused with
-/// the same words (the CLI's `--bph`, the app's `--headless --bph`).
+/// the same words (the CLI's `--bph`, the app's Beat Rate field).
 pub fn bph_text(text: &str) -> Result<u32, String> {
     bph(text
         .parse::<u64>()

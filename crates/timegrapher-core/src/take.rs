@@ -283,21 +283,7 @@ pub fn breaks(
     listed: Listed,
     mut clock: Option<&mut ClockFit>,
 ) -> breaks::Found {
-    let found = match listed {
-        Listed::Files(files) => {
-            breaks::of_files_on_clock(files, clock.as_deref_mut(), log.sample_rate)
-        }
-        Listed::Session(json) => {
-            let found = match json {
-                Ok(json) => breaks::for_take(json, clock.as_deref(), log.sample_rate),
-                Err(why) => breaks::of_clock(clock.as_deref(), why),
-            };
-            breaks::Found {
-                breaks: breaks::on_clock(found.breaks, clock.as_deref_mut()),
-                ..found
-            }
-        }
-    };
+    let found = listed_breaks(listed, clock.as_deref_mut(), log.sample_rate);
     let all = breaks::with_jumps(found.breaks, &log.jumps);
     // Numbered on by the gaps true time keeps (#646).
     log.by_count = breaks::renumber(
@@ -310,6 +296,22 @@ pub fn breaks(
     breaks::Found {
         breaks: all,
         unlisted: found.unlisted,
+    }
+}
+
+/// The breaks `listed`, placed on the take's `clock` with every clock step
+/// none of them explains.
+fn listed_breaks(listed: Listed, clock: Option<&mut ClockFit>, sample_rate: u32) -> breaks::Found {
+    let found = match listed {
+        Listed::Files(files) => {
+            return breaks::of_files_on_clock(files, clock, sample_rate);
+        }
+        Listed::Session(Ok(json)) => breaks::for_take(json, clock.as_deref(), sample_rate),
+        Listed::Session(Err(why)) => breaks::of_clock(clock.as_deref(), why),
+    };
+    breaks::Found {
+        breaks: breaks::on_clock(found.breaks, clock),
+        ..found
     }
 }
 
@@ -1194,6 +1196,9 @@ fn trimmed(log: &BeatLog, holes: &Cuts, from_s: f64, to_s: f64) -> BeatLog {
     for s in &mut l.snippets {
         s.0 -= from_s;
     }
+    // The answers are each half second of the take's own time: moved here
+    // they would tell of its start. The sample above is asked instead.
+    l.sound_answers.clear();
     l.duration_s = to_s.min(log.duration_s) - from_s;
     l
 }
@@ -1509,6 +1514,34 @@ pub fn read_clock(
     read_placed_clock(log, format, duration_s, usb, correction, |_| {})
 }
 
+/// The clock of the recording kept in `dir` as listening has read it, with
+/// no second read of its sound: [`open_entry`]'s, from its clock log with
+/// the breaks its [`RECORD`] lists, the USB lines `usb` heard in it and the
+/// `correction` kept for its input (#3895). Its sound is at `rate` Hz with
+/// `bytes_per_frame`, `duration_s` long.
+pub fn heard_clock(
+    dir: &Path,
+    format: (u32, u32),
+    duration_s: f64,
+    usb: Option<UsbClock>,
+    correction: Option<(f64, String)>,
+) -> Result<ReadClock, String> {
+    let log = dir.join(CLOCK_LOG);
+    let text = fs::read_to_string(&log).map_err(|e| format!("{}: {e}", log.display()))?;
+    let json = breaks::read_session(&dir.join(RECORD));
+    read_placed_clock(
+        (Some(&text), Some(&log)),
+        format,
+        duration_s,
+        || Ok(usb),
+        || Ok(correction),
+        |fit| {
+            let listed = Listed::Session(json.as_ref().map(Option::as_ref).map_err(|w| *w));
+            listed_breaks(listed, fit, format.0);
+        },
+    )
+}
+
 /// [`read_clock`], with the take's breaks put on the clock by `place`:
 /// placing them can have a clock log fitted again, and whether it corrects
 /// is judged on that last fit (#3404), so a known correction is taken up
@@ -1664,16 +1697,24 @@ pub fn measure_entry(
 /// again whole.
 const OTHER_RATE_S: f64 = 60.0;
 
+/// The least signal figure ([`crate::live::signal_figure`]) of a watch heard
+/// at a whole fraction of the rate set for that rate to be named: a watch at
+/// the rate set, one side of it lost in noise, read at most 4.68 at half of
+/// it, and a loud one set to twice its rate 71 or more (Norm 262 on #3538).
+const FRACTION_SIGNAL_X: f32 = 5.0;
+
 /// The beat rate heard in the stretch `from_s` to `to_s` of `files`, where
 /// no watch is heard at the rate it was read at and `differs` says this is
 /// another. Listening locks on to some rate in heavy noise too, so the
 /// rate is one heard only where the same sound, read at it, hears a watch
-/// (Norm 262 on #3516 and #3518).
+/// (Norm 262 on #3516 and #3518). A whole fraction of the rate it was read
+/// at (`bph`) is named only at a signal of [`FRACTION_SIGNAL_X`] or more: a
+/// quiet watch at `bph` with one side lost in noise sounds the same.
 fn other_rate_heard(
     files: &[PathBuf],
     (from_s, to_s): (f64, f64),
     masked: &[(f64, f64)],
-    stream: &StreamConfig,
+    (bph, stream): (u32, &StreamConfig),
     differs: impl FnOnce(u32) -> bool,
 ) -> Option<u32> {
     let a = &stream.analysis;
@@ -1693,7 +1734,12 @@ fn other_rate_heard(
         .map(|&(m0, m1)| (m0 - from_s, m1 - from_s))
         .collect();
     let read = session::measure_masked(&log, None, &[], &masked, 0.0, to_s - from_s);
-    read.watch_heard.then_some(other)
+    let clear = || {
+        let env = crate::dsp::envelope(&sound, sample_rate as f64, &a.envelope);
+        crate::live::signal_figure(&env, sample_rate as f64, &log.beats)
+            .is_some_and(|x| x >= FRACTION_SIGNAL_X)
+    };
+    (read.watch_heard && (!bph.is_multiple_of(other) || clear())).then_some(other)
 }
 
 /// The beat rate a take read alone at a rate set, `stream`'s, names where
@@ -1708,12 +1754,14 @@ pub fn heard_at_other_rate(
     masked: &[(f64, f64)],
     stream: &StreamConfig,
 ) -> Option<u32> {
-    let set = Some(stream.analysis.bph?);
+    let bph = stream.analysis.bph?;
     let differs = |n| {
-        crate::set_rate::disagrees_with(set, (true, false), false, Some(n), None, None).is_some()
+        let heard = Some(n);
+        crate::set_rate::disagrees_with(Some(bph), (true, false), false, heard, None, None)
+            .is_some()
     };
     let span = (from_s, to_s.min(from_s + OTHER_RATE_S));
-    other_rate_heard(files, span, masked, stream, differs)
+    other_rate_heard(files, span, masked, (bph, stream), differs)
 }
 
 /// Whether the read of the whole take named in `m` a watch heard at another
@@ -1738,7 +1786,8 @@ pub fn name_rate_heard(
     spans: &[(f64, f64)],
     masked: &[(f64, f64)],
 ) {
-    let other = |&span: &(f64, f64)| other_rate_heard(files, span, masked, stream, |n| n != bph);
+    let other =
+        |&span: &(f64, f64)| other_rate_heard(files, span, masked, (bph, stream), |n| n != bph);
     let locked = || spans.iter().find_map(other);
     let heard = measurement.watch_heard;
     let sound = !names_other_rate(measurement);
@@ -2057,6 +2106,7 @@ mod tests {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let none = Cuts::new(None, &[], &[]);
         let part = trimmed(&log, &none, 10.0, 30.0);
@@ -2069,6 +2119,22 @@ mod tests {
         let part = trimmed(&log, &masked, 10.0, 30.0);
         let starts: Vec<f64> = part.amplitude_windows.iter().map(|w| w.start_s).collect();
         assert_eq!(starts, vec![18.5]);
+    }
+
+    /// A part timed from its own start isn't judged on what the sound of
+    /// the take's start was answered (#3528): a position measured after one
+    /// with no watch found no cycle in its rate.
+    #[test]
+    fn a_measured_part_takes_no_answer_of_the_takes_start() {
+        use crate::sound_answers::Answer;
+        let mut log = bare_log(200.0, &[]);
+        log.sound_answers = vec![Answer::NoWatch; 200];
+        log.sound_answers.resize(401, Answer::Watch);
+        let cfg = crate::amplitude::AmplitudeConfig::default();
+        let heard = |l: &BeatLog, span| l.beat_sound(span, &[], &[], &cfg);
+        assert_eq!(heard(&log, (120.0, 180.0)), Some(true));
+        let part = trimmed(&log, &Cuts::new(None, &[], &[]), 110.0, 200.0);
+        assert_eq!(heard(&part, (10.0, 70.0)), None);
     }
 
     /// A take's clock from a known correction runs over all its sound
@@ -2184,6 +2250,7 @@ mod tests {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         }
     }
 
@@ -2573,6 +2640,7 @@ mod tests {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let read = kept_at_lift(&kept, 45.0, Default::default());
         let at10 = &read.amplitude_windows[10];
@@ -3222,6 +3290,60 @@ mod tests {
         );
     }
 
+    /// The clock of a recording just stopped, read with no sound, is the one
+    /// its saved take opens on (#3895): its log's, its listed breaks placed
+    /// at their own seconds; rated by the USB lines, or, too short to say,
+    /// by the correction kept for its input.
+    #[test]
+    fn a_recordings_clock_reads_with_no_sound_as_its_take_opens() {
+        let dir = std::env::temp_dir().join(format!("tg-heard-clock-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        // A card 100 ppm fast, a line every 10 s, paused 30 s at 607 s.
+        let put = |length_s: usize| {
+            let mut text = String::from("unix_s,frames\n");
+            for audio_s in (0..=length_s).step_by(10).map(|s| s as f64) {
+                let paused_s = if audio_s > 607.0 { 30.0 } else { 0.0 };
+                let unix_s = 1.7e9 + audio_s * (1.0 - 100e-6) + paused_s;
+                text.push_str(&format!("{unix_s:.6},{}\n", (audio_s * 48_000.0) as u64));
+            }
+            fs::write(dir.join(CLOCK_LOG), text).unwrap();
+        };
+        fs::write(
+            dir.join(RECORD),
+            r#"{"breaks": [{"audio_s": 607.0, "gap_s": 30.0}]}"#,
+        )
+        .unwrap();
+        let usb = |ppm| UsbClock {
+            ppm,
+            lines: 8,
+            spread_ppm: 0.2,
+        };
+        let kept = || Some((40.0, "the kept one".to_string()));
+        let read = |length_s, usb, kept| {
+            heard_clock(&dir, (48_000, 2), length_s, usb, kept).expect("a clock")
+        };
+        put(1200);
+        let r = read(1200.0, None, kept());
+        let fit = r.fit.expect("its log's");
+        assert_eq!(r.from, Some(ClockFrom::Log));
+        assert!((fit.ppm - 100.0).abs() < 0.5, "{}", fit.ppm);
+        let at: Vec<f64> = fit.breaks.iter().map(|b| b.audio_s).collect();
+        assert_eq!(at, [607.0], "at its listed second");
+        let r = read(1200.0, Some(usb(60.0)), None);
+        assert_eq!(
+            (r.from, r.ppm),
+            (Some(ClockFrom::LogRatedByUsb), Some(60.0))
+        );
+        put(30);
+        let r = read(30.0, None, kept());
+        assert_eq!(r.from, Some(ClockFrom::LogRatedByCorrection));
+        assert!(r.source.is_some_and(|s| s.starts_with("the kept one")));
+        fs::remove_file(dir.join(CLOCK_LOG)).unwrap();
+        assert!(heard_clock(&dir, (48_000, 2), 30.0, None, None).is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// A pause the take lists that its clock log spans and shows no gap
     /// at does not number the beats on: on true time they run on along
     /// one line, as the readings and the Paper Strip read them (#646).
@@ -3265,6 +3387,7 @@ mod tests {
                 sided: Vec::new(),
                 by_count: Vec::new(),
                 snippets: Vec::new(),
+                sound_answers: Vec::new(),
             };
             let found = breaks(&mut log, Listed::Session(Ok(Some(&json))), Some(&mut fit));
             let lead = |b: &crate::beats::Beat| {

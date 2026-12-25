@@ -424,6 +424,7 @@ fn a_jump_inside_a_position_is_cut() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let mut t = Test::new();
     t.tick(0.0);
@@ -2721,6 +2722,7 @@ fn a_finished_test_read_again_waits_for_nothing() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     t.finish(&log, None, &[]);
     t.reread(&log, None, &[], f64::INFINITY);

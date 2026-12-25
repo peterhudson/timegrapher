@@ -1810,6 +1810,7 @@ fn an_opened_take_moved_back_into_its_first_ten_seconds_says_under_ten_seconds_h
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     app.bench.recording.live = Some(timegrapher_core::live::LiveAnalyzer::from_log(
         log,
@@ -2376,6 +2377,7 @@ fn an_opened_recording_of_silence_says_no_beats_heard() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     app.bench.recording.live = Some(timegrapher_core::live::LiveAnalyzer::from_log(
         log,
@@ -2487,6 +2489,7 @@ fn silence_gives_the_strip_and_the_cards_one_verdict() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     app.bench.recording.live = Some(timegrapher_core::live::LiveAnalyzer::from_log(
         log,
@@ -2644,6 +2647,7 @@ fn under_ten_seconds_heard_and_over_says_so_on_every_card() {
         sided: Vec::new(),
         by_count: Vec::new(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     let mut app = synthetic(30.0, 20.0);
     app.bench.recording.live = Some(timegrapher_core::live::LiveAnalyzer::from_log(
@@ -2809,8 +2813,9 @@ fn relock_watch(bph: u32, seconds: f64) -> Vec<f32> {
     generate(&cfg, |_| 280.0, |_| 0.0).samples
 }
 
+/// Main only (Norm 263 on #3215).
 #[test]
-fn beat_error_after_a_splice_is_a_figure_or_worded() {
+fn beat_error_after_a_splice_is_a_figure_or_worded_on_main() {
     // Half a beat (62.5 ms at 28800) slipped: the same watch, later.
     let first = relock_watch(28_800, 25.0);
     let slipped: Vec<f32> = relock_watch(28_800, 8.0)[3_000..].to_vec();

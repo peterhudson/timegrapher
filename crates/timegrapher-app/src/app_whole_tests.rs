@@ -42,6 +42,7 @@ fn whole_take_beat_error_keeps_its_size_across_a_turn() {
             sided: Vec::new(),
             by_count: Vec::new(),
             snippets: Vec::new(),
+            sound_answers: Vec::new(),
         };
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
         app.bench.recording.live = Some(LiveAnalyzer::from_log(log, LiveConfig::default()));

@@ -685,12 +685,42 @@ pub const CHIP_ICON: f32 = 12.0;
 /// open once it's clicked, as the "?" does. With no `text`, a bare
 /// warning chip: the warning icon alone, with the same hover (#1808).
 pub fn chip(ui: &mut Ui, text: &str, title: &str, sentences: &[String], max_w: f32) -> Response {
+    chip_of(ui, text, false, max_w, |ui, _| {
+        chip_title(ui, title);
+        for s in sentences {
+            chip_sentence(ui, s);
+        }
+    })
+}
+
+/// A chip's popup's title.
+pub fn chip_title(ui: &mut Ui, title: &str) {
+    ui.label(RichText::new(title).font(semibold(14.0)));
+}
+
+/// A sentence in a chip's popup.
+pub fn chip_sentence(ui: &mut Ui, s: &str) {
+    ui.add(egui::Label::new(RichText::new(s).size(12.5)).wrap());
+}
+
+/// [`chip`], its popup drawn by `body`, told whether it was clicked open
+/// or only shows on hover; in the accent colour with `accent`, where the
+/// click offers something to do.
+pub fn chip_of(
+    ui: &mut Ui,
+    text: &str,
+    accent: bool,
+    max_w: f32,
+    body: impl Fn(&mut Ui, bool),
+) -> Response {
     let p = pal(ui);
-    let mut job = egui::text::LayoutJob::simple_singleline(
-        text.to_string(),
-        FontId::proportional(12.0),
-        p.text_secondary,
-    );
+    let ink = if accent {
+        p.on_accent
+    } else {
+        p.text_secondary
+    };
+    let mut job =
+        egui::text::LayoutJob::simple_singleline(text.to_string(), FontId::proportional(12.0), ink);
     job.wrap = egui::text::TextWrapping::truncate_at_width((max_w - 14.0).max(8.0));
     let galley = ui.painter().layout_job(job);
     let inner = if text.is_empty() {
@@ -700,7 +730,9 @@ pub fn chip(ui: &mut Ui, text: &str, title: &str, sentences: &[String], max_w: f
     };
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(inner + 14.0, 18.0), Sense::click());
     let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
-    let fill = if open {
+    let fill = if accent {
+        p.accent
+    } else if open {
         p.control_active
     } else if resp.hovered() {
         p.control_hover
@@ -712,25 +744,26 @@ pub fn chip(ui: &mut Ui, text: &str, title: &str, sentences: &[String], max_w: f
         let icon = egui::Rect::from_center_size(rect.center(), Vec2::splat(CHIP_ICON));
         alert_icon(ui.painter(), icon, Alert::Warning, p);
     } else {
-        ui.painter().galley(
-            rect.center() - galley.size() / 2.0,
-            galley,
-            p.text_secondary,
-        );
+        ui.painter()
+            .galley(rect.center() - galley.size() / 2.0, galley, ink);
     }
-    let body = |ui: &mut Ui| {
-        ui.set_max_width(320.0);
-        ui.spacing_mut().item_spacing.y = 8.0;
-        ui.label(RichText::new(title).font(semibold(14.0)));
-        for s in sentences {
-            ui.add(egui::Label::new(RichText::new(s).size(12.5)).wrap());
+    let body = |open: bool| {
+        let body = &body;
+        move |ui: &mut Ui| {
+            ui.set_max_width(320.0);
+            ui.spacing_mut().item_spacing.y = 8.0;
+            body(ui, open);
         }
     };
-    let resp = if open { resp } else { resp.on_hover_ui(body) };
+    let resp = if open {
+        resp
+    } else {
+        resp.on_hover_ui(body(false))
+    };
     egui::Popup::from_toggle_button_response(&resp)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .width(320.0)
-        .show(body);
+        .show(body(true));
     resp
 }
 

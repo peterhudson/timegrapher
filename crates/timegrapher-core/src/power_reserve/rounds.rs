@@ -179,9 +179,8 @@ fn round_read(
     stops: &[(f64, f64)],
     round: &[Span],
 ) -> Vec<Read> {
-    // A reach doubles until it is BORROW_LOOK_S or more: under twice it.
-    let lo = round.first().map_or(0.0, |s| s.from_s) - 2.0 * BORROW_LOOK_S;
-    let hi = round.last().map_or(0.0, |s| s.to_s) + 2.0 * BORROW_LOOK_S;
+    let lo = round.first().map_or(0.0, |s| s.from_s) - BORROW_LOOK_S;
+    let hi = round.last().map_or(0.0, |s| s.to_s) + BORROW_LOOK_S;
     let near = |spans: &[(f64, f64)]| -> Vec<(f64, f64)> {
         let inside = spans.iter().filter(|(a, b)| *b > lo && *a < hi);
         inside.copied().collect()
@@ -228,6 +227,7 @@ fn part_of(log: &BeatLog, lo: f64, hi: f64) -> BeatLog {
         sided: log.sided.clone(),
         by_count: log.by_count.clone(),
         snippets: heard.cloned().collect(),
+        sound_answers: log.sound_answers.clone(),
         lock_template_kept: log.lock_template_kept,
         rate_guessed: log.rate_guessed,
         other_rates: log.other_rates.clone(),

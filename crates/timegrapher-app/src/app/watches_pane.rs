@@ -499,6 +499,10 @@ impl TimegrapherApp {
                 self.bench.keeping.take_picked = Some(dir);
                 self.watches_view.view = View::Bench;
             }
+            // Before its watch is picked on this tab.
+            Some(watches::TakeAction::Open(dir)) if self.goes_to_its_tab(&dir) => {
+                self.bench.keeping.take_picked = Some(dir);
+            }
             Some(watches::TakeAction::Open(dir)) => {
                 // A page looked at while the Bench listened, since stopped.
                 // Over a take to be asked about, the watch
@@ -1154,6 +1158,7 @@ impl TimegrapherApp {
                         .is_some_and(|p| p.starts_with(take))
                 });
                 if saved_into && !a.running() {
+                    a.may_let_go();
                     a.new_session();
                 }
             });

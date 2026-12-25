@@ -64,6 +64,9 @@ impl TimegrapherApp {
     /// The full cards and their controls, in `ui`'s width.
     fn full_cards(&mut self, ui: &mut egui::Ui) {
         let out = crate::pump::timed("cards", || self.readouts(ui));
+        if out.keep_clock {
+            self.keep_clock();
+        }
         self.card_controls(ui, &out);
     }
 

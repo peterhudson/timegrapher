@@ -50,6 +50,11 @@ pub const NOT_APART: &str = "not_apart.csv.gz";
 /// Optional: a take kept before it has none, and one that can't be read is
 /// read as none, so its short stretches wait for a verdict as before.
 pub const SOUND: &str = "sound.bin.gz";
+/// Whether the beats' sound was a watch's at each half second of the take
+/// ([`crate::sound_answers`], #3528): a letter each from the start, `y`,
+/// `n` or `?`. Optional: a take kept before it has none, and one that
+/// can't be read is read as none, so its verdicts ask [`SOUND`] alone.
+pub const SOUND_ANSWERS: &str = "sound_answers.txt.gz";
 /// The layout's name and version, in the header's `format`.
 pub const FORMAT: &str = "timegrapher.analysis/2";
 /// The layout before #657: the same, but `usb_clock.ppm` is ppm slow. It
@@ -258,8 +263,9 @@ pub struct KeepPlan {
 
 /// Plan keeping the saved take in `take` as its analysis alone, its
 /// calibre found in the catalogue and `user`'s; or why it can't be: its
-/// sound already removed, its session file listing files by name, sound in
-/// a subfolder, or a file that can't be read. Reads no sound but its
+/// sound already removed, its session file listing files by name or holding
+/// a value no reader accepts (#3934), sound in a subfolder, or a file that
+/// can't be read. Reads no sound but its
 /// headers. The app's Keep Analysis Only and the CLI's both start here.
 pub fn plan_keep(
     take: &Path,
@@ -276,6 +282,8 @@ pub fn plan_keep(
     if let Some(why) = sound_kept_by_name(&m) {
         return Err(why);
     }
+    m.validate_analysis_inputs()
+        .map_err(|e| format!("its {MANIFEST} can't be read: {e}"))?;
     let files = take::sound_files(&[take.to_path_buf()])?;
     let mut total_s = 0.0;
     for f in &files {
@@ -321,7 +329,10 @@ pub fn kept_beside(take: &Path) -> PathBuf {
 /// a new folder beside it ([`kept_beside`], any left from an earlier try
 /// cleared first, [`save`] writing it whole). Nothing of the take itself
 /// is touched: [`crate::library::Library::put_kept`] then puts the
-/// returned folder in its place, and only that deletes the sound.
+/// returned folder in its place, and only that deletes the sound. The new
+/// folder is opened first as every surface opens a take
+/// ([`crate::plan::run_down::whole_take`]); where it can't be, it is
+/// removed and the sound stays (#3934).
 pub fn write_kept(
     take: &Path,
     plan: &KeepPlan,
@@ -333,7 +344,12 @@ pub fn write_kept(
     let paths: Vec<&Path> = plan.files.iter().map(PathBuf::as_path).collect();
     let stored =
         measure(&paths, &plan.cfg, &plan.shapes, software, progress).map_err(|e| e.to_string())?;
-    save(&dest, &plan.companions, &stored).map_err(|e| e.to_string())
+    save(&dest, &plan.companions, &stored).map_err(|e| e.to_string())?;
+    if let Err(e) = crate::plan::run_down::whole_take(&dest) {
+        let _ = fs::remove_dir_all(&dest);
+        return Err(format!("its analysis alone couldn't be opened: {e}"));
+    }
+    Ok(dest)
 }
 
 /// How a take kept as its analysis is read: its session file's own
@@ -573,6 +589,10 @@ pub fn files(s: &Stored) -> io::Result<Vec<(&'static str, Vec<u8>)>> {
             gzip(not_apart_csv(&s.log.amplitude_windows, &s.profiles).as_bytes())?,
         ),
         (SOUND, gzip(&sound_bin(&s.log))?),
+        (
+            SOUND_ANSWERS,
+            gzip(&crate::sound_answers::letters(&s.log.sound_answers))?,
+        ),
     ])
 }
 
@@ -900,6 +920,11 @@ fn read_with_limit(take: &Path, limit: u64) -> io::Result<Stored> {
     }
     let mut stored = stored_from(header, (beats, clipped), windows, profiles);
     stored.log.snippets = snippets;
+    // Optional too, the same way.
+    stored.log.sound_answers = gunzip(SOUND_ANSWERS)
+        .ok()
+        .and_then(|raw| crate::sound_answers::from_letters(&raw))
+        .unwrap_or_default();
     Ok(stored)
 }
 
@@ -928,6 +953,7 @@ pub(crate) fn stored_from(
         jumps: header.jumps.clone(),
         sided: header.sided.clone(),
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     };
     Stored {
         header,

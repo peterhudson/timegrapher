@@ -91,6 +91,8 @@ fn same_readings(sound: &LiveAnalyzer, kept: &LiveAnalyzer, from_s: f64) -> usiz
 /// The beats' sound comes back exactly: the same windows, in the same
 /// order, every value to the bit, each at its beat as kept.
 fn same_sound(sound: &BeatLog, kept: &BeatLog) {
+    assert!(!sound.sound_answers.is_empty());
+    assert_eq!(kept.sound_answers, sound.sound_answers);
     assert!(!sound.snippets.is_empty());
     assert_eq!(kept.snippets.len(), sound.snippets.len());
     for (a, b) in sound.snippets.iter().zip(&kept.snippets) {
@@ -274,6 +276,27 @@ fn hiss_kept_opens_with_no_beat_rate() {
             LiveAnalyzer::from_log(log, LiveConfig::default()).bph(),
             None
         );
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The answers' file missing, or holding anything else, is read as none:
+/// the take opens as one kept before it had them (#3528).
+#[test]
+fn sound_answers_that_cant_be_read_are_none() {
+    let dir = scratch("answers");
+    let wav = watch(&dir, 12.0);
+    let (_, kept) = with_sound_and_kept(&dir, &wav);
+    assert_eq!(kept.sound_answers.len(), 25);
+    let path = dir.join("kept").join(DIR).join(SOUND_ANSWERS);
+    for bytes in [Some(gzip(b"yyx").unwrap()), Some(b"yyy".to_vec()), None] {
+        match bytes {
+            Some(b) => fs::write(&path, b).unwrap(),
+            None => fs::remove_file(&path).unwrap(),
+        }
+        let log = read(&dir.join("kept")).unwrap().log;
+        assert!(log.sound_answers.is_empty());
+        assert_eq!(log.snippets.len(), kept.snippets.len());
     }
     let _ = fs::remove_dir_all(&dir);
 }

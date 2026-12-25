@@ -280,3 +280,32 @@ fn a_calibre_is_followed_in_the_files_as_they_are_now() {
     assert_eq!(of("Changed"), ("Rolex 3135".into(), "before".into()));
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
+
+/// A take whose session file spells its lift angle `lift_angle`, moved into
+/// a watch: one spelling is left, its own, so it still opens, with its
+/// comments and other settings kept (#3935). A watch with the same lift, or
+/// with none, changes nothing.
+#[test]
+fn a_take_written_with_lift_angle_still_opens_once_moved() {
+    let dir = scratch("lift-angle");
+    let user = UserCalibres::default();
+    let before = "# by hand\nwatch = \"Own\"\nlift_angle = 55.0\nbph = 28800\n\n\
+                  # dial up\n[[recording]]\nfile = \".\"\n";
+    for (lift, changed) in [(Some(52.0), true), (Some(55.0), false), (None, false)] {
+        take(&dir, before, "{}");
+        let mut w = Watch::new("Own");
+        w.lift = lift;
+        assert_eq!(file_take_under(&dir, &w, &user), Ok(changed), "{lift:?}");
+        let text = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+        let want = match changed {
+            true => before
+                .replace("55.0", "52.0")
+                .replace("28800\n", "28800\nlift_known = true\n"),
+            false => before.to_string(),
+        };
+        assert_eq!(text, want, "{lift:?}");
+        let (m, _) = timegrapher_core::take_path::take_of(&dir).unwrap().unwrap();
+        assert_eq!(m.lift, lift.or(Some(55.0)));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

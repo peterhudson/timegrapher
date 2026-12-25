@@ -45,6 +45,12 @@ struct Log {
 
 static LOGGER: Mutex<Option<Log>> = Mutex::new(None);
 
+#[cfg(test)]
+thread_local! {
+    /// The lines this test's own thread logged.
+    pub(crate) static SAID: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// Start logging in `dir`'s `logs` folder (created if missing) and record
 /// crashes in `dir`, where `timegrapher report` collects both.
 /// Without a folder the log is kept in memory only.
@@ -120,6 +126,8 @@ pub fn dir() -> Option<PathBuf> {
 /// report one may have been renamed or deleted (#3645).
 pub fn line(level: &str, text: &str) {
     let text = without_watches(text);
+    #[cfg(test)]
+    SAID.with(|s| s.borrow_mut().push(text.clone()));
     let Ok(mut g) = LOGGER.lock() else { return };
     let Some(log) = g.as_mut() else { return };
     let l = format!("{} {level:<5} {text}", utc(SystemTime::now()));

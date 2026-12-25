@@ -63,7 +63,7 @@ for the position a take starts in: it has no settling, but if you move
 the watch within the Settle, that start isn't one of the take's
 positions. A settling time you set is used as it is.
 
-**Short stretches.** A stretch between cuts whose beats span under 10 s
+**Short stretches.** A stretch between cuts under 10 s long
 gives no rate: a few seconds of beats give a rate several s/d out.
 
 ## Why This Way

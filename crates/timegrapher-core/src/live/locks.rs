@@ -527,6 +527,7 @@ impl LiveAnalyzer {
         self.clipped.retain(|&t| t < from_s);
         self.amp.retain(|w| w.end_s <= from_s);
         self.sample.retain(|x| x.0 < from_s);
+        self.sound_answers.back_to(from_s);
         self.by_timing.retain(|s| s.0 < from_s);
         self.taken_late.retain(|s| s.0 < from_s);
         self.candidates.retain(|c| c.time < from_s);
@@ -638,6 +639,9 @@ impl LiveAnalyzer {
         self.clipped.retain(|&t| !out(t));
         self.amp.retain(|w| !out(w.start_s));
         self.sample.retain(|x| !out(x.0));
+        for &(a, b) in spans {
+            self.sound_answers.let_go(a, b);
+        }
         self.snippets.retain(|x| !out(x.0));
     }
 
@@ -780,6 +784,22 @@ mod tests {
         let before = l.beats.iter().filter(|b| b.time <= 20.0).count();
         assert_eq!(before, 81, "the first lock's beats stand");
         assert!(l.beats.iter().all(|b| b.time < 80.0));
+    }
+
+    /// What was answered of the sound another rate's locks read goes with
+    /// its beats, and the watch's answers stand (#3528).
+    #[test]
+    fn the_answers_of_another_rates_locks_are_let_go() {
+        use crate::sound_answers::{Answer, SoundAnswers, ANSWER_EVERY_S};
+        let mut l = locked(&[
+            (0.0, 20.0, 14_400),
+            (30.0, 70.0, 28_800),
+            (80.0, 90.0, 14_400),
+        ]);
+        l.sound_answers = SoundAnswers::from_answers(vec![Answer::Watch; 181]);
+        l.back_to_watchs_lock();
+        let at = |t: f64| l.sound_answers()[(t / ANSWER_EVERY_S) as usize];
+        assert_eq!((at(79.5), at(85.0)), (Answer::Watch, Answer::NotKnown));
     }
 
     /// The locks after the watch's last let go: the Tick and Tock check,

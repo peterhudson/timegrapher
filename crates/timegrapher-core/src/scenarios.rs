@@ -388,6 +388,7 @@ pub fn beat_log(s: &Scenario, seed: u64) -> crate::stream::BeatLog {
         sided: vec![],
         by_count: vec![],
         snippets: Vec::new(),
+        sound_answers: Vec::new(),
     }
 }
 
@@ -476,8 +477,9 @@ mod tests {
         }
     }
 
+    /// Main only (Norm 263 on #3215).
     #[test]
-    fn the_analysis_finds_what_each_scenario_hides() {
+    fn the_analysis_finds_what_each_scenario_hides_on_main() {
         use crate::longterm::LongConfig;
         use crate::steadiness::{self, Config};
         let wheels = crate::periodicity::standard_wheels(BPH, 20);
@@ -520,9 +522,9 @@ mod tests {
     /// takes, of 200 seeds, name anything at all, a finding or a line the
     /// headline adds. The target is 95 in 100 naming nothing (at most 10
     /// of 200): with Holm's correction across the pane and the whitened
-    /// search (#723) it leaves 8. This count may only fall.
+    /// search (#723) it leaves 8. This count may only fall. Main only (Norm 263 on #3215).
     #[test]
-    fn a_steady_watch_names_nothing_on_the_whole_pane() {
+    fn a_steady_watch_names_nothing_on_the_whole_pane_on_main() {
         use crate::longterm::LongConfig;
         use crate::steadiness::{self, Config};
         let wheels = crate::periodicity::standard_wheels(BPH, 20);

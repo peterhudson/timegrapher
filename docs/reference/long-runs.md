@@ -57,7 +57,7 @@ folder next to the recording (`--out` to choose):
 | --- | --- |
 | `report.html` | The report: rate and amplitude over the run, the period searches, and for each component found its average cycle and a raster with one row per cycle. Self-contained; open it in a browser. |
 | `summary.json` | The figures in the printed summary. |
-| `beats.csv` | Every beat: number, time on the sound card's clock, calibrated time, match quality. Re-analysis needs only this and `amplitude.csv`. |
+| `beats.csv` | Every beat read (none from a stretch left out): number, time on the sound card's clock, calibrated time, match quality. Re-analysis needs only this and `amplitude.csv`. |
 | `amplitude.csv` | Amplitude of the Tick and the Tock (columns `even_deg` and `odd_deg`), and beat error from the drop and from the unlock, in 2 s windows. |
 | `slices.csv` | Rate, beat error (from the drop and from the unlock) and amplitude in slices of about 1/400 of the run. |
 | `folds.csv` | The average cycle of each component found. |
@@ -95,13 +95,21 @@ share would be read twice), is read whole. A take whose entries name several
 recordings is read whole as its folder, in the order above; masks in such
 a take, or entries naming two clock logs, are refused rather than placed
 wrong. The JSON's `input.settings` gives the session file read as `take`,
-the stretches left out as `masked`, and the stretches read, audio
-seconds, as `stretches` (null when the take is read whole).
+the stretches left out, masked by hand, settling or heard no watch in, as
+`masked`, and the stretches read, audio seconds, as `stretches` (null when
+the take is read whole).
 
 A folder of recordings with no `session.toml`, given alone, is read at
 the calibre, escapement, beat rate and lift angle its `session.json`
 says it was recorded with, as the app opens it, with the flags given
 first.
+
+Only the stretches a watch is heard in are read, as `series` reads them
+([series.md](series.md)), with the heard flags from 10 s readings: a hum
+before the watch goes on, or a stretch where it is off the stand, gives no
+rate and joins no cycle. A take where the watch is heard throughout is
+read whole, and so is one where it is heard nowhere, to say why there are
+no figures.
 
 Options as for `analyze` (`--bph`, `--lift`, `--notch`, `--highpass`),
 plus three that name the periodic components after wheels:

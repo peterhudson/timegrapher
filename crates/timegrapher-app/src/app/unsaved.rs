@@ -165,6 +165,53 @@ impl TimegrapherApp {
         }
     }
 
+    /// Look again at whether the session's take still holds its sound, as
+    /// [`Recorder::look_at_saved_copy`] does: when a save fails, and before
+    /// the session's own copy is let go (#3897).
+    pub(super) fn look_at_saved_copy(&mut self) {
+        if let Some(r) = self.bench.session.recorder.as_mut() {
+            r.look_at_saved_copy();
+        }
+    }
+
+    /// Whether the session's take was found, when last looked at, no longer
+    /// to hold its sound.
+    pub(super) fn saved_copy_gone(&self) -> bool {
+        (self.bench.session.recorder.as_ref()).is_some_and(Recorder::saved_copy_gone)
+    }
+
+    /// The user said the session's sound may go, or a rule they know throws
+    /// it away: [`Self::let_go_of_sound`] deletes it. It holds for this
+    /// recording alone.
+    pub(super) fn may_let_go(&mut self) {
+        let gone = self.saved_copy_gone();
+        self.bench.keeping.let_go = self.recording_dir().map(|d| (d, gone));
+    }
+
+    /// Whether [`Self::may_let_go`] was said of this recording, with its
+    /// take as it was last found: said while the take was there, it says
+    /// nothing of the only copy left (#3897).
+    pub(super) fn said_may_go(&self) -> bool {
+        let gone = self.saved_copy_gone();
+        let said = self.bench.keeping.let_go.as_ref();
+        said.is_some_and(|(d, knew)| Some(d) == self.recording_dir().as_ref() && (*knew || !gone))
+    }
+
+    /// Let go of the session's own copy of its sound, for a new session.
+    /// Its take is looked at first: sound it lacks that nobody was asked
+    /// about, as a plan goes on to its next step, is kept for the next
+    /// start to offer back ([`Self::exit_keeps`]).
+    pub(super) fn let_go_of_sound(&mut self) {
+        self.look_at_saved_copy();
+        let answered = self.said_may_go();
+        self.bench.keeping.let_go = None;
+        if self.exit_keeps(answered) {
+            applog::warn("sound its take lacks is kept for the next start");
+            self.bench.session.keep_recording();
+        }
+        self.bench.session.discard_recording();
+    }
+
     /// Refuse a save, saying why, when hours the session kept in its take
     /// alone are gone with it (Desmond on #2046): it can't be saved whole
     /// anywhere, and a save would fail part way. The first line is short
@@ -174,9 +221,7 @@ impl TimegrapherApp {
             return false;
         }
         // The status bar says so too, not "Saved" beside it (#2052).
-        if let Some(r) = self.bench.session.recorder.as_mut() {
-            r.look_at_saved_copy();
-        }
+        self.look_at_saved_copy();
         self.error(format!("This sound can't be saved\n{HOURS_GONE}"));
         true
     }
@@ -199,12 +244,7 @@ impl TimegrapherApp {
             if t.elapsed() < STREAM_RETRY {
                 return;
             }
-            let gone = self
-                .bench
-                .session
-                .recorder
-                .as_ref()
-                .is_some_and(Recorder::saved_copy_gone);
+            let gone = self.saved_copy_gone();
             // Felix on #2063: only a write that would be refused waits on;
             // one the take's deletion alone stopped puts the take back.
             if gone && !self.saved_hours_reachable() {
