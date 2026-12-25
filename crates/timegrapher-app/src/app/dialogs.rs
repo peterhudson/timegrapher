@@ -454,6 +454,29 @@ impl TimegrapherApp {
                 && (!need.started || parse_local_minute(&a.started).is_some()))
     }
 
+    /// The settings couldn't be read as the app opened (#4001): what it
+    /// opened on, and where the old file is. A sheet, since listening
+    /// clears the status bar's message, and before Set Up the Microphone,
+    /// which settings started afresh would ask for.
+    pub(super) fn settings_unread_dialog(&mut self, ctx: &egui::Context) {
+        let Some(said) = &self.settings_unread else {
+            return;
+        };
+        let mut ok = None;
+        theme::sheet(egui::Id::new("settings unread")).show(ctx, |ui| {
+            ui.set_width(360.0);
+            let title = "Your settings couldn't be read";
+            ui.label(RichText::new(title).font(theme::semibold(15.0)));
+            ui.add_space(4.0);
+            ui.label(said);
+            ui.add_space(8.0);
+            ok = theme::dialog_buttons(ui, &[DialogButton::new(Role::Default, "OK", "")]);
+        });
+        if ok.is_some() {
+            self.settings_unread = None;
+        }
+    }
+
     /// The window Open asks in, while it is open.
     /// Set Up the Microphone, at the first launch: which microphone, and
     /// its level set against the watch on the stand, in three numbered
@@ -464,6 +487,7 @@ impl TimegrapherApp {
         if !self.setup_sheet
             || self.bench.keeping.open_ask.is_some()
             || self.confirm.is_some()
+            || self.settings_unread.is_some()
             || self.mic_refused().is_some()
         {
             return;

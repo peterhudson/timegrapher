@@ -1635,9 +1635,13 @@ pub struct TimegrapherApp {
     updates: crate::update::Updates,
     /// What an earlier run left unsaved, and its crash (#3685).
     last_run: unsaved::LastRun,
+    /// The app's own settings file ([`crate::settings_file`]).
+    settings_file: Option<PathBuf>,
     /// The Watches folder and the count of stations at the last frame,
     /// and whether Settings was open.
     settings_were: Option<(Option<PathBuf>, usize, bool)>,
+    /// What became of settings that couldn't be read, till OK is pressed.
+    settings_unread: Option<String>,
     update_dialog: Option<dialogs::UpdateDialog>,
     /// Look for a newer release each time the app starts.
     check_at_start: bool,
@@ -1751,6 +1755,15 @@ pub struct TimegrapherApp {
 }
 
 impl TimegrapherApp {
+    /// The app on the settings `kept`, saying so where they couldn't be
+    /// read.
+    pub fn opened(file: Option<PathBuf>, kept: crate::settings_file::Opened) -> Self {
+        let mut app = Self::new(file, kept.settings);
+        app.settings_file = kept.file;
+        app.settings_unread = kept.said;
+        app
+    }
+
     pub fn new(file: Option<PathBuf>, saved: Option<Settings>) -> Self {
         // No device is touched at launch: see `devices_listed`.
         // A take in Watches is opened by its name there, however it was given.
@@ -1958,7 +1971,9 @@ impl TimegrapherApp {
             report: ReportDialog::default(),
             updates: Default::default(),
             last_run: Default::default(),
+            settings_file: None,
             settings_were: None,
+            settings_unread: None,
             update_dialog: None,
             check_at_start: true,
             keep_awake: true,
@@ -3288,6 +3303,8 @@ impl eframe::App for TimegrapherApp {
         self.delete_plan_dialog(ctx);
         self.open_ask_dialog(ctx);
         self.setup_sheet_dialog(ctx);
+        // After it: Return pressing OK here is not Done there.
+        self.settings_unread_dialog(ctx);
         self.take_ask_dialog(ctx);
         self.take_note_dialog(ctx);
         self.move_when_read();
@@ -3303,7 +3320,10 @@ impl eframe::App for TimegrapherApp {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        crate::settings::store(storage, &self.settings());
+        let (s, file) = (self.settings(), self.settings_file.as_deref());
+        if let Err(e) = crate::settings_file::save(storage, file, &s) {
+            applog::error(&format!("The settings couldn't be saved: {e}"));
+        }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
