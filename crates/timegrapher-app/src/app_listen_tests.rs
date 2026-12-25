@@ -1697,6 +1697,25 @@ fn a_watches_folder_moved_while_recording_is_not_made_again() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A Save… into another folder that fails, at once or part way, says so,
+/// and the take stays saved in its own (Felix 88 on #4020).
+#[test]
+fn a_failed_save_elsewhere_leaves_the_take_saved() {
+    let (mut app, base, take, _tx) = recording_into_its_take("elsewhere-fails", |_| {});
+    app.save_into(&base.join("gone").join("away"));
+    assert!(app.bench.keeping.saving.is_none());
+    let said = app.message.take().unwrap().0;
+    assert!(said.starts_with("Saving the recording failed"), "{said}");
+    assert_eq!(status_now(&app).0, "Saved");
+    let other = base.join("other").join("a take");
+    app.save_failed(Streamed::No, &other, "no space left".into());
+    assert_eq!(status_now(&app).0, "Saved");
+    assert!(!app.take_lags());
+    app.save_failed(Streamed::No, &take, "no space left".into());
+    assert_eq!(status_now(&app).0, "Not saved");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// #3897, Walter 299: the window closed on a take whose folder went a
 /// moment before. Its last save fails, so the quit asks, and no answer is
 /// taken as given: whatever ends the app then, the only copy stays.

@@ -882,8 +882,10 @@ impl TimegrapherApp {
 
     fn save_into_as(&mut self, parent: &Path, streamed: Streamed) {
         self.start_saving(parent, streamed);
-        // One that couldn't even start leaves the take behind too.
-        if self.bench.keeping.saving.is_none() {
+        // One that couldn't even start leaves the take behind too, where it
+        // was into the take's own folder.
+        let own = (self.bench.session.saved_to()).is_none_or(|t| t.parent() == Some(parent));
+        if own && self.bench.keeping.saving.is_none() {
             self.bench.keeping.stream_wait = Some(Instant::now());
         }
     }
@@ -945,7 +947,8 @@ impl TimegrapherApp {
         let pending = match begun {
             Ok(p) => p,
             Err(e) => {
-                let into = self.bench.session.saved_to().unwrap_or(parent);
+                let own = (self.bench.session.saved_to()).filter(|t| t.parent() == Some(parent));
+                let into = own.unwrap_or(parent);
                 let into = into.to_path_buf();
                 return self.save_failed(streamed, &into, e.to_string());
             }
@@ -1162,7 +1165,10 @@ impl TimegrapherApp {
                 dest.display()
             ));
         }
-        self.bench.keeping.stream_wait = Some(Instant::now());
+        // A copy elsewhere that failed takes nothing from the take.
+        if (self.bench.session.saved_to()).is_none_or(|t| t == dest) {
+            self.bench.keeping.stream_wait = Some(Instant::now());
+        }
         self.keep_cycle_results();
         self.error(format!("Saving the recording failed: {e}"))
     }
