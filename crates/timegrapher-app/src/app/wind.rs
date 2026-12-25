@@ -26,8 +26,9 @@ pub(super) struct Wind {
     /// The take on show, and its hours since full wind as its session file
     /// gives them, read once for it.
     shown: Option<(PathBuf, Option<f64>)>,
-    /// The hours typed in Full Wind [ ] h ago.
-    ago: String,
+    /// The hours typed in Full Wind [ ] h ago, while its menu is open: it
+    /// opens on the wind on show, never on hours typed before (#1990).
+    pub(super) ago: Option<String>,
     /// The full wind a test's Start replaced, put back if the test's take
     /// is thrown away (#2001).
     before_test: Option<BeforeTest>,
@@ -284,9 +285,30 @@ impl TimegrapherApp {
         }
         self.any_bench(|a| {
             a.bench.take.wind.shown = None;
+            if a.take_on_show().as_deref() == Some(take) {
+                a.saved_test_wind(take);
+            }
             None::<()>
         });
         self.scan_library();
+    }
+
+    /// The saved results on show, a 24 hour half's from the take in `dir`,
+    /// take that take's wind for their heading, comparison and exports, as
+    /// the Listen card and Watches give it: Set Wind writes it to the
+    /// session file alone (#1990). With none given there, the test's own.
+    pub(super) fn saved_test_wind(&mut self, dir: &Path) {
+        let Some(saved) = &mut self.bench.test.guided_saved else {
+            return;
+        };
+        let Some(own) = results_again::kept(dir).ok().and_then(|f| f.wind_h) else {
+            return;
+        };
+        let take = read_manifest(dir)
+            .ok()
+            .flatten()
+            .and_then(|(m, _)| full_wind::take_wind_h(&m));
+        saved.wind_h = Some(take.unwrap_or(own));
     }
 
     /// The Listen card's Wind field (#1915). A take opened, or begun
@@ -364,18 +386,19 @@ impl TimegrapherApp {
     pub(super) fn wind_menu(&mut self, ui: &mut egui::Ui) -> Option<WindPick> {
         let shown = self.shown_wind();
         let begun = shown.is_some() || self.bench.recording.live.is_some();
-        if self.bench.take.wind.ago.is_empty() {
+        let mut ago = self.bench.take.wind.ago.take().unwrap_or_else(|| {
             let h = match shown {
                 Some(h) => h,
                 None if begun => self.entry_wind_h(),
                 None => self.wind_h_at(guided::unix_now()),
             };
-            self.bench.take.wind.ago = fields::plain(h.unwrap_or(0.0));
-        }
-        let picked = wind_choices(ui, &mut self.bench.take.wind.ago, begun);
+            fields::plain(h.unwrap_or(0.0))
+        });
+        let picked = wind_choices(ui, &mut ago, begun);
         if picked.is_some() {
-            self.bench.take.wind.ago.clear();
             ui.close();
+        } else {
+            self.bench.take.wind.ago = Some(ago);
         }
         picked
     }

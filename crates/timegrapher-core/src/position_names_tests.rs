@@ -287,6 +287,7 @@ fn a_finding_names_its_position_as_chosen() {
         bph_set: None,
         bph_set_from: None,
         run: None,
+        complication: None,
         measurement: crate::session::measure(&log, None, 0.0, log.duration_s),
         cycles: Vec::new(),
         shape: None,

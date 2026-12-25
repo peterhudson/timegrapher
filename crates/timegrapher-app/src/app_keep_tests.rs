@@ -3450,7 +3450,7 @@ fn later_goes_on(streamed: bool) {
     let drawn = draw(&mut app, None);
     has(&drawn, "Unsaved Take Found…");
     let notice = match streamed {
-        true => "Open Timegrapher stopped while \"Take\"",
+        true => "The recording of \"Take\" into its folder was cut off",
         false => "Sound from an earlier session",
     };
     has(
@@ -3716,6 +3716,7 @@ fn an_unsaved_take_opens_on_the_station_that_recorded_it() {
     press_kept(&mut app, "Open Take");
     assert_eq!(shown(&app), 1, "Station 2 recorded it");
     assert_eq!(path(&app), take.display().to_string());
+    super::take_tab_tests::read_whole(&mut app);
     assert_eq!(app.last_run.kept, kept[1..], "the rest go with it");
     let left = app.bench_at(0);
     assert_eq!(left.recording.file_path, before, "Station 1 is as it was");
@@ -3723,6 +3724,7 @@ fn an_unsaved_take_opens_on_the_station_that_recorded_it() {
     press_kept(&mut app, "Open");
     assert_eq!(shown(&app), 1, "no station has its microphone");
     assert_eq!(path(&app), kept[1].dir.display().to_string());
+    super::take_tab_tests::read_whole(&mut app);
 
     // Station 1 has sound of its own not saved.
     app.show_bench(0);

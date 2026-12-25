@@ -1998,8 +1998,8 @@ fn a_take_on_the_bench_follows_its_watchs_new_name() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// Set Wind on a take open in another tab: that tab's card says the new
-/// wind too (#4206).
+/// Set Wind on a take open in another tab: that tab's card and its 24 hour
+/// half's results say the new wind too (#4206).
 #[test]
 fn set_wind_is_shown_on_every_tab_the_take_is_open_in() {
     let (mut app, base) = two("wind-tabs");
@@ -2014,10 +2014,20 @@ fn set_wind_is_shown_on_every_tab_the_take_is_open_in() {
     while app.bench.recording.batch.is_some() {
         app.poll();
     }
+    let full = plan_run::tests::full_wind(0.0);
+    let half = guided::FullWind {
+        wind_h: Some(2.0),
+        against: Some(Box::new(full.clone())),
+        ..full
+    };
+    std::fs::write(take.join(guided::RESULTS_FILE), half.to_json()).unwrap();
+    app.load_saved_test(&take);
     assert_eq!(app.shown_wind(), Some(Some(2.0)));
+    assert_eq!(app.positions_saved().unwrap().wind_h, Some(2.0));
     app.show_station(1);
     app.set_take_wind(&take, Some(5.0));
     app.show_station(0);
     assert_eq!(app.shown_wind(), Some(Some(5.0)));
+    assert_eq!(app.positions_saved().unwrap().wind_h, Some(5.0));
     let _ = std::fs::remove_dir_all(&base);
 }

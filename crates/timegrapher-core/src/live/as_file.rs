@@ -391,6 +391,7 @@ impl LiveAnalyzer {
         v.rate_clock = self.rate_clock.clone();
         v.clock_known = self.clock_known;
         v.masked = self.masked.clone();
+        v.by_hand = self.by_hand.clone();
         let caller: Vec<f64> = self.given_breaks().collect();
         if !caller.is_empty() {
             v.set_breaks(caller);
@@ -539,6 +540,7 @@ pub(super) fn without_figures(own: LiveReading) -> LiveReading {
         beat_error_unlock_error_ms: None,
         amplitude_over_s: None,
         unlock_over_s: None,
+        amplitude_not_found: None,
         caveats,
         whole_take: false,
         watch_heard: false,
@@ -1357,7 +1359,7 @@ mod tests {
     /// Vernon 406's mutants M5 to M7 on #3397 (Norm 261 on #3375): read as
     /// a file, once the read has landed, a watch that stopped 6 s before
     /// the reading's end is no watch over its 10 s window, with the reason
-    /// `stops_early`: not heard, not being found, still withheld by the
+    /// `StopsEarly`: not heard, not being found, still withheld by the
     /// fit-span rule. A read at another beat rate than live's is not that
     /// verdict: the beat is still being found.
     #[test]

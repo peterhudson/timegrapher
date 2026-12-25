@@ -490,6 +490,16 @@ impl SimBus {
         }
     }
 
+    /// Leave the servo now on `id` on its way to raw count `goal`, as slow
+    /// as it turns.
+    #[cfg(feature = "sim")]
+    pub(crate) fn leave_turning(&mut self, id: u8, goal: u16) {
+        if let Some(s) = self.servo_mut(id) {
+            s.write(register::GOAL_SPEED, &1u16.to_le_bytes());
+            s.write(register::GOAL_POSITION, &goal.to_le_bytes());
+        }
+    }
+
     /// Turn the servo now on `id` by hand to raw count `position`. A servo
     /// with torque on holds, so this returns false and nothing moves.
     pub(crate) fn turn_by_hand(&mut self, id: u8, position: u16) -> bool {

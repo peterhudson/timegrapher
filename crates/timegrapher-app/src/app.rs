@@ -145,6 +145,7 @@ mod to_open;
 mod watches_pane;
 mod wind;
 
+use crate::settings_together::Seen;
 #[cfg(test)]
 use dock::{mend_tabs, put_in_place};
 use pane_export::PaneExport;
@@ -809,6 +810,9 @@ const FIXED_IN_TEST: &str = "Fixed while the test runs.";
 const RATE_KEPT: &str =
     "An Analysis Only test keeps the beat rate it started with. Stop the test, \
      press New Test, set the beat rate and start it.";
+/// The same once it is stopped, and on a take opened without its sound
+/// (#4079).
+const RATE_READ: &str = "This take was kept without its sound, so its beat rate can't be changed.";
 const NEW_SESSION_HINT: &str = "Clear everything and start again with the next watch or position. \
      Listening carries on into the new session, unless closing the kept sound fails. Unsaved \
      sound is asked about first, except a Quick Listen's, which goes without a question.";
@@ -1637,6 +1641,8 @@ pub struct TimegrapherApp {
     last_run: unsaved::LastRun,
     /// The app's own settings file ([`crate::settings_file`]).
     settings_file: Option<PathBuf>,
+    /// That file as this copy of the app last read or wrote it.
+    settings_seen: Seen,
     /// The Watches folder and the count of stations at the last frame,
     /// and whether Settings was open.
     settings_were: Option<(Option<PathBuf>, usize, bool)>,
@@ -1721,7 +1727,7 @@ pub struct TimegrapherApp {
     /// The tab whose bench said the message; None for the app's own
     /// ([`Self::message_here`]).
     message_from: Option<tabs::TabOf>,
-    /// The last message saying a stand stopped what listened
+    /// The last message saying a stand or the input stopped what listened
     /// ([`Self::stand_error`]).
     stand_said: Option<String>,
     /// The Watches view's own state.
@@ -1767,6 +1773,7 @@ impl TimegrapherApp {
         let mut app = Self::new(file, kept.settings);
         app.settings_file = kept.file;
         app.settings_unread = kept.said;
+        app.settings_seen = Seen::opened(app.settings_file.as_deref(), app.settings());
         app
     }
 
@@ -1981,6 +1988,7 @@ impl TimegrapherApp {
             updates: Default::default(),
             last_run: Default::default(),
             settings_file: None,
+            settings_seen: Default::default(),
             settings_were: None,
             settings_unread: None,
             settings_unsaved: None,
@@ -3355,10 +3363,15 @@ impl eframe::App for TimegrapherApp {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        let (s, file) = (self.settings(), self.settings_file.as_deref());
+        let (ours, file) = (self.settings(), self.settings_file.as_deref());
+        // Read, changed and written under one lock, as another copy of the
+        // app may be saving too (#4027).
+        let _lock = file.map(|f| timegrapher_core::temp_lock::file("settings", f));
+        let s = file.map_or(ours.clone(), |f| self.settings_seen.with_others(f, &ours));
         self.settings_unsaved = crate::settings_file::save(storage, file, &s).err();
-        if let Some(e) = &self.settings_unsaved {
-            applog::error(&format!("The settings couldn't be saved: {e}"));
+        match &self.settings_unsaved {
+            None => self.settings_seen = Seen::saved(file, &s, ours),
+            Some(e) => applog::error(&format!("The settings couldn't be saved: {e}")),
         }
     }
 
