@@ -1754,6 +1754,31 @@ mod alike {
         }
     }
 
+    /// Station 1 kept by a name in doubt, and only Station 2's plugged in,
+    /// given that name: it isn't counted as Station 1's, moved, and both
+    /// ports keep their switches (Vernon 419 on #4183).
+    #[test]
+    fn a_microphone_in_doubt_hands_its_switches_to_no_other() {
+        for on in [1, 2] {
+            let mut kept = two().settings();
+            kept.device = Some("alsa:hw:CARD=0,DEV=0".into());
+            kept.stations[0].mic = kept.device.clone();
+            kept.usb_whine_on = vec![port(on)];
+            kept.agc_on = vec![port(on)];
+            let mut app = three();
+            app.apply_settings(kept);
+            app.station_tabs_settled();
+            app.inputs_listed(plugged(&[1, 2]));
+            assert!(app.mic_unsure(0));
+            assert_eq!(app.station_mic(1), Some("alsa:hw:CARD=1,DEV=0"));
+            for ports in [&[2][..], &[1, 2], &[2, 1]] {
+                app.inputs_listed(plugged(ports));
+                assert_eq!(app.usb_whine_on, [port(on)], "{ports:?}");
+                assert_eq!(app.agc_on, [port(on)], "{ports:?}");
+            }
+        }
+    }
+
     /// The only microphone, moved to another port, has its switches there,
     /// and not those of one that was in it before.
     #[test]

@@ -285,7 +285,7 @@ impl TimegrapherApp {
         };
         let sures: Vec<bool> = self.stations.iter().map(|s| s.mic_sure).collect();
         let pairing = &self.stands.pairing;
-        // Each port one was followed from, and the port it is in now.
+        // Each port one was surely followed from, and the port it is in now.
         let mut moved: Vec<(String, String)> = Vec::new();
         let mut follow = |i: usize, mic: &mut String| {
             let kept = pairing.mic_kept(mic, sures[i]);
@@ -299,7 +299,7 @@ impl TimegrapherApp {
             }
             let now = ports.iter().find(|(id, _)| id == mic);
             let left = !ports.iter().any(|(_, port)| *port == was);
-            if let Some((_, now)) = now.filter(|_| left) {
+            if let Some((_, now)) = now.filter(|_| left && sure(i, mic)) {
                 let went = (was, now.clone());
                 if !moved.contains(&went) {
                     moved.push(went);
