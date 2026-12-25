@@ -1095,10 +1095,9 @@ impl TimegrapherApp {
                 .map_err(|e| format!("Couldn't prepare the saved reading: {e}"))?;
             let manifest = toml::to_string_pretty(&self.take_manifest())
                 .map_err(|e| format!("Couldn't prepare {MANIFEST}: {e}"))?;
-            // A test's results are written as it ends, never part way:
-            // a take recording into its folder holds none until then, but
-            // a cycled run's so far (`keep_cycle_so_far`), copied with
-            // its sound.
+            // A take recording into its folder has its test's results as
+            // it ends, never part way, but a cycled run's so far
+            // (`keep_cycle_so_far`), copied with its sound.
             let kept = match streamed {
                 Streamed::No => self.results_files()?,
                 Streamed::Yes => Vec::new(),
@@ -1182,15 +1181,16 @@ impl TimegrapherApp {
             // With its Wind and the test it was set against (#2672).
             files.push((library::POISE_TEST_FILE, self.poise_mark().text().into()));
         }
-        // A long take's run read as one is never written into the take.
-        if let Some(r) = self
-            .bench
-            .test
-            .reserve
-            .as_ref()
-            .and_then(|t| t.results.clone())
-            .filter(|r| r.source.is_test())
-        {
+        // A long take's run read as one is never written into the take. A
+        // running test's is its run so far (#4191); a cycled one's is a file
+        // beside its sound already.
+        let run = self.bench.test.reserve.as_ref().and_then(|t| {
+            if t.running() && t.cycle.is_none() {
+                return t.run_so_far(None, self.to_true());
+            }
+            t.results.clone()
+        });
+        if let Some(r) = run.filter(|r| r.source.is_test()) {
             let r = r.on_sound(|s| self.bench.session.sound_of(s));
             files.push((power_reserve::FILE, r.to_json().into_bytes()));
         }

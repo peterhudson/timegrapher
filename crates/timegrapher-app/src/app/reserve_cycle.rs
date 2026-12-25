@@ -672,7 +672,7 @@ impl TimegrapherApp {
         if rs.kept.as_ref() == Some(&now) {
             return;
         }
-        let Some(r) = t.cycle_so_far(rs.turning_from, self.to_true()) else {
+        let Some(r) = t.run_so_far(rs.turning_from, self.to_true()) else {
             return;
         };
         let Some(rec) = self.bench.session.recorder.as_ref() else {
