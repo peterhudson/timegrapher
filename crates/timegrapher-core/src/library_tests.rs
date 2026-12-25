@@ -2981,3 +2981,37 @@ fn a_complication_tests_take_names_its_test() {
     assert_eq!((t.complication_test, t.test(&dir)), (None, None));
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A watch whose file is damaged is said to be there and why it can't be
+/// read, by the name its folder has; a name no folder has is said to be
+/// missing with the folders it might be in. A take that can't be read is no
+/// such folder (#4076).
+#[test]
+fn a_damaged_watch_asked_for_by_name_is_not_said_to_be_missing() {
+    let root = scratch("named-unread");
+    let mut lib = Library::create(&root).unwrap();
+    let good = lib.add(&Watch::new("Pepsi")).unwrap();
+    let bad = good.join(TAKES).join("2026-10-21 10.00 Dial Down");
+    fs::create_dir_all(&bad).unwrap();
+    fs::write(bad.join(take::MANIFEST), "[[recording]\n").unwrap();
+    lib.scan();
+    assert_eq!(lib.named(" pepsi ").unwrap().dir, good);
+    let none = format!("there is no watch called \"Diver\" in {}", root.display());
+    assert_eq!(lib.named("Diver").unwrap_err(), none);
+
+    let broken = lib.add(&Watch::new("Diver 1/2")).unwrap();
+    fs::write(broken.join(WATCH_FILE), "name = [").unwrap();
+    lib.scan();
+    let why = lib.named("diver 1/2 ").unwrap_err();
+    assert!(
+        why.starts_with("\"diver 1/2\" is there but can't be read: ")
+            && why.contains(&broken.join(WATCH_FILE).display().to_string()),
+        "{why}"
+    );
+    let folder = broken.file_name().unwrap().to_string_lossy();
+    assert_eq!(
+        lib.named("Diver").unwrap_err(),
+        format!("{none}, unless it is one that can't be read: {folder}")
+    );
+    let _ = fs::remove_dir_all(&root);
+}

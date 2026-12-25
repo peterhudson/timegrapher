@@ -1458,6 +1458,35 @@ impl Library {
             .find(|w| w.watch.name.trim().to_lowercase() == key)
     }
 
+    /// [`Library::find`], or why there is none to give: a watch that can't
+    /// be read is not said to be missing. Such a watch is known only by its
+    /// folder, which keeps the first name it had, so a name that matches no
+    /// folder may still be one of theirs.
+    pub fn named(&self, name: &str) -> Result<&WatchEntry, String> {
+        self.find(name).ok_or_else(|| {
+            let unread: Vec<_> = (self.unreadable.iter())
+                .filter(|u| u.dir.parent() == Some(&*self.root))
+                .collect();
+            let name = name.trim();
+            let folder = folder_name(name).to_lowercase();
+            if let Some(u) = unread.iter().find(|u| u.name.to_lowercase() == folder) {
+                return format!("\"{name}\" is there but can't be read: {}", u.why);
+            }
+            let none = format!(
+                "there is no watch called \"{name}\" in {}",
+                self.root.display()
+            );
+            if unread.is_empty() {
+                return none;
+            }
+            let folders: Vec<_> = unread.iter().map(|u| &*u.name).collect();
+            format!(
+                "{none}, unless it is one that can't be read: {}",
+                folders.join(", ")
+            )
+        })
+    }
+
     /// Add `watch`: its folder, named from its name, with its details,
     /// `takes/` and `photos/`. Returns the folder.
     pub fn add(&mut self, watch: &Watch) -> Result<PathBuf, String> {
