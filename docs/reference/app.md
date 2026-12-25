@@ -320,7 +320,8 @@ Stands, Find Pairs, each Stand menu and Remove Station (#3420) are
 greyed, saying why, and so is Start Test on a held station (#3458), as
 it is for a Complication Test, or a Power Reserve Test in one position,
 until the station's stand has finished turning to the position picked
-(#3629); a Stand menu is greyed too while a test, plan or turn has its stand. Each
+(#3629); a Stand menu is greyed too while a test, plan or turn has its stand, a
+plan's waits between its steps included (#4219). Each
 held stand is read back. Takes keep recording; what is heard from the stop until All
 Clear is masked, and a Positions Test or Dynamic Poise measuring, or a
 cycled Power Reserve Test's visit, is held: its step says **Held by
