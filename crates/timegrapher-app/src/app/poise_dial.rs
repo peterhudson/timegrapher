@@ -447,7 +447,7 @@ pub(super) fn mean_name_off(
         .unwrap_or(bearing)
 }
 
-/// Core's fit round the dial: the mean as a dotted ring, the wave in
+/// Core's fit round the dial: any mean as a dotted ring, the wave in
 /// grey, and its fastest hour as a line from the centre, named, once the
 /// wave is clear of the noise.
 pub(super) fn dial_wave(
@@ -457,12 +457,13 @@ pub(super) fn dial_wave(
     (pal, dashed, named): (&theme::Palette, bool, bool),
 ) {
     let steps = DIAL_STEPS as usize;
-    let ring_r = dial.radius(mean.unwrap_or(f.wave.mean.value));
-    let ring: Vec<egui::Pos2> = (0..=steps)
-        .map(|i| dial.at(360.0 * i as f64 / f64::from(DIAL_STEPS), ring_r))
-        .collect();
-    let dotted = egui::Stroke::new(1.0_f32, pal.text_secondary);
-    painter.extend(egui::Shape::dashed_line(&ring, dotted, 1.0, 3.0));
+    if let Some(mean) = mean {
+        let ring: Vec<egui::Pos2> = (0..=steps)
+            .map(|i| dial.at(360.0 * i as f64 / f64::from(DIAL_STEPS), dial.radius(mean)))
+            .collect();
+        let dotted = egui::Stroke::new(1.0_f32, pal.text_secondary);
+        painter.extend(egui::Shape::dashed_line(&ring, dotted, 1.0, 3.0));
+    }
     let wave: Vec<egui::Pos2> = f
         .curve(steps)
         .into_iter()

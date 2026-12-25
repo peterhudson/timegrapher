@@ -2433,6 +2433,21 @@ mod tests {
             .collect()
     }
 
+    /// Five stops on one side draw their wave and the table's Average row,
+    /// and no average on the Plot or the Dial, which is not the wave's
+    /// middle there; all eight name it on both (#2126).
+    #[test]
+    fn five_stops_on_one_side_draw_no_average_on_the_picture() {
+        let all = heavy_at_4h30(170.0);
+        for (kept, named) in [(&all[..5], 0), (&all[..], 2)] {
+            let texts = case_texts(&Case::new([true, true, false], Some(kept)));
+            let count = |is: &dyn Fn(&str) -> bool| texts.iter().filter(|(t, _)| is(t)).count();
+            assert_eq!(count(&|t| t == "Average"), 1, "{texts:?}");
+            assert_eq!(count(&|t| t.starts_with("Average ")), named, "{texts:?}");
+            assert!(count(&|t| t.starts_with("Fastest ")) > 0, "{texts:?}");
+        }
+    }
+
     /// With a second test compared, in Hour Down the pane draws core's
     /// answer on both in Info and the heavy spot's place in the Heavy spot row
     /// by the stop's Hour Down name, with no H anywhere (Vernon 203 on

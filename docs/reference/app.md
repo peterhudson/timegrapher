@@ -1692,7 +1692,8 @@ and ± is `timegrapher session`'s (#3775). Beside it, or under it on a narrow pa
 drawn at its hour with its ± (one standard error) in magenta, on a line
 from 12H to 12H with a mark every 45°, or round a watch face, further out
 when faster, and the average as a dotted ring,
-named "Average" with its rate. Once five stops are in, core's `poise::fit` draws the once-round wave in grey
+named "Average" with its rate, where the stops go evenly round the dial:
+elsewhere it isn't the middle of the wave (#2126). Once five stops are in, core's `poise::fit` draws the once-round wave in grey
 with a line to its fastest hour, and the line over the picture is its
 `short_text`, with, near 219.5°, a grey chip saying why the heavy spot is
 not stated: the stop nearest 219.5° among those within reach of it, and its
@@ -1704,7 +1705,12 @@ time measured at each position that would give one ("The 8 positions hold
 20 rate readings, and a ± needs 30, which 50 s measured at each position
 would give."); where a position holds fewer than its own least, it names
 the fewest too ("… as few as 2 at one position. A ± needs 3 at each
-position and 30 in all, which 50 s …"). The heavy spot is a row under the headline,
+position and 30 in all, which 50 s …"). Stops in more than one
+recording don't fill a ±'s readings together, so there `timegrapher session`
+and the MCP server, which read each recording by itself, name the length a
+stop alone needs ("The shortest recording holds 22 of the 30 rate
+readings a ± needs, which 5:05 measured at each position would give, or
+50 s at each in one take.", #2963). The heavy spot is a row under the headline,
 core's `heavy_spot_row` ("Heavy spot", "6H at the top, 180 ± 12°", or
 "Not stated"), with any trial's **Trial** row under it: the headline, the
 grey chip and these rows start at one left edge, the headline's top level
@@ -1781,8 +1787,8 @@ spot's rows' place and on their edge, core's two rows, `Comparison::heavy_rows`:
 heavy spot fits both waves", "one heavy spot does not fit both waves", or
 "can't compare: " and why); the plot and
 the dial draw both at one scale (`poise_picture::scale_of`), each wave
-with its own dotted mean, and without the Fastest names, which the lines
-give; with two tests, each mean's name keeps off both waves' lines and
+with its own dotted mean where its stops go evenly round, and without the
+Fastest names, which the lines give; with two tests, each mean's name keeps off both waves' lines and
 fastest lines too. Info's third paragraph is core's whole
 `Comparison::text`, after this test's fit and the 219.5° note. Core
 names each test by its hours since full wind where given, else the
