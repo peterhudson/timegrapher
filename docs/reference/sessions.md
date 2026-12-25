@@ -247,8 +247,11 @@ differently unseen.
 is step 2 (counted from 1) of a Test Plan run on its watch: the run's file
 is `plan-runs/<run>.json` in the watch's folder, naming each step's take,
 when it began and ended, any stop, and in `left_out` the position of each
-Cycle visit left out and why (`moved` or `not_read`, #3415; absent when
-none, and an older build can't read a file with it). The app writes it as a plan's step
+reading left out and why (`moved` or `not_read`, #3415; absent when
+none, and an older build can't read a file with it). A Cycle's visit left
+out is missing from the run. A Positions Test's or Dynamic Poise's position
+was measured again (#3855) and has the figure of its second reading, or none
+if the plan stopped there. The app writes it as a plan's step
 begins its take, and keeps it when the take is saved again. Absent, no
 plan made the take. A run id is 16 hex digits; any other is never read as
 a path. Older builds refuse a session file with the key.

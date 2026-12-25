@@ -3160,7 +3160,9 @@ station has is greyed, its hover naming that station, so one microphone
 serves one station; a microphone a station keeps that the menu doesn't
 offer is still named: by name and id when it is listed only under Show
 Every Input, else "(not connected)" after it once the inputs are listed, kept
-while no other microphone is free (#3456);
+while no other microphone is free (#3456); while another stands in for it,
+the menu names that one, and the station's own is still kept, greyed for
+the other stations, and used again when it is back (#4046);
 an input that won't open, or stops, says its cause in one line, as
 core words it (`capture::error_cause`: "This microphone isn't
 connected.", "This input is busy or missing.", "The computer fell behind reading this input.", "The sound
