@@ -1670,6 +1670,10 @@ fn a_take_that_couldnt_be_added_to_is_not_saved() {
 fn a_watches_folder_moved_while_recording_is_not_made_again() {
     let (mut app, base, take, _tx) = recording_into_its_take("root-moved", |_| {});
     let (root, away) = (base.join("Timegrapher Data"), base.join("away"));
+    // Windows moves no folder with an open file in it, as its lock is.
+    if let Ok(Some(l)) = &mut app.library {
+        l.unlock();
+    }
     std::fs::rename(&root, &away).unwrap();
     let r = app.bench.session.recorder.as_mut().unwrap();
     r.write(&silence(6, 300)).unwrap();
