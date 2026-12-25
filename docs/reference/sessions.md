@@ -506,7 +506,8 @@ correction stored for the input `session.json` names included), the masks,
 the readings, the two states and the cycles. A lift angle other than the
 one kept (`--lift`, `--calibre`, or one edited into `session.toml`)
 rescales the kept amplitudes to it, as the sound would read at that
-lift. Each position's beat shape is the one measured on the sound when
+lift. The beat rate is always the one its beats were read at, and the one
+named: another in `session.toml`, or `--bph`, changes nothing. Each position's beat shape is the one measured on the sound when
 the take was kept (the first unmasked minute after the session file's
 settling, as above, whatever `--settle` says now, and whatever masks
 were changed since). `input.settings.analysis_only` gives the fact
