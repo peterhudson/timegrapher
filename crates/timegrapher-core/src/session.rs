@@ -883,20 +883,20 @@ pub fn window_figures(wins: &[&AmplitudeWindow], turned: bool) -> WindowFigures 
             })
             .flatten(),
         unlock_inconsistent: inconsistent,
-        sides_disagree: sides_disagree_most(wins),
+        sides_disagree: sides_disagree_most(wins)
+            && wins.iter().all(|w| w.beat_error_unlock_ms.is_none()),
     }
 }
 
-/// Whether no window of `wins` gives an unlock beat error and more than
-/// half of those that found both sides' edges were withheld for their
-/// sides ([`WindowFigures::sides_disagree`]), on their times or on the
+/// Whether more than half of the windows of `wins` that found both sides'
+/// edges were withheld for their sides ([`WindowFigures::sides_disagree`]), on their times or on the
 /// sounds they read ([`AmplitudeWindow::side_misread`]).
 fn sides_disagree_most(wins: &[&AmplitudeWindow]) -> bool {
     let count = |f: fn(&AmplitudeWindow) -> bool| wins.iter().filter(|w| f(w)).count();
     let misread = count(AmplitudeWindow::side_misread);
     let found = count(AmplitudeWindow::found_both) + misread;
     let withheld = count(AmplitudeWindow::sides_disagree) + misread;
-    wins.iter().all(|w| w.beat_error_unlock_ms.is_none()) && 2 * withheld > found
+    2 * withheld > found
 }
 
 /// Whether the unlock beat errors of `wins`, as the figure takes them
@@ -938,15 +938,21 @@ pub fn floor_figures(
             !crate::confidence::too_few_windows(wins.iter().filter(|w| f(w)).count(), cells)
         })
     };
+    let beat_error_unlock_ms = keep(figures.beat_error_unlock_ms, |w| {
+        w.beat_error_unlock_ms.is_some()
+    });
     WindowFigures {
         amplitude_deg: keep(figures.amplitude_deg, |w| w.mean().is_some()),
         amplitude_even_deg: keep(figures.amplitude_even_deg, |w| w.even_deg.is_some()),
         amplitude_odd_deg: keep(figures.amplitude_odd_deg, |w| w.odd_deg.is_some()),
-        beat_error_unlock_ms: keep(figures.beat_error_unlock_ms, |w| {
-            w.beat_error_unlock_ms.is_some()
-        }),
+        beat_error_unlock_ms,
         unlock_inconsistent: figures.unlock_inconsistent,
-        sides_disagree: figures.sides_disagree,
+        // Withheld here, the few windows that gave it don't speak for the
+        // rest (#3818).
+        sides_disagree: figures.sides_disagree
+            || (beat_error_unlock_ms.is_none()
+                && figures.beat_error_unlock_ms.is_some()
+                && sides_disagree_most(wins)),
     }
 }
 
@@ -3303,6 +3309,36 @@ mod reading_coverage_tests {
         assert_eq!(f.amplitude_deg, None);
         assert_eq!(f.amplitude_even_deg, Some(270.0));
         assert!(f.beat_error_unlock_ms.is_some());
+    }
+
+    /// Where the floor takes the unlock beat error away, the reason is that
+    /// of the windows that gave none, not the one or two that did (#3818).
+    #[test]
+    fn a_beat_error_floored_away_says_why_the_rest_gave_none() {
+        use crate::measure::DropWhy;
+        let mut wins: Vec<AmplitudeWindow> = log().amplitude_windows.clone();
+        for w in &mut wins[2..] {
+            (w.even_deg, w.odd_deg) = (None, None);
+            w.beat_error_unlock_ms = None;
+        }
+        let floored = |wins: &[AmplitudeWindow], cells: usize| {
+            let refs: Vec<&AmplitudeWindow> = wins.iter().collect();
+            floor_figures(window_figures(&refs, false), &refs, cells)
+        };
+        let f = floored(&wins, 30);
+        assert_eq!(f.beat_error_unlock_ms, None);
+        assert_eq!(f.drop_why(), DropWhy::UnlockNotFound);
+        for w in &mut wins[2..] {
+            (w.even_unlock_ms, w.odd_unlock_ms) = (Some(-10.0), Some(-10.0));
+            (w.even_drop_ms, w.odd_drop_ms) = (Some(0.0), Some(0.0));
+            w.edit_extra(|x| x.sides_disagree = true);
+        }
+        let f = floored(&wins, 30);
+        assert_eq!(f.beat_error_unlock_ms, None);
+        assert_eq!(f.drop_why(), DropWhy::SidesDisagree);
+        // Enough windows for a figure: no reason for none.
+        let f = floored(&wins, 10);
+        assert!(f.beat_error_unlock_ms.is_some() && !f.sides_disagree);
     }
 
     #[test]
