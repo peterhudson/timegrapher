@@ -499,7 +499,8 @@ pub fn encode(log: &BeatLog, peak: f32) -> Vec<u8> {
                 | u8::from(me) << 2
                 | u8::from(md) << 3
                 | u8::from(x.sides_disagree) << 4
-                | u8::from(x.side_misread) << 5,
+                | u8::from(x.side_misread) << 5
+                | u8::from(x.under_reach) << 6,
         );
         for h in w.sound_1 {
             o.extend_from_slice(&h.to_le_bytes());
@@ -707,7 +708,7 @@ fn read_window(r: &mut Bytes) -> Option<AmplitudeWindow> {
     let [even_deg, odd_deg, beat_error_ms, beat_error_unlock_ms, even_unlock_ms, odd_unlock_ms, even_drop_ms, odd_drop_ms, eu, ed, ou, od] =
         v;
     let faint = r.u8()?;
-    if faint > 63 {
+    if faint > 127 {
         return None;
     }
     let sound_1 = [r.f32()?, r.f32()?];
@@ -748,6 +749,7 @@ fn read_window(r: &mut Bytes) -> Option<AmplitudeWindow> {
         x.sides_moved = [faint & 4 != 0, faint & 8 != 0];
         x.sides_disagree = faint & 16 != 0;
         x.side_misread = faint & 32 != 0;
+        x.under_reach = faint & 64 != 0;
         x.not_apart_ms = not_apart;
     });
     Some(w)

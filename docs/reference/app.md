@@ -684,7 +684,7 @@ under it its calibre, beat rate, lift angle and added fields, with
   and a Power Reserve Test's shows its run time as its Length and a dim
   "—" for the figures, which are hour by hour in the take ("open it", the
   hover says; "and by position" too for one a stand turned through positions). A Complication
-  Test's row shows the same "—": its figures are off and on in the take, and one stopped early has none, as
+  Test's row shows the same "—": its figures are off and on in the take, and one stopped early has no On less Off, as
   its hover says (#3652). A Dynamic Poise Test's row shows its pane's Average row:
   rate, amplitude and beat error over its upright stops, each read again
   from the take on a thread of its own, one take at a time, by the one
@@ -994,7 +994,10 @@ Paper Strip: with the strip moved back off the newest beats, Rate,
 Amplitude and Beat Error and their sparklines are read over Average Over
 ending at the strip's newest edge. The strip's own label says when
 ("at 0:40"), and each figure's hover says it was set by the Paper Strip;
-the status bar stays live. Under 10 s, amplitude and the unlock beat error
+the status bar stays live. Where a stopped take has sound after its last
+position's reading ends, as a test cut short does, the cards, the Tick Tock
+Profile and the Scope end with that reading, and the hovers say when (#4186).
+Under 10 s, amplitude and the unlock beat error
 are read over the last 10 s instead, since a shorter span holds too few
 lift readings; rate and the drop beat error keep the time chosen, and the
 Amplitude and Beat Error hovers say so (#1951). Where fewer than 60% of
@@ -1721,10 +1724,13 @@ time measured at each position that would give one ("The 8 positions hold
 20 rate readings, and a ± needs 30, which 50 s measured at each position
 would give."); where a position holds fewer than its own least, it names
 the fewest too ("… as few as 2 at one position. A ± needs 3 at each
-position and 30 in all, which 50 s …"). Stops in more than one
-recording don't fill a ±'s readings together, so there `timegrapher session`
-and the MCP server, which read each recording by itself, name the length a
-stop alone needs ("The shortest recording holds 22 of the 30 rate
+position and 30 in all, which 50 s …"). A ± takes its noise from its
+own recording alone, in every table and in the whole take's reading, so a
+folder of separate recordings opened here has the ±s `timegrapher session`
+gives it (core's `in_own_recordings`, #4139): a recording is what a session
+entry's `file` names, and a take cut into sound files, its entries naming the
+folder, is one. Stops in recordings of their own don't fill a ±'s readings
+together, so there Info names the length a stop alone needs ("The shortest recording holds 22 of the 30 rate
 readings a ± needs, which 5:05 measured at each position would give, or
 50 s at each in one take.", #2963). The heavy spot is a row under the headline,
 core's `heavy_spot_row` ("Heavy spot", "6H at the top, 180 ± 12°", or
@@ -1778,7 +1784,10 @@ Positions Test. A Dynamic Poise test keeps no results for 24 hours after.
 toolbar has **Wind** (**Full Wind** or **Let Down**) and **Compare With**,
 both fixed while a test runs. At Full Wind, Start Test sets the watch's
 wind to now, as the Positions Test's full-wind step does; at Let Down the
-Listen card's wind is left as it is. Compare With lists **None**, then the
+Listen card's wind is left as it is. In every test, a take keeps the wind
+it began with: the watch's, set since on another station, in Watches or by
+the command line, is only the next take's (#4187). A Quick Listen with no
+wind takes its watch's when it is saved into one. Compare With lists **None**, then the
 watch's Dynamic Poise takes at the other wind, newest first, any age, each
 read in the background as its own table reads it, at its own beat rate,
 never the Bench's, and at the lift of the take on show where it is of the
@@ -1934,6 +1943,7 @@ table, the plots keep a fixed height so the table shows under them.
 Copy writes the watch, when the test began, its settling and measuring
 times, the position, the table and the findings; from an opened take the
 three times are the take's own, left out where it doesn't say (#3904).
+A take of a test stopped early opens with the rows it measured (#4181).
 
 **A stand turns the watch.** With a stand picked for the station and set
 up (Set Up a stand, below), Start Test on a Positions Test or a Dynamic

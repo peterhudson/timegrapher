@@ -253,6 +253,29 @@ impl Watch {
         self.bph = given.bph.or(self.bph);
     }
 
+    /// Follow the user's calibre `was`, renamed `now` or, with none,
+    /// deleted, where it is the watch's: renamed, it stays its calibre;
+    /// deleted, the watch has none, and keeps as its own the lift angle and
+    /// beat rate it last gave (#3556). Whether it was the watch's.
+    pub fn follow_calibre(
+        &mut self,
+        was: &crate::calibre_store::CustomCalibre,
+        now: Option<&str>,
+    ) -> bool {
+        if !(self.calibre.as_deref()).is_some_and(|c| was.is_called(c)) {
+            return false;
+        }
+        if now.is_none() {
+            let gave = crate::calibre_store::Entry::Custom(was);
+            self.hold_calibre(FromCalibre {
+                lift: gave.lift_angle_deg(),
+                bph: gave.bph(),
+            });
+        }
+        self.calibre = now.map(str::to_string);
+        true
+    }
+
     /// The beat rate the watch is read at, when inside
     /// [`crate::input_domain::BPH_RANGE`]: one outside it (a watch file
     /// edited by hand, or kept from before the range) is set aside, so the
@@ -1534,9 +1557,8 @@ impl Library {
     }
 
     /// Follow the user's calibre `was`, renamed `now` or, with none,
-    /// deleted, in the file of every watch of it (#3556). Renamed, it stays
-    /// their calibre. Deleted, they have no calibre, and keep as their own
-    /// the lift angle and beat rate it last gave. Each file is read again
+    /// deleted, in the file of every watch of it
+    /// ([`Watch::follow_calibre`]). Each file is read again
     /// first, so nothing else in it changes. Gives each watch that couldn't
     /// be written, by name, and why; the others are still done.
     pub fn follow_calibre(
@@ -1555,22 +1577,11 @@ impl Library {
         if let Err(e) = self.writable() {
             return dirs.into_iter().map(|(n, _)| (n, e.clone())).collect();
         }
-        let entry = crate::calibre_store::Entry::Custom(was);
-        let gave = FromCalibre {
-            lift: entry.lift_angle_deg(),
-            bph: entry.bph(),
-        };
         let mut failed = Vec::new();
         for (name, dir) in dirs {
-            let done = Watch::read(&dir).and_then(|mut w| {
-                if !of(&w) {
-                    return Ok(());
-                }
-                if now.is_none() {
-                    w.hold_calibre(gave);
-                }
-                w.calibre = now.map(str::to_string);
-                w.write(&dir)
+            let done = Watch::read(&dir).and_then(|mut w| match w.follow_calibre(was, now) {
+                true => w.write(&dir),
+                false => Ok(()),
             });
             if let Err(e) = done {
                 failed.push((name, e));

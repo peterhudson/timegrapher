@@ -1359,6 +1359,12 @@ impl StandDrawing {
         self.view = self.home;
     }
 
+    /// The pose the newest picture was made at.
+    #[cfg(test)]
+    pub(crate) fn made_at(&self) -> Option<Pose> {
+        self.shown.as_ref().map(|(made, _)| made.pose)
+    }
+
     /// The stand at `pose`, `size` points, in `ui`, framed on its whole
     /// reach; dragging turns the view, a double click turns it back.
     pub(crate) fn show(&mut self, ui: &mut egui::Ui, pose: Pose, size: Vec2) -> egui::Response {

@@ -5,6 +5,7 @@ use crate::long::{ResolvedCalibre, ResolvedTrain, Train};
 use std::fs;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
+use timegrapher_core::analysis::AnalysisConfig;
 use timegrapher_core::calibre_store::{self, UserCalibres};
 use timegrapher_core::calibres;
 use timegrapher_core::complication::Stretch;
@@ -101,8 +102,13 @@ impl Options {
     }
 
     /// Where the calibre and the values that win over it disagree, with
-    /// the value used.
-    fn calibre_notes(&self, m: &Manifest, selection: &SessionCalibre) -> Vec<String> {
+    /// the value used: the beat rate as `read` with.
+    fn calibre_notes(
+        &self,
+        m: &Manifest,
+        selection: &SessionCalibre,
+        read: &AnalysisConfig,
+    ) -> Vec<String> {
         let Some(c) = selection.train.calibre.as_ref() else {
             return Vec::new();
         };
@@ -120,19 +126,22 @@ impl Options {
         let from = |flag: bool| if flag { "the flag" } else { "the session file" };
         notes.extend(timegrapher_core::set_rate::session_set_aside_text(
             Some(c),
-            self.bph.or(m.bph),
+            read.bph,
         ));
-        if let Some((b, cb)) = self
-            .bph
-            .or(m.bph)
+        if let Some((b, cb)) = (read.bph)
             .zip(c.bph)
             .filter(|&(b, cb)| b != cb && timegrapher_core::set_rate::in_range(cb))
         {
-            notes.push(format!(
-                "the {} beats at {cb} bph, {} says {b}; using {b}",
-                c.name,
-                from(self.bph.is_some())
-            ));
+            // A take kept without its sound is read at the rate it was
+            // kept with, whatever is given (#4140).
+            notes.push(match self.bph.or(m.bph) == Some(b) {
+                true => format!(
+                    "the {} beats at {cb} bph, {} says {b}; using {b}",
+                    c.name,
+                    from(self.bph.is_some())
+                ),
+                false => format!("the {} beats at {cb} bph; this is read at {b}", c.name),
+            });
         }
         // The lift read by core's one rule (#2226): an assumed lift in the
         // session file gives way to the calibre's, so it is no conflict.
@@ -1078,11 +1087,12 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
         crate::long::note_join_order(&files);
     }
     let cal = selection.train.calibre.as_ref();
-    let calibre_notes = o.calibre_notes(&m, &selection);
+    let ctx = Ctx::of(&m, &selection, &base, o, false);
+    let read_with = stream_config(&ctx)?.0;
+    let calibre_notes = o.calibre_notes(&m, &selection, &read_with.analysis);
     for n in &calibre_notes {
         eprintln!("note: {n}");
     }
-    let ctx = Ctx::of(&m, &selection, &base, o, false);
     let (readings, left_out, long_run) = read_all(&m, &ctx)?;
     if readings.is_empty() {
         // The first reason with it: the MCP server passes on this line alone.
@@ -1095,7 +1105,6 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
     let report = report_of(&readings, &m, take_folder(paths))?;
     let bph = readings.first().and_then(Reading::rate);
     let files: Vec<PathBuf> = m.recordings.iter().map(|e| base.join(&e.file)).collect();
-    let read_with = stream_config(&ctx)?.0;
     let settings = serde_json::json!({
         "bph": read_with.analysis.bph,
         "lift_deg": o.lift(&m, cal),
@@ -2182,7 +2191,7 @@ mod tests {
         assert_eq!(cal.map(|c| c.name.as_str()), Some("ETA 2824-2"));
         assert_eq!(o.bph(&m, cal), Some(28800));
         assert_eq!(o.lift(&m, cal), 50.0);
-        assert!(o.calibre_notes(&m, &selection).is_empty());
+        assert!(notes_of(&m, &selection, &o).is_empty());
         // A name the table does not know is only a label.
         let m: Manifest = toml::from_str("calibre = \"Bespoke 9999\"\n").unwrap();
         assert!(o.calibre(&m).unwrap().train.calibre.is_none());
@@ -2196,17 +2205,17 @@ mod tests {
         assert_eq!(o.bph(&m, cal), Some(21600));
         assert_eq!(o.lift(&m, cal), 52.0);
         assert_eq!(
-            o.calibre_notes(&m, &selection).len(),
+            notes_of(&m, &selection, &o).len(),
             3,
             "{:?}",
-            o.calibre_notes(&m, &selection)
+            notes_of(&m, &selection, &o)
         );
         let o = options(None, Some(55.0), Some("Rolex 3235"));
         let selection = o.calibre(&m).unwrap();
         let cal = selection.train.calibre.as_ref();
         assert_eq!(cal.map(|c| c.name.as_str()), Some("Rolex 3235"));
         assert_eq!(o.lift(&m, cal), 55.0);
-        let notes = o.calibre_notes(&m, &selection);
+        let notes = notes_of(&m, &selection, &o);
         assert!(notes[0].contains("ETA 2824-2"), "{notes:?}");
         assert_eq!(notes.len(), 3, "{notes:?}");
     }
@@ -2221,13 +2230,13 @@ mod tests {
         let selection = o.calibre(&assumed).unwrap();
         let a = analysis_of(&assumed, &selection, &o);
         assert_eq!((a.amplitude.lift_deg, a.lift_known), (44.0, true));
-        assert!(o.calibre_notes(&assumed, &selection).is_empty());
+        assert!(notes_of(&assumed, &selection, &o).is_empty());
         let given: Manifest =
             toml::from_str("calibre = \"Unitas 6497-2\"\nlift = 52\nlift_known = true\n").unwrap();
         let selection = o.calibre(&given).unwrap();
         let a = analysis_of(&given, &selection, &o);
         assert_eq!((a.amplitude.lift_deg, a.lift_known), (52.0, true));
-        let notes = o.calibre_notes(&given, &selection);
+        let notes = notes_of(&given, &selection, &o);
         assert_eq!(notes.len(), 1, "{notes:?}");
         assert!(notes[0].contains("the session file says 52°"), "{notes:?}");
     }
@@ -2242,12 +2251,13 @@ mod tests {
         })).unwrap()
     }
 
+    /// The notes of a session file read with [`analysis_of`]'s settings.
+    fn notes_of(m: &Manifest, calibre: &SessionCalibre, o: &Options) -> Vec<String> {
+        o.calibre_notes(m, calibre, &analysis_of(m, calibre, o))
+    }
+
     /// The analysis settings a session file reads with under these options.
-    fn analysis_of(
-        m: &Manifest,
-        calibre: &SessionCalibre,
-        o: &Options,
-    ) -> timegrapher_core::analysis::AnalysisConfig {
+    fn analysis_of(m: &Manifest, calibre: &SessionCalibre, o: &Options) -> AnalysisConfig {
         let ctx = Ctx {
             m,
             calibre,

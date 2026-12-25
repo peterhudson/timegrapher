@@ -25,7 +25,7 @@ def successful_run():
 
 def successful_jobs():
     jobs = [dict(name=name, head_sha=SHA, run_attempt=1, status="completed",
-                 conclusion="success") for name in gate.MACOS_HALVES + gate.REQUIRED_JOBS]
+                 conclusion="success") for name in gate.MACOS_JOBS + gate.REQUIRED_JOBS]
     jobs[-1]["steps"] = [dict(name=gate.EQUIVALENCE_STEP, status="completed",
                               conclusion="success")]
     return jobs
@@ -115,11 +115,11 @@ class GateTests(unittest.TestCase):
             self.assertEqual(tuple(names), gate.REQUIRED_JOBS)
             self.assertIn("filter=latest", api.calls[1])
 
-    def test_macos_halves_skipped_as_already_tested_fail(self):
-        for half in gate.MACOS_HALVES:
+    def test_macos_jobs_skipped_as_already_tested_fail(self):
+        for job in gate.MACOS_JOBS:
             for change in ({"conclusion": "skipped"}, {"run_attempt": 2}, None):
                 jobs = successful_jobs()
-                index = [j["name"] for j in jobs].index(half)
+                index = [j["name"] for j in jobs].index(job)
                 if change is None:
                     del jobs[index]
                 else:

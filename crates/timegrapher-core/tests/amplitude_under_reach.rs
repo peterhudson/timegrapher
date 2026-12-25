@@ -163,6 +163,29 @@ fn a_window_without_the_earlier_sound_is_withheld_in_a_chunk_that_has_it() {
     }
 }
 
+/// In more noise no window reads a side at 65°, but the chunk's templates
+/// still put both unlocks before the search, so it is out of range. A
+/// healthy watch as quiet, its unlocks lost in the noise, is not (Norm 262
+/// on #2822).
+#[test]
+fn only_a_chunk_under_the_reach_calls_a_quiet_watch_out_of_range() {
+    for (amp, snr_db, out) in [
+        (65.0, 16.0, true),
+        (280.0, 14.0, false),
+        (280.0, 16.0, false),
+    ] {
+        let watch = Watch {
+            snr_db,
+            seed: 1,
+            ..Watch::at(28_800, amp)
+        };
+        for (who, read, said) in readings_of(&watch) {
+            assert_eq!(read, None, "{who}: {amp}° at SNR {snr_db}");
+            assert_eq!(said, out, "{who}: {amp}° at SNR {snr_db}");
+        }
+    }
+}
+
 /// The limit (Norm 139's ruling (A) on #2874): on the chunk's templates the
 /// sound before the search must stand at least half the loudest sound
 /// inside it, so a faint bump far before a real unlock is not taken for it
