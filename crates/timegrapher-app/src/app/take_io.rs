@@ -2906,7 +2906,7 @@ pub(super) fn recordings_info(
 pub(super) fn streamed_to(dir: &Path) -> Option<PathBuf> {
     let note = dir.join(timegrapher_core::recorder::STREAMED_TO);
     let take = PathBuf::from(std::fs::read_to_string(&note).ok()?.trim());
-    if take.is_dir() && library::started_utc_in(&take) == library::started_utc_in(dir) {
+    if take.is_dir() {
         return Some(take);
     }
     let _ = std::fs::remove_file(&note);

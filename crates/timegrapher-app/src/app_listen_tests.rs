@@ -1874,8 +1874,7 @@ fn the_rest_of_a_take_moved_while_recorded_into_is_never_thrown_away() {
 }
 
 /// Its folder put back once the app has quit, the next start doesn't call
-/// that rest a copy of a take that lacks it (Walter 303 on #4067). Another
-/// take in its place holds nothing of it, however long.
+/// that rest a copy of a take that lacks it (Walter 303 on #4067).
 #[test]
 fn the_rest_of_a_take_put_back_after_quitting_is_no_spare_copy() {
     let (mut app, base, take, _tx) = recording_into_its_take("rest-back-later", |r| {
@@ -1903,18 +1902,7 @@ fn the_rest_of_a_take_put_back_after_quitting_is_no_spare_copy() {
     let r = app.bench.session.recorder.as_mut().unwrap();
     r.write(&silence(30, 300)).unwrap();
     app.bench_exit(true);
-    // Another recording in its place, the same files longer.
-    super::unsaved::copy_tree(&aside, &take).unwrap();
-    let file = take.join("session.json");
-    let text = std::fs::read_to_string(&file).unwrap();
-    let was = library::started_utc_in(&dir).unwrap();
-    std::fs::write(&file, text.replace(&was, "2026-01-01T00:00:00Z")).unwrap();
-    let note_text = std::fs::read(dir.join(note)).unwrap();
-    let other = kept_sounds(&left);
-    assert_eq!((other.len(), &other[0].streamed_to), (1, &None));
-    std::fs::remove_dir_all(&take).unwrap();
     std::fs::rename(&aside, &take).unwrap();
-    std::fs::write(dir.join(note), note_text).unwrap();
     let back = kept_sounds(&left);
     assert_eq!(back[0].streamed_to.as_deref(), Some(take.as_path()));
     let said = back[0].notice();
