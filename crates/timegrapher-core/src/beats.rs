@@ -839,17 +839,18 @@ pub(crate) const PASS1_GATE_S: f64 = 0.001;
 
 /// How high a later sound must stand against a beat's highest to be its
 /// drop, the last sound of the beat ([`drop_offset`], [`onto_the_drop`]).
-const DROP_SHARE: f32 = 0.6;
+pub(crate) const DROP_SHARE: f32 = 0.6;
 /// How far the sound between two must fall, as a share of the lower of
 /// them, for them to be two sounds and not one lumpy one.
 const DROP_DIP: f32 = 0.5;
 
 /// Where the drop sits on a template, seconds from `origin`: the last
-/// sound that reaches [`DROP_SHARE`] of the template's highest peak above
-/// the floor and is separated from the sound before it by a dip below
-/// [`DROP_DIP`] of the lower of the two. A drop's lumpy tail does not count, since it neither stands
-/// that high nor dips that far.
-pub(crate) fn drop_offset(template: &[f32], fs: f64, origin: usize) -> Option<f64> {
+/// sound that reaches `share` ([`DROP_SHARE`], or a co-axial side's
+/// [`crate::templates::SIDE_DROP_SHARE`]) of the template's highest peak
+/// above the floor and is separated from the sound before it by a dip below
+/// [`DROP_DIP`] of the lower of the two. A drop's lumpy tail does not count,
+/// since it neither stands that high nor dips that far.
+pub(crate) fn drop_offset(template: &[f32], fs: f64, origin: usize, share: f32) -> Option<f64> {
     let t = moving_average(template, ((0.0002 * fs) as usize).max(1));
     let quiet = ((0.003 * fs) as usize).min(t.len());
     let mut floor_v = t[..quiet].to_vec();
@@ -858,20 +859,20 @@ pub(crate) fn drop_offset(template: &[f32], fs: f64, origin: usize) -> Option<f6
     if top_v - floor <= 0.0 {
         return None;
     }
-    let drop = last_loud(&t, floor, top, t.len());
+    let drop = last_loud(&t, floor, top, t.len(), share);
     Some((parabolic(&t, drop) - origin as f64) / fs)
 }
 
 /// The last sound of `t` from `top`, before `end`, that reaches
-/// [`DROP_SHARE`] of `top`'s height above `floor` and is separated from the
+/// `share` of `top`'s height above `floor` and is separated from the
 /// sound before it by a dip below [`DROP_DIP`] of the lower of the two:
 /// the drop, where `top` is the beat's highest sound ([`drop_offset`]).
-fn last_loud(t: &[f32], floor: f32, top: usize, end: usize) -> usize {
+fn last_loud(t: &[f32], floor: f32, top: usize, end: usize, share: f32) -> usize {
     let h_top = t[top] - floor;
     let mut drop = top;
     for j in top + 1..end.min(t.len().saturating_sub(1)) {
         let h = t[j] - floor;
-        if h < DROP_SHARE * h_top || t[j] < t[j - 1] || t[j] <= t[j + 1] {
+        if h < share * h_top || t[j] < t[j - 1] || t[j] <= t[j + 1] {
             continue;
         }
         let dip = t[drop..j].iter().copied().fold(f32::INFINITY, f32::min) - floor;
@@ -940,7 +941,7 @@ pub(crate) fn earlier_drops(
         .filter_map(|(a, b)| crate::dsp::argmax(t, a, b).map(|top| (a, top, b)))
         .map(|(a, (top, v), b)| {
             (
-                last_loud(t, floor, top, b),
+                last_loud(t, floor, top, b, DROP_SHARE),
                 a,
                 v - floor >= EARLIER_GROUP_MIN * h,
             )

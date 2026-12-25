@@ -1418,8 +1418,11 @@ impl LiveAnalyzer {
     /// Read for escapement `escapement` from now on (#2313): the windows
     /// kept so far read again for it as a kept take's are
     /// ([`amplitude::kept_for`]), so every reading, the ones before the
-    /// change too, is the new escapement's. Nothing moves when it is the
-    /// one already read for.
+    /// change too, is the new escapement's, and the beats from here on
+    /// timed with its templates ([`Self::sides_again`]). The beats before
+    /// stay where the old one timed them until the sound is read again, as
+    /// at a Stop (Norm on #2616). Nothing moves when it is the one already
+    /// read for.
     pub fn set_escapement(&mut self, escapement: crate::escapement::Escapement) {
         self.newest = Default::default();
         if escapement == self.cfg.analysis.amplitude.escapement {
@@ -1427,9 +1430,36 @@ impl LiveAnalyzer {
         }
         amplitude::kept_for(&mut self.amp, escapement);
         self.cfg.analysis.amplitude.escapement = escapement;
-        self.in_shadow(|l| l.set_escapement(escapement));
+        self.sides_again();
+        let sides = self.template.as_ref().and_then(|t| t.sides.clone());
+        // It has heard too little yet to cut its own.
+        self.in_shadow(|l| {
+            l.set_escapement(escapement);
+            if let Some(t) = &mut l.template {
+                t.sides = sides;
+            }
+        });
         self.in_view(|l| l.set_escapement(escapement));
         self.in_held(|l| l.set_escapement(escapement));
+    }
+
+    /// Each side's own templates cut again for the escapement set, from the
+    /// sound held: a co-axial has them, a lever none
+    /// ([`crate::templates::side_templates`]). The template both share is
+    /// the same for either.
+    fn sides_again(&mut self) {
+        let (Some(mut t), Some(bph)) = (self.template.clone(), self.bph) else {
+            return;
+        };
+        t.sides = None;
+        let a = &self.cfg.analysis;
+        if a.amplitude.escapement.is_co_axial() {
+            let env = envelope(&self.buf, self.fs, &a.envelope);
+            let beats = t.detect_after_at(&env, self.fs, bph, None, 0.0).0;
+            t.sides = crate::templates::side_templates(&env, self.fs, &beats);
+        }
+        self.relock_template(&t);
+        self.template = Some(t);
     }
 
     /// Keep up to `n` beats from now on, the oldest dropped beyond them.

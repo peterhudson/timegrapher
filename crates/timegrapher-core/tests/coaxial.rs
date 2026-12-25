@@ -135,8 +135,23 @@ fn a_co_axial_with_no_unlock_heard_gives_no_beat_error() {
     assert_eq!(lever.beat_error_source, Some(BeatErrorSource::Drop));
 }
 
-/// A log kept for one escapement and read for the other reads as one read
-/// for that one afresh, both ways, at the same lift and at another.
+/// How far a short reading of the same sound may lie from another's, ms
+/// (math standards, section 16).
+const SAME_MS: f64 = 0.05;
+
+/// Whether two beat errors are both none, or within [`SAME_MS`].
+fn same_ms(a: Option<f64>, b: Option<f64>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => (a - b).abs() <= SAME_MS,
+        _ => a == b,
+    }
+}
+
+/// A log kept for one escapement and read for the other finds the beat
+/// error in the same windows as one read for that one afresh, within a
+/// reading's tolerance on this clean watch, both ways, at the same lift
+/// and at another. Its beats stay timed as kept, so on a watch whose last
+/// two sounds are about as loud only its sound read again is right (#2616).
 #[test]
 fn a_kept_log_reads_as_its_escapement_does() {
     use timegrapher_core::take::kept_at_lift;
@@ -153,18 +168,14 @@ fn a_kept_log_reads_as_its_escapement_does() {
         let fresh_l = log_at(lift, Escapement::SwissLever, true);
         let as_c = kept_at_lift(&lever, lift, Escapement::CoAxial);
         assert_eq!(as_c.escapement, Escapement::CoAxial);
-        assert_eq!(
-            unlocks(&as_c),
-            unlocks(&fresh_c),
-            "lever kept, co-axial at {lift}"
-        );
+        let same = |a: &BeatLog, b: &BeatLog| {
+            let (a, b) = (unlocks(a), unlocks(b));
+            a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| same_ms(*a, *b))
+        };
+        assert!(same(&as_c, &fresh_c), "lever kept, co-axial at {lift}");
         let as_l = kept_at_lift(&coaxial, lift, Escapement::SwissLever);
         assert_eq!(as_l.escapement, Escapement::SwissLever);
-        assert_eq!(
-            unlocks(&as_l),
-            unlocks(&fresh_l),
-            "co-axial kept, lever at {lift}"
-        );
+        assert!(same(&as_l, &fresh_l), "co-axial kept, lever at {lift}");
         assert_eq!(read(&as_c).beat_error_ms, None);
     }
 }
@@ -594,7 +605,7 @@ fn a_co_axial_with_an_inconsistent_unlock_says_so() {
 
 /// Live listening set to another escapement, as when a co-axial calibre
 /// is picked while listening, reads every reading as one read for it from
-/// the start, and back again.
+/// the start, within a reading's tolerance, and back again.
 #[test]
 fn live_set_to_another_escapement_reads_as_one_read_for_it() {
     let (synth, audio) = watch(true);
@@ -609,7 +620,13 @@ fn live_set_to_another_escapement_reads_as_one_read_for_it() {
         }
         l
     };
-    let figures = |r: &timegrapher_core::live::LiveReading| {
+    type Figures = (
+        Option<f64>,
+        Option<f64>,
+        Option<BeatErrorSource>,
+        Vec<Caveat>,
+    );
+    let figures = |r: &timegrapher_core::live::LiveReading| -> Figures {
         (
             r.beat_error_ms,
             r.beat_error_unlock_ms,
@@ -629,9 +646,14 @@ fn live_set_to_another_escapement_reads_as_one_read_for_it() {
         l.config().analysis.amplitude.escapement,
         Escapement::CoAxial
     );
-    assert_eq!(figures(&l.reading(20.0)), coaxial);
+    let same = |l: &LiveAnalyzer, want: &Figures| {
+        let r = figures(&l.reading(20.0));
+        assert!(same_ms(r.1, want.1), "{r:?}, not {want:?}");
+        assert_eq!((r.0, r.2, r.3), (want.0, want.2, want.3.clone()));
+    };
+    same(&l, &coaxial);
     l.set_escapement(Escapement::SwissLever);
-    assert_eq!(figures(&l.reading(20.0)), lever);
+    same(&l, &lever);
 }
 
 /// A reading with no beats read, as when a co-axial calibre of another
