@@ -51,7 +51,10 @@ shows **Unsaved Take Found…**:
 
 For a take that was saving itself, all but its last few seconds are
 already in the take, so the message offers **Open Take** and **Delete
-Copy…** instead.
+Copy…** instead. If the take couldn't be written for a while, as on a
+full drive, the message says how much sound it lacks, and offers the copy
+with the buttons above. Nothing adds that sound to the take, so keep the
+copy.
 
 With more than one, as after a crash with several stations listening,
 the status bar gives their number, and each answer, **Later** included,

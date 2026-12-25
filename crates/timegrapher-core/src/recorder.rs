@@ -56,7 +56,7 @@ mod session_file_tests;
 mod settle;
 use closed_hour::{open_closed_hour, open_in_place};
 pub use glitch_gap::{GLITCH_GAP_MIN_S, GLITCH_SPAN_S};
-pub use on_disk::{mend_stopped, sound_on_disk_s};
+pub use on_disk::{mend_stopped, sound_not_in, sound_on_disk_s, NotIn};
 pub(crate) use recorded::heard_longest;
 pub use recorded::{recorded_setup, saved_ranges, Moved, RecordedSetup, SavedRange, MOVED_TO};
 use released::HeldWhole;
