@@ -66,7 +66,12 @@ fn set_top(doc: &mut toml_edit::DocumentMut, notes: &str) {
 pub(crate) fn carried(dest: &Path, new: &[u8]) -> io::Result<Vec<u8>> {
     let file = dest.join(take::MANIFEST);
     let failed = |e: &dyn std::fmt::Display| {
-        format!("{} can't be read, and may hold a note: {e}", file.display())
+        // A TOML error ends its last line, and more is said after this.
+        let (file, e) = (file.display(), e.to_string());
+        format!(
+            "{file} can't be read, and may hold a note: {}",
+            e.trim_end()
+        )
     };
     let text = match crate::recorder::read_settled(&file) {
         Ok(text) => text,

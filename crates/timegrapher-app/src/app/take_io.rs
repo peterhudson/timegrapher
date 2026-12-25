@@ -732,15 +732,17 @@ impl TimegrapherApp {
                 self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
                 self.bench.take.opened_positions = Some(self.positions_now());
                 self.bench.take.file_marks = marks_in(&path);
-                // Its positions are read with the take.
-                if repainted {
-                    self.start_batch(&path);
-                }
                 let kept = match theirs {
                     Some(_) => " What another copy of the app changed there is kept too.",
                     None => "",
                 };
-                self.info_msg(format!("Saved {what} to {}.{kept}", file.display()));
+                let said = format!("Saved {what} to {}.{kept}", file.display());
+                // Its positions are read with the take.
+                if repainted {
+                    self.read_again_saying(&path, said);
+                } else {
+                    self.info_msg(said);
+                }
                 // A take in a watch: its row in the Watches view reads what
                 // was saved.
                 self.scan_library();
@@ -784,17 +786,26 @@ impl TimegrapherApp {
         let Some((was, now)) = self.marks_changed_since(&path) else {
             return;
         };
-        if self.bench.recording.batch.is_some() || !was.same_positions(&now) {
-            self.start_batch(&path);
-        } else {
-            self.set_masked(now.masks.clone());
-            self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
-            self.bench.take.file_marks = Some(now);
-        }
-        self.info_msg(format!(
+        let said = format!(
             "\"{}\" now shows the masks and positions another copy of the app saved in it.",
             capture_label(&path)
-        ));
+        );
+        if self.bench.recording.batch.is_some() || !was.same_positions(&now) {
+            return self.read_again_saying(&path, said);
+        }
+        self.set_masked(now.masks.clone());
+        self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
+        self.bench.take.file_marks = Some(now);
+        self.info_msg(said);
+    }
+
+    /// Read the take at `path` again, saying `said` now and still once it
+    /// is read. Where it can't be, the reason stays.
+    fn read_again_saying(&mut self, path: &Path, said: String) {
+        if self.start_batch(path) {
+            self.add_open_note(&said);
+            self.info_msg(said);
+        }
     }
 
     /// A new session file for `path`, a lone file or a folder with none,

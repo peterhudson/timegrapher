@@ -1445,6 +1445,8 @@ fn a_copy_that_takes_over_shows_what_the_other_saved() {
     assert!(c
         .with_bench(1, |c| {
             read_whole(c);
+            let (said, _) = c.message.clone().unwrap();
+            assert!(said.contains("another copy of the app saved"), "{said}");
             assert_eq!(c.bench.take.masked, [(10.0, 12.0)]);
             assert_eq!(c.bench.session.stretches(), painted);
             assert!(!c.marks_unsaved());
@@ -1463,6 +1465,8 @@ fn a_save_after_a_takeover_keeps_what_the_other_copy_saved() {
     let mut a = opened_in(&root, &take);
     let mut b = opened_in(&root, &take);
     let mut c = opened_in(&root, &take);
+    let mut d = opened_in(&root, &take);
+    d.set_masked(vec![(25.0, 26.0)]);
     b.set_masked(vec![(2.0, 4.0), (20.0, 22.0)]);
     c.bench.take.brush = Some(Position::CrownDown);
     c.paint_position(15.0, 30.0);
@@ -1481,6 +1485,7 @@ fn a_save_after_a_takeover_keeps_what_the_other_copy_saved() {
     b.paint_position(15.0, 30.0);
     b.save_marks();
     assert!(!b.message.clone().unwrap().0.contains("another copy"));
+    let painted = b.bench.session.stretches();
     drop(b);
     taken_over(&mut c);
     let before = std::fs::read(take.join(MANIFEST)).unwrap();
@@ -1493,5 +1498,19 @@ fn a_save_after_a_takeover_keeps_what_the_other_copy_saved() {
     assert!(c.marks_unsaved());
     assert_eq!(std::fs::read(take.join(MANIFEST)).unwrap(), before);
     drop(c);
+    // Only its masks changed: the positions saved since are read, and what
+    // it said of them is still said after.
+    taken_over(&mut d);
+    d.save_marks();
+    read_whole(&mut d);
+    let (said, error) = d.message.clone().unwrap();
+    assert!(!error && said.contains("another copy"), "{said}");
+    assert_eq!(d.bench.session.stretches(), painted);
+    assert!(!d.marks_unsaved());
+    assert_eq!(
+        masks_on_disk(&take),
+        [[10.0, 12.0], [20.0, 22.0], [25.0, 26.0]]
+    );
+    drop(d);
     let _ = std::fs::remove_dir_all(&base);
 }

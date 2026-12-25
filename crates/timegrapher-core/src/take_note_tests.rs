@@ -115,6 +115,7 @@ fn a_save_over_a_session_file_it_cant_read_is_refused() {
         std::fs::write(&file, unread).unwrap();
         let e = carried(&dest, new).unwrap_err().to_string();
         assert!(e.contains(&file.display().to_string()), "{e}");
+        assert_eq!(e, e.trim_end(), "more is said after it on the same line");
     }
     // One cut short with no note in it has none to lose.
     std::fs::write(&file, "[rec").unwrap();
