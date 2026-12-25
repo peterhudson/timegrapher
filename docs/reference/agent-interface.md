@@ -124,11 +124,14 @@ readings: anything that compares two documents should leave `software` out.
 | `report` | `report [RECORDING] --json` | the bundle's manifest: `created_utc`, `kind`, `note`, `os_version`, `recording`, `commands[]` (`args`, `cwd`, `output`, `replayable`), `files[]` (`path`, `bytes`, `sha256`), `consent`, `redacted`, `left_out`; the zip's path goes to stdout without `--json`; see [reports.md](reports.md) |
 | `replay` | `report --replay BUNDLE --json` | `bundle` (when and by which build it was made), `damaged[]`, `commands[]` (`args`, `output`, `ran`, `error`, `moved[]` of `path`, `then`, `now`) |
 
-Tick and tock: the engine numbers beats from the first one it hears, so the tick is simply the even beats and the tock the odd ones, as tg's tic and toc are; it cannot tell which pallet stone is which. Fields named `even`/`odd` or `a`/`b` mean tick/tock in that order, and people-facing text says Tick and Tock.
+Tick and tock: the tick is the side whose beats come late over the first few seconds, so each take starts with a positive beat error; nearer zero than 0.1 ms, it is the first beat heard. The engine cannot tell which pallet stone is which. Fields named `even`/`odd` or `a`/`b` mean tick/tock in that order, and people-facing text says Tick and Tock.
 
-Rates are seconds per day, positive gaining. Rates from a recording are on
-the sound card's clock unless `long` was given a clock log or a stored
-correction; a sound card can be tens of ppm off (1 ppm is 0.0864 s/d).
+Rates are seconds per day, positive gaining. `analyze`, `session`, `long` and
+`series` correct a recording's rate for the sound card's clock where its USB
+lines, a clock log or a given or stored correction allows, and then say so
+(`clock`, or a session measurement's `calibrated`): don't correct it again.
+Else it is on the card's clock, which can be tens of ppm off (1 ppm is
+0.0864 s/d).
 
 ### Reading window coverage
 

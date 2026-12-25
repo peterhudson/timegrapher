@@ -82,7 +82,7 @@ Each word below means exactly this, everywhere: in the code, the docs, the app a
 | **Good beat** | A beat with quality above 0.4. Only good beats are timed or measured. | `Beat::is_good` |
 | **Tick, Tock** | The even and the odd numbered beats: the watch's two sides. | `stream.rs:87` |
 | **Unlock, drop** | The first and last sounds of a beat. The time between them gives amplitude. | `amplitude.rs` |
-| **Jitter** | How far beats scatter about the rate fit: a robust SD, in µs. | `timing.rs:163` |
+| **Jitter** | How far beats scatter within 10 s windows, each about its own rate fit: the median of the windows' robust SDs, in µs. | `session::scatter_jitter_us` |
 
 ### Stretches of a take
 

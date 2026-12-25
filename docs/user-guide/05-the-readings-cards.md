@@ -192,8 +192,8 @@ Rest the pointer on a figure to see what stands behind it.
 | **Amplitude** | The amplitude of the Ticks and of the Tocks, apart. |
 | **Beat Error** | First its **BE Angle**, the beat error as an angle of the balance's swing: "That's a BE Angle of 1.7 ± 0.2° of the balance's swing, at 302° amplitude". The ms grow as the amplitude falls; the degrees stay the same (M5). Then the beat error timed from the drop, beside the big figure's, timed from the unlock; a co-axial has none from the drop. |
 
-- **Jitter** is how far single beats land from the steady line the rate
-  is fitted to, in microseconds: the spread of the dots across the strip.
+- **Jitter** is how far single beats land from a steady line within 10 s
+  windows, in microseconds: the spread of the dots across the strip.
   Noise, a muffled sound and the stand add to it as well as the watch.
 - **A stopped or opened take** adds the **whole take** in the current
   position, with the settling left out: the rate over every beat, the
