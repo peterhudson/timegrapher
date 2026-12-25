@@ -1412,8 +1412,9 @@ fn ring_hovered(
     }
 }
 
-/// The plot's key, inside its top right: the points, and the wave once
-/// it is fitted; where it is.
+/// The plot's key, inside its top, where the wave is lowest once it is
+/// fitted, so it covers none of it (#3908), else at its right: the points,
+/// and the wave; where it is.
 fn plot_key(
     painter: &egui::Painter,
     area: egui::Rect,
@@ -1430,7 +1431,12 @@ fn plot_key(
         .fold(0.0_f32, f32::max)
         + KEY_LINE
         + 6.0;
-    let top_left = egui::pos2(area.right() - w - 8.0, area.top() + 6.0);
+    let (first, last) = (area.left() + 8.0, area.right() - w - 8.0);
+    let left = pic.fit.map_or(last, |f| {
+        let slowest = area.left() + (f.slowest().0 / 360.0) as f32 * area.width();
+        (slowest - w / 2.0).min(last).max(first)
+    });
+    let top_left = egui::pos2(left, area.top() + 6.0);
     let back =
         egui::Rect::from_min_size(top_left, Vec2::new(w, row * rows.len() as f32)).expand(4.0);
     painter.rect_filled(back, 4.0, pal.card);

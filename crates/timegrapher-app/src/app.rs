@@ -1748,6 +1748,10 @@ pub struct TimegrapherApp {
     /// when done. The library's, so every bench's writes wait for it
     /// (#2718).
     library_moving: Option<(PathBuf, LibraryMove)>,
+    /// What went wrong in the last Move Watches…, said under its button in
+    /// Settings too, whose backdrop dims the status bar (#3908), until
+    /// another of its buttons is pressed or Settings is opened again.
+    library_move_failed: Option<String>,
     /// When [`Self::take_over_library`] last asked.
     take_over_asked: Option<Instant>,
     /// Where the bench on show sits among them all, in tab order.
@@ -1966,6 +1970,7 @@ impl TimegrapherApp {
             scopes: Default::default(),
             wav_keep: None,
             library_moving: None,
+            library_move_failed: None,
             take_over_asked: None,
             shown_at: 0,
             report: ReportDialog::default(),

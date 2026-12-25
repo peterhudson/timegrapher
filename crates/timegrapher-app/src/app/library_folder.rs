@@ -230,6 +230,7 @@ impl TimegrapherApp {
     /// Act on a button in Settings' Watches Folder section.
     pub(super) fn library_action(&mut self, act: settings_window::LibraryAction) {
         use settings_window::LibraryAction;
+        self.library_move_failed = None;
         match act {
             LibraryAction::Show => {
                 if let Some(root) = self.library_root() {
@@ -459,6 +460,13 @@ impl TimegrapherApp {
         self.library_moving = Some((to, rx));
     }
 
+    /// What went wrong in a move, `why`: in the status bar, and in Settings
+    /// where it was asked for ([`Self::library_move_failed`]).
+    fn move_failed(&mut self, why: String) {
+        self.library_move_failed = Some(why.clone());
+        self.error(why);
+    }
+
     /// Why Move Watches… was refused, while the cause lasts: once it has
     /// passed, nothing is said (#2640).
     pub(super) fn move_refusal(&mut self) -> Option<&'static str> {
@@ -620,18 +628,18 @@ impl TimegrapherApp {
                 self.use_library(Some(to.clone()));
                 match left {
                     None => self.info_msg(format!("Moved your watches to {}.", to.display())),
-                    Some(why) => self.error(why),
+                    Some(why) => self.move_failed(why),
                 }
             }
             Ok(Err(e)) => {
                 self.library_moving = None;
                 self.read_library();
-                self.error(format!("Your watches couldn't be moved: {e}"));
+                self.move_failed(format!("Your watches couldn't be moved: {e}"));
             }
             Err(TryRecvError::Disconnected) => {
                 self.library_moving = None;
                 self.read_library();
-                self.error("Moving your watches stopped without finishing.".into());
+                self.move_failed("Moving your watches stopped without finishing.".into());
             }
         }
         // Ended either way: the Watches list's readings go on (#2645), and

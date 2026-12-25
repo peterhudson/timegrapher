@@ -716,6 +716,46 @@ fn a_chart_labels_no_time_before_the_start() {
     assert_eq!(chart_time_label(9.4, 0.2, &r), "0:09.4");
 }
 
+/// A move of the Watches folder that fails says why under its button too,
+/// not only in the status bar behind Settings, until another is pressed
+/// (#3908).
+#[test]
+fn a_failed_move_is_said_under_its_button() {
+    let base = std::env::temp_dir().join(format!("tg-app-move-failed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (root, full) = (base.join("here"), base.join("full"));
+    drop(library::Library::create(&root).unwrap());
+    std::fs::create_dir_all(&full).unwrap();
+    std::fs::write(full.join("notes.txt"), "mine").unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.use_library(Some(root.clone()));
+    app.open_settings(Tab::General);
+    let ctx = themed();
+    let text = |app: &mut TimegrapherApp| {
+        // A window tall enough for the whole page.
+        let input = egui::RawInput::default;
+        let _ = ctx.run(input(), |ctx| app.settings_window(ctx));
+        let out = ctx.run(input(), |ctx| app.settings_window(ctx));
+        format!("{:?}", out.shapes)
+    };
+    app.move_library(root.clone(), full);
+    let t = Instant::now();
+    while app.library_moving.is_some() && t.elapsed().as_secs() < 30 {
+        app.poll_library_move(&ctx);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(library::Library::is_library(&root), "left where it was");
+    let failed = "Your watches couldn't be moved: ";
+    let drawn = text(&mut app);
+    assert!(drawn.contains(failed), "{drawn}");
+    // Pressed again, and refused for a take being read: no folder is asked.
+    app.watches_view.take_readings.set_now(Some(root.join("t")));
+    app.library_action(settings_window::LibraryAction::Move);
+    app.watches_view.take_readings.set_now(None);
+    assert!(!text(&mut app).contains(failed));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Settings' Library section reads the library at the folder chosen,
 /// draws what it holds, moves it and keeps using it where it went,
 /// and the choice is kept between runs.

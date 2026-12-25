@@ -593,6 +593,19 @@ fn a_poise_test_stopped_with_nothing_measured_opens_as_it_stopped() {
     assert!(app.poise_kept(&egui::Context::default()).is_none());
 }
 
+/// An opened test's files are named by its take, whose name starts with
+/// when it began, not by when they are saved (#3908).
+#[test]
+fn an_opened_tests_files_are_named_by_its_take() {
+    let base = std::env::temp_dir().join(format!("otg-named-{}", std::process::id()));
+    let test = guided::Test::new().timed(5.0, 10.0);
+    let (_, saved) = stopped_and_saved(&base, test, 20, |_| {});
+    let app = reopened(&saved);
+    let _ = std::fs::remove_dir_all(&base);
+    let name = app.test_take_name(guided::Kind::Positions);
+    assert_eq!(name.as_deref(), saved.file_name().and_then(|n| n.to_str()));
+}
+
 /// An opened Dynamic Poise Test's Each Position is its take's own, as
 /// words, not the time the app has for the next test (#3905).
 #[test]

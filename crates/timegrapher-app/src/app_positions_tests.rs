@@ -873,6 +873,10 @@ fn a_ready_test_finds_the_picked_watchs_full_wind() {
             .is_some_and(|w| w.starts_with("Seiko 5 has no")),
         "{why:?}"
     );
+    // The pane says so, and not to wind the watch and start (#3908).
+    let drawn = super::poise_tests::draw(&mut app, Pane::PositionsTest);
+    assert!(drawn.contains("Seiko 5 has no"), "{drawn}");
+    assert!(!drawn.contains("press Start Test"), "{drawn}");
     let ctx = egui::Context::default();
     theme::install(&ctx);
     let frame = |app: &mut TimegrapherApp| {
