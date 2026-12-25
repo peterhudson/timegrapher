@@ -2134,6 +2134,30 @@ mod tests {
         }
     }
 
+    /// The runs go to the watch's own rate where a slower one hears it too:
+    /// after a slower first lock, and once both sides are heard again. So
+    /// clicks after it stops, too far apart for its rate, don't keep the
+    /// test going.
+    #[test]
+    fn the_runs_leave_a_slower_rate_for_the_watchs() {
+        for (a, b, rates) in [
+            (0.0, 20.0, [14_400, 28_800, 28_800]),
+            (300.0, 400.0, [28_800, 14_400, 28_800]),
+        ] {
+            let mut heard = beats(0.0, a, 0.125, 1.0);
+            heard.extend(beats(a, b, 0.25, 1.0));
+            heard.extend(beats(b, 600.0, 0.125, 1.0));
+            heard.extend(beats(900.0, 910.0, 0.3, 1.0));
+            let (mut rate, mut held) = (TestRate::default(), None);
+            let locks = rates.into_iter().map(Some).zip([a.max(19.0), 390.0, 590.0]);
+            for (lock, at) in locks.chain([(None, 1201.0)]) {
+                let upto = &heard[..heard.partition_point(|x| x.time <= at)];
+                let (_, h) = rate.hold(&mut held, lock, upto);
+                assert_eq!(h.stopped(at), at > 1200.0, "{a}, at {at} s: {:?}", h.last_s);
+            }
+        }
+    }
+
     /// A watch that loses one side after 5 minutes keeps its hours at its
     /// own rate, though Auto locks at half of it, and is heard on to its
     /// last beat: the test ends 10 minutes after that, not before (#4081).
