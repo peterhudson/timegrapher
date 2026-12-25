@@ -322,7 +322,9 @@ the timegrapher app draws them:
   8, 10, 12, 20, 30 or 60 s; 10 if left out), which each chart states.
   Under 10 s the amplitude and the unlock beat error are read over the
   last 10 s, and their charts say so; the rate and the drop beat error
-  keep the average chosen. As in the app, no reading reaches across the
+  keep the average chosen. A point whose amplitude or unlock was found in
+  fewer than 60% of its 2 s windows reads that figure over the last minute,
+  and gives none from fewer than 3 windows (#3977). As in the app, no reading reaches across the
   take's breaks, moves, settling ends or masks, and the rates are on the
   take's clock where it corrects them, which the rate chart states.
 - `run_session`: the characteristic values (with the largest beat error

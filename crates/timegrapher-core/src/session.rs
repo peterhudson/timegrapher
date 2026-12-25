@@ -866,7 +866,7 @@ pub struct WindowFigures {
     /// allows, so no unlock beat error is given ([`unlock_inconsistent`],
     /// #1439).
     pub unlock_inconsistent: bool,
-    /// No window gives an unlock beat error, and more than half of those
+    /// Too few windows give an unlock beat error, and more than half of those
     /// that found both sides' edges, kept or culled, were withheld because
     /// their two sides disagree ([`AmplitudeWindow::sides_disagree`],
     /// Norm's ruling on #2486): the majority names the cause.
@@ -926,7 +926,9 @@ pub fn unlock_inconsistent(wins: &[&AmplitudeWindow], turned: bool) -> bool {
 /// window figure's coverage is read against; counted on true time, a
 /// window on the stretch's edge was used but not possible (#3938).
 pub fn window_cells(holes: &Cuts, duration_s: f64, part: f64, from_s: f64, to_s: f64) -> usize {
-    crate::clean::nominal_windows(0.0, duration_s, part, part)
+    // From the last cell that may start before the stretch: a trend asks
+    // for thousands of short stretches of a long take.
+    crate::clean::nominal_windows((from_s - part).max(0.0), duration_s, part, part)
         .filter(|&(a, b)| window_span_in(a, b, from_s, to_s))
         .filter(|&(a, b)| holes.clear(holes.true_time(a), holes.true_time(b)))
         .count()
@@ -1439,7 +1441,7 @@ pub(crate) fn measure_reading_joined(
         holes.heard_s(to_t).max(listened_s),
         crate::measure::no_watch_reason_of(
             jitter_us,
-            log.bph,
+            (log.bph, log.rate_guessed),
             (assessed, beat_sound),
             (&since_cut, from_t),
         ),
@@ -1665,7 +1667,7 @@ pub(crate) fn measure_reading_joined(
 /// figure after [`floor_figures`] of `cells` nominal windows, and only on
 /// a reading with figures (`read`: a watch heard, no verdict awaited),
 /// in place of the assessment's (Norm 60, Vernon 123 on #2625). The one
-/// call a saved take's reading and `analyze` share.
+/// call a live reading, a saved take's and `analyze` share.
 pub fn say_out_of_range_floored(
     caveats: &mut Vec<crate::measure::Caveat>,
     wins: &[&AmplitudeWindow],
@@ -3435,6 +3437,14 @@ mod reading_coverage_tests {
         );
         let c = measure(&log, Some(&clock), 10.0, 40.9).coverage.amplitude;
         assert_eq!((c.windows_used, c.windows_in_span), (15, 15));
+    }
+
+    /// A stretch from the middle of a cell takes the cell in where its
+    /// middle lies inside.
+    #[test]
+    fn a_stretch_takes_in_the_cell_it_starts_in() {
+        let cells = |from: f64| window_cells(&Cuts::none(), 60.0, 2.0, from, from + 10.0);
+        assert_eq!([10.0, 10.5, 11.0, 11.5].map(cells), [5; 4]);
     }
 
     /// The clock of a sound card `ppm` slow, over [`log`]'s minute.

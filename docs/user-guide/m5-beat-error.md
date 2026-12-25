@@ -45,8 +45,8 @@ There are two figures, timed from two sounds.
 drop's, with the chip **Beat Error From the Drop**. The drop's is also
 shown instead of the unlock's:
 
-- **When the two sides disagree:** no window gives an unlock beat
-  error, and most that found both sides were left out because the
+- **When the two sides disagree:** fewer than a tenth of the windows
+  give an unlock beat error, and most that found both sides were left out because the
   sides disagree. The hover says so: "Tick's and Tock's unlock-to-drop
   times disagree, so one side's unlock was read on the wrong sound".
 - **When the unlock's windows disagree in sign more than their spread

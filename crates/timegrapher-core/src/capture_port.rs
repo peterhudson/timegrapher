@@ -32,6 +32,12 @@ pub fn kept_id(id: &str) -> String {
     }
 }
 
+/// Whether the microphone kept as `kept` is kept by a USB port path, and
+/// so surely the one in it.
+pub fn kept_by_port(kept: &str) -> bool {
+    kept.starts_with(USB_PREFIX)
+}
+
 /// [`kept_id`] with sysfs at `sys`.
 pub(super) fn kept_id_in(sys: &Path, id: &str) -> String {
     let Some((card, dev)) = hw_parts(id) else {
@@ -102,12 +108,8 @@ pub(crate) fn usb_port_path(s: &str) -> bool {
 }
 
 /// The input of `devices` the kept id `kept` names: the one with that
-/// id, or, for a kept USB port path, the one whose [`kept_id`] it is
-/// now, whatever the card is named this time.
-pub fn kept_input<'a>(devices: &'a [InputDevice], kept: &str) -> Option<&'a InputDevice> {
-    kept_input_by(devices, kept, kept_id)
-}
-
+/// id, or, for a kept USB port path, the one whose `key` ([`kept_id`]) it
+/// is now, whatever the card is named this time.
 fn kept_input_by<'a>(
     devices: &'a [InputDevice],
     kept: &str,
