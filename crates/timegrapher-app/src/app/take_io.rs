@@ -403,8 +403,8 @@ impl TimegrapherApp {
             && !self.kept_running()
     }
 
-    /// Whether a take recording into its folder has sound it couldn't add:
-    /// the folder gone, or the last write failed and waits to be tried again.
+    /// Whether the take is behind on its saves: its folder gone, or the last
+    /// write into it failed, so its sound or its results aren't all there.
     pub(super) fn take_lags(&self) -> bool {
         self.saved_copy_gone() || self.bench.keeping.stream_wait.is_some()
     }
@@ -665,6 +665,7 @@ impl TimegrapherApp {
                 position,
                 start_s,
                 end_s,
+                file: None,
             })
             .collect()
     }
@@ -871,6 +872,14 @@ impl TimegrapherApp {
     }
 
     fn save_into_as(&mut self, parent: &Path, streamed: Streamed) {
+        self.start_saving(parent, streamed);
+        // One that couldn't even start leaves the take behind too.
+        if self.bench.keeping.saving.is_none() {
+            self.bench.keeping.stream_wait = Some(Instant::now());
+        }
+    }
+
+    fn start_saving(&mut self, parent: &Path, streamed: Streamed) {
         if self.refuse_faulted_recording()
             || self.refuse_hours_gone()
             || self.saving_busy()
@@ -1144,6 +1153,7 @@ impl TimegrapherApp {
                 dest.display()
             ));
         }
+        self.bench.keeping.stream_wait = Some(Instant::now());
         self.keep_cycle_results();
         self.error(format!("Saving the recording failed: {e}"))
     }
@@ -1351,6 +1361,7 @@ impl TimegrapherApp {
                         position: self.listed_code(code)?,
                         start_s,
                         end_s,
+                        file: None,
                     })
                 })
                 .collect();
