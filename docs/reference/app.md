@@ -512,7 +512,9 @@ unsaved sound (#4032). A Positions or Power Reserve Test of a watch
 picked records into the watch the same way, and its results are written
 as it ends. One with no watch picked asks where it goes as it ends, so
 until then its sound is kept only on this computer, and it is offered
-back at the next start after a crash. Until it
+back at the next start after a crash. A guided test's finished positions are
+kept beside that sound as each ends, in a `session.toml` as a take's, so
+they open as they were measured, without the turns between (#4155). Until it
 is kept, its sound goes without a question when you quit, start another
 take or open a recording (once Unsorted Takes is clicked, opening one
 asks), and is not kept for the next start to offer back. Starting a take

@@ -151,6 +151,7 @@ impl TimegrapherApp {
         *self.bench.results.free_job.borrow_mut() = None;
         *self.bench.results.free_table.borrow_mut() = None;
         self.bench.keeping.stream_wait = None;
+        self.bench.keeping.test_kept = None;
         self.bench.keeping.no_sound = None;
         self.bench.keeping.analysis_kept_to = None;
         self.bench.test.guided = None;
@@ -1106,6 +1107,7 @@ impl TimegrapherApp {
         // The watch's name as it is now, for session.json and the folder.
         self.note_settings();
         self.keep_stand_notes();
+        self.drop_test_so_far();
         let Some(r) = self.bench.session.recorder.as_mut() else {
             return;
         };
@@ -2679,6 +2681,7 @@ impl TimegrapherApp {
         self.poll_saving();
         self.tidy_recording();
         self.stream_tick();
+        self.keep_test_so_far(false);
         self.poll_batch();
 
         self.hold_anchor();
