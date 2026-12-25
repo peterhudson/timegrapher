@@ -1789,6 +1789,10 @@ impl TimegrapherApp {
     /// was never saved starts from the watch it was heard with (#2376).
     fn fresh_setup(&mut self, path: &Path, files: &[PathBuf]) {
         self.bench.take.opened_masks = Some(Vec::new());
+        // No take of a plan's, nor flagged by a stand, whatever was on show
+        // before (#3968).
+        self.bench.take.plan_link = None;
+        self.bench.take.stand_notes.clear();
         // No session file: read as the sound came (#3015).
         self.bench.take.usb_whine = Default::default();
         self.keep_mic_setup();

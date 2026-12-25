@@ -309,3 +309,41 @@ fn an_unsaved_take_asked_about_leaves_the_microphones_session() {
     app.bench.session.discard_recording();
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A recording with no session file, opened over a plan's take that a
+/// stand flagged, is no take of the plan's and has no flags: its masks
+/// saved, its new session file names no run (#3968).
+#[test]
+fn a_recording_of_ones_own_takes_nothing_from_a_plans_take() {
+    let base = std::env::temp_dir().join(format!("otg-own-file-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let step = base.join("step");
+    drop(opened_recording(&step, "audio-001.wav", 12.0));
+    let own = base.join("own").join("mine.wav");
+    std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+    std::fs::copy(step.join("audio-001.wav"), &own).unwrap();
+    std::fs::write(
+        step.join(MANIFEST),
+        "[plan_run]\nrun = \"12155f7d523d8416\"\nstep = 1\n\n[[recording]]\nfile = \".\"\n",
+    )
+    .unwrap();
+    let mut app = reopened(&step);
+    assert!(app.bench.take.plan_link.is_some());
+    app.bench.take.stand_notes = vec!["DU moved".into()];
+    assert!(app.start_batch(&own), "{:?}", app.message);
+    let began = std::time::Instant::now();
+    while app.bench.recording.batch.is_some() && began.elapsed().as_secs() < 120 {
+        app.poll();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(app.bench.take.stand_notes.len(), 0);
+    app.mask(8.0, 9.0);
+    app.save_marks();
+    let toml = std::fs::read_to_string(own.with_file_name(MANIFEST)).unwrap();
+    assert!(
+        toml.contains("masked") && !toml.contains("plan_run"),
+        "{toml}"
+    );
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
