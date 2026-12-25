@@ -304,9 +304,7 @@ fn analyse_figures(
     // phase doesn't wander when the rate does.
     let nominal = 3600.0 / log.bph as f64;
     let (i0, t0) = beats.first().map_or((0, 0.0), |b| (b.index, b.time));
-    // Each beat half a beat into its place, so none falls on a step's edge.
-    let w0 = ((t0 / nominal).floor() + 0.5) * nominal;
-    let watch = |b: &Beat| w0 + (b.index - i0) as f64 * nominal;
+    let watch = |b: &Beat| t0 + (b.index - i0) as f64 * nominal;
     let to_watch = |t: f64| -> f64 {
         let k = beats.partition_point(|b| b.time < t);
         match (k.checked_sub(1).and_then(|i| beats.get(i)), beats.get(k)) {
@@ -319,13 +317,16 @@ fn analyse_figures(
             (None, None) => t,
         }
     };
+    // On the timing's grid each beat sits half a beat into its place, so
+    // none falls on a step's edge.
+    let half_in = ((t0 / nominal).floor() + 0.5) * nominal - t0;
     let step = timing_step(duration, nominal);
     let n = (duration / step).floor() as usize;
     let (bw, br): (Vec<f64>, Vec<f64>) = beats
         .iter()
         .zip(&residuals)
         .filter(|(b, r)| b.is_good() && r.is_finite())
-        .map(|(b, &r)| (watch(b), r))
+        .map(|(b, &r)| (watch(b) + half_in, r))
         .unzip();
     let mut timing_grid = grid_median(&bw, &br, 0.0, step, n);
     // Where each piece's timing starts again from its own fit, on the
@@ -336,7 +337,7 @@ fn analyse_figures(
     let cuts_on_watch: Vec<f64> = cuts
         .iter()
         .filter_map(|&c| beats.get(beats.partition_point(|b| b.time < c)))
-        .map(watch)
+        .map(|b| watch(b) + half_in)
         .collect();
     for &c in &cuts_on_watch {
         let at = c / step;

@@ -1342,7 +1342,7 @@ fn analyse_as(
             }
             found.push(period);
             let bins = fold_bins(period, g.step);
-            let period = refined(&work, period, harmonics, &band);
+            let period = refined(&work, period, bins, harmonics, &band);
             let explained = explained_at(&work, period, bins) / total_var;
             let shape;
             (work, shape) = take_out(&work, period, bins, harmonics, &band);
@@ -1703,14 +1703,32 @@ fn pick_period(s: &Search, work: &Grid, step: f64) -> Option<(f64, f64, u8)> {
     })
 }
 
+/// The period near `period` that fits `work` best. For a reading, whose
+/// fold in `bins` explains the most of its variance. For the timing,
+/// where the score's own sum is highest ([`strongest_near`]): the fold
+/// that explains most took its slow wander for the cycle, and read
+/// 47.83 s where the power peaks at 48.00 s (#3901).
+fn refined(work: &Grid, period: f64, bins: usize, harmonics: u8, band: &Band) -> f64 {
+    if band.model == NullModel::Timing {
+        return strongest_near(work, period, harmonics, band);
+    }
+    let res = period_resolution_s(period, work.span());
+    // Two passes, each over 41 trial periods across +-1 resolution
+    // and then +-1/20 of it.
+    [res, res / 20.0].iter().fold(period, |at, width| {
+        (-20..=20)
+            .map(|k| at + width * k as f64 / 20.0)
+            .max_by(|&a, &b| explained_at(work, a, bins).total_cmp(&explained_at(work, b, bins)))
+            .expect("non-empty")
+    })
+}
+
 /// The period near `period` where the score's own sum is highest: the
 /// power of `work`'s series, as the spectrum reads it, at the cycle's
 /// first `harmonics`, each over its local noise level, less any shorter
 /// than the search reads and any that is a wheel of the train
-/// ([`harmonic_score`]). The fold that explains most took the slow wander
-/// for the cycle, and read 47.83 s where the power peaks at 48.00 s
-/// (#3901).
-fn refined(work: &Grid, period: f64, harmonics: u8, band: &Band) -> f64 {
+/// ([`harmonic_score`]).
+fn strongest_near(work: &Grid, period: f64, harmonics: u8, band: &Band) -> f64 {
     let own: Vec<usize> = (1..=harmonics as usize)
         .filter(|&h| h == 1 || period / h as f64 >= band.min_p)
         .filter(|&h| !wheel_harmonic(band.wheels, period, h, work.span()))
