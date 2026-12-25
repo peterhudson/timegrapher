@@ -1,6 +1,7 @@
 //! The Power Reserve test, headless: where it runs, what it keeps and
 //! how its take is filed.
 
+use super::listen_tests::press_in;
 use super::tests::{painted_text, queued_capture, screen, synthetic};
 use super::*;
 use timegrapher_core::synth::{generate, SynthConfig};
@@ -2019,6 +2020,72 @@ fn a_station_stays_until_its_analysis_is_written() {
     app.remove_station_asked(0);
     assert_eq!((app.confirm.clone(), app.stations.len()), (None, 1));
     the_take_in(&takes);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Save in the question a failed write asks tries that write again, never
+/// a copy of sound the run doesn't keep, whose folder would stand in the
+/// analysis's place (Felix 88 on #3985). So it does where the write was
+/// refused before it began.
+#[test]
+fn save_in_the_question_writes_the_analysis_of_a_run_that_keeps_no_sound() {
+    for refused in [false, true] {
+        let (mut app, base, _, _tx) = analysis_only_heard(&format!("ao-remove-save-{refused}"));
+        let takes = app.reserve_takes_dir().unwrap();
+        let _ = std::fs::remove_dir_all(&takes);
+        match (refused, app.library.as_mut()) {
+            (true, Ok(Some(l))) => l.read_only = Some("it can only be read".into()),
+            _ => std::fs::write(&takes, "in its place").unwrap(),
+        }
+        app.add_station();
+        app.station_tabs_settled();
+        app.remove_station_asked(0);
+        app.confirm = None;
+        app.close_bench_now(false);
+        app.remove_station_asked(0);
+        assert_eq!(app.confirm, Some(Confirm::CloseBench), "asked again");
+        let said = app.confirm_text(None, false, false);
+        let want = "This test's 0:28 of analysis hasn't been saved and will be thrown away.";
+        assert_eq!(said, want);
+        press_in(&mut app, "Save", |a, ctx| a.confirm_dialog(ctx));
+        assert_eq!(app.stations.len(), 2, "{refused}: still can't be written");
+        assert_eq!(app.confirm, Some(Confirm::CloseBench), "still asks");
+        match (refused, app.library.as_mut()) {
+            (true, Ok(Some(l))) => l.read_only = None,
+            _ => std::fs::remove_file(&takes).unwrap(),
+        }
+        press_in(&mut app, "Save", |a, ctx| a.confirm_dialog(ctx));
+        assert_eq!(
+            (app.confirm.clone(), app.stations.len()),
+            (None, 1),
+            "{refused}: {:?}",
+            app.message
+        );
+        assert!(the_take_in(&takes).join(analysis_take::DIR).is_dir());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// Save on a run that keeps no sound leaves it running, writes it once it
+/// has ended, answering where to keep it, and waits for a write under way.
+#[test]
+fn save_leaves_a_run_that_keeps_no_sound_going_and_answers_where_it_goes() {
+    let (mut app, base, _, _tx) = analysis_only_heard("ao-save");
+    app.save_again();
+    assert!(app.running() && app.kept_running(), "still going");
+    app.watches_view.pick(watches_view::Picked::UNSORTED);
+    app.end_reserve();
+    assert!(app.bench.test.test_keep.is_some(), "asked where it goes");
+    app.save_again();
+    assert!(
+        app.bench.test.test_keep.is_none(),
+        "answered: Unsorted Takes"
+    );
+    app.save_again();
+    let said = app.message.as_ref().unwrap().0.clone();
+    assert!(said.starts_with("Writing the test's take"), "{said}");
+    app.wait_for_kept();
+    assert!(!app.kept_waits());
     let _ = std::fs::remove_dir_all(&base);
 }
 

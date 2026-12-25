@@ -3211,7 +3211,8 @@ above, where the tab is listening, runs a test plan or holds sound not
 saved) and touches
 nothing saved. A Power Reserve Test there with Analysis Only ends as Stop
 Test ends it, its analysis kept in its watch or in Unsorted Takes, and where
-that can't be written the station stays until it is (#3896). The **Add Station** tile adds a station named "Station N" by the first
+that can't be written the station stays until it is (#3896): pressed again,
+it says the analysis hasn't been saved, and **Save** tries that again. The **Add Station** tile adds a station named "Station N" by the first
 number no station is shown as, on the first microphone listed that no station
 has, none when every one is taken or none are listed yet. Under it,
 **Find Stands** opens the pairing screen (Pairing stands, below). Until a
@@ -3416,7 +3417,9 @@ for a new one; nothing is moved) and, once another is chosen, **Use the
 Default**. Only one copy of the app at a time can change your watches: a
 second copy opens them to read only and says so in Settings, until the
 first closes or turns to another folder and it takes them over, and the folder can't be moved while
-another copy has it open. The Watches view adds watches to it and saves takes into them.
+another copy has it open. A take
+heard on a watch in that second copy isn't saved into it: the status bar
+says why as Listen starts, and so does the hover on "Not saved" (#3844). The Watches view adds watches to it and saves takes into them.
 
 - **Input.** The microphone, chosen in Settings under Stations or on
   the Set Up the Microphone sheet, or a WAV or FLAC file

@@ -2238,11 +2238,13 @@ impl TimegrapherApp {
                 None => (
                     "Not saved".to_string(),
                     pal.text_secondary,
-                    "The session's sound is kept as it goes, so Save can keep it at any \
+                    // Why the watch picked doesn't take it (#3844).
+                    self.watch_only_read()
+                        .map_or_else(String::new, |why| format!("{why}. "))
+                        + "The session's sound is kept as it goes, so Save can keep it at any \
                  point. New Session and quitting ask before throwing it away, and a quit that \
                  can't ask keeps it when there is more than 5 s of it, \
-                 to offer back at the next start."
-                        .to_string(),
+                 to offer back at the next start.",
                 ),
             }
         }
