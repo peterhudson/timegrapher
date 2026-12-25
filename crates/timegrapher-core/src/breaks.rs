@@ -182,8 +182,7 @@ pub const CATCH_UP_S: f64 = 0.1;
 /// last blocks keep is then the time lost, a break from [`MIN_GAP_S`] up,
 /// however much sound came late before them (#3839). A shorter rise is
 /// held on in the same way only while the blocks keep [`MIN_GAP_S`] or
-/// more of it but under half: part of its sound is late and part may be
-/// lost (#3841).
+/// more of it: that much may be late or lost (#3841, #4039).
 ///
 /// When the first late block rose more than the gap, the blocks that cover
 /// the excess are a backlog of sound from before the gap that came late
@@ -195,8 +194,12 @@ pub const CATCH_UP_S: f64 = 0.1;
 pub struct GapWatch {
     rate: f64,
     frames: u64,
-    /// The offset at the clock log's last line, and that block's arrival.
+    /// The offset at the clock log's last line, and the arrival of the
+    /// block it was taken at.
     line: Option<(f64, SystemTime)>,
+    /// The lowest offset let through since that line: the next line's, as
+    /// the recorder logs its least late block (#3923).
+    low: f64,
     /// What is held back after a rise, in stream order (#1048).
     held: Vec<Held>,
     /// A [`Live::Glitch`] given back, with no block since: another before
@@ -264,6 +267,7 @@ impl GapWatch {
             rate: sample_rate.max(1) as f64,
             frames: 0,
             line: None,
+            low: f64::INFINITY,
             held: Vec::new(),
             glitched: false,
             relog: false,
@@ -355,8 +359,13 @@ impl GapWatch {
     }
 
     fn let_through(&mut self, b: Block, off: f64, end_s: f64, out: &mut Vec<Live>) {
+        if self.relog || self.line.is_none() {
+            self.low = f64::INFINITY; // The first block after a break.
+        }
+        self.low = self.low.min(off);
         if self.relog || crate::recorder::clock_line_due(end_s, self.line.map(|l| l.1), b.at) {
-            self.line = Some((off, b.at));
+            self.line = Some((self.low, b.at));
+            self.low = f64::INFINITY;
             self.relog = false;
         }
         self.let_at = Some(b.at);
@@ -378,11 +387,8 @@ impl GapWatch {
         let start_s = self.held[0].start_s(self.rate);
         let covered = blocks.any(|(_, e)| e - start_s >= rise.min(HOLD_S) - 1e-9)
             && blocks.nth(HELD_ENTRIES - 1).is_some();
-        let part_lost = || {
-            let kept = held_kept(&self.held, line.unwrap_or(off));
-            kept >= MIN_GAP_S && kept_gap(rise, kept).is_none()
-        };
-        if covered && !(catching_up(&self.held) && (rise > HOLD_S || part_lost())) {
+        let still_late = || held_kept(&self.held, line.unwrap_or(off)) >= MIN_GAP_S;
+        if covered && !(catching_up(&self.held) && (rise > HOLD_S || still_late())) {
             self.settle(out);
         }
     }
@@ -431,20 +437,16 @@ impl GapWatch {
         } else {
             let first = rest.next().expect("a held block");
             self.pass(first, out);
-            if long {
-                // Nothing was lost: the late blocks go through together, up
-                // to one that rises again, which is judged from the lowest
-                // offset they reached, not from a late block's.
-                let mut low = first_off;
-                while let Some(h) =
-                    rest.next_if(|h| h.block().is_none_or(|b| b.0 - low < MIN_GAP_S))
-                {
-                    low = h.block().map_or(low, |b| b.0.min(low));
-                    self.pass(h, out);
-                }
-                if let Some(l) = &mut self.line {
-                    l.0 = l.0.min(low);
-                }
+            // Nothing was lost: the late blocks go through together, up
+            // to one that rises again, which is judged from the lowest
+            // offset they reached, not from a late block's.
+            let mut low = first_off;
+            while let Some(h) = rest.next_if(|h| h.block().is_none_or(|b| b.0 - low < MIN_GAP_S)) {
+                low = h.block().map_or(low, |b| b.0.min(low));
+                self.pass(h, out);
+            }
+            if let Some(l) = &mut self.line {
+                l.0 = l.0.min(low);
             }
         }
         for h in rest {
@@ -1390,6 +1392,50 @@ mod tests {
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].0, 45);
         assert!((f[0].1 - 0.6).abs() < 1e-6, "{f:?}");
+    }
+
+    /// A rise is told from the least late block of the clock log's last
+    /// line, as the recorder logs it, not from the block that line fell
+    /// due at (#3923), and only from that line's: 0.1 s blocks, the lines
+    /// at about 3, 13 and 23 s.
+    #[test]
+    fn a_rise_is_told_from_the_least_late_block_of_the_last_line() {
+        let t0 = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        let breaks = |late: &dyn Fn(usize) -> f64| -> Vec<(usize, f64)> {
+            let mut w = GapWatch::new(1_000);
+            let (mut n, mut found) = (0, Vec::new());
+            for k in 0..350 {
+                let at = 0.1 * (k + 1) as f64 + late(k);
+                for l in w.push(Block {
+                    samples: vec![0.0; 100],
+                    at: t0 + std::time::Duration::from_secs_f64(at),
+                }) {
+                    match l {
+                        Live::Block(_) => n += 1,
+                        Live::Break(g) => found.push((n, g)),
+                        l => panic!("{l:?}"),
+                    }
+                }
+            }
+            found
+        };
+        // Every block 0.3 s late from 10 to 15 s, the 13 s line's too, then
+        // 0.6 s lost: a break of all of it, though 0.3 s past that block.
+        let f = breaks(&|k| match k {
+            100..150 => 0.3,
+            150.. => 0.6,
+            _ => 0.0,
+        });
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!(f[0].0 == 150 && (f[0].1 - 0.6).abs() < 1e-6, "{f:?}");
+        // 0.3 s lost at 5 s and at 24 s, a whole line between: neither is
+        // a break, and they don't add up.
+        let f = breaks(&|k| match k {
+            50..240 => 0.3,
+            240.. => 0.6,
+            _ => 0.0,
+        });
+        assert!(f.is_empty(), "{f:?}");
     }
 
     #[test]
