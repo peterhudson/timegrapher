@@ -597,7 +597,7 @@ either the calibre's or yours:
 **Add Field** adds a suggested field or one of your own, and
 only those can be removed, with their ×. A watch is kept or deleted:
 there is no hiding one (a watch an older version marked Archived is
-listed like any other, and saving it clears the mark). The first watch makes the Watches folder.
+listed like any other, and saving it clears the mark). The first watch makes the Watches folder, where none was chosen in Settings.
 The watch shown has a header: its first photo or initial, its name, and
 under it its calibre, beat rate, lift angle and added fields, with
 **Edit…** and **Add Photos…** at the right. Then, in this order:
@@ -3555,8 +3555,9 @@ Default**. A folder chosen that isn't there, its drive not connected, is
 said in the Watches list and in Settings; no new one is made in its
 place, and it is looked for again on coming back to the window, on
 Quick Listen and when a watch or a take is added (#4261). Listen on a
-watch whose drive has gone goes on, and saves the take once the drive
-is back. Only one copy of the app at a time can change your watches: a
+watch whose drive has just gone goes on, and saves the take once the
+drive is back; once the app has seen that it is gone, Listen is refused
+until it is back. Only one copy of the app at a time can change your watches: a
 second copy opens them to read only and says so in Settings, until the
 first closes or turns to another folder and it takes them over, and the folder can't be moved while
 another copy has it open. A take

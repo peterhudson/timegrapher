@@ -781,8 +781,8 @@ impl TimegrapherApp {
     }
 
     /// Where the Watches folder is: the open library's, else, before the
-    /// first watch makes it, the folder chosen for it. None where it
-    /// can't be read.
+    /// first watch makes it, the default folder. None where it can't be
+    /// read.
     pub(super) fn watches_root(&self) -> Option<PathBuf> {
         match &self.library {
             Ok(Some(l)) => Some(l.root.clone()),

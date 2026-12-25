@@ -477,6 +477,9 @@ mod tests {
         app.answer_open_ask(a, need);
         let left = app.bench.keeping.open_ask.take().expect("left open");
         assert!(left.error.is_some_and(|e| e.contains(words)) && empty());
+        // Seen to be gone, then back with the window never left.
+        app.read_library();
+        assert!(app.library.is_err());
         std::fs::remove_dir(&root).unwrap();
         std::fs::rename(&drive, &root).unwrap();
         app.start_take_add(from.clone(), id, true);

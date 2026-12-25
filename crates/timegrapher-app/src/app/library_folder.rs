@@ -766,9 +766,9 @@ mod tests {
 
     /// The chosen Watches folder's drive isn't there as the app opens, its
     /// empty place left (#4261): the list says so, nothing is made in that
-    /// place, and the watches are back with the drive, on coming back to
-    /// the window or on the next Listen. Gone again while the app runs, a
-    /// new watch puts nothing in its place either.
+    /// place, and the watches are back with the drive on coming back to the
+    /// window. Gone again while the app runs, Quick Listen and a new watch
+    /// are refused, and put nothing in its place either.
     #[test]
     fn a_watches_folder_whose_drive_is_missing_is_said_and_found_again() {
         let base = std::env::temp_dir().join(format!("tg-app-no-drive-{}", std::process::id()));
@@ -822,8 +822,22 @@ mod tests {
         focus(&mut app);
         assert_eq!(watches(&app), 1, "back with the drive");
         assert_eq!(app.message, None, "said no longer");
-        // Gone while the app runs, before it looks: a new watch.
+        // Gone while the app runs, before it looks: Quick Listen looks.
         unplug();
+        assert!(!app.quick_listen_ready(true));
+        let (said, _) = app.message.take().expect("refused, and said");
+        assert!(said.contains(words), "{said}");
+        plug();
+        focus(&mut app);
+        assert_eq!(watches(&app), 1);
+        // Never while the folder is moved: its end reads it again.
+        unplug();
+        let (_tx, rx) = mpsc::channel();
+        app.library_moving = Some((base.join("moved"), rx));
+        app.ensure_library();
+        assert_eq!(watches(&app), 1, "as it was");
+        app.library_moving = None;
+        // A new watch is refused too.
         app.watches_view.watch_form = Some(watches::Form {
             watch: library::Watch::new("Beta"),
             new: true,
@@ -842,6 +856,46 @@ mod tests {
         assert_eq!((refused(&app), watches(&app)), (None, 2));
         drop(app);
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A new user's first watch, no folder chosen, makes the Watches
+    /// folder in the home folder, and not before.
+    #[test]
+    fn the_first_watch_of_a_new_user_makes_the_default_folder() {
+        const MARKER: &str = "TG_FIRST_WATCH_HOME";
+        let Some(home) = std::env::var_os(MARKER).map(PathBuf::from) else {
+            // A home folder of its own, in a child test process.
+            let home =
+                std::env::temp_dir().join(format!("tg-app-first-home-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let path = module_path!().split_once("::").unwrap().1;
+            let name = "the_first_watch_of_a_new_user_makes_the_default_folder";
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", &format!("{path}::{name}"), "--nocapture"])
+                .envs([MARKER, "HOME", "USERPROFILE"].map(|k| (k, &home)))
+                .output()
+                .unwrap();
+            let out = String::from_utf8_lossy(&output.stdout);
+            let err = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{out}\n{err}");
+            assert!(out.contains("1 passed"), "{out}");
+            let _ = std::fs::remove_dir_all(&home);
+            return;
+        };
+        let root = home.join(library::DEFAULT_NAME);
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.read_library();
+        assert!(matches!(app.library, Ok(None)) && !root.exists());
+        app.watches_view.watch_form = Some(watches::Form {
+            watch: library::Watch::new("Alpha"),
+            new: true,
+            error: None,
+        });
+        app.save_watch_form();
+        assert!(app.watches_view.watch_form.is_none(), "added");
+        assert!(library::Library::is_library(&root));
+        assert!(matches!(&app.library, Ok(Some(l)) if l.root == root && l.watches.len() == 1));
     }
 
     /// An empty folder chosen in Settings is made a Watches folder there
