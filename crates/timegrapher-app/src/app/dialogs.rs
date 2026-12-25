@@ -96,8 +96,11 @@ impl TimegrapherApp {
                 }
             }
             Some(0) => {
-                // Saved before: the rest goes to the same copy.
-                self.save_again();
+                // Saved before: the rest goes to the same copy. A run that
+                // keeps no sound is saved by ending it.
+                if !self.kept_run_ends() {
+                    self.save_again();
+                }
                 self.wait_for_kept();
                 if self.bench.keeping.saving.is_some() {
                     return; // asked again, or carried on, once it is written
@@ -123,7 +126,7 @@ impl TimegrapherApp {
 
     /// The question's first button: "Save…" where it may ask for a folder.
     fn save_button(&self, masks: bool) -> &'static str {
-        match masks || self.kept_waits() {
+        match masks || self.kept_running() || self.kept_waits() {
             true => "Save",
             false => "Save…",
         }
@@ -399,7 +402,9 @@ impl TimegrapherApp {
             Confirm::CloseToListen(true) => self.new_take(NewTake::Listen, false),
             Confirm::CloseToListen(false) => self.quick_listen(false),
             Confirm::Quit => {
-                self.bench.keeping.quit_answered = true;
+                // Once saved, what the tab hears while others are asked about
+                // is kept as if it was never asked.
+                self.bench.keeping.quit_answered = self.needs_save_confirmation();
                 if !self.quit_asks_next() {
                     self.may_close = true;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);

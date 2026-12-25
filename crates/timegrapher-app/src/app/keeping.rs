@@ -47,8 +47,9 @@ pub(super) struct Keeping {
     /// Quitting once the save that ends a take recording into its folder
     /// is written.
     pub(super) close_after_save: bool,
-    /// The question at Quit was answered for this bench: it isn't asked
-    /// again, and what it holds may go ([`TimegrapherApp::quit_asks_next`]).
+    /// The question at Quit was answered with Quit Without Saving for this
+    /// bench: it isn't asked again, and what it holds may go
+    /// ([`TimegrapherApp::quit_asks_next`]).
     pub(super) quit_answered: bool,
     /// The recording whose sound the user said may go, by its folder, and
     /// whether its take was known gone then (#3897;

@@ -3176,6 +3176,15 @@ impl TimegrapherApp {
         if self.library_moving.is_none() && self.quit_asks_about_plans(ctx) {
             return;
         }
+        // Changes on the other tabs are asked about before a take recording
+        // into its folder is stopped, so Cancel leaves it going (#4091).
+        if ctx.input(|i| i.viewport().close_requested())
+            && self.library_moving.is_none()
+            && self.streams()
+            && self.quit_asks(ctx)
+        {
+            return;
+        }
         // Closing the window on a take recording into its folder: Stop,
         // which saves the last seconds, then close once that is written.
         // Nothing is unsaved then, so nothing is asked, unless that save
@@ -3205,19 +3214,27 @@ impl TimegrapherApp {
             );
         }
         // Closing the window with unsaved sound, or changes on any tab, asks
-        // first. What a Quit called off was told no longer counts.
-        if ctx.input(|i| i.viewport().close_requested())
-            && self.bench.keeping.saving.is_none()
-            && !self.may_close
-        {
-            self.bench.keeping.quit_answered = false;
-            for b in &mut self.hidden {
-                b.keeping.quit_answered = false;
-            }
-            if self.quit_asks_next() {
-                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            }
+        // first.
+        if ctx.input(|i| i.viewport().close_requested()) && self.bench.keeping.saving.is_none() {
+            self.quit_asks(ctx);
         }
+    }
+
+    /// The window's close asked for: whether it is held for a question. What
+    /// a Quit called off was told no longer counts.
+    fn quit_asks(&mut self, ctx: &egui::Context) -> bool {
+        if self.may_close {
+            return false;
+        }
+        self.bench.keeping.quit_answered = false;
+        for b in &mut self.hidden {
+            b.keeping.quit_answered = false;
+        }
+        let asks = self.quit_asks_next();
+        if asks {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+        asks
     }
 }
 

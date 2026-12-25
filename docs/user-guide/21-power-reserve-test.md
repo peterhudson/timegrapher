@@ -102,9 +102,11 @@ disk, the run ends there and reads "at least": "Power Reserve at least
 so far are kept in the take, and the take keeps its sound even with
 Analysis Only picked.
 
-With Analysis Only, the analysis is kept on the disk every 10 minutes as
-the test runs. If the app stops before the test ends (a crash or a power
-cut), the next start offers the run back: "An unsaved Power Reserve Test
+With Analysis Only, Quit asks about the test first, whichever tab is on
+show: **Save** ends it and keeps its take.
+
+The analysis is kept on the disk every 10 minutes as the test runs. If
+the app stops before the test ends (a crash or a power cut), the next start offers the run back: "An unsaved Power Reserve Test
 was found (Analysis Only)". **Open** reads it up to the last 10 minutes
 kept, and the run reads "at least", since the watch may have run on
 after that, unless the watch's stop was already heard by then. The

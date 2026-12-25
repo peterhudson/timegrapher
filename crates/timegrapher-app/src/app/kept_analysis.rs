@@ -336,6 +336,21 @@ impl TimegrapherApp {
             || (k.unwritten.iter()).any(|(u, _)| self.is_recording(&u.recording))
     }
 
+    /// A run that keeps its analysis alone ends, if under way, as Stop Test
+    /// ends it, and its take goes in its watch, or in Unsorted Takes with
+    /// none picked. Returns whether there was one to end or to place.
+    pub(super) fn kept_run_ends(&mut self) -> bool {
+        let runs = self.kept_running() && self.running();
+        if runs {
+            self.stop_listening();
+        }
+        let asked = self.kept_running() && self.bench.test.test_keep.take().is_some();
+        if asked {
+            self.save_reserve();
+        }
+        runs || asked
+    }
+
     /// Save, while [`Self::kept_waits`]: the write that failed is tried
     /// again now, or the one refused is started.
     pub(super) fn write_kept_again(&mut self) {

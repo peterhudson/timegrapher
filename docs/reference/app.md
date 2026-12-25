@@ -3828,9 +3828,13 @@ recording, starting a take of a watch, closing the window and File > Quit
 ask whether to save it first, while unsaved Quick Listen sound goes
 without a question, unless a watch is picked, a New Test set up over it
 or its station removed, and the hover on its "Not saved" says so. Closing
-the window and File > Quit also ask about masks, positions and settings
-changed and not saved on any other tab, one tab at a time, each shown as it
-is asked about; Cancel calls the whole quit off (#4091). Until it is
+the window and File > Quit also ask about unsaved changes on every tab
+(masks, positions, and a saved take's settings, such as its lift angle, beat
+rate or watch), one tab at a time, each shown as it is asked about; Cancel
+calls the whole quit off, and a take still recording goes on (#4091). A Power
+Reserve Test with Analysis Only is asked about on every tab too, as it has
+no sound to offer back: Save ends it and keeps its take. A quit that can't
+ask (below) keeps it so without a question. Until sound is
 saved it is kept in a folder of the app's own (`timegrapher/unsaved`
 under `~/.local/share` on Linux, `~/Library/Application Support` on a
 Mac, `%LOCALAPPDATA%` on Windows), which the system doesn't clear. When

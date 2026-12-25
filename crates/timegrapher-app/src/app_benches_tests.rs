@@ -2035,6 +2035,98 @@ fn quit_saves_a_mask_on_a_take_recording_on_another_tab() {
     assert!(text.contains("masked"), "{text}");
 }
 
+/// Bench 0 on show listening to a take, and bench 1's take changed since it
+/// was saved: both saved under `b`.
+fn listening_beside_a_changed_take(b: &Path) -> (TimegrapherApp, Sender<Event>) {
+    let mut app = two_benches();
+    let mut last = None;
+    for i in [1, 0] {
+        app.show_bench(i);
+        let tx = listening(&mut app, i, &b.join(i.to_string()));
+        send_watch(&tx, 28_800, 12.0);
+        while app.poll_for(Duration::from_secs(5)) > 0 {}
+        if i == 1 {
+            app.stop();
+        }
+        app.save_into(&b.join(format!("takes{i}")));
+        app.wait_for_save();
+        last = Some(tx);
+    }
+    app.with_bench(1, |a| a.set_lift(44.0));
+    (app, last.unwrap())
+}
+
+/// #4091, Vernon 418: the other tabs are asked about before a take recording
+/// on the tab on show is stopped, so Cancel leaves it recording. Quit then,
+/// with its folder gone, its sound is kept for the next start.
+#[test]
+fn cancel_leaves_the_take_on_show_recording() {
+    let b = base("quit-cancel-recording");
+    let (mut app, _tx) = listening_beside_a_changed_take(&b);
+    app.bench.recording.quick_listen = true;
+    assert!(app.streams());
+    let sound = app.recording_dir().unwrap();
+    assert!(!closes(&mut app));
+    assert_eq!(app.shown_at, 1);
+    assert!(!quit_answer(&mut app, "Cancel"));
+    assert_eq!(app.with_bench(0, |a| a.streams()), Some(true), "goes on");
+    app.show_bench(0);
+    std::fs::remove_dir_all(b.join("takes0")).unwrap();
+    std::fs::write(b.join("takes0"), "in its place").unwrap();
+    assert!(!closes(&mut app));
+    assert!(quit_answer(&mut app, "Quit Without Saving"));
+    eframe::App::on_exit(&mut app, None);
+    let kept = sound.exists();
+    let _ = std::fs::remove_dir_all(&b);
+    assert!(kept, "offered back at the next start");
+}
+
+/// #4091, Vernon 418: what a tab hears after its Save, while another tab is
+/// asked about, is added to its take as the app quits.
+#[test]
+fn sound_heard_after_save_at_quit_is_added_to_its_take() {
+    let b = base("quit-heard-after");
+    let (mut app, tx) = listening_beside_a_changed_take(&b);
+    app.set_lift(44.0);
+    assert!(app.running() && !app.streams());
+    assert!(!closes(&mut app));
+    assert_eq!(app.shown_at, 0);
+    quit_answer(&mut app, "Save…");
+    app.wait_for_save();
+    // The question's next frame, the save written.
+    let ctx = super::tests::themed();
+    let _ = ctx.run(super::tests::screen(), |ctx| app.confirm_dialog(ctx));
+    assert_eq!(app.shown_at, 1, "{:?}", app.message);
+    send_watch(&tx, 28_800, 30.0);
+    while app.pump_bench(0).unwrap() > 0 {}
+    assert!(quit_answer(&mut app, "Quit Without Saving"));
+    eframe::App::on_exit(&mut app, None);
+    let take = std::fs::read_dir(b.join("takes0")).unwrap().next();
+    let sound = timegrapher_core::audio::load(&take.unwrap().unwrap().path()).unwrap();
+    let _ = std::fs::remove_dir_all(&b);
+    let heard = sound.samples.len() as f64 / f64::from(sound.sample_rate);
+    assert!(heard > 41.0, "{heard} s");
+}
+
+/// #4091, Felix 91: sound never saved is offered back at the next start
+/// without its masks, so a masked one on another tab is asked about; with
+/// no mask it isn't.
+#[test]
+fn quit_asks_about_masks_on_sound_never_saved_on_another_tab() {
+    let b = base("quit-masked");
+    let mut app = two_benches();
+    let tx = listening(&mut app, 0, &b);
+    send_watch(&tx, 28_800, 12.0);
+    while app.poll_for(Duration::from_secs(5)) > 0 {}
+    app.stop();
+    app.show_bench(1);
+    assert!(closes(&mut app), "offered back");
+    app.with_bench(0, |a| a.mask(2.0, 4.0));
+    assert!(!closes(&mut app));
+    assert_eq!(app.shown_at, 0);
+    let _ = std::fs::remove_dir_all(&b);
+}
+
 /// #4091: "Quit Without Saving" lets go of the sound of the tab it was
 /// about, though another tab is asked about, and shown, after it.
 #[test]

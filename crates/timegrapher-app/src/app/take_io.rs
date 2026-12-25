@@ -614,15 +614,23 @@ impl TimegrapherApp {
 
     /// Ask before quitting about the next tab that would lose something and
     /// has no answer yet, showing it: the one on show as ever, any other for
-    /// its changes alone, as its sound is offered back at the next start
-    /// (#4091). A take recording into its folder saves them as quitting stops
-    /// it. Returns whether it asks.
+    /// what the next start doesn't offer back with its sound: its changes,
+    /// its masks, or a run that keeps no sound (#4091). A take recording
+    /// into its folder saves them as quitting stops it. Returns whether it
+    /// asks.
     pub(super) fn quit_asks_next(&mut self) -> bool {
         let shown = self.shown_at;
-        if self.bench.keeping.quit_answered || !self.needs_save_confirmation() {
+        let shown_asks = !self.streams() && self.needs_save_confirmation();
+        if self.bench.keeping.quit_answered || !shown_asks {
             let loses = |a: &mut Self| {
+                let never_saved = a.bench.session.saved_to().is_none();
+                let masked = never_saved && !a.bench.take.masked.is_empty();
+                let not_offered = masked || a.kept_running() || a.kept_waits();
                 !a.bench.keeping.quit_answered
-                    && (a.marks_unsaved() || !a.streams() && a.metadata_unsaved())
+                    && !a.streams()
+                    && (a.marks_unsaved()
+                        || a.metadata_unsaved()
+                        || not_offered && a.needs_save_confirmation())
             };
             let other = (0..self.bench_count())
                 .find(|&i| i != shown && self.with_bench(i, loses) == Some(true));
@@ -630,8 +638,8 @@ impl TimegrapherApp {
                 return false;
             };
             self.show_bench(i);
-            self.watches_view.view = View::Bench;
         }
+        self.watches_view.view = View::Bench;
         self.confirm = Some(Confirm::Quit);
         true
     }
