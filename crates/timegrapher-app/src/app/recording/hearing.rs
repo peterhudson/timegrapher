@@ -109,12 +109,17 @@ pub(in crate::app) struct Headphones {
     /// The headphones icon is on: hearing runs whenever a microphone is
     /// listening. Off each time the app starts; never turned on by itself.
     pub(in crate::app) on: bool,
-    /// The output picked in Settings, by id; none is the system's own.
+    /// The output picked in Settings, by where it is plugged in
+    /// ([`kept_id`](super::inputs::kept_id)): Linux gives a USB card's
+    /// name to its twin when they are plugged in again in another order
+    /// (#4170). None is the system's own.
     pub(in crate::app) output: Option<String>,
     /// How loud, 0 to 1.
     pub(in crate::app) volume: f32,
     /// The outputs as last listed, and their listing under way.
     pub(in crate::app) outputs: Vec<OutputDevice>,
+    /// Where those are plugged in, each its id and what it is kept by.
+    ports: Vec<(String, String)>,
     listing: Option<Away<Result<Vec<OutputDevice>, String>>>,
     listed: bool,
     /// The Output menu was open last frame.
@@ -139,6 +144,7 @@ impl Default for Headphones {
             output: None,
             volume: crate::app::HEARING_VOLUME,
             outputs: Vec::new(),
+            ports: Vec::new(),
             listing: None,
             listed: false,
             menu_open: false,
@@ -198,6 +204,12 @@ impl Headphones {
         output_choices(&self.outputs)
     }
 
+    /// What the listed output `id` is kept by.
+    fn kept_as<'a>(&'a self, id: &'a str) -> &'a str {
+        let port = self.ports.iter().find(|(listed, _)| listed == id);
+        port.map_or(id, |(_, kept)| kept)
+    }
+
     /// What the output `id` is called, in the Output menu and the
     /// headphones icon's hover alike: none, the system's own, as core
     /// names the system default ("System default (via PulseAudio)"); one
@@ -207,14 +219,14 @@ impl Headphones {
         let offered = self.offered();
         let entry = offered
             .iter()
-            .find(|c| id.map_or(c.is_default, |id| c.id == id));
+            .find(|c| id.map_or(c.is_default, |id| self.kept_as(&c.id) == id));
         match (entry, id) {
             (Some(c), _) => c.label.clone(),
             (None, None) => "System default".to_string(),
             (None, Some(id)) => self
                 .outputs
                 .iter()
-                .find(|o| o.id == id)
+                .find(|o| self.kept_as(&o.id) == id)
                 .map_or_else(|| id.to_string(), |o| o.name.clone()),
         }
     }
@@ -227,7 +239,7 @@ impl Headphones {
                 self.offered()
                     .into_iter()
                     .filter(|c| !c.is_default)
-                    .map(|c| Some(c.id)),
+                    .map(|c| Some(self.kept_as(&c.id).to_string())),
             )
             .collect()
     }
@@ -296,6 +308,10 @@ impl Headphones {
         if let Some(answer) = self.listing.as_ref().and_then(Away::answer) {
             self.listing = None;
             if let Ok(Ok(list)) = answer {
+                let port = |o: &OutputDevice| (o.id.clone(), super::inputs::kept_id(&o.id));
+                self.ports = list.iter().map(port).collect();
+                // One kept by its card's name, as before #4170.
+                self.output = (self.output.take()).map(|id| self.kept_as(&id).to_string());
                 self.outputs = list;
             }
         }
@@ -618,6 +634,45 @@ mod tests {
                 "HDA Intel PCH, ALC897 Analog (direct)"
             ]
         );
+    }
+
+    /// Two sound cards alike are plugged in again in the other order: the
+    /// output picked is still the one in its USB port, under its name now,
+    /// and one kept by its card's name before #4170 takes its port.
+    #[test]
+    fn the_output_picked_is_the_one_in_its_usb_port() {
+        use crate::app::recording::inputs::PORTS;
+        let card = |n: usize| format!("alsa:hw:CARD={n},DEV=0");
+        let port = |n: usize| format!("alsa:usb:1-2.{n},DEV=0");
+        let listed = |h: &mut Headphones, ports: [usize; 2]| {
+            PORTS.set(vec![(card(0), port(ports[0])), (card(1), port(ports[1]))]);
+            let out = |n: usize| OutputDevice {
+                id: card(n),
+                name: "USB PnP Sound Device".into(),
+                is_default: false,
+            };
+            h.listing = Some(Away::answered(Ok(vec![out(0), out(1)])));
+            h.tend(None);
+        };
+        let mut h = Headphones::default();
+        listed(&mut h, [1, 2]);
+        let picked = h.menu()[1].clone();
+        assert_eq!(picked, Some(port(1)));
+        h.set_output(picked);
+        let first = h.output_label(h.output.as_deref());
+        listed(&mut h, [2, 1]);
+        assert_eq!(h.output, Some(port(1)));
+        assert!(h.menu().contains(&h.output), "marked in the menu");
+        let now = h.output_label(h.output.as_deref());
+        assert_ne!(now, first);
+        assert!(now.contains("(1, direct)"), "{now}");
+        let mut old = Headphones::default();
+        old.restore(crate::settings::HearingSettings {
+            hearing_output: Some(card(1)),
+            ..h.kept()
+        });
+        listed(&mut old, [1, 2]);
+        assert_eq!(old.kept().hearing_output, Some(port(2)));
     }
 
     /// The outputs are listed again as the Output menu opens, once, not on

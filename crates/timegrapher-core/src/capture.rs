@@ -1428,7 +1428,8 @@ mod device {
         }
     }
 
-    /// The output whose id is `id`, or the default output when `id` is
+    /// The output whose id is `id`, as listed or as kept
+    /// ([`super::kept_id`]), or the default output when `id` is
     /// `None`, and how the system names it.
     pub fn find_output(id: Option<&str>) -> Result<(cpal::Device, OutputDevice), String> {
         let host = cpal::default_host();
@@ -1439,7 +1440,8 @@ mod device {
         // The default by its place in the list where it is there, so it
         // has the name [`outputs`] gives it: the system's default device
         // can name itself otherwise ("Default Audio Device").
-        let want = id.or(def.as_deref());
+        let card = id.and_then(super::card_id);
+        let want = card.as_deref().or(id).or(def.as_deref());
         let listed = match want {
             Some(want) => host
                 .output_devices()
