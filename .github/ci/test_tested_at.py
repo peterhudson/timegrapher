@@ -213,6 +213,12 @@ class Wiring(unittest.TestCase):
             self.assertIn(line, mode)
         self.assertIn("        id: tested\n", mode)
 
+    def test_only_a_pull_request_leaves_the_slow_tests_out_on_macos(self):
+        # Main must run every test there, or nothing does (#3787).
+        self.assertEqual(re.findall(r"--partition slice:\$\{\{ matrix\.part \}\} (.*pr-mac.*)", WORKFLOW),
+                         ["${{ github.event_name == 'pull_request' && '--profile pr-mac' || '' }}"])
+        self.assertEqual(WORKFLOW.count("--profile pr-mac"), 1)
+
     def test_the_skip_says_where_it_was_tested(self):
         self.assertIn('echo "skipped: tested at $TESTED_AT"', self.jobs()["test-macos-result"])
 
