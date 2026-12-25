@@ -791,7 +791,7 @@ impl Run {
     }
 }
 
-/// Writes `data/period-null.json`. About an hour on 4 cores:
+/// Writes `data/period-null.json`. Most of a day on 4 cores:
 /// `cargo test --release -p timegrapher-core --lib write_period_null_table -- --ignored --nocapture`.
 #[test]
 #[ignore = "writes the table; run by hand"]
