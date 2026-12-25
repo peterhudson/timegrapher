@@ -57,8 +57,11 @@ mod settle;
 use closed_hour::{open_closed_hour, open_in_place};
 pub use glitch_gap::{GLITCH_GAP_MIN_S, GLITCH_SPAN_S};
 pub use on_disk::{mend_stopped, sound_on_disk_s};
-pub(crate) use recorded::heard_longest;
-pub use recorded::{recorded_setup, saved_ranges, Moved, RecordedSetup, SavedRange, MOVED_TO};
+pub(crate) use recorded::{heard_longest, put_key};
+pub use recorded::{
+    keep_settle, recorded_setup, saved_ranges, settle_kept, Moved, RecordedSetup, SavedRange,
+    MOVED_TO,
+};
 use released::HeldWhole;
 pub use saved_flac::{holding_wav, keep_saved_as_flac, keep_saved_as_flac_unless};
 pub(crate) use settle::once_let_go;
@@ -157,6 +160,9 @@ struct SessionFile<'a> {
     /// The readings a motorised stand flagged (#3801).
     #[serde(skip_serializing_if = "<[StandNote]>::is_empty")]
     stand_notes: &'a [StandNote],
+    /// See [`Recorder::set_settle_s`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    settle_s: Option<f64>,
     /// Readings at the end, as the program saw them.
     result: Option<&'a serde_json::Value>,
 }
@@ -291,6 +297,8 @@ pub struct Recorder {
     notes: Vec<Note>,
     /// See [`Recorder::set_stand_notes`].
     stand_notes: Vec<StandNote>,
+    /// See [`Recorder::set_settle_s`].
+    settle_s: Option<f64>,
     /// The folder name the first copy was saved under, so Save Again lands
     /// in the same place.
     saved_name: Option<std::ffi::OsString>,
@@ -433,6 +441,7 @@ impl Recorder {
             breaks: Vec::new(),
             notes: Vec::new(),
             stand_notes: Vec::new(),
+            settle_s: None,
             saved_name: None,
             copies: Vec::new(),
             claimed: None,
@@ -763,6 +772,14 @@ impl Recorder {
         self.stand_notes = notes;
     }
 
+    /// How long the watch is given to settle after every change of
+    /// position, as every `session.json` written from now on says (#3889):
+    /// `session.toml` lists only where each position is read from, which
+    /// the next move can cut short. Builds before v1.3 pass over the key.
+    pub fn set_settle_s(&mut self, s: f64) {
+        self.settle_s = Some(s);
+    }
+
     /// Update the settings saved with the recording (a new position, lift
     /// angle or calibre).
     pub fn set_info(&mut self, info: SessionInfo) -> io::Result<()> {
@@ -823,6 +840,7 @@ impl Recorder {
             notes: &self.notes,
             breaks: &breaks,
             stand_notes: &self.stand_notes,
+            settle_s: self.settle_s,
             result,
         };
         serde_json::to_string_pretty(&f).map_err(io::Error::other)

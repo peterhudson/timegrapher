@@ -700,7 +700,16 @@ impl TimegrapherApp {
             .map_or_else(|| read_manifest(&path), Err)
         {
             Ok(Some(_)) => {
-                save_marks_to_take(&path, &masked, positions.as_ref(), &self.opened_recorded())
+                // The Settle first: where it can't be written, neither is.
+                let settle = (positions.as_ref()).and_then(|_| self.bench.session.settle_reset());
+                (settle.zip(take_dir(&path)))
+                    .map_or(Ok(()), |(s, dir)| {
+                        timegrapher_core::recorder::keep_settle(dir, s)
+                    })
+                    .and_then(|()| {
+                        let recorded = self.opened_recorded();
+                        save_marks_to_take(&path, &masked, positions.as_ref(), &recorded)
+                    })
             }
             Ok(None) => self.new_take_file(&path, &masked),
             Err(e) => Err(e),
@@ -1485,6 +1494,7 @@ impl TimegrapherApp {
         // Under the take's table again (#3053).
         let notes = dir.map(note::in_folder).unwrap_or_default();
         self.bench.take.stand_notes.extend(notes);
+        self.bench.take.pending_settle_s = dir.and_then(timegrapher_core::recorder::settle_kept);
         if dir.is_some_and(timegrapher_core::set_rate::recorded_on_auto) {
             self.put_bph(None);
         }
@@ -1990,6 +2000,7 @@ impl TimegrapherApp {
         }
         self.bench.take.pending_recorded = None;
         self.bench.take.pending_joins.clear();
+        self.bench.take.pending_settle_s = None;
         self.bench.take.pending_ends = Default::default();
         // Masks carried with the settings stay; anything else opened
         // starts with what its session file masks.
@@ -2824,7 +2835,9 @@ impl TimegrapherApp {
             live.duration_s(),
             self.bench.take.position,
         );
-        self.bench.session.load_turns(&self.bench.take.masked);
+        let kept = self.bench.take.pending_settle_s.take();
+        let length_s = live.duration_s();
+        (self.bench.session).load_turns(&self.bench.take.masked, kept, length_s);
         let joins = std::mem::take(&mut self.bench.take.pending_joins);
         self.bench.session.set_joins(joins);
         self.reserve_cycle_card();
