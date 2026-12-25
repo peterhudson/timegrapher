@@ -86,8 +86,8 @@ fn read_own(dir: &Path, at: Option<At>) -> Result<guided::FullWind, String> {
         }
     }
     let mut full = read_again(dir, &m, &settings)?;
-    if matches!(at, Some((_, Some(None)))) {
-        full.bph = None;
+    if let Some((_, Some(bph))) = at {
+        full.bph = bph;
     }
     Ok(full)
 }
@@ -121,6 +121,7 @@ impl TimegrapherApp {
         self.bench.results.bg.results_again = None;
         match read {
             Ok(full) => {
+                self.bench.results.bg.results_on_auto = full.bph.is_none();
                 self.bench.test.guided_saved = Some(full);
                 self.saved_test_wind(&dir);
                 // Another lift or rate picked while they were read.
@@ -138,10 +139,12 @@ impl TimegrapherApp {
         };
         let take = &self.bench.take;
         let lift = full.lift_angle_deg.is_some_and(|l| l != take.lift_deg);
-        let bph = full.bph.is_some_and(|then| match take.bph {
-            Some(now) => then != now,
-            None => take.auto_picked,
-        });
+        let bph = match (full.bph, take.bph) {
+            (Some(then), Some(now)) => then != now,
+            (Some(_), None) => take.auto_picked,
+            (None, Some(_)) => self.bench.results.bg.results_on_auto,
+            (None, None) => false,
+        };
         self.take_on_show().is_some() && (lift || bph)
     }
 
@@ -378,6 +381,20 @@ mod tests {
             let (now, set) = (now.rate_s_per_day.unwrap(), set.rate_s_per_day.unwrap());
             assert!((now - set).abs() < 0.5, "{set} {now}");
         }
+        // Auto kept in the take: opened again, its table is Auto's.
+        let json = r#"{"lift_deg": 46.0, "bph": 28800}"#;
+        std::fs::write(dir.join("session.json"), json).unwrap();
+        let pick = library::TakePick {
+            bph: Some(None),
+            ..Default::default()
+        };
+        library::keep_take_pick(&dir, &pick, &Default::default()).unwrap();
+        app.open_recording(&dir, false);
+        assert_eq!(read(&mut app), Some(auto));
+        // Then a rate that can't be kept.
+        app.pick_bph(Some(28_800));
+        let wrong = read(&mut app).expect("read again");
+        assert_eq!(wrong.bph, Some(28_800), "a rate picked after Auto");
         drop(app);
         let _ = std::fs::remove_dir_all(&dir);
     }

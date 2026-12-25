@@ -3520,6 +3520,32 @@ fn a_take_without_its_sound_keeps_its_beat_rate() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A beat rate picked and refused on a take of the Watches folder kept
+/// without its sound writes nothing to it (#4225, Vernon 420).
+#[test]
+fn a_rate_refused_on_a_take_without_its_sound_is_not_written_to_it() {
+    let (mut app, base, _, _tx) = analysis_only_heard("ao-refused");
+    app.stop_listening();
+    let take = kept_take(&mut app);
+    drop(app);
+    let mut app = super::tests::reopened(&take);
+    app.use_library(Some(base.join("Timegrapher Data")));
+    let files = || {
+        let of = |f: &str| std::fs::read(take.join(f)).unwrap();
+        (of(MANIFEST), of(timegrapher_core::take::RECORD))
+    };
+    let was = files();
+    app.message = None;
+    app.pick_bph(Some(21_600));
+    assert_eq!(app.message.take().unwrap().0, RATE_READ);
+    assert_eq!(files(), was);
+    // The one its beats were read at can be set, and is kept.
+    app.pick_bph(Some(28_800));
+    assert_ne!(files(), was);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A take without its sound saved with a beat rate its beats were never
 /// read at, as before #4079, opens at the one they were. Its file is left
 /// as it is.

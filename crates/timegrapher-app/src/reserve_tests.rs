@@ -142,6 +142,14 @@ fn the_results_copy_as_a_table() {
             || text.ends_with("0,100,4.3,281,0.40,,1.4,90\n"),
         "{text}"
     );
+    // A co-axial's hours say once that its amplitudes are estimates.
+    let said = timegrapher_core::measure::COAXIAL_ESTIMATE_LONG;
+    assert!(!text.contains(said), "{text}");
+    let mut coaxial = r.clone();
+    coaxial.hours[0].caveats = vec![timegrapher_core::measure::Caveat::CoaxialEstimate];
+    coaxial.hours.push(coaxial.hours[0].clone());
+    let text = results_text(&coaxial, "Pepsi", ',');
+    assert_eq!(text.matches(said).count(), 1, "{text}");
     // Whole seconds, as the run's own words count them: 99.8 s is
     // "1 min 39 s", never a second over.
     assert_eq!(hour_label(&r.hours[0]), "0–0.1 h");

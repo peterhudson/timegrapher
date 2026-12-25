@@ -889,7 +889,8 @@ calibre, lift angle or beat rate set then goes to it and to no other
 (#3662). A lift angle, beat rate (Auto too) or calibre picked on the card is
 written to the take's `session.toml` too, so it reopens and lists with it
 (#4190, #4225); its `session.json` then says that a beat rate was set, or
-Auto. The table of a
+Auto. A take `timegrapher record` made is in a session folder that lists it:
+that folder's `session.toml` and its other takes' get the pick too. The table of a
 test kept in it is read again at that lift or beat rate too, "Reading the
 take…" meanwhile (#4211). One in Unsorted Takes opens there. A recording that isn't
 in the watches leaves the watch picked as it was, to be kept in it (#1966),

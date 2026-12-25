@@ -151,6 +151,14 @@ fn a_user_calibres_wheels_go_with_the_take() {
             ("Third wheel".to_string(), 450.0)
         ]
     );
+    // Another picked, one of the table's: none of its own.
+    let other = TakePick {
+        calibre: Some("Unitas 6497-2"),
+        ..Default::default()
+    };
+    keep_take_pick(&dir, &other, &user).unwrap();
+    let text = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+    assert!(!text.contains("wheel"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -369,7 +377,103 @@ fn what_is_picked_for_an_opened_take_is_kept_in_it() {
     let with = format!("calibre = \"Unitas 6497-2\"\n{session}");
     std::fs::write(dir.join(MANIFEST), &with).unwrap();
     let why = keep_take_pick(&dir, &pick(None), &user).unwrap_err();
-    assert!(why.contains("opens at its calibre's 21600 bph"), "{why}");
+    assert!(why.contains("read at its calibre's 21600 bph"), "{why}");
     assert_eq!(text(), with);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Comment lines above a beat rate, calibre or watch taken out of a session
+/// file stay, over what comes next (Felix 93 on #4272).
+#[test]
+fn a_comment_stays_when_what_is_under_it_goes() {
+    let dir = scratch("comments");
+    let user = UserCalibres::default();
+    let text = || std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+    let auto = TakePick {
+        bph: Some(None),
+        ..Default::default()
+    };
+    let none = TakePick {
+        calibre: Some(""),
+        ..Default::default()
+    };
+    let entry = "[[recording]]\nfile = \".\"\n";
+    let json = r#"{"lift_deg": 52.0, "bph": null}"#;
+    take(
+        &dir,
+        &format!("# mine\nwatch = \"Own\"\n# two\ncalibre = \"X\"\nbph = 18000\n\n# last\n{entry}"),
+        json,
+    );
+    unname_take(&dir).unwrap();
+    assert_eq!(
+        text(),
+        format!("# mine\n# two\ncalibre = \"X\"\nbph = 18000\n\n# last\n{entry}")
+    );
+    keep_take_pick(&dir, &none, &user).unwrap();
+    assert_eq!(
+        text(),
+        format!("# mine\n# two\nbph = 18000\n\n# last\n{entry}")
+    );
+    keep_take_pick(&dir, &auto, &user).unwrap();
+    assert_eq!(text(), format!("# mine\n# two\n\n# last\n{entry}"));
+    take(&dir, "# all\nbph = 18000\n", json);
+    keep_take_pick(&dir, &auto, &user).unwrap();
+    assert_eq!(text(), "# all\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A take `timegrapher record` filed is a folder with a session file of its
+/// own in the session folder that lists it, which the Watches row and
+/// `session` read: a pick is put in both, and in the session's other takes.
+/// Refused in one, it is written in none (Felix 93 on #4272).
+#[test]
+fn a_pick_reaches_the_session_folder_its_take_is_listed_in() {
+    let dir = scratch("nested");
+    let user = UserCalibres::default();
+    let text = |d: &std::path::Path| std::fs::read_to_string(d.join(MANIFEST)).unwrap();
+    let (one, two, other) = (dir.join("DU"), dir.join("DD"), dir.join("not listed"));
+    let json = r#"{"lift_deg": 52.0, "bph": 18000}"#;
+    let own = "bph = 18000\nlift = 52.0\n\n[[recording]]\nfile = \".\"\n";
+    let all = [&one, &two, &other];
+    for d in all {
+        std::fs::create_dir_all(d).unwrap();
+        take(d, own, json);
+    }
+    let entries = "[[recording]]\nfile = \"DU\"\n\n[[recording]]\nfile = \"DD\"\n";
+    std::fs::write(
+        dir.join(MANIFEST),
+        format!("bph = 18000\nlift = 52.0\n\n{entries}"),
+    )
+    .unwrap();
+    let pick = TakePick {
+        bph: Some(Some(21_600)),
+        lift: Some((44.0, true)),
+        ..Default::default()
+    };
+    keep_take_pick(&one, &pick, &user).unwrap();
+    for d in [&one, &two, &dir] {
+        let t = text(d);
+        assert!(
+            t.contains("bph = 21600") && t.contains("lift = 44.0"),
+            "{t}"
+        );
+    }
+    assert_eq!(text(&other), own);
+    keep_take_pick(&other, &pick, &user).unwrap();
+    assert!(text(&other).contains("bph = 21600"), "alone");
+    // The session folder has no session.json to say Auto in.
+    let calibre = TakePick {
+        calibre: Some("Unitas 6497-2"),
+        ..Default::default()
+    };
+    keep_take_pick(&two, &calibre, &user).unwrap();
+    let was = all.map(|d| text(d));
+    let auto = TakePick {
+        bph: Some(None),
+        ..Default::default()
+    };
+    keep_take_pick(&one, &auto, &user).unwrap_err();
+    assert_eq!(all.map(|d| text(d)), was);
+    assert!(!recorded_on_auto(&one));
     let _ = std::fs::remove_dir_all(&dir);
 }

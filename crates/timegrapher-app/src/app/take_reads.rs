@@ -125,6 +125,8 @@ pub(super) struct Background {
     pub(super) test_read: Option<super::test_read::TestRead>,
     /// An opened test's results being read again (#3696).
     pub(super) results_again: Option<super::results_again::ResultsAgain>,
+    /// Those on show were read again on Auto, so at no rate set (#4225).
+    pub(super) results_on_auto: bool,
     /// The test marks a take opened with, as they went on show: the marks
     /// on show are the take's while they are these (#1957).
     pub(super) opened_marks: Option<super::test_read::OpenedMarks>,

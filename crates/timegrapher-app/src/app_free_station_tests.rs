@@ -2353,6 +2353,17 @@ fn a_rate_or_calibre_picked_on_an_opened_take_is_the_takes() {
         assert_eq!((picked.0, picked.1.as_str()), (Some(28_800), "ETA 2824-2"));
         let now = open(&mut app);
         assert_eq!(now, if kept { picked } else { was.clone() }, "{folder}");
+        // Another's lift takes the place of one that was known.
+        if kept {
+            app.pick_calibre("Unitas 6497-2".into());
+            settle(&mut app);
+            let other = (Some(21_600), "Unitas 6497-2".to_string(), 44.0);
+            assert_eq!(open(&mut app), other);
+            let text = std::fs::read_to_string(take.join("session.toml")).unwrap();
+            assert!(text.contains("lift = 44.0"), "{text}");
+            app.pick_calibre("ETA 2824-2".into());
+            settle(&mut app);
+        }
         app.pick_bph(None);
         settle(&mut app);
         let now = open(&mut app).0;

@@ -396,6 +396,7 @@ impl TimegrapherApp {
             .and_then(|t| guided::FullWind::from_json(&t).ok())
             .filter(|f| f.against.is_some() || !f.stops.is_empty());
         self.bench.results.bg.results_again = None;
+        self.bench.results.bg.results_on_auto = false;
         if self.bench.test.guided_saved.is_some() && results_again::outdated(dir) {
             self.bench.test.guided_saved = None;
             self.read_results_again(dir, None);
