@@ -11,7 +11,7 @@
 
 use crate::away::Away;
 use std::collections::BTreeMap;
-use timegrapher_core::capture::{output_choices, Capture, InputChoice, OutputDevice};
+use timegrapher_core::capture::{self, output_choices, Capture, InputChoice, OutputDevice};
 
 /// The microphone heard on an output.
 #[cfg(not(test))]
@@ -39,6 +39,9 @@ thread_local! {
     /// Why the next output a test opens is refused, when it says.
     pub(in crate::app) static REFUSE: std::cell::RefCell<Option<String>> =
         const { std::cell::RefCell::new(None) };
+    /// The USB sound cards a test has plugged in, by id.
+    static CARDS: std::cell::RefCell<Vec<String>> =
+        const { std::cell::RefCell::new(Vec::new()) };
     /// How many listings of the outputs a test has started.
     pub(in crate::app) static LISTINGS: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
@@ -65,7 +68,7 @@ impl Hearing {
     }
 }
 
-/// Two outputs, the speakers the system's own.
+/// Two outputs, the speakers the system's own, and the [`CARDS`].
 #[cfg(test)]
 fn outputs() -> Result<Vec<OutputDevice>, String> {
     let output = |id: &str, name: &str, is_default| OutputDevice {
@@ -73,10 +76,13 @@ fn outputs() -> Result<Vec<OutputDevice>, String> {
         name: name.into(),
         is_default,
     };
-    Ok(vec![
+    let mut all = vec![
         output("speakers", "Built-in Speakers", true),
         output("phones", "External Headphones", false),
-    ])
+    ];
+    let card = |id: &String| output(id, "USB PnP Sound Device", false);
+    CARDS.with_borrow(|cards| all.extend(cards.iter().map(card)));
+    Ok(all)
 }
 
 #[cfg(test)]
@@ -85,6 +91,8 @@ fn hear_away(_c: &Capture, output: Option<String>, volume: f32) -> Result<HearAw
         return Ok(Away::answered(Err(why)));
     }
     let listed = outputs()?;
+    // By its USB port, as core's `find_output`.
+    let output = output.map(|id| super::inputs::card_id(&id).unwrap_or(id));
     let found = listed
         .into_iter()
         .find(|o| output.as_ref().map_or(o.is_default, |id| &o.id == id))
@@ -100,6 +108,8 @@ type HearAway = Away<Result<Hearing, String>>;
 
 /// Where hearing stands.
 enum Running {
+    /// The outputs being listed again, for where they are plugged in now.
+    Listing,
     /// The output being opened.
     Opening(HearAway),
     Playing(Hearing),
@@ -115,6 +125,9 @@ pub(in crate::app) struct Headphones {
     /// name to its twin when they are plugged in again in another order
     /// (#4170). None is the system's own.
     pub(in crate::app) output: Option<String>,
+    /// Its card by name, to find it by in another USB port. None once
+    /// another card listed can have that name: then it is never guessed.
+    card: Option<String>,
     /// How loud, 0 to 1.
     pub(in crate::app) volume: f32,
     /// The outputs as last listed, and their listing under way.
@@ -128,6 +141,8 @@ pub(in crate::app) struct Headphones {
     listed: bool,
     /// The Output menu was open last frame.
     menu_open: bool,
+    /// The last pass that drew Settings > General > Headphones.
+    group_pass: u64,
     running: Option<Running>,
     /// Where what is heard comes from ([`Self::hear_from`]).
     from: Option<Heard>,
@@ -146,6 +161,7 @@ impl Default for Headphones {
         Self {
             on: false,
             output: None,
+            card: None,
             volume: crate::app::HEARING_VOLUME,
             outputs: Vec::new(),
             ports: Vec::new(),
@@ -153,6 +169,7 @@ impl Default for Headphones {
             listing: None,
             listed: false,
             menu_open: false,
+            group_pass: 0,
             running: None,
             from: None,
         }
@@ -188,10 +205,18 @@ impl Headphones {
         self.menu_open = open;
     }
 
+    /// Settings > General > Headphones is drawn in `pass`: the outputs are
+    /// listed again as it comes on show.
+    pub(in crate::app) fn group_shown(&mut self, pass: u64) {
+        self.list_outputs(pass > self.group_pass + 1);
+        self.group_pass = pass;
+    }
+
     /// The output and volume as the settings keep them.
     pub(in crate::app) fn kept(&self) -> crate::settings::HearingSettings {
         crate::settings::HearingSettings {
             hearing_output: self.output.clone(),
+            hearing_card: self.card.clone(),
             hearing_volume: self.volume,
         }
     }
@@ -200,6 +225,7 @@ impl Headphones {
     /// as it is each time the app starts.
     pub(in crate::app) fn restore(&mut self, kept: crate::settings::HearingSettings) {
         self.output = kept.hearing_output;
+        self.card = kept.hearing_card;
         self.volume = kept.hearing_volume.clamp(0.0, 1.0);
     }
 
@@ -213,6 +239,39 @@ impl Headphones {
     fn kept_as<'a>(&'a self, id: &'a str) -> &'a str {
         let port = self.ports.iter().find(|(listed, _)| listed == id);
         port.map_or(id, |(_, kept)| kept)
+    }
+
+    /// The card in the USB port `kept`, by name, where no other listed can
+    /// have that name.
+    fn only_card(&self, kept: &str) -> Option<String> {
+        let ids: Vec<&str> = self.outputs.iter().map(|o| o.id.as_str()).collect();
+        let offered = self.offered().into_iter().map(|c| c.id);
+        (offered.into_iter())
+            .find(|id| id != kept && self.kept_as(id) == kept)
+            .filter(|id| capture::only_card(id, &ids))
+    }
+
+    /// The output picked, after a listing: the one in its USB port. One
+    /// moved to another port is found by its card's name, if no other card
+    /// was ever listed with it that can have that name; one kept by that
+    /// name, as before #4170, takes its port.
+    fn follow_output(&mut self) {
+        let Some(was) = self.output.take() else {
+            return;
+        };
+        let there = self.ports.iter().any(|(_, kept)| *kept == was);
+        let mut now = self.kept_as(&was).to_string();
+        if !there && capture::kept_by_port(&was) {
+            let ids: Vec<&str> = self.outputs.iter().map(|o| o.id.as_str()).collect();
+            let card = self.card.take();
+            self.card = card.filter(|c| capture::only_card(c, &ids));
+            let moved = self.card.as_deref().filter(|c| ids.contains(c));
+            now = moved.map_or(now, |c| self.kept_as(c).to_string());
+        }
+        if now != was || (there && self.card.is_some()) {
+            self.card = self.only_card(&now);
+        }
+        self.output = Some(now);
     }
 
     /// What the output `id` is called, in the Output menu and the
@@ -267,6 +326,7 @@ impl Headphones {
     /// heard now moves to it.
     pub(in crate::app) fn set_output(&mut self, output: Option<String>) {
         if self.output != output {
+            self.card = output.as_deref().and_then(|o| self.only_card(o));
             self.output = output;
             self.running = None;
         }
@@ -319,9 +379,8 @@ impl Headphones {
                 self.cards = by_port
                     .map(|(id, port)| (port.clone(), id.clone()))
                     .collect();
-                // One kept by its card's name, as before #4170.
-                self.output = (self.output.take()).map(|id| self.kept_as(&id).to_string());
                 self.outputs = list;
+                self.follow_output();
             }
         }
         let Some(c) = live.filter(|_| self.on) else {
@@ -329,7 +388,13 @@ impl Headphones {
             return None;
         };
         let failed = match &self.running {
-            None => match hear_away(c, self.output.clone(), self.volume) {
+            None => {
+                self.list_outputs(true);
+                self.running = Some(Running::Listing);
+                return self.tend(Some(c));
+            }
+            Some(Running::Listing) if self.listing.is_some() => None,
+            Some(Running::Listing) => match hear_away(c, self.output.clone(), self.volume) {
                 Ok(away) => {
                     self.running = Some(Running::Opening(away));
                     return self.tend(Some(c));
@@ -682,6 +747,104 @@ mod tests {
         });
         listed(&mut old, [1, 2]);
         assert_eq!(old.kept().hearing_output, Some(port(2)));
+    }
+
+    /// Only these USB cards plugged in, each its name and its port.
+    fn plug(cards: &[(&str, usize)]) {
+        let id = |card: &str| format!("alsa:hw:CARD={card},DEV=0");
+        let port = |(card, n): &(&str, usize)| (id(card), format!("alsa:usb:1-{n},DEV=0"));
+        CARDS.set(cards.iter().map(|(card, _)| id(card)).collect());
+        crate::app::recording::inputs::PORTS.set(cards.iter().map(port).collect());
+    }
+
+    /// The headphones on the output in USB port 2, picked with `cards` in,
+    /// then restarted.
+    fn picked(cards: &[(&str, usize)]) -> Headphones {
+        plug(cards);
+        let mut h = Headphones::default();
+        h.list_outputs(false);
+        h.tend(None);
+        h.set_output(Some("alsa:usb:1-2,DEV=0".into()));
+        let mut back = Headphones::default();
+        back.restore(h.kept());
+        back
+    }
+
+    /// Where the output picked is after a listing with `cards` in.
+    fn then(h: &mut Headphones, cards: &[(&str, usize)]) -> String {
+        plug(cards);
+        h.list_outputs(true);
+        h.tend(None);
+        h.output.clone().unwrap()
+    }
+
+    /// One USB card moved to another port is still the output picked, and
+    /// moved again; its entry is marked in the menu (Walter 307 on #4283).
+    #[test]
+    fn an_output_moved_to_another_port_is_found_by_its_card() {
+        let mut h = picked(&[("Device", 2)]);
+        for (cards, port) in [
+            (&[("Device", 4)][..], 4),
+            (&[], 4),
+            (&[("Device", 3), ("PCH", 9)], 3),
+        ] {
+            assert_eq!(then(&mut h, cards), format!("alsa:usb:1-{port},DEV=0"));
+            assert_eq!(h.menu().contains(&h.output), !cards.is_empty());
+        }
+    }
+
+    /// The output picked is out, and its twin has its name now: the twin
+    /// is never taken for it, whenever the two were listed together, or
+    /// the twin alone under its own name.
+    #[test]
+    fn a_twin_with_the_picked_outputs_name_is_not_it() {
+        let (own, twin) = (("Device", 2), ("Device_1", 3));
+        let mut with_twin = picked(&[own, twin]);
+        let mut twin_later = picked(&[own]);
+        then(&mut twin_later, &[own, twin]);
+        then(&mut twin_later, &[own]);
+        let mut twin_alone = picked(&[own]);
+        then(&mut twin_alone, &[twin]);
+        for h in [&mut with_twin, &mut twin_later, &mut twin_alone] {
+            assert_eq!(then(h, &[("Device", 3)]), "alsa:usb:1-2,DEV=0");
+            assert!(!h.menu().contains(&h.output));
+        }
+    }
+
+    /// Two cards alike swap names with the app open: the hover names the
+    /// one that plays once the headphones are on, and Settings > General
+    /// as it comes on show (Walter 307 on #4283).
+    #[test]
+    fn an_output_is_named_as_its_card_is_called_now() {
+        let base = std::env::temp_dir().join(format!("otg-hear-swap-{}", std::process::id()));
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.bench.session.listen();
+        let _tx = queued_capture(&mut app, &base);
+        app.bench.recording.hearing = picked(&[("Device", 2), ("Device_1", 3)]);
+        let away = egui::pos2(300.0, 300.0);
+        card(&mut app, away, false);
+        let label = |app: &TimegrapherApp| {
+            let h = &app.bench.recording.hearing;
+            h.output_label(h.output.as_deref())
+        };
+        assert!(label(&app).contains("(Device, direct)"), "{}", label(&app));
+        plug(&[("Device", 3), ("Device_1", 2)]);
+        app.bench.recording.hearing.switch();
+        app.tend_hearing();
+        assert!(app.bench.recording.hearing.playing());
+        assert!(
+            label(&app).contains("(Device_1, direct)"),
+            "{}",
+            label(&app)
+        );
+        plug(&[("Device", 2), ("Device_1", 3)]);
+        for (pass, name) in [(1, "Device_1"), (2, "Device_1"), (9, "Device")] {
+            app.bench.recording.hearing.group_shown(pass);
+            app.tend_hearing();
+            let named = label(&app);
+            assert!(named.contains(&format!("({name}, direct)")), "{named}");
+        }
+        let _ = std::fs::remove_dir_all(base);
     }
 
     /// The card last seen in the picked output's port is kept for v1.2,

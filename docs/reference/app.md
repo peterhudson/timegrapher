@@ -3224,7 +3224,9 @@ the tests keep their own rules. A change applies at once, during a take
 too; **Headphones**, with **Output** and **Volume** (one choice for the
 app: only the station on show is heard, and switching tab moves the
 hearing to the station now shown; on Linux an output on a USB sound card is
-kept by its USB port, as a microphone is, #4170); **Watches Folder** (below); **More**,
+kept by its USB port, as a microphone is, #4170, and moved to another port
+is found by its card's name, unless another card was listed with it that can
+have that name); **Watches Folder** (below); **More**,
 with Check for Updates at Start and **Run After Saving a Take** (a command
 of the user's own, empty unless set, run through the system's shell, `sh` or
 `cmd`, each time a save of a take is written with listening stopped: a

@@ -492,6 +492,10 @@ impl Station {
 #[serde(default)]
 pub struct HearingSettings {
     pub hearing_output: Option<String>,
+    /// That output's card by name, where no other could have its name: it
+    /// is found by it in another USB port.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hearing_card: Option<String>,
     pub hearing_volume: f32,
 }
 
@@ -499,6 +503,7 @@ impl Default for HearingSettings {
     fn default() -> Self {
         Self {
             hearing_output: None,
+            hearing_card: None,
             hearing_volume: crate::app::HEARING_VOLUME,
         }
     }

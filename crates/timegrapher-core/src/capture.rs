@@ -498,7 +498,7 @@ pub use as_mic::{take_as_microphone, AsMic};
 #[path = "capture_port.rs"]
 mod port;
 pub(crate) use port::usb_port_path;
-pub use port::{card_id, kept_by_port, kept_id, kept_mic_sure, usb_port};
+pub use port::{card_id, kept_by_port, kept_id, kept_mic_sure, only_card, usb_port};
 
 /// A range of formats a device offers.
 #[derive(Debug, Clone, Serialize)]

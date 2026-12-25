@@ -567,7 +567,7 @@ impl TimegrapherApp {
     /// choice for the app. The Listen card's headphones icon switches it.
     pub(super) fn hearing_group(&mut self, ui: &mut egui::Ui) {
         let hearing = &mut self.bench.recording.hearing;
-        hearing.list_outputs(false);
+        hearing.group_shown(ui.ctx().cumulative_pass_nr());
         theme::wide_group(ui, "Headphones", None, |g| {
             // As wide as the output's name needs, at the right of its row.
             let shown = hearing.output_label(hearing.output.as_deref());
