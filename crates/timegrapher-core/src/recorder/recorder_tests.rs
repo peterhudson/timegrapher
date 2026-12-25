@@ -866,6 +866,10 @@ fn sound_that_came_late_writes_no_clock_line() {
     assert_eq!(hear(&mut r, 1), start + 1, "after a crash");
     r.lost_at(&Live::Late);
     assert_eq!(hear(&mut r, 150), start + 1, "late sound");
+    for told in [Live::Dropped(0.5), Live::Glitch, Live::Cut] {
+        r.lost_at(&told);
+        assert_eq!(hear(&mut r, 1), start + 1, "late sound after {told:?}");
+    }
     r.lost_at(&Live::Break(34.0));
     assert_eq!(hear(&mut r, 1), start + 2, "after its break");
     r.lost_at(&Live::Late);
@@ -873,7 +877,7 @@ fn sound_that_came_late_writes_no_clock_line() {
     r.pause().unwrap();
     assert_eq!(hear(&mut r, 1), start + 3, "after a pause");
     let gaps: Vec<f64> = r.breaks.iter().map(|b| b.gap_s).collect();
-    assert_eq!(gaps[..3], [0.0, 0.0, 34.0]);
+    assert_eq!(gaps[..6], [0.0, 0.0, 0.5, 0.0, 0.0, 34.0]);
     drop(r);
     fs::remove_dir_all(base).unwrap();
 }

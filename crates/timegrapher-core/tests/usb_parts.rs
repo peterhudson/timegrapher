@@ -537,3 +537,25 @@ fn a_steady_watch_with_usb_lines_is_read_on_them() {
         assert!((rate_of(&x) - rate).abs() < 0.05, "{}", rate_of(&x));
     }
 }
+
+/// Sound as strong at any one place beside the lines tells them from the
+/// bus's; beside a few of them it doesn't (#3857).
+#[test]
+fn sound_beside_most_lines_and_not_a_few_takes_them_for_a_beat() {
+    let clear = track(60.0);
+    let beside = |hz: f64, lines: std::ops::RangeInclusive<i32>| {
+        let mut x = clear.clone();
+        for k in lines {
+            let w = std::f64::consts::TAU * (1000.0 * f64::from(k) + hz) * (1.0 - CARD_PPM * 1e-6);
+            for (i, v) in x.iter_mut().enumerate() {
+                *v += (0.001 * (w * i as f64 / f64::from(FS)).sin()) as f32;
+            }
+        }
+        usbclock::measure(&x, FS).map(|c| c.lines)
+    };
+    let all = usbclock::measure(&clear, FS).expect("the lines").lines;
+    for hz in [-240.0, -120.0, 120.0, 240.0] {
+        assert_eq!(beside(hz, 3..=10), None, "beside all, {hz} Hz");
+        assert_eq!(beside(hz, 3..=4), Some(all), "beside two, {hz} Hz");
+    }
+}

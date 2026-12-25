@@ -656,7 +656,7 @@ impl Recorder {
         if let Some((i, gap)) = self.glitch.block(b.at, self.frames, self.info.sample_rate) {
             self.breaks[i].gap_s = gap;
         }
-        let due = !self.late && clock_line_due(self.duration_s(), self.last_clock, b.at);
+        let due = clock_line_due(self.duration_s(), self.last_clock, b.at);
         self.last_block = Some((b.at, self.frames));
         if due {
             self.log_last_block()?;
