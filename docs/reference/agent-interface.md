@@ -668,7 +668,11 @@ watch by its name, ignoring case and spaces at either end, and `show
 Unsorted` gives the
 takes Quick Listen made (`unsorted` true, `name` `"Unsorted"`,
 `archived` false, `fields` empty, `photos` 0, and `calibre`, `bph`,
-`lift_deg` and `notes` null).
+`lift_deg` and `notes` null). A watch's `bph` and `lift_deg` are those a
+take of it would start with: its calibre's as they are now, where it gives
+them, else the watch's own where in range, else `null` (core `Watch::take_bph`, `Watch::take_lift`). Where a
+watch names a calibre and the user's calibres can't be read, `show` and
+`list --json` exit 1 naming that file.
 Deprecated: watches are kept or deleted, no longer archived. `archived`
 stays in both documents, true only for a watch an older version of the
 app marked and that has not been saved since (saving clears it), and

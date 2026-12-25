@@ -513,8 +513,9 @@ pub const TOOLS: &[ToolSpec] = &[
     ToolSpec {
         name: "list_watches",
         title: "List My Watches",
-        description: "The watches in the library the app keeps: each one's name, calibre, \
-            beat rate and lift angle as the person entered them, how many takes it has and \
+        description: "The watches in the library the app keeps: each one's name and \
+            calibre, the beat rate and lift angle a take of it would start with (the calibre's \
+            as they are now, else the watch's own), how many takes it has and \
             when the newest started, and how many Quick Listen takes wait in Unsorted. \
             Every watch is listed; `library` is the folder they were read from. It only \
             reads, so the app can be open.",

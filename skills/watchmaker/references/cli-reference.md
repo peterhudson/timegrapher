@@ -174,7 +174,9 @@ newest take and size, and how many takes wait in Unsorted; archived
 watches only with `--all`. `show NAME` (`watch/1`) gives one watch's
 details and every take, newest first, found by its name ignoring case;
 `show Unsorted` gives the takes Quick Listen made. A field the user
-never set is `null`. Each take's `path` (the `Folder:` line under it in
+never set is `null`; the lift angle and beat rate are the calibre's as
+they are now, where it gives them, and one of the
+watch's own that is out of range is `null` too. Each take's `path` (the `Folder:` line under it in
 the text) is a take folder to pass to `session`, `long`, `series` or
 `watches move-take`; `audio` false means the take kept only
 its analysis, so it can't be measured again; `at_end` is the readings
