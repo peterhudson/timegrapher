@@ -1489,8 +1489,8 @@ impl TimegrapherApp {
         stand.ask(Ask::Turn(t.this_stop().clone()));
         let position = t.position().core().file_code();
         self.test_turns(now);
-        let said = cycle::turned_back_text(position, why, self.position_names);
-        self.info_msg(format!("{said}. The plan goes on."));
+        let said = cycle::turned_back_now_text(position, why, self.position_names);
+        self.info_msg(said);
         // Last, so a note that couldn't be written is what is shown.
         self.plan_leaves_out(position, why);
     }

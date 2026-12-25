@@ -3412,4 +3412,12 @@ fn a_plans_position_stands_only_once_read_back() {
     assert_eq!(t.stretches().len(), 0, "never read back");
     let not_used = t.unused(2.7).into_iter().find(|u| u.2 == NOT_USED);
     assert_eq!(not_used, Some((0.5, 2.7, NOT_USED)));
+    // Turning back to it reads as a turn, not as the person's Pause.
+    for (unattended, turning) in [(true, Phase::Moving), (false, Phase::Paused)] {
+        let mut t = measured(unattended).1;
+        t.pause(2.7);
+        assert_eq!(t.tick(2.8), Phase::Paused);
+        t.stand_moving = true;
+        assert_eq!(t.tick(2.9), turning);
+    }
 }

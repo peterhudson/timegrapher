@@ -957,8 +957,8 @@ impl Test {
         if self.readings.is_some() {
             return Phase::Finished;
         }
-        // The stand turning back to a position it slipped in waits so.
-        if self.paused.is_some() && !self.stand_moving {
+        // A plan's stand turning back to a position it slipped in says so.
+        if self.paused.is_some() && !(self.unattended && self.stand_moving) {
             return Phase::Paused;
         }
         if self.holding.is_some() {

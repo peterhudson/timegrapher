@@ -97,9 +97,15 @@ pub fn left_out_text(position: &str, why: LeftOut, names: PositionNames) -> Stri
     format!("Left out a {named} visit: {}", why.text())
 }
 
+/// [`turned_back_text`] as the status bar says it while the plan runs.
+pub fn turned_back_now_text(position: &str, why: LeftOut, names: PositionNames) -> String {
+    let said = turned_back_text(position, why, names);
+    format!("{said}. The plan goes on.")
+}
+
 /// A plan's test turned its stand back to `position` (its common code),
-/// the first measurement there not used, and why, in `names` (#3855). The
-/// step's row and the status bar say this.
+/// the first measurement there not used, and why, in `names` (#3855), as
+/// the step's row says it.
 pub fn turned_back_text(position: &str, why: LeftOut, names: PositionNames) -> String {
     let named = Position::parse(position).map_or_else(|| position.into(), |p| p.words_in(names));
     format!("Turned back to measure {named} again: {}", why.text())
