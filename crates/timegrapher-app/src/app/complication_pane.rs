@@ -183,10 +183,8 @@ impl TimegrapherApp {
         }
         self.positions_lengths(ui, running, ("Each Stretch", guided::Kind::Complication));
         theme::bar_gap(ui);
-        let nothing = self
-            .complication_shown()
-            .is_none_or(|t| t.readings_so_far().is_empty())
-            .then_some("Nothing measured yet");
+        let shown = self.complication_shown();
+        let nothing = self.no_export(shown.is_some_and(|t| !t.readings_so_far().is_empty()));
         if theme::tool_word_button(
             ui,
             Icon::Copy,

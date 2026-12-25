@@ -815,7 +815,8 @@ impl TimegrapherApp {
     fn positions_results(&mut self, ui: &mut egui::Ui) {
         let kept = self.positions_kept(ui.ctx());
         let saved = self.positions_saved().cloned();
-        let nothing = (!self.positions_measured(ui.ctx())).then_some("Nothing measured yet");
+        let measured = self.positions_measured(ui.ctx());
+        let nothing = self.no_export(measured);
         theme::bar_gap(ui);
         let about = self.guided_about();
         if theme::tool_button(
@@ -865,7 +866,7 @@ impl TimegrapherApp {
         }
         // Only a full-wind test's results are for the 24 hour half, and
         // only when it read a position (#1911).
-        let kept = (nothing.is_none())
+        let kept = measured
             .then(|| self.bench.test.guided.as_ref().and_then(|t| t.kept(&about)))
             .flatten();
         if let Some(k) = kept.filter(|k| k.wind_h.is_none()) {
@@ -880,12 +881,24 @@ impl TimegrapherApp {
                 "Save Results for 24 Hours…",
                 &hint,
                 false,
-                None,
+                nothing,
             ) {
                 let d = guided::results_dialog(&k, &self.guided_dir());
                 self.save_text_as(d, "the Positions Test's results", k.to_json());
             }
         }
+    }
+
+    /// Why a guided test's table can't be saved or copied: nothing
+    /// `measured`, or its figures being read from its saved take, so that
+    /// none leaves the app that the next moment replaces (#4166).
+    pub(super) fn no_export(&self, measured: bool) -> Option<&'static str> {
+        let test = self.bench.test.guided.as_ref();
+        if !measured {
+            return Some("Nothing measured yet");
+        }
+        test.is_some_and(guided::Test::reads_saved)
+            .then_some("Analysing the saved take: wait for its figures")
     }
 
     /// The table the pane shows as core `csv_report` writes it, fields
