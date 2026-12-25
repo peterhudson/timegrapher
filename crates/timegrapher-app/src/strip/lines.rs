@@ -54,15 +54,10 @@ pub(crate) fn most_whole(along: f64) -> f64 {
 /// left is no longer evenly spaced ([`runs_thinned`]); one no longer than
 /// a column is too short to see and isn't kept.
 pub(crate) fn thinned(points: &[[f64; 2]], column_s: f64) -> Vec<[f64; 2]> {
-    thinned_by(points, |_| column_s)
-}
-
-/// [`thinned`], with the column's length at a time given by `column_s`.
-pub(crate) fn thinned_by(points: &[[f64; 2]], column_s: impl Fn(f64) -> f64) -> Vec<[f64; 2]> {
     let mut out = Vec::new();
     // The points of the column so far that show, by where they are.
-    let mut column: Option<((f64, f64), [usize; 4])> = None;
-    let close = |column: &mut Option<((f64, f64), [usize; 4])>, out: &mut Vec<[f64; 2]>| {
+    let mut column: Option<(i64, [usize; 4])> = None;
+    let close = |column: &mut Option<(i64, [usize; 4])>, out: &mut Vec<[f64; 2]>| {
         if let Some((_, mut shown)) = column.take() {
             shown.sort_unstable();
             let mut before = None;
@@ -80,15 +75,14 @@ pub(crate) fn thinned_by(points: &[[f64; 2]], column_s: impl Fn(f64) -> f64) -> 
             broken = true;
             continue;
         }
-        let long = column_s(p[0]);
-        if std::mem::take(&mut broken) && p[0] - before > long {
+        if std::mem::take(&mut broken) && p[0] - before > column_s {
             close(&mut column, &mut out);
             if !out.is_empty() {
                 out.push([p[0], f64::NAN]);
             }
         }
         before = p[0];
-        let at = (long, (p[0] / long).floor());
+        let at = (p[0] / column_s).floor() as i64;
         if column.is_some_and(|(c, _)| c != at) {
             close(&mut column, &mut out);
         }

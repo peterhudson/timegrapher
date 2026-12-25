@@ -140,7 +140,7 @@ impl TimegrapherApp {
         let take = self.take_span();
         let (series, unit, decimals) = chart_lines(reading, average, pal);
         let px = f64::from(ui.available_width() * ui.ctx().pixels_per_point());
-        let (runs, crowded) = self.chart_runs(reading, &series, take, px);
+        let drawn = self.chart_drawn(reading, &series, take, px);
         let (mut plot, grid) = chart_plot(reading, theme::time_gutter(ui.ctx()));
         if let Some((t0, t1)) = take {
             plot = plot.include_x(t0).include_x(t1);
@@ -150,10 +150,7 @@ impl TimegrapherApp {
         if let Some(w) = theme::time_width(ui.ctx(), ui.cursor().left()) {
             plot = plot.width(w.clamp(64.0, ui.available_width()));
         }
-        // Scale to hold every point of the lines: the whole take.
-        let all: Vec<[f64; 2]> = runs.iter().flatten().flatten().copied().collect();
-        let y_range = data_range(&all);
-        if let Some((lo, hi)) = y_range {
+        if let Some((lo, hi)) = drawn.y_range {
             plot = plot.default_y_bounds(lo, hi);
         }
         let ends = self.bench.panes_view.strip_end.is_some();
@@ -162,25 +159,19 @@ impl TimegrapherApp {
         let to_live = self.bench.panes_view.charts_to_live_now;
         // A new averaging time spreads the values wider or narrower, so the
         // scale follows it, keeping the time shown.
-        let drawn = &mut self.bench.panes_view.chart_average_drawn;
-        let was = drawn.insert(steady::title(reading), average);
+        let was =
+            (self.bench.panes_view.chart_average_drawn).insert(steady::title(reading), average);
         let rescale = was.is_some_and(|was| was != average);
         let follow = self.bench.panes_view.charts_follow;
         let resp = plot.show(ui, |p| {
             grid.draw(p, pal);
-            draw_chart(
-                p,
-                (&series, &runs, crowded),
-                take,
-                (to_live, follow),
-                (y_range, rescale),
-            )
+            draw_chart(p, (&series, &drawn), take, (to_live, follow), rescale)
         });
         let (click, hover, moved, at_newest) = resp.inner;
         // Panned or zoomed past what its lines were thinned for, they are
         // thinned again for the next frame.
         let bounds = resp.transform.bounds();
-        if let Some(kept) = &mut self.bench.results.chart_runs[reading as usize] {
+        if let Some(kept) = &mut self.bench.results.chart_kept[reading as usize] {
             kept.shown = (bounds.min()[0], bounds.max()[0]);
             if !kept.serves(px) {
                 ui.ctx().request_repaint();
@@ -278,104 +269,120 @@ impl TimegrapherApp {
 /// A line's unbroken runs of points.
 pub(super) type Runs = Vec<Vec<[f64; 2]>>;
 
-/// A chart's lines thinned from a run far closer than it can show.
-pub(super) struct ChartRuns {
+/// What a chart draws: its lines about the time it shows.
+pub(super) struct ChartDrawn {
+    /// Each line's runs.
+    pub(super) runs: Vec<Runs>,
+    /// Whether the time shown has more readings than are drawn whole.
+    pub(super) crowded: bool,
+    /// The scale that holds every point of the lines, in the time shown or
+    /// not.
+    pub(super) y_range: Option<(f64, f64)>,
+}
+
+/// A chart's [`ChartDrawn`], and what it was worked out for.
+pub(super) struct ChartKept {
     /// [`super::results::Results::trend_run`], how many of its readings, and
     /// the last one's time.
     of: (u64, usize, f64),
     /// The time shown when last drawn.
     pub(super) shown: (f64, f64),
-    /// The time thinned for what was shown then, with room either side;
-    /// before and after it, for the whole take.
-    fine: (f64, f64),
+    /// The time the lines reach over: what was shown, and room either side
+    /// to pan in.
+    over: (f64, f64),
     column: f64,
-    lines: Arc<Vec<Runs>>,
+    drawn: Arc<ChartDrawn>,
 }
 
-impl ChartRuns {
-    /// Whether the lines do for the time shown over `px` pixels.
+impl ChartKept {
+    /// Whether the lines do for the time shown over `px` pixels: over all
+    /// of it, and not far past it since it was zoomed in.
     fn serves(&self, px: f64) -> bool {
-        let (lo, hi) = self.shown;
-        self.fine.0 <= lo && hi <= self.fine.1 && self.column == strip::lines::column_s(hi - lo, px)
+        let ((lo, hi), (from, to)) = (self.shown, self.over);
+        let near = from <= lo && hi <= to && to - from <= 4.0 * (hi - lo);
+        near && self.column == strip::lines::column_s(hi - lo, px)
     }
 }
 
 impl TimegrapherApp {
-    /// The points each of a chart's lines is drawn through, over `px`
-    /// pixels, and whether the time shown has more readings than are drawn
-    /// whole. A take with far more readings than the chart can show is
-    /// thinned to what it can, as the strip's lines are, and stands until
-    /// it is read again, another time is shown or new readings have moved
-    /// it far enough to see: gone through whole for every frame, two days
-    /// of readings left the window well behind the mouse (#4264).
-    pub(super) fn chart_runs(
+    /// What a chart of `lines` draws over `px` pixels. A time with far more
+    /// readings than the chart can show is thinned to what it can, as the
+    /// strip's lines are, and stands until it is read again, another time is
+    /// shown or new readings have moved it far enough to see: gone through
+    /// whole for every frame, two days of readings left the window well
+    /// behind the mouse. Past the time shown there is nothing to draw:
+    /// zoomed to seconds of two days, the dashes there took all the
+    /// computer's memory (#4264).
+    pub(super) fn chart_drawn(
         &mut self,
         reading: SeriesKind,
         lines: &[ChartLine],
         take: Option<(f64, f64)>,
         px: f64,
-    ) -> (Arc<Vec<Runs>>, bool) {
-        let mut kept = self.bench.results.chart_runs[reading as usize].take();
+    ) -> Arc<ChartDrawn> {
+        let kept = self.bench.results.chart_kept[reading as usize].take();
         let trend = self.trend_in_span(take);
-        let points = |l: &ChartLine| -> Vec<[f64; 2]> {
-            let point = |p: &TrendPoint| (l.of)(p).map(|v| [p.t, v]);
-            trend.iter().filter_map(point).collect()
-        };
-        let (Some(last), Some(whole)) = (trend.last(), take) else {
-            return (Arc::new(vec![Runs::new(); lines.len()]), false);
-        };
-        if trend.len() as f64 <= strip::lines::most_whole(px) {
-            let whole = lines.iter().map(|l| segments(&points(l))).collect();
-            return (Arc::new(whole), false);
-        }
-        let of = (self.bench.results.trend_run, trend.len(), last.t);
-        // Following the newest, the time shown goes on with it.
-        let shown = match &kept {
-            Some(k) if k.of.0 == of.0 => k.shown,
-            _ => whole,
-        };
+        let of = (
+            self.bench.results.trend_run,
+            trend.len(),
+            trend.last().map_or(0.0, |p| p.t),
+        );
+        let whole = take.unwrap_or((0.0, of.2));
+        let shown = kept.as_ref().map_or(whole, |k| k.shown);
+        let long = shown.1 - shown.0;
         let stands = match self.running() {
-            true => strip::stands_s(shown.1 - shown.0, px),
+            true => strip::stands_s(long, px),
             false => 0.0,
         };
-        let before = |t: f64| trend.partition_point(|p| p.t < t);
-        let crowded = (before(shown.1) - before(shown.0)) as f64 > strip::lines::most_whole(px);
-        let holds = |k: &ChartRuns| {
+        let holds = |k: &ChartKept| {
             k.of == of || (k.of.0 == of.0 && k.of.1 < of.1 && of.2 - k.of.2 <= stands)
         };
-        if !kept.as_ref().is_some_and(|k| holds(k) && k.serves(px)) {
-            let room = 0.25 * (shown.1 - shown.0);
-            let fine = (shown.0 - room, shown.1 + room);
-            let column = strip::lines::column_s(shown.1 - shown.0, px);
-            let far = strip::lines::column_s(whole.1 - whole.0, px);
-            let near = |t: f64| {
-                if t >= fine.0 && t <= fine.1 {
-                    column
-                } else {
-                    far
+        let kept = kept
+            .filter(|k| holds(k) && k.serves(px))
+            .unwrap_or_else(|| {
+                let over = (shown.0 - 0.5 * long, shown.1 + 0.5 * long);
+                let column = strip::lines::column_s(long, px);
+                let before = |t: f64| trend.partition_point(|p| p.t < t);
+                let count = before(shown.1) - before(shown.0);
+                let crowded = count as f64 > strip::lines::most_whole(px);
+                let mut reach = Vec::new();
+                let runs = lines.iter().map(|l| {
+                    let point = |p: &TrendPoint| (l.of)(p).map(|v| [p.t, v]);
+                    let points: Vec<[f64; 2]> = trend.iter().filter_map(point).collect();
+                    let v = |p: &&[f64; 2]| p[1];
+                    reach.extend(points.iter().min_by(|a, b| v(a).total_cmp(&v(b))));
+                    reach.extend(points.iter().max_by(|a, b| v(a).total_cmp(&v(b))));
+                    // Three points past either end, which a gap there is told
+                    // by, so a line leaves the chart as the whole one does.
+                    let from = points.partition_point(|p| p[0] < over.0).saturating_sub(3);
+                    let to = points.partition_point(|p| p[0] <= over.1) + 3;
+                    let points = &points[from..to.min(points.len())];
+                    if !crowded {
+                        return segments(points);
+                    }
+                    strip::lines::thinned(points, column)
+                        .split(|p| !p[1].is_finite())
+                        .filter(|run| !run.is_empty())
+                        .map(<[_]>::to_vec)
+                        .collect()
+                });
+                let runs = runs.collect();
+                let y_range = data_range(&reach);
+                ChartKept {
+                    of,
+                    shown,
+                    over,
+                    column,
+                    drawn: Arc::new(ChartDrawn {
+                        runs,
+                        crowded,
+                        y_range,
+                    }),
                 }
-            };
-            let runs = |l: &ChartLine| -> Runs {
-                strip::lines::thinned_by(&points(l), near)
-                    .split(|p| !p[1].is_finite())
-                    .filter(|run| !run.is_empty())
-                    .map(<[_]>::to_vec)
-                    .collect()
-            };
-            let lines = Arc::new(lines.iter().map(runs).collect());
-            kept = Some(ChartRuns {
-                of,
-                shown,
-                fine,
-                column,
-                lines,
             });
-        }
-        let lines = kept
-            .as_ref()
-            .map_or_else(Default::default, |k| k.lines.clone());
-        self.bench.results.chart_runs[reading as usize] = kept;
-        (lines, crowded)
+        let drawn = kept.drawn.clone();
+        self.bench.results.chart_kept[reading as usize] = Some(kept);
+        drawn
     }
 }
 
@@ -543,15 +550,15 @@ fn chart_plot(reading: SeriesKind, gutter: f32) -> (Plot<'static>, Grid) {
 /// the whole session.
 pub(super) fn draw_chart(
     p: &mut egui_plot::PlotUi<'_>,
-    (series, runs, crowded): (&[ChartLine], &[Runs], bool),
+    (series, drawn): (&[ChartLine], &ChartDrawn),
     take: Option<(f64, f64)>,
     (to_live, follow): (bool, bool),
-    (y_range, rescale): (Option<(f64, f64)>, bool),
+    rescale: bool,
 ) -> ChartInput {
     if to_live {
         p.set_auto_bounds([true, true]);
     }
-    if let (Some((lo, hi)), true) = (y_range, rescale) {
+    if let (Some((lo, hi)), true) = (drawn.y_range, rescale) {
         p.set_plot_bounds_y(lo..=hi);
     }
     let panned = pan_and_zoom(p, take);
@@ -568,7 +575,7 @@ pub(super) fn draw_chart(
         // Judged from the bounds a pan has settled into, the frame after.
         at_newest = !panned && (follow || hi >= newest);
     }
-    for (l, runs) in series.iter().zip(runs) {
+    for (l, runs) in series.iter().zip(&drawn.runs) {
         let w = if l.main { 1.8_f32 } else { 1.2_f32 };
         // Broken where there is no reading (a masked stretch, a
         // pause, beats not found), not drawn straight across.
@@ -586,8 +593,12 @@ pub(super) fn draw_chart(
             // Crowded, a line drawn whole filled its own dashes, going over
             // each pixel many times; thinned it would leave holes, a
             // highest reading in one of them (#4264).
-            let style = if crowded { LineStyle::Solid } else { l.style };
-            if let Some(c) = l.under.filter(|_| !crowded) {
+            let style = if drawn.crowded {
+                LineStyle::Solid
+            } else {
+                l.style
+            };
+            if let Some(c) = l.under.filter(|_| !drawn.crowded) {
                 p.line(
                     Line::new(format!("{} gaps", l.name), seg.clone())
                         .color(c)
@@ -639,10 +650,13 @@ fn pan_and_zoom(p: &mut egui_plot::PlotUi<'_>, take: Option<(f64, f64)>) -> bool
     }
     let b = p.plot_bounds();
     let (mut lo, mut hi) = (b.min()[0], b.max()[0]);
+    // To no less than the strip shows: its readings are half a second apart.
+    let most = ((hi - lo) / strip::StripView::MIN_SPAN_S).max(1.0);
+    let zoom = f64::from(zoom).min(most);
     if zoom != 1.0 {
         let at = p.pointer_coordinate().map_or((lo + hi) / 2.0, |c| c.x);
-        lo = at + (lo - at) / f64::from(zoom);
-        hi = at + (hi - at) / f64::from(zoom);
+        lo = at + (lo - at) / zoom;
+        hi = at + (hi - at) / zoom;
     }
     let dt = -f64::from(shift / px) * (hi - lo);
     let Some(take) = take else {

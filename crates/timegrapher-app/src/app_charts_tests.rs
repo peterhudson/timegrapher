@@ -1357,54 +1357,56 @@ fn long_run(like: TrendPoint, hours: u32) -> Vec<TrendPoint> {
 /// A chart of 65 hours hands over little more than one of 30 minutes, zoomed
 /// in or not, and keeps what it worked out while nothing it rests on
 /// changes: gone through whole for every frame, two days of readings left
-/// the window well behind the mouse (#4264).
+/// the window well behind the mouse. Zoomed to seconds it hands over those
+/// alone: the dashes of the rest took all the memory there was (#4264).
 #[test]
 fn a_chart_of_65_hours_draws_little_more_than_one_of_30_minutes() {
     let mut app = synthetic(40.0, 5.0);
     let like = *app.bench.results.trend.last().expect("a reading");
     let px = 2400.0;
-    let draw = |app: &mut TimegrapherApp, hours: f64, k| {
-        let lines = charts::chart_lines(k, 10.0, &theme::DARK).0;
-        app.chart_runs(k, &lines, Some((0.0, hours * 3600.0)), px)
+    let kind = SeriesKind::Rate;
+    let draw = |app: &mut TimegrapherApp, hours: f64| {
+        let lines = charts::chart_lines(kind, 10.0, &theme::DARK).0;
+        app.bench.recording.live = None;
+        app.chart_drawn(kind, &lines, Some((0.0, hours * 3600.0)), px)
     };
-    let count = |(runs, _): &(std::sync::Arc<Vec<charts::Runs>>, bool)| {
-        runs.iter().flatten().map(Vec::len).max().unwrap_or(0)
+    let show = |app: &mut TimegrapherApp, from: f64, to: f64| {
+        app.bench.results.chart_kept[0]
+            .as_mut()
+            .expect("kept")
+            .shown = (from, to);
     };
+    let points = |d: &charts::ChartDrawn| -> Vec<[f64; 2]> { d.runs[0].concat() };
     app.put_trend(long_run(like, 65));
-    // The run asked for is the take's, whatever the bench holds.
-    let whole = draw(&mut app, 65.0, SeriesKind::Rate);
-    assert!(count(&whole) <= 2400 * 16, "{}", count(&whole));
-    assert!(whole.1);
-    let odd = |runs: &[charts::Runs]| runs[0].iter().flatten().filter(|p| p[1] > 30.0).count();
-    assert_eq!(odd(&whole.0), 65 * 7200 / 19_973);
-    let again = draw(&mut app, 65.0, SeriesKind::Rate);
-    assert!(std::sync::Arc::ptr_eq(&whole.0, &again.0));
-    // Zoomed to 30 minutes, those are drawn whole, and the rest still
-    // little.
+    let whole = draw(&mut app, 65.0);
+    assert!(whole.crowded);
+    let all = points(&whole);
+    assert!(all.len() <= 2400 * 16, "{}", all.len());
+    let odd = all.iter().filter(|p| p[1] > 30.0).count();
+    assert_eq!(odd, 65 * 7200 / 19_973);
+    let again = draw(&mut app, 65.0);
+    assert!(std::sync::Arc::ptr_eq(&whole, &again));
+    // Zoomed to 30 minutes, those are drawn whole on the same scale, with
+    // room to pan in and no more.
     let zoom = (3600.0 * 20.0, 3600.0 * 20.5);
-    app.bench.results.chart_runs[0]
-        .as_mut()
-        .expect("kept")
-        .shown = zoom;
-    let near = draw(&mut app, 65.0, SeriesKind::Rate);
-    assert!(!near.1);
-    let inside = near.0[0].iter().flatten();
-    let inside = inside.filter(|p| p[0] >= zoom.0 && p[0] <= zoom.1);
-    assert_eq!(inside.count(), 3601);
-    assert!(count(&near) <= 2400 * 16, "{}", count(&near));
+    show(&mut app, zoom.0, zoom.1);
+    let near = draw(&mut app, 65.0);
+    assert!(!near.crowded);
+    assert_eq!(near.y_range, whole.y_range);
+    let shown = |p: &&[f64; 2]| p[0] >= zoom.0 && p[0] <= zoom.1;
+    assert_eq!(points(&near).iter().filter(shown).count(), 3601);
+    assert!(points(&near).len() <= 2 * 3601 + 6);
+    // To ten seconds.
+    show(&mut app, zoom.0, zoom.0 + 10.0);
+    assert!(points(&draw(&mut app, 65.0)).len() <= 47);
     // Read again: worked out again.
-    app.put_trend(
-        long_run(like, 1)
-            .into_iter()
-            .chain(long_run(like, 65).into_iter().skip(7200))
-            .collect(),
-    );
-    let read = draw(&mut app, 65.0, SeriesKind::Rate);
-    assert!(!std::sync::Arc::ptr_eq(&whole.0, &read.0));
+    app.put_trend(long_run(like, 64));
+    let read = draw(&mut app, 65.0);
+    assert!(!std::sync::Arc::ptr_eq(&near, &read));
     // Half an hour is drawn whole.
     app.put_trend(long_run(like, 1).into_iter().take(3600).collect());
-    let short = draw(&mut app, 0.5, SeriesKind::Rate);
-    assert_eq!(count(&short), 3600);
+    show(&mut app, 0.0, 1800.0);
+    assert_eq!(points(&draw(&mut app, 0.5)).len(), 3600);
 }
 
 /// The values under the pointer are read from every reading, not from those
@@ -1438,8 +1440,8 @@ fn every_pixel_of_a_long_chart_reaches_its_readings() {
     app.put_trend(long_run(like, 49));
     let (px, span) = (1200.0, 49.0 * 3600.0);
     let lines = charts::chart_lines(SeriesKind::Amplitude, 10.0, &theme::DARK).0;
-    let (runs, crowded) = app.chart_runs(SeriesKind::Amplitude, &lines, Some((0.0, span)), px);
-    assert!(crowded);
+    let long = app.chart_drawn(SeriesKind::Amplitude, &lines, Some((0.0, span)), px);
+    assert!(long.crowded);
     let reach = |pts: &mut dyn Iterator<Item = [f64; 2]>| {
         let mut reach = vec![(f64::INFINITY, f64::NEG_INFINITY); 1201];
         for [t, v] in pts {
@@ -1448,7 +1450,7 @@ fn every_pixel_of_a_long_chart_reaches_its_readings() {
         }
         reach
     };
-    for (l, runs) in lines.iter().zip(runs.iter()) {
+    for (l, runs) in lines.iter().zip(&long.runs) {
         let trend = &app.bench.results.trend;
         let mut whole = trend.iter().filter_map(|p| (l.of)(p).map(|v| [p.t, v]));
         let drawn = reach(&mut runs.iter().flatten().copied());
@@ -1465,8 +1467,7 @@ fn every_pixel_of_a_long_chart_reaches_its_readings() {
     let out = themed().run(egui::RawInput::default(), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
             egui_plot::Plot::new("long").show(ui, |p| {
-                let lines = (&lines[..], &runs[..], crowded);
-                charts::draw_chart(p, lines, None, (false, false), (None, false))
+                charts::draw_chart(p, (&lines, &long), None, (false, false), false)
             })
         });
     });
@@ -1475,4 +1476,38 @@ fn every_pixel_of_a_long_chart_reaches_its_readings() {
         _ => false,
     };
     assert_eq!(out.shapes.iter().filter(dash).count(), 0);
+}
+
+/// The charts zoom in to two seconds and no further, as the strip does:
+/// their readings are half a second apart, and nothing shows between them.
+#[test]
+fn the_charts_zoom_in_no_further_than_the_strip() {
+    let mut app = synthetic(60.0, 20.0);
+    set_pane_visible(&mut app.bench.panes_view.panes.tiles, Pane::Charts, true);
+    for p in [Pane::Strip, Pane::Sound, Pane::Scope, Pane::Distributions] {
+        set_pane_visible(&mut app.bench.panes_view.panes.tiles, p, false);
+    }
+    let ctx = themed();
+    let mut pass = |events: Vec<egui::Event>| {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1440.0, 1000.0));
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| app.panels(ctx));
+        let kept = app.bench.results.chart_kept.iter().flatten().next();
+        kept.map_or(0.0, |k| k.shown.1 - k.shown.0)
+    };
+    let at = egui::Event::PointerMoved(egui::pos2(700.0, 600.0));
+    for _ in 0..4 {
+        pass(vec![at.clone()]);
+    }
+    let whole = pass(Vec::new());
+    assert!(whole > 50.0, "{whole}");
+    for _ in 0..4 {
+        pass(vec![at.clone(), egui::Event::Zoom(50.0)]);
+    }
+    let near = pass(vec![at]);
+    assert!((near - 2.0).abs() < 1e-6, "{near}");
 }
