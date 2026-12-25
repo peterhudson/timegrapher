@@ -780,11 +780,11 @@ impl TimegrapherApp {
                 return (pts.iter().map(|(p, _)| *p).collect(), step);
             }
         }
-        // Listening, a reading already worked out stands while what it
-        // rests on does: a slow computer spent every frame on the whole
-        // window's again (#3494).
+        // A reading already worked out stands while what it rests on does:
+        // a slow computer spent every frame on the whole window's again,
+        // listening (#3494) and looking back on a long opened take (#4295).
         let old = match self.bench.results.strip_points.take() {
-            Some((k, pts)) if self.running() && k.same_readings(&key) => pts,
+            Some((k, pts)) if k.same_readings(&key) => pts,
             _ => Vec::new(),
         };
         let mut old = old.into_iter().peekable();
@@ -796,16 +796,15 @@ impl TimegrapherApp {
             }
             while old.next_if(|(p, _)| p.t < t).is_some() {}
             if t > 0.0 && self.bench.session.replay_reading_allowed(t) {
-                if let Some(s) = self.stopped_take() {
-                    if let Some(at) = self.bench.session.sound_at(t) {
-                        pts.push((TrendPoint::of(t, &s.live.reading_at(at, seconds)), None));
-                    }
-                    continue;
-                }
-                let on = live.rests_on(t, seconds);
+                let (live, at) = match self.stopped_take() {
+                    Some(s) => (&s.live, self.bench.session.sound_at(t)),
+                    None => (live, Some(t)),
+                };
+                let Some(at) = at else { continue };
+                let on = live.rests_on(at, seconds);
                 let had = old.next_if(|(p, was)| p.t == t && on.is_some() && *was == on);
                 pts.push(
-                    had.unwrap_or_else(|| (TrendPoint::of(t, &live.reading_at(t, seconds)), on)),
+                    had.unwrap_or_else(|| (TrendPoint::of(t, &live.reading_at(at, seconds)), on)),
                 );
             }
         }
