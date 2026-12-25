@@ -437,20 +437,16 @@ impl GapWatch {
         } else {
             let first = rest.next().expect("a held block");
             self.pass(first, out);
-            if long {
-                // Nothing was lost: the late blocks go through together, up
-                // to one that rises again, which is judged from the lowest
-                // offset they reached, not from a late block's.
-                let mut low = first_off;
-                while let Some(h) =
-                    rest.next_if(|h| h.block().is_none_or(|b| b.0 - low < MIN_GAP_S))
-                {
-                    low = h.block().map_or(low, |b| b.0.min(low));
-                    self.pass(h, out);
-                }
-                if let Some(l) = &mut self.line {
-                    l.0 = l.0.min(low);
-                }
+            // Nothing was lost: the late blocks go through together, up
+            // to one that rises again, which is judged from the lowest
+            // offset they reached, not from a late block's.
+            let mut low = first_off;
+            while let Some(h) = rest.next_if(|h| h.block().is_none_or(|b| b.0 - low < MIN_GAP_S)) {
+                low = h.block().map_or(low, |b| b.0.min(low));
+                self.pass(h, out);
+            }
+            if let Some(l) = &mut self.line {
+                l.0 = l.0.min(low);
             }
         }
         for h in rest {
