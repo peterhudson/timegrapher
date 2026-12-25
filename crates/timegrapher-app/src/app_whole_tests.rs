@@ -714,6 +714,14 @@ fn upright_both_ways(dir: &Path) -> [(Vec<timegrapher_core::confidence::Confiden
     };
     let whole = app.whole_take().expect("the whole take");
     assert_eq!(ses(&whole.m), ses(&row.expect("the last stop").measurement));
+    // So do the four of the six positions that are upright, in This Take.
+    let four: Vec<_> = (t.six.0.iter())
+        .filter_map(|r| Some((r, t.upright.0.iter().find(|u| u.position == r.position)?)))
+        .collect();
+    assert_eq!(four.len(), 4);
+    for (six, upright) in four {
+        assert_eq!(ses(&six.measurement), ses(&upright.measurement));
+    }
     // And so does the take as Compare With reads it.
     let compared =
         super::compare_take::table_of_take(dir, &m, app.entry_settings(&m)).expect("its table");
