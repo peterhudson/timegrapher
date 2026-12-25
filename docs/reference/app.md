@@ -2995,12 +2995,13 @@ while the window is drawn, and at once when the Watches folder or the
 stations change or Settings closes (#4036). While `settings.json` can't be
 written, the status bar says **Settings Not Saved…**, and why once clicked,
 until a save works (#4057).
-With the app open twice, each
-copy saves only what was changed in it, over what the other has saved
-since: of two changes to one setting, the last saved wins, and nothing
-else goes. The stations are kept one by one the same way, but where one
-was removed, or both copies added some, the list saved last wins. A copy
-shows what the other changed once it is opened again (#4027).
+With the app open twice, each copy saves only what was changed in it,
+over what the other has saved since: of two changes to one setting, the
+last saved wins, and nothing else goes. A switch of one microphone's,
+such as its whine filter, is a setting of its own, and so is each calibre
+in the short list. The stations are kept one by one the same way, but
+where one was removed, or both copies added some, the list saved last
+wins. A copy shows what the other changed once it is opened again (#4027).
 
 **Log and crash records.** The app writes a log, `logs/timegrapher.log`, in
 the timegrapher settings folder (`~/.config/timegrapher` on Linux,
@@ -3922,7 +3923,7 @@ refused. The status bar reads "This sound can't be saved…", and a click
 on it shows the reason under that line: "Its earlier part was kept only
 in its take, and the take no longer holds it." Stop then doesn't read the
 rest as if it were the whole take: the cards and the strip keep the
-figures heard while listening, and the message says so and why (#4112).
+figures heard while listening (#4112).
 The sound since is never
 thrown away then, whatever is answered: it is kept for the next start to
 offer back, and the question before it goes says so, and which folder to put

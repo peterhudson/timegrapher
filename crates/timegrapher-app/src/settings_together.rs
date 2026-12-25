@@ -3,6 +3,7 @@
 //! wipes the other's. Of two changes to one setting, the last saved wins.
 
 use crate::settings::{self, Settings, Whole};
+use serde_json::Value;
 use std::path::Path;
 
 /// What this copy of the app last read from the settings file or saved.
@@ -65,20 +66,39 @@ fn over(theirs: Settings, was: &Settings, ours: &Settings) -> Option<Settings> {
 
 fn value(s: &impl serde::Serialize) -> Option<Whole> {
     match serde_json::to_value(s) {
-        Ok(serde_json::Value::Object(v)) => Some(v),
+        Ok(Value::Object(v)) => Some(v),
         _ => None,
     }
 }
 
+/// The list of names `ours`, a switch each (the microphones whose whine is
+/// filtered, say), as it is with `theirs` too: what the other copy added to
+/// `was` or took out of it stays so. None where they are no such lists.
+fn names_over(theirs: &Value, was: &Value, ours: &Value) -> Option<Value> {
+    let names = |v: &Value| -> Option<Vec<String>> { serde_json::from_value(v.clone()).ok() };
+    let [theirs, was, mut ours] = [names(theirs)?, names(was)?, names(ours)?];
+    ours.retain(|n| theirs.contains(n) || !was.contains(n));
+    for n in theirs {
+        if !was.contains(&n) && !ours.contains(&n) {
+            ours.push(n);
+        }
+    }
+    Some(ours.into())
+}
+
 /// `theirs`, with each entry that differs between `was` and `ours` as
-/// `ours` has it, or out where it has none.
+/// `ours` has it, or out where it has none; a list of names, name by name.
 fn changed_over(mut theirs: Whole, was: &Whole, ours: &Whole) -> Whole {
     let differs = |k: &str| was.get(k) != ours.get(k);
     let layout = LAYOUT.iter().any(|k| differs(k));
     for k in was.keys().chain(ours.keys()) {
         if differs(k) || layout && LAYOUT.contains(&k.as_str()) {
             match ours.get(k) {
-                Some(v) => theirs.insert(k.clone(), v.clone()),
+                Some(v) => {
+                    let names = (theirs.get(k).zip(was.get(k)))
+                        .and_then(|(theirs, was)| names_over(theirs, was, v));
+                    theirs.insert(k.clone(), names.unwrap_or_else(|| v.clone()))
+                }
                 None => theirs.remove(k),
             };
         }
@@ -196,6 +216,27 @@ mod tests {
         a.save();
         b.save();
         assert_eq!((kept(&f).library, kept(&f).no_beat_stop_min), (None, 7));
+        let _ = std::fs::remove_dir_all(f.parent().unwrap());
+    }
+
+    /// A list of names is kept name by name: whine filtered for one
+    /// microphone in each copy is filtered for both, and turned off in one
+    /// it stays off (Felix 92 on #4130).
+    #[test]
+    fn each_name_in_a_list_is_kept() {
+        let f = file("names");
+        let mut a = Copy::opened(&f);
+        a.s.usb_whine_on = vec!["one".into()];
+        a.save();
+        let [mut a, mut b] = [(); 2].map(|()| Copy::opened(&f));
+        a.s.usb_whine_on.push("bench".into());
+        a.save();
+        b.s.usb_whine_on = vec!["two".into()];
+        b.save();
+        a.save();
+        let mut on = kept(&f).usb_whine_on;
+        on.sort();
+        assert_eq!(on, ["bench", "two"]);
         let _ = std::fs::remove_dir_all(f.parent().unwrap());
     }
 
