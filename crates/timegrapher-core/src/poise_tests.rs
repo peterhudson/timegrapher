@@ -955,6 +955,24 @@ fn the_wave_shows_from_five_angles_with_no_gap_over_180() {
     assert!(!covers(&[]));
 }
 
+/// Recordings that each hold a ±'s readings, one stop too short: the words
+/// are the stop's, not a recording said to hold 40 of the 30 (#2963).
+#[test]
+fn a_short_stop_in_a_full_recording_is_said_to_be_the_short_one() {
+    let pool = ShortPool {
+        values: 40,
+        needed: 30,
+        stops: 8,
+        share: 4,
+        stop_s: 85.0,
+        fewest: 2,
+        reason: crate::confidence::NoPm::TooFew,
+    };
+    let said = pool.text();
+    assert!(said.contains("as few as 2 at one position"), "{said}");
+    assert!(!said.contains("recording"), "{said}");
+}
+
 /// The stops go evenly round with every gap an even share of the dial, a
 /// stand's read-back at both its ends allowed for; a stop read twice is
 /// one, and a stop missing leaves them uneven (#2126).
