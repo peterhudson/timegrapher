@@ -1408,7 +1408,9 @@ positions test:
   "Settling, 1 s", never "Not marked". A position already read keeps its
   figures; only its Duration counts down. A 45° stop is listed from its
   mark. Stopped or opened there is no countdown, and a guided test's row
-  keeps its own "Settling…" (#2966).
+  keeps its own "Settling…" (#2966). While the stand still turns, or is held
+  by the E-STOP, the row shows the whole Settle and its hover says the
+  settle isn't counted yet (core `measure::SETTLE_NOT_COUNTED`, #3975).
 - **A run turned through positions on a stand** settles after each turn as
   a move does, the first turn from Start Test too (#3484, #3720): from the
   turn's start to the end of the Settle the

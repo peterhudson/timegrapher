@@ -612,11 +612,19 @@ impl TimegrapherApp {
     pub(super) fn free_marks(&self, t: &guided::FreeTable) -> guided::FreeMarks {
         guided::FreeMarks {
             settling: self.row_settle(t),
+            uncounted: self.settle_uncounted(),
             ended: self.rows_ended_in_settle(),
             settle_s: self.bench.session.settle_len(),
             stand_notes: self.bench.take.stand_notes.clone(),
             opened_test: self.opened_test(),
         }
+    }
+
+    /// Whether a settle isn't counted down yet: the stand is held by the
+    /// E-STOP, or the card's still turns the watch.
+    fn settle_uncounted(&self) -> bool {
+        let test = &self.bench.test;
+        test.e_stop_from.is_some() || test.card_turn.is_some()
     }
 
     /// The position the watch settles in while listening with no guided
@@ -645,9 +653,9 @@ impl TimegrapherApp {
         if let Some(left) = self.settle_count().filter(|_| held.is_none()) {
             // Held, or the stand turning, the whole Settle is to come: no
             // count that starts again and again (#3460).
-            let test = &self.bench.test;
-            let masked = test.e_stop_from.is_some() || test.card_turn.is_some();
-            let whole = masked.then(|| self.bench.session.settle_len());
+            let whole = self
+                .settle_uncounted()
+                .then(|| self.bench.session.settle_len());
             return Some((p, whole.unwrap_or(left)));
         }
         let (from, to) = match visits {
