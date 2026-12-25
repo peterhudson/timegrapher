@@ -1244,3 +1244,28 @@ fn a_no_watch_verdict_near_the_floor_is_not_a_beat_being_found() {
         }
     }
 }
+
+/// A watch whose one side is about 10 dB quieter keeps its live rate: the
+/// few beats heard of that side fall on some places more than on others by
+/// chance, and say nothing against the side that holds every place (#4031).
+#[test]
+fn a_quiet_side_does_not_take_the_rate_away() {
+    for (quiet, seed) in [(0.3, 3), (0.35, 2)] {
+        let mut cfg = SynthConfig {
+            bph: 21_600,
+            duration_s: 60.0,
+            snr_db: 30.0,
+            seed,
+            ..Default::default()
+        };
+        cfg.odd_gains = Some(cfg.sounds.each_ref().map(|s| s.gain * quiet));
+        let x = generate(&cfg, |_| 280.0, |_| 0.0);
+        let mut lost = Vec::new();
+        listen_with(&x.samples, x.sample_rate, None, &mut |live, t| {
+            if t > 10.5 && live.reading(10.0).rate_s_per_day.is_none() {
+                lost.push(t);
+            }
+        });
+        assert!(lost.is_empty(), "{quiet}: no rate at {lost:?} s");
+    }
+}

@@ -51,7 +51,8 @@ pub const SHORT_BY_SD: f64 = 2.5;
 /// second beside a watch at the rate read at, as a clock on the bench,
 /// could empty there: it falls at one place of a cycle of 2 to 5 on one
 /// side, which at 14,400 bph is half a cycle of 2 and 2 of a cycle of 4
-/// (Vernon 183 on #2904). A side
+/// (Vernon 183 on #2904). One side alone does not speak against a side
+/// that holds every place (Norm 268 on #4031). A side
 /// skips a place where that place
 /// both weighs under [`PLACE_WEIGHT_SHARE`] of the heaviest place, and
 /// holds fewer good beats ([`Beat::is_good`]) than the fullest place by
@@ -87,7 +88,11 @@ fn skips(held: &impl Places, beats: &[Beat]) -> Option<bool> {
             .iter()
             .any(|&(n, c)| 2 * n >= places(c) && n > ticks(c))
     };
-    Some(skips(0) && skips(1) || alone(0) || alone(1))
+    // Of a quiet side only a few beats are heard, and those fall on some
+    // places more than on others by chance. They say nothing against a
+    // side that holds every place (#4031).
+    let full = |s: usize| enough(held, s) && !skips(s);
+    Some(skips(0) && skips(1) || alone(0) && !full(1) || alone(1) && !full(0))
 }
 
 /// Whether the beats of `beats` from `from_s` on are known to fall on
@@ -104,11 +109,17 @@ pub fn holds_every_place(beats: &[Beat], from_s: f64) -> bool {
 /// The one rule of [`holds_every_place`] on the good beats `held` of
 /// `beats`; None as [`skips`] gives it.
 fn holds(held: &impl Places, beats: &[Beat]) -> Option<bool> {
-    let least = LEAST_BEATS_PER_PLACE.saturating_mul(places(LONGEST_CYCLE));
-    if (0..2).any(|side| good_in(held, side, LONGEST_CYCLE) < least) {
+    if (0..2).any(|side| !enough(held, side)) {
         return Some(false);
     }
     skips(held, beats).map(|skips| !skips)
+}
+
+/// Whether `side` holds enough good beats to judge every cycle:
+/// [`LEAST_BEATS_PER_PLACE`] per place at [`LONGEST_CYCLE`].
+fn enough(held: &impl Places, side: usize) -> bool {
+    good_in(held, side, LONGEST_CYCLE)
+        >= LEAST_BEATS_PER_PLACE.saturating_mul(places(LONGEST_CYCLE))
 }
 
 /// How many places of a `cycle` of oscillations a sound once a second,
@@ -496,7 +507,8 @@ mod tests {
     /// 1 s and one of 2 is 0.5 s; at 14,400, 1 s and 2 s; at 18,000 a
     /// cycle of 5 is 2 s; a 14,400 watch 2,000 s/d off lasts no whole
     /// second (999 s/d off still does). So at 14,400 one side skipping half a cycle of 2 or 4,
-    /// where such a sound falls, skips nothing; at 28,800 it does.
+    /// where such a sound falls, skips nothing; at 28,800 it does. The
+    /// other side is empty: one that holds every place outweighs it (#4031).
     #[test]
     fn a_sound_once_a_second_empties_only_its_own_places() {
         let at = |bph: f64, rate: f64| -> Vec<Beat> {
@@ -519,11 +531,16 @@ mod tests {
         let half_of_two = |bph: f64| -> Vec<Beat> {
             at(bph, 0.0)
                 .into_iter()
-                .filter(|b| b.index.rem_euclid(2) == 1 || b.index.div_euclid(2).rem_euclid(2) != 0)
+                .filter(|b| b.index.rem_euclid(4) == 2)
                 .collect()
         };
         assert!(!skips_places(&half_of_two(14_400.0), 0.0));
         assert!(skips_places(&half_of_two(28_800.0), 0.0));
+        let beside_a_whole_side: Vec<Beat> = at(28_800.0, 0.0)
+            .into_iter()
+            .filter(|b| b.index.rem_euclid(4) != 0)
+            .collect();
+        assert!(!skips_places(&beside_a_whole_side, 0.0));
     }
 
     /// The 4:5 ratio, a cycle of 5 oscillations, is looked for; beats
@@ -553,6 +570,38 @@ mod tests {
         assert!(skips_places(&few(9), 0.0));
         assert!(skips_places(&few(7), 0.0));
         assert!(!skips_places(&few(6), 0.0));
+    }
+
+    /// The few beats heard of a quiet side, or many at some places only,
+    /// say nothing against a side that holds every place: 25 good beats
+    /// or more, none skipped (#4031). Against fewer they speak, and
+    /// against a side that skips a place itself.
+    #[test]
+    fn one_side_does_not_speak_against_a_side_that_holds_every_place() {
+        // `n` beats at every other oscillation of one side, and the
+        // first `other` of the other side's.
+        let two = |side: i64, n: i64, other: i64| -> Vec<Beat> {
+            let mut beats: Vec<Beat> = (0..n)
+                .map(|i| beat(4 * i + side, 1.0))
+                .chain((0..other).map(|i| beat(2 * i + 1 - side, 1.0)))
+                .collect();
+            beats.sort_by_key(|b| b.index);
+            beats
+        };
+        for side in [0, 1] {
+            for n in [7, 40] {
+                assert!(!skips_places(&two(side, n, 80), 0.0), "{side} {n}");
+                assert!(!skips_places(&two(side, n, 25), 0.0), "{side} {n}");
+                assert!(skips_places(&two(side, n, 24), 0.0), "{side} {n}");
+                assert!(skips_places(&two(side, n, 0), 0.0), "{side} {n}");
+                // A side that skips a place itself holds none too many.
+                let mut both = two(side, n, 80);
+                both.retain(|b| {
+                    b.index.rem_euclid(2) == side || b.index.div_euclid(2).rem_euclid(3) != 0
+                });
+                assert!(skips_places(&both, 0.0), "{side} {n}");
+            }
+        }
     }
 
     /// The answer kept up as beats come in is [`holds_every_place`]'s for
