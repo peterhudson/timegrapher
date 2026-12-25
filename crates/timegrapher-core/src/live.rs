@@ -254,6 +254,15 @@ pub struct LiveReading {
     /// `beat_error_unlock_ms`'s ±: the standard error of its 2 s windows
     /// in the averaging time, its noise borrowed as the amplitude's.
     pub beat_error_unlock_error_ms: Option<f64>,
+    /// How long before the reading's end its amplitude is read over,
+    /// seconds, where that is longer than the reading's own time: too few
+    /// of its own 2 s windows gave it ([`figures::LiveFigures`],
+    /// #3977). None otherwise. Not saved.
+    #[serde(skip)]
+    pub amplitude_over_s: Option<f64>,
+    /// [`Self::amplitude_over_s`] for the unlock beat error.
+    #[serde(skip)]
+    pub unlock_over_s: Option<f64>,
     /// What limits the readings, in `measure`'s order.
     pub caveats: Vec<Caveat>,
     /// Where the reading waits for its verdict
@@ -416,6 +425,8 @@ impl LiveReading {
             beat_error_unlock_ms: whole.beat_error_unlock_ms,
             beat_error_source: whole.beat_error_source,
             beat_error_unlock_error_ms: c.and_then(|c| c.beat_error.se),
+            amplitude_over_s: None,
+            unlock_over_s: None,
             jitter_us: whole.jitter_us,
             beats_used: whole.beats_fitted,
             span_s: whole.end_s - whole.start_s - whole.masked_s,
@@ -2936,6 +2947,7 @@ pub use kept_trend::keep_trend_point;
 mod numbering;
 pub use numbering::NumberingSeen;
 mod by_timing;
+mod figures;
 mod heard;
 mod read_again;
 mod rebuild;
@@ -2944,6 +2956,8 @@ pub(crate) use by_timing::{held_guess, number_peaks, pass_span, timing_heard_rat
 mod unheard;
 pub use unheard::{heard_seconds, heard_spans, in_spans, spans_outside, unheard_spans};
 
+#[cfg(test)]
+mod few_windows_tests;
 #[cfg(test)]
 mod glitch_tests;
 #[cfg(test)]

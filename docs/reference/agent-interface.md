@@ -1018,7 +1018,9 @@ range (core `input_domain::LIFT_RANGE_DEG`, which the app's lift fields use too)
   8, 10, 12, 20, 30 or 60 seconds (core `live::AVERAGES`), as is MCP's
   `average_s`. As in the app, under 10 s the amplitude and unlock beat
   error columns are read over the last 10 s, and the rate and drop beat
-  error over the average chosen (#1951).
+  error over the average chosen (#1951). A row whose amplitude or unlock
+  was found in fewer than 60% of its 2 s windows reads that figure over the
+  last minute, and gives none from fewer than 3 windows (#3977).
   The columns of `--beats`, `--windows` and `--trend`, `quality` and
   `heard` among them, are in the watchmaker skill's
   [CLI reference](../../skills/watchmaker/references/cli-reference.md#analyze).

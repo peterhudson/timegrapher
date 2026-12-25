@@ -990,7 +990,11 @@ ending at the strip's newest edge. The strip's own label says when
 the status bar stays live. Under 10 s, amplitude and the unlock beat error
 are read over the last 10 s instead, since a shorter span holds too few
 lift readings; rate and the drop beat error keep the time chosen, and the
-Amplitude and Beat Error hovers say so (#1951). The big amplitude is the average of the two
+Amplitude and Beat Error hovers say so (#1951). Where fewer than 60% of
+those 2 s windows found the amplitude or the unlock, that figure is read
+over the last minute instead, or since the latest break or mask, its hover
+saying how far back; where fewer than 3 of those found it, it isn't shown,
+and the beat error is the drop's (#3977). The big amplitude is the average of the two
 swings, in whole degrees, with a ± figure: the standard error of the
 median of its 2 s windows, estimated from successive window differences
 and widened for the windows' lag-one correlation.

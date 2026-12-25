@@ -919,7 +919,9 @@ pub fn unlock_inconsistent(wins: &[&AmplitudeWindow], turned: bool) -> bool {
 /// window figure's coverage is read against; counted on true time, a
 /// window on the stretch's edge was used but not possible (#3938).
 pub fn window_cells(holes: &Cuts, duration_s: f64, part: f64, from_s: f64, to_s: f64) -> usize {
-    crate::clean::nominal_windows(0.0, duration_s, part, part)
+    // From the last cell that may start before the stretch: a trend asks
+    // for thousands of short stretches of a long take.
+    crate::clean::nominal_windows((from_s - part).max(0.0), duration_s, part, part)
         .filter(|&(a, b)| window_span_in(a, b, from_s, to_s))
         .filter(|&(a, b)| holes.clear(holes.true_time(a), holes.true_time(b)))
         .count()
@@ -1642,7 +1644,7 @@ pub(crate) fn measure_reading_joined(
 /// figure after [`floor_figures`] of `cells` nominal windows, and only on
 /// a reading with figures (`read`: a watch heard, no verdict awaited),
 /// in place of the assessment's (Norm 60, Vernon 123 on #2625). The one
-/// call a saved take's reading and `analyze` share.
+/// call a live reading, a saved take's and `analyze` share.
 pub fn say_out_of_range_floored(
     caveats: &mut Vec<crate::measure::Caveat>,
     wins: &[&AmplitudeWindow],

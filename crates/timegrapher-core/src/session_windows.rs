@@ -51,9 +51,8 @@ pub const RATE_FIRST_REACH_S: f64 = RATE_SE_MIN_S;
 /// How far borrowing of the amplitude's windows first reaches, saved or
 /// live, s: 600 s, ten times the minute their 30 values of 2 s need, so a
 /// take whose unlock is often missed is still found in one reach.
-pub const AMPLITUDE_FIRST_REACH_S: f64 = crate::confidence::MIN_NOISE_VALUES as f64
-    * crate::distribution::STRETCH_S
-    * AMPLITUDE_REACH_MARGIN;
+pub const AMPLITUDE_FIRST_REACH_S: f64 =
+    crate::measure::FEW_WINDOWS_SPAN_S * AMPLITUDE_REACH_MARGIN;
 /// [`AMPLITUDE_FIRST_REACH_S`] over the time its values need.
 const AMPLITUDE_REACH_MARGIN: f64 = 10.0;
 
