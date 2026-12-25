@@ -567,58 +567,58 @@ impl TimegrapherApp {
             egui::Popup::menu(&button)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
                 .show(|ui| {
-                    // Each item on one line, the menu as wide as its
-                    // longest: a watch's name broke at its hyphen (#2129).
-                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                    if changes {
-                        if ui
-                            .button("Save Changes")
-                            .on_hover_text(SAVE_MARKS_HINT)
-                            .clicked()
-                        {
-                            marks = true;
+                    theme::long_menu(ui, |ui| {
+                        if changes {
+                            if ui
+                                .button("Save Changes")
+                                .on_hover_text(SAVE_MARKS_HINT)
+                                .clicked()
+                            {
+                                marks = true;
+                            }
+                            // Only above an item: the menu never ends on a line.
+                            if into_unsorted || into_watch || can {
+                                ui.separator();
+                            }
                         }
-                        // Only above an item: the menu never ends on a line.
-                        if into_unsorted || into_watch || can {
+                        if into_unsorted {
+                            if ui
+                                .button("Unsorted Takes")
+                                .on_hover_text(
+                                    "Keep this in Unsorted Takes, in the Watches view, to file \
+                                     under a watch later",
+                                )
+                                .clicked()
+                            {
+                                unsorted = true;
+                            }
                             ui.separator();
                         }
-                    }
-                    if into_unsorted {
-                        if ui
-                            .button("Unsorted Takes")
-                            .on_hover_text(
-                                "Keep this in Unsorted Takes, in the Watches view, to file \
-                                 under a watch later",
-                            )
-                            .clicked()
-                        {
-                            unsorted = true;
+                        if into_watch {
+                            // A Quick Listen heard is kept in one and goes on.
+                            let keeps = !listening || self.bench.recording.quick_listen;
+                            let heard = (listening && self.bench.recording.quick_listen)
+                                .then_some(KEEP_HEARD_HINT);
+                            let (at, add) = (&mut picked, &mut new);
+                            save_menu_watches(ui, &watches, keeps, heard, can, at, add);
                         }
-                        ui.separator();
-                    }
-                    if into_watch {
-                        // A Quick Listen heard is kept in one and goes on.
-                        let keeps = !listening || self.bench.recording.quick_listen;
-                        let heard = (listening && self.bench.recording.quick_listen)
-                            .then_some(KEEP_HEARD_HINT);
-                        save_menu_watches(ui, &watches, keeps, heard, can, &mut picked, &mut new);
-                    }
-                    if let Some(place) = &recording_in {
-                        saving_to(ui, place);
-                    }
-                    if can
-                        && recording_in.is_none()
-                        && ui
-                            .button(if saved {
-                                "Save Again"
-                            } else {
-                                "Save in a Folder…"
-                            })
-                            .on_hover_text(SAVE_HINT)
-                            .clicked()
-                    {
-                        folder = true;
-                    }
+                        if let Some(place) = &recording_in {
+                            saving_to(ui, place);
+                        }
+                        if can
+                            && recording_in.is_none()
+                            && ui
+                                .button(if saved {
+                                    "Save Again"
+                                } else {
+                                    "Save in a Folder…"
+                                })
+                                .on_hover_text(SAVE_HINT)
+                                .clicked()
+                        {
+                            folder = true;
+                        }
+                    });
                 });
             save_icon_hover(button, recording_in.as_deref())
                 .on_disabled_hover_text("Nothing to save yet, or a save is under way");
