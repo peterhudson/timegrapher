@@ -388,8 +388,8 @@ fn analyse_figures(
     // Slices for the overview: about 400 over the run, 10 s to 10 min each.
     // A slice that is not whole (reaching into a gap, or with 2 s or more
     // without beats) holds part of its span only and reads nothing. A rate
-    // stops at the run's cuts, as every rate does: no beat count is sure
-    // across one (#4016).
+    // stops at the cuts between its own beats, as `session` reads the same
+    // stretch: no beat count is sure across one (#4016).
     let slice_s = timing::slice_s(duration);
     let mut slices = Vec::new();
     let mut s = 0.0;
@@ -401,14 +401,15 @@ fn analyse_figures(
             bi += 1;
         }
         let whole = holes.whole(&beats, s, e, amp_w);
-        let inside = |c: &f64| beats[b0].time < *c && *c < e;
-        let stops: Vec<f64> = match whole {
-            true => cuts.iter().copied().filter(inside).collect(),
-            false => Vec::new(),
-        };
+        let heard = &beats[b0..bi];
+        let mut stops = Vec::new();
+        if whole {
+            stops = holes.fit_cuts(heard);
+            stops.retain(|c| heard[0].time < *c && *c < e);
+        }
         // Nor does one whose beats read span too little of it (#2833).
-        let w = (whole && timing::rests_on_enough(&beats[b0..bi], &stops, slice_s))
-            .then(|| timing::fit_pieces(&beats[b0..bi], log.bph, &stops))
+        let w = (whole && timing::rests_on_enough(heard, &stops, slice_s))
+            .then(|| timing::fit_pieces(heard, log.bph, &stops))
             .flatten();
         let mut amps = Vec::new();
         while ai < at.len() && at[ai] < e {
