@@ -192,33 +192,42 @@ impl LiveAnalyzer {
     /// that is heard at one rate leaves out as a mask is (Norm on #3450).
     /// An opened take's log names its own ([`Self::log_other_rates`]).
     pub fn other_rate_spans(&self) -> Vec<(f64, f64)> {
-        let mut stretches = self.rate_stretches();
-        let Some((.., held)) = stretches.pop() else {
-            return Vec::new();
-        };
-        (stretches.into_iter())
-            .filter(|s| s.2 != held)
-            .map(|(a, b, _)| (a.max(0.0), b))
+        let held = self.rate_stretches().last().map(|s| s.2);
+        held.map_or_else(Vec::new, |bph| self.spans_not_at(bph))
+    }
+
+    /// The stretches heard at another beat rate than `bph`, start and end
+    /// in seconds: their beats are numbered at that rate, so a reading at
+    /// `bph` across one is thousands of s/d off (#4081).
+    pub fn spans_not_at(&self, bph: u32) -> Vec<(f64, f64)> {
+        (self.rate_stretches().into_iter())
+            .filter(|s| s.2 != bph)
+            .map(|(a, b, _)| (a.max(0.0), b.min(self.duration_s())))
             .collect()
     }
 
     /// The amplitude windows kept, read again at a lift angle changed from
     /// `old` ([`amplitude::relift`]): each stretch at one beat rate at its
     /// own watch's period, a swing being two beats of it (#2228, #3450).
-    pub(super) fn relift_windows(&mut self, old: f64, lift_deg: f64) {
+    /// Returns that swing, seconds, of the watch heard now, the last
+    /// stretch's: fitted over its every beat, so not fitted again (#3572).
+    pub(super) fn relift_windows(&mut self, old: f64, lift_deg: f64) -> Option<f64> {
         let mut stretches = self.rate_stretches();
         if stretches.is_empty() {
             let all = |b| (f64::NEG_INFINITY, f64::INFINITY, b);
             stretches.extend(self.numbered_bph().map(all));
         }
         let escapement = self.cfg.analysis.amplitude.escapement;
+        let mut last = None;
         for (from, to, bph) in stretches {
             let a = self.beats.partition_point(|b| b.time < from);
             let z = self.beats.partition_point(|b| b.time < to);
             let osc_period_s = 2.0 * crate::timing::own_beat_period_s(&self.beats[a..z], bph);
             let wins = self.windows_in((from, to));
             amplitude::relift(&mut self.amp[wins], osc_period_s, old, lift_deg, escapement);
+            last = Some(osc_period_s);
         }
+        last
     }
 
     /// The amplitude windows of the stretch at one beat rate `from` to `to`

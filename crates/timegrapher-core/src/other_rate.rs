@@ -119,7 +119,8 @@ fn told_apart(n: u32, bph: u32) -> bool {
 ///
 /// Live's passes, which find the other rate, cost far more than reading at
 /// it. So they listen to a piece at a time until a watch is found, and on
-/// only where it isn't heard (#3766).
+/// only where it isn't heard (#3766), the rest of its own piece too
+/// ([`Piece::after`]).
 pub(crate) fn find(
     read: &Read,
     cfg: &StreamConfig,
@@ -154,8 +155,9 @@ pub(crate) fn find(
             };
             let since_s = since as f64 / fs;
             // The end of a watch already found, locked on to again.
-            let again = |o: &OtherRate| o.bph == bph && (o.from_s..o.to_s).contains(&since_s);
-            if out.iter().any(again) {
+            let again = |o: &OtherRate| o.bph == bph && o.from_s <= since_s && since < o.end(fs);
+            if let Some(o) = out.iter().find(|o| again(o)) {
+                left.extend(p.after(o, fs));
                 continue;
             }
             let to = heard_to(&all, p, bph);
@@ -169,6 +171,7 @@ pub(crate) fn find(
             };
             if out.iter().all(|x| follows(x, &o) || follows(&o, x)) {
                 left.retain(|p| !p.within(&o, fs));
+                left.extend(p.after(&o, fs));
                 out.push(o);
                 at_once = 1;
             }
@@ -180,6 +183,13 @@ pub(crate) fn find(
         out[i - 1].to_s = out[i - 1].to_s.min(out[i].from_s);
     }
     Ok(out)
+}
+
+impl OtherRate {
+    /// The first sample past it.
+    fn end(&self, fs: f64) -> usize {
+        (self.to_s * fs).ceil() as usize
+    }
 }
 
 /// Whether the watch `two` is one put on after `one`, whose end can be read
@@ -207,6 +217,17 @@ struct Piece {
 }
 
 impl Piece {
+    /// This piece listened to from the end of `o` on, where
+    /// [`SHORT_SPAN_S`] or more is left: another watch can follow it there
+    /// (Norm on #4100). It keeps its `from`, which [`heard_to`] finds its run
+    /// by. A lock past that end is not `o`'s, so the search comes to its end.
+    fn after(&self, o: &OtherRate, fs: f64) -> Option<Piece> {
+        let mut left = self.clone();
+        left.listen.0 = o.end(fs);
+        let left_s = left.listen.1 as f64 / fs - o.to_s;
+        (left_s >= SHORT_SPAN_S).then_some(left)
+    }
+
     /// Whether `o` leaves no part of it long enough to name.
     fn within(&self, o: &OtherRate, fs: f64) -> bool {
         let (from, to) = (self.from as f64 / fs, self.to as f64 / fs);

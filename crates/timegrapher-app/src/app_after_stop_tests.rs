@@ -326,6 +326,134 @@ fn guided_rates(app: &TimegrapherApp) -> Vec<f64> {
         .collect()
 }
 
+/// A finished test kept by Save Analysis Only is read again from what that
+/// kept, as `timegrapher session` reads the folder: its table and the
+/// results in the folder are the folder's own, not the listening's
+/// (#2070). Saved in full after, it is read again from the sound.
+#[test]
+fn a_test_kept_as_its_analysis_is_read_again_from_it() {
+    let base = base("kept");
+    let mut app = guided_stopped(&base, guided::Test::new());
+    let landed = |app: &mut TimegrapherApp| {
+        assert!(app.bench.results.bg.test_read.is_some(), "reading");
+        let t = std::time::Instant::now();
+        while app.bench.results.bg.test_read.is_some() {
+            app.poll();
+            assert!(t.elapsed().as_secs() < 120, "still reading");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let test = app.bench.test.guided.as_ref().unwrap();
+        assert_eq!(test.saved_read, guided::SavedRead::Read);
+        assert_eq!(test.saved_read_note(), None);
+        test.readings.clone().expect("finished")
+    };
+    let as_session =
+        |app: &TimegrapherApp, dir: &Path, table: &[timegrapher_core::session::Reading]| {
+            let (m, _) = read_manifest(dir).unwrap().unwrap();
+            let read = test_read::read_saved(dir, &m, &app.entry_settings(&m)).unwrap();
+            assert_eq!((table.len(), read.len()), (2, 2));
+            for (r, (_, _, m)) in table.iter().zip(read) {
+                let value = |m| serde_json::to_value(m).unwrap();
+                assert_eq!(value(&r.measurement), value(&m), "{}", r.label);
+            }
+            let file = std::fs::read_to_string(dir.join(guided::RESULTS_FILE)).unwrap();
+            assert!(!file.contains("listened"), "{file}");
+        };
+    let keep = |app: &mut TimegrapherApp, parent: &Path| {
+        app.start_analysis_save(parent);
+        while app.bench.keeping.analysis_save.is_some() {
+            app.poll_analysis_save();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let table = landed(app);
+        let (kept, _) = app.bench.keeping.analysis_kept_to.clone().expect("kept");
+        as_session(app, &kept, &table);
+    };
+    keep(&mut app, &base);
+    // As where the kept analysis couldn't be read: the sound still is.
+    let test = app.bench.test.guided.as_mut().unwrap();
+    test.saved_read = guided::SavedRead::Failed("gone".into());
+    app.save_into(&base.join("full"));
+    app.wait_for_save();
+    let table = landed(&mut app);
+    let full = app.bench.session.saved_to().expect("saved").to_path_buf();
+    as_session(&app, &full, &table);
+    // Masked since and kept again: the take saved keeps its own results.
+    let results = full.join(guided::RESULTS_FILE);
+    let was = std::fs::read_to_string(&results).unwrap();
+    app.set_masked(vec![(20.0, 24.0)]);
+    keep(&mut app, &base.join("masked"));
+    assert_eq!(std::fs::read_to_string(&results).unwrap(), was);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Wait for the analysis asked for to be written, but not for the test to
+/// be read again from it: where it is.
+fn analysis_kept(app: &mut TimegrapherApp, parent: &Path) -> PathBuf {
+    app.start_analysis_save(parent);
+    while app.bench.keeping.analysis_save.is_some() {
+        app.poll_analysis_save();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let (kept, _) = app.bench.keeping.analysis_kept_to.clone().expect("kept");
+    kept
+}
+
+/// Wait for the finished test to be read again.
+fn test_read_again(app: &mut TimegrapherApp) {
+    let t = std::time::Instant::now();
+    while app.bench.results.bg.test_read.is_some() {
+        app.poll();
+        assert!(t.elapsed().as_secs() < 120, "still reading");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// A kept analysis moved while its test is read again from it: the take
+/// saved in full keeps its own results (#2070).
+#[test]
+fn a_kept_analysis_moved_while_read_leaves_the_takes_results() {
+    let base = base("kept-moved");
+    let mut app = guided_stopped(&base, guided::Test::new());
+    app.save_into(&base.join("full"));
+    app.wait_for_save();
+    test_read_again(&mut app);
+    let full = app.bench.session.saved_to().expect("saved").to_path_buf();
+    let results = full.join(guided::RESULTS_FILE);
+    let was = std::fs::read_to_string(&results).unwrap();
+    app.set_masked(Vec::from([(20.0, 24.0)]));
+    let kept = analysis_kept(&mut app, &base.join("masked"));
+    assert!(app.bench.results.bg.test_read.is_some(), "reading");
+    std::fs::rename(&kept, base.join("moved")).unwrap();
+    test_read_again(&mut app);
+    assert_eq!(std::fs::read_to_string(&results).unwrap(), was);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A test read from its sound stays so: its analysis kept after, and the
+/// take saved again, start no reading (#2070).
+#[test]
+fn a_test_read_from_its_sound_is_not_read_again_for_a_kept_analysis() {
+    let base = base("kept-after");
+    let mut app = guided_stopped(&base, guided::Test::new());
+    app.save_into(&base.join("full"));
+    app.wait_for_save();
+    // Still being read from the sound: the analysis kept doesn't take over.
+    analysis_kept(&mut app, &base.join("early"));
+    test_read_again(&mut app);
+    let results = |app: &TimegrapherApp| {
+        let full = app.bench.session.saved_to().expect("saved");
+        std::fs::read_to_string(full.join(guided::RESULTS_FILE)).unwrap()
+    };
+    assert!(!results(&app).contains("listened"), "{}", results(&app));
+    analysis_kept(&mut app, &base.join("late"));
+    assert!(app.bench.results.bg.test_read.is_none(), "kept after");
+    app.save_into(&base.join("full"));
+    app.wait_for_save();
+    assert!(app.bench.results.bg.test_read.is_none(), "saved again");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A guided test stopped part way on a card 100 ppm fast: from Stop on its
 /// table is on the card's clock, as the Rate card is, before its take is
 /// saved, once read again from it, and after a mask changed since (#3885).

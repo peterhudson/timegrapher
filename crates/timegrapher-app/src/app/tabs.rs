@@ -128,7 +128,7 @@ pub(super) enum TakePick {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct TabOf {
     pub(super) station: usize,
-    take: Option<String>,
+    pub(super) take: Option<String>,
 }
 
 impl TimegrapherApp {
@@ -740,7 +740,8 @@ impl TimegrapherApp {
     /// on it) goes. That is an open that failed or was called off, or a
     /// take let go later: New Session, another watch picked, the take
     /// deleted or kept elsewhere (Vernon 259, Walter 192), or Stop while
-    /// it is read, which keeps nothing of a read whole. One that never
+    /// it is read, which keeps nothing of a read whole. One whose take was
+    /// shown and then failed to be read again stays (#4061). One that never
     /// showed its take brings back the tab and view shown before it; any
     /// other closes as × closes it, and the tab on show stays. Each frame,
     /// for every bench.
@@ -749,7 +750,10 @@ impl TimegrapherApp {
             let b = self.bench_at(i);
             let k = &b.keeping;
             let asked = i == self.shown_at && self.confirm.is_some();
+            // Shown before, it waits for a beat rate that reads it (#4061).
+            let waits = b.back_to.is_none() && b.take_not_read().is_some();
             b.take_only
+                && !waits
                 && b.take_on_show().is_none()
                 && b.recording.batch.is_none()
                 && b.test.run_down.is_none()
@@ -897,11 +901,8 @@ impl TimegrapherApp {
         // keeping its analysis alone as Stop Test does (#3896).
         if self.plan_running() {
             self.stop_plan();
-        } else if self.kept_running() && self.running() {
-            self.stop_listening();
-            if self.bench.test.test_keep.take().is_some() {
-                self.save_reserve();
-            }
+        } else if self.running() {
+            self.kept_run_ends();
         }
         // One that couldn't be written is written again in a minute, so the
         // station stays until it is.

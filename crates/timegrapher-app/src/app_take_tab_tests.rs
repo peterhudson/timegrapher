@@ -2,6 +2,7 @@
 //! bench that shows the take and belongs to no station. Every way to
 //! listen refuses on it, and closing it keeps nothing for a station.
 
+use super::benches_tests::{closes, quit_answer};
 use super::tests::{painted_text, themed};
 use super::*;
 use crate::app::menus::MenuCommand;
@@ -300,6 +301,25 @@ fn a_take_tab_that_opened_stays() {
     app.take_tab_settled();
     assert_eq!(app.bench.back_to, None);
     assert_eq!((app.bench_count(), app.shown_at), (2, 1));
+}
+
+/// It stays too where a later read of its take fails, for a beat rate that
+/// reads it again (#4061).
+#[test]
+fn a_take_tab_whose_take_is_not_read_again_stays() {
+    let mut app = two();
+    let take = a_take("again", "Again");
+    app.open_take_tab(take.clone());
+    read_whole(&mut app);
+    app.take_tab_settled();
+    app.change_bph(Some(21_600));
+    app.bench.recording.batch.as_mut().expect("a read").rx = std::sync::mpsc::channel().1;
+    app.poll();
+    app.take_tab_settled();
+    assert_eq!((app.bench_count(), app.shown_at), (2, 1));
+    app.change_bph(Some(28_800));
+    read_whole(&mut app);
+    assert_eq!(app.take_on_show(), Some(take));
 }
 
 /// A take tab's refusal goes when another tab shows: it isn't true of a
@@ -942,4 +962,83 @@ fn a_take_tab_from_outside_takes_the_watch_clicked() {
     assert_eq!(app.watches_view.shown(), watches_view::Picked::UNSORTED);
     assert_eq!(app.watches_view.watch_open, Some(pepsi));
     assert_eq!(app.take_on_show(), Some(take), "its tab stays");
+}
+
+/// Two takes masked and not saved, each in a tab of its own, with
+/// the station's tab on show.
+fn two_changed(test: &str) -> (TimegrapherApp, [PathBuf; 2]) {
+    let mut app = two();
+    let takes = ["a", "b"].map(|t| a_take(&format!("{test}-{t}"), t));
+    for take in &takes {
+        app.open_take_tab(take.clone());
+        read_whole(&mut app);
+        app.mask(2.0, 4.0);
+    }
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    app.watches_view.view = View::Watches;
+    (app, takes)
+}
+
+fn has_mask(take: &Path) -> bool {
+    let text = std::fs::read_to_string(take.join("session.toml")).unwrap();
+    text.contains("masked")
+}
+
+/// #4091: Quit asks about each tab with changes in turn, showing it. Each
+/// answer is that tab's own.
+#[test]
+fn quit_asks_about_every_changed_take_in_turn() {
+    for (first, second) in [(true, false), (false, true)] {
+        let (mut app, [a, b]) = two_changed(&format!("quit-{first}"));
+        let press = |save| match save {
+            true => "Save",
+            false => "Quit Without Saving",
+        };
+        assert!(!closes(&mut app));
+        assert_eq!((app.shown_at, app.watches_view.view), (1, View::Bench));
+        assert!(!quit_answer(&mut app, press(first)), "B isn't asked yet");
+        assert_eq!(app.shown_at, 2);
+        assert!(quit_answer(&mut app, press(second)), "both answered");
+        assert!(closes(&mut app), "not asked again");
+        eframe::App::on_exit(&mut app, None);
+        assert_eq!([has_mask(&a), has_mask(&b)], [first, second]);
+    }
+}
+
+/// #4091: Cancel at the second question calls the Quit off: the first tab
+/// keeps its changes, and the next Quit asks about both again.
+#[test]
+fn cancel_at_the_second_question_forgets_the_first_answer() {
+    let (mut app, _) = two_changed("quit-cancel");
+    assert!(!closes(&mut app));
+    assert!(!quit_answer(&mut app, "Quit Without Saving"));
+    assert!(!quit_answer(&mut app, "Cancel"));
+    assert_eq!((app.confirm.clone(), app.may_close), (None, false));
+    for i in [1, 2] {
+        assert_eq!(app.with_bench(i, |a| a.marks_unsaved()), Some(true));
+    }
+    // The tab last shown is shown too when Watches is over it (Walter 297),
+    // and asked about again, answered before or not (Vernon 418).
+    for last in ["Cancel", "Quit Without Saving"] {
+        app.watches_view.view = View::Watches;
+        app.show_bench(2);
+        assert!(!closes(&mut app));
+        assert_eq!((app.shown_at, app.watches_view.view), (2, View::Bench));
+        assert!(!quit_answer(&mut app, "Quit Without Saving"), "asks again");
+        let quits = quit_answer(&mut app, last);
+        assert_eq!(quits, last != "Cancel", "asks again");
+    }
+}
+
+/// #4091: a position painted on a take not on show is asked about at Quit.
+#[test]
+fn quit_asks_about_a_position_painted_on_another_tab() {
+    let mut app = two();
+    app.open_take_tab(a_take("quit-paint", "Painted"));
+    read_whole(&mut app);
+    app.bench.take.brush = Some(Position::CrownLeft);
+    app.paint_position(6.0, 12.0);
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    assert!(!closes(&mut app));
+    assert_eq!(app.shown_at, 1);
 }

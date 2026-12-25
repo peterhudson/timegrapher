@@ -113,11 +113,17 @@ fn kept_input_by<'a>(
     kept: &str,
     key: impl Fn(&str) -> String,
 ) -> Option<&'a InputDevice> {
-    (devices.iter().find(|d| d.id == kept)).or_else(|| {
-        kept.starts_with(USB_PREFIX)
-            .then(|| devices.iter().find(|d| key(&d.id) == kept))
-            .flatten()
-    })
+    devices.iter().find(|d| is_kept_by(&d.id, kept, &key))
+}
+
+/// Whether the input `id` is the one kept as `kept` ([`kept_input`]).
+#[cfg_attr(not(feature = "capture"), allow(dead_code))]
+pub(super) fn is_kept(id: &str, kept: &str) -> bool {
+    is_kept_by(id, kept, kept_id)
+}
+
+fn is_kept_by(id: &str, kept: &str, key: impl Fn(&str) -> String) -> bool {
+    id == kept || (kept.starts_with(USB_PREFIX) && key(id) == kept)
 }
 
 /// Whether the microphone kept as `kept` is surely the one listed in
@@ -125,7 +131,8 @@ fn kept_input_by<'a>(
 /// keep. Unsure where it is kept by a Linux card's name, in a `hw:` id or
 /// any other that names a card (`plughw:`, #3630), that finds a USB
 /// card now, or by a card's number (names of USB cards and all numbers
-/// follow plug order), while another input offered has its name, or
+/// follow plug order), while another input offered has its name or
+/// is a USB card whose name differs by its number alone (`Device_1`), or
 /// another station keeps a card, by name, number or USB port path,
 /// plugged in or not: that card may hold this one's name now (Norm 224
 /// on #3227). A built-in card kept by its name (`hw:CARD=PCH`) is sure. Unsure too where
@@ -155,13 +162,34 @@ fn kept_mic_sure_by(
         let by_number = card.bytes().all(|b| b.is_ascii_digit());
         // Only a `hw:` id has a USB port key, so the card is asked for by one.
         let usb = || key(&format!("alsa:hw:CARD={card},DEV=0")).starts_with(USB_PREFIX);
+        let twin = |o: &InputDevice| {
+            card_of(&o.id).is_some_and(|c| {
+                c != card
+                    && !by_number
+                    && card_stem(c) == card_stem(card)
+                    && key(&format!("alsa:hw:CARD={c},DEV=0")).starts_with(USB_PREFIX)
+            })
+        };
         (by_number || usb())
             && (named_twice(devices, &d.name)
+                || devices.iter().any(twin)
                 || others
                     .iter()
                     .any(|o| *o != kept && (card_of(o).is_some() || o.starts_with(USB_PREFIX))))
     });
     !shared && !by_card
+}
+
+/// What ALSA made a USB card's name from, the last word of its product's,
+/// without the number that tells it from others with that word: `Device`
+/// of `Device_1`. Cards of one stem, different models or not, have their
+/// names in plug order (#3835).
+fn card_stem(card: &str) -> &str {
+    let bare = card.trim_end_matches(|c: char| c.is_ascii_digit());
+    match bare.strip_suffix('_') {
+        Some(stem) if bare.len() < card.len() => stem,
+        _ => card,
+    }
 }
 
 /// Whether two inputs offered ([`super::choices`]) are named `name`. ALSA
@@ -254,6 +282,36 @@ mod tests {
                 key
             ));
         }
+        let _ = std::fs::remove_dir_all(&sys);
+    }
+
+    /// Two USB microphones of different models can have card names made
+    /// from one word, given in plug order: each is unsure, by any id that
+    /// names its card, while the other is listed (#3835).
+    #[test]
+    fn a_card_named_alike_of_another_model_leaves_it_unsure() {
+        let sys = sysfs(
+            "stems",
+            &[
+                (1, "Device", "1-2:1.0"),
+                (2, "Device_1", "1-3:1.0"),
+                (3, "Pro_2x2", "1-4:1.0"),
+            ],
+        );
+        let key = |id: &str| kept_id_in(&sys, id);
+        let devices = [
+            dev("alsa:hw:CARD=Device,DEV=0", PNP),
+            dev("alsa:hw:CARD=Pro_2x2,DEV=0", "Pro 2x2, USB Audio"),
+            dev("alsa:sysdefault:CARD=Device", "Default Audio Device"),
+            dev("alsa:hw:CARD=Device_1,DEV=0", "USB Audio Device, USB Audio"),
+        ];
+        let sure = |n: usize, id: &str| kept_mic_sure_by(&devices[..n], id, &[], key);
+        for id in ["alsa:hw:CARD=Device,DEV=0", "alsa:sysdefault:CARD=Device"] {
+            assert!(!sure(4, id), "{id}");
+            assert!(sure(3, id), "{id}: no other card of its name");
+        }
+        assert!(!sure(4, "alsa:hw:CARD=Device_1,DEV=0"));
+        assert!(sure(4, "alsa:hw:CARD=Pro_2x2,DEV=0"));
         let _ = std::fs::remove_dir_all(&sys);
     }
 

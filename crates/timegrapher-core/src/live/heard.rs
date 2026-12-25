@@ -297,7 +297,7 @@ impl LiveAnalyzer {
     /// its own beats, never live's own (#2731).
     pub(super) fn own_reading(&self, end_s: f64, average_s: f64, fit_span: bool) -> LiveReading {
         let window_from = end_s - average_s;
-        let masked_s = crate::session::masked_within(&self.masked, window_from, end_s);
+        let masked_s = crate::session::masked_within(&self.by_hand, window_from, end_s);
         let st = self.stretch_at(window_from, end_s);
         let (from, lo, hi, span_s) = (st.from, st.lo, st.hi, st.span_s);
         let holes = &st.holes;
@@ -349,10 +349,7 @@ impl LiveAnalyzer {
             (end_s, average_s, rate),
         );
         let mut caveats = assessment.caveats;
-        if stops_early(watch_heard, finding_beat, fit_waiting) {
-            let reason = NoWatchReason::StopsEarly;
-            measure::add(&mut caveats, Caveat::NoWatch { reason });
-        }
+        say_why_withheld(&mut caveats, watch_heard, finding_beat, fit_waiting);
         let beat_error_ms = sided(self.drop_for(fit, heard(figures.amplitude_deg), &mut caveats));
         let beat_error_unlock_ms = sided(figures.beat_error_unlock_ms);
         let beat_error_source =
@@ -498,8 +495,8 @@ impl LiveAnalyzer {
         }
     }
 
-    /// A reading's caveats of its window: the seconds masked in it, and
-    /// the rebuild's, where it kept its lock template.
+    /// A reading's caveats of its window: the seconds masked by hand in
+    /// it, and the rebuild's, where it kept its lock template.
     fn window_caveats(&self, caveats: &mut Vec<Caveat>, masked_s: f64, end_s: f64) {
         if masked_s > 0.0 {
             measure::add(caveats, Caveat::Masked { seconds: masked_s });
@@ -884,11 +881,39 @@ impl LiveAnalyzer {
     }
 }
 
-/// Whether a reading withheld by the fit-span rule is a watch lost early
-/// in its window, not a beat being found: no watch heard over it, with
+/// Takes the verdict of no watch out of the `caveats` of a reading that is
+/// finding the beat: that is a wait, never beside a verdict on the same
+/// sound (Norm 261, #3380). Two reasons are no such verdict, and are said:
+/// beats that came regularly in a run too short to read (Norm 261 on
+/// #3371), and places skipped at a set rate beside the rate the watch is
+/// heard at, which they are the reason for (Norm 142 on #2904).
+pub(super) fn drop_no_watch_verdict(caveats: &mut Vec<Caveat>) {
+    let other_rate = (caveats.iter()).any(|c| matches!(c, Caveat::SetRateDisagrees { .. }));
+    caveats.retain(|c| match c {
+        Caveat::NoWatch { reason } => {
+            reason.beats_were_regular() || (other_rate && *reason == NoWatchReason::SkipsPlaces)
+        }
+        _ => true,
+    });
+}
+
+/// Puts right why a reading with no watch heard gives no figures: none
+/// said where the beat is being found ([`drop_no_watch_verdict`]).
+/// Withheld by the fit-span rule with no beat being found, its watch was
+/// lost early in its window: no watch heard over it, with
 /// [`NoWatchReason::StopsEarly`] (Norm 261 on #3375).
-fn stops_early(watch_heard: bool, finding_beat: bool, fit_waiting: bool) -> bool {
-    fit_waiting && !watch_heard && !finding_beat
+fn say_why_withheld(
+    caveats: &mut Vec<Caveat>,
+    watch_heard: bool,
+    finding_beat: bool,
+    fit_waiting: bool,
+) {
+    if finding_beat {
+        drop_no_watch_verdict(caveats);
+    } else if fit_waiting && !watch_heard {
+        let reason = NoWatchReason::StopsEarly;
+        measure::add(caveats, Caveat::NoWatch { reason });
+    }
 }
 
 /// `r`, a stopped card's reading at a return shorter than a piece the fit

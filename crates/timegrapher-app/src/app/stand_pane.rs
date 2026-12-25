@@ -667,6 +667,11 @@ impl TimegrapherApp {
         }
     }
 
+    /// Whether the last Details read failed.
+    pub(super) fn stand_details_failed(&self) -> bool {
+        matches!(self.stands.details.got, Some((Err(_), _)))
+    }
+
     /// Whether stand `id` is turning now, its thread's checks reading it:
     /// a turn the E-STOP holds part way isn't.
     fn stand_turning(&self, id: &StandId) -> bool {
@@ -1000,10 +1005,14 @@ impl TimegrapherApp {
         }
         use position_card::StandDoing;
         let doing = self.stand_doing();
-        // Believed only where the app holds where it is, or turns it to.
-        let pose = self
-            .stand_pane_pose()
-            .filter(|_| matches!(doing, Some(StandDoing::Turning | StandDoing::Held)));
+        // Believed only where the app holds where it is, or turns it to;
+        // so too stopped by the E-STOP at rest in a position (#3661).
+        let believed = match doing {
+            Some(StandDoing::Turning | StandDoing::Held) => true,
+            Some(StandDoing::EStopped) => !self.stand_position_lost(doing),
+            _ => false,
+        };
+        let pose = self.stand_pane_pose().filter(|_| believed);
         let drawn = self.stand_drawn_at(doing, pose);
         if doing == Some(StandDoing::Turning) {
             ui.ctx().request_repaint_after(Duration::from_millis(50));

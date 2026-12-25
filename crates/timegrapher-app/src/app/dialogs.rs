@@ -8,18 +8,21 @@ pub(super) enum UpdateDialog {
     Available,
 }
 
+/// Why a take just stopped has no run to save yet.
+pub(super) const RUN_WAITS: &str = "The take is being read again at its new beat rate.";
+
 impl TimegrapherApp {
     /// The question before throwing away unsaved sound.
     pub(super) fn confirm_dialog(&mut self, ctx: &egui::Context) {
         let Some(what) = self.confirm.clone() else {
-            return;
+            return self.bench.keeping.no_wait = false;
         };
         // A save is being written (its Save… started it, or one before):
         // wait for it. Once nothing is left unsaved, carry on; otherwise
         // (it failed, and the status bar says why, or there is sound since)
         // ask as before.
-        if self.bench.keeping.saving.is_some() {
-            return self.confirm_saving_dialog(ctx);
+        if self.confirm_waits(ctx) {
+            return;
         }
         if !self.confirm_asks(&what) {
             self.confirm = None;
@@ -96,8 +99,11 @@ impl TimegrapherApp {
                 }
             }
             Some(0) => {
-                // Saved before: the rest goes to the same copy.
-                self.save_again();
+                // Saved before: the rest goes to the same copy. A run that
+                // keeps no sound is saved by ending it.
+                if !self.kept_run_ends() {
+                    self.save_again();
+                }
                 self.wait_for_kept();
                 if self.bench.keeping.saving.is_some() {
                     return; // asked again, or carried on, once it is written
@@ -123,7 +129,7 @@ impl TimegrapherApp {
 
     /// The question's first button: "Save…" where it may ask for a folder.
     fn save_button(&self, masks: bool) -> &'static str {
-        match masks || self.kept_waits() {
+        match masks || self.kept_running() || self.kept_waits() {
             true => "Save",
             false => "Save…",
         }
@@ -146,29 +152,38 @@ impl TimegrapherApp {
     /// The question's title and words. Remove Station has its own title
     /// while it closes the station's tab (Hugh 198), and names the station
     /// for a stopped Quick Listen, which goes with it (Hugh 211 on #3624).
-    fn confirm_says(
+    pub(super) fn confirm_says(
         &self,
         what: &Confirm,
         fault: Option<&str>,
         masks: bool,
         metadata: bool,
-    ) -> (&'static str, String) {
+    ) -> (String, String) {
         let text = || self.confirm_text(fault, masks, metadata);
+        // The recording failed with its take saved, but for the seconds let
+        // go unasked: there is nothing left to save, and the title doesn't
+        // say so (#3868).
+        let kept = (self.bench.session.recording_fault()).is_some_and(|f| f.saved.is_some())
+            && !self.more_than_seconds_unsaved();
+        let title = |t: &str| match kept {
+            true => t.replace(" without saving", ""),
+            false => t.to_string(),
+        };
         // A take tab's × keeps the close words. Only Remove Station
         // closes a station's tab.
         if *what != Confirm::CloseBench || self.bench.take_only {
-            return (confirm_title(what), text());
+            return (title(confirm_title(what)), text());
         }
         match self.station_removing.and_then(|i| self.stations.get(i)) {
             Some(s) if fault.is_none() && !masks && self.quick_unsaved() => (
-                REMOVE_QUICK_TITLE,
+                REMOVE_QUICK_TITLE.to_string(),
                 format!(
                     "{}'s Quick Listen of {} hasn't been saved and will be thrown away.",
                     s.name,
                     length_text(self.unsaved_s())
                 ),
             ),
-            _ => (REMOVE_UNSAVED.0, text() + self.remove_ends_plan()),
+            _ => (title(REMOVE_UNSAVED.0), text() + self.remove_ends_plan()),
         }
     }
 
@@ -337,6 +352,19 @@ impl TimegrapherApp {
         format!("“{name}” closes unchanged, and {next} starts on the microphone.")
     }
 
+    /// Whether the question waits before it asks, drawn so: for a save being
+    /// written, or for a run still being read again (#4087).
+    fn confirm_waits(&mut self, ctx: &egui::Context) -> bool {
+        if self.bench.keeping.saving.is_some() {
+            self.confirm_saving_dialog(ctx);
+        } else if self.saved_run_waits() {
+            self.confirm_run_dialog(ctx);
+        } else {
+            return false;
+        }
+        true
+    }
+
     /// The question before throwing away unsaved sound, while a save is
     /// written.
     fn confirm_saving_dialog(&mut self, ctx: &egui::Context) {
@@ -367,6 +395,45 @@ impl TimegrapherApp {
             self.confirm = None;
             self.station_removing = None;
             self.bench.test.guided_after_ask = None;
+        }
+    }
+
+    /// The same, while a saved take's run is read again at the beat rate
+    /// set after Stop ([`Self::saved_run_waits`]).
+    fn confirm_run_dialog(&mut self, ctx: &egui::Context) {
+        let mut choice = None;
+        theme::sheet(egui::Id::new("confirm")).show(ctx, |ui| {
+            ui.set_width(360.0);
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new().size(14.0));
+                ui.label(RichText::new("Reading the Run…").font(theme::semibold(15.0)));
+            });
+            ui.add_space(4.0);
+            ui.label(format!(
+                "{RUN_WAITS} This carries on once its run is saved."
+            ));
+            ui.add_space(8.0);
+            let buttons = [
+                DialogButton::new(
+                    Role::Destructive,
+                    "Don't Wait",
+                    "Go on without this run in its take",
+                ),
+                DialogButton::new(Role::Cancel, "Cancel", "Stay here; the read carries on"),
+            ];
+            choice = theme::dialog_buttons(ui, &buttons);
+        });
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        match choice {
+            // The question goes on: to ask about any other change, or by
+            // itself.
+            Some(0) => self.bench.keeping.no_wait = true,
+            Some(_) => {
+                self.confirm = None;
+                self.station_removing = None;
+                self.bench.test.guided_after_ask = None;
+            }
+            None => {}
         }
     }
 
@@ -403,8 +470,11 @@ impl TimegrapherApp {
             Confirm::CloseToListen(true) => self.new_take(NewTake::Listen, false),
             Confirm::CloseToListen(false) => self.quick_listen(false),
             Confirm::Quit => {
-                self.may_close = true;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                self.bench.keeping.quit_answered = Some(self.needs_save_confirmation());
+                if !self.quit_asks_next() {
+                    self.may_close = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
             }
             Confirm::CloseBench => self.close_bench_now(true),
         }

@@ -205,6 +205,7 @@ fn a_take_on_show_shows_its_own_wind() {
     // replaced: the card's write is refused, as Set Wind's is (Felix).
     app.bench.keeping.take_keep = Some((
         take.clone(),
+        String::new(),
         AnalysisSave {
             rx: std::sync::mpsc::channel().1,
             progress: Default::default(),
@@ -223,6 +224,64 @@ fn a_take_on_show_shows_its_own_wind() {
         .as_ref()
         .is_some_and(|(m, e)| *e && m.contains("being removed")));
     app.bench.keeping.take_keep = None;
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A 24 hour half opened gives one wind: its results' heading, comparison
+/// and exports take its take's, set on the card or in Watches, and the
+/// test's own only where the take has none (#1990).
+#[test]
+fn an_opened_24_hour_half_has_its_takes_wind() {
+    let (mut app, base) = with_watch("half-wind", "Yacht-Master");
+    let take = base.join("24h half");
+    std::fs::create_dir_all(&take).unwrap();
+    let toml = |wind: &str| format!("[[recording]]\nfile = \".\"\nposition = \"DU\"\n{wind}");
+    std::fs::write(take.join(MANIFEST), toml("wind_h = 24.2\n")).unwrap();
+    let full = plan_run::tests::full_wind(0.0);
+    let half = guided::FullWind {
+        wind_h: Some(24.1),
+        against: Some(Box::new(full.clone())),
+        ..full
+    };
+    std::fs::write(take.join(guided::RESULTS_FILE), half.to_json()).unwrap();
+    app.bench.keeping.opened_path = take.display().to_string();
+    app.bench.session.analyse();
+    app.load_saved_test(&take);
+    let wind = |app: &TimegrapherApp| app.positions_saved().unwrap().wind_h;
+    assert_eq!(wind(&app), Some(24.2));
+    app.pick_wind(WindPick::HoursBefore(30.0));
+    assert_eq!(wind(&app), Some(30.0));
+    app.pick_wind(WindPick::NotGiven);
+    assert_eq!(wind(&app), Some(24.1));
+    // A full-wind test's take counts no hours after it.
+    let own = guided::FullWind {
+        wind_h: None,
+        ..half
+    };
+    std::fs::write(take.join(guided::RESULTS_FILE), own.to_json()).unwrap();
+    std::fs::write(take.join(MANIFEST), toml("wind_h = 0.0\n")).unwrap();
+    app.load_saved_test(&take);
+    assert_eq!(wind(&app), None);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The Wind menu opens on the wind on show, not on hours typed and
+/// refused the last time it was open (#1990).
+#[test]
+fn the_wind_menu_forgets_hours_refused() {
+    let (mut app, base) = with_watch("menu-forgets", "Yacht-Master");
+    app.pick_wind(WindPick::HoursAgo(2.0));
+    app.bench.take.wind.ago = Some("-1".into());
+    let _ = window_out(&mut app, 1280.0);
+    assert_eq!(app.bench.take.wind.ago, None);
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            assert!(app.wind_menu(ui).is_none());
+        });
+    });
+    assert_eq!(app.bench.take.wind.ago.as_deref(), Some("2"));
     let _ = std::fs::remove_dir_all(&base);
 }
 

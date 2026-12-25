@@ -457,6 +457,27 @@ pub fn fit_pieces(beats: &[Beat], bph: u32, cuts: &[f64]) -> Option<TimingFit> {
     })
 }
 
+/// The seconds of beats that [`fit_pieces`] over `beats` rests on: from the
+/// first to the last that each stretch's fit keeps, over the stretches it
+/// reads (Norm 119 on #2833). None where there is no fit.
+fn fitted_span_s(beats: &[Beat], cuts: &[f64]) -> Option<f64> {
+    (pieces(beats, cuts).into_iter())
+        .filter(|p| cuts.is_empty() || whole(p))
+        .filter_map(crate::measure::fit_span::fitted_ends)
+        .map(|(a, b)| b - a)
+        .reduce(|a, b| a + b)
+}
+
+/// Whether [`fit_pieces`] over `beats`, a reading over `over_s` seconds,
+/// rests on enough of them to give its figures
+/// ([`crate::measure::fit_span::enough_s`]): the one rule every reader of a
+/// saved stretch asks, as live asks it of its own fit (#2833).
+pub(crate) fn rests_on_enough(beats: &[Beat], cuts: &[f64], over_s: f64) -> bool {
+    // Fitted again only where the rule can apply.
+    over_s < crate::measure::SHORT_SPAN_S
+        || crate::measure::fit_span::enough_s(over_s, fitted_span_s(beats, cuts))
+}
+
 /// The rate over a run, s/d: the time the watch gained over the time it
 /// was heard, read from the phase at the ends of each whole stretch
 /// between `cuts` (Norm on #2093). In a stretch at least two `end_s`

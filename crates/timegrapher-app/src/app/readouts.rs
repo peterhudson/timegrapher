@@ -1027,8 +1027,7 @@ impl TimegrapherApp {
         // A compact Listen card has no room beside its buttons for the
         // take's length: it goes in the title row, before the "?".
         let length = listen_compact.then(|| {
-            let live = self.bench.recording.live.as_ref();
-            let length = length_text(live.map_or(0.0, |l| l.duration_s()));
+            let length = self.take_length_text();
             (
                 length.clone(),
                 format!(
@@ -1922,7 +1921,10 @@ impl TimegrapherApp {
         // A masked moment has no readings to limit: the cards say Masked,
         // not that its beats span too little (#3303).
         let shown = self.shown_on_cards().filter(|_| !self.cards_masked());
-        let r = shown.as_ref().filter(|r| heard(Some(r)));
+        // Nor has one with no watch heard, its beat rate known or not
+        // ([`heard`] passes one with none): no share of a watch's beats is
+        // found in noise (#2968).
+        let r = shown.as_ref().filter(|r| r.watch_heard);
         let amplitude_empty = r.and_then(|r| r.amplitude_deg).is_none();
         let mut caveats = self.shown_caveats(r);
         let set_rate = |c: &&Caveat| matches!(c, Caveat::SetRateDisagrees { .. });
@@ -2043,6 +2045,17 @@ impl TimegrapherApp {
                 "Part of the app crashed last time: click to make a report",
             );
             popover(&resp, &mut |ui| self.crash_notice(ui));
+        }
+        if let Some(why) = &self.settings_unsaved {
+            let resp = status_item(
+                ui,
+                "Settings Not Saved…",
+                Some(theme::Alert::Bad),
+                "Click for the whole message",
+            );
+            popover(&resp, &mut |ui| {
+                notice(ui, Some(theme::Alert::Bad), &settings_unsaved(why), |_| {});
+            });
         }
         let error = self.bench.session.recording_fault().is_some()
             || matches!(self.message, Some((_, true)));
@@ -3176,6 +3189,14 @@ pub(super) fn error_short(m: &str) -> String {
     } else {
         format!("{first}…")
     }
+}
+
+/// What the status bar's Settings Not Saved… opens (#4057).
+fn settings_unsaved(why: &str) -> String {
+    format!(
+        "Your settings couldn't be saved, so changes to them may be missing at the next start. \
+         The app keeps trying while it is open.\n{why}"
+    )
 }
 
 /// The recording's state once the take it was saved in was found no

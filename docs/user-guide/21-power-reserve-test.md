@@ -98,13 +98,16 @@ and "Power Reserve". The Watches view lists it as "Power Reserve 46 h
 hand while the watch still ran", or "Reached the 80 h limit while the
 watch still ran". If the recording itself fails, for example on a full
 disk, the run ends there and reads "at least": "Power Reserve at least
-2 h 01 min · The recording failed while the watch still ran". Its hours
+2 h 01 min · The recording was cut off while the watch still ran". Its hours
 so far are kept in the take, and the take keeps its sound even with
 Analysis Only picked.
 
-With Analysis Only, the analysis is kept on the disk every 10 minutes as
-the test runs. If the app stops before the test ends (a crash or a power
-cut), the next start offers the run back: "An unsaved Power Reserve Test
+With Analysis Only, Quit asks about the test first, whichever tab is on
+show: **Save** ends it and keeps its take.
+
+The analysis is kept on the disk every 10 minutes as the test runs. If
+the app stops before the test ends (a crash or a power cut), the next
+start offers the run back: "An unsaved Power Reserve Test
 was found (Analysis Only)". **Open** reads it up to the last 10 minutes
 kept, and the run reads "at least", since the watch may have run on
 after that, unless the watch's stop was already heard by then. The
@@ -122,7 +125,7 @@ rate and start it.
 
 | Mark | Part | What it shows |
 | --- | --- | --- |
-| 8 | The title | The run time in true time (through the sound card's measured clock) and how it ended, in short: "Ran 41 h 12 min · No beat heard". When the beats stopped and came back on the way, it adds how many times: "· Restarted 2 times". The position is in the toolbar, and the run in full in the Info panel (mark 7). |
+| 8 | The title | The run time in true time (through the sound card's measured clock) and how it ended, in short: "Ran 41 h 12 min · No beat heard". When the beats stopped and came back on the way, it adds how many times: "· Restarted 2 times". In a later step of a test plan the time counts from the plan's full wind, and says so: "Ran 41 h 12 min from the wind · No beat heard". The position is in the toolbar, and the run in full in the Info panel (mark 7). |
 | 9 | The rate | The rate against hours since the first beat: a step for each hour, an ended run's last part hour included, with a shaded band for the hour's ± where it has one. Hover a step for its figure. |
 | 10 | The amplitude | The amplitude against the same hours. |
 | 11 | The beat error | The beat error (ms) against the same hours. A figure grey in the table (below) is a grey step in its chart. |

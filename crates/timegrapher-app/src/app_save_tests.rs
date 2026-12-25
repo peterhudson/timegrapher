@@ -233,6 +233,53 @@ pub(crate) fn queue_segment_open_failure(
     tx
 }
 
+/// The recording failed with its take in the folder `saved` already: the
+/// notice says where, and nothing of saving, nor do the questions' titles
+/// (#3868).
+fn says_where_it_is_saved(app: &TimegrapherApp, saved: &Path) {
+    let says = app.bench.session.recording_fault().unwrap().description();
+    let there = format!("The take is saved up to 0:01 in {}.", saved.display());
+    assert!(says.contains(&there), "{says}");
+    assert!(!says.contains("cannot Resume or Save"), "{says}");
+    assert!(!says.contains("only in those files"), "{says}");
+    for (what, title) in [
+        (Confirm::NewTake(NewTake::TestPlan), "Start a new take?"),
+        (Confirm::Quit, "Quit?"),
+        (Confirm::CloseBench, "Remove this station?"),
+    ] {
+        let (said, text) = app.confirm_says(&what, Some(&says), false, false);
+        assert_eq!((said.as_str(), &text), (title, &says));
+    }
+}
+
+/// A take that lacks more than its last seconds as the recording fails is
+/// not one with nothing left to save: the question's title says so (#3868).
+#[test]
+fn a_failed_recording_whose_take_lacks_sound_still_says_without_saving() {
+    let (mut app, base) = save_failure_fixture("recording-lags");
+    app.save_into(&base.join("saved"));
+    app.wait_for_save();
+    let r = app.bench.session.recorder.as_mut().unwrap();
+    r.write(&timegrapher_core::capture::Block {
+        samples: vec![0.0; 48000 * 6],
+        at: std::time::SystemTime::now(),
+    })
+    .unwrap();
+    app.bench.session.recording_failed(7.0, "disk full".into());
+    assert!(app.unsaved_s() > 5.0);
+    let says = app.bench.session.recording_fault().unwrap().description();
+    let title = app
+        .confirm_says(&Confirm::Quit, Some(&says), false, false)
+        .0;
+    assert_eq!(title, "Quit without saving?");
+    assert!(
+        says.ends_with("may be incomplete. The last 0:06 are only in those files."),
+        "{says}"
+    );
+    app.new_session();
+    std::fs::remove_dir_all(base).unwrap();
+}
+
 #[test]
 #[expect(
     clippy::cognitive_complexity,
@@ -279,6 +326,7 @@ fn recording_failure_stops_capture_and_retains_scratch_with_or_without_input_err
         );
         let fault = app.bench.session.recording_fault().unwrap();
         assert_eq!(fault.recovery_dir, scratch);
+        says_where_it_is_saved(&app, &saved);
         assert!(!fault.reason.contains("queued input failure"));
         assert!(fault.marker_error.is_none());
         assert!(scratch.join("RECORDING-ERROR.txt").is_file());
@@ -423,6 +471,12 @@ fn pause_and_input_stop_close_failures_retain_scratch_and_report_marker_failure(
         assert!(fault
             .description()
             .contains("Couldn't write the recording-error marker"));
+        let says = fault.description();
+        assert!(says.contains("cannot Resume or Save"), "{says}");
+        let title = app
+            .confirm_says(&Confirm::Quit, Some(&says), false, false)
+            .0;
+        assert_eq!(title, "Quit without saving?", "never saved");
         let message = &app.message.as_ref().unwrap().0;
         assert!(message.contains("Recording stopped"));
         if input_stop {

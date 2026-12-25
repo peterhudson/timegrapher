@@ -42,11 +42,13 @@ pub struct MarkSettings {
     /// not switched yet.
     pub show_wheels: bool,
     /// Each pane's own Wheel Periods.
+    #[serde(deserialize_with = "each_kept")]
     pub show_wheels_set: Vec<(steady::View, bool)>,
     /// The calibre's meshes marked, for a pane not switched yet: on, as
     /// they were before Mesh had a switch of its own.
     pub show_meshes: bool,
     /// Each pane's own Mesh.
+    #[serde(deserialize_with = "each_kept")]
     pub show_meshes_set: Vec<(steady::View, bool)>,
 }
 
@@ -85,6 +87,7 @@ pub struct Settings {
     #[serde(flatten)]
     pub view: PaneSettings,
     pub folded: Vec<String>,
+    #[serde(deserialize_with = "or_default")]
     pub theme: ThemePreference,
     /// The guided tests' settling and measuring in each position or
     /// stretch, seconds: one pair every guided test shares (#1577).
@@ -134,6 +137,7 @@ pub struct Settings {
     /// how often it reads them while the stand is still (#3510).
     pub stand_details_open: bool,
     pub stand_details_on_drawing: bool,
+    #[serde(deserialize_with = "or_default")]
     pub stand_read_every: ReadEvery,
     /// The first station's [`Station::mic_set_up`], as builds before
     /// Stations keep it.
@@ -163,6 +167,7 @@ pub struct Settings {
     pub after_save_command: String,
     /// Settings > General > Position Names (#1994): how positions are
     /// named on screen. Saved takes keep their stable codes.
+    #[serde(deserialize_with = "or_default")]
     pub position_names: timegrapher_core::position_names::PositionNames,
     /// Settings > General > Headphones (#2236), kept beside the other
     /// settings.
@@ -201,12 +206,15 @@ pub struct PaneSettings {
     pub positions_info: bool,
     pub hist_readings: bool,
     /// The Isochronism pane's view: the curve, or the walk.
+    #[serde(deserialize_with = "or_default")]
     pub iso_view: crate::isochronism::View,
+    #[serde(deserialize_with = "or_default")]
     pub sound: profiles::Options,
     /// The series the one Steadiness pane showed, before each view was a
     /// pane of its own: read for the panes not set yet.
     pub steady_series: [bool; 3],
     /// The series each Steadiness pane shows: rate, amplitude, beat error.
+    #[serde(deserialize_with = "each_kept")]
     pub steady_shown: Vec<(steady::View, [bool; 3])>,
     /// The Periods pane's scores in dB (a build before the dB Scale
     /// called it a log scale).
@@ -219,6 +227,7 @@ pub struct PaneSettings {
     #[serde(alias = "maps_log")]
     pub maps_db: bool,
     /// Each map pane's own dB Scale.
+    #[serde(deserialize_with = "each_kept")]
     pub maps_db_set: Vec<(steady::View, bool)>,
     /// The Periods, FFT, STFT Map and Wavelet Map panes' Wheel Periods
     /// and Mesh switches, kept beside the other settings as before.
@@ -227,6 +236,7 @@ pub struct PaneSettings {
     /// The Steadiness panes' Info panel open, for a pane not switched yet.
     pub steady_info: bool,
     /// Each Steadiness pane's own Info panel.
+    #[serde(deserialize_with = "each_kept")]
     pub steady_info_set: Vec<(steady::View, bool)>,
     /// The Dynamic Poise pane's Plot, Dial and Balance, each on or off
     /// (#1729, #2672), and its Info panel.
@@ -235,6 +245,7 @@ pub struct PaneSettings {
     pub poise_info: bool,
     /// The Complication pane's Info panel.
     pub complication_info: bool,
+    #[serde(deserialize_with = "or_default")]
     pub scope: scope::View,
     /// Read leniently ([`kept`]): a layout this build can't read (one
     /// holding a later build's pane) is none, the default layout, and
@@ -264,6 +275,28 @@ fn kept<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
 ) -> Result<Option<T>, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
     Ok(serde_json::from_value(value).ok())
+}
+
+/// [`kept`], with the type's own default where this build can't read it
+/// (#3139): one of those is the default the settings start with.
+fn or_default<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned + Default>(
+    d: D,
+) -> Result<T, D::Error> {
+    Ok(kept(d)?.unwrap_or_default())
+}
+
+/// A kept list, without those this build can't read: another pane's
+/// switches don't go with a later build's pane's (#3139).
+fn each_kept<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
+    d: D,
+) -> Result<Vec<T>, D::Error> {
+    let all: Option<Vec<serde_json::Value>> = kept(d)?;
+    let read = |v| serde_json::from_value(v).ok();
+    Ok(all
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(read)
+        .collect())
 }
 
 /// One station as the settings keep it (#1862, #3030): a microphone and

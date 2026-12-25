@@ -377,7 +377,7 @@ impl TimegrapherApp {
         });
         // A 45° stop on show keeps the card at 10 until it is left.
         if switched && (ten || !held) {
-            self.bench.test.ten_positions = ten;
+            self.set_own_ten(ten);
             self.bench.test.cursor = None;
             self.note_settings();
         }

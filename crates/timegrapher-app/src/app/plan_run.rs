@@ -19,7 +19,7 @@ use super::*;
 pub(super) use crate::guided::utc_of;
 use std::path::PathBuf;
 use timegrapher_core::plan::{self, store, Next, Run, Step, Wind};
-use timegrapher_core::power_reserve::Ending;
+use timegrapher_core::power_reserve::{cycle, Ending};
 
 /// The step a plan runs now, as the app runs it.
 enum Doing {
@@ -67,6 +67,9 @@ pub(super) struct Running {
     /// step's ([`Step::timings`]): put back when it ends, and what the
     /// settings keep meanwhile (#3272).
     app_timings: Option<(f64, f64)>,
+    /// The Position card's own 6 | 10 while a step runs, which may put it
+    /// at 10: kept and put back as those are (#3871).
+    app_ten: Option<bool>,
     /// The visits the run's rules read, from the steps ended
     /// ([`plan::next`]'s `reads`, #3272).
     pub(super) reads: Vec<plan::until::Read>,
@@ -223,6 +226,7 @@ impl TimegrapherApp {
             stopped_why: None,
             stop_unwritten: None,
             app_timings: None,
+            app_ten: None,
             reads: Vec::new(),
             live_reads: None,
             continued: None,
@@ -413,10 +417,19 @@ impl TimegrapherApp {
         // (Walter 196 on #3095). The take so far is kept.
         let fault = (self.bench.test.guided.as_ref())
             .filter(|g| g.readings.is_none())
-            .and_then(|g| g.stand_fault.clone());
-        if let Some(why) = fault {
+            .and_then(|g| {
+                let why = g.stand_fault.as_deref()?;
+                Some(match g.stand_fell {
+                    Some(fell) => {
+                        let at = g.position().core().file_code();
+                        cycle::position_fault_text(at, fell, why, self.position_names)
+                    }
+                    None => reserve_cycle::couldnt_turn(why),
+                })
+            });
+        if let Some(said) = fault {
             self.plan_doing(Doing::Test { i });
-            return self.stop_plan_because(now, stand_stopped(&reserve_cycle::couldnt_turn(&why)));
+            return self.stop_plan_because(now, stand_stopped(&said));
         }
         let ended = begun && !self.guided_running() && !self.running() && !self.plan_saving();
         // No regular beat in any position: the watch stopped or isn't
@@ -528,8 +541,9 @@ impl TimegrapherApp {
         step.is_some_and(|s| !s.ends_on_stop())
     }
 
-    /// The Cycle step under way left out its visit in `position` for
-    /// `why`: noted in the run, for the step's row (#3415).
+    /// The step under way left out its visit in `position`, or a test's
+    /// measurement there, for `why`: noted in the run, for the step's row
+    /// (#3415, #3855).
     pub(super) fn plan_leaves_out(
         &mut self,
         position: &str,
@@ -795,19 +809,41 @@ impl TimegrapherApp {
     }
 
     /// Step `step` about to run: the bench reads its Settle and Each
-    /// Position, the app's kept to put back. A plan never reads the
-    /// app's while it runs (Hugh 199's spec).
+    /// Position, the app's kept to put back, with the card's 6 | 10. A plan
+    /// never reads the app's while it runs (Hugh 199's spec).
     fn step_timings_on(&mut self, step: &Step) {
-        let app = self.plan_timings();
+        let (app, ten) = (self.plan_timings(), self.own_ten());
         if let Some(r) = self.bench.test.plan_run.as_mut() {
             r.app_timings = Some(app);
+            r.app_ten = Some(ten);
         }
         let (settle_s, each_s) = step.timings();
         self.set_positions_times(settle_s, each_s);
     }
 
-    /// The step over: the app's own Settle and Each Position back.
+    /// The card's 6 | 10 as the user has it, what the settings keep: a
+    /// plan's step under way may have the card at 10 for its own stops.
+    pub(super) fn own_ten(&self) -> bool {
+        (self.bench.test.plan_run.as_ref())
+            .and_then(|r| r.app_ten)
+            .unwrap_or(self.bench.test.ten_positions)
+    }
+
+    /// The user's own press on 6 | 10, kept past a step under way.
+    pub(super) fn set_own_ten(&mut self, ten: bool) {
+        self.bench.test.ten_positions = ten;
+        if let Some(own) = (self.bench.test.plan_run.as_mut()).and_then(|r| r.app_ten.as_mut()) {
+            *own = ten;
+        }
+    }
+
+    /// The step over: the app's own Settle and Each Position back, and the
+    /// card's 6 | 10.
     pub(super) fn step_timings_off(&mut self) {
+        self.bench.test.ten_positions = self.own_ten();
+        if let Some(r) = self.bench.test.plan_run.as_mut() {
+            r.app_ten = None;
+        }
         let app = (self.bench.test.plan_run.as_mut()).and_then(|r| r.app_timings.take());
         if let Some((settle_s, each_s)) = app {
             self.set_positions_times(settle_s, each_s);

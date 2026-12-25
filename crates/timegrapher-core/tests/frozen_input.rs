@@ -460,6 +460,11 @@ fn a_short_stalls_sound_that_comes_back_slowly_is_waited_for() {
     for f in slow {
         check("4 s, all kept, coming slowly", &[f], &[]);
     }
+    // Wherever it falls between the clock log's lines.
+    for later_s in [2.5, 5.0, 7.5] {
+        let at = AT_S + later_s;
+        check("the same, later", &[Freeze { at, ..slow[0] }], &[]);
+    }
     // With none kept there is nothing to wait for: 4 s to cover the stall,
     // and the blocks it is judged on.
     let block_s = 0.1;
@@ -504,5 +509,24 @@ fn an_input_that_ends_during_a_short_stalls_late_sound_is_judged_by_half() {
         let h = hear(block_s, &a[..n], None);
         assert_eq!(h.blocks, n, "{heard_s} s heard: blocks lost");
         assert_eq!(h.lost().len(), breaks, "{heard_s} s heard: {:?}", h.lost());
+    }
+}
+
+#[test]
+fn time_lost_while_a_short_stalls_sound_still_comes_is_counted() {
+    // 4 s, all kept, coming at 1.2 times real time, and 3 s lost 0.3 s
+    // after: counted from the least late block, not from the first.
+    let first = Freeze {
+        speed: 1.2,
+        ..freeze(4.0, 4.0)
+    };
+    let second = Freeze {
+        at: AT_S + 4.3,
+        ..freeze(3.0, 0.0)
+    };
+    for block_s in [0.1, 0.02] {
+        let h = hear(block_s, &arrivals(block_s, &[first, second]), None);
+        assert_eq!(h.lost().len(), 1, "{:?}", h.lost());
+        assert!(h.ahead_s.abs() < 0.6, "{} s ahead", h.ahead_s);
     }
 }

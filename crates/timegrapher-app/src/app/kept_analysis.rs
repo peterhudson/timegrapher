@@ -337,6 +337,21 @@ impl TimegrapherApp {
             || (k.unwritten.iter()).any(|(u, _)| self.is_recording(&u.recording))
     }
 
+    /// A run that keeps its analysis alone ends, if under way, as Stop Test
+    /// ends it, and its take goes in its watch, or in Unsorted Takes with
+    /// none picked. Returns whether there was one to end or to place.
+    pub(super) fn kept_run_ends(&mut self) -> bool {
+        let runs = self.kept_running() && self.running();
+        if runs {
+            self.stop_listening();
+        }
+        let asked = self.kept_running() && self.bench.test.test_keep.take().is_some();
+        if asked {
+            self.save_reserve();
+        }
+        runs || asked
+    }
+
     /// Save, while [`Self::kept_waits`]: the write that failed is tried
     /// again now, or the one refused is started.
     pub(super) fn write_kept_again(&mut self) {
@@ -782,6 +797,12 @@ impl TimegrapherApp {
     /// Read the session's sound again for its analysis, in the background,
     /// then write it as a take with no sound inside `parent`.
     pub(super) fn start_analysis_save(&mut self, parent: &Path) {
+        if self.run_waits() {
+            return self.info_msg(format!(
+                "{} Save its analysis once that is done.",
+                dialogs::RUN_WAITS
+            ));
+        }
         if self.moving_refuses(parent) {
             return;
         }
@@ -900,8 +921,12 @@ impl TimegrapherApp {
                     dir.display(),
                     size_text(size)
                 ));
+                // Read already, or being read from its sound, it stays so.
+                let test = self.bench.test.guided.as_ref();
+                if test.is_some_and(|t| t.saved_read == guided::SavedRead::Pending) {
+                    self.read_test_again(&dir, Streamed::No);
+                }
                 self.bench.keeping.analysis_kept_to = Some((dir, job.total_s));
-                self.test_kept_without_sound();
             }
             Err(e) => self.error(format!("Keeping the analysis failed: {e}")),
         }

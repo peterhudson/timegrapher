@@ -35,7 +35,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::thread::JoinHandle;
 use timegrapher_core::position_names::PositionNames;
-use timegrapher_core::power_reserve::LeftOut;
+use timegrapher_core::power_reserve::{cycle, LeftOut};
 use timegrapher_core::stand::bench::Details;
 use timegrapher_core::stand::live::Live;
 use timegrapher_core::stand::note::Fault;
@@ -81,6 +81,11 @@ pub(crate) trait Drive: Send {
     fn visit_ends(&mut self) -> Result<(), String> {
         Ok(())
     }
+    /// A reading of a test nobody watches ends (core's
+    /// [`Turner::reading_held`]).
+    fn reading_held(&mut self, _whole: bool) -> Result<Option<Fault>, String> {
+        Ok(self.reading_ends())
+    }
     /// Whether the last failure was a stand found off its position (core's
     /// [`Turner::moved`]).
     fn moved(&self) -> bool {
@@ -125,6 +130,9 @@ impl Drive for Turner {
     }
     fn visit_ends(&mut self) -> Result<(), String> {
         Turner::visit_ends(self)
+    }
+    fn reading_held(&mut self, whole: bool) -> Result<Option<Fault>, String> {
+        Turner::reading_held(self, whole)
     }
     fn moved(&self) -> bool {
         Turner::moved(self)
@@ -172,6 +180,18 @@ enum Ask {
     Details,
 }
 
+impl Ask {
+    /// Whether what the stand reads for it says if the sound is used: a
+    /// cycled run's visit, or a test's reading when `unattended`.
+    fn judged(&self, unattended: bool) -> bool {
+        match self {
+            Ask::VisitStarts | Ask::VisitEnds => true,
+            Ask::Start | Ask::End(_) => unattended,
+            _ => false,
+        }
+    }
+}
+
 /// What the stand's thread answers.
 #[derive(Debug, PartialEq)]
 enum Answer {
@@ -188,8 +208,9 @@ enum Answer {
     NotStarted(String),
     /// A cycled run's visit held to its end.
     VisitHeld,
-    /// A cycled run's visit under way is left out, and whether the run
-    /// carries on; otherwise why it doesn't follows (#3415).
+    /// A cycled run's visit under way is left out, or what a plan's test
+    /// measures in a position, and whether the run carries on; otherwise
+    /// why it doesn't follows (#3415, #3855).
     LeftOut(LeftOut, bool),
     /// A cycled run's turn found the stand off the position it was sent
     /// to, and the run carries on.
@@ -234,6 +255,9 @@ pub(crate) struct Flags {
     details: Arc<Mutex<Option<Result<Details, String>>>>,
     /// Set once a cycled run has begun ([`TestStand::cycles`]).
     cycling: Arc<AtomicBool>,
+    /// Set for a plan's test: nobody watches it, so a reading the stand
+    /// slipped in is taken again (#3855).
+    unattended: Arc<AtomicBool>,
 }
 
 /// Why a lent stand does nothing until it is taken back.
@@ -346,6 +370,12 @@ impl Drive for Port {
     fn visit_ends(&mut self) -> Result<(), String> {
         match &mut self.stand {
             Some(s) => s.visit_ends(),
+            None => Err(self.why()),
+        }
+    }
+    fn reading_held(&mut self, whole: bool) -> Result<Option<Fault>, String> {
+        match &mut self.stand {
+            Some(s) => s.reading_held(whole),
             None => Err(self.why()),
         }
     }
@@ -591,16 +621,23 @@ fn first_open(
     confirm_first(&mut stand, flags, asks, answers, waiting).then_some(stand)
 }
 
-/// A cycled run's visit read back, as its Settle ends or as it `ends`
-/// (#3415): what it finds, none where there is nothing to say. One off its
-/// goal or not read is left out, and is a failure unless the run carries on.
-fn read_visit(stand: &mut Port, ends: bool, motion: &Motion) -> Vec<Answer> {
-    let read = match ends {
-        true => stand.visit_ends(),
-        false => stand.visit_starts(),
+/// `ask`, to read a cycled run's visit (#3415) or a reading of a plan's
+/// test (#3855) as it starts or ends, answered: nothing where there is
+/// nothing to say. One off its goal or not read is left out, and is a
+/// failure unless the run carries on.
+fn read_judged(stand: &mut Port, ask: &Ask, motion: &Motion) -> Vec<Answer> {
+    let read = match ask {
+        Ask::VisitStarts => stand.visit_starts().map(|()| None),
+        Ask::VisitEnds => stand.visit_ends().map(|()| Some(Answer::VisitHeld)),
+        Ask::Start => stand.reading_starts().map(|()| None),
+        Ask::End(Some(step)) => (stand.reading_held(true)).map(|f| Some(Answer::Ended(*step, f))),
+        // Given up, it has nothing to lose: the next start is read.
+        Ask::End(None) => stand.reading_held(false).map_or(Ok(None), |_| Ok(None)),
+        _ => Ok(None),
     };
-    let Err(e) = read else {
-        return ends.then_some(Answer::VisitHeld).into_iter().collect();
+    let e = match read {
+        Ok(said) => return said.into_iter().collect(),
+        Err(e) => e,
     };
     motion.set_lost(true);
     let why = match stand.moved() {
@@ -613,6 +650,21 @@ fn read_visit(stand: &mut Port, ends: bool, motion: &Motion) -> Vec<Answer> {
         said.push(Answer::Failed(e));
     }
     said
+}
+
+/// [`read_judged`], sent: whether the thread goes on, and in `left_out`
+/// whether what it read for is left out.
+fn answer_judged(
+    stand: &mut Port,
+    ask: &Ask,
+    motion: &Motion,
+    answers: &Sender<Answer>,
+    left_out: &mut bool,
+) -> bool {
+    let said = read_judged(stand, ask, motion);
+    *left_out = matches!(said.first(), Some(Answer::LeftOut(..)));
+    let failed = matches!(said.last(), Some(Answer::Failed(_)));
+    said.into_iter().all(|a| answers.send(a).is_ok()) && !failed
 }
 
 /// [`run`] with an [`Opener`] that opens the stand again each time it is
@@ -647,7 +699,7 @@ fn run_port(
     };
     // Asked before the person answered, kept for after.
     let mut waiting = VecDeque::new();
-    // The cycled run's visit under way is left out already: not read again.
+    // The visit or reading under way is left out already: not read again.
     let mut left_out = false;
     let io = (&asks, &answers);
     let Some(mut stand) = first_open(open, flags, &course, io, &mut waiting) else {
@@ -655,6 +707,12 @@ fn run_port(
     };
     while let Some(ask) = waiting.pop_front().or_else(|| asks.recv().ok()) {
         let cycling = flags.cycling.load(Ordering::SeqCst);
+        if ask.judged(flags.unattended.load(Ordering::SeqCst)) {
+            match left_out || answer_judged(&mut stand, &ask, motion, &answers, &mut left_out) {
+                true => continue,
+                false => break,
+            }
+        }
         let answer = match ask {
             Ask::Turn(stop) => {
                 left_out = false;
@@ -713,16 +771,6 @@ fn run_port(
                     Answer::NotStarted(e)
                 }
             },
-            Ask::VisitStarts | Ask::VisitEnds if left_out => continue,
-            Ask::VisitStarts | Ask::VisitEnds => {
-                let mut said = read_visit(&mut stand, ask == Ask::VisitEnds, motion);
-                left_out = matches!(said.first(), Some(Answer::LeftOut(..)));
-                let Some(last) = said.pop() else { continue };
-                for a in said {
-                    let _ = answers.send(a);
-                }
-                last
-            }
             Ask::End(of) => {
                 let fault = stand.reading_ends();
                 match of {
@@ -730,7 +778,7 @@ fn run_port(
                     None => continue,
                 }
             }
-            Ask::Confirm(_) | Ask::Release => continue,
+            Ask::VisitStarts | Ask::VisitEnds | Ask::Confirm(_) | Ask::Release => continue,
         };
         let failed = matches!(answer, Answer::Failed(_) | Answer::NotStarted(_));
         if answers.send(answer).is_err() || failed {
@@ -897,6 +945,8 @@ pub(crate) struct TestStand {
     thread: Option<JoinHandle<()>>,
     /// The step whose reading is open on the stand.
     reading: Option<usize>,
+    /// The step whose reading was last asked to end, measured.
+    read_back: Option<usize>,
     /// The pose the stand waits at for the person to say it matches its
     /// drawing, and the drawing ([`TimegrapherApp::stand_confirm_dialog`]).
     asking: Option<Box<(setup::Pose, Option<StandDrawing>)>>,
@@ -1020,6 +1070,7 @@ impl TestStand {
             flags,
             thread,
             reading: None,
+            read_back: None,
             asking: None,
             held_at: None,
             held_asked: 0,
@@ -1303,10 +1354,13 @@ impl TimegrapherApp {
     /// `stand` turns the watch to the first stop of the test just begun,
     /// which waits for it.
     pub(super) fn test_stand_turns(&mut self, stand: TestStand) {
+        let plan = self.plan_step_under_way().is_some();
         let Some(test) = self.bench.test.guided.as_mut() else {
             return;
         };
         test.stand_moving = true;
+        test.unattended = plan;
+        stand.flags.unattended.store(plan, Ordering::SeqCst);
         stand.ask(Ask::Turn(test.this_stop().clone()));
         self.bench.test.stand = Some(stand);
         self.test_turns(self.heard_now());
@@ -1399,12 +1453,15 @@ impl TimegrapherApp {
         // that it stopped: the test's doing, not the stand's (Vernon 333).
         let held = (self.bench.test.stand.as_ref()).is_some_and(|s| s.asks.is_some());
         match a {
-            Answer::Ended(step, Some(fault)) => {
+            Answer::Ended(step, fault) => {
                 if let Some(t) = self.bench.test.guided.as_mut() {
-                    t.note_stand(step, fault);
+                    t.read_back();
+                    if let Some(fault) = fault {
+                        t.note_stand(step, fault);
+                    }
                 }
             }
-            Answer::Ended(_, None) => {}
+            Answer::LeftOut(why, on) if held => self.position_fell(why, on, now),
             Answer::Arrived => {
                 self.stand_arrived(now);
                 self.bench_before_at(self.bench.take.position);
@@ -1432,6 +1489,32 @@ impl TimegrapherApp {
         self.stand_failed(why);
     }
 
+    /// The stand slipped, or couldn't be read, in the position a plan's
+    /// test measures, so nothing measured there is used (Norm 262 on
+    /// #3855). `on`, the stand turns back to it, to settle and measure it
+    /// again; else what it said follows, and the plan stops.
+    fn position_fell(&mut self, why: LeftOut, on: bool, now: Option<f64>) {
+        let test = &mut self.bench.test;
+        let (Some(t), Some(stand), Some(at)) = (test.guided.as_mut(), test.stand.as_mut(), now)
+        else {
+            return;
+        };
+        t.pause(at);
+        (stand.reading, stand.read_back) = (None, None);
+        if !on {
+            t.stand_fell = Some(why);
+            return;
+        }
+        t.stand_moving = true;
+        stand.ask(Ask::Turn(t.this_stop().clone()));
+        let position = t.position().core().file_code();
+        self.test_turns(now);
+        let said = cycle::turned_back_now_text(position, why, self.position_names);
+        self.info_msg(said);
+        // Last, so a note that couldn't be written is what is shown.
+        self.plan_leaves_out(position, why);
+    }
+
     /// The stand has turned the watch where it was asked: the test settles
     /// there from `now`. On from a position measured, as Start pressed
     /// does, so the take notes the move.
@@ -1443,6 +1526,10 @@ impl TimegrapherApp {
             return;
         }
         let measured = test.stretches().len() > test.step;
+        // Back in a position it slipped in.
+        if let Some(now) = now.filter(|_| test.is_paused()) {
+            test.resume(now);
+        }
         self.test_turned(now);
         if let (true, Some(now)) = (measured, now) {
             self.apply_guided_action(guided::Action::Next, now);
@@ -1673,11 +1760,17 @@ impl TimegrapherApp {
 /// Pause), it isn't.
 fn follow_reading(stand: &mut TestStand, test: &guided::Test, phase: guided::Phase) {
     let measuring = matches!(phase, guided::Phase::Measuring(_));
+    // Measured whole in one go, its start never seen: read all the same.
+    if test.reading_back() && stand.reading.is_none() && stand.read_back != Some(test.step) {
+        stand.ask(Ask::Start);
+        stand.reading = Some(test.step);
+    }
     match stand.reading {
         Some(step) if !measuring || step != test.step => {
             let measured = test.stretches().len() > step;
             stand.ask(Ask::End(measured.then_some(step)));
             stand.reading = None;
+            stand.read_back = measured.then_some(step);
         }
         _ => {}
     }

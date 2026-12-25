@@ -79,7 +79,7 @@ impl TimegrapherApp {
             bph,
             lift_deg: watch.lift_deg,
             escapement: watch.escapement,
-            breaks: steady::live_breaks(listed, live),
+            breaks: steady::live_breaks(listed, live, bph),
             masked: self.bench.take.masked.clone(),
         };
         let at_unix = |x: f64| now - (t.now_s - x);
@@ -92,7 +92,7 @@ impl TimegrapherApp {
             kept: until::Kept::default(),
             reads: Vec::new(),
         });
-        let log = || steady::log_of_at(live, Some(bph));
+        let log = || steady::hours_log(live, Some(bph));
         let had = l.kept.visits().len();
         // Read again too when a visit kept is one no more, as when Set Up
         // changed the stand in it (Norm 263 on #3600).
