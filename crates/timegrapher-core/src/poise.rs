@@ -351,39 +351,40 @@ impl ShortPool {
     ) -> Option<Self> {
         use crate::confidence::{rate_value_count, NoPm, MIN_NOISE_VALUES};
         let (mut short, mut few, mut fewest) = (false, false, usize::MAX);
-        // Each stop's readings in its pool, and its own windows.
-        let mut held: Vec<(usize, usize)> = Vec::new();
+        // Each stop's readings in its pool, and its times.
+        let mut held: Vec<(usize, f64, f64)> = Vec::new();
         for m in measurements {
-            match m.confidence.map(|c| c.rate).map(|r| (r.se, r.no_pm)) {
-                Some((Some(_), _)) => {}
-                Some((None, Some(NoPm::PoolShort))) => short = true,
-                Some((None, Some(NoPm::TooFew))) => few = true,
+            let c = m.confidence?;
+            match (c.rate.se, c.rate.no_pm) {
+                (Some(_), _) => {}
+                (None, Some(NoPm::PoolShort)) => short = true,
+                (None, Some(NoPm::TooFew)) => few = true,
                 _ => return None,
             }
-            let windows = m.coverage.rate.windows_used;
-            held.push((m.confidence.map_or(0, |c| c.rate_pool_values), windows));
-            fewest = fewest.min(rate_value_count(windows));
+            fewest = fewest.min(rate_value_count(m.coverage.rate.windows_used));
+            held.push((c.rate_pool_values, m.start_s, m.end_s));
+        }
+        if !(short || few) {
+            return None;
         }
         // The pool takes every other window of the stops' windows in
         // turn, across one stop's end into the next's (Norm on #2041), so
         // its count is its own, and each stop needs the windows for its own
         // least and its share of the pool's, wherever it falls on their
-        // grid. The pool is a recording's own: stops measured in recordings
-        // of their own don't fill it together (#2963, Norm). Stops of one
-        // recording carry one count, so those with a count are read
-        // together, and the length is what the stops sharing least need.
-        if !(short || few) {
-            return None;
-        }
-        let stops = held.len();
-        let values = held.iter().map(|h| h.0).min()?;
-        let sharing = |values: usize| {
-            let alike = held.iter().filter(|h| h.0 == values);
-            let (n, windows) = alike.fold((0, 0), |(n, w), h| (n + 1, w + h.1));
-            let share = (n * values) as f64 / rate_value_count(windows) as f64;
-            (share.round() as usize).clamp(1, n)
+        // grid. The pool is a recording's own, so stops measured in
+        // recordings of their own don't fill it together. Stops of one
+        // recording have one count and don't overlap in time: of those with
+        // a count, the most at one moment are its recordings (Norm on
+        // #2963). The length serves the recording with fewest stops.
+        let share = |&(values, ..): &(usize, f64, f64)| {
+            let alike: Vec<_> = held.iter().filter(|h| h.0 == values).collect();
+            let at = |t: f64| alike.iter().filter(|h| h.1 <= t && t < h.2).count();
+            let recordings = alike.iter().map(|h| at(h.1)).fold(1, usize::max);
+            alike.len() / recordings
         };
-        let share = held.iter().map(|h| sharing(h.0)).min()?;
+        let share = held.iter().map(share).min()?;
+        let values = held.iter().map(|h| h.0).min()?;
+        let stops = held.len();
         Some(ShortPool {
             values,
             needed: MIN_NOISE_VALUES,

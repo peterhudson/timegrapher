@@ -2264,7 +2264,14 @@ fn poise_stops_too_short_for_a_rate_pm_say_why() {
 /// one [`poise_stops_too_short_for_a_rate_pm_say_why`] names.
 #[test]
 fn poise_stops_in_recordings_of_their_own_name_their_own_length() {
-    let reads = [(200.0, 1), (305.0, 1), (60.0, 4), (85.0, 4)];
+    let reads = [
+        (200.0, 1),
+        (305.0, 1),
+        (60.0, 4),
+        (85.0, 4),
+        (30.0, 1),
+        (10.0, 8),
+    ];
     let fits = timegrapher_core::cores::on_every_core(&reads, |&(stop_s, in_take)| {
         poise_of_takes(stop_s, 2.5, in_take).0
     });
@@ -2279,6 +2286,18 @@ fn poise_stops_in_recordings_of_their_own_name_their_own_length() {
         );
         assert!(after_size(&fit.text).starts_with(&why), "{}", fit.text);
     }
+    // Short stops, whose pool holds readings from beside them too: each its
+    // own recording, and all in one take, which keeps its own words.
+    let (apart, one_take) = (&fits[4], &fits[5]);
+    let pool = apart.rate_pool.expect("the reason");
+    assert_eq!((pool.share, pool.stop_s), (1, 305.0), "{}", apart.text);
+    let pool = one_take.rate_pool.expect("the reason");
+    assert_eq!((pool.share, pool.stop_s), (8, 50.0), "{}", one_take.text);
+    assert!(
+        one_take.text.contains("The 8 positions hold"),
+        "{}",
+        one_take.text
+    );
     for fit in [&fits[1], &fits[3]] {
         assert!(fit.wave.size.se.is_some(), "{}", fit.text);
         assert_eq!(fit.rate_pool, None);
