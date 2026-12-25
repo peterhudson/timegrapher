@@ -268,6 +268,8 @@ pub fn beside<R>(
     lines: &[PositionLine],
     body: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
+    // Its bars take room of their own, never over a row (#3908).
+    ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
     let lines = kept(ui, lines);
     let refs: Vec<&PositionLine> = lines.iter().collect();
     let hover: Option<&'static str> = ui.data(|d| d.get_temp(hover_id())).flatten();

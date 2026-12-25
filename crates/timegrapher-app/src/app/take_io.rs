@@ -851,7 +851,7 @@ impl TimegrapherApp {
             return Some("this take is being copied into a watch. Save again once that is done.");
         }
         let kept = k.take_keep.as_ref();
-        kept.is_some_and(|(t, _)| shares_marks(t, path))
+        kept.is_some_and(|(t, ..)| shares_marks(t, path))
             .then_some("this take's sound is being removed. Save again once that is done.")
     }
 
