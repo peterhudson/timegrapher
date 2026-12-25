@@ -1356,6 +1356,11 @@ impl Session {
         })
     }
 
+    /// The settings the last saved copy was saved with.
+    pub fn saved_settings(&self) -> Option<&Metadata> {
+        self.saved_metadata.as_ref().map(|m| &m.key)
+    }
+
     fn saved_through_s(&self) -> f64 {
         self.saved_copy().map_or(0.0, |(s, _)| s)
     }

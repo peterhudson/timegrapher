@@ -675,21 +675,15 @@ impl TimegrapherApp {
     /// While a test's stand turns the watch, or has and listening catches
     /// up, the cards name where it goes: no figure of the position before
     /// stands under that name (Walter 299 on #3710). The turn is masked
-    /// from its ask (#3749). A run's turn is its own Settling (#3484), by
-    /// the sound's length: the newest beat may be from before it (#3816).
+    /// from its ask (#3749). A run's turn is its own Settling (#3484).
     fn turned_from(&self) -> Option<(String, String)> {
-        if self.bench.panes_view.strip_end.is_some() {
-            return None;
-        }
-        let left = (self.heard_now().filter(|_| self.running()))
-            .and_then(|now| self.cycle_settle_left(now));
-        if self.test_turning().is_none() && left.is_none() {
-            return None;
-        }
-        Some(match left {
-            _ if self.cards_not_known() => wait_words(measure::Wait::PositionNotKnown),
-            Some(left_s) if !self.cards_masked() => self.settle_words(left_s),
-            _ => wait_words(measure::Wait::Masked),
+        let live = self.bench.panes_view.strip_end.is_none();
+        self.test_turning().filter(|_| live).map(|_| {
+            wait_words(if self.cards_not_known() {
+                measure::Wait::PositionNotKnown
+            } else {
+                measure::Wait::Masked
+            })
         })
     }
 
@@ -1033,8 +1027,7 @@ impl TimegrapherApp {
         // A compact Listen card has no room beside its buttons for the
         // take's length: it goes in the title row, before the "?".
         let length = listen_compact.then(|| {
-            let live = self.bench.recording.live.as_ref();
-            let length = length_text(live.map_or(0.0, |l| l.duration_s()));
+            let length = self.take_length_text();
             (
                 length.clone(),
                 format!(

@@ -5715,3 +5715,50 @@ mod slip;
 
 #[path = "plan_again_tests.rs"]
 mod again_tests;
+
+/// A Cycle's visits heard with half the watch's rate locked on to, one of
+/// its sides lost, read no rate, and those before keep theirs (#4081).
+#[test]
+fn a_cycles_visits_heard_at_another_rate_read_none() {
+    let chosen = ["CH", "6H"].map(String::from).to_vec();
+    let until = plan::Until::VerticalsAtOrUnder { deg: 100.0 };
+    let plan = Plan {
+        name: "Side lost".into(),
+        steps: vec![Step::cycle(RunDownPositions::Chosen(chosen), until).timed(5.0, 20.0)],
+    };
+    let mut b = bench("side-lost", &[plan]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the cycle began", |a| a.reserve_running());
+    let tx = b.input.clone().expect("the cycle's input");
+    let mut heard = Vec::new();
+    for (duration_s, odd_gains) in [(150.0, None), (120.0, Some([0.0; 3]))] {
+        let cfg = SynthConfig {
+            duration_s,
+            odd_gains,
+            ..Default::default()
+        };
+        heard.extend(generate(&cfg, |_| 280.0, |_| 0.0).samples);
+    }
+    for (k, chunk) in heard.chunks(48_000).enumerate() {
+        let at = b.clock + std::time::Duration::from_secs(k as u64);
+        let samples = chunk.to_vec();
+        let block = timegrapher_core::capture::Block { samples, at };
+        tx.send(Event::Audio(block)).unwrap();
+        let to = b.app.heard_s() + 0.9;
+        for _ in 0..500 {
+            b.app.poll_for(std::time::Duration::from_millis(50));
+            if b.app.heard_s() >= to {
+                break;
+            }
+        }
+        b.app.bench.recording.audio_at = Some(Instant::now());
+        b.app.reserve_follow();
+        b.app.plan_tick_at(T0 + k as f64);
+    }
+    let reads = b.app.plan_reads(T0 + 270.0);
+    let rates: Vec<_> = reads.iter().map(|r| r.rate_s_per_day).collect();
+    let near = |r: &f64| (r - 5.0).abs() < 0.5;
+    assert!(rates[0].as_ref().is_some_and(near), "{rates:?}");
+    assert!(rates.iter().flatten().all(near), "{rates:?}");
+    assert_eq!(rates.last(), Some(&None), "{rates:?}");
+}

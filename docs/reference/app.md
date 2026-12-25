@@ -368,7 +368,7 @@ positions or masks have changed, the menu offers **Save Changes** first
 and the status bar says "Changes not saved". The Save icon is hidden for a
 watch's own take, which records into its folder as it goes (below). Beside them are the take's
 length ("12:48"), live while listening and the whole take for one
-opened, and its state under it (Listening, Stopped, Opened, or 0:00 and
+opened, from the moment it starts opening (#2129), and its state under it (Listening, Stopped, Opened, or 0:00 and
 Not Started). The status bar no longer gives the length. Under them
 **Average Over** and its pop-up ("10 s"), the time the readings are
 fitted over. **Rate**, **Amplitude** and **Beat Error** have no
@@ -391,7 +391,8 @@ off.
 
 **Calibre** says which watch is on the microphone, and holds what the
 readings are worked out for, in one place. Its title is the **Watch
-line**: the watch picked, or **No Watch (Quick Listen)**, with ⏷. It is
+line**: the watch picked, or **No Watch (Quick Listen)**, with ⏷; in a
+test with none picked, set up or running, **No Watch** alone (#2127). It is
 the one place on the Bench that says which watch a take goes into. Its
 menu has **No Watch (Quick Listen)**, then under **Recent** up to five
 watches, the one with the newest take first, then **New Watch…** and
@@ -423,7 +424,8 @@ the whole sentence on hover.
 **Narrower windows.** Current Position, Listen and Calibre keep their
 full width first, since Rate, Amplitude and Beat Error need room only
 for their figures, which take a smaller form (the ± over the unit
-beside them) where they are narrower. Then Listen, Current Position and
+beside them, or in the figure's hover alone where even that has no room,
+#825) where they are narrower. Then Listen, Current Position and
 Calibre take compact forms in turn, down to the 800-point minimum, the
 reading cards always keeping room for their captions whole: at the
 narrowest they go without their "?", and the caption carries the same
@@ -1353,7 +1355,9 @@ to yet.
 Start Test starts listening and brings the pane to the front. While it
 runs the status bar reads, for instance, "Positions Test · Dial Down
 (DD), 2 of 6".
-A banner at the top of the pane names the position and shows a progress
+A banner at the top of the pane, held there while the charts and the table
+scroll under it (#2153, #2180) unless the window is too short to show some
+of them below it, names the position and shows a progress
 bar while the watch settles and is measured. A small drawing at its left
 shows the watch as it should be seen: the dial or, for Dial Down, the case
 back, the hour at the top written over it, and the crown on its side. While
@@ -1626,12 +1630,10 @@ the banner was, outside the table's scrolling, says "Analysing the saved
 take: these figures may change."; if it fails, the table keeps
 the listening's figures and that line says "These are the figures heard while listening: the saved take couldn't be
 analysed again (why). Opened again, the take may read
-differently.", and `positions-test.json` says `listened: true`. A take
-kept by Save Analysis Only is not read again: its figures stay the
-listening's, the line at the top of the pane says "These are the figures heard while
-listening: the take was saved without its sound, so it couldn't be
-analysed again. Opened again, the take may read differently.",
-and its file says `listened: true` too.
+differently.", and `positions-test.json` says `listened: true`. After Save
+Analysis Only it is read again the same way, from the analysis kept, and
+its results are written into that folder; a full save after that reads it
+from the sound (#2070).
 A test stopped before any position was measured has nothing to read
 again: whatever comes of the read, that line says "The test was stopped
 before any position was measured." ("The test was stopped before
@@ -2125,7 +2127,14 @@ run mix its positions, so they are left out." until they come.
 The lift angle or the masks changed after a run ends move its table with the
 cards, and a beat rate or an escapement set for the take just stopped has the
 run read again at it, its length too (#4058); its take's record follows when
-the change is saved. An opened run's table follows a lift angle or a mask
+the change is saved. A run found at a beat rate already saved goes into its
+take at once, on the settings the take was saved with, whatever else has been
+changed since. Until it is there, whatever would let the take go (Quit, New
+Session, another take, closing its tab) waits first: "Reading the Run…"
+carries on by itself once it is, or at once with **Don't Wait**, asking then
+about any other change, and Save Analysis Only is put off. A quit that can't
+ask, as Cmd+Q on a Mac, waits for it too, the window standing still (#4087).
+An opened run's table follows a lift angle or a mask
 only on show.
 A stand that can't turn the watch to the first position
 stops the test before it begins: "The Power Reserve Test stopped before
@@ -3874,7 +3883,8 @@ saves work, as quitting stops it and saves it whole; one whose last save
 failed, or whose folder has gone, is (#4117). Cancel calls the whole quit off,
 and a take still recording goes on (#4091). For a Power Reserve Test with
 Analysis Only, Save ends the test and keeps its take, and a quit that can't ask
-(below) does so too. Until sound is
+(below) does so too. Quitting ends any other Power Reserve Test as well, on
+every tab, and its run is kept with its sound (#4124). Until sound is
 saved it is kept in a folder of the app's own (`timegrapher/unsaved`
 under `~/.local/share` on Linux, `~/Library/Application Support` on a
 Mac, `%LOCALAPPDATA%` on Windows), which the system doesn't clear. When
@@ -3957,8 +3967,9 @@ the full sentence in the hover, saying what the figures need and, where
 it can, when reading starts: "Settling, 20 s" counting down while the watch settles
 after a move, or in a guided test's first position (no figure is shown
 in either); "Waiting for Beats" while listening with no beat heard at
-all, or, where only a watch at another rate than the one set is heard,
-that rate as in Watches above (#4059); "Waiting for More Beats" on a card whose figure needs more beats
+all, or none since a Settle that ended 2 s ago or more (#4090), or, where
+only a watch at another rate than the one set is heard, that rate as in
+Watches above (#4059); "Waiting for More Beats" on a card whose figure needs more beats
 than a short stretch holds yet ("More Beats" where those words don't
 fit at the card's size); "Waiting for Start" while a test is set up;
 "Analysing" while a recording is read; "Not Listening" when nothing is
@@ -4138,7 +4149,9 @@ A stopped, saved or opened take is read at one beat rate, on Auto that of
 the watch heard the longest as you listened, which its `session.json` keeps.
 A sound file on its own is read at the rate Auto finds in it. A part of 10 s or more where another watch is
 heard at another beat rate is left out of the readings, as a mask is, and
-named with its times; a Positions Test's table says how much of a position
+named with its times, from its first beat there to its last (each of several
+such watches put on in turn is named, except one on for less than about a
+minute between two turns of another, #4100); a Positions Test's table says how much of a position
 that was, "Dial Down (DD): 40 s heard at 21600 bph left out" (#3723). A card there says that beat rate where a figure would
 be ("21600 bph Heard"). To read the other watch, set the beat rate to its
 own, in the take just stopped or opened: its sound is read again at that rate

@@ -1208,14 +1208,15 @@ fn pauses_and_saves_a_copy_while_recording() {
 }
 
 /// A copy kept as its analysis alone holds every file of the recording
-/// but its sound, session.json as a copy has it, and the required files,
-/// which take the place of a file of the same name; it is named as the
+/// but its sound and the note of where it streams to (#4132), session.json
+/// as a copy has it, and the required files, which take the place of a file of the same name; it is named as the
 /// copy is, ending `_analysis`.
 #[test]
 fn an_analysis_copy_holds_all_but_the_sound() {
     let (mut r, base) = save_fixture("analysis-copy");
     fs::write(r.dir().join("notes.txt"), b"kept").unwrap();
     fs::write(r.dir().join("Report.txt"), b"old").unwrap();
+    fs::write(r.dir().join(STREAMED_TO), b"/home/me/takes/one").unwrap();
     let (name, files) = r
         .analysis_copy_files("ETA 2824-2", None, &[("report.txt", b"new")])
         .unwrap();

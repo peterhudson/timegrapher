@@ -615,7 +615,10 @@ fn an_opened_tests_save_buttons_offer_its_takes_name() {
     let (_, saved) = stopped_and_saved(&base, test, 20, |_| {});
     let take = saved.with_file_name("2026-01-02 03.04 Dial Up");
     std::fs::rename(&saved, &take).unwrap();
-    let app = std::sync::Mutex::new(reopened(&take));
+    let app = reopened(&take);
+    // Read before it is drawn: the window reads it in the background.
+    app.free_table(&egui::Context::default()).expect("a table");
+    let app = std::sync::Mutex::new(app);
     let ctx = super::tests::themed();
     let run = |events: Vec<egui::Event>| {
         let input = egui::RawInput {

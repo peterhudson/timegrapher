@@ -994,8 +994,8 @@ impl Recorder {
 
     /// What a copy kept as its analysis alone holds beside its `analysis/`
     /// folder ([`crate::analysis_take::save`]): every file of the recording
-    /// but its sound, with session.json as a copy has it (`result` saved as
-    /// the readings at the time), then `required_files`; and the copy's
+    /// but its sound and [`STREAMED_TO`], with session.json as a copy has it
+    /// (`result` saved as the readings at the time), then `required_files`; and the copy's
     /// folder name, the copy's name ending `_analysis`.
     pub fn analysis_copy_files(
         &mut self,
@@ -1012,7 +1012,7 @@ impl Recorder {
             .filter_map(|e| e.ok())
             .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
             .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|n| n != take::RECORD && !is_sound(n))
+            .filter(|n| n != take::RECORD && n != STREAMED_TO && !is_sound(n))
             .collect();
         names.sort();
         for n in names {
