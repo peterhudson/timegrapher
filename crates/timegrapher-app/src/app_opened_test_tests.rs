@@ -152,6 +152,55 @@ fn an_opened_test_of_ten_keeps_its_stops_and_greys_a_drop_beat_error() {
     assert!(shown.notes.iter().any(left_out), "{:?}", shown.notes);
 }
 
+/// A test of positions picked, opened again, says under its table why a
+/// position has no figures, as it did while on the Bench: one masked to
+/// under 10 s, one silent, and a 45° stop masked whole; the one read has
+/// no line (#4235).
+#[test]
+fn an_opened_test_of_picked_positions_says_why_one_has_no_figures() {
+    let stops = [("DU", 28_800), ("DD", 28_800), ("CD", 0), ("7H30", 28_800)];
+    let dir = take("why", &stops, true);
+    let toml = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+    let toml = (toml.replace("start_s = 25.0", "masked = [[25.0, 45.0]]\nstart_s = 25.0"))
+        .replace("start_s = 75.0", "masked = [[75.0, 100.0]]\nstart_s = 75.0");
+    std::fs::write(dir.join(MANIFEST), toml).unwrap();
+    let kept = |(position, rate, masked): (&str, _, &[_])| guided::KeptRow {
+        position: position.into(),
+        rate_s_per_day: rate,
+        masked: masked.to_vec(),
+        ..Default::default()
+    };
+    let rows = [
+        ("DU", Some(5.0), &[][..]),
+        ("DD", None, &[[25.0, 45.0]]),
+        ("CD", None, &[]),
+        ("7H30", None, &[[75.0, 100.0]]),
+    ];
+    let results = guided::FullWind {
+        bph: Some(28_800),
+        lift_angle_deg: Some(52.0),
+        positions: rows.map(kept).to_vec(),
+        stops: [P::CH, P::CB, P::H9, P::H7h30].map(Into::into).to_vec(),
+        ..plan_run::tests::full_wind(0.0)
+    };
+    std::fs::write(dir.join(guided::RESULTS_FILE), results.to_json()).unwrap();
+    let mut app = reopened(&dir);
+    let t = app.free_table(&egui::Context::default()).expect("a table");
+    let _ = std::fs::remove_dir_all(&dir);
+    let saved = app.positions_saved().expect("its own table").clone();
+    let notes = guided::saved_test_table(&saved, Some(&t)).notes;
+    let short = "The sound is under the 10 s needed to judge whether it has a regular beat.";
+    let half_hour = guided::Kind::Positions.row_label(P::H7h30);
+    assert_eq!(notes[0], format!("Dial Down (DD): {short}"));
+    assert_eq!(notes.last(), Some(&format!("{half_hour}: {short}")));
+    let silent = &notes[1..notes.len() - 1];
+    let crown_down = |n: &String| n.starts_with("Crown Down (CD, 9H): ");
+    assert!(!silent.is_empty(), "{notes:?}");
+    assert!(silent.iter().all(crown_down), "{notes:?}");
+    let drawn = draw(&mut app, Pane::PositionsTest);
+    assert!(drawn.contains(&notes[0]), "{drawn}");
+}
+
 /// `dir`'s session file with each of its entries' Settle set, in turn.
 fn settle(dir: &Path, each: &[f64]) {
     let toml = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
