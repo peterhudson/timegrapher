@@ -239,8 +239,8 @@ impl std::fmt::Display for ControlError {
             ),
             ControlError::FrameLost { id } => write!(
                 f,
-                "servo on bus ID {id} didn't read the same after its turns were cleared, so it \
-                 wasn't moved. Try again. If the stand isn't where the app shows it, run Set Up again"
+                "servo on bus ID {id} read another position once it was made ready to move, so \
+                 it wasn't moved. Try again. If the stand isn't where the app shows it, run Set Up again"
             ),
             ControlError::Stopped { id } => {
                 write!(f, "servo on bus ID {id} was stopped before it arrived")

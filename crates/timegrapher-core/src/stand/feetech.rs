@@ -240,6 +240,9 @@ pub(crate) struct Frame {
 /// How many bytes [`Frame`] is read from: the length no other read of a
 /// servo asks for, so no other's late reply passes for it.
 const FRAME_BYTES: u8 = register::PRESENT_POSITION + 2 - register::POSITION_CORRECTION;
+const _: () = assert!(
+    FRAME_BYTES > 2 && FRAME_BYTES != PRESENT_BYTES && FRAME_BYTES != register::OVERLOAD_TORQUE + 1
+);
 
 /// A correction's bits: a size of 0 to 2047 and its sign, bit 11 (the ST
 /// table, address 31).
