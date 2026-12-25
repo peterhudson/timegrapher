@@ -603,6 +603,8 @@ fn an_opened_poise_tests_each_position_is_its_own() {
     let mut app = reopened(&saved);
     let _ = std::fs::remove_dir_all(&base);
     app.bench.test.guided_measure_s = 90.0;
+    // Read before it is drawn: the window reads it in the background.
+    app.free_table(&egui::Context::default()).expect("a table");
     let drawn = draw(&mut app, Pane::DynamicPoise);
     let shown = |of: &str| {
         let mut lines = drawn.lines().skip_while(|l| *l != of);

@@ -741,7 +741,8 @@ lift angle and beat rate it had, #3506), **Set Wind**,
 first, with its size; it can't be undone; deleting the take on show
 leaves the window empty, as at the start). Keep Analysis Only… first saves
 into the take what its station changed since its last save, a lift angle
-say; where that fails, the take keeps its sound (#3983). While it
+say, the window carrying on meanwhile; where that fails, the take keeps
+its sound (#3983). While it
 works, and while a take is copied into a watch, Save refuses that take's
 masks and positions, says why and keeps them unsaved until it is done
 (#3998, #4022). Keep Analysis Only…, Move To
@@ -801,7 +802,9 @@ changes that take, not the watch. With a watch picked, **Stop** saves
 the take into it, as **Save** does, with no question, in a folder named by when the take
 started (in this computer's time), never renamed after, so not by its
 positions, which it may change as it goes (#1980);
-Save Again then saves into the same take, and Save As… still asks.
+Save Again then saves into the same take, and Save As… still asks. A
+note written on the take since stays; where its session file can't be
+read and may hold one, the save is refused, saying so (#4004).
 The Watches view reads the folder again each time the window comes back
 to the front, so a take another program added meanwhile
 (`timegrapher watches add-take`, which works while the app is open, or a

@@ -505,10 +505,7 @@ pub fn conditions(label: &str, bph_set: Option<u32>, m: &Measurement) -> Vec<Str
 /// it.
 fn caveat_condition(label: &str, c: &Caveat) -> Option<String> {
     match c {
-        Caveat::ShortSpan { span_s } => {
-            let s = crate::measure::short_span_words(*span_s);
-            Some(format!("{label}: {s} s of beats"))
-        }
+        Caveat::ShortSpan { span_s } => Some(format!("{label}: {span_s:.0} s of beats")),
         Caveat::BeatErrorAsSize => Some(format!(
             "{label}: beat error given as a size, its sign differs either side of a cut"
         )),

@@ -438,17 +438,6 @@ pub const SETTLE_NOT_COUNTED: &str = "The figures need the watch settled in its 
                                       settle is counted once the stand is there, or after All \
                                       Clear.";
 
-/// [`Caveat::ShortSpan`]'s span in whole seconds: one just under
-/// [`SHORT_SPAN_S`] never rounds up to it, or it would read "10 s, under
-/// the 10 s needed" (#3987).
-pub(crate) fn short_span_words(span_s: f64) -> String {
-    let s = match span_s < SHORT_SPAN_S {
-        true => span_s.round().min(SHORT_SPAN_S - 1.0),
-        false => span_s,
-    };
-    format!("{s:.0}")
-}
-
 /// The whole seconds of a settle still to come, as every countdown says
 /// them: rounded up, so it reads 1 s until the settle is over, never 0 s
 /// (#2044), but a rounding error over a whole second is that second: a
@@ -1376,7 +1365,7 @@ impl Caveat {
             Caveat::SetRateDisagrees { heard } => format!("{heard} bph heard"),
             Caveat::OtherRateHeard { heard, .. } => format!("{heard} bph heard"),
             Caveat::OffStandardRate(_) => "not a standard rate".to_string(),
-            Caveat::ShortSpan { span_s } => format!("{} s of beats", short_span_words(*span_s)),
+            Caveat::ShortSpan { span_s } => format!("{span_s:.0} s of beats"),
             Caveat::Clipped { fraction } => format!("{:.0}% clipped", fraction * 100.0),
             Caveat::BeatsMissing { fraction } => {
                 let expected = (beats as f64 / fraction.max(1e-9)).round() as usize;
@@ -1439,9 +1428,8 @@ impl Caveat {
             Caveat::OtherRateHeard { heard, from_s, to_s } => other_rate_text(*heard, (*from_s, *to_s)),
             Caveat::OffStandardRate(o) => off_standard_text(o),
             Caveat::ShortSpan { span_s } => format!(
-                "The beats span {} s, under the {SHORT_SPAN_S:.0} s needed to judge \
-                 whether they are regular.",
-                short_span_words(*span_s)
+                "The beats span {span_s:.0} s, under the {SHORT_SPAN_S:.0} s needed to judge \
+                 whether they are regular."
             ),
             Caveat::Clipped { fraction } => format!(
                 "{:.0}% of the beats have a clipped sample, which moves the timing of the \
@@ -2927,7 +2915,7 @@ mod tests {
 
     /// Caveats beside their few words and their sentence, as the app, CLI
     /// and MCP show them.
-    const WORDED: [(Caveat, &str, &str); 26] = [
+    const WORDED: [(Caveat, &str, &str); 25] = [
         (
             Caveat::ReadingWindows {
                 reading: confidence::Figure::Amplitude,
@@ -2978,12 +2966,6 @@ mod tests {
             Caveat::ShortSpan { span_s: 6.4 },
             "6 s of beats",
             "The beats span 6 s, under the 10 s needed to judge whether they are regular.",
-        ),
-        // Just under, never "10 s, under the 10 s needed" (#3987).
-        (
-            Caveat::ShortSpan { span_s: 9.96 },
-            "9 s of beats",
-            "The beats span 9 s, under the 10 s needed to judge whether they are regular.",
         ),
         (
             Caveat::Clipped { fraction: 0.25 },

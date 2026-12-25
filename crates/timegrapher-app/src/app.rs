@@ -3277,6 +3277,7 @@ impl eframe::App for TimegrapherApp {
         self.take_ask_dialog(ctx);
         self.take_note_dialog(ctx);
         self.move_when_read();
+        self.keep_when_saved();
         self.reread_library_on_focus(ctx);
         self.take_over_library(ctx);
         self.report_ui(ctx);
