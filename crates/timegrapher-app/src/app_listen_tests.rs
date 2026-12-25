@@ -621,6 +621,12 @@ fn sound_left_with_its_earlier_hours_gone_says_only_its_last_part_is_here() {
     let notice = kept[0].notice();
     assert!(notice.contains("Only its last part is here"), "{notice}");
     assert!(!notice.contains(" long"), "{notice}");
+    // And where the take is still there and lacks some of the sound.
+    let mut full = kept[0].clone();
+    full.streamed_to = Some(take.clone());
+    full.take_lacks = Some("lacks 0:36 of its sound".into());
+    let notice = full.notice();
+    assert!(notice.contains("It holds only the last part"), "{notice}");
     app.last_run.kept = kept;
     let ctx = theme_ctx();
     let said = delete_says(&ctx, &mut app);

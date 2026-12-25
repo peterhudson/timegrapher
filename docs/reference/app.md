@@ -3841,7 +3841,9 @@ that only those last seconds are lost) and **Later**. If the take lacks
 more than 10 s of what is left in the copy, or that can't be told, the
 message says how much ("the take there lacks 0:36 of its sound") and offers
 the copy as unsaved sound: **Open**, **Move To…**, **Delete…** (the
-question says so too) and **Later** (#4032). If that take has
+question says so too) and **Later** (#4032). Where that copy lacks
+earlier hours, it gives no length and says "It holds only the last part
+of what was heard." If that take has
 since been moved or deleted, what is left of the copy is the only one, and it is offered
 as unsaved sound like any other. Where the take held its earlier hours
 alone, the message gives no length and says "Only its last part is here:
