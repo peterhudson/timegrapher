@@ -527,9 +527,19 @@ fn beat_offset(
 /// The shape of `beats` on `env` at `fs`, on their fitted period (or
 /// 3600/`bph` with no fit): beats found elsewhere, whose sides are already
 /// named, keep their names (#2369).
-pub fn of_beats(env: &[f32], fs: f64, beats: &[Beat], bph: u32) -> ShapeReport {
+pub fn of_beats(
+    env: &[f32],
+    fs: f64,
+    beats: &[Beat],
+    bph: u32,
+    escapement: crate::escapement::Escapement,
+) -> ShapeReport {
     let beat_s = crate::timing::beat_period_s(crate::timing::fit(beats, bph).as_ref(), bph);
-    analyze(env, fs, beats, beat_s, &ShapeConfig::default())
+    let cfg = ShapeConfig {
+        escapement,
+        ..Default::default()
+    };
+    analyze(env, fs, beats, beat_s, &cfg)
 }
 
 /// Seconds before the beat the templates of sides at `times` (even, odd)

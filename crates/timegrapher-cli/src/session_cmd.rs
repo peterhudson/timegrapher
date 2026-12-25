@@ -802,7 +802,12 @@ fn shape_read(
 ) -> Result<Option<session::ShapeSummary>, String> {
     let (x, fs) = excerpt(files, from, len, c.m.usb_whine.unwrap_or_default())?;
     Ok(analysis_take::measure_shape(
-        &x, fs, &log.beats, log.bph, from,
+        &x,
+        fs,
+        &log.beats,
+        log.bph,
+        from,
+        log.escapement,
     ))
 }
 

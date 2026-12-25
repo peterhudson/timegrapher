@@ -8,10 +8,14 @@
 //! even beats are timed on the impulse.
 
 use timegrapher_core::amplitude::{edges, side_deg, Edges, UnlockWindow};
+use timegrapher_core::analysis::{analyze, shape_report};
+use timegrapher_core::analysis_take::measure_shape;
 use timegrapher_core::beats::{trimmed_template_from, Beat};
 use timegrapher_core::dsp::envelope;
 use timegrapher_core::escapement::Escapement;
 use timegrapher_core::live::{LiveAnalyzer, LiveConfig};
+use timegrapher_core::session::shape_summary;
+use timegrapher_core::shape::{of_beats, ShapeReport};
 use timegrapher_core::stream::{analyze_samples, analyze_samples_resumed, BeatLog, StreamConfig};
 use timegrapher_core::synth::{generate, SynthConfig};
 
@@ -484,6 +488,34 @@ fn a_co_axial_reads_the_same_wherever_it_starts() {
         amplitude < 3.0,
         "amplitudes {amplitude} degrees apart: {read:?}"
     );
+}
+
+/// The beat's shape a session gives and a kept analysis stores is the one
+/// `shape` reads: on a co-axial, both with its own drop edge (#4110).
+#[test]
+fn a_co_axials_shape_is_one_whoever_asks() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/omega8500_coaxial_DU_50s.flac");
+    let a = timegrapher_core::audio::load(&path).unwrap();
+    let mut c = cfg(Escapement::CoAxial).analysis;
+    c.bph = Some(25_200);
+    c.amplitude.lift_deg = 38.0;
+    let read = analyze(&a, &c);
+    let fs = a.sample_rate as f64;
+    let bph = read.summary.bph;
+    let report = shape_report(&a, &c, &read);
+    let shape = Escapement::CoAxial;
+    let stored = measure_shape(&a.samples, fs, &read.beats, bph, 0.0, shape).expect("a shape");
+    let asked = shape_summary(&report, 0.0, a.samples.len() as f64 / fs);
+    assert_eq!(format!("{stored:?}"), format!("{asked:?}"));
+    // The time to the drop, which the summary leaves out, is the one figure
+    // here that a lever's edge moves.
+    let env = envelope(&a.samples, fs, &c.envelope);
+    let to_drop = |r: &ShapeReport| r.odd.windows.unlock_to_drop_ms;
+    let read_for = |e| to_drop(&of_beats(&env, fs, &read.beats, bph, e));
+    let (co_axial, lever) = (read_for(shape), read_for(Escapement::SwissLever));
+    assert_eq!(co_axial, to_drop(&report));
+    assert!(co_axial > lever + 0.3, "{co_axial} ms, {lever} ms");
 }
 
 /// Set to another escapement while listening, soon after the watch is found
