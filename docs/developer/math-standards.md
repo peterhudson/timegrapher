@@ -122,7 +122,7 @@ One idea, one word (decided 29 Oct, R7): every entry below is a **cut** of some 
 | **Reading** | The figures over one span: rate from the rate fit; amplitude and unlock beat error as the median of its 2 s windows; each with its ± and caveats. | `session::measure_masked` |
 | **Bin** | A 10 s piece of true time, laid end to end. A bin is whole when it reaches into no cut and every 2 s part holds a beat. Power Reserve counts whole bins as the time read. | `Cuts::bins` |
 | **Series** | Readings in time order, for charts and Steadiness tests. | `steadiness.rs` |
-| **Grid step** | The spacing of an even series. For long runs: 0.25 s up to 12 h, 0.5 s up to 80 h, then 4 s. For Steadiness: the reading length chosen. | `longrun::timing_step` |
+| **Grid step** | The spacing of an even series. For long runs, whole beats: one beat up to 12 h (two at 72,000 bph and at 43,200), then the fewest beats that last 0.5 s up to 80 h and 4 s beyond, so every step holds the same number of beats wherever the reading starts (#3901). For Steadiness: the reading length chosen. | `longrun::timing_step` |
 
 ### Statistics
 

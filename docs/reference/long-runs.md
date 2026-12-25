@@ -252,8 +252,10 @@ take with `long`, `series` or `session`.
    clock its period is exact and its phase does not wander when the rate
    does.
 2. **Series.** Timing offset from a steady rate (every clean beat, in
-   0.25 s bins for runs up to 12 h, 0.5 s up to 80 h, 4 s beyond) and amplitude (2 s
-   windows). Slow drift is removed with a running median of 30 minutes (a
+   bins of one beat for runs up to 12 h, then of the fewest whole beats
+   that last 0.5 s up to 80 h and 4 s beyond) and amplitude (2 s
+   windows). Whole beats, so a bin holds the same number of beats
+   whichever second the reading starts on. Slow drift is removed with a running median of 30 minutes (a
    quadratic for runs under 20 minutes). On the timing the median is taken
    twice: first a local robust line (the median slope over half a window,
    then the median level, joined between reads by a cubic through each
@@ -267,7 +269,9 @@ take with `long`, `series` or `session`.
    readings is left out. The
    beat error's wheel lines, the time-frequency maps, the kurtograms and
    the gappy spectra are detrended the same way.
-3. **Score.** The power spectrum is divided by the shape of AR(1) noise,
+3. **Score.** The timing's first and last 5% are faded in and out, so that
+   a jump the detrend leaves at an end doesn't spread over every period
+   (#3901). The power spectrum is divided by the shape of AR(1) noise,
    with ρ read as everywhere else, and under the running median by the
    median's own noise shape (#723, #753). What is left is normalized
    using a local-median noise estimate; above the running median's
@@ -291,9 +295,11 @@ take with `long`, `series` or `session`.
    cycle shorter than 30 s, which is sized in ms, swing the timing by at
    least 0.0005 ms (`MIN_TIMING_SWING_MS`), so no line named reads 0.000 ms. This is not a calibrated 1% false-positive guarantee
    for every noise process, missing-data pattern or repeated search.
-4. **Fold and subtract.** The strongest period is refined, the series is
+4. **Fold and subtract.** The strongest period is refined to where the
+   score's own sum is highest, the series is
    folded at it (median per phase bin) to give the average cycle and the
-   raster, that cycle is subtracted, and the search repeats. Wheel periods
+   raster, that cycle is subtracted, and the search repeats, for up to four cycles. Where all four places are
+   taken they are the strongest four, not all there are. Wheel periods
    are integer ratios of each other, so without the subtraction one fault
    would appear at several periods.
 5. **Name.** A component matches a wheel when their periods agree within
@@ -326,9 +332,9 @@ which is 18% less at 20 s). The JSON keeps `peak_to_peak` in s/d and adds
 show.
 
 The shortest period searched is eight bins of the series (the fold's
-eight phase bins), so 2 s on the 0.25 s grid of runs up to 12 hours, 4 s
-on the 0.5 s grid up to 80 hours, 32 s on the 4 s grid beyond, and 16 s
-for amplitude. Up to 80 hours that reaches a 5 s escape wheel (20 teeth at
+eight phase bins) and no less than 3 s: 3 s for runs up to 12 hours; at
+28,800 and 21,600 bph 4 s up to 80 hours and 32 s beyond; and 16 s for
+amplitude. Up to 80 hours that reaches a 5 s escape wheel (20 teeth at
 28,800 bph, 15 at 21,600), but not a 3.75 s one (15 teeth at 28,800 bph),
 which a run over 12 hours does not search.
 With fewer bins per turn, a period that is a whole number of bins folds

@@ -402,7 +402,7 @@ fn null_mean(
     for d in 0..draws {
         let g = null_grid_f(model, span, step, mix, flicker, scale, draw_seed(&id, 1, d));
         let det = detrend_as(&g, DETREND_S, slow_for(model));
-        let sp = spectrum(&det, w);
+        let sp = spectrum(&det, w, model);
         let jmin = ((2.0 / span) / sp.df).ceil().max(1.0) as usize;
         let mut here = vec![[0.0; 3]; X_POINTS];
         for j in jmin..sp.white.len() {
@@ -489,7 +489,11 @@ fn misfit_draws(
             let seed = draw_seed(&id, 1, d);
             let g = null_grid_f(NullModel::Timing, span, step, mix, flicker, scale, seed);
             let t = fit_of_draw(
-                &spectrum(&detrend_as(&g, DETREND_S, slow_for(NullModel::Timing)), w),
+                &spectrum(
+                    &detrend_as(&g, DETREND_S, slow_for(NullModel::Timing)),
+                    w,
+                    NullModel::Timing,
+                ),
                 w,
                 step,
                 scale,
@@ -1483,7 +1487,7 @@ fn levelling_is_none_outside_the_table() {
         (Readings, 1199.5, 2.0, 0.3),
         (Timing, 60.0, 0.25, 10.0),
         (Timing, 1.0e6, 4.0, 10.0),
-        (Timing, 1800.0, 0.1, 10.0),
+        (Timing, 1800.0, 0.05, 10.0),
         (Timing, 1800.0, 0.25, f64::NAN),
     ] {
         assert!(
@@ -1491,7 +1495,11 @@ fn levelling_is_none_outside_the_table() {
             "{model:?} {span} s at {step} s, mix {mix}"
         );
     }
-    // Each side's own edge cells are inside.
+    // Each side's own edge cells are inside, and a step finer than a row's
+    // reads that row (#3901).
+    for step in [0.1, 0.2] {
+        assert!(levelling(Timing, 1800.0, step, 10.0, 0.0).is_some());
+    }
     assert!(levelling(Readings, 1199.0, 2.0, 0.3, 0.0).is_some());
     assert!(levelling(Readings, 1200.0, 2.0, 0.3, 0.0).is_some());
     assert!(levelling(Readings, 1800.0, 2.0, 0.99, 0.0).is_some());
@@ -1639,7 +1647,8 @@ fn fresh_sines_hold_the_misfit() {
                     let ys: Vec<f64> = det.y.iter().copied().filter(|v| v.is_finite()).collect();
                     let rms = (ys.iter().map(|v| v * v).sum::<f64>() / ys.len() as f64).sqrt();
                     if std::env::var("FRESH_NOSINE").is_ok() {
-                        let f = fit_of_draw(&spectrum(&det, w), w, c.step_s, scale);
+                        let f =
+                            fit_of_draw(&spectrum(&det, w, NullModel::Timing), w, c.step_s, scale);
                         let lim =
                             levelling(NullModel::Timing, c.span_s, c.step_s, f.mix, f.flicker)
                                 .and_then(|l| l.misfit_p99);
@@ -1681,7 +1690,7 @@ fn fresh_sines_hold_the_misfit() {
 /// One take drawn on fresh seeds through the whole search, its own mix and
 /// flicker fitted and looked up (or, `at_true`, levelled at the drawn
 /// ones), `draws` times: [maxima, uncalibrated, past p 0.01, past 0.001,
-/// past 0.0003].
+/// past 0.0003, past the misfit limit].
 #[allow(clippy::too_many_arguments)]
 fn fresh_counts(
     model: NullModel,
@@ -1692,12 +1701,12 @@ fn fresh_counts(
     draws: usize,
     tag: u64,
     at_true: bool,
-) -> [usize; 5] {
+) -> [usize; 6] {
     let g0 = null_grid(NullModel::Readings, span, step, 0.0, 1.0, 1);
     let w = detrend_window(&g0, DETREND_S).map(|w| w as f64 * step);
     let scale = x_scale(&g0, w);
     let id = cell_id(model, span, step, mix, flicker);
-    let mut n = [0usize; 5];
+    let mut n = [0usize; 6];
     let own = levelling(model, span, step, mix, flicker);
     for d in 0..draws {
         let mut parts = id.clone();
@@ -1725,14 +1734,20 @@ fn fresh_counts(
         n[2] += usize::from(sig > 2.0);
         n[3] += usize::from(sig > 3.0);
         n[4] += usize::from(sig > -(0.0003f64).log10());
+        n[5] += usize::from(
+            s.null
+                .misfit
+                .zip(s.null.misfit_limit)
+                .is_some_and(|(m, l)| m > l),
+        );
     }
     n
 }
 
 /// Out of sample: fresh seeds (none the table was fitted on) through the
 /// whole search, its own mix fitted and looked up, at every cell; the
-/// count of maxima past p 0.01 and 0.001 against the expected. Run by
-/// hand: `FRESH_DRAWS` draws a cell (default 100).
+/// count of maxima past p 0.01 and 0.001 against the expected, and of
+/// takes past the misfit limit. Run by hand: `FRESH_DRAWS` draws a cell (default 100).
 #[test]
 #[ignore = "out-of-sample tail check; run by hand"]
 fn fresh_seeds_hold_the_tail() {
@@ -1767,8 +1782,8 @@ fn fresh_seeds_hold_the_tail() {
         cells.retain(|c| !done.lines().any(|l| l.starts_with(&key(c))));
     }
     let next = AtomicUsize::new(0);
-    // Per model: maxima, uncalibrated, past 0.01, past 0.001.
-    let totals = Mutex::new([[0usize; 5]; 2]);
+    // Per model: `fresh_counts`' counts.
+    let totals = Mutex::new([[0usize; 6]; 2]);
     let workers = std::thread::available_parallelism().map_or(4, |n| n.get());
     std::thread::scope(|sc| {
         for _ in 0..workers {
@@ -1778,10 +1793,8 @@ fn fresh_seeds_hold_the_tail() {
                 let n = fresh_counts(
                     c.model, c.span_s, c.step_s, c.mix, c.flicker, draws, tag, at_true,
                 );
-                eprintln!(
-                    "cell {:?} {} {} {} {}: {} {} {} {} {}",
-                    c.model, c.span_s, c.step_s, c.mix, c.flicker, n[0], n[1], n[2], n[3], n[4]
-                );
+                let line = format!("{} {}", key(c), n.map(|x| x.to_string()).join(" "));
+                eprintln!("{line}");
                 let mut t = totals.lock().unwrap();
                 if let Some(f) = &done_file {
                     use std::io::Write;
@@ -1790,7 +1803,7 @@ fn fresh_seeds_hold_the_tail() {
                         .append(true)
                         .open(f)
                         .unwrap();
-                    writeln!(o, "{} {} {} {} {} {}", key(c), n[0], n[1], n[2], n[3], n[4]).unwrap();
+                    writeln!(o, "{line}").unwrap();
                 }
                 for (tk, nk) in t[c.model as usize].iter_mut().zip(n) {
                     *tk += nk;
@@ -1802,13 +1815,14 @@ fn fresh_seeds_hold_the_tail() {
     for (m, name) in [(0, "readings"), (1, "timing")] {
         let held = (t[m][0] - t[m][1]) as f64;
         eprintln!(
-            "{name}: {} maxima, {} uncalibrated; past p 0.01 {} (expected {:.0}), past 0.001 {} (expected {:.1})",
+            "{name}: {} maxima, {} uncalibrated; past p 0.01 {} (expected {:.0}), past 0.001 {} (expected {:.1}), past the misfit limit {}",
             t[m][0],
             t[m][1],
             t[m][2],
             held * 0.01,
             t[m][3],
-            held * 0.001
+            held * 0.001,
+            t[m][5]
         );
     }
 }
@@ -1887,7 +1901,7 @@ fn flicker_between_cells_holds_the_tail() {
     }
     jobs.sort_by(|a, b| (b.0 / b.1).total_cmp(&(a.0 / a.1)));
     let next = AtomicUsize::new(0);
-    let counts = Mutex::new(std::collections::BTreeMap::<(u64, u64), [usize; 5]>::new());
+    let counts = Mutex::new(std::collections::BTreeMap::<(u64, u64), [usize; 6]>::new());
     let workers = std::thread::available_parallelism().map_or(4, |n| n.get());
     std::thread::scope(|sc| {
         for _ in 0..workers {
@@ -2072,7 +2086,11 @@ fn flicker_timing_sits_past_the_nulls_misfit() {
         Grid { t0: 0.0, step, y }
     };
     let read = |g: &Grid| {
-        let sp = spectrum(&detrend_as(g, DETREND_S, slow_for(NullModel::Timing)), w);
+        let sp = spectrum(
+            &detrend_as(g, DETREND_S, slow_for(NullModel::Timing)),
+            w,
+            NullModel::Timing,
+        );
         let from = (2.0 / (sp.df * scale)).ceil() as usize;
         let f = timing_fit(&sp.power, sp.df, step, from, scale);
         let limit = levelling(NullModel::Timing, span, step, f.mix, f.flicker)
@@ -2113,7 +2131,11 @@ fn timing_mix_recovers_the_crossover() {
         let mut v: Vec<f64> = (0..21)
             .map(|d| {
                 let g = null_grid(NullModel::Timing, span, step, mix, scale, seed_of(&[9, d]));
-                let sp = spectrum(&detrend_as(&g, DETREND_S, slow_for(NullModel::Timing)), w);
+                let sp = spectrum(
+                    &detrend_as(&g, DETREND_S, slow_for(NullModel::Timing)),
+                    w,
+                    NullModel::Timing,
+                );
                 let from = (2.0 / (sp.df * scale)).ceil() as usize;
                 timing_mix(&sp.power, sp.df, step, from, scale)
             })
@@ -2394,17 +2416,19 @@ fn timing_power_floor() {
 
 /// The fitted flicker share recovers the drawn one (#1219), as
 /// [`timing_mix_recovers_the_crossover`] does for the mix: the median of
-/// 21 draws on 2 h at mix 30, where the flicker, the walk and the floor
+/// 105 draws on 2 h at mix 30, where the flicker, the walk and the floor
 /// all show in the bands. No flicker reads as none, and flicker alone
-/// (share 1) reads as flicker only.
+/// (share 1) reads as flicker only (21 draws each). A share of 0.03 or
+/// less is not told from none there: most sets of 21 draws read none
+/// (Norm on #3901).
 #[test]
 fn timing_flicker_recovers_the_share() {
     let (span, step, mix) = (7200.0, 0.25, 30.0);
     let g0 = null_grid(NullModel::Readings, span, step, 0.0, 1.0, 1);
     let w = detrend_window(&g0, DETREND_S).map(|w| w as f64 * step);
     let scale = x_scale(&g0, w);
-    let fit = |share: f64| {
-        let mut v: Vec<f64> = (0..21)
+    let fit = |share: f64, draws: u64| {
+        let mut v: Vec<f64> = (0..draws)
             .map(|d| {
                 let g = null_grid_f(
                     NullModel::Timing,
@@ -2415,18 +2439,22 @@ fn timing_flicker_recovers_the_share() {
                     scale,
                     seed_of(&[9, d]),
                 );
-                let sp = spectrum(&detrend_as(&g, DETREND_S, slow_for(NullModel::Timing)), w);
+                let sp = spectrum(
+                    &detrend_as(&g, DETREND_S, slow_for(NullModel::Timing)),
+                    w,
+                    NullModel::Timing,
+                );
                 let from = (2.0 / (sp.df * scale)).ceil() as usize;
                 timing_fit(&sp.power, sp.df, step, from, scale).flicker
             })
             .collect();
         v.sort_by(f64::total_cmp);
-        v[10]
+        v[v.len() / 2]
     };
-    assert_eq!(fit(0.0), 0.0);
-    assert_eq!(fit(FLICKER_ONLY), FLICKER_ONLY);
-    for share in [0.01, 0.1] {
-        let got = fit(share);
+    assert_eq!(fit(0.0, 21), 0.0);
+    assert_eq!(fit(FLICKER_ONLY, 21), FLICKER_ONLY);
+    for share in [0.1, 0.3] {
+        let got = fit(share, 105);
         assert!((got / share).ln().abs() < 2f64.ln(), "{share}: {got}");
     }
 }
