@@ -2997,11 +2997,12 @@ written, the status bar says **Settings Not Saved…**, and why once clicked,
 until a save works (#4057).
 With the app open twice, each copy saves only what was changed in it,
 over what the other has saved since: of two changes to one setting, the
-last saved wins, and nothing else goes. A switch of one microphone's,
-such as its whine filter, is a setting of its own, and so is each calibre
-in the short list. The stations are kept one by one the same way, but
-where one was removed, or both copies added some, the list saved last
-wins. A copy shows what the other changed once it is opened again (#4027).
+last saved wins, and nothing else goes. Each switch is a setting of its
+own, also one microphone's whine filter or one pane's Info, and so is each
+calibre in the short list; a bench's layout of panes is one setting. The
+stations are kept one by one the same way, but where one was removed, or
+both copies added some, the list saved last wins. A copy shows what the
+other changed once it is opened again (#4027).
 
 **Log and crash records.** The app writes a log, `logs/timegrapher.log`, in
 the timegrapher settings folder (`~/.config/timegrapher` on Linux,

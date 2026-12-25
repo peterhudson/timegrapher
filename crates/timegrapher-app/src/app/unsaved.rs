@@ -160,7 +160,7 @@ impl TimegrapherApp {
     /// sound) on the tab of the station that recorded it, else on the
     /// bench on show (#3532). A station that listens, or has a test set
     /// up, is left at it. It is offered until it has opened, so Cancel at a
-    /// question asked first leaves it (#4106).
+    /// question asked first, or as it opens, leaves it (#4106).
     pub(super) fn open_kept(&mut self, k: &KeptSound, path: &Path) {
         self.last_run.kept_opening = Some((path.to_path_buf(), k.dir.clone()));
         let own = self.kept_station(k);
@@ -172,13 +172,28 @@ impl TimegrapherApp {
         self.open_recording(path, true);
     }
 
-    /// `path` has opened: the sound it was opened for, on the notice, is
-    /// offered no more.
-    pub(super) fn kept_opened(&mut self, path: &Path) {
-        let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-        let opening = &mut self.last_run.kept_opening;
-        if let Some((_, dir)) = opening.take_if(|(p, _)| real(p) == real(path)) {
-            self.last_run.kept.retain(|k| k.dir != dir);
+    /// The unsaved take offered first, unless it is opening on a tab.
+    pub(super) fn kept_offered(&self) -> Option<&KeptSound> {
+        let opening = (0..self.bench_count()).any(|i| {
+            let b = self.bench_at(i);
+            b.recording.batch.is_some() && self.opens_kept(b)
+        });
+        self.last_run.kept.first().filter(|_| !opening)
+    }
+
+    /// Whether the take `b` has is the one Open was pressed for on the notice.
+    fn opens_kept(&self, b: &bench::Bench) -> bool {
+        let opening = self.last_run.kept_opening.as_ref();
+        opening.is_some_and(|(path, _)| b.has_take(path).is_some())
+    }
+
+    /// The bench shows what it opened, read whole: the sound on the notice
+    /// that it was opened for is offered no more.
+    pub(super) fn kept_opened(&mut self) {
+        if self.bench.recording.batch.is_none() && self.opens_kept(&self.bench) {
+            if let Some((_, dir)) = self.last_run.kept_opening.take() {
+                self.last_run.kept.retain(|k| k.dir != dir);
+            }
         }
     }
 

@@ -1460,6 +1460,7 @@ impl Session {
             fault.recovery_dir.join("RECORDING-ERROR.txt"),
             fault.description() + "\n",
         ) {
+            crate::applog::info(&format!("the recording-error marker wasn't written: {e}"));
             fault.marker_error = Some(e.to_string());
         }
         self.recording_fault = Some(fault);

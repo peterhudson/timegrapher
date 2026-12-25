@@ -53,7 +53,8 @@ the copy left takes over within a few seconds. The folder can't be
 moved while another copy has it open, and the app stays open until a
 move finishes. Settings changed in either copy are kept, and show in
 the other once it is opened again. Where both copies change the same
-setting, or both add stations, the one saved last is kept.
+setting, or one removes a station or both add some, the one saved last
+is kept.
 
 ## Manage Calibres
 

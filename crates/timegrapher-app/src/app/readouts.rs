@@ -2023,7 +2023,7 @@ impl TimegrapherApp {
             );
             popover(&resp, &mut |ui| self.update_notice(ui));
         }
-        if let Some(k) = self.last_run.kept.first() {
+        if let Some(k) = self.kept_offered() {
             // Named by what the first one offered is (Hugh on #1806).
             let tip = match k.parts {
                 true => {

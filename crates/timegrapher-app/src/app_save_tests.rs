@@ -508,6 +508,8 @@ fn pause_and_input_stop_close_failures_retain_scratch_and_report_marker_failure(
         let fault = app.bench.session.recording_fault().unwrap();
         assert!(fault.reason.contains("Couldn't close"));
         assert!(fault.marker_error.is_some());
+        let logged = |l: &String| l.contains("the recording-error marker wasn't written");
+        assert!(crate::applog::SAID.with_borrow(|said| said.iter().any(logged)));
         assert!(fault
             .description()
             .contains("Couldn't write the recording-error marker"));

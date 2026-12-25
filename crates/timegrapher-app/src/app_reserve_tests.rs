@@ -3547,6 +3547,33 @@ fn a_take_without_its_sound_opens_at_the_rate_its_beats_were_read_at() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// Moved to a watch at another beat rate whose settings can't be written
+/// in it, a take without its sound stays at the rate it was read at; and a
+/// take opened after it has its own watch's rate (#4079).
+#[test]
+fn a_take_without_its_sound_moved_to_a_watch_keeps_its_rate() {
+    let (mut app, base, _, _tx) = analysis_only_heard("ao-moved");
+    app.stop_listening();
+    let take = kept_take(&mut app);
+    let mut second = library::Watch::new("Second");
+    second.calibre = Some("Hangzhou HZ2B00A".into());
+    second.bph = Some(21_600);
+    app.read_moved_again(&take, &second, false);
+    assert_eq!(app.bench.take.calibre, "Hangzhou HZ2B00A");
+    assert_eq!(app.bench.take.bph, None);
+    app.bench.take.calibre.clear();
+    let lib = app.library.as_mut().unwrap().as_mut().unwrap();
+    lib.add(&second).unwrap();
+    let theirs = lib.root.join("Second").join(library::TAKES).join("bare");
+    crate::take_readings::clock_take(&theirs, 8000);
+    app.watches_view.watch_open = None;
+    app.scan_library();
+    assert!(app.start_batch(&theirs), "{:?}", app.message);
+    assert_eq!(app.bench.take.bph, Some(21_600), "{:?}", app.message);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Save Again writes nothing into an Analysis Only take in a Watches
 /// folder this copy can only read, or one being moved: it says so, and
 /// the change stays unsaved (Vernon 412 on #4065).

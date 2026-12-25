@@ -27,7 +27,7 @@ pub const KEY: &str = "timegrapher-settings";
 const WHOLE_KEY: &str = "timegrapher-settings-whole";
 
 /// The layout in [`PaneSettings`]: the tree, and what goes with its tiles.
-const LAYOUT_KEYS: [&str; 3] = ["panes", "panes_dragged", "layout"];
+pub(crate) const LAYOUT_KEYS: [&str; 3] = ["panes", "panes_dragged", "layout"];
 
 /// Under [`WHOLE_KEY`], beside the settings: the card name each
 /// microphone kept by its USB port has under [`KEY`], as v1.2 reads no

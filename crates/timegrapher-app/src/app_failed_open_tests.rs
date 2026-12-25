@@ -312,8 +312,8 @@ fn an_unsaved_take_asked_about_leaves_the_microphones_session() {
 }
 
 /// Sound found unsaved at the start stays offered while a question is
-/// asked before it opens, and after Cancel there; it goes once it has
-/// opened (#4106).
+/// asked before it opens and as it is read, and after Cancel at either;
+/// it goes once it has opened (#4106).
 #[test]
 fn unsaved_sound_is_offered_until_it_has_opened() {
     let base = std::env::temp_dir().join(format!("tg-kept-offer-{}", std::process::id()));
@@ -338,6 +338,17 @@ fn unsaved_sound_is_offered_until_it_has_opened() {
     let c = app.confirm.take().unwrap();
     app.confirmed(c, &egui::Context::default());
     assert!(app.bench.recording.batch.is_some(), "{:?}", app.message);
+    // Not to be moved or deleted while it is read.
+    assert!(app.kept_offered().is_none(), "opening");
+    app.cancel_open();
+    assert!(app.kept_offered().is_some(), "still offered");
+    app.open_kept(&k, &k.dir);
+    let began = std::time::Instant::now();
+    while app.bench.recording.batch.is_some() && began.elapsed().as_secs() < 120 {
+        app.poll();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(app.take_on_show().as_ref(), Some(&k.dir));
     assert!(app.last_run.kept.is_empty(), "opened");
     drop(app);
     let _ = std::fs::remove_dir_all(&base);

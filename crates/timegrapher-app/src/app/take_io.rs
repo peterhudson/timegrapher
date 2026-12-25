@@ -1796,7 +1796,7 @@ impl TimegrapherApp {
         let path = p.clone();
         let path = path.as_path();
         if ask && self.goes_to_its_tab(path) {
-            return self.kept_opened(path);
+            return self.kept_opened();
         }
         // Once the save is written, this may be a tab not on show, and the
         // take opened in another meanwhile: then no tab turns (#3943).
@@ -1822,7 +1822,6 @@ impl TimegrapherApp {
             return;
         }
         if self.start_batch(path) {
-            self.kept_opened(path);
             self.pick_owner(no_watch);
         }
     }
@@ -2277,7 +2276,7 @@ impl TimegrapherApp {
         self.watch_fills_in(path, &m);
         // A rate set where its beats were read at another, by an earlier
         // version or a move to a watch: the one they were read at (#4079).
-        if self.bench.take.bph.is_some() && header.beats > 0 {
+        if self.bench.take.bph.is_some() {
             self.put_bph(Some(header.bph));
         }
         let label = self.kept_label(path, &capture_label(path));
@@ -3011,6 +3010,7 @@ impl TimegrapherApp {
                     if let Some(k) = profiles {
                         self.bench.keeping.no_sound = Some(k);
                     }
+                    self.kept_opened();
                 }
                 Ok(None) => {}
                 Err(e) => {

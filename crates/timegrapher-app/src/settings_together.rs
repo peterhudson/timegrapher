@@ -2,7 +2,7 @@
 //! changed in it over what the other has saved since, so that neither
 //! wipes the other's. Of two changes to one setting, the last saved wins.
 
-use crate::settings::{self, Settings, Whole};
+use crate::settings::{self, Settings, Whole, LAYOUT_KEYS};
 use serde_json::Value;
 use std::path::Path;
 
@@ -50,9 +50,6 @@ impl Seen {
     }
 }
 
-/// The settings that say which layout one bench has: one choice together.
-const LAYOUT: [&str; 3] = ["panes", "panes_dragged", "layout"];
-
 /// `theirs`, with each setting that differs between `was` and `ours` as
 /// `ours` has it.
 fn over(theirs: Settings, was: &Settings, ours: &Settings) -> Option<Settings> {
@@ -71,43 +68,73 @@ fn value(s: &impl serde::Serialize) -> Option<Whole> {
     }
 }
 
-/// The list of names `ours`, a switch each (the microphones whose whine is
-/// filtered, say), as it is with `theirs` too: what the other copy added to
-/// `was` or took out of it stays so. None where they are no such lists.
-fn names_over(theirs: &Value, was: &Value, ours: &Value) -> Option<Value> {
-    let names = |v: &Value| -> Option<Vec<String>> { serde_json::from_value(v.clone()).ok() };
-    let [theirs, was, mut ours] = [names(theirs)?, names(was)?, names(ours)?];
-    ours.retain(|n| theirs.contains(n) || !was.contains(n));
-    for n in theirs {
-        if !was.contains(&n) && !ours.contains(&n) {
-            ours.push(n);
-        }
+/// The setting `ours` with what the other copy changed in it: a list with
+/// an entry for each microphone, calibre or pane is kept entry by entry,
+/// and a row of switches switch by switch. What was changed in both is as
+/// it is here.
+fn merged(theirs: Option<&Value>, was: Option<&Value>, ours: &Value) -> Value {
+    if was == Some(ours) {
+        return theirs.unwrap_or(ours).clone();
     }
-    Some(ours.into())
+    let (Some(Value::Array(theirs)), Some(Value::Array(was)), Value::Array(now)) =
+        (theirs, was, ours)
+    else {
+        return ours.clone();
+    };
+    let all = |is: fn(&Value) -> bool| [theirs, was, now].iter().all(|l| l.iter().all(is));
+    if all(Value::is_boolean) && theirs.len() == now.len() && was.len() == now.len() {
+        let each = (theirs.iter().zip(was)).zip(now);
+        return each
+            .map(|((t, w), o)| merged(Some(t), Some(w), o))
+            .collect();
+    }
+    if !all(|v| key(v).is_some()) {
+        return ours.clone();
+    }
+    let of = |l: &[Value], v: &Value| l.iter().find(|x| key(x) == key(v)).cloned();
+    let stays = |v: &&Value| of(theirs, v).is_some() || of(was, v).is_none();
+    let here = (now.iter().filter(stays)).map(|v| match (v, of(theirs, v), of(was, v)) {
+        (Value::Array(o), Some(t), Some(w)) => {
+            Value::from(vec![o[0].clone(), merged(t.get(1), w.get(1), &o[1])])
+        }
+        _ => v.clone(),
+    });
+    let added = |v: &&Value| of(was, v).is_none() && of(now, v).is_none();
+    here.chain(theirs.iter().filter(added).cloned()).collect()
+}
+
+/// What an entry of a list is of: the name it is, or the one it starts
+/// with, before what is kept for it.
+fn key(entry: &Value) -> Option<&str> {
+    match entry {
+        Value::Array(pair) if pair.len() == 2 => pair[0].as_str(),
+        name => name.as_str(),
+    }
 }
 
 /// `theirs`, with each entry that differs between `was` and `ours` as
-/// `ours` has it, or out where it has none; a list of names, name by name.
+/// `ours` has it ([`merged`]), or out where it has none. The layout is one
+/// choice.
 fn changed_over(mut theirs: Whole, was: &Whole, ours: &Whole) -> Whole {
     let differs = |k: &str| was.get(k) != ours.get(k);
-    let layout = LAYOUT.iter().any(|k| differs(k));
+    let layout = LAYOUT_KEYS.iter().any(|k| differs(k));
     for k in was.keys().chain(ours.keys()) {
-        if differs(k) || layout && LAYOUT.contains(&k.as_str()) {
-            match ours.get(k) {
-                Some(v) => {
-                    let names = (theirs.get(k).zip(was.get(k)))
-                        .and_then(|(theirs, was)| names_over(theirs, was, v));
-                    theirs.insert(k.clone(), names.unwrap_or_else(|| v.clone()))
-                }
-                None => theirs.remove(k),
-            };
-        }
+        let whole = layout && LAYOUT_KEYS.contains(&k.as_str());
+        match ours.get(k) {
+            Some(v) if whole => theirs.insert(k.clone(), v.clone()),
+            Some(v) if differs(k) => {
+                let v = merged(theirs.get(k), was.get(k), v);
+                theirs.insert(k.clone(), v)
+            }
+            None if whole || differs(k) => theirs.remove(k),
+            _ => None,
+        };
     }
     theirs
 }
 
 /// The stations, each with what was changed in it here. One added in
-/// either copy stays. Where stations went, or both copies added some, the
+/// either copy stays, and one put in another's place is taken whole. Where stations went, or both copies added some, the
 /// two lists can't be matched, and the list of the copy that changed it
 /// last, this one, is kept.
 fn stations_over(
@@ -122,8 +149,11 @@ fn stations_over(
     if theirs.len() < n || here < n || (theirs.len() > n && here > n) {
         return Some(ours.to_vec());
     }
+    let another = |s: &settings::Station, w: &settings::Station| s.name != w.name && s.mic != w.mic;
     let one = |i: usize| -> Option<settings::Station> {
         match (theirs.get(i), was.get(i), ours.get(i)) {
+            (_, Some(w), Some(o)) if another(o, w) => Some(o.clone()),
+            (Some(t), Some(w), _) if another(t, w) => Some(t.clone()),
             (Some(t), Some(w), Some(o)) => {
                 let merged = changed_over(value(t)?, &value(w)?, &value(o)?);
                 serde_json::from_value(merged.into()).ok()
@@ -237,6 +267,89 @@ mod tests {
         let mut on = kept(&f).usb_whine_on;
         on.sort();
         assert_eq!(on, ["bench", "two"]);
+        let _ = std::fs::remove_dir_all(f.parent().unwrap());
+    }
+
+    /// Of a list with an entry for each pane, and of a chart's three
+    /// switches, each is kept for itself (Vernon 419 on #4130).
+    #[test]
+    fn each_panes_switches_are_kept() {
+        use crate::steady::View;
+        let f = file("switches");
+        let mut a = Copy::opened(&f);
+        a.s.view.steady_shown = vec![(View::Periods, [true; 3])];
+        a.save();
+        let [mut a, mut b] = [(); 2].map(|()| Copy::opened(&f));
+        a.s.view.steady_info_set = vec![(View::Periods, true)];
+        a.s.view.steady_shown[0].1[0] = false;
+        let was = a.s.view.overlays;
+        a.s.view.overlays[0] = !was[0];
+        a.save();
+        b.s.view.steady_info_set = vec![(View::Cycle, true)];
+        b.s.view.steady_shown[0].1[1] = false;
+        b.s.view.overlays[1] = !was[1];
+        b.save();
+        a.save();
+        let mut k = kept(&f).view;
+        assert_eq!(k.overlays, [!was[0], !was[1], was[2]]);
+        assert_eq!(k.steady_shown, [(View::Periods, [false, false, true])]);
+        k.steady_info_set.sort();
+        assert_eq!(
+            k.steady_info_set,
+            [(View::Periods, true), (View::Cycle, true)]
+        );
+        let _ = std::fs::remove_dir_all(f.parent().unwrap());
+    }
+
+    /// The layout is one choice: the last copy to change any of it has it
+    /// whole, never one copy's panes under the other's version.
+    #[test]
+    fn the_layout_is_kept_whole() {
+        let f = file("layout");
+        let [mut a, mut b] = [(); 2].map(|()| Copy::opened(&f));
+        a.s.view.panes_dragged = vec![egui_tiles::TileId::from_u64(1)];
+        a.save();
+        b.s.view.layout += 1;
+        b.save();
+        let k = kept(&f).view;
+        assert_eq!((k.panes_dragged.len(), k.layout), (0, b.s.view.layout));
+        let _ = std::fs::remove_dir_all(f.parent().unwrap());
+    }
+
+    /// Both copies having added a station, the last saved list is kept,
+    /// never one station made of two. A station taken out and another put
+    /// in its place isn't mixed with the one the other copy still has.
+    #[test]
+    fn two_stations_are_never_mixed() {
+        let on = |name: &str, mic: &str| Station {
+            name: name.into(),
+            mic: Some(mic.into()),
+            ..Default::default()
+        };
+        let f = file("mixed");
+        let mut a = Copy::opened(&f);
+        a.s.put_stations(vec![on("One", "m1"), on("Left", "m2")]);
+        a.save();
+        let [mut a, mut b] = [(); 2].map(|()| Copy::opened(&f));
+        a.s.put_stations(vec![on("One", "m1"), on("Right", "m3")]);
+        a.save();
+        b.s.put_stations(vec![on("One", "m1"), on("Left", "m4")]);
+        b.save();
+        assert_eq!(kept(&f).stations[1], on("Right", "m3"));
+        let [mut a, mut b] = [(); 2].map(|()| Copy::opened(&f));
+        b.s.put_stations(vec![on("One", "m5"), on("Right", "m3")]);
+        b.s.stations[1].setup_declined = true;
+        b.save();
+        a.s.stations[1] = on("New", "m6");
+        a.save();
+        let k = kept(&f).stations;
+        assert_eq!(k, [on("One", "m5"), on("New", "m6")]);
+        let [mut a, mut b] = [(); 2].map(|()| Copy::opened(&f));
+        a.s.stations.push(on("Third", "a"));
+        a.save();
+        b.s.stations.push(on("Other", "b"));
+        b.save();
+        assert_eq!(kept(&f).stations, b.s.stations);
         let _ = std::fs::remove_dir_all(f.parent().unwrap());
     }
 
