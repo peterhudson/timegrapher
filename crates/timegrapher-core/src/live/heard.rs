@@ -766,7 +766,7 @@ impl LiveAnalyzer {
             // a run the look back cuts is no short run (Norm on #2311).
             Some(b) => match measure::no_watch_reason_of(
                 jitter_us,
-                b,
+                (b, self.only_guessed_at(end_s)),
                 (assessed, beat_sound),
                 (
                     &self.beats[crate::session::stretch_beats(&self.beats, heard_since, end_s)],

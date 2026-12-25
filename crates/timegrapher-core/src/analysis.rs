@@ -439,6 +439,13 @@ pub fn analyze(audio: &Audio, cfg: &AnalysisConfig) -> Analysis {
     let guessed =
         cfg.bph.is_none() && !crate::stream::lock_heard_in(&heard, fs, read.summary.bph, cfg);
     let mut read = judge_lock(audio, cfg, &env, read);
+    let s = &read.summary;
+    if guessed && s.watch_heard && !crate::measure::heard_at_a_guess(s.jitter_us, s.bph) {
+        // Its verdict again, told that the rate is a guess (#3894).
+        let mut again = read_take(audio, cfg, Some(s.bph), &[]);
+        again.0.rate_guessed = true;
+        read = analyze_read(audio, cfg, &env, again, (s.bph, s.bph));
+    }
     if !guessed {
         // Another watch's part, looked for once the rate is settled: with
         // it in, the take's own watch may not be heard yet.
@@ -612,6 +619,7 @@ fn analyze_read(
     let others = crate::other_rate::spans(&log.other_rates);
     // Under 10 s the beats' averaged sound says whether a watch is heard.
     let beat_sound = log.beat_sound((from_s, audio.duration()), &[], &[], &cfg.amplitude);
+    let at = (bph, log.rate_guessed);
     let beats = log.beats;
     let amplitude_windows = log.amplitude_windows;
     let fits = fit_take(
@@ -632,7 +640,7 @@ fn analyze_read(
     let se = |f: &dyn Fn(&AmplitudeWindow) -> Option<f64>| {
         crate::confidence::amplitude_windows_se(take.iter().copied(), &take, f)
     };
-    let heard = hear(audio, &beats, bph, &fits, (from_s, &others), beat_sound);
+    let heard = hear(audio, &beats, at, &fits, (from_s, &others), beat_sound);
     let watch_heard = heard.no_watch.is_none();
     let bph_heard = set_rate_heard(cfg, (bph, guessed), &fits, &heard, lock_rate);
     // A withheld figure has no ± (#1429).
@@ -812,7 +820,7 @@ pub fn shape_report(
 fn hear(
     audio: &Audio,
     beats: &[Beat],
-    bph: u32,
+    (bph, only_guessed): (u32, bool),
     fits: &Fits,
     (from_s, others): (f64, crate::session::Spans<'_>),
     beat_sound: Option<bool>,
@@ -827,7 +835,7 @@ fn hear(
         audio.duration(),
         crate::measure::no_watch_reason_of(
             jitter_us,
-            bph,
+            (bph, only_guessed),
             (assessed, beat_sound),
             (beats, f64::NEG_INFINITY),
         ),
