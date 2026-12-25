@@ -1762,8 +1762,14 @@ impl LiveAnalyzer {
             return true;
         };
         let mut anchor_t = local[anchor].time + off;
-        let (mut numbered, mut count_off) =
-            beats::number_on(local, anchor, anchor_t, self.beats.last(), beat);
+        let (mut numbered, mut count_off) = beats::number_after(
+            local,
+            off,
+            anchor,
+            &self.beats,
+            self.breaks.last().copied(),
+            beat,
+        );
         if by_timing {
             // Only the beats the rate's fit keeps: a peak or a run of them
             // off the watch's beat (the window's template slid on to the
@@ -1802,7 +1808,7 @@ impl LiveAnalyzer {
         // stretch too quiet to follow: the watch's phase moved across a
         // hole (a dropout, a knock that cost a beat), so the count is a
         // guess. It is a jump.
-        if self.beats.last().is_some() && (resumed || count_off.abs() > refused::ON_COUNT_BEATS) {
+        if self.beats.last().is_some() && (resumed || count_off.abs() > beats::ON_COUNT_BEATS) {
             self.jump_at(anchor_t, false);
         } else {
             self.lost_passes = 0;

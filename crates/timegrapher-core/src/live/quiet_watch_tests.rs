@@ -1255,6 +1255,53 @@ fn a_watch_with_one_quiet_side_keeps_its_rate() {
     }
 }
 
+/// Tock falls silent after 10 s: Tick stays Tick to the end. The sound is
+/// 45 s of a made-up watch from 534 s on, where a pass counted on from a
+/// peak of noise in Tock's place and Tick turned to Tock (Walter 299,
+/// #4228).
+#[test]
+fn the_side_still_heard_keeps_its_name_when_the_other_falls_silent() {
+    const FROM_S: f64 = 534.0;
+    let heard = |gain: f64| {
+        let mut watch = SynthConfig {
+            duration_s: 700.0,
+            bph: 21_600,
+            snr_db: 25.0,
+            rate_s_per_day: 5.0,
+            ..Default::default()
+        };
+        watch.sounds.iter_mut().for_each(|s| s.gain *= gain);
+        generate(&watch, |_| 280.0, |_| 0.0).samples
+    };
+    // The first beat falls at 0.05 s.
+    let beat_at = |t: f64| (t - 0.05) * 6.0 * (1.0 + 5.0 / 86_400.0);
+    let at = |t: f64| (t * 48_000.0) as usize;
+    let mut samples = heard(1.0);
+    let hush = heard(0.0);
+    for i in at(FROM_S + 10.0)..samples.len() {
+        if beat_at(i as f64 / 48_000.0).round() % 2.0 != 0.0 {
+            samples[i] = hush[i];
+        }
+    }
+    let mut cfg = LiveConfig::default();
+    cfg.analysis.bph = Some(21_600);
+    let mut live = LiveAnalyzer::new(48_000, cfg);
+    for chunk in samples[at(FROM_S)..at(FROM_S + 45.0)].chunks(4_800) {
+        live.push(chunk);
+    }
+    // Each Tick's time and number.
+    let ticks: Vec<(f64, i64)> = (live.beats().iter())
+        .map(|b| (b.time + FROM_S, b.index))
+        .filter(|&(t, _)| {
+            let k = beat_at(t);
+            k.round() % 2.0 == 0.0 && (k - k.round()).abs() < 0.02
+        })
+        .collect();
+    assert!(ticks.len() > 110, "{}", ticks.len());
+    let turned = ticks.iter().find(|t| (t.1 - ticks[0].1) % 2 != 0);
+    assert!(turned.is_none(), "Tick is Tock at {turned:?}");
+}
+
 /// Vernon 399's mutant M8 on #3369: Norm 88's watch near the floor, at
 /// 9 dB on noise seed 1, read over 2 s from 55 to 58 s, as it comes and
 /// stopped, on Auto and set. The verdict there finds no watch, though a

@@ -365,11 +365,12 @@ impl State {
 
         // Number the chunk's beats on from the last beat kept so far.
         let anchor = beats::anchor_of(&local, off, core_a, core_b, self.beats.last(), beat)?;
-        let (mut numbered, _) = beats::number_on(
+        let (mut numbered, _) = beats::number_after(
             &local,
+            off,
             anchor,
-            local[anchor].time + off,
-            self.beats.last(),
+            &self.beats,
+            self.jumps.last().copied(),
             beat,
         );
         // Jumps in the timing, with the beats just before the chunk so one
