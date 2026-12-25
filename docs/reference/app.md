@@ -2001,6 +2001,8 @@ room for its rows. A figure no hour has (no amplitude read) draws no chart
 (#1961). At the end its title
 line says the run and how it ended, in short, such as "Ran 41 h 12 min · No
 beat heard" (with "· Restarted 2 times" when the beats came back on the way),
+on a second line where the pane is too narrow for it (one line while the test
+runs, so nothing under it moves),
 the run time in true time (through the input's clock as measured
 while listening, else its stored correction). The Info panel gives the run in
 full, with its position and when the last beat was heard ("No beat heard since

@@ -304,9 +304,14 @@ pub fn pane_first(
         return;
     };
     let pal = theme::pal(ui);
-    // One line, its height fixed, so nothing under it moves as it changes.
-    let line = run_title(t);
-    ui.add(egui::Label::new(theme::caption(&line).color(pal.text)).truncate());
+    // While it runs one line, its height fixed, so nothing under it moves
+    // as it changes; ended, whole, on two where the pane is narrow.
+    let line = egui::Label::new(theme::caption(&run_title(t)).color(pal.text));
+    ui.add(if t.running() {
+        line.truncate()
+    } else {
+        line.wrap()
+    });
     if let Some(chip) = t.results.as_ref().and_then(|r| r.source.chip()) {
         let full = t.results.as_ref().and_then(|r| r.source.text());
         let why: Vec<String> = full.map(|w| format!("{w}.")).into_iter().collect();
