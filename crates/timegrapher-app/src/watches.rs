@@ -1286,7 +1286,7 @@ pub fn take_menu_words(t: &Take, dir: &Path, names: Names) -> String {
 /// A take's menu's Move To: the other watches, then Unsorted Takes
 /// (#3506); in Unsorted Takes, File Under a Watch. Greyed while the take
 /// can't be changed, with why in `fixed`.
-fn move_menu(
+pub(crate) fn move_menu(
     ui: &mut egui::Ui,
     dir: &Path,
     cx: &TakesContext,
@@ -1300,22 +1300,24 @@ fn move_menu(
     };
     ui.add_enabled_ui(fixed.is_none() && !no_watch, |ui| {
         ui.menu_button(words, |ui| {
-            for (id, name) in cx.others {
-                if ui.button(name).clicked() {
-                    to = Some(id.clone());
-                    ui.close();
+            crate::theme::long_menu(ui, |ui| {
+                for (id, name) in cx.others {
+                    if ui.button(name).clicked() {
+                        to = Some(id.clone());
+                        ui.close();
+                    }
                 }
-            }
-            if !cx.unsorted {
-                if !cx.others.is_empty() {
-                    ui.separator();
+                if !cx.unsorted {
+                    if !cx.others.is_empty() {
+                        ui.separator();
+                    }
+                    // Its entry's id (core `Library::unsorted`).
+                    if ui.button("Unsorted Takes").clicked() {
+                        to = Some(String::new());
+                        ui.close();
+                    }
                 }
-                // Its entry's id (core `Library::unsorted`).
-                if ui.button("Unsorted Takes").clicked() {
-                    to = Some(String::new());
-                    ui.close();
-                }
-            }
+            });
         })
         .response
         .on_disabled_hover_text(match no_watch {

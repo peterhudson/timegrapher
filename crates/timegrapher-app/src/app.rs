@@ -3640,6 +3640,10 @@ mod take_tab_tests;
 mod plus_menu_tests;
 
 #[cfg(test)]
+#[path = "app_long_menu_tests.rs"]
+mod long_menu_tests;
+
+#[cfg(test)]
 #[path = "app_free_station_tests.rs"]
 mod free_station_tests;
 
