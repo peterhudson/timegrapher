@@ -1449,6 +1449,17 @@ impl TimegrapherApp {
     /// with the settings and masks as they are now, since its readings
     /// were worked out at the old one; one opening is read at it anyway.
     pub(super) fn change_bph(&mut self, bph: Option<u32>) {
+        // Its take is read at the rate it started with as its sound comes,
+        // and there is no sound to read again (#4021). The rate Auto found
+        // is the one it is read at.
+        let heard = (self.bench.recording.live.as_ref()).and_then(|l| l.bph());
+        if self.kept_running() && bph != self.bench.take.bph && (bph.is_none() || bph != heard) {
+            return self.info_msg(
+                "An Analysis Only test is read at the beat rate it started with: stop the test \
+                 to change it."
+                    .into(),
+            );
+        }
         self.bench.take.auto_picked = bph.is_none();
         let shown = (!self.running() && !self.bench.recording.opening)
             .then(|| self.take_on_show())

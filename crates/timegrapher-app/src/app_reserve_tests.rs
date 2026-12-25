@@ -3162,3 +3162,30 @@ fn results_waiting_to_be_written_follow_their_take_to_its_watch() {
     }
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// #4021: an Analysis Only test's take is read as its sound comes, at the
+/// beat rate it started with, so another isn't taken while it runs: the
+/// take opens at the rate the Bench showed. The rate Auto found is that
+/// one, so it can be set.
+#[test]
+fn an_analysis_only_test_keeps_the_beat_rate_it_started_with() {
+    let (mut app, base, _, _tx) = analysis_only_heard("ao-rate");
+    let bph = |a: &TimegrapherApp| a.bench.recording.live.as_ref().unwrap().bph();
+    assert_eq!((app.bench.take.bph, bph(&app)), (None, Some(28_800)));
+    app.change_bph(Some(21_600));
+    assert_eq!((app.bench.take.bph, bph(&app)), (None, Some(28_800)));
+    let said = app.message.clone().unwrap().0;
+    assert!(said.contains("stop the test to change it"), "{said}");
+    app.change_bph(Some(28_800));
+    assert_eq!(app.bench.take.bph, Some(28_800));
+    app.stop_listening();
+    let take = kept_take(&mut app);
+    let again = super::tests::reopened(&take);
+    assert_eq!(bph(&again), Some(28_800));
+    assert!(again.card_reading().is_some_and(|r| r.watch_heard));
+    // Ended, it is a take like any other.
+    app.change_bph(Some(21_600));
+    assert_eq!(app.bench.take.bph, Some(21_600));
+    drop((app, again));
+    let _ = std::fs::remove_dir_all(&base);
+}
