@@ -89,7 +89,7 @@ fn ses(log: &BeatLog, as_test: bool) -> (f64, f64) {
     let stops = stops();
     let (p, a, b) = stops[3];
     let m = if as_test {
-        let rows = session::position_rows(&[p], (log, None, &[], &[]), &stops, 30.0);
+        let rows = session::position_rows(&[p], (log, None, &[], &[]), &[], &stops, 30.0);
         rows[0].measurement.clone().expect("read")
     } else {
         session::measure_masked(log, None, &[], &[], a, b)

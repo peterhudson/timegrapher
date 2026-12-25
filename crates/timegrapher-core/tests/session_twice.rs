@@ -76,6 +76,7 @@ fn rows(log: &BeatLog, masked: &[(f64, f64)], again: Position) -> Vec<PositionRo
     session::position_rows(
         &Position::UPRIGHT,
         (log, None, &[], masked),
+        &[],
         &stops(again),
         session::POSITION_MIN_S,
     )
@@ -193,7 +194,12 @@ fn a_position_read_twice_in_the_table_keeps_its_pm() {
             (p, a, a + 16.0)
         })
         .collect();
-    let table = session::positions_table(&log, None, &[], &[], &stretches, session::POSITION_MIN_S);
+    let table = session::positions_table(
+        (&log, None, &[], &[]),
+        &[],
+        &stretches,
+        session::POSITION_MIN_S,
+    );
     let (amp, beat_error, ..) = pms(&table.rows, Position::CH);
     assert!(amp.se.is_some(), "{amp:?}");
     assert!(beat_error.se.is_some(), "{beat_error:?}");

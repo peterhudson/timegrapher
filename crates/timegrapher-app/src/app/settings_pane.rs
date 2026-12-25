@@ -941,6 +941,9 @@ impl TimegrapherApp {
         breaks: Option<Vec<timegrapher_core::breaks::Break>>,
         unlisted: Option<timegrapher_core::breaks::Unlisted>,
     ) {
+        if breaks.is_none() {
+            self.bench.take.recordings = Vec::new();
+        }
         self.bench.take.take_breaks = breaks;
         self.bench.take.take_unlisted = unlisted;
         self.bench.take.rev.breaks += 1;
