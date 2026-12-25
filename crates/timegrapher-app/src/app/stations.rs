@@ -210,10 +210,9 @@ impl TimegrapherApp {
     /// every station: as the menu offers it; a microphone listed only
     /// under Show Every Input by its name and id; before the inputs are
     /// listed, the one kept by its ALSA name where its id is one (Core
-    /// Audio's and WASAPI's are not). Listed and gone, the bench's asks
-    /// for another ("Choose a Microphone"), as Rescan moves it; another
-    /// station keeps its choice, "(not connected)" (Walter 180). None:
-    /// the bench listens to the System Default.
+    /// Audio's and WASAPI's are not). Listed and gone, it is "(not
+    /// connected)" (Walter 180, #3456). None: the bench listens to the
+    /// System Default.
     pub(super) fn mic_label(&self, station: usize) -> String {
         let bench = Some(station) == self.shown_station();
         let rec = &self.bench.recording;
@@ -235,10 +234,9 @@ impl TimegrapherApp {
             (None, true) => "The Microphone Used Last",
             (None, false) => "The Microphone Kept",
         };
-        match (listed, bench) {
-            (false, _) => name.to_string(),
-            (true, true) => CHOOSE_MIC.to_string(),
-            (true, false) => format!("{name} (not connected)"),
+        match listed {
+            false => name.to_string(),
+            true => format!("{name} (not connected)"),
         }
     }
 
@@ -902,6 +900,26 @@ mod tests {
         assert_eq!(app.bench.recording.device.as_deref(), Some("coreaudio:b"));
     }
 
+    /// With every other microphone taken, a station whose own is unplugged
+    /// still names it, not "Choose a Microphone" (#3456).
+    #[test]
+    fn listing_leaves_a_station_its_microphone_when_the_rest_are_taken() {
+        let mut app = three();
+        app.bench.recording.device = Some("coreaudio:gone".into());
+        for (n, id) in [(2, "coreaudio:a"), (3, "coreaudio:b"), (4, "coreaudio:c")] {
+            app.stations.push(Station {
+                mic: Some(id.into()),
+                ..Station::named(n)
+            });
+        }
+        let devices = app.bench.recording.devices.clone();
+        assert_eq!(devices.len(), 3);
+        app.inputs_listed(devices);
+        let kept = app.bench.recording.device.as_deref();
+        assert_eq!(kept, Some("coreaudio:gone"));
+        assert!(app.mic_label(0).ends_with("(not connected)"));
+    }
+
     /// A station with no microphone has Reduce USB Whine greyed: clicked,
     /// it is off and nothing is kept (Vernon 234).
     #[test]
@@ -958,9 +976,9 @@ mod tests {
         assert_eq!(app.mic_label(1), "hw:CARD=Gone,DEV=0 (not connected)");
         app.stations[1].mic = Some("coreaudio:gone".into());
         assert_eq!(app.mic_label(1), "The Microphone Kept (not connected)");
-        // The bench's, gone, asks for another; before listing, named.
+        // The bench's, gone, the same; before listing, named.
         app.bench.recording.device = Some("coreaudio:gone".into());
-        assert_eq!(app.mic_label(0), "Choose a Microphone");
+        assert_eq!(app.mic_label(0), "The Microphone Used Last (not connected)");
         app.bench.recording.devices_listed = false;
         assert_eq!(app.mic_label(0), "The Microphone Used Last");
         app.stations[1].mic = Some("alsa:hw:CARD=Gone,DEV=0".into());

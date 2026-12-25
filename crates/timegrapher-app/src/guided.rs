@@ -412,7 +412,7 @@ impl Kind {
         match self {
             Kind::Positions => TakeTest::Positions.name(),
             Kind::Poise => TakeTest::Poise.name(),
-            Kind::Complication => "Complication Test",
+            Kind::Complication => TakeTest::Complication.name(),
         }
     }
 

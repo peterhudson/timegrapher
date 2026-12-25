@@ -336,9 +336,12 @@ impl TimegrapherApp {
     /// While the Bench listens, its page shows and the Bench is left as it
     /// is: looking at a watch never files the take in it (#3489), nor a
     /// take stopped and not saved (#3565), nor moves a test
-    /// set up for another watch (#3577).
+    /// set up for another watch (#3577), nor puts away the take of a tab
+    /// of its own, which would go with it (#3454); one from outside the
+    /// Watches folder stays through any pick ([`Self::pick_watch`]).
     pub(super) fn list_pick(&mut self, id: String) {
-        if self.running() {
+        let own_tab = self.bench.take_only && !self.shown_outside_watches();
+        if self.running() || own_tab {
             return (self.watches_view).look_at(watches_view::Picked::watch(id));
         }
         let again = id.clone();

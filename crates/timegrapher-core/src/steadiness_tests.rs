@@ -1156,8 +1156,8 @@ fn the_wind_down_finds_24_h_past_the_time_left_out() {
 
 /// A trend's size per hour is per hour of the take, the time left out of
 /// it counted (Norm on #3823): 2 h down 20°, with 2 h left out half way, is
-/// a slope of the four, and the turn of a curve is where it is in the take.
-/// The tests and the ends read as with nothing left out.
+/// a slope of the four. The tests, the ends and the turn of a curve read as
+/// with nothing left out.
 #[test]
 fn a_trend_is_per_hour_of_the_take() {
     let y: Vec<f64> = (0..720).map(|i| 300.0 - i as f64 / 36.0).collect();
@@ -1183,13 +1183,14 @@ fn a_trend_is_per_hour_of_the_take() {
     );
     assert_eq!((read.start, read.end), (take.start, take.end));
     assert_eq!(read.explained, take.explained);
-    // A rise and fall about 80 min into the read turns 200 min into the take.
+    // A rise and fall turns where a chart of the readings shows it, along
+    // the sound read (Norm 263 on #3926).
     let hill = |i: i32| 300.0 - (f64::from(i) / 480.0 - 1.0).powi(2) * 40.0;
     let y: Vec<f64> = (0..720).map(hill).collect();
     let turn = |time_out| trend(&y, time_out).turn.expect("a turn").0;
     let (read, take) = (turn(vec![]), turn(vec![(3600.0, 7200.0)]));
     assert!((read - 4800.0).abs() < 10.0, "{read}");
-    assert_eq!(take - read, 7200.0);
+    assert_eq!(take, read);
 }
 
 /// The isochronism bins' hours count the time left out before a reading

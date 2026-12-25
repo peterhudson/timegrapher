@@ -2161,6 +2161,17 @@ impl TimegrapherApp {
             )
         } else if r.saved_copy_gone() {
             saved_copy_gone(self.saved_hours_reachable(), self.streams(), pal)
+        } else if self.streams() && self.take_lags() {
+            (
+                "Not saved".to_string(),
+                pal.text_secondary,
+                format!(
+                    "The last {} isn't in {}: the last save failed. It is kept here, and tried \
+                     again in a minute.",
+                    length_text(since),
+                    self.kept_place()
+                ),
+            )
         } else if self.streams() {
             // Recording into its folder: nothing waits on a Save Again.
             (

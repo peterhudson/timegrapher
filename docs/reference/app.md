@@ -71,7 +71,9 @@ that tab, however it is opened: from **+**, Watches or the File menu, or
 dropped on the window. So does opening a recording in that take, or the
 folder of a recording a tab shows; the status line then says which the
 tab has. A take can't be open twice, so no tab saves its masks and
-positions over another's. A take's tab shows **×** on hover; closing it keeps nothing
+positions over another's. A watch clicked in Watches while a take's tab
+shows opens that watch's page and leaves the tab and its take (#3454).
+A take's tab shows **×** on hover; closing it keeps nothing
 for a station. Take tabs are not reopened at the next start.
 
 A station's tab has no **×**: it goes only with its station, by Remove
@@ -668,7 +670,9 @@ under it its calibre, beat rate, lift angle and added fields, with
   after a move to another watch (`positions-test.json` stays as it was),
   and a Power Reserve Test's shows its run time as its Length and a dim
   "—" for the figures, which are hour by hour in the take ("open it", the
-  hover says; "and by position" too for one a stand turned through positions). A Dynamic Poise Test's row shows its pane's Average row:
+  hover says; "and by position" too for one a stand turned through positions). A Complication
+  Test's row shows the same "—": its figures are off and on in the take, and one stopped early has none, as
+  its hover says (#3652). A Dynamic Poise Test's row shows its pane's Average row:
   rate, amplitude and beat error over its upright stops, each read again
   from the take on a thread of its own, one take at a time, by the one
   reading the pane shows when the take is opened (stops under 10 s left
@@ -1196,7 +1200,13 @@ stand that isn't set up (core's
 no watch picked. Each step runs as core's `plan::next` says: a test
 through the bench's guided test, its stand turning the watch; a Cycle, one
 held in a single position among them, as a Power Reserve Test
-(#3525); a 24 Hours After step waiting for its time. Each step
+(#3525); a 24 Hours After step waiting for its time. A change made during
+the wait and not saved (a lift angle set on the last take, masks on a take
+opened from the Watches folder) is saved before the next step starts, with
+no question, as nobody may be there; one to the plan's own take that can't
+be saved stops the plan and stays on the Bench. Masks on a recording that
+is no take in the Watches folder aren't saved, and nothing is written
+beside it (#3915). Each step
 keeps its own take in the watch the plan was started on, even where
 another watch's take was opened during a wait (#3642), its session file
 naming the run; with that watch not in the Watches folder any more, the
@@ -3126,7 +3136,8 @@ end shows, whole in its hover and in the menu; a microphone another
 station has is greyed, its hover naming that station, so one microphone
 serves one station; a microphone a station keeps that the menu doesn't
 offer is still named: by name and id when it is listed only under Show
-Every Input, else "(not connected)" after it once the inputs are listed;
+Every Input, else "(not connected)" after it once the inputs are listed, kept
+while no other microphone is free (#3456);
 an input that won't open, or stops, says its cause in one line, as
 core words it (`capture::error_cause`: "This microphone isn't
 connected.", "This input is busy or missing.", "The computer fell behind reading this input.", "The sound
@@ -3204,7 +3215,10 @@ Station**, at the bottom right while there are two stations or more,
 forgets its name and microphone choice, closes its tab (asking first, as
 above, where the tab is listening, runs a test plan or holds sound not
 saved) and touches
-nothing saved. The **Add Station** tile adds a station named "Station N" by the first
+nothing saved. A Power Reserve Test there with Analysis Only ends as Stop
+Test ends it, its analysis kept in its watch or in Unsorted Takes, and where
+that can't be written the station stays until it is (#3896): pressed again,
+it says the analysis hasn't been saved, and **Save** tries that again. The **Add Station** tile adds a station named "Station N" by the first
 number no station is shown as, on the first microphone listed that no station
 has, none when every one is taken or none are listed yet. Under it,
 **Find Stands** opens the pairing screen (Pairing stands, below). Until a
