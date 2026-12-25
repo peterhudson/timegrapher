@@ -2319,15 +2319,18 @@ impl TimegrapherApp {
     /// one the app works on now ([`Self::with_bench`]).
     pub(super) fn say(&mut self, m: String, error: bool) {
         self.message = Some((m, error));
-        self.message_from = Some(self.own_tab_name());
+        self.message_from = Some(self.tab_of(&self.bench));
     }
 
     /// The message as the tab on show reads it: one that another tab's
     /// bench said is led by that tab's name, "Bravo: Saved…" (#3992).
     pub(super) fn message_here(&self) -> Option<(String, bool)> {
         let (m, error) = self.message.clone()?;
-        let from = self.message_from.clone();
-        let from = from.filter(|f| *f != self.own_tab_name() && !m.starts_with(f.as_str()));
+        let own = self.tab_of(&self.bench);
+        let from = (self.message_from.as_ref())
+            .filter(|f| **f != own)
+            .map(|f| self.name_of(f))
+            .filter(|f| !m.starts_with(f.as_str()));
         Some((from.map_or(m.clone(), |f| format!("{f}: {m}")), error))
     }
 
@@ -2354,10 +2357,10 @@ impl TimegrapherApp {
         self.info_msg(m);
         if let (Some(why), Some((m, _))) = (why, self.message.clone()) {
             // Another tab's line under it names its own tab.
-            let own = self.own_tab_name();
+            let own = self.tab_of(&self.bench);
             let m = match from.as_ref() == Some(&own) {
                 true => m,
-                false => format!("{own}: {m}"),
+                false => format!("{}: {m}", self.name_of(&own)),
             };
             self.message = Some((format!("{why}\n{m}"), true));
             self.message_from = from;
@@ -2771,7 +2774,7 @@ impl TimegrapherApp {
         // Held after a rise, what was lost before it is behind too, and a
         // stand that arrives now waits for it (#4003).
         let since = r.gaps.as_ref().and_then(GapWatch::held_since);
-        if let Some(since) = since.and_then(instant_of).filter(|_| self.running()) {
+        if let Some(since) = since.and_then(instant_of) {
             let r = &mut self.bench.recording;
             r.behind = r.behind.map(|b| b.min(since));
             heard_to = r.behind;

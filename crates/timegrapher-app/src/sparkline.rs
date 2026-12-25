@@ -306,4 +306,40 @@ mod tests {
         assert_eq!(fig.width(), 183.0);
         assert_eq!(spark.height(), 28.0);
     }
+
+    /// The hover gives a figure for now only where the card has one (#3992).
+    #[test]
+    fn the_hover_gives_no_figure_for_now_where_the_card_has_none() {
+        let trend = [at(1.0, Some(-46.9)), at(2.0, Some(-42.1))];
+        for now in [true, false] {
+            let ctx = egui::Context::default();
+            ctx.style_mut(|s| s.interaction.tooltip_delay = 0.0);
+            let rect = Rect::from_min_size(Pos2::new(20.0, 20.0), Vec2::new(200.0, 40.0));
+            let mut text = String::new();
+            for k in 0..5 {
+                let input = egui::RawInput {
+                    time: Some(k as f64),
+                    events: match k {
+                        0 => vec![egui::Event::PointerMoved(rect.center())],
+                        _ => Vec::new(),
+                    },
+                    ..Default::default()
+                };
+                let out = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let trend = (&trend[..], now);
+                        draw(ui, rect, Place::Under, trend, &RATE, Color32::RED);
+                    });
+                });
+                text = (out.shapes.iter())
+                    .filter_map(|c| match &c.shape {
+                        egui::Shape::Text(t) => Some(t.galley.text()),
+                        _ => None,
+                    })
+                    .collect();
+            }
+            assert!(text.contains("Last 60 s: "), "{text}");
+            assert_eq!(text.contains(", now "), now, "{text}");
+        }
+    }
 }

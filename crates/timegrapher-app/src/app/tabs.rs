@@ -123,7 +123,28 @@ pub(super) enum TakePick {
     Watch(String),
 }
 
+/// The tab that said a message: its station, by number so a new name
+/// follows, or the name of a take's own tab.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct TabOf {
+    pub(super) station: usize,
+    take: Option<String>,
+}
+
 impl TimegrapherApp {
+    /// The tab of `b`, for a message it says.
+    pub(super) fn tab_of(&self, b: &bench::Bench) -> TabOf {
+        TabOf {
+            station: b.station,
+            take: b.take_only.then(|| self.name_of_tab(b)),
+        }
+    }
+
+    /// The name `tab` goes by now.
+    pub(super) fn name_of(&self, tab: &TabOf) -> String {
+        (tab.take.clone()).unwrap_or_else(|| self.station_title(tab.station))
+    }
+
     /// Bench `i` in tab order, the one on show among them.
     pub(super) fn bench_at(&self, i: usize) -> &bench::Bench {
         match i == self.shown_at {
@@ -137,12 +158,6 @@ impl TimegrapherApp {
     /// there (#3437).
     pub(super) fn tab_name(&self, i: usize) -> String {
         self.name_of_tab(self.bench_at(i))
-    }
-
-    /// The tab name of the bench on show, or of the one the app works on
-    /// now ([`Self::with_bench`]).
-    pub(super) fn own_tab_name(&self) -> String {
-        self.name_of_tab(&self.bench)
     }
 
     fn name_of_tab(&self, b: &bench::Bench) -> String {
@@ -758,6 +773,9 @@ impl TimegrapherApp {
         }
         let (shown, view) = (self.shown_at, self.watches_view.view);
         self.show_bench(i);
+        // Its message names no tab: this one goes.
+        let gone = self.tab_of(&self.bench);
+        self.message_from.take_if(|f| *f == gone);
         let back = self.bench.back_to.take();
         self.close_bench_now(true);
         match back {

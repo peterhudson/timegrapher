@@ -1749,6 +1749,11 @@ fn while_a_known_stand_asks_the_card_names_no_position() {
     }
     assert_eq!(app.known_position_name(), "Not known");
     assert_eq!(app.position_sub_line(), None);
+    // Over an opened take the card still names the take's position.
+    let mic = std::mem::take(&mut app.bench.session);
+    app.bench.session.replay();
+    assert!(app.stand_asks() && !app.names_no_position());
+    app.bench.session = mic;
     app.stand_matches();
     follow_until_let_go(&mut app, now);
     assert_eq!(app.known_position_name(), "Crown Down");
@@ -1797,4 +1802,36 @@ fn a_message_on_another_tab_names_its_station() {
     assert_eq!(here(&app), ("Saved.".to_string(), false));
     app.show_bench(0);
     assert_eq!(here(&app).0, "Station 2: Saved.");
+    // Words that begin with the name say it once.
+    let crash = "Station 2 still records after a crash at 10:00.";
+    app.with_bench(1, |a| a.error(crash.into()));
+    assert_eq!(here(&app).0, crash);
+    // Renamed since, it is still its own tab's, and led by the new name.
+    app.info_msg("Saved.".into());
+    app.stations[0].name = "Bravo".into();
+    assert_eq!(here(&app).0, "Saved.");
+    app.show_bench(1);
+    assert_eq!(here(&app).0, "Bravo: Saved.");
+    // Its station removed, it names none; one before it removed, it follows.
+    app.message_from = Some(super::tabs::TabOf::default());
+    app.station_removed(0);
+    assert_eq!(app.message_from, None);
+    let mut second = super::tabs::TabOf::default();
+    second.station = 1;
+    app.message_from = Some(second);
+    app.station_removed(0);
+    assert_eq!(app.message_from, Some(super::tabs::TabOf::default()));
+}
+
+/// A take that couldn't be opened leaves no tab, so its error names none.
+#[test]
+fn a_take_that_doesnt_open_names_no_tab() {
+    let bad = std::env::temp_dir().join(format!("otg-bad-{}.wav", std::process::id()));
+    std::fs::write(&bad, b"no sound").unwrap();
+    let mut app = idle();
+    app.open_take_tab(bad.clone());
+    assert_eq!(app.bench_count(), 1);
+    let said = app.message_here().unwrap().0;
+    assert!(said.starts_with("Can't read "), "{said}");
+    std::fs::remove_file(bad).ok();
 }

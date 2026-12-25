@@ -237,8 +237,12 @@ impl TimegrapherApp {
     }
 
     /// A station removed from the list at `i`: every bench after it moves
-    /// down one.
+    /// down one, and so does a message's; one of the station gone names none.
     pub(super) fn station_removed(&mut self, i: usize) {
+        self.message_from.take_if(|f| f.station == i);
+        if let Some(f) = self.message_from.as_mut().filter(|f| f.station > i) {
+            f.station -= 1;
+        }
         for b in std::iter::once(&mut self.bench).chain(&mut self.hidden) {
             if b.station > i {
                 b.station -= 1;
