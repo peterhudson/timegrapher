@@ -12,8 +12,6 @@ const LIVE_EVERY: Duration = Duration::from_millis(100);
 /// The least wait between draws while the window isn't the one in use:
 /// what it shows still moves twice a second.
 const BEHIND_EVERY: Duration = Duration::from_millis(500);
-/// How often while only a plan's wait or a station on another tab goes on.
-const EACH_SECOND: Duration = Duration::from_secs(1);
 
 /// Whether the shared cursor's change from `was` to `next` draws again at
 /// once: when the pointer `moved` or left, or anything else moved it with
@@ -66,7 +64,9 @@ impl TimegrapherApp {
         } else {
             working
                 .then_some(Duration::from_millis(100))
-                .or_else(|| (self.plan_running() || self.any_running()).then_some(EACH_SECOND))
+                .or_else(|| {
+                    (self.plan_running() || self.any_running()).then_some(Duration::from_secs(1))
+                })
                 .or_else(|| self.reserve_retry_in().or(self.kept_retry_in()))
                 .or_else(|| self.stop_retry_in())
         }
