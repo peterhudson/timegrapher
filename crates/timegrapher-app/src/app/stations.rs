@@ -29,8 +29,8 @@ impl TimegrapherApp {
     }
 
     /// The stations as the settings keep them, each a bench listens for
-    /// with the microphone picked on it and its bench's panes (#1862,
-    /// M7). The first station's panes are never in it: they are kept in
+    /// with the microphone picked on it, or its own while another stands in
+    /// for it unplugged (#4046), and its bench's panes (#1862, M7). The first station's panes are never in it: they are kept in
     /// the keys builds before per-bench layouts read ([`Self::first_panes`]).
     /// A microphone is written by where it is plugged in
     /// ([`capture::kept_id`]), unless it is still the one the settings
@@ -38,12 +38,16 @@ impl TimegrapherApp {
     pub(super) fn stations_kept(&self) -> Vec<Station> {
         let mut kept = self.stations.clone();
         for (i, s) in kept.iter_mut().enumerate() {
-            s.mic = self.station_mic(i).map(|m| {
-                match self.stands.pairing.read_mics.iter().any(|r| r == m) {
+            let own = match self.bench_of_station(i) {
+                Some(b) => b.recording.own_mic(),
+                None => s.mic.as_deref(),
+            };
+            s.mic = own.map(
+                |m| match self.stands.pairing.read_mics.iter().any(|r| r == m) {
                     true => m.to_string(),
                     false => capture::kept_id(m),
-                }
-            });
+                },
+            );
             if let Some(b) = self.bench_of_station(i) {
                 s.panes = Some(b.panes_view.kept());
             }
@@ -918,6 +922,52 @@ mod tests {
         let kept = app.bench.recording.device.as_deref();
         assert_eq!(kept, Some("coreaudio:gone"));
         assert!(app.mic_label(0).ends_with("(not connected)"));
+    }
+
+    /// A station whose microphone is unplugged listens on another, and
+    /// the settings keep its own: plugged in again and listed, it is the
+    /// station's again. Another picked meanwhile is kept instead (#4046).
+    #[test]
+    fn a_station_keeps_its_unplugged_microphone_while_another_stands_in() {
+        let own = Some("coreaudio:own".to_string());
+        let listed = three().bench.recording.devices;
+        let mut with_own = listed.clone();
+        with_own.push(InputDevice {
+            id: "coreaudio:own".into(),
+            ..listed[0].clone()
+        });
+        let kept = |app: &TimegrapherApp| app.stations_kept()[0].mic.clone();
+        for listed_at_start in [true, false] {
+            let start = || {
+                let mut app = three();
+                app.bench.recording.devices_listed = listed_at_start;
+                let hearing = app.bench.recording.hearing.kept();
+                app.restore_stations(Vec::new(), (own.clone(), true, false), hearing);
+                app.inputs_listed(listed.clone());
+                app
+            };
+            let mut app = start();
+            let stands_in = app.bench.recording.device.clone();
+            assert!(listed.iter().any(|d| Some(&d.id) == stands_in.as_ref()));
+            assert_eq!(kept(&app), own);
+            app.inputs_listed(Vec::new());
+            app.inputs_listed(listed.clone());
+            assert_eq!(kept(&app), own, "unplugged in turn");
+            app.inputs_listed(with_own.clone());
+            assert_eq!(
+                (app.bench.recording.device.clone(), kept(&app)),
+                (own.clone(), own.clone())
+            );
+            let mut app = start();
+            let picked = Some("coreaudio:c".to_string());
+            assert_ne!(picked, app.bench.recording.device);
+            app.bench.recording.device.clone_from(&picked);
+            app.inputs_listed(with_own.clone());
+            assert_eq!(
+                (app.bench.recording.device.clone(), kept(&app)),
+                (picked.clone(), picked)
+            );
+        }
     }
 
     /// A station with no microphone has Reduce USB Whine greyed: clicked,

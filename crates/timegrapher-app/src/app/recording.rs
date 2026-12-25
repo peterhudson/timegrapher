@@ -18,6 +18,9 @@ pub(super) struct Recording {
     /// microphone menu opens, Rescan is pressed or listening starts.
     pub(super) devices_listed: bool,
     pub(super) device: Option<String>,
+    /// The station's own microphone, not plugged in, and the one the
+    /// bench listens on meanwhile ([`Self::own_mic`], #4046).
+    pub(super) unplugged: Option<(String, Option<String>)>,
     pub(super) file_path: String,
     /// This session began with Quick Listen: kept only by Keep in a
     /// Watch…, or by Save… into Unsorted.
@@ -97,6 +100,27 @@ pub(super) struct Recording {
 }
 
 impl Recording {
+    /// Listen on `other` while the station's own microphone isn't there.
+    pub(super) fn stand_in(&mut self, other: Option<String>) {
+        if let Some(own) = self.own_mic().map(str::to_string) {
+            self.unplugged = Some((own, other.clone()));
+        }
+        self.device = other;
+    }
+
+    /// The station's own microphone while another stands in for it: not
+    /// once another has been picked.
+    fn away(&self) -> Option<&str> {
+        let (own, other) = self.unplugged.as_ref()?;
+        (*other == self.device).then_some(own)
+    }
+
+    /// The microphone the settings keep for the bench's station: its own,
+    /// not one standing in for it.
+    pub(super) fn own_mic(&self) -> Option<&str> {
+        self.away().or(self.device.as_deref())
+    }
+
     /// An input just opened: nothing of it heard yet.
     pub(super) fn input_opened(&mut self) {
         self.opened_at = Instant::now();
@@ -111,6 +135,7 @@ impl Default for Recording {
             devices: Vec::new(),
             devices_listed: true,
             device: None,
+            unplugged: None,
             file_path: String::new(),
             quick_listen: false,
             listen_pending: false,
@@ -231,6 +256,7 @@ impl TimegrapherApp {
         for (i, id) in found {
             *self.station_mic_mut(i) = Some(id);
         }
+        self.back_on_its_own();
         let there = self
             .bench
             .recording
@@ -242,8 +268,25 @@ impl TimegrapherApp {
             let free = self.first_free_mic(station);
             // One still opening, and gone, is let go.
             if free.is_some() || self.opening_input() {
-                self.bench.recording.device = free;
+                self.bench.recording.stand_in(free);
             }
+        }
+    }
+
+    /// The station's own microphone, plugged in again, is the bench's
+    /// again, unless it listens now or another station has it.
+    fn back_on_its_own(&mut self) {
+        let rec = &self.bench.recording;
+        let own = rec
+            .away()
+            .and_then(|m| capture::kept_input(&rec.devices, m));
+        let Some(own) = own.map(|d| d.id.clone()) else {
+            return;
+        };
+        let free = (self.shown_station()).is_some_and(|s| self.mic_held_by(&own, s).is_none());
+        if free && rec.capture.is_none() && !self.opening_input() {
+            self.bench.recording.device = Some(own);
+            self.bench.recording.unplugged = None;
         }
     }
 
