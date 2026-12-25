@@ -1857,11 +1857,11 @@ fn a_crash_as_listening_ends_loses_no_sound() {
             app.bench_exit(false);
         } else {
             app.stop();
+            // The note of the Stop's save goes under it.
+            app.done_msg("Saved".into());
             let (said, error) = app.message.clone().unwrap();
-            assert!(
-                error && said.contains("The sound is kept"),
-                "{what}: {said}"
-            );
+            let words = "Nothing heard is lost, but the take has a break there.\nSaved";
+            assert!(error && said.ends_with(words), "{what}: {said}");
             let r = app.bench.session.recorder.as_ref().unwrap();
             assert_eq!(r.breaks().len(), crashes as usize, "{what}");
         }

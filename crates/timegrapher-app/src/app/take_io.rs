@@ -2330,16 +2330,17 @@ impl TimegrapherApp {
         self.message = Some((m, false));
     }
 
-    /// Say that a stand's failure stopped what listened, and why.
+    /// Say that a stand's failure stopped what listened, and why, or that
+    /// the reading crashed as listening ended (#4097).
     pub(super) fn stand_error(&mut self, m: String) {
         self.error(m);
         self.stand_said = self.message.as_ref().map(|(m, _)| m.clone());
     }
 
-    /// Say that the take is saved, or its test read again. Why a stand
-    /// stopped it stays while it is on the status bar, `m` under it in
-    /// place of any such line before (#3742). Any other message goes: a
-    /// save that works puts right the one that failed.
+    /// Say that the take is saved, or its test read again. What
+    /// [`Self::stand_error`] said stays while it is on the status bar, `m`
+    /// under it in place of any such line before (#3742). Any other message
+    /// goes: a save that works puts right the one that failed.
     pub(super) fn done_msg(&mut self, m: String) {
         let shown = self.message.as_ref().filter(|(_, error)| *error);
         let why = (self.stand_said.clone())
