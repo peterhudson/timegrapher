@@ -286,7 +286,7 @@ impl TimegrapherApp {
         let failure = self.queued_blocks();
         let held = self.finish_gaps();
         self.bench.recording.due.extend(held);
-        let taken = self.take_due();
+        let taken = self.take_all_due();
         reads(self, false);
         if let Err(CaptureFailure::Recording(e)) = taken {
             return self.recording_failed(e);
@@ -2676,7 +2676,7 @@ impl TimegrapherApp {
     /// Take in what core's gap rule let through, each off the list as it is
     /// taken: a crash in one leaves the rest for the next block's turn, or for
     /// the stop (#3755).
-    fn take_due(&mut self) -> Result<(), CaptureFailure> {
+    pub(super) fn take_due(&mut self) -> Result<(), CaptureFailure> {
         while let Some(l) = self.bench.recording.due.pop_front() {
             self.take_live(l)?;
         }

@@ -1839,6 +1839,40 @@ fn a_crash_after_a_stall_loses_no_sound() {
     assert!(crashed && (saved[1] - 40.0).abs() < 1e-6, "{saved:?}");
 }
 
+/// A crash in the reading as a Stop or a quit takes in the sound still
+/// waiting: every block is written, however often it crashes, with a break
+/// at each crash (#4097).
+#[test]
+fn a_crash_as_listening_ends_loses_no_sound() {
+    for (quit, crashes) in [(false, 1), (false, 5), (true, 1)] {
+        let what = format!("quit {quit}, {crashes}");
+        let b = base(&format!("crash-end-{quit}-{crashes}"));
+        let mut app = two_benches();
+        let tx = listening(&mut app, 0, &b);
+        let take = app.bench.session.recorder.as_ref().unwrap();
+        let take = take.dir().to_path_buf();
+        send_watch(&tx, 28800, 7.0);
+        crash::CRASHES.set(crashes);
+        if quit {
+            app.bench_exit(false);
+        } else {
+            app.stop();
+            let (said, error) = app.message.clone().unwrap();
+            assert!(
+                error && said.contains("The sound is kept"),
+                "{what}: {said}"
+            );
+            let r = app.bench.session.recorder.as_ref().unwrap();
+            assert_eq!(r.breaks().len(), crashes as usize, "{what}");
+        }
+        assert_eq!(crash::CRASHES.replace(0), 0, "{what}: each crash came");
+        let heard = timegrapher_core::audio::load(&take).unwrap();
+        drop(app);
+        let _ = std::fs::remove_dir_all(&b);
+        assert_eq!(heard.samples.len(), 336_000, "{what}");
+    }
+}
+
 /// A station that three crashes stopped opens a recording as any other
 /// does, at once (Felix 89 on #3769).
 #[test]
