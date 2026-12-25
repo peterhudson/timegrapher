@@ -438,6 +438,38 @@ fn a_beat_rate_put_right_after_a_test_fills_its_rows() {
     }
 }
 
+/// A lift changed after a test kept by Save Analysis Only reads its rows
+/// again from that analysis, as its folder would be read on the new lift,
+/// and writes nothing into it (#4166).
+#[test]
+fn a_lift_changed_after_a_test_kept_as_its_analysis_reads_that_again() {
+    let base = base("kept-lift");
+    let mut app = guided_stopped(&base, guided::Test::new());
+    app.start_analysis_save(&base);
+    while app.bench.keeping.analysis_save.is_some() {
+        app.poll_analysis_save();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    landed(&mut app);
+    let (kept, _) = app.bench.keeping.analysis_kept_to.clone().expect("kept");
+    let results = || std::fs::read_to_string(kept.join(guided::RESULTS_FILE)).unwrap();
+    let was = results();
+    app.set_lift(60.0);
+    landed(&mut app);
+    let test = app.bench.test.guided.as_ref().unwrap();
+    assert_eq!(test.saved_read, guided::SavedRead::Read);
+    let (m, _) = read_manifest(&kept).unwrap().unwrap();
+    let read = test_read::read_saved(&kept, &m, &app.entry_settings(&m)).unwrap();
+    let rows = test.readings.as_ref().unwrap();
+    assert_eq!((rows.len(), read.len()), (2, 2));
+    for (r, (_, _, m)) in rows.iter().zip(read) {
+        let value = |m| serde_json::to_value(m).unwrap();
+        assert_eq!(value(&r.measurement), value(&m), "{}", r.label);
+    }
+    assert_eq!(results(), was);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A co-axial calibre picked once a test's take is saved: its rows are
 /// read for the calibre's escapement, as the take saved with it reads,
 /// and a save writes those (#4166).
