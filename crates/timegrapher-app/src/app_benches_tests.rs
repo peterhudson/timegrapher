@@ -933,6 +933,7 @@ fn a_forgotten_clock_corrects_no_bench() {
     let kept = |id: &str| clockstore::DeviceClock {
         device: "USB Audio".into(),
         id: Some(id.into()),
+        port: None,
         ppm: 20.0,
         ppm_sd: Some(0.2),
         span_s: 1200.0,

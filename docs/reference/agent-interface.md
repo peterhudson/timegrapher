@@ -277,6 +277,7 @@ else `~/.config/timegrapher` on Linux, `~/Library/Application
 Support/timegrapher` on macOS, `%APPDATA%\timegrapher` on Windows. Each
 entry is `device`, `id` (the input's endpoint id as `devices` lists it,
 when it was measured on one; left out for an entry kept by name alone),
+`port` (Linux: the USB port it was measured in, `alsa:usb:…`, #4164),
 `ppm` (positive: the card runs fast, so uncorrected
 rates read slow by `ppm` × 0.0864 s/d), `ppm_sd`, `span_s`, `measured_utc` and
 `source` (`measure`, `log` or `set`). `measure` listens (nothing need be on
@@ -297,9 +298,24 @@ for one endpoint is never used for another. An entry kept by name alone
 that name, except by the app while another listed input shares the name. A recording whose
 `session.json` names no `device_id` (made before #2406) takes the one entry
 of its name, and none when entries are kept for several inputs of that
-name. A take whose `session.json` has `"device_twin": true` (another input
+name. On Linux a card's id is its name, which other makes can have and two
+cards alike can swap, so an entry kept for one is used only for an input of
+its name (#4172), and by its USB port: the entry whose `port` is the input's
+is its own, whatever its card is called now. With another input of that name
+listed no other is used. With none listed, the one entry of that name is used,
+as a microphone moved to another port, and none when there are several. An
+entry with no `port` (from before #4164, or a store v1.2 has written since) is
+not used while two of its name are listed, until each is measured again. Where
+that leaves entries with the same name and `id`, all of them are left out as
+the store is read, since nothing tells them apart, and `list` says so on
+stderr. Two
+alike put into each other's ports can't be told apart: each has the other's.
+A take's `session.json` names the port as `device_port`, so it is read with
+the entry measured there. A take whose `session.json` has `"device_twin": true` (another input
 offered then had its name) is read as the app read it live: an entry kept
-by name alone is not used for it. `forget` takes the name, or the id where two entries share a name.
+by name alone is not used for it. `forget` takes the name, or the id where two entries share a name, or the
+`port` where they share the id too, as `--device` does; a shared id means the
+one entry of it with no `port`, if there is just one.
 `set` and `from-log --save` take the input's name or id too: they replace
 the entry already kept for that input (keeping its id), refuse a name
 several stored inputs share, and keep a new name by name alone, saying on
@@ -308,7 +324,7 @@ stderr that only an input of that name uses it. A USB port
 is looked up by it. An error past 100 ppm either way is kept, with a note
 that a sound card is rarely that far off.
 On Linux, two cards of one name get their ids in the order they were
-plugged in.
+plugged in, so two entries can have one id.
 
 A store written before #657 (`timegrapher.clocks/1`, `ppm` positive when
 the card was slow) is read with each `ppm`'s sign changed, and saved back
