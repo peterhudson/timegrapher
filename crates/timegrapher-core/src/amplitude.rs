@@ -715,6 +715,11 @@ pub struct Extra {
     /// [`Extra::sides_disagree`] can't judge them; both give the same reason
     /// ([`crate::measure::DropWhy::SidesDisagree`]).
     pub side_misread: bool,
+    /// The chunk's templates of every beat put both sides' unlocks before
+    /// the search's reach ([`unlocks_before`], #2874): the swing is known to
+    /// be under [`min_amplitude_deg`], so a side with no edges here is not
+    /// one whose unlock was too faint to find (#2822).
+    pub under_reach: bool,
 }
 
 impl Extra {
@@ -843,8 +848,8 @@ impl AmplitudeWindow {
 
     /// Each side whose unlock the sound didn't give: withheld as too
     /// faint, or never found. Not one left out for another reason: read
-    /// out of range, an outlier, a drop not apart, or a side misread (Norm
-    /// 121 on #2822).
+    /// out of range, an outlier, a drop not apart, a side misread, or a
+    /// swing its chunk puts under the search's reach (Norm 121 on #2822).
     pub fn unlock_too_faint(&self) -> [bool; 2] {
         let x = self.extra();
         let unlock = [self.even_unlock_ms, self.odd_unlock_ms];
@@ -855,7 +860,8 @@ impl AmplitudeWindow {
                 || x.culled_ms[k].is_some()
                 || x.outlier_deg[k].is_some()
                 || x.not_apart_ms[k].is_some()
-                || x.side_misread;
+                || x.side_misread
+                || x.under_reach;
             x.faint_withheld[k] || !found
         })
     }
@@ -1256,6 +1262,9 @@ pub fn windows_between_at(
         );
         if misread {
             w.edit_extra(|x| x.side_misread = true);
+        }
+        if look.is_some() {
+            w.edit_extra(|x| x.under_reach = true);
         }
         out.push(w);
     }
