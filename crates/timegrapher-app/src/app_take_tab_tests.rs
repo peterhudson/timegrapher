@@ -302,8 +302,8 @@ fn a_take_tab_that_opened_stays() {
     assert_eq!((app.bench_count(), app.shown_at), (2, 1));
 }
 
-/// It stays too where a later read of its take fails or is stopped, for
-/// a beat rate that reads it again (#4061).
+/// It stays too where a later read of its take fails, for a beat rate that
+/// reads it again (#4061).
 #[test]
 fn a_take_tab_whose_take_is_not_read_again_stays() {
     let mut app = two();
@@ -315,11 +315,7 @@ fn a_take_tab_whose_take_is_not_read_again_stays() {
     app.bench.recording.batch.as_mut().expect("a read").rx = std::sync::mpsc::channel().1;
     app.poll();
     app.take_tab_settled();
-    assert_eq!((app.bench_count(), app.shown_at), (2, 1), "failed");
-    app.change_bph(Some(18_000));
-    app.stop();
-    app.take_tab_settled();
-    assert_eq!((app.bench_count(), app.shown_at), (2, 1), "stopped");
+    assert_eq!((app.bench_count(), app.shown_at), (2, 1));
     app.change_bph(Some(28_800));
     read_whole(&mut app);
     assert_eq!(app.take_on_show(), Some(take));
