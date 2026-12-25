@@ -629,6 +629,7 @@ mod tests {
             assert!(!p.wave.is_empty());
             assert_eq!(p.mean.is_some(), line, "{average}");
             assert_eq!(p.average.as_deref(), Some(average));
+            assert_eq!(picture(&readings, None).average, None);
         }
     }
 

@@ -1701,9 +1701,10 @@ time measured at each position that would give one ("The 8 positions hold
 20 rate readings, and a ± needs 30, which 50 s measured at each position
 would give."); where a position holds fewer than its own least, it names
 the fewest too ("… as few as 2 at one position. A ± needs 3 at each
-position and 30 in all, which 50 s …"). Stops measured in recordings of
-their own don't fill a ±'s readings together, so there it gives the length
-each recording needs ("The shortest recording holds 22 of the 30 rate
+position and 30 in all, which 50 s …"). Stops in more than one
+recording don't fill a ±'s readings together, so there `timegrapher session`
+and the MCP server, which read each recording by itself, name the length a
+stop alone needs ("The shortest recording holds 22 of the 30 rate
 readings a ± needs, which 5:05 measured at each position would give, or
 50 s at each in one take.", #2963). The heavy spot is a row under the headline,
 core's `heavy_spot_row` ("Heavy spot", "6H at the top, 180 ± 12°", or
