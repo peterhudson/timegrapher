@@ -142,6 +142,10 @@ struct SessionFile<'a> {
     /// Another input offered had its name (#2406).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     device_twin: bool,
+    /// The USB port it was in, telling it from a twin whatever its card is
+    /// called later (#4164).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    device_port: Option<&'a str>,
     /// On Auto, where watches at two beat rates or more were heard, the
     /// one heard the longest, which the take is read at (#3450).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -286,6 +290,8 @@ pub struct Recorder {
     sound: bool,
     seg_frames: u64,
     frames: u64,
+    /// The USB port of the input ([`Recorder::on_usb_port`]).
+    device_port: Option<String>,
     clock: BufWriter<File>,
     last_clock: Option<SystemTime>,
     /// The arrival of the block the clock log's last line is for.
@@ -460,6 +466,7 @@ impl Recorder {
             resumed_on: None,
             device_id: None,
             device_twin: false,
+            device_port: None,
             bph_heard_longest: None,
             breaks: Vec::new(),
             notes: Vec::new(),
@@ -493,6 +500,15 @@ impl Recorder {
     pub fn on_endpoint(&mut self, id: Option<String>, twin: bool) -> io::Result<()> {
         self.device_id = id;
         self.device_twin = twin;
+        self.write_session(None, None)
+    }
+
+    /// Name the USB port the input is in ([`crate::capture::usb_port`]),
+    /// as `session.json`'s `device_port`, so the take opened is corrected
+    /// by the clock timed in that port, whatever card is called what by
+    /// then (#4164). None leaves it out.
+    pub fn on_usb_port(&mut self, port: Option<String>) -> io::Result<()> {
+        self.device_port = port;
         self.write_session(None, None)
     }
 
@@ -867,6 +883,7 @@ impl Recorder {
             info: &self.info,
             device_id: self.device_id.as_deref(),
             device_twin: self.device_twin,
+            device_port: self.device_port.as_deref(),
             bph_heard_longest: self.bph_heard_longest,
             first_position: &self.first_position,
             started_utc: &self.started_utc,

@@ -50,6 +50,7 @@ fn listens(
     app.bench.recording.clock_track = Some(ClockTrack {
         device: name.into(),
         id: None,
+        port: None,
         shown: name.into(),
         tracker,
         next_s: CLOCK_MEASURE_S,

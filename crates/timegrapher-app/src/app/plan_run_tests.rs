@@ -5229,6 +5229,7 @@ fn a_cycles_kept_visits_read_as_its_run_on_no_clock() {
     b.app.bench.recording.clock = Some(clockstore::DeviceClock {
         device: "syn".into(),
         id: None,
+        port: None,
         ppm: 50.0,
         ppm_sd: None,
         span_s: 600.0,

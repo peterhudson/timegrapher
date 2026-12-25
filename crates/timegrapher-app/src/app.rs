@@ -203,6 +203,9 @@ struct ClockTrack {
     device: String,
     /// Its endpoint id, telling it from a twin of its name (#2406).
     id: Option<String>,
+    /// The USB port it is in, telling it from one alike whatever its card
+    /// is called (#4164).
+    port: Option<String>,
     /// Its name as the microphone menu shows it.
     shown: String,
     tracker: timegrapher_core::clock::ClockTracker,

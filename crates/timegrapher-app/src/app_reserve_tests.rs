@@ -3797,6 +3797,7 @@ fn clock_left(app: &mut TimegrapherApp) {
     app.bench.recording.clock_track = Some(ClockTrack {
         device: "Mic A".into(),
         id: None,
+        port: None,
         shown: "Mic A".into(),
         tracker: timegrapher_core::clock::ClockTracker::new(48_000),
         next_s: CLOCK_MEASURE_S,

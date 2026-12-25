@@ -624,6 +624,7 @@ impl TimegrapherApp {
             .unwrap_or_else(|| id.strip_prefix("alsa:").unwrap_or(id).to_string());
         Some(clockstore::InputId {
             id: Some(id.to_string()),
+            port: Some(self.switch_key(id)).filter(|port| capture::kept_by_port(port)),
             name,
         })
     }
@@ -636,10 +637,11 @@ impl TimegrapherApp {
         let Some(input) = self.station_input(i) else {
             return Ok(None);
         };
+        let twin = self.has_twin(&input);
         match &self.kept_clocks {
-            Ok(s) => match s.for_input(&input, self.has_twin(&input)) {
+            Ok(s) => match s.for_input(&input, twin) {
                 clockstore::Kept::One(c) => Ok(Some(c.clone())),
-                clockstore::Kept::Ambiguous => Err(clockstore::ambiguous_text(&input)),
+                clockstore::Kept::Ambiguous => Err(clockstore::unused_text(&input, twin)),
                 clockstore::Kept::None => Ok(None),
             },
             Err(e) => Err(format!("The kept corrections can't be read: {e}")),

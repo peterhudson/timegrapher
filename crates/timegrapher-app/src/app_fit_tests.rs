@@ -70,6 +70,7 @@ fn six_kept(app: &mut TimegrapherApp) {
         .map(|i| DeviceClock {
             device: format!("USB Microphone {i}"),
             id: None,
+            port: None,
             ppm: 12.5 - i as f64,
             ppm_sd: Some(0.3),
             span_s: 1500.0,

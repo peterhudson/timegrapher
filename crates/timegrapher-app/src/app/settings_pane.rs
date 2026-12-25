@@ -689,9 +689,18 @@ impl TimegrapherApp {
         let named = |label: &str| menu.iter().filter(|m| m.label == label).count() == 1;
         let row = |c: &clockstore::DeviceClock| {
             let label = store.label(c);
-            let listed =
-                c.id.as_ref()
-                    .and_then(|id| menu.iter().find(|m| &m.id == id));
+            // By its USB port where it has one: its card may be called
+            // what a twin's was when this was kept (#4164). One with none
+            // isn't named as an input that has one of its own.
+            let is = |m: &&capture::InputChoice| {
+                let port = Some(self.switch_key(&m.id));
+                let of_port = store.devices.iter().any(|d| d.port == port);
+                match &c.port {
+                    Some(_) => c.port == port,
+                    None => c.id.as_ref() == Some(&m.id) && !of_port,
+                }
+            };
+            let listed = menu.iter().find(is);
             match listed {
                 Some(m) if label != c.device && named(&m.label) => m.label.clone(),
                 _ => label,

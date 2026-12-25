@@ -808,6 +808,7 @@ fn a_paused_take_not_read_whole_counts_its_pause_once() {
             app.put_input_clock(Some(clockstore::DeviceClock {
                 device: "after stop".into(),
                 id: None,
+                port: None,
                 ppm: 40.0,
                 ppm_sd: None,
                 span_s: 600.0,

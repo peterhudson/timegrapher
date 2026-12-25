@@ -38,6 +38,12 @@ pub fn kept_by_port(kept: &str) -> bool {
     kept.starts_with(USB_PREFIX)
 }
 
+/// The USB port the input `id` is plugged in, as [`kept_id`] writes it;
+/// None for one on no USB port, and on macOS and Windows.
+pub fn usb_port(id: &str) -> Option<String> {
+    Some(kept_id(id)).filter(|port| kept_by_port(port))
+}
+
 /// [`kept_id`] with sysfs at `sys`.
 pub(super) fn kept_id_in(sys: &Path, id: &str) -> String {
     let Some((card, dev)) = hw_parts(id) else {

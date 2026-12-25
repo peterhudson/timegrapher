@@ -914,6 +914,7 @@ fn kept_clocks_of_other_microphones_are_counted_under_the_grid() {
     let clock = |id: &str, name: &str, ppm: f64| clockstore::DeviceClock {
         device: name.into(),
         id: Some(id.into()),
+        port: None,
         ppm,
         ppm_sd: None,
         span_s: 1500.0,
@@ -965,6 +966,7 @@ fn a_clock_kept_by_a_shared_name_is_listed_under_the_grid() {
     store.set(clockstore::DeviceClock {
         device: "USB Audio".into(),
         id: None,
+        port: None,
         ppm: -12.5,
         ppm_sd: None,
         span_s: 1500.0,
@@ -1184,6 +1186,7 @@ fn keep_on_a_card_keeps_that_stations_clock() {
         a.bench.recording.clock_track = Some(ClockTrack {
             device: "B Mic".into(),
             id: Some("coreaudio:b".into()),
+            port: None,
             shown: "B Mic".into(),
             tracker: timegrapher_core::clock::ClockTracker::new(48_000),
             next_s: CLOCK_MEASURE_S,
@@ -1583,6 +1586,7 @@ mod alike {
         app.bench.recording.clock_track = Some(ClockTrack {
             device: String::new(),
             id: app.bench.recording.device.clone(),
+            port: None,
             shown: String::new(),
             tracker: timegrapher_core::clock::ClockTracker::new(48_000),
             next_s: 0.0,
@@ -1771,10 +1775,22 @@ mod alike {
             app.inputs_listed(plugged(&[1, 2]));
             assert!(app.mic_unsure(0));
             assert_eq!(app.station_mic(1), Some("alsa:hw:CARD=1,DEV=0"));
+            // What Station 1 heard, paused, stays the one in its port.
+            app.bench.recording.clock_track = Some(ClockTrack {
+                device: "USB PnP Sound Device".into(),
+                id: app.bench.recording.device.clone(),
+                port: Some(port(1)),
+                shown: String::new(),
+                tracker: timegrapher_core::clock::ClockTracker::new(48_000),
+                next_s: 0.0,
+                fit: None,
+            });
             for ports in [&[2][..], &[1, 2], &[2, 1]] {
                 app.inputs_listed(plugged(ports));
                 assert_eq!(app.usb_whine_on, [port(on)], "{ports:?}");
                 assert_eq!(app.agc_on, [port(on)], "{ports:?}");
+                let heard = app.bench.recording.clock_track.as_ref().unwrap();
+                assert_eq!(heard.port, Some(port(1)), "{ports:?}");
             }
         }
     }
@@ -1812,6 +1828,7 @@ mod alike {
             store.set(clockstore::DeviceClock {
                 device: "hw:CARD=0,DEV=0".into(),
                 id,
+                port: None,
                 ppm: -12.5,
                 ppm_sd: None,
                 span_s: 1500.0,
@@ -1860,5 +1877,107 @@ mod alike {
         assert_ne!(said[0], said[1]);
         app.stop();
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Each card shows the clock timed in its microphone's USB port, with
+    /// the names swapped, while the app is open or closed, before the
+    /// inputs are listed or after, and unplugged; the list names each by
+    /// what its card is called now (#4164). Two alike with a clock kept
+    /// before there were ports: neither, and each card says why.
+    #[test]
+    fn a_kept_clock_goes_with_its_port() {
+        let clock = |id: usize, p: Option<u32>, ppm: f64| clockstore::DeviceClock {
+            device: "USB PnP Sound Device".into(),
+            id: Some(format!("alsa:hw:CARD={id},DEV=0")),
+            port: p.map(port),
+            ppm,
+            ppm_sd: None,
+            span_s: 1500.0,
+            measured_utc: "2026-12-25T00:00:00Z".into(),
+            source: "measure".into(),
+        };
+        let shown =
+            |app: &TimegrapherApp| [0, 1].map(|i| app.station_kept(i).map(|c| c.map(|c| c.ppm)));
+        let mut store = clockstore::ClockStore::default();
+        store.keep(clock(0, Some(1), -12.5), true);
+        let mut app = two();
+        app.kept_clocks = Ok(store.clone());
+        for ports in [&[1, 2][..], &[2, 1], &[], &[1, 2]] {
+            app.inputs_listed(plugged(ports));
+            assert_eq!(shown(&app), [Ok(Some(-12.5)), Ok(None)], "{ports:?}");
+        }
+        // Each timed under the one name its card had then.
+        store.keep(clock(0, Some(2), 3.0), true);
+        app.kept_clocks = Ok(store.clone());
+        app.inputs_listed(plugged(&[2, 1]));
+        assert_eq!(shown(&app), [Ok(Some(-12.5)), Ok(Some(3.0))]);
+        assert_eq!(app.kept_row_names(), [app.mic_label(0), app.mic_label(1)]);
+        let kept = app.settings();
+        let mut back = three();
+        back.bench.recording.devices.clear();
+        back.bench.recording.devices_listed = false;
+        back.apply_settings(kept);
+        back.kept_clocks = Ok(store);
+        assert_eq!(shown(&back), [Ok(Some(-12.5)), Ok(Some(3.0))]);
+
+        // One with no port isn't named as the input that has its own.
+        let mut store = clockstore::ClockStore::default();
+        store.keep(clock(1, Some(2), 3.0), true);
+        store.set(clock(0, None, -12.5));
+        app.kept_clocks = Ok(store);
+        let by_id = "USB PnP Sound Device (alsa:hw:CARD=0,DEV=0)";
+        assert_eq!(app.mic_label(1), app.kept_row_names()[0]);
+        assert_eq!(app.kept_row_names()[1], by_id);
+
+        let mut old = clockstore::ClockStore::default();
+        old.set(clock(0, None, -12.5));
+        app.kept_clocks = Ok(old);
+        let why = "The clock kept for \"USB PnP Sound Device\" isn't used: more than one input \
+                   has that name, and it doesn't say which one it was measured on.";
+        assert_eq!(shown(&app), [Err(why.into()), Err(why.into())]);
+    }
+
+    /// A paused take's microphone moved to another port: its clock, timed
+    /// on, is kept for the port it is in now.
+    #[test]
+    fn a_paused_takes_clock_is_kept_for_the_port_it_is_in() {
+        let mut app = three();
+        app.bench.recording.device = None;
+        app.inputs_listed(plugged(&[1]));
+        app.bench.recording.clock_track = Some(ClockTrack {
+            device: "USB PnP Sound Device".into(),
+            id: app.bench.recording.device.clone(),
+            port: Some(port(1)),
+            shown: String::new(),
+            tracker: timegrapher_core::clock::ClockTracker::new(48_000),
+            next_s: 0.0,
+            fit: None,
+        });
+        for (ports, now) in [(&[][..], 1), (&[3], 3)] {
+            app.inputs_listed(plugged(ports));
+            let heard = app.bench.recording.clock_track.as_ref().unwrap();
+            assert_eq!(heard.port, Some(port(now)), "{ports:?}");
+        }
+        // Resume's refusal names it as the menu does now (#4173).
+        let mut app = two();
+        app.bench.recording.clock_track = Some(ClockTrack {
+            device: "USB PnP Sound Device".into(),
+            id: app.bench.recording.device.clone(),
+            port: Some(port(1)),
+            shown: app.mic_label(0),
+            tracker: timegrapher_core::clock::ClockTracker::new(48_000),
+            next_s: 0.0,
+            fit: None,
+        });
+        for ports in [&[2, 1][..], &[], &[1, 2]] {
+            let was = app.mic_label(0);
+            app.inputs_listed(plugged(ports));
+            let heard = app.bench.recording.clock_track.as_ref().unwrap();
+            let want = match ports.is_empty() {
+                true => was,
+                false => app.mic_label(0),
+            };
+            assert_eq!(heard.shown, want, "{ports:?}");
+        }
     }
 }

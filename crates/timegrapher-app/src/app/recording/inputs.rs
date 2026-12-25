@@ -10,7 +10,7 @@
 //! core's own error for that.
 
 #[cfg(not(test))]
-pub(in crate::app) use timegrapher_core::capture::{card_id, kept_id, list, open_input};
+pub(in crate::app) use timegrapher_core::capture::{card_id, kept_id, list, open_input, usb_port};
 
 use crate::away::Away;
 use timegrapher_core::capture::Capture;
@@ -36,6 +36,12 @@ thread_local! {
 pub(in crate::app) fn kept_id(id: &str) -> String {
     let port = PORTS.with_borrow(|p| p.iter().find(|(i, _)| i == id).map(|(_, k)| k.clone()));
     port.unwrap_or_else(|| id.to_string())
+}
+
+/// The USB port the input `id` is in, by [`PORTS`].
+#[cfg(test)]
+pub(in crate::app) fn usb_port(id: &str) -> Option<String> {
+    Some(kept_id(id)).filter(|port| capture::kept_by_port(port))
 }
 
 /// The input plugged in at `kept`, by [`PORTS`].

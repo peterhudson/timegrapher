@@ -287,8 +287,8 @@ impl TimegrapherApp {
         let pairing = &self.stands.pairing;
         // Each port one was surely followed from, and the port it is in now.
         let mut moved: Vec<(String, String)> = Vec::new();
-        let mut follow = |i: usize, mic: &mut String| {
-            let kept = pairing.mic_kept(mic, sures[i]);
+        let mut follow = |i: usize, by_port: bool, mic: &mut String| {
+            let kept = pairing.mic_kept(mic, by_port || sures[i]);
             let was = pairing.mic_kept(mic, true);
             let there = ports.iter().find(|(id, port)| *port == kept || *id == kept);
             match there {
@@ -307,18 +307,28 @@ impl TimegrapherApp {
             }
         };
         for (i, s) in self.stations.iter_mut().enumerate() {
-            s.mic.iter_mut().for_each(|m| follow(i, m));
+            s.mic.iter_mut().for_each(|m| follow(i, false, m));
         }
         for b in std::iter::once(&mut self.bench).chain(&mut self.hidden) {
             let rec = &mut b.recording;
-            rec.device.iter_mut().for_each(|m| follow(b.station, m));
+            rec.device
+                .iter_mut()
+                .for_each(|m| follow(b.station, false, m));
             if let Some((own, other)) = &mut rec.unplugged {
-                follow(b.station, own);
-                other.iter_mut().for_each(|m| follow(b.station, m));
+                follow(b.station, false, own);
+                other.iter_mut().for_each(|m| follow(b.station, false, m));
             }
-            // The paused take's, so Resume knows it by its new name.
+            // The paused take's, so Resume knows it by its new name. Its
+            // port is where it was heard, whatever its station keeps.
             if let Some(heard) = &mut rec.clock_track {
-                heard.id.iter_mut().for_each(|m| follow(b.station, m));
+                heard
+                    .id
+                    .iter_mut()
+                    .for_each(|m| follow(b.station, heard.port.is_some(), m));
+                let now = ports.iter().find(|(id, _)| Some(id) == heard.id.as_ref());
+                if let Some((_, port)) = now.filter(|(_, p)| capture::kept_by_port(p)) {
+                    heard.port = Some(port.clone());
+                }
             }
         }
         let p = &mut self.stands.pairing;
@@ -340,6 +350,20 @@ impl TimegrapherApp {
         }
         self.bench.recording.devices = devices;
         self.bench.recording.devices_listed = true;
+        self.name_paused();
+    }
+
+    /// Each paused take's microphone named as the menu names it now, for
+    /// Resume to ask for (#4173).
+    fn name_paused(&mut self) {
+        let menu = capture::choices(&self.bench.recording.devices);
+        for b in std::iter::once(&mut self.bench).chain(&mut self.hidden) {
+            if let Some(heard) = &mut b.recording.clock_track {
+                if let Some(c) = menu.iter().find(|c| Some(&c.id) == heard.id.as_ref()) {
+                    heard.shown.clone_from(&c.label);
+                }
+            }
+        }
     }
 
     /// The bench's microphone kept if it is listed, else the first no
