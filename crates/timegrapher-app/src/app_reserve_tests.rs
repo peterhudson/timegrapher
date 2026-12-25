@@ -4136,6 +4136,23 @@ fn a_quit_while_a_test_runs_keeps_its_run() {
     }
 }
 
+/// The run a long take shows, never a Power Reserve Test's, isn't kept beside
+/// its sound at a quit (Vernon 407 on #4114).
+#[test]
+fn a_quit_keeps_no_long_takes_run_as_a_tests() {
+    let (mut app, base, _tx) = reserve_listening("quit-long", |a| {
+        a.watches_view.watch_open = None;
+    });
+    app.stop_listening();
+    let run = app.bench.test.reserve.as_mut().unwrap().results.as_mut();
+    run.expect("a run").source = power_reserve::Source::LongTake;
+    app.bench_exit(false);
+    let kept = unsaved::kept_sounds(&base.join("unsaved"));
+    assert_eq!(power_reserve::read_in(&kept[0].dir).unwrap(), None);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// #4087: Save Analysis Only waits for the run of a take never saved too,
 /// here a test with no watch picked.
 #[test]
