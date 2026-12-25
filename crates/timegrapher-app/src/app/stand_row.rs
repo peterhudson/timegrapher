@@ -113,8 +113,10 @@ impl Default for Stands {
 /// Why a stand the E-STOP holds can't be moved or set up (#3293).
 pub(super) const HELD_FIRST: &str = "Held by E-STOP: All Clear first";
 
-/// Why a station's Stand menu can't be changed while its stand is in use.
-const IN_USE: &str = "In use: stop the test or plan, or wait for the stand to stop turning";
+/// Why a station's Stand menu can't be changed while its stand is in use,
+/// nor its Microphone menu while a plan runs.
+pub(super) const IN_USE: &str =
+    "In use: stop the test or plan, or wait for the stand to stop turning";
 
 /// The width of the Stand menu.
 const STAND_MENU_W: f32 = 200.0;
@@ -345,11 +347,12 @@ impl TimegrapherApp {
     }
 
     /// Why station `i`'s Stand menu can't be changed now, if it can't: the
-    /// E-STOP holds a stand, or a test, plan or turn has this one (#3416).
+    /// E-STOP holds a stand, or a test, plan or turn has this one (#3416),
+    /// a plan between its steps too (#4219).
     pub(super) fn stand_pick_refused(&mut self, i: usize) -> Refusal {
         let in_use = |a: &mut Self| {
             let b = a.bench_index_of(i)?;
-            a.with_bench(b, |a| !a.bench_stands().is_empty())
+            a.with_bench(b, |a| a.plan_running() || !a.bench_stands().is_empty())
         };
         if self.e_stop.is_some() {
             Some(HELD_FIRST.into())

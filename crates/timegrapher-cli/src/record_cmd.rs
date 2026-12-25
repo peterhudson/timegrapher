@@ -269,17 +269,20 @@ fn place(o: &mut Options) -> Result<Placed, String> {
     let e = lib.named(&name).map_err(|e| {
         format!("give the name of a watch in the app's Watches, or the session FOLDER: {e}")
     })?;
-    let w = &e.watch;
+    let mut w = e.watch.clone();
     o.watch = Some(w.name.clone());
     if o.calibre.is_none() {
-        o.calibre = w.calibre.clone().filter(|c| !c.trim().is_empty());
+        o.calibre = w.calibre.filter(|c| !c.trim().is_empty());
     }
+    w.calibre = o.calibre.clone();
+    let user = calibres_for(w.calibre.as_deref())?;
     let aside = w
         .bph_set_aside()
         .filter(|_| o.bph.is_none())
         .map(|b| timegrapher_core::input_domain::bph_set_aside_text(&format!("{}'s", w.name), b));
-    o.bph = o.bph.or(w.beat_rate());
-    o.lift = o.lift.or(w.lift);
+    // The calibre's as it is now, not the watch's copy of it (#4203).
+    o.bph = o.bph.or(w.take_bph(&user));
+    o.lift = o.lift.or(w.take_lift(&user));
     let started = chrono::Local::now()
         .format(library::TAKE_NAME_TIME)
         .to_string();
@@ -519,15 +522,16 @@ fn session_file(o: &Options) -> Result<(Option<Manifest>, UserCalibres), String>
         .calibre
         .as_deref()
         .or(m.as_ref().and_then(|m| m.calibre.as_deref()));
-    let user = if named.is_some() {
-        match calibre_store::default_path() {
-            Some(path) => UserCalibres::load(&path)?,
-            None => UserCalibres::default(),
-        }
-    } else {
-        UserCalibres::default()
-    };
+    let user = calibres_for(named)?;
     Ok((m, user))
+}
+
+/// The user's calibres, read only when a calibre is `named`.
+fn calibres_for(named: Option<&str>) -> Result<UserCalibres, String> {
+    match calibre_store::default_path().filter(|_| named.is_some()) {
+        Some(path) => UserCalibres::load(&path),
+        None => Ok(UserCalibres::default()),
+    }
 }
 
 /// The settings [`resolved`] gives, saying first when the calibre's beat

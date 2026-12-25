@@ -1157,9 +1157,11 @@ impl TimegrapherApp {
 
     /// Whether the take a guided test on the Bench ran in can carry on
     /// listening, noted on the test for its banner each frame, before the
-    /// panes draw (#3012).
+    /// panes draw (#3012). Not while a plan runs: its step is over, and a
+    /// position measured again hours into the wait would count as measured
+    /// at full wind (#4246).
     fn note_take_carries_on(&mut self) {
-        let on = self.can_resume();
+        let on = self.can_resume() && !self.plan_running();
         if let Some(t) = self.bench.test.guided.as_mut() {
             t.take_carries_on = on;
         }

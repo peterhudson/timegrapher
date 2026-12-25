@@ -207,7 +207,8 @@ is kept on its own, and `record` exits 1, naming the take's folder.
 Without a FOLDER, `--watch NAME` names a watch in the desktop app's
 library (see `watches`): the session folder is made among that watch's
 takes, named by the local time it started (`2026-10-22 09.15`), and the
-watch's calibre, bph and lift fill in those not given. Give that new
+watch's calibre, bph and lift fill in those not given (the calibre's own as
+they are now where it has them). Give that new
 folder (the one `session_file` is in) as FOLDER to record the next
 position into the same test. Recording into the library is refused
 (exit 1, before anything is made) while the app has the library open,
