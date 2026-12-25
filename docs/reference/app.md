@@ -2839,7 +2839,9 @@ the app (rate magenta, amplitude violet, beat error amber), so a second line
 of the same reading is told apart by its dashes: amplitude from the ticks
 dashes violet over blue and from the tocks violet over deep orange, and beat
 error from the drop is a fainter dashed amber; the key and the box at the
-pointer draw them the same way. The Amplitude and Beat Error charts
+pointer draw them the same way. Where a chart shows more readings than eight to a
+pixel, the lines and their marks are solid instead: Tick's blue and Tock's deep
+orange, under the average. The Amplitude and Beat Error charts
 each carry the key to their own lines at their top right. Each chart labels its vertical scale at two marks or more,
 in small text, however short the chart; a long time at the right end of
 the time axis is left out rather than cut in half. The charts always
@@ -2858,7 +2860,7 @@ and each chart's lane, the strip above its plot, reads every line's value
 there. Their time axes move together:
 the mouse wheel, a swipe or dragging pans time, never past the take's
 start or its latest reading, Cmd or Ctrl and the wheel (or a pinch) zooms it
-around the pointer, and zoomed out to the whole take it shows the whole
+around the pointer, down to two seconds, and zoomed out to the whole take it shows the whole
 session again; the
 vertical scale fits the lines on its own. A double click fits the whole
 session again and, while listening, follows new beats as they come in.

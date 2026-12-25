@@ -1,7 +1,7 @@
 //! The Charts and Distributions panes, headless: what each plots and
 //! where its values come from.
 
-use super::tests::{painted_text, synthetic, synthetic_varying, themed};
+use super::tests::{painted_text, quiet_input, synthetic, synthetic_varying, themed};
 use super::*;
 use distributions::RateTwoS;
 
@@ -1333,4 +1333,250 @@ fn a_reading_alone_is_a_dot() {
     };
     assert!(app.charts_waiting().is_none());
     assert_eq!(dots(&mut app), 1);
+}
+
+/// Rate and amplitude every half second for `hours`, wandering, with an odd
+/// reading now and then.
+fn long_run(like: TrendPoint, hours: u32) -> Vec<TrendPoint> {
+    (1..=hours * 7200)
+        .map(|i| {
+            let odd = if i % 19_973 == 0 { 30.0 } else { 0.0 };
+            let wander = f64::from(i * 7919 % 1009) / 1009.0;
+            TrendPoint {
+                t: f64::from(i) * 0.5,
+                rate_s_per_day: Some(5.0 + wander + odd),
+                amplitude_deg: Some(280.0 + 4.0 * wander - odd),
+                amplitude_even_deg: Some(281.0 + 4.0 * wander),
+                amplitude_odd_deg: (i % 9 != 0).then_some(279.0 + 4.0 * wander),
+                ..like
+            }
+        })
+        .collect()
+}
+
+/// A chart of 65 hours hands over little more than one of 30 minutes, zoomed
+/// in or not, and keeps what it worked out while nothing it rests on
+/// changes: gone through whole for every frame, two days of readings left
+/// the window well behind the mouse. Zoomed to seconds it hands over those
+/// alone: the dashes of the rest took all the memory there was (#4264).
+#[test]
+fn a_chart_of_65_hours_draws_little_more_than_one_of_30_minutes() {
+    let mut app = synthetic(40.0, 5.0);
+    let like = *app.bench.results.trend.last().expect("a reading");
+    let px = 2400.0;
+    let kind = SeriesKind::Rate;
+    let draw = |app: &mut TimegrapherApp, hours: f64| {
+        let lines = charts::chart_lines(kind, 10.0, &theme::DARK).0;
+        app.bench.recording.live = None;
+        app.chart_drawn(kind, &lines, Some((0.0, hours * 3600.0)), px)
+    };
+    let show = |app: &mut TimegrapherApp, from: f64, to: f64| {
+        app.bench.results.chart_kept[0]
+            .as_mut()
+            .expect("kept")
+            .shown = (from, to);
+    };
+    let points = |d: &charts::ChartDrawn| -> Vec<[f64; 2]> { d.runs[0].concat() };
+    app.put_trend(long_run(like, 65));
+    let whole = draw(&mut app, 65.0);
+    assert!(whole.crowded);
+    let all = points(&whole);
+    assert!(all.len() <= 2400 * 16, "{}", all.len());
+    let odd = all.iter().filter(|p| p[1] > 30.0).count();
+    assert_eq!(odd, 65 * 7200 / 19_973);
+    let again = draw(&mut app, 65.0);
+    assert!(std::sync::Arc::ptr_eq(&whole, &again));
+    // Zoomed to 30 minutes, those are drawn whole on the same scale, with
+    // room to pan in and no more.
+    let zoom = (3600.0 * 20.0, 3600.0 * 20.5);
+    show(&mut app, zoom.0, zoom.1);
+    let near = draw(&mut app, 65.0);
+    assert!(!near.crowded);
+    assert_eq!(near.y_range, whole.y_range);
+    let shown = |p: &&[f64; 2]| p[0] >= zoom.0 && p[0] <= zoom.1;
+    assert_eq!(points(&near).iter().filter(shown).count(), 3601);
+    assert!(points(&near).len() <= 2 * 3601 + 6);
+    // To ten seconds.
+    show(&mut app, zoom.0, zoom.0 + 10.0);
+    assert!(points(&draw(&mut app, 65.0)).len() <= 47);
+    // Read again: worked out again.
+    app.put_trend(long_run(like, 64));
+    let read = draw(&mut app, 65.0);
+    assert!(!std::sync::Arc::ptr_eq(&near, &read));
+    // Half an hour is drawn whole.
+    app.put_trend(long_run(like, 1).into_iter().take(3600).collect());
+    show(&mut app, 0.0, 1800.0);
+    assert_eq!(points(&draw(&mut app, 0.5)).len(), 3600);
+}
+
+/// The values under the pointer are read from every reading, not from those
+/// a thinned chart draws, as they were from the whole line.
+#[test]
+fn the_values_under_the_pointer_are_every_readings() {
+    let app = synthetic(40.0, 5.0);
+    let like = *app.bench.results.trend.last().expect("a reading");
+    let mut trend = long_run(like, 2);
+    // A stretch with no reading.
+    trend.retain(|p| !(3000.0..3060.0).contains(&p.t));
+    for l in charts::chart_lines(SeriesKind::Amplitude, 10.0, &theme::DARK).0 {
+        let whole: Vec<_> = (trend.iter())
+            .filter_map(|p| (l.of)(p).map(|v| [p.t, v]))
+            .collect();
+        for i in 0..14_500 {
+            let x = f64::from(i) * 0.51 - 3.0;
+            let near = charts::around(&trend, x, l.of);
+            assert_eq!(value_at(&near, x), value_at(&whole, x), "{} at {x}", l.name);
+        }
+    }
+}
+
+/// Every pixel of two days on a chart shows the lowest and the highest of
+/// its readings, a dashed line's too: its dashes are left out where they
+/// would hide one.
+#[test]
+fn every_pixel_of_a_long_chart_reaches_its_readings() {
+    let mut app = synthetic(40.0, 5.0);
+    let like = *app.bench.results.trend.last().expect("a reading");
+    app.put_trend(long_run(like, 49));
+    let (px, span) = (1200.0, 49.0 * 3600.0);
+    let lines = charts::chart_lines(SeriesKind::Amplitude, 10.0, &theme::DARK).0;
+    let long = app.chart_drawn(SeriesKind::Amplitude, &lines, Some((0.0, span)), px);
+    assert!(long.crowded);
+    let reach = |pts: &mut dyn Iterator<Item = [f64; 2]>| {
+        let mut reach = vec![(f64::INFINITY, f64::NEG_INFINITY); 1201];
+        for [t, v] in pts {
+            let r = &mut reach[(t / span * px) as usize];
+            *r = (r.0.min(v), r.1.max(v));
+        }
+        reach
+    };
+    for (l, runs) in lines.iter().zip(&long.runs) {
+        let trend = &app.bench.results.trend;
+        let mut whole = trend.iter().filter_map(|p| (l.of)(p).map(|v| [p.t, v]));
+        let drawn = reach(&mut runs.iter().flatten().copied());
+        for (at, w) in reach(&mut whole).into_iter().enumerate() {
+            // A column of time may lie over two pixels, its lowest reading
+            // in either.
+            let near = &drawn[at.saturating_sub(1)..(at + 2).min(drawn.len())];
+            let low = near.iter().fold(f64::INFINITY, |a, d| a.min(d.0));
+            let high = near.iter().fold(f64::NEG_INFINITY, |a, d| a.max(d.1));
+            assert!(low <= w.0 && high >= w.1, "{} {at}: {w:?}", l.name);
+        }
+    }
+    // Painted solid, not in dashes, each a shape of its own.
+    let out = themed().run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            egui_plot::Plot::new("long").show(ui, |p| {
+                charts::draw_chart(p, (&lines, &long), None, (false, false), false)
+            })
+        });
+    });
+    let (mut dashes, mut colours) = (0, Vec::new());
+    for c in &out.shapes {
+        match &c.shape {
+            egui::Shape::LineSegment { stroke, .. }
+                if lines.iter().any(|l| l.color == stroke.color) =>
+            {
+                dashes += 1;
+            }
+            egui::Shape::Path(p) if p.points.len() > 1000 => {
+                if let egui::epaint::ColorMode::Solid(c) = p.stroke.color {
+                    colours.push(c);
+                }
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(dashes, 0);
+    // Tock, Tick and the average over them, each told from the others.
+    let pal = &theme::DARK;
+    assert_eq!(colours, [pal.tock, pal.tick, pal.trace_amplitude]);
+    // And so are their marks in the key, the picture's of Export… too.
+    let key = app.drawn_key([false, true, false], pal);
+    let marks: Vec<_> = key.into_iter().map(|(_, c, under)| (c, under)).collect();
+    let solid = [pal.trace_amplitude, pal.tick, pal.tock].map(|c| (c, None));
+    assert_eq!(marks, solid);
+}
+
+/// The charts zoom in to two seconds and no further, as the strip does:
+/// their readings are half a second apart, and nothing shows between them.
+#[test]
+fn the_charts_zoom_in_no_further_than_the_strip() {
+    let mut app = synthetic(60.0, 20.0);
+    set_pane_visible(&mut app.bench.panes_view.panes.tiles, Pane::Charts, true);
+    for p in [Pane::Strip, Pane::Sound, Pane::Scope, Pane::Distributions] {
+        set_pane_visible(&mut app.bench.panes_view.panes.tiles, p, false);
+    }
+    let ctx = themed();
+    let mut pass = |events: Vec<egui::Event>| {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1440.0, 1000.0));
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| app.panels(ctx));
+        let kept = app.bench.results.chart_kept.iter().flatten().next();
+        kept.map_or(0.0, |k| k.shown.1 - k.shown.0)
+    };
+    let at = egui::Event::PointerMoved(egui::pos2(700.0, 600.0));
+    for _ in 0..4 {
+        pass(vec![at.clone()]);
+    }
+    let whole = pass(Vec::new());
+    assert!(whole > 50.0, "{whole}");
+    for _ in 0..4 {
+        pass(vec![at.clone(), egui::Event::Zoom(50.0)]);
+    }
+    let near = pass(vec![at]);
+    assert!((near - 2.0).abs() < 1e-6, "{near}");
+}
+
+/// What a chart draws is worked out again when its readings are read again,
+/// though at the same times; and as new ones come in while listening, once
+/// they have moved it far enough to see. Stopped, it always draws them all
+/// (Vernon 418 on #4305).
+#[test]
+fn a_charts_lines_stand_only_while_its_readings_do() {
+    let base = std::env::temp_dir().join(format!("tg-4264-{}", std::process::id()));
+    std::fs::create_dir_all(&base).unwrap();
+    let mut app = synthetic(40.0, 5.0);
+    let like = *app.bench.results.trend.last().expect("a reading");
+    let run = long_run(like, 65);
+    let last = *run.last().expect("a reading");
+    let draw = |app: &mut TimegrapherApp| {
+        let lines = charts::chart_lines(SeriesKind::Rate, 10.0, &theme::DARK).0;
+        let take = (0.0, last.t + 100.0);
+        app.chart_drawn(SeriesKind::Rate, &lines, Some(take), 2400.0)
+    };
+    let same = std::sync::Arc::ptr_eq;
+    let add = |app: &mut TimegrapherApp, after: f64| {
+        let t = last.t + after;
+        app.bench.results.trend.push(TrendPoint { t, ..last });
+    };
+    app.put_trend(run.clone());
+    let first = draw(&mut app);
+    let mut other = run;
+    for p in &mut other {
+        p.rate_s_per_day = Some(9.0);
+    }
+    app.put_trend(other);
+    let read = draw(&mut app);
+    assert!(!same(&first, &read));
+    assert_eq!(read.runs[0][0][0][1], 9.0);
+    add(&mut app, 0.5);
+    let stopped = draw(&mut app);
+    assert!(!same(&read, &stopped));
+    // Listening, a quarter of a pixel is some 24 s.
+    let (capture, _tx) = quiet_input(&base);
+    app.bench.recording.capture = Some(capture);
+    add(&mut app, 10.0);
+    assert!(same(&stopped, &draw(&mut app)));
+    add(&mut app, 30.0);
+    let on = draw(&mut app);
+    assert!(!same(&stopped, &on));
+    app.bench.results.trend.pop();
+    assert!(!same(&on, &draw(&mut app)));
+    app.bench.recording.capture = None;
+    let _ = std::fs::remove_dir_all(&base);
 }

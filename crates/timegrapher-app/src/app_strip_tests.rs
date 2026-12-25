@@ -1898,3 +1898,21 @@ fn days_of_readings_are_thinned_once_for_the_strip() {
     assert!(!thinned);
     assert_eq!(short[0].points.len(), 3601);
 }
+
+/// A stopped take's thinned lines are those of the time shown, not kept from
+/// a little before it as while listening.
+#[test]
+fn a_stopped_takes_thinned_lines_follow_the_strip() {
+    let mut app = synthetic(40.0, 5.0);
+    app.bench.panes_view.overlays = [true, false, false];
+    let like = *app.bench.results.trend.last().unwrap();
+    let run = (0..400_000).map(|i| TrendPoint {
+        t: f64::from(i) * 0.5,
+        amplitude_deg: Some(280.0),
+        ..like
+    });
+    app.put_trend(run.collect());
+    let (at, _) = app.strip_lines((0.0, 180_000.0), 900.0, &theme::DARK);
+    let (on, thinned) = app.strip_lines((0.0, 180_010.0), 900.0, &theme::DARK);
+    assert!(thinned && !std::sync::Arc::ptr_eq(&at, &on));
+}

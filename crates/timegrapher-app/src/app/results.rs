@@ -14,6 +14,8 @@ pub(super) struct Results {
     pub(super) strip_points: Option<(StripKey, Vec<StripPoint>)>,
     /// The strip's lines thinned from a run far closer than it can show.
     pub(super) strip_lines: Option<super::paper_strip::StripLines>,
+    /// What each chart draws, by its reading.
+    pub(super) chart_kept: [Option<super::charts::ChartKept>; 3],
     /// Core's readings the Distributions pane counts (#1144), what they were
     /// read for and up to, and the run in the background that replaces them.
     pub(super) dist_readings: Option<result_keys::DistRead<DistReadings>>,
@@ -92,6 +94,7 @@ impl Default for Results {
         Self {
             strip_points: None,
             strip_lines: None,
+            chart_kept: Default::default(),
             dist_readings: None,
             dist_job: None,
             scope_audio: None,
