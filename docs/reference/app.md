@@ -885,9 +885,11 @@ However it is opened, a watch's take opens as that watch's, whichever was
 picked in Watches: the bar, the cards and Watches change to it, and a
 calibre, lift angle or beat rate set then goes to it and to no other
 (#3662). A lift angle picked on the card is written to the take's
-`session.toml` too, so it reopens and lists with it (#4190). One in Unsorted Takes opens there. A
-recording that isn't in the watches leaves the watch picked as it was, to be kept in it (#1966), or
-with **Just Open It** picks none; nothing set on the cards is saved to a
+`session.toml` too, so it reopens and lists with it (#4190). The table of a
+test kept in it is read again at that lift too, "Reading the take…"
+meanwhile (#4211). One in Unsorted Takes opens there. A recording that isn't
+in the watches leaves the watch picked as it was, to be kept in it (#1966),
+or with **Just Open It** picks none; nothing set on the cards is saved to a
 watch.
 
 The beats found in a take's sound are kept in the system's cache folder

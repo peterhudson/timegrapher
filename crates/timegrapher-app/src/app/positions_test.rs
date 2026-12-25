@@ -398,7 +398,7 @@ impl TimegrapherApp {
         self.bench.results.bg.results_again = None;
         if self.bench.test.guided_saved.is_some() && results_again::outdated(dir) {
             self.bench.test.guided_saved = None;
-            self.read_results_again(dir);
+            self.read_results_again(dir, None);
         }
         self.saved_test_wind(dir);
         self.load_test_marks(dir);
@@ -918,13 +918,14 @@ impl TimegrapherApp {
     }
 
     /// An opened 24 hour half's saved results, or those of a test of
-    /// positions picked, as the pane shows them with no test on the Bench (#1706, #3062).
+    /// positions picked, as the pane shows them with no test on the Bench
+    /// (#1706, #3062): none at a lift angle no longer on show (#4211).
     pub(super) fn positions_saved(&self) -> Option<&guided::FullWind> {
         self.bench
             .test
             .guided_saved
             .as_ref()
-            .filter(|_| self.bench.test.guided.is_none())
+            .filter(|_| self.bench.test.guided.is_none() && !self.results_at_old_lift())
     }
 
     /// An opened take's six positions as the pane's This Take shows them,
