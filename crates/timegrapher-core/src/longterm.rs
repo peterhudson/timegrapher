@@ -1779,12 +1779,18 @@ fn whole_cycle(s: &Search, work: &Grid, step: f64, k: usize) -> usize {
         .map_or(k, |(l, _)| l)
 }
 
+/// The least share of its whole score a period must keep without its
+/// shorter cycles ([`with_own_power`]): strong ones spill a few parts in a
+/// thousand of their power onto it (#3901).
+const SPILL_SHARE: f64 = 0.01;
+
 /// The trial period, `k` or one of its harmonics that pass the threshold
 /// as periods themselves, that passes on power of its own. A period that
 /// two shorter cycles both divide sums the power of both: sines at 60 s
 /// and 45 s were named 180 s (#3901). So `k` is scored again without what
 /// belongs to any one or two of those harmonics, and where that doesn't
-/// pass, the higher-scoring of them is asked the same.
+/// pass, or is under [`SPILL_SHARE`] of its whole score, the higher-scoring
+/// of them is asked the same.
 fn with_own_power(s: &Search, band: &Band, span: f64, mut k: usize) -> usize {
     let jmax = s.first_j + s.score.len() - 1;
     loop {
@@ -1805,7 +1811,7 @@ fn with_own_power(s: &Search, band: &Band, span: f64, mut k: usize) -> usize {
             .map(|(a, b)| (own(a.0, b.0), a.1, b.1))
             .min_by(|a, b| a.0.total_cmp(&b.0));
         match least {
-            Some((score, a, b)) if score < s.threshold => {
+            Some((score, a, b)) if score < s.threshold.max(SPILL_SHARE * s.score[k]) => {
                 k = if s.score[a] >= s.score[b] { a } else { b };
             }
             _ => return k,
@@ -3118,7 +3124,7 @@ mod slow_tests {
         }
     }
 
-    /// A 0.3 ms pulse every 5 s stays listed beside a slow swing of 10 s/d
+    /// A 0.1 ms pulse every 5 s stays listed after a slow swing of 10 s/d
     /// that is over 20 times its size in ms ([`TRACE_SHARE`]).
     #[test]
     fn a_short_cycle_stays_beside_a_slow_swing() {
@@ -3126,8 +3132,8 @@ mod slow_tests {
         let y = (0..28_800)
             .map(|i| {
                 let t = f64::from(i) * 0.25;
-                let pulse = if t.rem_euclid(5.0) < 0.6 { 3e-4 } else { 0.0 };
-                4e-3 * (std::f64::consts::TAU * t / 258.0).sin() + pulse + 2e-5 * z.normal()
+                let pulse = if t.rem_euclid(5.0) < 0.6 { 1e-4 } else { 0.0 };
+                4e-3 * (std::f64::consts::TAU * t / 258.0).sin() + pulse + 1e-4 * z.normal()
             })
             .collect();
         let g = Grid {
@@ -3136,36 +3142,64 @@ mod slow_tests {
             y,
         };
         let r = analyse_timing(&g, &LongConfig::default());
-        let at = |p: f64| r.components.iter().find(|c| (c.period_s - p).abs() < 1.0);
-        let (slow, short) = (at(258.0).expect("258 s"), at(5.0).expect("5 s"));
+        let [slow, short] = &r.components[..] else {
+            panic!("{} cycles", r.components.len())
+        };
+        assert!((slow.period_s - 258.0).abs() < 1.0, "{}", slow.period_s);
+        assert!((short.period_s - 5.0).abs() < 0.1, "{}", short.period_s);
         assert!(short.peak_to_peak < TRACE_SHARE * slow.peak_to_peak);
     }
 
-    /// Two cycles are named, not the 180 s both divide, which has no power
-    /// of its own (#3901).
+    /// Two cycles are named, the stronger first, not the 180 s both divide,
+    /// which has no power of its own (#3901), also where a little of the 60
+    /// s one at twice the size spills onto it. Nor has it with a wheel of the
+    /// train on its 5th harmonic, which is the wheel's line (#1606).
     #[test]
     fn two_cycles_are_not_named_as_their_common_multiple() {
-        let mut z = crate::synth::Rng::new(0);
-        let mut walk = 0.0;
-        let y = (0..21_600)
-            .map(|i| {
-                let turn = std::f64::consts::TAU * f64::from(i) * 0.25;
-                walk += 1e-7 * z.normal();
-                1e-4 * ((turn / 60.0).sin() + (turn / 45.0).sin()) + walk + 1e-6 * z.normal()
-            })
-            .collect();
-        let g = Grid {
-            t0: 0.0,
-            step: 0.25,
-            y,
+        let wheel = Wheel {
+            name: "third wheel".into(),
+            period_s: 36.0,
         };
-        let r = analyse_timing(&g, &LongConfig::default());
-        let mut got: Vec<f64> = r.components.iter().map(|c| c.period_s).collect();
-        got.sort_by(f64::total_cmp);
-        assert!(
-            got.len() == 2 && (got[0] - 45.0).abs() < 0.1 && (got[1] - 60.0).abs() < 0.1,
-            "{got:?}"
-        );
+        for (at_60, at_36, wheels, named) in [
+            (1e-4, 0.0, Vec::new(), Vec::from([45.0, 60.0])),
+            (2e-4, 0.0, Vec::new(), Vec::from([45.0, 60.0])),
+            (
+                1e-4,
+                3e-5,
+                Vec::from([wheel]),
+                Vec::from([45.0, 60.0, 36.0]),
+            ),
+        ] {
+            let mut z = crate::synth::Rng::new(0);
+            let mut walk = 0.0;
+            let y = (0..21_600)
+                .map(|i| {
+                    let turn = std::f64::consts::TAU * f64::from(i) * 0.25;
+                    walk += 1e-7 * z.normal();
+                    let two = at_60 * (turn / 60.0).sin() + 1e-4 * (turn / 45.0).sin();
+                    two + at_36 * (turn / 36.0).sin() + walk + 1e-6 * z.normal()
+                })
+                .collect();
+            let g = Grid {
+                t0: 0.0,
+                step: 0.25,
+                y,
+            };
+            let cfg = LongConfig {
+                wheels,
+                ..LongConfig::default()
+            };
+            let r = analyse_timing(&g, &cfg);
+            let got: Vec<f64> = r.components.iter().map(|c| c.period_s).collect();
+            assert!(
+                got.len() == named.len()
+                    && got
+                        .iter()
+                        .zip(&named)
+                        .all(|(g, n): (&f64, &f64)| (g - n).abs() < 0.1),
+                "{got:?}, not {named:?}"
+            );
+        }
     }
 
     /// A beat error that wanders puts its power near 4 Hz on one beat a

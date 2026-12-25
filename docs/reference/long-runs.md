@@ -295,7 +295,8 @@ take with `long`, `series` or `session`.
    where that passes too and its fold explains at least three times the
    variation (#3901). And a period in the timing must pass on power of its
    own: scored again without the harmonics that belong to one or two shorter
-   cycles, or 60 s and 45 s would be named 180 s. With default settings, a component must pass the
+   cycles, or 60 s and 45 s would be named 180 s. What is left must also be at
+   least 1% of its whole score, as strong cycles spill a little onto it. With default settings, a component must pass the
    model-based 1% whole-search threshold and, on the amplitude and beat
    error, explain at least 0.5% of the detrended variation; on the timing,
    whose walk puts most of its power at the longest periods, it must swing
