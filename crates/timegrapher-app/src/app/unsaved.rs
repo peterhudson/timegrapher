@@ -222,7 +222,7 @@ impl TimegrapherApp {
         }
         // The status bar says so too, not "Saved" beside it (#2052).
         self.look_at_saved_copy();
-        self.error(format!("This sound can't be saved\n{HOURS_GONE}"));
+        self.save_error(format!("This sound can't be saved\n{HOURS_GONE}"));
         true
     }
 

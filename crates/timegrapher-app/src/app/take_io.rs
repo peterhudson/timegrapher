@@ -836,7 +836,7 @@ impl TimegrapherApp {
         // started this minute is given it (#1862).
         if let Err(e) = r.claim_first_copy(takes, &name) {
             self.look_at_saved_copy();
-            return self.error(format!(
+            return self.save_error(format!(
                 "Saving the recording failed\nThe take's folder couldn't be made: {e}"
             ));
         }
@@ -935,7 +935,7 @@ impl TimegrapherApp {
             Err(e) => {
                 self.keep_cycle_results();
                 self.look_at_saved_copy();
-                return self.error(format!("Saving the recording failed: {e}"));
+                return self.save_error(format!("Saving the recording failed: {e}"));
             }
         };
         // A saved take's calibre is among the recent ones.
@@ -957,7 +957,7 @@ impl TimegrapherApp {
                     streamed,
                 })
             }
-            Err(e) => self.error(format!("Saving the recording failed: {e}")),
+            Err(e) => self.save_error(format!("Saving the recording failed: {e}")),
         }
     }
 
@@ -1073,6 +1073,11 @@ impl TimegrapherApp {
                         copy.dir.display()
                     ));
                 }
+                // Why an earlier save of it failed holds no longer (#4060).
+                let said = self.bench.keeping.save_said.take();
+                if said.is_some() && said.as_ref() == self.message.as_ref().map(|(m, _)| m) {
+                    self.message = None;
+                }
                 self.bench.keeping.save_dir = s.parent.display().to_string();
                 // A take saved with listening stopped is whole: the command
                 // the user set runs on it. A take saving into its folder as
@@ -1144,14 +1149,14 @@ impl TimegrapherApp {
                 ));
             }
             self.bench.keeping.stream_wait = Some(Instant::now());
-            return self.error(format!(
+            return self.save_error(format!(
                 "Couldn't add the sound to {}: {e}. It is kept here, and tried again in a \
                  minute.",
                 dest.display()
             ));
         }
         self.keep_cycle_results();
-        self.error(format!("Saving the recording failed: {e}"))
+        self.save_error(format!("Saving the recording failed: {e}"))
     }
 
     /// Open Report a Problem with the sound the app has: the live
@@ -2170,6 +2175,12 @@ impl TimegrapherApp {
     pub(super) fn info_msg(&mut self, m: String) {
         applog::info(&m);
         self.message = Some((m, false));
+    }
+
+    /// Say why the bench's take couldn't be saved, until a save of it works.
+    pub(super) fn save_error(&mut self, m: String) {
+        self.error(m);
+        self.bench.keeping.save_said = self.message.as_ref().map(|(m, _)| m.clone());
     }
 
     /// Say that a stand's failure stopped what listened, and why.
