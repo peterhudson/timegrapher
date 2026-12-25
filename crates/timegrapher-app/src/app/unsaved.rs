@@ -158,6 +158,8 @@ impl TimegrapherApp {
         if let Some(s) = own.filter(|&s| self.station_busy(s).is_none()) {
             self.show_station(s);
         }
+        // Its tab shows it, not Watches (#3992).
+        self.watches_view.view = View::Bench;
         self.open_recording(path, true);
     }
 

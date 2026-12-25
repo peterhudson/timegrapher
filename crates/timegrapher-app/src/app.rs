@@ -1711,6 +1711,9 @@ pub struct TimegrapherApp {
     theme: egui::ThemePreference,
 
     message: Option<(String, bool)>,
+    /// The tab whose bench said the message; None for the app's own
+    /// ([`Self::message_here`]).
+    message_from: Option<tabs::TabOf>,
     /// The last message saying a stand stopped what listened
     /// ([`Self::stand_error`]).
     stand_said: Option<String>,
@@ -1990,6 +1993,7 @@ impl TimegrapherApp {
             agc_on: Vec::new(),
             usb_whine_on: Vec::new(),
             message: None,
+            message_from: None,
             stand_said: None,
         };
         if let Some(f) = file {

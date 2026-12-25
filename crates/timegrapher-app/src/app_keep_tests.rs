@@ -3836,3 +3836,25 @@ fn a_watch_that_cant_be_read_is_named_in_the_list() {
     assert!(right.contains("Alpha") && !right.contains(line), "{right}");
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Open on an unsaved take's notice leaves Watches for the tab that shows
+/// the take (#3992).
+#[test]
+fn an_unsaved_take_opened_from_watches_shows_its_tab() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let k = KeptSound {
+        dir: std::env::temp_dir().join("otg-unsaved-from-watches-none"),
+        started: None,
+        duration_s: None,
+        bytes: 0,
+        streamed_to: None,
+        take_lacks: None,
+        parts: false,
+        partial: false,
+        device_id: None,
+    };
+    app.last_run.kept.push(k.clone());
+    app.watches_view.view = View::Watches;
+    app.open_kept(&k, &k.dir);
+    assert_eq!(app.watches_view.view, View::Bench);
+}

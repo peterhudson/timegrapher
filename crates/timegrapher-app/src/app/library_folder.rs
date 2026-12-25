@@ -222,6 +222,7 @@ impl TimegrapherApp {
         if let Some(e) = failed.first() {
             let m = format!("Couldn't keep a saved hour as FLAC, so it stays a WAV: {e}");
             self.message = Some((m, true));
+            self.message_from = None;
         }
         self.read_library();
     }
@@ -808,8 +809,10 @@ mod tests {
             rx,
             open: Arc::default(),
         });
+        app.message_from = app.message_from.take().or(Some(Default::default()));
         app.poll_wav_keep();
         assert!(app.wav_keep.is_none());
+        assert_eq!(app.message_from, None, "no station's");
         let (m, bad) = app.message.clone().expect("said");
         assert!(bad && m.contains("stopped before it finished"), "{m}");
     }

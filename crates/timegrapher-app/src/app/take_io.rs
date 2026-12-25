@@ -17,6 +17,16 @@ pub(super) const GOES_AHEAD: &str = "Saving into its take: this goes ahead once 
 /// Of an input that is open and sends nothing.
 pub(super) const NO_SOUND: &str = "No sound is arriving from this input.";
 
+/// The moment `at` on the app's own clock, which a computer asleep may
+/// stop.
+fn instant_of(at: std::time::SystemTime) -> Option<Instant> {
+    let now = Instant::now();
+    match at.elapsed() {
+        Ok(ago) => now.checked_sub(ago),
+        Err(ahead) => now.checked_add(ahead.duration()),
+    }
+}
+
 impl TimegrapherApp {
     pub(super) fn live_config(&self) -> LiveConfig {
         config_for(&self.open_inputs(&[], &[]))
@@ -2322,12 +2332,31 @@ impl TimegrapherApp {
 
     pub(super) fn error(&mut self, m: String) {
         applog::error(&m);
-        self.message = Some((plain_error(&m), true));
+        self.say(plain_error(&m), true);
+    }
+
+    /// Put `m` on the status bar as said by the bench on show, or by the
+    /// one the app works on now ([`Self::with_bench`]).
+    pub(super) fn say(&mut self, m: String, error: bool) {
+        self.message = Some((m, error));
+        self.message_from = Some(self.tab_of(&self.bench));
+    }
+
+    /// The message as the tab on show reads it: one that another tab's
+    /// bench said is led by that tab's name, "Bravo: Saved…" (#3992).
+    pub(super) fn message_here(&self) -> Option<(String, bool)> {
+        let (m, error) = self.message.clone()?;
+        let own = self.tab_of(&self.bench);
+        let from = (self.message_from.as_ref())
+            .filter(|f| **f != own)
+            .map(|f| self.name_of(f))
+            .filter(|f| !m.starts_with(f.as_str()));
+        Some((from.map_or(m.clone(), |f| format!("{f}: {m}")), error))
     }
 
     pub(super) fn info_msg(&mut self, m: String) {
         applog::info(&m);
-        self.message = Some((m, false));
+        self.say(m, false);
     }
 
     /// Say that a stand's failure stopped what listened, and why.
@@ -2344,10 +2373,17 @@ impl TimegrapherApp {
         let shown = self.message.as_ref().filter(|(_, error)| *error);
         let why = (self.stand_said.clone())
             .filter(|why| shown.is_some_and(|(all, _)| all.starts_with(why.as_str())));
+        let from = self.message_from.clone();
         self.info_msg(m);
-        if let (Some(why), Some((m, error))) = (why, self.message.as_mut()) {
-            *m = format!("{why}\n{m}");
-            *error = true;
+        if let (Some(why), Some((m, _))) = (why, self.message.clone()) {
+            // Another tab's line under it names its own tab.
+            let own = self.tab_of(&self.bench);
+            let m = match from.as_ref() == Some(&own) {
+                true => m,
+                false => format!("{}: {m}", self.name_of(&own)),
+            };
+            self.message = Some((format!("{why}\n{m}"), true));
+            self.message_from = from;
         }
     }
 
@@ -2450,7 +2486,7 @@ impl TimegrapherApp {
                 self.mask_engine();
                 if let Some(m) = said {
                     applog::warn(&m);
-                    self.message = Some((m, false));
+                    self.say(m, false);
                 }
                 return Ok(());
             }
@@ -2729,11 +2765,7 @@ impl TimegrapherApp {
             heard_to = heard_to.filter(|_| !audio);
             for l in &came {
                 if let Live::Block(b) = l {
-                    let came = match b.at.elapsed() {
-                        Ok(ago) => asked.checked_sub(ago),
-                        Err(ahead) => asked.checked_add(ahead.duration()),
-                    };
-                    heard_to = came.or(heard_to);
+                    heard_to = instant_of(b.at).or(heard_to);
                     // A recording replayed was heard long ago.
                     last = heard_to.filter(|_| !is_file);
                 }
@@ -2764,6 +2796,14 @@ impl TimegrapherApp {
             true => None,
             false => last.or(r.behind).or(held.then_some(started)),
         };
+        // Held after a rise, what was lost before it is behind too, and a
+        // stand that arrives now waits for it (#4003).
+        let since = r.gaps.as_ref().and_then(GapWatch::held_since);
+        if let Some(since) = since.and_then(instant_of) {
+            let r = &mut self.bench.recording;
+            r.behind = r.behind.map(|b| b.min(since));
+            heard_to = r.behind;
+        }
         if heard_to.is_some() || !self.running() {
             for s in self.bench_stands() {
                 s.hears(heard_to);

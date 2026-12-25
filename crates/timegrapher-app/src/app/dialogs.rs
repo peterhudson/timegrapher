@@ -552,8 +552,8 @@ impl TimegrapherApp {
     /// a longer reason from the system grows it.
     fn sheet_status(&self, ui: &mut egui::Ui) {
         let pal = theme::pal(ui);
-        let failure = match &self.message {
-            Some((m, true)) => Some(m.clone()),
+        let failure = match self.message_here() {
+            Some((m, true)) => Some(m),
             _ => self.bench.recording.meter.gain_error.clone(),
         };
         let listening = self.running() && self.bench.session.mic();
@@ -1223,7 +1223,7 @@ impl TimegrapherApp {
             .session
             .recording_fault()
             .map(|f| f.description());
-        let m = match (&fault, &self.message) {
+        let m = match (&fault, &self.message_here()) {
             (Some(fault), Some((message, true))) => {
                 let fault = plain_error(fault);
                 if message.starts_with(&fault) {
