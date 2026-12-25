@@ -498,10 +498,11 @@ impl<'a> Cuts<'a> {
     /// when each part holds a good beat ([`Beat::is_good`]) too: the fit
     /// times from good beats only, so a window whose good beats sit in a
     /// few seconds of it would read the scatter of those seconds alone
-    /// (#1432). Its rate is read from its two halves
-    /// ([`crate::timing::window_fit`]), so a cycle that meets every bin of
-    /// the tiling at one phase does not move them all (#2089). `beats` on
-    /// true time, sorted.
+    /// (#1432). None has a count gap ([`COUNT_GAP_S`]) between two of its
+    /// beats, across which a step would read as rate (#3936). Its rate is
+    /// read from its two halves ([`crate::timing::window_fit`]), so a cycle
+    /// that meets every bin of the tiling at one phase does not move them
+    /// all (#2089). `beats` on true time, sorted.
     #[allow(clippy::too_many_arguments)]
     pub fn windows(
         &self,
@@ -519,9 +520,12 @@ impl<'a> Cuts<'a> {
         };
         let took: Vec<Beat> = beats.iter().filter(|b| b.is_tracked()).copied().collect();
         for (s, _) in nominal_windows(lay_from(first.time, from, step), to, len, step) {
-            if self.whole(beats, s, s + len, part) && covered(&took, s, s + len, part) {
-                let lo = beats.partition_point(|x| x.time < s);
-                let hi = beats.partition_point(|x| x.time < s + len);
+            let lo = beats.partition_point(|x| x.time < s);
+            let hi = beats.partition_point(|x| x.time < s + len);
+            if self.whole(beats, s, s + len, part)
+                && covered(&took, s, s + len, part)
+                && count_gaps(&beats[lo..hi]).is_empty()
+            {
                 if let Some(fit) = crate::timing::window_fit(&beats[lo..hi], bph, s + len / 2.0) {
                     out.push(WindowFit {
                         start_s: s,

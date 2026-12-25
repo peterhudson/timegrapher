@@ -110,7 +110,7 @@ One idea, one word (decided 29 Oct, R7): every entry below is a **cut** of some 
 | **Mask** | A stretch left out: marked by hand, or by the app while a motorised stand turned the watch, was held by the E-STOP, or wasn't known to be in position. Its beats and windows are left out, and its time is not counted as read. True time runs on through it. The beat template is still made with the sound in it, so a mask can move a reading outside it: with loud noise put into corpus takes, a whole reading by up to 1.7°, 0.05 ms and 0.09 s/d, a 60 s reading right after the mask by up to 5.6° and 0.14 ms, and a 10 s one by up to 24° and 0.58 ms. Left so unless noise someone masked moves a whole reading by more than 5° or 0.1 ms (Norm 262 on #3653). | `session::mask_log` |
 | **Dropout** | Missing beats that no break explains. A 2 s part with no beat leaves its 10 s rate window out. | `clean::covered` |
 | **Pause between beats** | More than 2 s with no beat (`GAP_S`). Live readings start again after one. See #638. | `clean.rs:38` |
-| **Count gap** | More than 1 s with no good beat (`COUNT_GAP_S`); no fit or live run counts across it (#2739). | `clean::COUNT_GAP_S` |
+| **Count gap** | More than 1 s with no good beat (`COUNT_GAP_S`); no fit, live run or 10 s rate window counts across it (#2739, #3936). | `clean::COUNT_GAP_S` |
 
 ### Windows, readings and series
 

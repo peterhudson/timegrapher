@@ -2633,3 +2633,34 @@ fn an_opened_take_set_to_another_rate_and_back_to_auto_brings_it_back() {
     let again = a.reading_at(30.0, 10.0);
     assert_eq!(again.rate_s_per_day, first.rate_s_per_day);
 }
+
+/// The watch not heard for a little over a second, no break listed:
+/// neither live nor the same sound opened reads a 10 s rate window across
+/// it, and both read the same ones (#3936).
+#[test]
+fn live_and_opened_read_no_rate_window_across_a_count_gap() {
+    let sound = generate(
+        &SynthConfig {
+            duration_s: 40.0,
+            ..Default::default()
+        },
+        |_| 270.0,
+        |_| 0.0,
+    );
+    let rate = sound.sample_rate;
+    let mut live = LiveAnalyzer::new(rate, LiveConfig::default());
+    for chunk in sound.samples.chunks(960) {
+        live.push(chunk);
+    }
+    let mut opened = crate::stream::analyze_samples(&sound.samples, rate, &Default::default());
+    let heard = |b: &Beat| !(17.3..18.5).contains(&b.time);
+    live.beats.retain(heard);
+    opened.beats.retain(heard);
+    let starts = |w: Vec<WindowFit>| w.iter().map(|w| w.start_s + 0.0).collect::<Vec<_>>();
+    let st = live.stretch_at(25.0, 35.0);
+    let live = starts(live.take_rate_windows(&st, Some(28_800), 35.0, &[]));
+    let none = Cuts::none();
+    let w = crate::session::scatter_windows(&none, &opened.beats, 28_800, 0.0, 35.0, GAP_S);
+    assert_eq!(live, starts(w));
+    assert_eq!(live, [0.0, 5.0, 20.0, 25.0]);
+}
