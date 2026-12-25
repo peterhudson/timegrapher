@@ -460,6 +460,11 @@ fn a_short_stalls_sound_that_comes_back_slowly_is_waited_for() {
     for f in slow {
         check("4 s, all kept, coming slowly", &[f], &[]);
     }
+    // Wherever it falls between the clock log's lines.
+    for later_s in [2.5, 5.0, 7.5] {
+        let at = AT_S + later_s;
+        check("the same, later", &[Freeze { at, ..slow[0] }], &[]);
+    }
     // With none kept there is nothing to wait for: 4 s to cover the stall,
     // and the blocks it is judged on.
     let block_s = 0.1;
