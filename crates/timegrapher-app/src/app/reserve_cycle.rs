@@ -417,6 +417,7 @@ impl TimegrapherApp {
         if let Some(Err(e)) = r.map(|r| r.not_known_from(0.0)) {
             self.session_write_failed(&e);
         }
+        self.kept_named();
         self.note_settings();
         self.mask_engine();
     }
@@ -505,6 +506,7 @@ impl TimegrapherApp {
             if let Some(Err(e)) = r.map(|r| r.never_moved(0.0, had)) {
                 self.session_write_failed(&e);
             }
+            self.kept_named();
             self.note_settings();
         }
         self.bench.test.reserve_read_s = f64::NEG_INFINITY;

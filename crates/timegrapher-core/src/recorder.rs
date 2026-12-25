@@ -192,6 +192,11 @@ const SEGMENT_S: u64 = 3600;
 /// this much more has been heard ([`Recorder::begin_stream_save`]): a
 /// crash or a power cut costs no more.
 pub const STREAM_EVERY_S: f64 = 5.0;
+
+/// How far past what is heard an Analysis Only recording's file masks it
+/// while its stand hasn't reached the first position, seconds: the file is
+/// written again every half of this.
+pub const MASKED_AHEAD_S: f64 = 30.0;
 /// In a recording folder whose take records into its copy as it goes, the
 /// file naming that copy's folder: sound left here after a crash is
 /// already there, but for its last few seconds. Never copied with a save.

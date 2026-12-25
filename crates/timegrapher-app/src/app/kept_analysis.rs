@@ -39,6 +39,9 @@ impl Drop for AnalysisSave {
 pub(super) struct Kept {
     /// The reading the sound goes to, while the take records.
     run: Option<Keeper>,
+    /// Where its session file's mask ends, seconds, while the run's stand
+    /// hasn't reached its first position ([`TimegrapherApp::kept_named`]).
+    masked_to: Option<f64>,
     /// The last failure to keep the analysis on the disk that was said,
     /// so each is said once.
     said: Option<String>,
@@ -48,6 +51,14 @@ pub(super) struct Kept {
     /// The take whose write failed, kept here and written again a minute
     /// after.
     unwritten: Option<(Unwritten, Instant)>,
+}
+
+/// Write `manifest` as the session file of the recording in `dir`, kept as
+/// its analysis alone: saying it has no sound.
+fn write_named(dir: &Path, mut manifest: Manifest) -> Result<(), String> {
+    manifest.audio = Some(false);
+    let text = toml::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
+    library::write_atomic(&dir.join(MANIFEST), text.as_bytes()).map_err(|e| e.to_string())
 }
 
 /// What a take kept as its analysis alone is written from, kept to write
@@ -101,14 +112,8 @@ impl TimegrapherApp {
         // Its session file goes in as it starts, saying it has no sound,
         // so a recording whose save never finishes is a take of its own,
         // opened to its last part (2c of #1514).
-        let named = toml::to_string_pretty(&Manifest {
-            audio: Some(false),
-            ..manifest.clone()
-        });
         let file = r.dir().join(MANIFEST);
-        let named = named
-            .map_err(|e| e.to_string())
-            .and_then(|t| library::write_atomic(&file, t.as_bytes()).map_err(|e| e.to_string()));
+        let named = write_named(r.dir(), manifest);
         let without = named.and_then(|()| r.without_sound().map_err(|e| e.to_string()));
         if let Err(e) = without {
             // Kept with its sound: no session file saying it has none
@@ -136,6 +141,29 @@ impl TimegrapherApp {
         true
     }
 
+    /// The session file of a take kept as it records, written again as its
+    /// run has it now, for a crash to leave (#3890): in no position and
+    /// masked while the stand hasn't reached the first one, in that one
+    /// with the time before masked once it has.
+    pub(super) fn kept_named(&mut self) {
+        if !self.kept_running() {
+            return;
+        }
+        let mut manifest = self.take_manifest();
+        let masked_to = (self.reserve_first_turning())
+            .then(|| self.heard_now().unwrap_or(0.0) + timegrapher_core::recorder::MASKED_AHEAD_S);
+        if let Some(to) = masked_to {
+            for e in &mut manifest.recordings {
+                e.masked = vec![[0.0, to]];
+            }
+        }
+        self.bench.recording.kept_live.masked_to = masked_to;
+        let dir = (self.bench.session.recorder.as_ref()).map(|r| r.dir().to_path_buf());
+        if let Some(Err(e)) = dir.map(|d| write_named(&d, manifest)) {
+            self.session_write_failed(&e);
+        }
+    }
+
     /// Follow the take kept as it records: say once when its analysis
     /// can't be kept on the disk, take in its write once done, and write
     /// it again a minute after a write failed.
@@ -153,6 +181,14 @@ impl TimegrapherApp {
                 }
                 self.bench.recording.kept_live.said = failed;
             }
+        }
+        // The sound heard before the stand arrives never passes its mask.
+        let masked_to = self.bench.recording.kept_live.masked_to;
+        if masked_to.is_some_and(|to| {
+            self.heard_now()
+                .is_some_and(|t| t > to - 0.5 * timegrapher_core::recorder::MASKED_AHEAD_S)
+        }) {
+            self.kept_named();
         }
         self.kept_written();
         let again = self
