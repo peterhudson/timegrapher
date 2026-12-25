@@ -875,6 +875,13 @@ fn figures_after_a_pause_stay_while_the_run_since_is_regular() {
                     )
                 });
                 assert!(!too_short, "{who} {gap} s pause at {t} s: {r:?}");
+                // Finding the beat is no verdict of no watch (#3380).
+                assert!(
+                    !r.finding_beat
+                        || (measure::no_watch_reason_in(&r.caveats))
+                            .is_none_or(NoWatchReason::beats_were_regular),
+                    "{who} {gap} s pause at {t} s: {r:?}"
+                );
                 match (r.rate_s_per_day, rated) {
                     (Some(_), None) => rated = Some(t),
                     (Some(_), Some(_)) => {}

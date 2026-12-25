@@ -353,6 +353,16 @@ impl LiveAnalyzer {
             let reason = NoWatchReason::StopsEarly;
             measure::add(&mut caveats, Caveat::NoWatch { reason });
         }
+        // Finding the beat is a wait, never beside a verdict of no watch
+        // on the same sound (Norm 261, #3380). Beats that came regularly in
+        // a run too short to read are no such verdict, and are said (Norm
+        // 261 on #3371).
+        if finding_beat {
+            caveats.retain(|c| match c {
+                Caveat::NoWatch { reason } => reason.beats_were_regular(),
+                _ => true,
+            });
+        }
         let beat_error_ms = sided(self.drop_for(fit, heard(figures.amplitude_deg), &mut caveats));
         let beat_error_unlock_ms = sided(figures.beat_error_unlock_ms);
         let beat_error_source =
