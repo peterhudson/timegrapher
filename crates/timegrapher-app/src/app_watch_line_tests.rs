@@ -1805,8 +1805,8 @@ fn the_takes_of_the_watch_picked_now_are_read_first() {
         plan_run: None,
         stand_notes: Vec::new(),
     };
-    // The second's folder starts with the first's name.
-    let [first, picked] = ["Pepsi", "Pepsi 2"].map(|name| {
+    // The first's folder name starts with the picked one's.
+    let [first, picked] = ["Pepsi 2", "Pepsi"].map(|name| {
         let e = library::WatchEntry {
             dir: base.join(name),
             watch: library::Watch::new(name),
