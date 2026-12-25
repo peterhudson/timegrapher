@@ -272,7 +272,10 @@ fn place(o: &mut Options) -> Result<Placed, String> {
     let w = &e.watch;
     o.watch = Some(w.name.clone());
     if o.calibre.is_none() {
-        o.calibre = w.calibre.clone().filter(|c| !c.trim().is_empty());
+        o.calibre = match w.calibre.as_deref().filter(|c| !c.trim().is_empty()) {
+            Some(c) => Some(watch_calibre(c)?),
+            None => None,
+        };
     }
     let aside = w
         .bph_set_aside()
@@ -301,6 +304,19 @@ fn place(o: &mut Options) -> Result<Placed, String> {
         _library: Some(lib),
         reserve_take,
     })
+}
+
+/// The calibre a watch's file names, by its full name: read as a session
+/// file's is ([`Train::resolve_label_with`]), since the app keeps the name
+/// a take's file gave when it makes a watch from the take. One not known
+/// stays as written.
+fn watch_calibre(name: &str) -> Result<String, String> {
+    let train = Train {
+        calibre: Some(name),
+        escape_teeth: None,
+    };
+    let read = train.resolve_label_with(&crate::watches_edit::user_calibres()?);
+    Ok(read.calibre.map_or_else(|| name.to_string(), |c| c.name))
 }
 
 /// Every take is kept and added to the session, unless the session file

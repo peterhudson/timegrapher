@@ -314,3 +314,30 @@ fn a_run_whose_input_fails_leaves_no_folder() {
     assert_eq!(fs::read_dir(dir.join(TAKES)).unwrap().count(), 0);
     let _ = fs::remove_dir_all(&d);
 }
+
+/// A watch the app made from a take can keep the short calibre name the
+/// take's file gave: it is read as a session file's is, with the note,
+/// while the same name typed beside it is refused (#4262).
+#[test]
+fn a_watchs_own_short_calibre_name_still_records() {
+    let d = scratch("short-calibre");
+    let wav = synth(&d);
+    let root = d.join("Timegrapher Data");
+    let mut w = Watch::new("Roam");
+    w.calibre = Some("9015".into());
+    let dir = Library::create(&root).unwrap().add(&w).unwrap();
+    let at = ["--watch", "Roam", "--library", root.to_str().unwrap()];
+    let args = [&at[..], &["--position", "DU"]].concat();
+    let typed = record(&[&args[..], &["--calibre", "9015"]].concat(), &wav);
+    assert_eq!(typed.status.code(), Some(1));
+    let why = String::from_utf8_lossy(&typed.stderr);
+    assert!(why.contains("names more than one calibre"), "{why}");
+    assert_eq!(fs::read_dir(dir.join(TAKES)).unwrap().count(), 0);
+    let out = record(&args, &wav);
+    let set = &doc(&out)["input"]["settings"];
+    assert_eq!(set["calibre"], "Miyota 9015");
+    assert_eq!(set["lift_deg"], 51.0);
+    let note = String::from_utf8_lossy(&out.stderr);
+    assert!(note.contains("It also names Ronda 9015."), "{note}");
+    let _ = fs::remove_dir_all(&d);
+}

@@ -166,7 +166,7 @@ impl Train<'_> {
         self.resolve_with(&user)
     }
 
-    /// The calibre a session file names: a name that is unknown remains a
+    /// The calibre a session or watch file names: a name that is unknown remains a
     /// descriptive label, and one several calibres share is read as the
     /// app reads it, with a note.
     pub(crate) fn resolve_label_with(&self, user: &UserCalibres) -> ResolvedTrain {
@@ -196,7 +196,7 @@ impl Train<'_> {
     }
 }
 
-/// Say, once a run, which calibre a session file's short name several in
+/// Say, once a run, which calibre a file's short name several in
 /// the table share was read as, and the others it names (core's words, #1878); nothing
 /// when the user's own calibre of that name was taken.
 fn note_also_named(name: &str, taken: &str) {

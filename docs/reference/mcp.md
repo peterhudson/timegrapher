@@ -127,7 +127,8 @@ Existing session numeric settings and lift context retain precedence; an
 unknown manifest label stays descriptive, while an explicit unknown calibre
 is an error. That error suggests `timegrapher calibres --search` with the
 name, which is `list_calibres` with `search`; `run_session`'s also lists the
-known names. `list_calibres` with no name or search lists the common
+known names. A name given that several calibres share is an error too, and
+lists them. `list_calibres` with no name or search lists the common
 calibres and the user's own.
 
 `list_watches` and `show_watch` only read the library (`Timegrapher Data` in

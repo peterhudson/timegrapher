@@ -265,7 +265,8 @@ settings. An explicit unknown calibre is an error, and so is one several
 calibres share; an unknown manifest
 calibre remains a descriptive label and supplies no assumed catalogue data,
 and one several share is read as the first in the table, with a note on
-stderr naming the others.
+stderr naming the others. `record --watch NAME` without a folder reads a
+shared name in the library watch's own file the same way.
 Regression benchmarks deliberately use only the shipped catalogue, so the
 machine's custom entries or malformed user store cannot alter the benchmark.
 

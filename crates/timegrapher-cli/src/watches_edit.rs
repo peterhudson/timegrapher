@@ -189,7 +189,7 @@ fn absolute(p: &Path) -> PathBuf {
     std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
-fn user_calibres() -> Result<UserCalibres, String> {
+pub(crate) fn user_calibres() -> Result<UserCalibres, String> {
     match calibre_store::default_path() {
         Some(p) => UserCalibres::load(&p),
         None => Ok(UserCalibres::default()),

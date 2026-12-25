@@ -355,7 +355,8 @@ enum Command {
         /// The movement, to name periodic components after its wheels and
         /// take its lift angle from the table (e.g. "ETA 2824-2", "Rolex
         /// 3235"; a name not in the catalogue is an error that points to
-        /// `timegrapher calibres --search`).
+        /// `timegrapher calibres --search`, and one several calibres share
+        /// is an error that lists them).
         #[arg(long)]
         calibre: Option<String>,
         /// Escape wheel teeth, used to name periodic components (default:
@@ -405,7 +406,8 @@ enum Command {
         /// The movement, to name periodic components after its wheels and
         /// take its lift angle from the table (e.g. "ETA 2824-2", "Rolex
         /// 3235"; a name not in the catalogue is an error that points to
-        /// `timegrapher calibres --search`).
+        /// `timegrapher calibres --search`, and one several calibres share
+        /// is an error that lists them).
         #[arg(long)]
         calibre: Option<String>,
         /// Escape wheel teeth, used to name periodic components (default:
@@ -622,7 +624,8 @@ enum Command {
         watch: Option<String>,
         /// The movement, from the calibre table: gives bph and lift when
         /// they are not given (a name not in the catalogue is an error
-        /// that points to `timegrapher calibres --search`).
+        /// that points to `timegrapher calibres --search`, and one several
+        /// calibres share is an error that lists them).
         #[arg(long)]
         calibre: Option<String>,
         /// Beat rate in beats per hour (guessed if omitted).
@@ -680,7 +683,7 @@ enum Command {
         #[arg(long, value_parser = parse_lift)]
         lift: Option<f64>,
         /// The movement (e.g. "ETA 2824-2", "Rolex 3235"; an unknown name
-        /// lists the known ones): its beat rate, lift angle and wheels
+        /// lists the known ones, and one several share lists those): its beat rate, lift angle and wheels
         /// where --bph, --lift and the session file give none.
         #[arg(long)]
         calibre: Option<String>,
