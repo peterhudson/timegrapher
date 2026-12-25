@@ -1871,6 +1871,18 @@ pub fn shorter_words(short: &str) -> &'static [&'static str] {
 pub const COAXIAL_ESTIMATE_LONG: &str = "The amplitude is a co-axial escapement estimate \
      (beta): it uses the Swiss lever's formula and has not been checked against a reference.";
 
+/// The note a table of readings carries, once, where any of its amplitudes
+/// is a co-axial's (#4226): [`Caveat::CoaxialEstimate`]'s sentence.
+/// `caveats` are the table's readings'.
+pub fn coaxial_estimate_note<'a>(
+    caveats: impl IntoIterator<Item = &'a Caveat>,
+) -> Option<&'static str> {
+    let mut caveats = caveats.into_iter();
+    caveats
+        .any(|c| *c == Caveat::CoaxialEstimate)
+        .then_some(COAXIAL_ESTIMATE_LONG)
+}
+
 /// [`Caveat::CoaxialBeatError`]'s few words where the unlock gave a beat
 /// error ([`coaxial_beat_error_short`]).
 const COAXIAL_BEAT_ERROR_SHORT: &str = "co-axial (beta)";

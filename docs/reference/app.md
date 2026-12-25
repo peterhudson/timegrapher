@@ -3796,7 +3796,9 @@ says why as Listen starts, and so does the hover on "Not saved" (#3844). The Wat
     (beta)"), and its lift angle shows on the card and is set just as a
     lever's is. Its hovers and `timegrapher calibres` say how its takes
     are read (the beat error is the unlock's alone; the amplitude is an
-    estimate). A pin lever or detent calibre is not measured yet: "Not
+    estimate). The Positions table, the saved CSV of a test and
+    `timegrapher session` say once, under the figures, that the amplitude
+    is an estimate, in the Amplitude card's words (#4226). A pin lever or detent calibre is not measured yet: "Not
     supported yet" stands in its menu line, in the table's Lift Angle
     column and on the card in place of Lift, and its hover says
     Open Timegrapher measures Swiss lever escapements only (#1872, #2331).

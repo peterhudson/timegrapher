@@ -1513,6 +1513,11 @@ pub fn results_text(r: &Results, watch: &str, sep: char) -> String {
             fixed_text(h.read_s, 0),
         ]);
     }
+    let caveats = r.hours.iter().flat_map(|h| &h.caveats);
+    if let Some(n) = timegrapher_core::measure::coaxial_estimate_note(caveats) {
+        out += "\n";
+        out += &line(&[n.into()]);
+    }
     out
 }
 

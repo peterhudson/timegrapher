@@ -136,6 +136,11 @@ pub fn free_table(
             (l, r.position.common(), d, cell_of(r), pms_of(r))
         })
         .collect();
+    // Over the rows shown, the 45° stops' among them.
+    let shown = (t.rows.iter()).chain(upright_rows.iter().filter(marked));
+    let caveats = shown.filter_map(|r| r.measurement.as_ref());
+    let estimate_note =
+        timegrapher_core::measure::coaxial_estimate_note(caveats.flat_map(|m| &m.caveats));
     let short = upright_rows
         .iter()
         .filter(marked)
@@ -162,6 +167,7 @@ pub fn free_table(
         beat_error_max: t.indices.beat_error_max_sentence(Default::default()),
         dvh: [t.indices.dvh_rate, t.indices.dvh_amplitude],
         beat_error_note: t.indices.beat_error_note(position_label),
+        estimate_note,
     }
 }
 

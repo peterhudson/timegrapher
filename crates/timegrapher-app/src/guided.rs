@@ -3122,6 +3122,7 @@ fn this_take_marked(ui: &mut egui::Ui, (f, m): (&FreeTable, &FreeMarks), card: &
     // The stand's notes kept with the take, after core's (#3053).
     let notes: Vec<String> = (f.beat_error_note.iter())
         .cloned()
+        .chain(f.estimate_note.map(String::from))
         .chain(Kind::Positions.stand_words(&m.stand_notes))
         .collect();
     fact_lines(ui, (f.beat_error_max.as_deref(), f.dvh), &notes);
@@ -3356,12 +3357,11 @@ pub fn table(readings: &[Reading], kind: Kind) -> Table {
 /// [`table`] over `order`: a running test's own positions.
 fn table_in(readings: &[Reading], kind: Kind, order: &[Position]) -> Table {
     let figures = text_report::figures(readings);
-    let notes = readings
-        .iter()
-        .flat_map(|r| {
-            text_report::conditions(&kind.row_label(r.position), r.bph_set, &r.measurement)
-        })
-        .collect();
+    let estimate = text_report::estimate_note(readings).map(String::from);
+    let conditions = readings.iter().flat_map(|r| {
+        text_report::conditions(&kind.row_label(r.position), r.bph_set, &r.measurement)
+    });
+    let notes = estimate.into_iter().chain(conditions).collect();
     let mut t = table_of_over(&figures, notes, kind, order);
     t.durations = readings.iter().map(|r| r.duration_s).collect();
     t
@@ -3583,6 +3583,9 @@ pub struct FreeTable {
     pub beat_error_max: Option<String>,
     pub dvh: [Option<f64>; 2],
     pub beat_error_note: Option<String>,
+    /// That a co-axial's amplitudes are estimates, the next line there
+    /// (core `measure::coaxial_estimate_note`, #4226).
+    pub estimate_note: Option<&'static str>,
 }
 
 impl FreeTable {

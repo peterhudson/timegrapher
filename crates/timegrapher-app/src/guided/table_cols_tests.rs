@@ -133,6 +133,7 @@ fn a_free_takes_figure_with_its_pm_keeps_to_its_column() {
         .map(|p| (p.core().common().to_string(), 60.0, cell.clone(), WORST))
         .collect();
     let t = FreeTable {
+        estimate_note: None,
         rows,
         mean: [Some(-12.3), Some(281.0), Some(0.30)],
         largest: [Some(0.0); 3],
@@ -364,6 +365,7 @@ fn an_average_row_with_no_rate_is_drawn() {
             assert_eq!(average(texts), drawn, "{kind:?} over {of}");
         }
         let t = FreeTable {
+            estimate_note: None,
             rows: ["DU", "DD"]
                 .iter()
                 .enumerate()

@@ -265,7 +265,7 @@ Co-axial reading is in beta (#2313): the beat error is the unlock's or
 none, never the drop's (on a co-axial the two sides' last sounds are
 different events), the unlock's is found whatever the lift angle, and the
 amplitude, read with the Swiss lever's formula, carries the
-`coaxial_estimate` caveat. Each reading carries `coaxial_beat_error`, with
+`coaxial_estimate` caveat, said once under the table. Each reading carries `coaxial_beat_error`, with
 `why` when it has no beat error. A reading where too few windows read
 both its sides inside 100° × lift / 70 (what the unlock search reaches
 at its lift angle) to 380° for an amplitude
