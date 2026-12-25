@@ -825,7 +825,7 @@ pub enum DropWhy {
     /// The unlock's beat errors disagree in sign more than their spread
     /// allows ([`crate::confidence::unlock_inconsistent`], #1439).
     UnlockInconsistent,
-    /// No window gives an unlock beat error, and most windows that found
+    /// Too few windows give an unlock beat error, and most that found
     /// both sides' unlocks were withheld because the two sides'
     /// unlock-to-drop times disagree ([`crate::amplitude::sides_agree`],
     /// Norm's rulings on #1788 and #2486): one side's edge is on the wrong
@@ -908,15 +908,26 @@ fn out_of_range_text(c: OutOfRange, lift_deg: Option<f64>) -> String {
         |l| format!("a lift angle of {}°", crate::figure_text::plain_text(l)),
     );
     // Hugh 67's two forms (#2625): none read both sides, or some did,
-    // under the window-share floor (`confidence::too_few_windows`).
+    // under the window-share floor (`confidence::too_few_windows`) or, live,
+    // under three.
     let both = match c.two_sided {
         0 => "no window read both sides inside it".to_string(),
-        k => format!(
-            "only {k} of {} windows read both sides inside it, under the {:.0}% an \
-             amplitude needs",
-            c.windows_in_span,
-            crate::confidence::MIN_WINDOW_SHARE * 100.0
-        ),
+        k => {
+            let few = crate::confidence::too_few_windows(k, c.windows_in_span);
+            let needs = if few {
+                format!(
+                    "under the {:.0}%",
+                    crate::confidence::MIN_WINDOW_SHARE * 100.0
+                )
+            } else {
+                // A live reading's few (`live::figures`).
+                format!("under the {}", crate::confidence::MIN_VALUES)
+            };
+            format!(
+                "only {k} of {} windows read both sides inside it, {needs} an amplitude needs",
+                c.windows_in_span
+            )
+        }
     };
     format!(
         "No amplitude: at {at}, {sides} side{} in {windows} window{} read outside {}, and \
@@ -939,8 +950,7 @@ pub struct OutOfRange {
     /// Windows that read both sides inside it.
     pub two_sided: usize,
     /// The nominal windows of the reading's span, the share floor's own
-    /// denominator ([`crate::confidence::too_few_windows`]); the windows
-    /// read where a reading has no floor (live).
+    /// denominator ([`crate::confidence::too_few_windows`]).
     pub windows_in_span: usize,
 }
 
@@ -949,8 +959,7 @@ pub struct OutOfRange {
 /// range: the one rule. `given` is the reading's own figure, after its
 /// window-share floor ([`crate::session::floor_figures`]) of
 /// `windows_in_span` nominal windows, so a few windows read on both
-/// sides, under that floor, still say why (Norm 60 on #2625). An
-/// assessment with no floor (live) takes any window's mean.
+/// sides, under that floor, still say why (Norm 60 on #2625).
 pub fn out_of_range(
     amplitude_windows: &[&crate::amplitude::AmplitudeWindow],
     given: bool,
@@ -1274,6 +1283,38 @@ fn span_note(what: &str, average_s: f64) -> Option<String> {
              {span} s of beats."
         )
     })
+}
+
+/// How far back a live reading's amplitude or unlock beat error is read
+/// where too few of the reading's own 2 s windows gave it, seconds: the
+/// latest [`confidence::MIN_NOISE_VALUES`] windows, a minute (Norm, #3977).
+pub const FEW_WINDOWS_SPAN_S: f64 =
+    confidence::MIN_NOISE_VALUES as f64 * crate::distribution::STRETCH_S;
+
+/// The figure's hover where it was read over `over_s` seconds, longer than
+/// Average Over, `average_s`, asks for ([`FEW_WINDOWS_SPAN_S`]).
+fn few_windows_note(over_s: f64, average_s: f64) -> String {
+    let own = amplitude_span_s(average_s).unwrap_or(average_s);
+    format!(
+        "Over the last {over_s:.0} s, not {average_s} s: too few of the 2 s \
+         readings in the last {own} s found it."
+    )
+}
+
+/// What an amplitude's hover says of the time it is read over, where that
+/// is not Average Over: `over_s` is
+/// [`crate::live::LiveReading::amplitude_over_s`].
+pub fn amplitude_over_note(over_s: Option<f64>, average_s: f64) -> Option<String> {
+    over_s
+        .map(|s| few_windows_note(s, average_s))
+        .or_else(|| amplitude_span_note(average_s))
+}
+
+/// [`amplitude_over_note`] for the unlock beat error.
+pub fn unlock_over_note(over_s: Option<f64>, average_s: f64) -> Option<String> {
+    over_s
+        .map(|s| few_windows_note(s, average_s))
+        .or_else(|| unlock_span_note(average_s))
 }
 
 /// The span the amplitude and the unlock beat error are read over where

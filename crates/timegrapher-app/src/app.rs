@@ -1721,7 +1721,7 @@ pub struct TimegrapherApp {
     /// The tab whose bench said the message; None for the app's own
     /// ([`Self::message_here`]).
     message_from: Option<tabs::TabOf>,
-    /// The last message saying a stand stopped what listened
+    /// The last message saying a stand or the input stopped what listened
     /// ([`Self::stand_error`]).
     stand_said: Option<String>,
     /// The Watches view's own state.
@@ -1850,6 +1850,7 @@ impl TimegrapherApp {
             settings_section: self.settings_last.key().into(),
             agc_on: self.agc_on.clone(),
             usb_whine_on: self.usb_whine_on.clone(),
+            mic_cards: self.stands.pairing.mic_cards.clone(),
             watch_list_shows: self.watches_view.watch_list_shows.clone(),
             after_save_command: self.after_save_command.clone(),
             position_names: self.position_names,
@@ -1895,6 +1896,7 @@ impl TimegrapherApp {
             settings_section,
             agc_on,
             usb_whine_on,
+            mic_cards,
             watch_list_shows,
             after_save_command,
             position_names: names,
@@ -1902,6 +1904,7 @@ impl TimegrapherApp {
         } = s;
         (self.after_save_command, self.agc_on) = (after_save_command, agc_on);
         self.usb_whine_on = usb_whine_on;
+        self.stands.pairing.mic_cards = mic_cards;
         self.settings_last = Tab::from_key(&settings_section);
         (self.listen_at_open, self.bench.test.ten_positions) = (listen_at_open, ten_positions);
         self.stands.details_open = stand_details_open;

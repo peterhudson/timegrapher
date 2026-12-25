@@ -1004,6 +1004,56 @@ fn a_positions_tests_stop_keeps_its_rows_and_stops_listening() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// The microphone unplugged, or the disk full, in the middle of a
+/// Positions Test ends it as Stop Test does: the positions measured stay
+/// in the table, and no banner goes on measuring over an input that is
+/// gone (#4138). The status bar says why, its take's save under it.
+#[test]
+fn a_positions_test_whose_input_fails_ends_with_its_rows() {
+    for (tag, fails, why) in [
+        ("input", Some("device unplugged"), "Input stopped."),
+        ("disk", None, "no space left"),
+    ] {
+        let base = std::env::temp_dir().join(format!("tg-app-guided-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let mut app = synthetic(20.0, 0.0);
+        app.bench.session.listen();
+        let info = app.info("test", 48000, 16);
+        app.bench.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
+        let tx = queued_capture(&mut app, &base);
+        let end = app.bench.recording.live.as_ref().unwrap().duration_s();
+        let mut test = guided::Test::new().timed(0.5, 10.0);
+        test.tick(end - 15.0);
+        assert_eq!(test.tick(end - 4.0), guided::Phase::Turn, "{tag}");
+        test.advance(end - 4.0);
+        app.bench.test.guided = Some(test);
+        assert!(app.guided_running() && app.test_listening(), "{tag}");
+        match fails {
+            Some(e) => {
+                tx.send(timegrapher_core::capture::Event::Error(e.into()))
+                    .unwrap();
+                app.poll_for(std::time::Duration::from_millis(200));
+            }
+            None => app.recording_failed("no space left on device".into()),
+        }
+        assert!(app.bench.recording.capture.is_none(), "{tag}: let go");
+        assert!(!app.guided_running(), "{tag}: ended");
+        app.guided_tick(&egui::Context::default());
+        let kept = app.bench.test.guided.as_mut().expect("the table stays");
+        let phase = kept.tick(end);
+        assert!(!guided::shows_banner(kept, phase), "{tag}: {phase:?}");
+        assert_eq!(kept.readings.as_ref().map(|r| r.len()), Some(1), "{tag}");
+        if fails.is_some() {
+            app.done_msg("Saved it".into());
+        }
+        let said = app.message.as_ref().map(|m| m.0.clone()).unwrap();
+        assert!(said.contains(why), "{tag}: {said}");
+        drop(tx);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 /// New Test sets the Positions Test up on the Bench and starts
 /// nothing: the pane shows, the Position card reads Dial Up, and the
 /// status bar says the test is ready, not started.

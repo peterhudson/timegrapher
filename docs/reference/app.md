@@ -994,7 +994,11 @@ ending at the strip's newest edge. The strip's own label says when
 the status bar stays live. Under 10 s, amplitude and the unlock beat error
 are read over the last 10 s instead, since a shorter span holds too few
 lift readings; rate and the drop beat error keep the time chosen, and the
-Amplitude and Beat Error hovers say so (#1951). The big amplitude is the average of the two
+Amplitude and Beat Error hovers say so (#1951). Where fewer than 60% of
+those 2 s windows found the amplitude or the unlock, that figure is read
+over the last minute instead, or since the latest break or mask, its hover
+saying how far back; where fewer than 3 of those found it, it isn't shown,
+and the beat error is the drop's (#3977). The big amplitude is the average of the two
 swings, in whole degrees, with a ± figure: the standard error of the
 median of its 2 s windows, estimated from successive window differences
 and widened for the windows' lag-one correlation.
@@ -3081,7 +3085,8 @@ light or dark setting; Light and Dark override it.
 supports, which briefly opens it and can disturb another program recording
 from the same microphone (a long take running beside the app, say). So the
 app lists them only when a microphone menu opens, **Rescan** in it is
-picked or listening starts; until then the menu names the microphone kept from
+picked, listening starts, or a station's card opens a USB microphone whose
+name on Linux may be another's now (#4116); until then the menu names the microphone kept from
 last time, or System Default. Analysing a recording never touches an
 input. Once the microphone is set up, the app starts listening as it
 opens (see Sessions, below), unless Listen When the App Opens is off.
@@ -3222,6 +3227,11 @@ Every Input, else "(not connected)" after it once the inputs are listed, kept
 while no other microphone is free (#3456); while another stands in for it,
 the menu names that one, and the station's own is still kept, greyed for
 the other stations, and used again when it is back (#4046);
+a USB microphone on Linux goes by the port it was in when last listed,
+even unplugged since, and never by a name its twin may have now (#4116);
+its caption warns "Its own microphone isn't connected. This one stands in.",
+or, for one kept by a name two may have, that it may be the wrong one, until
+one is picked in the menu;
 an input that won't open, or stops, says its cause in one line, as
 core words it (`capture::error_cause`: "This microphone isn't
 connected.", "This input is busy or missing.", "The computer fell behind reading this input.", "The sound
@@ -3915,7 +3925,7 @@ way, its question saying so, and so does whatever starts a new session with
 no question about that sound, a test plan's next step too, #3897), and the next start says so in the status bar,
 **Unsaved Take Found…** (with more than one, their number, "3 Unsaved
 Takes Found…"), on every station's tab (#3685), which opens the message with when it started (in this computer's time), its length and
-size, and **Open** (analysed here with the calibre, escapement, lift angle, beat rate and position it was heard with, from its `session.json`, as the watch it was heard with, or as No Watch when none in Watches has that name, or more than one; sound kept by a version before #2396 has no calibre there, so opens with Calibre Not Set; offered again next time, #2376),
+size, and **Open** (analysed here with the calibre, escapement, lift angle, beat rate and position it was heard with, from its `session.json`, or a guided test's `session.toml` (#4155), as the watch it was heard with, or as No Watch when none in Watches has that name, or more than one; sound kept by a version before #2396 has no calibre there, so opens with Calibre Not Set; offered again next time, #2376),
 **Move To…** (the recording's folder moved into one you pick, to open
 with Open Folder…), **Delete…** (asking first) and **Later**, which leaves it for the next
 start. With more than one, the message says how many are left and goes on

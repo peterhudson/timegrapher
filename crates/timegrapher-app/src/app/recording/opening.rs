@@ -68,6 +68,7 @@ impl TimegrapherApp {
         if self.refuse_mic() {
             return;
         }
+        let query = self.mic_to_open(self.bench.station);
         let device = self.bench.recording.device.clone();
         #[cfg(test)]
         if HOLD_OPEN.with(std::cell::Cell::get) {
@@ -80,7 +81,7 @@ impl TimegrapherApp {
                 then: Vec::new(),
             });
         }
-        let away = inputs::open_away(device.clone(), rate);
+        let away = inputs::open_away(query, rate);
         self.put_opening(Opening {
             device,
             away,
@@ -181,9 +182,10 @@ impl TimegrapherApp {
             OpenFor::Start(_) => None,
             OpenFor::Resume => self.paused_rate(),
         };
+        let query = self.mic_to_open(self.bench.station);
         self.put_opening(Opening {
-            away: inputs::open_away(picked.clone(), rate),
-            device: picked,
+            away: inputs::open_away(query, rate),
+            device: self.bench.recording.device.clone(),
             open_for: o.open_for,
             then: o.then,
         });
