@@ -49,7 +49,7 @@ impl TimegrapherApp {
             ui.label(text);
             ui.add_space(8.0);
             {
-                let save = if masks { "Save" } else { "Save…" };
+                let save = self.save_button(masks);
                 let go = match (&fault, &what) {
                     (Some(_), Confirm::Quit) => "Leave Files and Quit",
                     (Some(_), _) => "Leave Files and Continue",
@@ -98,6 +98,7 @@ impl TimegrapherApp {
             Some(0) => {
                 // Saved before: the rest goes to the same copy.
                 self.save_again();
+                self.wait_for_kept();
                 if self.bench.keeping.saving.is_some() {
                     return; // asked again, or carried on, once it is written
                 }
@@ -118,6 +119,14 @@ impl TimegrapherApp {
         }
         self.confirm = None;
         self.confirmed(what, ctx);
+    }
+
+    /// The question's first button: "Save…" where it may ask for a folder.
+    fn save_button(&self, masks: bool) -> &'static str {
+        match masks || self.kept_waits() {
+            true => "Save",
+            false => "Save…",
+        }
     }
 
     /// Whether `what` still asks before throwing away unsaved sound: one
@@ -178,6 +187,8 @@ impl TimegrapherApp {
             "Changes to the masked stretches or positions haven't been saved to the \
              recording's session file and will be thrown away."
                 .to_string()
+        } else if self.kept_waits() {
+            format!("This test's {unsaved} of analysis hasn't been saved and will be thrown away.")
         } else if metadata && self.unsaved_s() <= 0.0 {
             "Changes to this session's settings or position history haven't been saved and will be thrown away.".to_string()
         } else if metadata {

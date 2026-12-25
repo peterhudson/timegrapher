@@ -1034,15 +1034,21 @@ impl Recorder {
         self.begin_save_ending(parent, calibre, result, required_files, false)
     }
 
+    /// Refuse a copy of a recording keeping no sound.
+    fn check_sound(&self) -> io::Result<()> {
+        match self.sound {
+            true => Ok(()),
+            false => Err(io::Error::other(
+                "this recording keeps no sound: it is kept as its analysis alone",
+            )),
+        }
+    }
+
     /// Refuse a save of this recording with `required_files` beside it:
     /// one keeping no sound, or a companion name that is invalid, reserved
     /// or already taken.
     fn check_save(&self, required_files: &[(&str, &[u8])]) -> io::Result<()> {
-        if !self.sound {
-            return Err(io::Error::other(
-                "this recording keeps no sound: it is kept as its analysis alone",
-            ));
-        }
+        self.check_sound()?;
         let mut names = std::collections::BTreeSet::new();
         for &(name, _) in required_files {
             let mut parts = Path::new(name).components();

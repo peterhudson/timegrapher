@@ -61,6 +61,11 @@ fn a_recording_without_its_sound_keeps_all_but_the_sound() {
     assert!(clock.lines().count() > 4, "{clock}");
     let e = r.save_copy(&parent, "", None).unwrap_err().to_string();
     assert!(e.contains("keeps no sound"), "{e}");
+    // Nor is a folder made for a copy (Felix 88 on #3985).
+    let takes = parent.join("takes");
+    let e = r.claim_first_copy(&takes, "a").unwrap_err().to_string();
+    assert!(e.contains("keeps no sound"), "{e}");
+    assert!(!takes.exists());
     let dir = r.finish(None).unwrap();
     let record: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(dir.join(take::RECORD)).unwrap()).unwrap();
