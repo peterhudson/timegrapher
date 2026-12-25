@@ -1602,7 +1602,6 @@ impl TimegrapherApp {
     pub(super) fn watch_changed(&mut self, w: &library::Watch) {
         self.any_bench(|a| {
             if a.watches_view.watch_open.as_ref() == Some(&w.id)
-                && !a.running()
                 && a.bench.recording.live.is_none()
                 && a.bench.recording.batch.is_none()
                 && a.bench.take_not_read().is_none()

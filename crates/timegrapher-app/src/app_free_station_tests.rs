@@ -2069,6 +2069,21 @@ fn a_lift_picked_is_not_written_to_a_take_that_cant_be_saved_into() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// Edit Watch on the watch `id`: its lift angle and beat rate set, saved.
+fn edit_watch(app: &mut TimegrapherApp, id: &str, lift: f64, bph: u32) {
+    let Ok(Some(l)) = &app.library else { panic!() };
+    let entry = l.watches.iter().find(|e| e.watch.id == id).unwrap();
+    let mut watch = entry.watch.clone();
+    (watch.lift, watch.bph) = (Some(lift), Some(bph));
+    app.watches_view.watch_form = Some(watches::Form {
+        watch,
+        new: false,
+        error: None,
+    });
+    app.save_watch_form();
+    assert!(app.watches_view.watch_form.is_none());
+}
+
 /// A test waiting for Start Test follows its watch when another tab
 /// changes it, in Edit Watch or on an older take's card, so it starts and
 /// is saved with the watch's details as they are then; a take opened on a
@@ -2077,24 +2092,7 @@ fn a_lift_picked_is_not_written_to_a_take_that_cant_be_saved_into() {
 fn a_test_set_up_follows_its_watch_changed_on_another_tab() {
     let (mut app, base) = two("set-up-follows");
     let pepsi = watch_id(&app, "Pepsi");
-    let edit = |app: &mut TimegrapherApp, lift: f64, bph: u32| {
-        let Ok(Some(l)) = &app.library else { panic!() };
-        let mut watch = l
-            .watches
-            .iter()
-            .find(|e| e.watch.id == pepsi)
-            .unwrap()
-            .watch
-            .clone();
-        (watch.lift, watch.bph) = (Some(lift), Some(bph));
-        app.watches_view.watch_form = Some(watches::Form {
-            watch,
-            new: false,
-            error: None,
-        });
-        app.save_watch_form();
-        assert!(app.watches_view.watch_form.is_none());
-    };
+    let edit = |app: &mut TimegrapherApp, lift, bph| edit_watch(app, &pepsi, lift, bph);
     let has = |app: &TimegrapherApp| (app.bench.take.lift_deg, app.bench.take.bph);
     edit(&mut app, 52.0, 28_800);
     app.list_pick(pepsi.clone());
@@ -2141,5 +2139,67 @@ fn a_test_set_up_follows_its_watch_changed_on_another_tab() {
         (m.lift, m.bph, m.lift_known),
         (Some(44.0), Some(21_600), Some(true))
     );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A watch changed on one tab leaves another alone where it has another
+/// watch's test set up, reads a take of the watch, or shows one it
+/// couldn't read (#4201).
+#[test]
+fn a_watch_changed_on_another_tab_leaves_other_watches_and_takes_alone() {
+    let (mut app, base) = two("left-alone");
+    let (pepsi, seiko) = (watch_id(&app, "Pepsi"), watch_id(&app, "Seiko"));
+    edit_watch(&mut app, &pepsi, 52.0, 28_800);
+    edit_watch(&mut app, &seiko, 50.0, 18_000);
+    app.add_bench(1);
+    app.show_bench(0);
+    let has = |app: &TimegrapherApp| {
+        let t = &app.bench.take;
+        (t.watch.clone(), t.lift_deg, t.bph)
+    };
+    // Pepsi changed on the other tab, then this one shown again.
+    let changed = |app: &mut TimegrapherApp, lift, bph| {
+        let before = has(app);
+        app.show_bench(1);
+        edit_watch(app, &pepsi, lift, bph);
+        app.show_bench(0);
+        (before, has(app))
+    };
+
+    app.list_pick(seiko);
+    app.new_take(NewTake::Positions, false);
+    let (before, after) = changed(&mut app, 44.0, 21_600);
+    assert_eq!(before, ("Seiko".into(), 50.0, Some(18_000)));
+    assert_eq!(after, before, "another watch's test");
+
+    let take = base.join("Timegrapher Data/Pepsi/takes/old one");
+    drop(super::tests::opened_recording(
+        &take,
+        "take_part01-001.wav",
+        10.0,
+    ));
+    app.scan_library();
+    app.list_pick(pepsi.clone());
+    app.bench.recording.input = Input::File;
+    app.open_recording(&take, true);
+    let of_pepsi = |app: &TimegrapherApp| {
+        assert_eq!(app.watches_view.watch_open.as_ref(), Some(&pepsi));
+        assert!(app.bench.recording.live.is_none() && !app.running());
+    };
+    of_pepsi(&app);
+    assert!(app.bench.recording.batch.is_some(), "being read");
+    let (before, after) = changed(&mut app, 46.0, 19_800);
+    assert_eq!(after, before, "a take being read");
+    while app.bench.recording.batch.is_some() {
+        app.poll();
+    }
+
+    app.change_bph(Some(25_200));
+    app.bench.recording.batch.as_mut().expect("a read").rx = std::sync::mpsc::channel().1;
+    app.poll();
+    of_pepsi(&app);
+    assert_eq!(app.bench.take_not_read(), Some(take));
+    let (before, after) = changed(&mut app, 47.0, 28_800);
+    assert_eq!(after, before, "a take not read");
     let _ = std::fs::remove_dir_all(&base);
 }
