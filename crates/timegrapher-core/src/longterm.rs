@@ -3031,6 +3031,28 @@ mod slow_tests {
         assert!((got - 30.0).abs() < 0.1, "{got}");
     }
 
+    /// A beat error that wanders puts its power near 4 Hz on one beat a
+    /// step. The misfit's limit was drawn no higher than 2 Hz, so that
+    /// power gives no warning about the timing's own noise (#3901).
+    #[test]
+    fn a_wandering_beat_error_gives_no_misfit_warning() {
+        let step = 0.125;
+        let mut z = crate::synth::Rng::new(1);
+        let (mut walk, mut wander) = (0.0, 0.0);
+        let y = (0..28_800)
+            .map(|i| {
+                walk += 2e-5 * z.normal();
+                wander = 0.99 * wander + 0.141 * z.normal();
+                let side = if i % 2 == 0 { 1e-3 } else { -1e-3 };
+                let turn = std::f64::consts::TAU * f64::from(i) * step / 60.0;
+                walk + 1e-4 * z.normal() + side * wander + 2e-4 * turn.sin()
+            })
+            .collect();
+        let r = analyse_timing(&Grid { t0: 0.0, step, y }, &LongConfig::default());
+        assert!(!r.components.is_empty());
+        assert!(timing_misfit(&r).is_none(), "{:?}", r.search.null);
+    }
+
     /// Each piece is detrended on its own: the timing's jump where a piece
     /// starts again from its own fit reads nothing, and a piece shorter
     /// than one window is left out.
