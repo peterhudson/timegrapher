@@ -1848,12 +1848,15 @@ fn a_correction_no_servo_can_hold_is_never_written_back() {
     c.run(ROTATION, &to(1500), Pace::Turn).unwrap();
 }
 
+/// What becomes of a write-back sent to the bus.
+type WriteBack = fn(&SharedSim, &[u8]) -> io::Result<()>;
+
 /// A servo that acts on some of its writes, and answers them all.
 struct Edits {
     inner: SharedSim,
     /// How many write-backs go wrong, and how.
     left: usize,
-    how: fn(&SharedSim, &[u8]) -> io::Result<()>,
+    how: WriteBack,
 }
 
 impl ByteStream for Edits {
@@ -1894,7 +1897,7 @@ fn a_servo_that_does_not_read_as_before_is_not_moved() {
         assert!(bus.bus().turn_by_hand(ROTATION, at + 35));
         Ok(())
     };
-    let hows: [fn(&SharedSim, &[u8]) -> io::Result<()>; 2] = [lost, turned];
+    let hows: [WriteBack; 2] = [lost, turned];
     for (n, how) in hows.into_iter().enumerate() {
         for left in 1..=3 {
             let (bus, _) = turned_across_after_a_recentre();
