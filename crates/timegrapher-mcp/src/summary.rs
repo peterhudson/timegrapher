@@ -215,6 +215,9 @@ fn position_lines(list: &Value) -> Vec<String> {
             } else if let Some(run) = r["run"]["text"].as_str() {
                 name += &format!(" {run}");
             }
+            use timegrapher_core::complication::{named, Stretch};
+            let stretch = r["complication"].as_str().and_then(Stretch::from_saved);
+            let name = named(name, stretch);
             let said = timegrapher_core::reading_text::measurement(m);
             format!("- {name}: {said}")
         })
@@ -1111,6 +1114,27 @@ mod tests {
             s.starts_with(&format!("{note}\nReadings by position:")),
             "{s}"
         );
+    }
+
+    /// A Complication Test's take: its results first, then each reading by
+    /// its stretch, and no averages (#3945).
+    #[test]
+    fn a_complication_tests_readings_are_named_off_and_on() {
+        let r = |of: &str| json!({ "position": "DU", "complication": of, "measurement": {} });
+        let doc = json!({
+            "schema": "timegrapher.session/6", "readings": [r("off"), r("on"), r("off")],
+            "report": { "states": [], "test_note": "Complication Test, On less Off: x." },
+        });
+        let s = lead(&doc).unwrap();
+        let lines: Vec<&str> = s.lines().collect();
+        assert_eq!(lines[0], "Complication Test, On less Off: x.", "{s}");
+        assert_eq!(lines.len(), 5, "{s}");
+        for (line, name) in lines[2..].iter().zip(["Off", "On", "Off"]) {
+            assert!(
+                line.starts_with(&format!("- Dial Up (DU), {name}: ")),
+                "{s}"
+            );
+        }
     }
 
     #[test]

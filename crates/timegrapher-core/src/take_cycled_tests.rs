@@ -699,6 +699,7 @@ fn readings_of(r: CycledRead) -> Vec<session::Reading> {
             bph_set: Some(bph),
             bph_set_from: None,
             run: Some(p.run),
+            complication: None,
             measurement: p.measurement,
             cycles: Vec::new(),
             shape: None,

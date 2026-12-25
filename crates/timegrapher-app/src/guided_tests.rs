@@ -1481,6 +1481,7 @@ pub(super) fn six_readings() -> Vec<Reading> {
                 bph_set: Some(28800),
                 bph_set_from: None,
                 run: None,
+                complication: None,
                 measurement: session::measure(&log, None, from, from + 10.0),
                 cycles: Vec::new(),
                 shape: None,

@@ -1478,6 +1478,9 @@ impl Test {
             // Where the app's set rate came from is step 5's (#2224).
             bph_set_from: None,
             run: None,
+            complication: (self.kind == Kind::Complication)
+                .then(|| complication::ORDER.get(i).copied())
+                .flatten(),
             label: self.step_name(i),
             position: session::Position::parse(p.code())?,
             wind_h: self.wind_h(),
@@ -3540,6 +3543,7 @@ pub fn take_readings(
                     bph_set,
                     bph_set_from: None,
                     run: None,
+                    complication: None,
                     measurement: r.measurement.clone()?,
                     cycles: Vec::new(),
                     shape: None,

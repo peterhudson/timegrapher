@@ -2580,6 +2580,7 @@ mod tests {
                 bph_set: None,
                 bph_set_from: None,
                 run: None,
+                complication: None,
                 measurement: m.clone(),
                 cycles: Vec::new(),
                 shape: None,

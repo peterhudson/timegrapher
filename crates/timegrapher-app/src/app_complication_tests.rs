@@ -750,6 +750,7 @@ fn a_saved_complication_take_opened_again_shows_its_results() {
     app.wait_for_save();
     let saved = app.bench.session.saved_to().expect("saved").to_path_buf();
     drop(tx);
+    let saved_to = saved.clone();
     let text = std::fs::read_to_string(saved.join(MANIFEST)).unwrap();
     assert_eq!(text.matches("complication = \"off\"").count(), 2, "{text}");
     assert_eq!(text.matches("complication = \"on\"").count(), 1, "{text}");
@@ -791,8 +792,36 @@ fn a_saved_complication_take_opened_again_shows_its_results() {
         );
         assert!((a - b).abs() < 0.05, "{q:?}: {a} then {b}");
     }
+    session_finds_the_same(&again, saved_to.as_path(), &back);
     a_new_lift_rereads_it(&mut again);
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// `session` reads each stretch by its entry, and from those the pane's
+/// words, ± included (Norm 263 on #3945).
+fn session_finds_the_same(
+    app: &TimegrapherApp,
+    take: &std::path::Path,
+    pane: &[timegrapher_core::session::Measurement],
+) {
+    use timegrapher_core::complication;
+    let (m, _) = read_manifest(take).unwrap().unwrap();
+    let read: Vec<_> = timegrapher_core::take_context::measure_entries(
+        take,
+        &m,
+        &app.entry_settings(&m),
+        timegrapher_core::take::usb,
+        |first| timegrapher_core::take::correction_for(&m, first, None, None),
+        |_, _| {},
+    )
+    .into_iter()
+    .map(|r| r.unwrap().measurement)
+    .collect();
+    for q in complication::SHOWN {
+        let words =
+            |m| complication::finding_text(q, complication::change(q, m).unwrap().on_less_off);
+        assert_eq!(words(&read), words(pane), "{q:?}");
+    }
 }
 
 /// The app set to measure 30 s, the take measured 60 s a stretch: on an

@@ -755,7 +755,8 @@ function takeTiles(readings, pms) {
   return readings.map((r, i) => {
     const pm = (pms && pms[i]) || {};
     const m = r.measurement || {};
-    const label = `${positionName(r.position)}${r.label && r.label !== "." ? ` · ${r.label}` : ""}`;
+    const stretch = { off: ", Off", on: ", On" }[r.complication] || "";
+    const label = `${positionName(r.position)}${stretch}${r.label && r.label !== "." ? ` · ${r.label}` : ""}`;
     const span = Number.isFinite(m.start_s) && Number.isFinite(m.end_s) ? `${timeLabel(m.start_s)} to ${timeLabel(m.end_s)}` : "";
     const head = `<p class="sub">${esc(label)}${span ? ` · ${esc(span)}` : ""} · as the take reads it</p>`;
     if (m.watch_heard === false) return head + `<div class="card notice"><b>${esc(NO_BEAT_TITLE)}</b></div>`;
@@ -773,7 +774,9 @@ function sessionView(doc, limits, reserve, pm) {
   const rep = doc.report || {};
   const readings = doc.readings || [];
   const title = [doc.watch, doc.calibre].filter(Boolean).join(" · ");
-  let html = `<h1>Multi-Position Test</h1><p class="sub">${esc(title || "")}${title ? " · " : ""}${Number.isFinite(doc.bph) ? `${esc(doc.bph)} beats per hour` : "Auto"} · lift angle ${esc(doc.lift_deg)}°</p>`;
+  // A Complication Test's take has no averages: each reading has its tiles.
+  const complication = !!rep.complication;
+  let html = `<h1>${complication ? "Complication Test" : "Multi-Position Test"}</h1><p class="sub">${esc(title || "")}${title ? " · " : ""}${Number.isFinite(doc.bph) ? `${esc(doc.bph)} beats per hour` : "Auto"} · lift angle ${esc(doc.lift_deg)}°</p>`;
   if (rep.test_note) html += `<p>${esc(rep.test_note)}</p>`;
   const state = (rep.states || [])[0];
   const maxPm = ((((pm || {}).states || [])[0]) || {}).beat_error_max;
@@ -790,6 +793,7 @@ function sessionView(doc, limits, reserve, pm) {
     if (rep.six_note) html += `<p>${esc(rep.six_note)}</p>`;
   }
   if (limits && limits.length) html += limitsCard(limits);
+  if (complication) html += takeTiles(readings, (pm || {}).readings);
   const lines = rep.position_lines || [];
   lines.forEach((sl, i) => {
     const st = (rep.states || [])[i] || {};
