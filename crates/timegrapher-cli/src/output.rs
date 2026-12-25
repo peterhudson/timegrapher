@@ -32,7 +32,9 @@ pub const SCHEMA_VERSION: u32 = 1;
 /// and `session/3` made a state of wind not given its own (`wind_h` null)
 /// instead of full wind's, and `session/4` gave `bph` null where the rate
 /// was only guessed from noise (#2566), and `session/5` counts a reading's
-/// `measurement.beats` 0 where no watch is heard (#2738);
+/// `measurement.beats` 0 where no watch is heard (#2738), and `session/6`
+/// gives a Complication Test's take no averages (`report.states` empty,
+/// #3945);
 /// `analyze/2`, `doctor/2` and `regress-holdout/2` dropped their grades,
 /// verdicts, named faults and advice, and `analyze/3` is core's
 /// ([`timegrapher_core::analyze_doc::VERSION`]).
@@ -43,7 +45,7 @@ pub fn schema_version(kind: &str) -> u32 {
         "profile" => 2,
         "shape" => 2,
         "series" => 5,
-        "session" => 5,
+        "session" => 6,
         "analyze" => timegrapher_core::analyze_doc::VERSION,
         "doctor" => 2,
         "stand" => 2,

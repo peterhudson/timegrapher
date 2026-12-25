@@ -5083,6 +5083,33 @@ fn a_plan_goes_on_with_no_frames(tag: &str, behind: bool) {
     assert!(b.run().steps[0].take.is_some(), "its take kept");
 }
 
+/// The microphone unplugged as a plan's Positions Test ends whole: every
+/// position is measured, so the step ends with its take and the plan goes
+/// on (#4138).
+#[test]
+fn an_input_lost_as_a_test_ends_whole_leaves_the_plan_on() {
+    let mut b = bench("lost-whole", &[four_steps()]);
+    b.timings(2.0, 10.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the test began", |a| a.guided_running());
+    let over = hear_no_frames(&mut b, 300, |b| {
+        let whole = (b.app.bench.test.guided.as_ref()).is_some_and(|t| t.ended_whole());
+        if whole {
+            b.app.bench.recording.input_fault = Some("microphone unplugged".into());
+        }
+        whole && !b.app.running()
+    });
+    assert!(over, "the test never ended whole");
+    let began = std::time::Instant::now();
+    while b.run().stopped.is_none() && b.run().steps[0].take.is_none() {
+        assert!(began.elapsed().as_secs() < 60, "its take was never kept");
+        b.app.pump_bench(0);
+        std::thread::sleep(std::time::Duration::from_millis(3));
+    }
+    assert_eq!(b.run().stopped, None);
+    assert!(b.run().steps[0].take.is_some());
+}
+
 /// Another station's tab is on show (#3481).
 #[test]
 fn a_plan_behind_another_tab_ends_its_steps() {

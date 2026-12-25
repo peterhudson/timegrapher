@@ -46,7 +46,7 @@ pub fn reading_engine(
         cuts.changes,
         cuts.settles,
     ));
-    live.set_masked(&crate::session::with_holes(cuts.masked, cuts.settles));
+    live.set_masked_and_holes(cuts.masked, cuts.settles);
     live.set_rate_clock(clock);
     live
 }

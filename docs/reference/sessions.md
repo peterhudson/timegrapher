@@ -13,7 +13,8 @@ timegrapher session recordings/dandong-3235/
 
 The command prints a summary and writes `session_report/` next to the
 session file: `report.html` (self-contained), `summary.json` (every number
-in the report) and `readings.csv` (one row per recording), and the
+in the report) and `readings.csv` (one row per recording, with a last column
+`complication` for a Complication Test's take), and the
 plain-text reports the app's **Save as Text…** saves (core
 `text_report`): `positions-report.txt` when a horizontal position was
 read, no 45° stop was, or the take is a test of
@@ -22,7 +23,8 @@ read, no 45° stop was, or the take is a test of
 the Dynamic Poise fit in words).
 Each reports the least wound state of wind's readings; with two states
 the Positions Test report sets them against the fullest, with Im and
-Ie. The JSON gives both whole in `text_reports`. Beside each, the same
+Ie. The JSON gives both whole in `text_reports`. A [Complication Test's
+take](#a-complication-tests-take) has none of these. Beside each, the same
 table as the app's **Save as CSV…** writes it (core `csv_report`,
 #2851): `positions-report.csv` and `poise-report.csv`, UTF-8 opening
 with a byte-order mark, given in the JSON (without the mark) in
@@ -343,8 +345,9 @@ A Complication Test's take lists its three stretches as recordings in one
 position, each with `complication = "off"` or `complication = "on"`, in
 the order Off, On, Off (#1620). The app reads them again when the take is
 opened, so its Complication pane shows the table and On less Off as at the
-end of the run. `session` reads them as it reads any recording. Builds
-from before it refuse a session file that has it.
+end of the run. `session` names them too, and [gives the same
+figures](#a-complication-tests-take). Builds from before it refuse a
+session file that has it.
 
 Where the app's Position Brush painted over the positions recorded, the
 session file also lists what was recorded, so the app can bring it back:
@@ -808,6 +811,23 @@ can't be read is said, and the take is read all the same. A position
 painted on the take in the app since is read as marked by hand, with no
 note. `watches show` gives such a take no figures (`reading` null).
 
+### A Complication Test's take
+
+`session` names each stretch's reading, "Dial Up (DU), Off" or "Dial Up
+(DU), On", and says before them what the complication changes, in the words
+of the app's plots (core `complication::change`): "Complication Test, On
+less Off: amplitude 21 ± 1° lower with the complication on; rate …". It
+gives no average, no characteristic values and no Positions Test report: a
+mean over Off and On is a rate the watch never ran at (#3945).
+
+On less Off needs all three stretches, one after another in one position
+of one recording. For a test stopped early, or with a stretch left out, the
+sentence says so in its place, and there is still no average. An entry added
+by hand beside the test's is read and named by its position alone.
+
+In the JSON each of the test's readings has `complication`, `"off"` or
+`"on"`, and `report.complication` gives the figures.
+
 ### A test of other positions
 
 Recordings you list yourself are averaged over the six positions. The
@@ -888,7 +908,7 @@ state it; longer ones are in s/d. Each cycle in `summary.json` carries its
 ## For programs and agents
 
 `summary.json` (and `--json`, which prints the same) carries every value
-in the report, with `"schema": "timegrapher.session/5"`; the name changes
+in the report, with `"schema": "timegrapher.session/6"`; the name changes
 when a field changes meaning. `bph`, at the top and on each reading, is
 the beat rate set, or on Auto the rate heard; it is null where no watch
 is heard (as on hiss or voices), or where under 10 s the verdict still
@@ -899,7 +919,8 @@ and its `evidence` as text. `watch_heard` in a measurement is false when
 no regular beat was found, and its readings are then null and its
 `beats` and `clean_fraction` are 0, as no beats of a watch were found
 (version 5, #2738; so are the `beats` and `clean_fraction` columns of
-`readings.csv`);
+`readings.csv`). A [Complication Test's take](#a-complication-tests-take)
+has no averages: `report.states` is empty (version 6, #3945);
 `unlock_coverage` is the share of amplitude windows that found the unlock,
 `clipped_fraction` the share of clipped beats and `jitter_us` the median
 timing scatter. `calibrated` says whether the rate is corrected for the

@@ -664,16 +664,14 @@ pub fn sim_slow(n: usize, counts: u16) {
 }
 
 /// Simulated controller `n` as one unplugged part way through a move: its
-/// rotation servo under way, and nothing driving it.
+/// rotation servo under way, and nothing driving it. Without a word on its
+/// bus, where the app may be reading it: two talkers take each other's
+/// replies (#3928).
 #[cfg(feature = "sim")]
 pub fn sim_left_turning(n: usize) {
-    use super::feetech::{Bus, Torque, MID_POSITION};
-    let mut bus = Bus::new(port::sim_stream(n, false));
-    let id = port::SIM_ROTATION_ID;
-    let sent = (bus.set_goal_speed(id, 1))
-        .and_then(|_| bus.set_torque(id, Torque::On))
-        .and_then(|_| bus.set_goal_position(id, MID_POSITION / 2));
-    sent.expect("a simulated bus answers");
+    let sim = port::sim_stream(n, false);
+    let goal = super::feetech::MID_POSITION / 2;
+    sim.bus().leave_turning(port::SIM_ROTATION_ID, goal);
 }
 
 /// Turn the rotation of simulated controller `n` by hand to raw count

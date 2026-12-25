@@ -873,10 +873,17 @@ impl Test {
     /// full-wind test's for the 24 hour half, or a 24 hour half's with the
     /// results it was set against. None for an unfinished test.
     pub fn kept(&self, about: &About) -> Option<FullWind> {
-        if self.kind != Kind::Positions {
+        self.readings.as_ref()?;
+        self.kept_so_far(about)
+    }
+
+    /// [`Self::kept`], and an unfinished test's too, as Stop Test would
+    /// keep it: the positions it has finished, once there is one (#4191).
+    pub fn kept_so_far(&self, about: &About) -> Option<FullWind> {
+        if self.kind != Kind::Positions || !self.has_results() {
             return None;
         }
-        let readings = self.readings.as_ref()?;
+        let readings = self.readings_so_far();
         Some(FullWind {
             format: RESULTS_FORMAT.into(),
             began_utc: self.began_utc(),
@@ -904,7 +911,7 @@ impl Test {
                 .collect(),
             wind_h: self.wind_h(),
             against: self.full.as_ref().map(|f| Box::new(f.0.clone())),
-            listened: self.listened(),
+            listened: self.readings.is_none() || self.listened(),
             stops: if self.list == List::Picked {
                 self.stops.clone()
             } else {
@@ -1138,6 +1145,12 @@ impl Test {
         self.readings.is_none() && self.done.len() < self.spans.len()
     }
 
+    /// Whether there are results to keep: the test finished, or a position
+    /// has.
+    pub fn has_results(&self) -> bool {
+        self.readings.is_some() || !self.done.is_empty()
+    }
+
     /// The readings so far: each position measured, in order.
     pub fn readings_so_far(&self) -> &[Reading] {
         self.readings.as_deref().unwrap_or(&self.done)
@@ -1218,7 +1231,7 @@ impl Test {
     }
 
     /// Whether it ended whole: every position measured, and read.
-    fn ended_whole(&self) -> bool {
+    pub(crate) fn ended_whole(&self) -> bool {
         let n = self.order().len();
         self.readings.is_some() && self.step >= n && self.spans.len() == n
     }
@@ -1516,6 +1529,9 @@ impl Test {
             // Where the app's set rate came from is step 5's (#2224).
             bph_set_from: None,
             run: None,
+            complication: (self.kind == Kind::Complication)
+                .then(|| complication::ORDER.get(i).copied())
+                .flatten(),
             label: self.step_name(i),
             position: session::Position::parse(p.code())?,
             wind_h: self.wind_h(),
@@ -3617,6 +3633,7 @@ pub fn take_readings(
                     bph_set,
                     bph_set_from: None,
                     run: None,
+                    complication: None,
                     measurement: r.measurement.clone()?,
                     cycles: Vec::new(),
                     shape: None,

@@ -49,6 +49,7 @@ mod series_no_curve;
 mod series_wind;
 mod session_auto_header;
 mod session_catalogue;
+mod session_complication;
 mod session_cycles_off;
 mod session_guessed_rate;
 mod session_poise_trial;

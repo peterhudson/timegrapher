@@ -29,6 +29,8 @@ impl Serialize for Reading {
             reference: &'a Option<Reference>,
             #[serde(skip_serializing_if = "Option::is_none")]
             run: &'a Option<crate::take::RunRead>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            complication: &'a Option<crate::complication::Stretch>,
         }
         // Every field named, so a new one cannot be left unwritten.
         let Reading {
@@ -46,6 +48,7 @@ impl Serialize for Reading {
             shape,
             reference,
             run,
+            complication,
         } = self;
         // No beats of a watch where none is heard (Norm 148 on #2943,
         // `session/5`): the document counts them as `analyze/3` does, and
@@ -79,6 +82,7 @@ impl Serialize for Reading {
             shape,
             reference,
             run,
+            complication,
         }
         .serialize(s)
     }

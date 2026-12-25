@@ -5,6 +5,7 @@ use super::tests::{
     append_save_test_second, queued_capture, save_failure_fixture, synthetic, SETTLE_S,
 };
 use super::*;
+use timegrapher_core::recorder::{sound_not_in, NotIn};
 use timegrapher_core::synth::{generate, SynthConfig};
 
 /// After a move the watch settles for SETTLE_S: nothing is read then,
@@ -241,7 +242,7 @@ fn says_where_it_is_saved(app: &TimegrapherApp, saved: &Path) {
     let there = format!("The take is saved up to 0:01 in {}.", saved.display());
     assert!(says.contains(&there), "{says}");
     assert!(!says.contains("cannot Resume or Save"), "{says}");
-    assert!(!says.contains("only in those files"), "{says}");
+    assert!(!says.contains("kept apart"), "{says}");
     for (what, title) in [
         (Confirm::NewTake(NewTake::TestPlan), "Start a new take?"),
         (Confirm::Quit, "Quit?"),
@@ -273,9 +274,48 @@ fn a_failed_recording_whose_take_lacks_sound_still_says_without_saving() {
         .0;
     assert_eq!(title, "Quit without saving?");
     assert!(
-        says.ends_with("may be incomplete. The last 0:06 are only in those files."),
+        says.ends_with(
+            "It can't go on. The last 0:06 are kept apart, and offered at the next start."
+        ),
         "{says}"
     );
+    app.new_session();
+    std::fs::remove_dir_all(base).unwrap();
+}
+
+/// How much the take lacks as its recording fails is what the next start
+/// says it lacks: read from the files, not from the sound heard, some of
+/// which a full disk took in neither (#4118).
+#[test]
+fn a_failed_recording_lacks_what_the_next_start_says_it_does() {
+    let (mut app, base) = save_failure_fixture("recording-lacks");
+    app.save_into(&base.join("saved"));
+    app.wait_for_save();
+    let r = app.bench.session.recorder.as_mut().unwrap();
+    let sound = |s: usize| timegrapher_core::capture::Block {
+        samples: vec![0.0; 48000 * s],
+        at: std::time::SystemTime::now(),
+    };
+    r.write(&sound(20)).unwrap();
+    r.flush().unwrap();
+    // Its last bytes are not on the disk yet.
+    r.write(&sound(4)).unwrap();
+    let dir = r.dir().to_path_buf();
+    app.bench.session.recording_failed(25.0, "disk full".into());
+    let fault = app.bench.session.recording_fault().unwrap();
+    let take = &fault.saved.as_ref().unwrap().1;
+    let NotIn::Lacks(s) = sound_not_in(&dir, take) else {
+        panic!("{:?}", sound_not_in(&dir, take));
+    };
+    assert!(s < app.unsaved_s(), "{s}");
+    assert_eq!(fault.only_here_s, s);
+    let says = fault.description();
+    let words = format!(
+        "The last {} are kept apart, and offered at the next start.",
+        length_text(s)
+    );
+    assert!(says.ends_with(&words), "{says}");
+    assert!(!says.contains(&dir.display().to_string()), "{says}");
     app.new_session();
     std::fs::remove_dir_all(base).unwrap();
 }
@@ -468,6 +508,8 @@ fn pause_and_input_stop_close_failures_retain_scratch_and_report_marker_failure(
         let fault = app.bench.session.recording_fault().unwrap();
         assert!(fault.reason.contains("Couldn't close"));
         assert!(fault.marker_error.is_some());
+        let logged = |l: &String| l.contains("the recording-error marker wasn't written");
+        assert!(crate::applog::SAID.with_borrow(|said| said.iter().any(logged)));
         assert!(fault
             .description()
             .contains("Couldn't write the recording-error marker"));
