@@ -60,8 +60,10 @@ not (
 # took 8 s or more on a Mac, on average over two full runs of 25 Dec: 5% of
 # the tests, over half of the time. Linux runs them all on the same pull
 # request, and main on macOS (tested_at.py says when). Kept whatever they
-# take: the stand's, two that write to or are kept out of a shared library,
-# and the memory budget's. From 10 to 25 Dec every test that failed on a Mac,
+# take: the stand's, three that write to or are kept out of a shared
+# library, the memory budget's, and three that Norm 263 and Felix 91 kept
+# on #4234 (edge_takes, live against a whole file, a live file as it is
+# replaced). From 10 to 25 Dec every test that failed on a Mac,
 # in a pull request or on main, was one of under 6 s. A test renamed here runs
 # on the Mac again. When the job nears its 60 minutes, add the slowest from
 # its log.
@@ -75,7 +77,6 @@ not (
         | a_reading_follows_what_it_is_read_from
         | a_takes_stretches_are_its_entries_windows
         | an_empty_stand_gives_no_readings
-        | live_matches_analyze_on_a_whole_file
         | saved_and_live_withhold_the_same_faint_sides)
     | app::after_stop_tests::(
         a_calibre_picked_after_stop_reads_the_take_for_its_escapement
@@ -338,8 +339,6 @@ not (
         | record_reads_a_co_axial_power_reserve_test_as_one)
     | coaxial_sides::(
         live_times_a_co_axial_as_its_saved_read_does)
-    | edge_takes::(
-        every_edge_take_reads_as_it_was_made)
     | every_reader_no_watch::(
         stand_noise_is_no_watch_in_every_reader)
     | every_tool_no_watch::(
@@ -455,8 +454,6 @@ not (
     | record_cmd::tests::(
         a_live_stop_the_saved_sound_contradicts_ends_early
         | a_power_reserve_run_stops_with_the_watch_and_keeps_its_run)
-    | record_live::(
-        a_live_take_keeps_its_readings_in_the_file)
     | record_reserve_rate::(
         a_tests_run_is_read_at_the_tests_rate)
     | record_two_at_once::(
