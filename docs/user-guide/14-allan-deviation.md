@@ -48,14 +48,14 @@ the standard way clocks and oscillators are compared for stability (M9).
 **In the picture** are the first 12 hours of the Dandong 3235 run-down
 from chapter 8. Single 10 s readings scatter by about 5 s/d. Were they
 independent, an hour's average would scatter by about 0.3 s/d, the
-dashed line. Instead the curve leaves the line at once and hardly falls:
-the least scatter is 2.39 s/d, for averages of 11 minutes, and averages
-of 20 to 40 minutes scatter more again, about 3 s/d, lifted by the slow
-changes Readings Over Time shows (chapter 10). What it means at the
-bench: on this watch, two readings taken one after the other, each
-averaged over 11 minutes, differ by about 3.4 s/d (root mean square,
-√2 × 2.39), and averaging longer doesn't narrow that: over 20 to
-40 minutes they differ by about 4 s/d.
+dashed line. Instead the curve leaves the line at once and falls slowly:
+averages of 11 minutes scatter by 2.4 s/d, averages of 21 minutes more
+again, 2.9 s/d, lifted by the slow changes Readings Over Time shows
+(chapter 10), and the least scatter, for averages of 43 minutes, is still
+1.9 s/d. What it means at the bench: on this watch, two readings taken
+one after the other, each averaged over 11 minutes, differ by about
+3.4 s/d (root mean square, √2 × 2.4), and averaging four times as long
+only brings that down to 2.7 s/d.
 
 **In the Info panel,** when the curve stands at least twice the dashed
 line at any averaging time with 8 or more independent pairs, the tests

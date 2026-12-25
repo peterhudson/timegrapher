@@ -430,6 +430,17 @@ impl std::fmt::Display for NoReading {
     }
 }
 
+/// What is said of a take whose session file `file` lists nothing that
+/// gives a reading, with the first reason `why`: `session`, `long` and
+/// `series` alike (#4010).
+pub fn nothing_to_read(file: &Path, why: Option<&str>) -> String {
+    let why = why.map(|w| format!(": {w}")).unwrap_or_default();
+    format!(
+        "{}: no recording listed with anything to read{why}",
+        file.display()
+    )
+}
+
 /// Why [`measure_entry`] gives no reading: the entry has nothing to read
 /// in its recording ([`NoReading`]), which a session notes and reads on
 /// past, or the take could not be read at all.
@@ -1831,7 +1842,7 @@ pub fn measure_opened(
     // Not in the window itself: readers that join a take's files read it
     // too, and a short last file counts in theirs (Norm 263 on #3006).
     let held_s = session::settled_s(&masked, settle_s, end_s);
-    let of_test = m.recordings.len() > 1 && listed_at(e, m).is_some();
+    let of_test = m.lists_several() && listed_at(e, m).is_some();
     if of_test && !session::holds_reading(held_s, session::POSITION_MIN_S) {
         return Err(EntryError::NoReading(NoReading::Short {
             measured_s: held_s,
@@ -1866,12 +1877,12 @@ pub fn measure_opened(
     // On Auto, a lock off every standard rate gives no rate in s/d
     // (#2223), judged once on the lock's first 10 s (Norm on #2316).
     measurement.judge_lock(bph_set, &log);
-    let (entries, heard) = (m.recordings.len(), measurement.watch_heard);
+    let (several, heard) = (m.lists_several(), measurement.watch_heard);
     // Not where the whole take's read named the rate ([`crate::other_rate`]).
     let sound = kept.is_none() && !names_other_rate(&measurement);
     // A position's is asked over its whole stretch: its watch may start
     // late, or be the second heard there (Norm 262 on #3518).
-    if entries > 1 && sound {
+    if several && sound {
         let sound = (files.as_slice(), &s.stream);
         let own = [(settle_s, end_s)];
         name_rate_heard(&mut measurement, log.bph, sound, &own, &masked);
@@ -1879,7 +1890,7 @@ pub fn measure_opened(
     // Read alone at a rate set, with no watch heard, it names the rate
     // heard (#3472), also where `analyze`, which asks for skipped places
     // first, may not.
-    if entries < 2 && !heard && sound {
+    if !several && !heard && sound {
         let other = heard_at_other_rate(&files, (settle_s, end_s), &masked, &s.stream);
         if let Some(heard) = other {
             crate::measure::add(

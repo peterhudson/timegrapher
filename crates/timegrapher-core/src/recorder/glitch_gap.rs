@@ -48,6 +48,12 @@ impl GlitchGap {
         self.glitched = true;
     }
 
+    /// The next break is not measured, glitch or no: the blocks after it
+    /// came late, so their arrival says nothing of the sound lost at it.
+    pub(super) fn unmeasured(&mut self) {
+        self.glitched = false;
+    }
+
     /// A break, the take's `index`th, at `frame`, listed with
     /// `known_gap`: measured from the blocks after it when it is at a
     /// glitch and nothing else gave its gap. Any break starts the blocks

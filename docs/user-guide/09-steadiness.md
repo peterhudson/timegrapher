@@ -38,20 +38,21 @@ Profile.
 | 2 | **Export…** | Saves the pane as a picture, PNG or SVG. | |
 | 3 | **Info** | Opens the Info panel down the right of this pane, or over its plots from the top right when the pane is under 600 pt wide. It opens and closes only when clicked; each pane keeps its own, between runs too. | To read what the tests found, in words and figures. |
 | 4 | A series' sentence | What was detected in that series, in one or two sentences: a cycle, two levels, a level change, a trend, correlation between readings, or none of these. | The headline: start here. |
-| 5 | The statistics | What was tested ("Tested on 4317 10 s readings"), the median, the standard deviation, the scatter from one reading to the next, the lag-1 correlation, the Ljung–Box p-value, the trend whenever one was fitted (and why it isn't named, when it isn't), the period when found, the number of stretches of one level, and any readings left out as more than 6 σ from their 5-minute level. | The figures behind the sentence. |
+| 5 | The statistics | What was tested ("Tested on 4316 10 s readings"), the median, the standard deviation, the scatter from one reading to the next, the lag-1 correlation, the Ljung–Box p-value, the trend whenever one was fitted (and why it isn't named, when it isn't), the period when found, the number of stretches of one level, and any readings left out as more than 6 σ from their 5-minute level. | The figures behind the sentence. |
 | 6 | The key | What a dot is, and how many are drawn. | To know what is plotted: 10 s readings for the rate, 2 s windows for the amplitude and beat error. |
 | 7 | A stretch | A level the change finder found (chapter 15). | To see where the level changed. |
 
 **In the picture** are the first 12 hours of the Dandong 3235 run-down
 from chapter 8, the rate and the amplitude shown. The Info panel puts
-into words what the plots show: "Rate shifts level 1 time: -46.0 s/d,
-then -68.0 s/d." The change came 47 minutes after winding, and the
-amplitude stepped down at the same moment, from about 254° to 245°.
-Both then dip together near 9 hours. The statistics under each sentence
-say how far to trust it: the rate readings follow each other (lag-1
-r 0.43), so a plain ± over them would be too small (M7), and the
-amplitude's 4-minute cycle is named with the caution that it may be
-noise.
+into words what the plots show: "Rate repeats every 4 min, 8.21 s/d peak
+to peak", the cycle chapter 12 folds, and "The rate's level also moves
+over the take, between −68.0 s/d and −45.9 s/d." The change of level came
+47 minutes after winding, and the amplitude stepped down at the same
+moment, from about 254° to 246°. Both then dip together near 9 hours.
+The statistics under each sentence say how far to trust it: the rate
+readings follow each other (lag-1 r 0.42), so a plain ± over them would
+be too small (M7), and the amplitude's 4-minute cycle is named with the
+caution that it may be noise.
 
 Some views add their own switches to the toolbar: **dB Scale** (Periods
 and the two maps), **Timing** (FFT) and **Wheel Periods** (Periods, FFT

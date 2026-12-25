@@ -5,9 +5,8 @@ output = "isochronism.png"
 actions = [["sleep", 300]]
 
 # 1 View, left of the pane, 2 Export, 3 the slope, 4 the ends, 5 a dot and
-# its bar, 6 the curve.
-marks = [[1, 28, 157], [2, 150, 157], [3, 568, 187], [4, 380, 206], [5, 1262, 600],
-         [6, 1000, 665]]
+# its bar.
+marks = [[1, 28, 157], [2, 150, 157], [3, 355, 193], [4, 280, 254], [5, 1262, 600]]
 
 layout = "Isochronism"
 

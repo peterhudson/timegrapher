@@ -131,6 +131,21 @@ fn a_reading_follows_what_it_is_read_from() {
     let e = library::reading(&tail).unwrap_err();
     assert!(e.contains("settle_s"), "{e}");
 
+    // Opened by no reader, a take has no reading either (#3959).
+    for (key, value) in [("lift", "95.0"), ("bph", "1"), ("escape_teeth", "0")] {
+        fs::write(
+            tail.join(take::MANIFEST),
+            format!(
+                "{key} = {value}\nsettle_s = 0\n\n[[recording]]\nfile = \"audio.wav\"\n\
+                 position = \"DU\"\n"
+            ),
+        )
+        .unwrap();
+        assert!(timegrapher_core::take_path::take_of(&tail).is_err());
+        let e = library::reading(&tail).unwrap_err();
+        assert!(e.starts_with(&format!("{key}: ")), "{e}");
+    }
+
     readings_revision_follows_settings_and_scans(&root);
 
     let _ = fs::remove_dir_all(&root);

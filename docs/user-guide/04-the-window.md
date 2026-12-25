@@ -42,8 +42,8 @@ covers timing several watches at once.
 and **Listen**, then **Rate**, **Amplitude** and **Beat Error**.
 
 - Each card has a title row, a big figure and a row of controls.
-- Each has a **?** for its help, and a chip beside it when something
-  limits the reading, such as **6 s of Beats** or **3% Clipped**.
+- Each has a **?** for its help, and a chip in its title row when something
+  limits that reading alone, such as **3% Clipped**.
 - Rest the pointer on a figure to see what stands behind it.
 
 [Chapter 5](05-the-readings-cards.md) covers every card.
@@ -124,6 +124,8 @@ Every other pane starts hidden.
   watch · Listening**, or a file's name and **Opened**.
 - While listening: whether the take is saved, the input, and the
   **signal** (chapter 3).
+- A chip for anything that limits all the readings, such as **6 s of
+  Beats** ([Chips](05-the-readings-cards.md#chips)).
 - The latest message, such as "Analysed the whole recording".
 
 **On the right, notices:** a short phrase for each thing that needs you.

@@ -48,7 +48,7 @@ The words this guide uses, each with where to read more.
 | **Paper Strip** | The beats drawn as dots, as a paper timegrapher draws them: a slope is the rate, the gap between the two lines the beat error. | Chapter 6 |
 | **Period** | The time a cycle takes to repeat. Steadiness names one after the wheel that turns once in it. | Chapter 11 |
 | **Position Brush** | Marks a stretch of a take as one position, after the fact. | Chapter 6 |
-| **Positions Test** | The rate, amplitude and beat error in each of six positions, guided or marked. | Chapter 20 |
+| **Positions Test** | The rate, amplitude and beat error in each position picked, guided or marked. | Chapter 20 |
 | **Poise, heavy spot** | A balance out of poise is heavier on one side, its heavy spot. Upright, it moves the rate by the hour at the top: least at 219.5° amplitude, and the other way above it. | Chapter 20b, M13 |
 | **Power Reserve Test** | How long a full wind lasts, recorded until the watch stops. | Chapter 21 |
 | **ppm** (parts per million) | A clock's error as a fraction: 1 ppm is about 0.086 s a day. | Chapter 3, M3 |

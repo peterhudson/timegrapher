@@ -11,6 +11,31 @@ impl TimegrapherApp {
         self.settings_tab = Some(tab);
     }
 
+    /// Save the settings now where the Watches folder or the stations
+    /// changed, or Settings closed, since the last frame. eframe's own
+    /// save comes only with a frame drawn 30 s after its last one: an app
+    /// left alone after Move Watches and then ended lost where they are
+    /// (#4036).
+    pub(super) fn save_settings_that_cannot_wait(
+        &mut self,
+        storage: Option<&mut (dyn eframe::Storage + 'static)>,
+    ) {
+        let now = (
+            self.library_dir.clone(),
+            self.stations.len(),
+            self.settings_tab.is_some(),
+        );
+        let save = self.settings_were.as_ref().is_some_and(|were| {
+            let closed = were.2 && !now.2;
+            closed || (&were.0, were.1) != (&now.0, now.1)
+        });
+        self.settings_were = Some(now);
+        if let Some(storage) = storage.filter(|_| save) {
+            eframe::App::save(self, storage);
+            storage.flush();
+        }
+    }
+
     /// The gear at the end of the icon bar, in both views: Settings.
     pub(super) fn settings_gear(&mut self, ui: &mut egui::Ui) {
         let pal = theme::pal(ui);
@@ -942,17 +967,27 @@ impl TimegrapherApp {
         }
         // The watch settings only; `set_info` keeps the device's.
         let info = self.info("", 0, 0);
+        let settle_s = self.settle_taken_with();
         // Kept in memory and written next time if this write fails; the
         // last good session.json stays as it was (#1639).
-        let written = self
-            .bench
-            .session
-            .recorder
-            .as_mut()
-            .map(|r| r.set_info(info));
+        let written = self.bench.session.recorder.as_mut().map(|r| {
+            r.set_settle_s(settle_s);
+            r.set_info(info)
+        });
         if let Some(Err(e)) = written {
             self.session_write_failed(&e);
         }
+    }
+
+    /// The Settle the take on show is taken with: its test's own, or its
+    /// cycled run's, which the pane's can differ from by the time the take
+    /// is saved; else the pane's.
+    fn settle_taken_with(&self) -> f64 {
+        let test = &self.bench.test;
+        let cycle = test.reserve.as_ref().and_then(|t| t.cycle.as_ref());
+        (test.guided.as_ref().map(|t| t.settle_s))
+            .or_else(|| cycle.map(|c| c.settle_s()))
+            .unwrap_or_else(|| self.bench.session.settle_read())
     }
 }
 

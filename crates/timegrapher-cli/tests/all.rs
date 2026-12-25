@@ -31,6 +31,7 @@ mod mesh_lines;
 mod no_watch_bph;
 mod numeric_inputs;
 mod off_standard_text;
+mod one_file_of_a_take;
 mod persisted_manifest_inputs;
 mod record;
 mod record_library;

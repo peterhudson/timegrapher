@@ -771,9 +771,24 @@ fn nothing_says_the_stand_turns_while_it_asks() {
     let said = app.message.clone().unwrap().0;
     assert_eq!(said, "The stand is turning the watch to Crown Down");
     assert!(masked.contains(&waits(&app).unwrap()), "{:?}", waits(&app));
+    // This Take's row shows the whole Settle while it turns, and its hover
+    // no count (#3975).
+    let table = app.free_table(&egui::Context::default()).expect("a table");
+    let row = |a: &TimegrapherApp| {
+        let m = a.free_marks(&table);
+        let left = m.settling.expect("settling").1;
+        (left, m.settling_hover(left))
+    };
+    let whole = app.bench.session.settle_len();
+    assert_eq!(
+        row(&app),
+        (whole, timegrapher_core::measure::SETTLE_NOT_COUNTED.into())
+    );
     follow_until_let_go(&mut app, now);
     assert_eq!(app.message, None);
     crate::app::e_stop::tests::hear(&mut app, 1);
+    let (left, hover) = row(&app);
+    assert_eq!(hover, Wait::Settling { left_s: left }.text());
     let settling = waits(&app).unwrap();
     assert!(settling.starts_with("Settling, "), "{settling}");
 }

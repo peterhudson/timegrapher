@@ -187,43 +187,10 @@ pub fn recorded_on_auto(dir: &std::path::Path) -> bool {
 }
 
 /// Mark the take in `dir` as one whose beat rate a watch set
-/// ([`WATCH_RATE_KEY`]): written into its `session.json` as the first
-/// key, the rest of the file as it was. A take with no `session.json`, or
-/// one already marked, is left as it is; one that isn't a JSON object is
-/// refused. Whether it was marked now.
+/// ([`WATCH_RATE_KEY`]), as [`crate::recorder::put_key`] writes it.
+/// Whether it was marked now.
 pub fn mark_watch_rate(dir: &std::path::Path) -> Result<bool, String> {
-    use serde_json::Value;
-    let file = dir.join(crate::take::RECORD);
-    let text = match crate::recorder::read_settled(&file) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(e) => return Err(format!("{}: {e}", file.display())),
-    };
-    let bad = || {
-        format!(
-            "{} is not a session file this build can read",
-            file.display()
-        )
-    };
-    let v: Value = serde_json::from_str(&text).map_err(|_| bad())?;
-    let o = v.as_object().ok_or_else(bad)?;
-    if o.get(WATCH_RATE_KEY) == Some(&Value::Bool(true)) {
-        return Ok(false);
-    }
-    let key = format!("\"{WATCH_RATE_KEY}\": true");
-    let open = text.find('{').ok_or_else(bad)?;
-    let (head, rest) = text.split_at(open + 1);
-    let marked = if o.contains_key(WATCH_RATE_KEY) {
-        let mut o = o.clone();
-        o.insert(WATCH_RATE_KEY.into(), Value::Bool(true));
-        serde_json::to_string_pretty(&o).map_err(|e| e.to_string())?
-    } else if o.is_empty() {
-        format!("{{{key}}}\n")
-    } else {
-        format!("{head}\n  {key},{rest}")
-    };
-    crate::library::write_atomic(&file, marked.as_bytes())?;
-    Ok(true)
+    crate::recorder::put_key(dir, WATCH_RATE_KEY, true.into())
 }
 
 /// The take in `dir` read as it was recorded (Peter, 26 Nov 2026, on

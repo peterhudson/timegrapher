@@ -1662,6 +1662,65 @@ fn a_take_that_couldnt_be_added_to_is_not_saved() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// The whole Watches folder moved away while a take records into it: it
+/// isn't made again, as one no later start can read. The status bar says
+/// that the sound isn't saved, a Stop's save says why, and once the folder
+/// is back the take is saved whole (#3989).
+#[test]
+fn a_watches_folder_moved_while_recording_is_not_made_again() {
+    let (mut app, base, take, _tx) = recording_into_its_take("root-moved", |_| {});
+    let (root, away) = (base.join("Timegrapher Data"), base.join("away"));
+    // Windows moves no folder with an open file in it, as its lock is.
+    if let Ok(Some(l)) = &mut app.library {
+        l.unlock();
+    }
+    std::fs::rename(&root, &away).unwrap();
+    let r = app.bench.session.recorder.as_mut().unwrap();
+    r.write(&silence(6, 300)).unwrap();
+    app.stream_tick();
+    app.wait_for_save();
+    assert!(!root.exists(), "made again");
+    let (text, hover) = status_now(&app);
+    assert_eq!(text, "Not saved", "{:?}", app.message);
+    assert!(hover.contains("tried again in a minute"), "{hover}");
+    let said = app.message.take().unwrap().0;
+    assert!(said.contains("isn't there any more"), "{said}");
+    app.stop_listening();
+    app.wait_for_save();
+    assert!(!root.exists(), "made again at the Stop");
+    assert_eq!(status_now(&app).0, "Not saved");
+    let said = app.message.take().unwrap().0;
+    assert!(said.starts_with("Saving the recording failed"), "{said}");
+    std::fs::rename(&away, &root).unwrap();
+    app.save_again();
+    app.wait_for_save();
+    assert!(!app.take_lags(), "{:?}", app.message);
+    assert_eq!(app.unsaved_s(), 0.0);
+    assert_eq!(app.bench.session.saved_to(), Some(take.as_path()));
+    let kept = timegrapher_core::audio::load(&take.join("audio-001.wav")).unwrap();
+    assert_eq!(kept.samples.len(), 9 * 48000, "the whole sound");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A Save… into another folder that fails, at once or part way, says so,
+/// and the take stays saved in its own (Felix 88 on #4020).
+#[test]
+fn a_failed_save_elsewhere_leaves_the_take_saved() {
+    let (mut app, base, take, _tx) = recording_into_its_take("elsewhere-fails", |_| {});
+    app.save_into(&base.join("gone").join("away"));
+    assert!(app.bench.keeping.saving.is_none());
+    let said = app.message.take().unwrap().0;
+    assert!(said.starts_with("Saving the recording failed"), "{said}");
+    assert_eq!(status_now(&app).0, "Saved");
+    let other = base.join("other").join("a take");
+    app.save_failed(Streamed::No, &other, "no space left".into());
+    assert_eq!(status_now(&app).0, "Saved");
+    assert!(!app.take_lags());
+    app.save_failed(Streamed::No, &take, "no space left".into());
+    assert_eq!(status_now(&app).0, "Not saved");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// #3897, Walter 299: the window closed on a take whose folder went a
 /// moment before. Its last save fails, so the quit asks, and no answer is
 /// taken as given: whatever ends the app then, the only copy stays.

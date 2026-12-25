@@ -2161,7 +2161,7 @@ impl TimegrapherApp {
                 pal.text,
                 fault.description(),
             )
-        } else if r.saved_copy_gone() {
+        } else if r.saved_copy_gone() && !self.save_waits() {
             saved_copy_gone(self.saved_hours_reachable(), self.streams(), pal)
         } else if self.streams() && self.take_lags() {
             (
@@ -2234,6 +2234,11 @@ impl TimegrapherApp {
                     "Not saved".to_string(),
                     pal.text_secondary,
                     QUICK_GOES.to_string(),
+                ),
+                None if self.kept_hover().is_some() => (
+                    "Not saved".to_string(),
+                    pal.text_secondary,
+                    self.kept_hover().unwrap_or_default().to_string(),
                 ),
                 None => (
                     "Not saved".to_string(),
