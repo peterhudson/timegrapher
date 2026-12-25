@@ -12,7 +12,7 @@ fn a_test_holds_the_rate_the_watch_is_heard_at() {
     let mut t = Test::new(Position::DialUp, true, String::new(), 0.0);
     let steps = [
         (Some(72_000), 30.0, 72_000),
-        (Some(28_800), 40.0, 28_800),
+        (Some(28_800), 100.0, 28_800),
         (None, 400.0, 28_800),
         (Some(72_000), 731.0, 28_800),
     ];
@@ -21,6 +21,13 @@ fn a_test_holds_the_rate_the_watch_is_heard_at() {
         assert_eq!(t.hold_bph(upto, lock), Some(want), "at {at} s");
         assert_eq!(t.bph, Some(want), "at {at} s");
     }
+    // The stop is told by the watch's own rate 8 s into it (Norm 262 on
+    // #4081).
+    let mut t = Test::new(Position::DialUp, true, String::new(), 0.0);
+    for (lock, at) in [(72_000, 30.0), (28_800, 40.0)] {
+        t.hold_bph(&b[..b.partition_point(|x| x.time <= at)], Some(lock));
+    }
+    assert_eq!((t.bph, t.run_beat_s()), (Some(72_000), 0.125));
 }
 
 fn beats(from: f64, to: f64, step: f64) -> Vec<Beat> {

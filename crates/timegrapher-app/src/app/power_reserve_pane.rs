@@ -399,7 +399,7 @@ impl TimegrapherApp {
             return;
         }
         self.bench.test.reserve_read_s = now;
-        let beat_s = power_reserve::beat_s(self.reserve_bph());
+        let beat_s = self.reserve_beat_s();
         let Some(live) = self.bench.recording.live.as_ref() else {
             return;
         };
@@ -462,14 +462,17 @@ impl TimegrapherApp {
         }
     }
 
-    /// The beat rate the running test reads its beats at, held in the
-    /// test from the session's locks ([`reserve::Test::hold_bph`], #2496).
-    fn reserve_bph(&mut self) -> Option<u32> {
-        let t = self.bench.test.reserve.as_mut()?;
-        match self.bench.recording.live.as_ref() {
-            Some(live) => t.hold_bph(live.beats(), live.bph()),
-            None => t.bph,
+    /// One beat, seconds, as the running test's runs are read
+    /// ([`reserve::Test::run_beat_s`]), its rates held from the session's
+    /// locks first ([`reserve::Test::hold_bph`], #2496).
+    fn reserve_beat_s(&mut self) -> f64 {
+        let Some(t) = self.bench.test.reserve.as_mut() else {
+            return power_reserve::beat_s(None);
+        };
+        if let Some(live) = self.bench.recording.live.as_ref() {
+            t.hold_bph(live.beats(), live.bph());
         }
+        t.run_beat_s()
     }
 
     /// What a running Power Reserve Test is read on: its beats at the
@@ -753,7 +756,7 @@ impl TimegrapherApp {
     /// of the watch. The one rule for a failed recording, a failed input
     /// (#1380, #1882) and a stand that can't turn the watch back (#3738).
     fn reserve_ended_by(&mut self, ending: power_reserve::Ending) {
-        let beat_s = power_reserve::beat_s(self.reserve_bph());
+        let beat_s = self.reserve_beat_s();
         let Some(t) = self.bench.test.reserve.as_mut() else {
             return;
         };

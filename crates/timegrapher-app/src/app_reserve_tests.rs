@@ -3552,3 +3552,40 @@ fn a_test_begun_with_knocks_reads_its_hours_at_the_watchs_rate() {
         }
     });
 }
+
+/// #4081: a watch that loses one side keeps its test's hours at its own
+/// rate, in the pane and in the take, though Auto locks at half of it; and
+/// when it stops, the test ends at its last beat.
+#[test]
+fn a_test_whose_watch_loses_a_side_keeps_its_rate_and_its_stop() {
+    let (mut app, base, _, tx) = analysis_only_ready("side-lost", |_| {});
+    let part = |duration_s: f64, odd_gains| {
+        let cfg = SynthConfig {
+            duration_s,
+            odd_gains,
+            ..Default::default()
+        };
+        generate(&cfg, |_| 280.0, |_| 0.0).samples
+    };
+    let mut heard = part(120.0, None);
+    heard.extend(part(60.0, Some([0.0; 3])));
+    // The same noise with no watch in it.
+    heard.extend(
+        watch_after(625.0, 0, (28_800, 30.0, 1))
+            .iter()
+            .take(625 * 48_000),
+    );
+    hear(&mut app, &tx, &heard, None);
+    let take = kept_take(&mut app);
+    let test = app.bench.test.reserve.as_ref().unwrap();
+    let saved = power_reserve::read_whole(&take).unwrap().unwrap();
+    for r in [test.results.as_ref().unwrap(), &saved] {
+        assert_eq!(r.ending, power_reserve::Ending::Stopped);
+        assert!((r.last_beat_s - 180.0).abs() < 1.0, "{}", r.last_beat_s);
+        assert_eq!(r.hours[0].bph, Some(28_800));
+        let rate = r.hours[0].rate_s_per_day.unwrap();
+        assert!((rate - 5.0).abs() < 0.5, "{rate}");
+    }
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
