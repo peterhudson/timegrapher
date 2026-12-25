@@ -61,7 +61,8 @@ class Workflow(unittest.TestCase):
                                   " || needs.mode.outputs.macos_tested_at != '') }}\n", text)
                 else:
                     self.assertIn(f"    needs: [mode, {halves}-build, {halves}]\n", text)
-                    self.assertIn("    if: ${{ !cancelled() && needs.mode.outputs.full == 'true' }}\n", text)
+                    full = "windows" if name == "test-windows-result" else "full"
+                    self.assertIn("    if: ${{ !cancelled() && needs.mode.outputs.%s == 'true' }}\n" % full, text)
                 self.assertIn(f"          RESULT: ${{{{ needs.{halves}.result }}}}\n", text)
                 self.assertIn('          test "$RESULT" = success\n', text)
                 # Its one step needs no checkout, so any runner will do.
