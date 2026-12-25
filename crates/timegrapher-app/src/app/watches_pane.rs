@@ -1141,6 +1141,9 @@ impl TimegrapherApp {
         if let Some(why) = busy {
             return self.info_msg(why);
         }
+        if matches!(&ask, watches::Ask::Keep { take, .. } if !self.saved_whole(take)) {
+            return;
+        }
         // The session just saved into the take, stopped, lets go of it:
         // nothing more is saved there, and what is on show goes. Not before
         // a refusal, which changes nothing (#3663).
@@ -1197,6 +1200,27 @@ impl TimegrapherApp {
             } => self.start_take_add(from, id, keep_original),
             watches::Ask::Add { watch: None, .. } => {}
         }
+    }
+
+    /// Save into `take` what a stopped session saved there still holds that
+    /// the take lacks, a changed lift angle or sound a failed save left out,
+    /// before its analysis is kept and the session lets go of it (#3983).
+    /// False where that save fails, which says why: the take then stays as
+    /// it is.
+    fn saved_whole(&mut self, take: &Path) -> bool {
+        (0..self.bench_count()).all(|i| {
+            self.with_bench(i, |a| {
+                let into = (a.bench.session.saved_to()).is_some_and(|p| p.starts_with(take));
+                let lacks = |a: &Self| a.unsaved_s() > 0.0 || a.metadata_unsaved();
+                if !into || a.running() || !lacks(a) {
+                    return true;
+                }
+                a.save_again();
+                a.wait_for_save();
+                !lacks(a)
+            })
+            .unwrap_or(true)
+        })
     }
 
     /// How Keep Analysis Only reads a take with session file `m`: as core

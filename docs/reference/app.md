@@ -739,7 +739,9 @@ Linux),
 lift angle and beat rate it had, #3506), **Set Wind**,
 **Note…** and **Delete…** (asking
 first, with its size; it can't be undone; deleting the take on show
-leaves the window empty, as at the start). Keep Analysis Only…, Move To
+leaves the window empty, as at the start). Keep Analysis Only… first saves
+into the take what its station changed since its last save, a lift angle
+say; where that fails, the take keeps its sound (#3983). Keep Analysis Only…, Move To
 and Delete… are greyed out on the take the Bench is
 recording into. On one another station is recording, the status bar
 names the station to press Stop on, and on one being played says to
