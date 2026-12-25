@@ -1565,6 +1565,11 @@ pub(crate) fn measure_reading_joined(
     }
     // No regular beat, or no verdict yet (#2014): no figures.
     if !m.heard_as_watch() {
+        // While it waits none are counted yet, so none are missing, as
+        // `analyze` counts them (Norm 159 on #3008).
+        let counted = !m.awaiting;
+        m.caveats
+            .retain(|c| counted || !matches!(c, crate::measure::Caveat::BeatsMissing { .. }));
         m.rate_s_per_day = None;
         m.beat_error_ms = None;
         m.beat_error_unlock_ms = None;
@@ -2231,14 +2236,11 @@ pub fn no_regular_beat(jitter_us: Option<f64>, bph_set: Option<u32>) -> String {
 /// amplitude or beat error readings."
 pub const NO_READINGS: &str = "There are no rate, amplitude or beat error readings.";
 
-/// What a reading still waiting under 10 s says in its rate's place: how
-/// long its beats span, from its `caveats`, and [`NO_READINGS`].
-pub fn no_readings_yet(caveats: &[crate::measure::Caveat]) -> String {
-    let span = caveats
-        .iter()
-        .find(|c| matches!(c, crate::measure::Caveat::ShortSpan { .. }))
-        .and_then(|c| c.long(None));
-    span.map_or_else(|| NO_READINGS.into(), |s| format!("{s} {NO_READINGS}"))
+/// What a reading still waiting under 10 s says in its rate's place: that
+/// the sound is too short, and [`NO_READINGS`]. Not how long its beats
+/// span: no watch is heard yet, so there are none to name (#3837).
+pub fn no_readings_yet() -> String {
+    format!("{} {NO_READINGS}", crate::measure::waiting_text())
 }
 
 /// [`crate::measure::no_watch_text`] for a measurement, by its no-watch
@@ -2590,6 +2592,11 @@ pub struct RecordedPosition {
     pub start_s: Option<f64>,
     /// End, seconds into the sound; left out means its end.
     pub end_s: Option<f64>,
+    /// The recording it is of, as its `[[recording]]` entries name it,
+    /// where the session file lists others too (#3961); left out, it is of
+    /// whichever is opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
 }
 
 impl Manifest {

@@ -12,26 +12,20 @@ pub(super) struct FileMarks {
     pub(super) masks: Vec<(f64, f64)>,
     /// Each entry's position, start, end and settling.
     positions: Vec<(Option<String>, [Option<f64>; 3])>,
-    recorded: Vec<RecordedPosition>,
 }
 
 impl FileMarks {
-    pub(super) fn of(
-        m: &Manifest,
-        entries: &[RecordingEntry],
-        layout: Option<&[EntryWindow]>,
-    ) -> FileMarks {
+    pub(super) fn of(entries: &[RecordingEntry], layout: Option<&[EntryWindow]>) -> FileMarks {
         FileMarks {
             masks: manifest_masks(entries, layout),
             positions: (entries.iter())
                 .map(|e| (e.position.clone(), [e.start_s, e.end_s, e.settle_s]))
                 .collect(),
-            recorded: m.recorded.clone(),
         }
     }
 
     pub(super) fn same_positions(&self, other: &FileMarks) -> bool {
-        (&self.positions, &self.recorded) == (&other.positions, &other.recorded)
+        self.positions == other.positions
     }
 
     /// `mine` with what was masked in the file since it was `was` masked
@@ -49,7 +43,7 @@ pub(super) fn marks_in(path: &Path) -> Option<FileMarks> {
     let (m, entries) = read_manifest(path).ok()??;
     let layout = folder_layout(path, &m, &entries);
     let windows = layout.as_ref().map(|l| l.1.as_slice());
-    Some(FileMarks::of(&m, &entries, windows))
+    Some(FileMarks::of(&entries, windows))
 }
 
 /// The stretches `spans` less what `cut` covers.
@@ -136,7 +130,7 @@ pub(super) fn save_marks_to_take(
     }
     // With the positions, what was recorded under any painting of them.
     if positions.is_some() {
-        set_recorded(&mut doc, recorded);
+        set_recorded(&mut doc, &recorded_with(&m, &entries, recorded));
     }
     write_replacing(&file, &doc.to_string())?;
     Ok(file)
@@ -478,6 +472,41 @@ fn place_position(
     t.insert("settle_s", toml_edit::value(0.0));
 }
 
+/// What the session file `m` is to say was recorded under any painting,
+/// `recorded` being the recording's that `entries` list. Where it lists
+/// others each is named, and theirs stays as it was (#3961): one that
+/// names none, as files had it before, is read for each, so each gets it.
+fn recorded_with(
+    m: &Manifest,
+    entries: &[RecordingEntry],
+    recorded: &[RecordedPosition],
+) -> Vec<RecordedPosition> {
+    let ours = |f: &str| entries.iter().any(|e| e.file == f);
+    let of = |r: &RecordedPosition, file: &str| RecordedPosition {
+        file: Some(file.to_string()),
+        ..r.clone()
+    };
+    let mut others: Vec<&str> = (m.recordings.iter().map(|e| e.file.as_str()))
+        .filter(|f| !ours(f))
+        .collect();
+    others.sort_unstable();
+    others.dedup();
+    if others.is_empty() {
+        return recorded.to_vec();
+    }
+    let mut out = Vec::new();
+    for r in &m.recorded {
+        match &r.file {
+            Some(f) if ours(f) => {}
+            Some(_) => out.push(r.clone()),
+            None => out.extend(others.iter().map(|f| of(r, f))),
+        }
+    }
+    let own = entries.first().map_or("", |e| &e.file);
+    out.extend(recorded.iter().map(|r| of(r, own)));
+    out
+}
+
 /// What was recorded under any painting of the positions, or none.
 fn set_recorded(doc: &mut toml_edit::DocumentMut, recorded: &[RecordedPosition]) {
     if recorded.is_empty() {
@@ -487,6 +516,9 @@ fn set_recorded(doc: &mut toml_edit::DocumentMut, recorded: &[RecordedPosition])
     let mut out = toml_edit::ArrayOfTables::new();
     for r in recorded {
         let mut t = toml_edit::Table::new();
+        if let Some(f) = &r.file {
+            t.insert("file", toml_edit::value(f.as_str()));
+        }
         t.insert("position", toml_edit::value(r.position.as_str()));
         for (key, v) in [("start_s", r.start_s), ("end_s", r.end_s)] {
             if let Some(v) = v {

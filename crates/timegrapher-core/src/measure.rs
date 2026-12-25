@@ -28,7 +28,7 @@ pub mod fit_span;
 mod side_caveats;
 pub mod skipped_places;
 mod waiting;
-pub use waiting::beats_not_counted_text;
+pub use waiting::{beats_not_counted_text, waiting_text};
 
 use side_caveats::amplitude_range_words;
 
@@ -65,7 +65,7 @@ pub fn regularity_assessed(listened_s: f64, holds_window: bool) -> bool {
 pub fn not_assessed_text(listened_s: f64) -> String {
     format!(
         "Beat regularity not assessed: {} s of sound, {SHORT_SPAN_S} s needed",
-        crate::library::fixed_text(listened_s, 1)
+        waiting::seconds_text(listened_s, 1)
     )
 }
 
@@ -1365,7 +1365,9 @@ impl Caveat {
             Caveat::SetRateDisagrees { heard } => format!("{heard} bph heard"),
             Caveat::OtherRateHeard { heard, .. } => format!("{heard} bph heard"),
             Caveat::OffStandardRate(_) => "not a standard rate".to_string(),
-            Caveat::ShortSpan { span_s } => format!("{span_s:.0} s of beats"),
+            Caveat::ShortSpan { span_s } => {
+                format!("{} s of beats", waiting::seconds_text(*span_s, 0))
+            }
             Caveat::Clipped { fraction } => format!("{:.0}% clipped", fraction * 100.0),
             Caveat::BeatsMissing { fraction } => {
                 let expected = (beats as f64 / fraction.max(1e-9)).round() as usize;
@@ -1428,8 +1430,9 @@ impl Caveat {
             Caveat::OtherRateHeard { heard, from_s, to_s } => other_rate_text(*heard, (*from_s, *to_s)),
             Caveat::OffStandardRate(o) => off_standard_text(o),
             Caveat::ShortSpan { span_s } => format!(
-                "The beats span {span_s:.0} s, under the {SHORT_SPAN_S:.0} s needed to judge \
-                 whether they are regular."
+                "The beats span {} s, under the {SHORT_SPAN_S:.0} s needed to judge \
+                 whether they are regular.",
+                waiting::seconds_text(*span_s, 0)
             ),
             Caveat::Clipped { fraction } => format!(
                 "{:.0}% of the beats have a clipped sample, which moves the timing of the \

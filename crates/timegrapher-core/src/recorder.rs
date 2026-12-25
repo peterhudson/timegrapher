@@ -57,8 +57,11 @@ mod settle;
 use closed_hour::{open_closed_hour, open_in_place};
 pub use glitch_gap::{GLITCH_GAP_MIN_S, GLITCH_SPAN_S};
 pub use on_disk::{mend_stopped, sound_on_disk_s};
-pub(crate) use recorded::heard_longest;
-pub use recorded::{recorded_setup, saved_ranges, Moved, RecordedSetup, SavedRange, MOVED_TO};
+pub(crate) use recorded::{heard_longest, put_key};
+pub use recorded::{
+    keep_settle, recorded_setup, saved_ranges, settle_kept, Moved, RecordedSetup, SavedRange,
+    MOVED_TO,
+};
 use released::HeldWhole;
 pub use saved_flac::{holding_wav, keep_saved_as_flac, keep_saved_as_flac_unless};
 pub(crate) use settle::once_let_go;
@@ -157,6 +160,9 @@ struct SessionFile<'a> {
     /// The readings a motorised stand flagged (#3801).
     #[serde(skip_serializing_if = "<[StandNote]>::is_empty")]
     stand_notes: &'a [StandNote],
+    /// See [`Recorder::set_settle_s`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    settle_s: Option<f64>,
     /// Readings at the end, as the program saw them.
     result: Option<&'a serde_json::Value>,
 }
@@ -278,6 +284,11 @@ pub struct Recorder {
     paused_at: Option<SystemTime>,
     /// Sound lost before the next block ([`Recorder::sound_lost`]).
     lost_s: Option<f64>,
+    /// The blocks written now came late, after a gap whose break is
+    /// listed after them ([`crate::breaks::Live::Late`]): none is a line of
+    /// the clock log, which would show the time lost before its break
+    /// (#3899).
+    late: bool,
     glitch: glitch_gap::GlitchGap,
     /// The input listened to after the pause, when it was named.
     resumed_on: Option<String>,
@@ -291,6 +302,8 @@ pub struct Recorder {
     notes: Vec<Note>,
     /// See [`Recorder::set_stand_notes`].
     stand_notes: Vec<StandNote>,
+    /// See [`Recorder::set_settle_s`].
+    settle_s: Option<f64>,
     /// The folder name the first copy was saved under, so Save Again lands
     /// in the same place.
     saved_name: Option<std::ffi::OsString>,
@@ -425,6 +438,7 @@ impl Recorder {
             last_block: None,
             paused_at: None,
             lost_s: None,
+            late: false,
             glitch: Default::default(),
             resumed_on: None,
             device_id: None,
@@ -433,6 +447,7 @@ impl Recorder {
             breaks: Vec::new(),
             notes: Vec::new(),
             stand_notes: Vec::new(),
+            settle_s: None,
             saved_name: None,
             copies: Vec::new(),
             claimed: None,
@@ -674,9 +689,10 @@ impl Recorder {
     /// A clock log line for the latest block, unless the last line is
     /// already for it: every 10 s, and wherever the sound stops (a pause,
     /// a save, the end), so a take of a few seconds still has two lines
-    /// to read its clock from.
+    /// to read its clock from. None for a block that came late
+    /// ([`Recorder::lost_at`]).
     fn log_last_block(&mut self) -> io::Result<()> {
-        if let Some((at, frames)) = self.last_block {
+        if let Some((at, frames)) = self.last_block.filter(|_| !self.late) {
             if self.logged != Some(at) {
                 let unix = at.duration_since(UNIX_EPOCH).unwrap_or_default();
                 writeln!(
@@ -763,6 +779,14 @@ impl Recorder {
         self.stand_notes = notes;
     }
 
+    /// How long the watch is given to settle after every change of
+    /// position, as every `session.json` written from now on says (#3889):
+    /// `session.toml` lists only where each position is read from, which
+    /// the next move can cut short. Builds before v1.3 pass over the key.
+    pub fn set_settle_s(&mut self, s: f64) {
+        self.settle_s = Some(s);
+    }
+
     /// Update the settings saved with the recording (a new position, lift
     /// angle or calibre).
     pub fn set_info(&mut self, info: SessionInfo) -> io::Result<()> {
@@ -823,6 +847,7 @@ impl Recorder {
             notes: &self.notes,
             breaks: &breaks,
             stand_notes: &self.stand_notes,
+            settle_s: self.settle_s,
             result,
         };
         serde_json::to_string_pretty(&f).map_err(io::Error::other)
@@ -834,6 +859,7 @@ impl Recorder {
     /// starts a new file and a [`Break`].
     pub fn pause(&mut self) -> io::Result<()> {
         self.pause_here()?;
+        self.late = false;
         // Listening again starts a new hour, so this one is done: it is
         // kept as FLAC while paused, and a save then holds it so. A pause
         // that could not be noted leaves the hour as it is, for recovery.
@@ -876,13 +902,22 @@ impl Recorder {
     /// Note the sound lost at `l`, a break the gap rule gave back
     /// ([`crate::breaks::GapWatch`]): at a glitch as
     /// [`Recorder::sound_glitched`], any other as [`Recorder::sound_lost`]
-    /// of its gap. Nothing at a block.
+    /// of its gap. Nothing at a block. The sound from a
+    /// [`crate::breaks::Live::Late`] to the break after it came late, and
+    /// gives the clock log no line (#3899).
     pub fn lost_at(&mut self, l: &crate::breaks::Live) {
+        use crate::breaks::Live;
         match l {
-            crate::breaks::Live::Block(_) => {}
-            crate::breaks::Live::Glitch => self.sound_glitched(),
-            other => self.sound_lost(other.lost_s()),
+            Live::Block(_) => return,
+            Live::Glitch => return self.sound_glitched(),
+            Live::Late => {
+                self.late = true;
+                self.glitch.unmeasured();
+            }
+            Live::Break(_) => self.late = false,
+            Live::Dropped(_) | Live::Cut => {}
         }
+        self.sound_lost(l.lost_s());
     }
 
     /// Carry on after [`Recorder::pause`], listening to `device` at the
@@ -1034,15 +1069,21 @@ impl Recorder {
         self.begin_save_ending(parent, calibre, result, required_files, false)
     }
 
+    /// Refuse a copy of a recording keeping no sound.
+    fn check_sound(&self) -> io::Result<()> {
+        match self.sound {
+            true => Ok(()),
+            false => Err(io::Error::other(
+                "this recording keeps no sound: it is kept as its analysis alone",
+            )),
+        }
+    }
+
     /// Refuse a save of this recording with `required_files` beside it:
     /// one keeping no sound, or a companion name that is invalid, reserved
     /// or already taken.
     fn check_save(&self, required_files: &[(&str, &[u8])]) -> io::Result<()> {
-        if !self.sound {
-            return Err(io::Error::other(
-                "this recording keeps no sound: it is kept as its analysis alone",
-            ));
-        }
+        self.check_sound()?;
         let mut names = std::collections::BTreeSet::new();
         for &(name, _) in required_files {
             let mut parts = Path::new(name).components();
@@ -1078,7 +1119,7 @@ impl Recorder {
         if log_end {
             self.log_last_block()?;
         }
-        fs::create_dir_all(parent)?;
+        crate::library::make_dir_in_place(parent)?;
         let (dest, fresh) = self.copy_dest(parent, calibre)?;
         self.flush()?;
         if self.reap(false) {
@@ -1590,6 +1631,23 @@ enum SaveStep {
     Sync,
 }
 
+/// Keep the file at `to` in `backup` too, without taking it from `to`: a
+/// second link to it, or a copy where the disk has no links (exFAT). False
+/// where there is no such file.
+fn keep_old(to: &Path, backup: &Path) -> io::Result<bool> {
+    let kept = match fs::hard_link(to, backup) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => {
+            settled(|| fs::copy(to, backup).map(|_| ()), held_open)
+        }
+        done => done,
+    };
+    match kept {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 struct SaveUpdate {
     root: PathBuf,
     staged: PathBuf,
@@ -1664,13 +1722,11 @@ impl SaveUpdate {
             for file in files {
                 let to = self.dest.join(&file);
                 let backup = self.backup.join(&file);
-                let had_old = match settled(|| fs::rename(&to, &backup), held_open) {
-                    Ok(()) => true,
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => false,
-                    Err(e) => return Err(e),
-                };
+                let had_old = keep_old(&to, &backup)?;
                 changed.push((file.clone(), had_old));
                 before(SaveStep::Install, &to)?;
+                // One rename over the old file, so a kill leaves the take
+                // the old one or the new, never neither (#3849).
                 settled(|| fs::rename(self.staged.join(&file), &to), held_open)?;
             }
             Ok(())
@@ -1681,15 +1737,13 @@ impl SaveUpdate {
                 let to = self.dest.join(&file);
                 let restored = (|| {
                     before(SaveStep::Restore, &to)?;
-                    match settled(|| fs::remove_file(&to), held_open) {
-                        Ok(()) => {}
-                        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                        Err(e) => return Err(e),
-                    }
                     if had_old {
-                        settled(|| fs::rename(self.backup.join(&file), &to), held_open)?;
+                        return settled(|| fs::rename(self.backup.join(&file), &to), held_open);
                     }
-                    Ok(())
+                    match settled(|| fs::remove_file(&to), held_open) {
+                        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+                        _ => Ok(()),
+                    }
                 })();
                 if let Err(e) = restored {
                     rollback_error = Some(e);

@@ -1677,7 +1677,7 @@ fn save_with(
     let parent = dest
         .parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no folder to save in"))?;
-    fs::create_dir_all(parent)?;
+    crate::library::make_dir_in_place(parent)?;
     let name = dest
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no name to save under"))?;
@@ -2335,6 +2335,10 @@ mod tests {
                 },
             ),
         ];
+        // A watch that went is not made again (#3989).
+        let gone = dir.join("a watch");
+        assert!(save(&gone.join("takes").join("kept"), &companions, &s).is_err());
+        assert!(!gone.exists());
         for (what, sync) in cases {
             let dest = dir.join(format!("kept-{}", what.replace(' ', "-")));
             let err = save_with(&dest, &companions, &s, &sync).unwrap_err();

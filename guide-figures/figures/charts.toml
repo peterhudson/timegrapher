@@ -8,7 +8,7 @@ actions = [["sleep", 420], ["click", 63, 90], ["click", 93, 90], ["sleep", 3]]
 
 # 1 the series switches, 2 Fit, 3 Export, 4 the Amplitude key, 5 the
 # Beat Error key.
-marks = [[1, 96, 182], [2, 190, 182], [3, 238, 182], [4, 1520, 476], [5, 1606, 762]]
+marks = [[1, 96, 182], [2, 190, 182], [3, 238, 182], [4, 1520, 468], [5, 1606, 746]]
 
 layout = "Charts"
 

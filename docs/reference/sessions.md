@@ -329,6 +329,13 @@ note. A take saved by a development build of 1.3 may keep the finished
 words as `stand_note` on its entry here instead; they are read too, but
 versions before 1.3 refuse that take.
 
+The take's `session.json` also keeps `settle_s`, the Settle it was taken
+with, or the one set since on the opened take, in seconds (#3889). This
+file lists only where each position is read from, which the next move can
+cut short. The app shows it as the opened
+take's Settle where every settling in the take was cut short; no reading
+rests on it. Versions before 1.3 pass over it.
+
 A Complication Test's take lists its three stretches as recordings in one
 position, each with `complication = "off"` or `complication = "on"`, in
 the order Off, On, Off (#1620). The app reads them again when the take is
@@ -340,11 +347,13 @@ Where the app's Position Brush painted over the positions recorded, the
 session file also lists what was recorded, so the app can bring it back:
 top-level `[[recorded]]` entries, one per stretch, each with `position`
 and, as a recording's `start_s` and `end_s`, the stretch's start once
-settled and its end, in the sound's own seconds. Readings take the
+settled and its end, in the sound's own seconds. Where the session file
+lists more than one recording, each has the `file` of the recording it is
+of, as that recording's entries name it (#3961). Readings take the
 positions from the `[[recording]]` entries alone; `timegrapher session`
 reads `[[recorded]]` and ignores it. Builds from before `recorded`
 refuse a session file that has it, as they refuse any field they don't
-know.
+know; so do builds from before its `file`, where it has one.
 
 One continuous take that moved through several positions is listed once
 per position, each entry naming the same file or folder with `start_s`

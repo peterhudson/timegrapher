@@ -45,7 +45,7 @@ impl TimegrapherApp {
 
     /// Where a Power Reserve Test keeps its take: the picked watch's
     /// takes, or the library's Unsorted with none picked.
-    fn reserve_takes_dir(&mut self) -> Result<PathBuf, String> {
+    pub(super) fn reserve_takes_dir(&mut self) -> Result<PathBuf, String> {
         self.ensure_library();
         match &self.library {
             Ok(Some(l)) => {

@@ -72,8 +72,9 @@ pub const CACHE_FILE: &str = ".cache.json";
 /// 10: a take a stand turned lists every position it measured, and gained
 /// `by_position` (#3593). 11: a turned run is placed in its sound, and a
 /// stop that was lost sound isn't confirmed (#3735). 12: `stand_notes`
-/// are facts, `session.json`'s too (#3191).
-const CACHE_FORMAT: u32 = 12;
+/// are facts, `session.json`'s too (#3191). 13: a take gained
+/// `complication_test` (#3652).
+const CACHE_FORMAT: u32 = 13;
 pub const LOCK_FILE: &str = ".library.lock";
 /// The folder of takes not yet filed under a watch.
 pub const UNSORTED: &str = "Unsorted";
@@ -594,6 +595,28 @@ pub fn make_unused_dir(parent: &Path, base: &str) -> std::io::Result<PathBuf> {
     make_free_dir(parent, base, " ")
 }
 
+/// Make the folder `dir`, unless it is there, inside one that is: never
+/// the folders above it, but [`UNSORTED`] in a library. A Watches folder
+/// moved or deleted while the app runs isn't made again as one that can't
+/// be read (#3989).
+pub(crate) fn make_dir_in_place(dir: &Path) -> std::io::Result<()> {
+    if dir.is_dir() {
+        return Ok(());
+    }
+    let up = dir.parent().unwrap_or(dir);
+    let library = up.parent().filter(|_| up.ends_with(UNSORTED));
+    if library.is_some_and(|l| l.join(LIBRARY_FILE).is_file()) {
+        return fs::create_dir_all(dir);
+    }
+    fs::create_dir(dir).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => std::io::Error::new(
+            e.kind(),
+            format!("the folder {} isn't there any more", up.display()),
+        ),
+        _ => e,
+    })
+}
+
 /// [`make_unused_dir`] with `sep` before the number (the recorder's own
 /// folders take `name_2`).
 pub(crate) fn make_free_dir(parent: &Path, base: &str, sep: &str) -> std::io::Result<PathBuf> {
@@ -731,9 +754,20 @@ pub struct Take {
     /// list tags such a take and its hover words them. None for any other.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stand_notes: Vec<StandNote>,
+    /// The Complication Test its session file lists stretches of, whole or
+    /// stopped early ([`crate::complication::saved`]). None for any other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub complication_test: Option<crate::complication::Saved>,
 }
 
 impl Take {
+    /// The guided test that made it, its folder `dir`: by the file that
+    /// marks it ([`take_test`]), or by its session file.
+    pub fn test(&self, dir: &Path) -> Option<TakeTest> {
+        let complication = self.complication_test.map(|_| TakeTest::Complication);
+        take_test(dir).or(complication)
+    }
+
     /// Whether it is a Power Reserve Test's, its run read or not: it has no
     /// one reading of its own.
     pub fn is_power_reserve(&self) -> bool {
@@ -741,8 +775,8 @@ impl Take {
     }
 
     /// What the take measured and is, as the facts the app and
-    /// `timegrapher watches` list for it: its kind when it is a Positions
-    /// Test's or a Dynamic Poise Test's (`test`, from [`take_test`]), a Power
+    /// `timegrapher watches` list for it: its kind when it is a guided
+    /// test's (`test`, from [`Take::test`]), a Power
     /// Reserve run, its positions, its length, the readings it ended on
     /// (beat error as its size; none for a test, whose last window doesn't
     /// stand for the test: its figures are in its table, or hour by hour)
@@ -905,14 +939,15 @@ pub fn positions_test_list(take_dir: &Path) -> Result<Option<Vec<Position>>, Str
         .then(|| crate::stop::table::kept_list(&stops, &read)))
 }
 
-/// The guided test a take was made by, known by the file it keeps beside
-/// its sound ([`take_test`]): its row and its facts name the test, never
+/// The guided test a take was made by ([`Take::test`]): its row and its facts name the test, never
 /// one window of it as if it stood for the test.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TakeTest {
     Positions,
     /// The eight upright stops (#2002).
     Poise,
+    /// A complication off, on, then off again, in one position.
+    Complication,
 }
 
 impl TakeTest {
@@ -920,11 +955,12 @@ impl TakeTest {
         match self {
             TakeTest::Positions => "Positions Test",
             TakeTest::Poise => "Dynamic Poise Test",
+            TakeTest::Complication => "Complication Test",
         }
     }
 }
 
-/// The guided test the take in the folder `take_dir` was made by, if any:
+/// The guided test marked by a file in the take's folder `take_dir`, if any:
 /// a Positions Test's ([`is_positions_test`]) or a Dynamic Poise Test's
 /// ([`is_poise_test`]).
 pub fn take_test(take_dir: &Path) -> Option<TakeTest> {
@@ -2578,6 +2614,7 @@ fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool)
         notes: manifest.as_ref().and_then(crate::take_note::take_notes),
         plan_run: manifest.as_ref().and_then(|m| m.plan_run.clone()),
         stand_notes,
+        complication_test: manifest.as_ref().and_then(crate::complication::saved),
     };
     Ok((take, unread.get()))
 }

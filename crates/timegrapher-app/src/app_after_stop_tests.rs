@@ -128,7 +128,7 @@ fn table_rates(app: &TimegrapherApp) -> Vec<f64> {
 /// How many beats Steadiness reads, and in how many windows.
 fn steady(app: &TimegrapherApp) -> (usize, usize) {
     let runs = app.heard_runs();
-    let (log, ..) = app.steady_read(&runs, None).expect("beats");
+    let log = app.steady_read(&runs, None).expect("beats").log;
     (log.beats.len(), app.position_windows().len())
 }
 
@@ -435,6 +435,81 @@ fn after_stop_a_paused_takes_panes_follow_each_change() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// What the panes show once `app`'s stopped take is read whole: the beats
+/// Steadiness reads, and the amplitudes of Distributions and the chart.
+fn panes_once_read(app: &mut TimegrapherApp) -> ((usize, usize), Vec<f64>, Vec<f64>) {
+    let t = std::time::Instant::now();
+    app.poll_stop_read();
+    while app.stop_read_waits().is_some() {
+        assert!(t.elapsed().as_secs() < 120, "the Stop read");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        app.poll_stop_read();
+    }
+    assert!(app.stopped_take().is_some(), "read whole");
+    app.refresh_trend();
+    panes(app)
+}
+
+/// See [`panes_once_read`].
+fn panes(app: &TimegrapherApp) -> ((usize, usize), Vec<f64>, Vec<f64>) {
+    let chart = app.bench.results.trend.iter();
+    let chart = chart.filter_map(|p| p.amplitude_deg).collect();
+    (steady(app), dist_amplitudes(app), chart)
+}
+
+/// A lift angle and a mask changed while the take just stopped is still
+/// being read: every pane follows them once it is read, as the saved copy
+/// opened does, with a pause in the take and without (#4000).
+#[test]
+fn a_change_made_while_the_stopped_take_is_read_reaches_every_pane() {
+    for pause in [None, Some(60.0)] {
+        let base = base("while-read");
+        let mut app = stopped(&base, &watch(28_800, 200.0), &[], 0.0, pause);
+        app.start_stop_read();
+        app.set_lift(46.0);
+        app.set_masked(vec![(20.0, 40.0)]);
+        assert!(app.stop_read_waits().is_some(), "still being read");
+        let now = panes_once_read(&mut app);
+        let opened = panes(&saved_and_opened(&mut app, &base));
+        assert_eq!(now.0, opened.0, "{pause:?}");
+        assert_near(&now.1, &opened.1, "Distributions");
+        assert_near(&now.2, &opened.2, "the chart");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// A co-axial calibre picked after Stop, once the take is read and then
+/// while it still is, and a Swiss lever between: the take is read for the
+/// calibre's escapement, as its saved copy opens (#4005).
+#[test]
+fn a_calibre_picked_after_stop_reads_the_take_for_its_escapement() {
+    let base = base("escapement");
+    let mut app = stopped(&base, &watch(21_600, 60.0), &[], 0.0, None);
+    let picks = [
+        ("Omega 3861", false),
+        ("Miyota 8215", false),
+        ("Omega 3861", true),
+    ];
+    for (calibre, while_read) in picks {
+        if while_read {
+            app.start_stop_read();
+        }
+        app.pick_calibre(calibre.into());
+        app.keep_escapement();
+        let now = panes_once_read(&mut app);
+        let opened = saved_and_opened(&mut app, &base);
+        let error = |a: &TimegrapherApp| a.card_reading().expect("a reading").beat_error_ms;
+        let lever = calibre == "Miyota 8215";
+        assert_eq!(error(&app).is_some(), lever, "{calibre}");
+        assert_eq!(error(&opened).is_some(), lever, "{calibre}");
+        let opened = panes(&opened);
+        assert_eq!(now.0, opened.0, "{calibre}");
+        assert_near(&now.1, &opened.1, calibre);
+        assert_near(&now.2, &opened.2, calibre);
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A session heard from [`hear`], kept under `base` by a recorder `set` up.
 fn kept_session(base: &Path, set: impl FnOnce(&mut Recorder)) -> TimegrapherApp {
     let _ = std::fs::remove_dir_all(base);
@@ -660,5 +735,65 @@ fn a_guided_test_not_read_whole_has_its_table_on_the_cards_clock() {
     for (heard, stopped) in heard.iter().zip(&stopped) {
         assert!((heard - 5.0).abs() < 0.1, "live's: {heard}");
         assert!((stopped - 13.65).abs() < 0.1, "the card's: {stopped}");
+    }
+}
+
+/// A Settle cut short by the next move, and one by Stop: the take keeps the
+/// Settle it was taken with, and stopped or opened the cards count to its
+/// full time, from a stand's arrival where it turned the watch (#3889).
+#[test]
+fn a_settle_cut_short_counts_to_its_full_time_opened_too() {
+    use Position::*;
+    for (what, turned, ends) in [
+        ("by hand", None, [50.0, 60.0]),
+        ("by a stand", Some((30.0, 34.0)), [54.0, 60.0]),
+    ] {
+        let base = base("cut");
+        let moves = [(30.0, DialDown), (40.0, CrownUp)];
+        let mut app = stopped(&base, &watch(28_800, 44.0), &moves, 0.0, None);
+        app.bench.take.masked.extend(turned);
+        app.save_into(&base.join("saved"));
+        app.wait_for_save();
+        let dir = app.bench.session.saved_to().expect("saved").to_path_buf();
+        assert_eq!(timegrapher_core::recorder::settle_kept(&dir), Some(20.0));
+        let toml = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+        assert!(!toml.contains("settle_s = 20"), "v1.2.1 opens it: {toml}");
+        let mut opened = opened_take(&dir);
+        assert_eq!(opened.bench.session.settle_read(), 20.0, "{what}");
+        assert!(!opened.marks_unsaved(), "{what}: opened, not changed");
+        let says = |a: &mut TimegrapherApp, t: f64| {
+            a.bench.panes_view.strip_end = Some(t);
+            a.waiting(a.card_reading().as_ref()).map(|w| w.0)
+        };
+        for (t, end) in [(35.0, ends[0]), (39.0, ends[0]), (43.0, ends[1])] {
+            let settling = Some(format!("Settling, {} s", end - t));
+            // The stand's turn isn't this take's own while it is heard.
+            if turned.is_none() {
+                assert_eq!(says(&mut app, t), settling, "{what}, stopped, {t} s");
+            }
+            assert_eq!(says(&mut opened, t), settling, "{what}, opened, {t} s");
+        }
+        opened.bench.session.set_settle_s(45.0);
+        let table = opened.free_table(&egui::Context::default()).unwrap();
+        let marks = opened.free_marks(&table);
+        assert_eq!(marks.settle_s, 20.0, "the take's, not the pane's: {what}");
+        // Set anew and saved with the positions, it is kept too.
+        opened.bench.session.resettle(3.0);
+        opened.save_marks();
+        assert_eq!(timegrapher_core::recorder::settle_kept(&dir), Some(3.0));
+        let mut again = opened_take(&dir);
+        assert_eq!(again.bench.session.settle_read(), 3.0, "{what}, saved");
+        // A session.json cut off half way holds no positions back.
+        let about = dir.join(timegrapher_core::take::RECORD);
+        let half = "{\"lift_deg\": 52.0, ";
+        std::fs::write(&about, half).unwrap();
+        again.bench.session.resettle(4.0);
+        assert!(again.marks_unsaved());
+        again.save_marks();
+        assert!(!again.marks_unsaved(), "{what}: {:?}", again.message);
+        assert_eq!(std::fs::read_to_string(&about).unwrap(), half, "as it was");
+        let toml = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(toml.contains(&format!("start_s = {:.1}", ends[1] - 16.0)));
     }
 }

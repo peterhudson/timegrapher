@@ -6,10 +6,10 @@ output = "steady-stft.png"
 actions = [["sleep", 150], ["click", 133, 90], ["sleep", 3], ["hover", 751, 690], ["sleep", 2]]
 
 # 1 the series control, left of the pane; 2 dB Scale, 3 Wheel Periods,
-# above them; 4 a line across, 5 a bright patch, 6 the key, 7 a wheel's
-# name, 8 the pointer on a wheel's line.
-marks = [[1, 28, 157], [2, 182, 129], [3, 216, 129], [4, 1000, 735], [5, 1110, 240],
-         [6, 590, 1009], [7, 1796, 780], [8, 950, 785]]
+# 4 Mesh, above them; 5 a line across, 6 a bright patch, 7 the key, 8 a
+# wheel's name, 9 the pointer on a wheel's line.
+marks = [[1, 28, 157], [2, 182, 129], [3, 216, 129], [4, 250, 129], [5, 1100, 725],
+         [6, 1110, 240], [7, 590, 1009], [8, 1796, 791], [9, 950, 785]]
 
 layout = "SteadyStft"
 

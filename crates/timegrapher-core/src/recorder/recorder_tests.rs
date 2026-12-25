@@ -197,6 +197,12 @@ pub(super) fn save_fixture(name: &str) -> (Recorder, PathBuf) {
     (r, base)
 }
 
+/// The takes folder of the watch in the folder `watch`, which is made.
+pub(super) fn takes_of(watch: &Path) -> PathBuf {
+    fs::create_dir_all(watch).unwrap();
+    watch.join("takes")
+}
+
 /// Wait for the closed hours to be kept as FLAC, and `session.json` to
 /// name them so.
 fn settle(r: &mut Recorder) {
@@ -477,6 +483,61 @@ fn failed_staging_and_installation_preserve_the_previous_copy_and_retry() {
     }
 }
 
+/// A kill at any step of a save leaves the take a `session.json` it can be
+/// read by: as each file goes in, and as a failed save is undone (#3849).
+#[test]
+fn a_take_saved_again_is_never_without_its_session_file() {
+    let manifest = |b: &'static [u8]| [("session.toml", b)];
+    for failed_file in [None, Some("session.json"), Some("session.toml")] {
+        let failed_name = failed_file.unwrap_or("none");
+        let (mut r, base) = save_fixture(&format!("never-without-{failed_name}"));
+        let parent = base.join("saved");
+        let dest = r
+            .save_copy_with_files(&parent, "", None, &manifest(b"old"))
+            .unwrap();
+        let old = saved_bytes(&dest);
+        append_second(&mut r, 2);
+        let mut steps = Vec::new();
+        let saved = r.save_copy_using(&parent, "", None, &manifest(b"new"), |step, path| {
+            let there = fs::read(dest.join("session.json"));
+            let readable =
+                there.is_ok_and(|b| serde_json::from_slice::<serde_json::Value>(&b).is_ok());
+            assert!(readable, "{step:?} of {}", path.display());
+            steps.push(step);
+            let name = path.file_name().and_then(|n| n.to_str());
+            match step == SaveStep::Install && name == failed_file {
+                true => Err(io::Error::other("injected save failure")),
+                false => Ok(()),
+            }
+        });
+        assert!(steps.contains(&SaveStep::Install));
+        assert_eq!(saved.is_err(), failed_file.is_some());
+        assert_eq!(steps.contains(&SaveStep::Restore), failed_file.is_some());
+        assert_eq!(saved_bytes(&dest) == old, failed_file.is_some());
+        drop(r);
+        fs::remove_dir_all(base).unwrap();
+    }
+}
+
+/// The old file is kept without being taken from its place, and one that
+/// isn't there is said so.
+#[test]
+fn an_old_file_is_kept_in_both_places() {
+    let (r, base) = save_fixture("keep-old");
+    let (to, backup) = (base.join("to"), base.join("backup"));
+    assert!(!keep_old(&to, &backup).unwrap());
+    fs::write(&to, "old").unwrap();
+    assert!(keep_old(&to, &backup).unwrap());
+    // No link can be made over a file: a copy, as where a disk has none.
+    fs::remove_file(&backup).unwrap();
+    fs::write(&backup, "in the way").unwrap();
+    assert!(keep_old(&to, &backup).unwrap());
+    assert_eq!(fs::read(&backup).unwrap(), b"old");
+    assert_eq!(fs::read(&to).unwrap(), b"old");
+    drop(r);
+    fs::remove_dir_all(base).unwrap();
+}
+
 #[test]
 fn a_missing_recorded_segment_prevents_an_incomplete_copy() {
     let (mut r, base) = save_fixture("missing-segment");
@@ -533,6 +594,7 @@ fn failed_first_save_does_not_claim_a_copy_name_or_leave_a_partial_take() {
 #[test]
 fn failed_rollback_keeps_recovery_files_and_reports_their_location() {
     let (mut r, base) = save_fixture("rollback");
+    fs::create_dir(base.join("saved")).unwrap();
     let parent = base.join("saved").join("..").join("saved");
     let dest = r.save_copy(&parent, "", None).unwrap();
     let old_audio = fs::read(dest.join("audio-001.wav")).unwrap();
@@ -603,6 +665,7 @@ fn saved_copy_retains_the_callers_relative_path() {
     // No process-wide current-directory change: exercise a relative caller
     // path even when the platform's temp directory already is canonical.
     let relative = PathBuf::from(format!("tg-save-relative-{}", std::process::id()));
+    fs::create_dir_all(relative.join("saved")).unwrap();
     let parent = relative.join("saved").join("..").join("saved");
     let dest = r.save_copy(&parent, "", None).unwrap();
     assert_eq!(
@@ -825,6 +888,61 @@ fn a_take_of_a_few_seconds_has_a_clock_log_to_fit() {
         }
         std::fs::remove_dir_all(&base).ok();
     }
+}
+
+/// Sound that came late gives the clock log no line until the break after
+/// it (#3899), or a pause ends it; a crash's cut logs on as before.
+#[test]
+fn sound_that_came_late_writes_no_clock_line() {
+    use crate::breaks::Live;
+    let base = std::env::temp_dir().join(format!("tg-late-{}", std::process::id()));
+    let info = SessionInfo {
+        watch: String::new(),
+        position: "DU".into(),
+        lift_deg: 52.0,
+        bph: Some(28800),
+        device: "test".into(),
+        sample_rate: 8000,
+        bits: 16,
+        software: "test".into(),
+        calibre: String::new(),
+        escapement: None,
+    };
+    let mut r = Recorder::start(&base, info).unwrap();
+    let t0 = SystemTime::now();
+    let mut blocks = 0;
+    // `n` blocks of 0.1 s, and how many lines the log holds after them.
+    let mut hear = |r: &mut Recorder, n: u64| {
+        for _ in 0..n {
+            blocks += 1;
+            let at = t0 + Duration::from_millis(100 * blocks);
+            let samples = vec![0.1; 800];
+            r.write(&Block { samples, at }).unwrap();
+        }
+        fs::read_to_string(r.dir().join("clock.csv"))
+            .unwrap()
+            .lines()
+            .count()
+    };
+    let start = hear(&mut r, 1);
+    r.lost_at(&Live::Cut);
+    assert_eq!(hear(&mut r, 1), start + 1, "after a crash");
+    r.lost_at(&Live::Late);
+    assert_eq!(hear(&mut r, 150), start + 1, "late sound");
+    for told in [Live::Dropped(0.5), Live::Glitch, Live::Cut] {
+        r.lost_at(&told);
+        assert_eq!(hear(&mut r, 1), start + 1, "late sound after {told:?}");
+    }
+    r.lost_at(&Live::Break(34.0));
+    assert_eq!(hear(&mut r, 1), start + 2, "after its break");
+    r.lost_at(&Live::Late);
+    hear(&mut r, 20);
+    r.pause().unwrap();
+    assert_eq!(hear(&mut r, 1), start + 3, "after a pause");
+    let gaps: Vec<f64> = r.breaks.iter().map(|b| b.gap_s).collect();
+    assert_eq!(gaps[..6], [0.0, 0.0, 0.5, 0.0, 0.0, 34.0]);
+    drop(r);
+    fs::remove_dir_all(base).unwrap();
 }
 
 #[test]
@@ -1471,6 +1589,15 @@ fn save_again_keeps_a_note_written_on_the_take() {
         "{text}"
     );
     assert_eq!(m.watch.as_deref(), Some("Save test"));
+    // One that can't be read, and may hold a note, is left as it is: the
+    // save is refused, naming it (#4004).
+    let damaged = "notes = \"Balance complete replaced\"\nbph = [\n";
+    fs::write(dest.join("session.toml"), damaged).unwrap();
+    append_second(&mut r, 3);
+    let e = r.save_copy_with_files(&parent, "", None, manifest);
+    assert!(e.unwrap_err().to_string().contains("session.toml"));
+    let kept = fs::read_to_string(dest.join("session.toml")).unwrap();
+    assert_eq!(kept, damaged);
     drop(r);
     let _ = fs::remove_dir_all(&base);
 }

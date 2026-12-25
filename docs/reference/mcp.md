@@ -423,8 +423,8 @@ grey line on Periods and FFT: periods alone, named after no wheel. The lines are
 app's rules for named lines: above the Periods and FFT plots in a lane of
 two rows, a wheel's name placed first, a name that would touch another a
 row out and slid along with a leader where that row is taken, or inside
-along the plot's top when it is short; beside a map, at its right, by the
-wheel's short name ("4th Wheel"). The app's tests and the view's run the
+along the plot's top when it is short; beside a map, at its right, a word to
+a line. The app's tests and the view's run the
 same cases for these rules. A marked point (the period found, the lag
 the readings repeat at, the tallest peak) keeps its dot on the trace, and
 its note sits in the nearest clear space the trace doesn't cross, above

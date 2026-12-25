@@ -2229,6 +2229,7 @@ fn a_poise_takes_row_shows_the_average_its_pane_shows() {
         duration_s: None,
         positions: stops.iter().map(|p| p.code().to_string()).collect(),
         by_position: false,
+        complication_test: None,
         at_end: None,
         power_reserve: None,
         wind_h: None,
@@ -2416,5 +2417,36 @@ fn a_poise_row_is_read_again_when_its_take_changes_not_at_every_scan() {
     );
     read(&mut app);
     drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// #4023: a mask made while a finished test is being saved isn't in that
+/// save, so the test isn't read again from it: the next save, which has
+/// the mask, is the one its table and its kept results come from.
+#[test]
+fn a_mask_made_during_a_save_is_in_the_tests_table_after_the_next() {
+    let base = std::env::temp_dir().join(format!("tg-app-4023-{}", std::process::id()));
+    let mut app = guided_test_saved(&base, 960, (5.0, 30.0, 0.0), false, guided::Test::new());
+    let land = |app: &mut TimegrapherApp| {
+        app.wait_for_save();
+        let t = Instant::now();
+        while app.bench.results.bg.test_read.is_some() {
+            assert!(t.elapsed().as_secs() < 300, "never read");
+            app.poll_test_read();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let t = app.bench.test.guided.as_ref().unwrap();
+        let masked = t.readings.as_ref().unwrap()[0].measurement.masked_s;
+        (t.saved_read.clone(), masked)
+    };
+    app.mask(100.0, 101.0);
+    app.save_again();
+    assert!(app.bench.keeping.saving.is_some(), "{:?}", app.message);
+    app.mask(8.0, 24.0);
+    assert_eq!(land(&mut app), (guided::SavedRead::Pending, 16.0));
+    assert!(app.metadata_unsaved(), "the mask isn't saved yet");
+    app.save_again();
+    assert_eq!(land(&mut app), (guided::SavedRead::Read, 16.0));
+    assert!(!app.metadata_unsaved());
     let _ = std::fs::remove_dir_all(&base);
 }

@@ -1591,12 +1591,14 @@ impl TimegrapherApp {
         self.calibre_rate_not_read_at()
             .filter(|_| self.take_shows_rate_and_lift())
             .map(|(cb, read)| {
+                let to_do = if self.kept_running() {
+                    RATE_KEPT.to_string()
+                } else {
+                    format!("Pick the calibre again to read the take at {cb} bph.")
+                };
                 (
                     format!("{calibre} is {cb} bph"),
-                    format!(
-                        "The {calibre} beats at {cb} bph. This take is {read}. Pick the \
-                         calibre again to read the take at {cb} bph."
-                    ),
+                    format!("The {calibre} beats at {cb} bph. This take is {read}. {to_do}"),
                 )
             })
             .into_iter()
@@ -2165,8 +2167,19 @@ impl TimegrapherApp {
                 pal.text,
                 fault.description(),
             )
-        } else if r.saved_copy_gone() {
+        } else if r.saved_copy_gone() && !self.save_waits() {
             saved_copy_gone(self.saved_hours_reachable(), self.streams(), pal)
+        } else if self.streams() && self.take_lags() {
+            (
+                "Not saved".to_string(),
+                pal.text_secondary,
+                format!(
+                    "The last {} isn't in {}: the last save failed. It is kept here, and tried \
+                     again in a minute.",
+                    length_text(since),
+                    self.kept_place()
+                ),
+            )
         } else if self.streams() {
             // Recording into its folder: nothing waits on a Save Again.
             (
@@ -2231,11 +2244,13 @@ impl TimegrapherApp {
                 None => (
                     "Not saved".to_string(),
                     pal.text_secondary,
-                    "The session's sound is kept as it goes, so Save can keep it at any \
+                    // Why the watch picked doesn't take it (#3844).
+                    self.watch_only_read()
+                        .map_or_else(String::new, |why| format!("{why}. "))
+                        + "The session's sound is kept as it goes, so Save can keep it at any \
                  point. New Session and quitting ask before throwing it away, and a quit that \
                  can't ask keeps it when there is more than 5 s of it, \
-                 to offer back at the next start."
-                        .to_string(),
+                 to offer back at the next start.",
                 ),
             }
         }
@@ -2483,6 +2498,7 @@ impl TimegrapherApp {
         // Waiting won't read a watch at another rate than the one set
         // (#3743).
         let below = match named.filter(|_| self.running()) {
+            Some(_) if self.kept_running() => RATE_KEPT.to_string(),
             Some(heard) => format!(
                 "To read it, set the beat rate to {heard} on the Calibre card, or check \
                  that the right watch is picked there."

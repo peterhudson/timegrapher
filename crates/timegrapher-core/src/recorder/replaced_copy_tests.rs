@@ -2,7 +2,7 @@
 //! in its place writes a new copy beside it and leaves that take alone
 //! (#2437).
 
-use super::super::tests::{append_second, save_fixture};
+use super::super::tests::{append_second, save_fixture, takes_of};
 use super::super::SaveStep;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -49,7 +49,7 @@ fn files(dir: &Path) -> BTreeMap<OsString, Vec<u8>> {
 #[test]
 fn save_again_never_writes_into_a_take_put_in_place_of_its_copy() {
     let (mut r, base) = save_fixture("replaced-copy");
-    let takes = base.join("A").join("takes");
+    let takes = takes_of(&base.join("A"));
     let name = "2026-11-26 05.30";
     let first = r.claim_first_copy(&takes, name).unwrap();
     assert_eq!(r.save_copy(&takes, "", None).unwrap(), first);

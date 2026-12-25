@@ -140,6 +140,7 @@ impl TimegrapherApp {
         // read of it: gone with its sound, so no pane waits on it (#2329).
         *self.bench.results.free_job.borrow_mut() = None;
         *self.bench.results.free_table.borrow_mut() = None;
+        self.bench.keeping.stream_wait = None;
         self.bench.keeping.no_sound = None;
         self.bench.keeping.analysis_kept_to = None;
         self.bench.test.guided = None;
@@ -405,6 +406,18 @@ impl TimegrapherApp {
             && !self.kept_running()
     }
 
+    /// Whether the take is behind on its saves: its folder gone, or the last
+    /// write into it failed, so its sound or its results aren't all there.
+    pub(super) fn take_lags(&self) -> bool {
+        self.saved_copy_gone() || self.bench.keeping.stream_wait.is_some()
+    }
+
+    /// Whether a take recording into its folder couldn't be written, all its
+    /// sound still here, and is tried again in a minute.
+    pub(super) fn save_waits(&self) -> bool {
+        self.bench.keeping.stream_wait.is_some() && self.streams() && self.saved_hours_reachable()
+    }
+
     /// A save the user asked for being written: one of a take recording
     /// into its folder as it goes doesn't count, as it is waited for.
     pub(super) fn saving_asked(&self) -> bool {
@@ -667,6 +680,7 @@ impl TimegrapherApp {
                 position,
                 start_s,
                 end_s,
+                file: None,
             })
             .collect()
     }
@@ -734,6 +748,9 @@ impl TimegrapherApp {
         };
         match saved {
             Ok(file) => {
+                if positions.is_some() {
+                    self.keep_settle_set(&path);
+                }
                 self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
                 self.bench.take.opened_positions = Some(self.positions_now());
                 self.bench.take.file_marks = marks_in(&path);
@@ -813,6 +830,17 @@ impl TimegrapherApp {
         }
     }
 
+    /// Keep a Settle set anew with the take at `path`, its positions saved.
+    /// No reading rests on it, so a `session.json` that can't be read or
+    /// written is left as it is, which goes to the log (Felix 89 on #4018).
+    fn keep_settle_set(&self, path: &Path) {
+        let set = self.bench.session.settle_reset().zip(take_dir(path));
+        let kept = set.map(|(s, dir)| timegrapher_core::recorder::keep_settle(dir, s));
+        if let Some(Err(e)) = kept {
+            applog::warn(&format!("the take's Settle wasn't kept: {e}"));
+        }
+    }
+
     /// A new session file for `path`, a lone file or a folder with none,
     /// listing it with `masked`: what saving a take recorded here writes.
     fn new_take_file(&self, path: &Path, masked: &[[f64; 2]]) -> Result<PathBuf, String> {
@@ -887,6 +915,9 @@ impl TimegrapherApp {
         }
         if self.refuse_faulted_recording() || self.saving_busy() {
             return;
+        }
+        if self.kept_waits() {
+            return self.write_kept_again();
         }
         match self.bench.session.saved_to().and_then(|p| p.parent()) {
             Some(parent) => {
@@ -1022,9 +1053,10 @@ impl TimegrapherApp {
         let pending = match begun {
             Ok(p) => p,
             Err(e) => {
-                self.keep_cycle_results();
-                self.look_at_saved_copy();
-                return self.error(format!("Saving the recording failed: {e}"));
+                let own = (self.bench.session.saved_to()).filter(|t| t.parent() == Some(parent));
+                let into = own.unwrap_or(parent);
+                let into = into.to_path_buf();
+                return self.save_failed(streamed, &into, e.to_string());
             }
         };
         // A saved take's calibre is among the recent ones.
@@ -1145,6 +1177,7 @@ impl TimegrapherApp {
         };
         match s.thread.join() {
             Ok(Ok(copy)) => {
+                self.bench.keeping.stream_wait = None;
                 if let Some(r) = self.bench.session.recorder.as_mut() {
                     r.note_saved(&copy);
                     // Where the take is recording into, for the next start
@@ -1237,6 +1270,10 @@ impl TimegrapherApp {
                  minute.",
                 dest.display()
             ));
+        }
+        // A copy elsewhere that failed takes nothing from the take.
+        if (self.bench.session.saved_to()).is_none_or(|t| t == dest) {
+            self.bench.keeping.stream_wait = Some(Instant::now());
         }
         self.keep_cycle_results();
         self.error(format!("Saving the recording failed: {e}"))
@@ -1445,6 +1482,7 @@ impl TimegrapherApp {
                         position: self.listed_code(code)?,
                         start_s,
                         end_s,
+                        file: None,
                     })
                 })
                 .collect();
@@ -1579,6 +1617,7 @@ impl TimegrapherApp {
         // Under the take's table again (#3053).
         let notes = dir.map(note::in_folder).unwrap_or_default();
         self.bench.take.stand_notes.extend(notes);
+        self.bench.take.pending_settle_s = dir.and_then(timegrapher_core::recorder::settle_kept);
         if dir.is_some_and(timegrapher_core::set_rate::recorded_on_auto) {
             self.put_bph(None);
         }
@@ -1635,7 +1674,7 @@ impl TimegrapherApp {
         // Read again with the marks on show carried over: those are still
         // of the file as it was first opened.
         if self.bench.take.reread_with.is_none() {
-            self.bench.take.file_marks = Some(FileMarks::of(m, entries, layout));
+            self.bench.take.file_marks = Some(FileMarks::of(entries, layout));
         }
         let (out, settles) = manifest_positions(m, entries, duration_s, layout);
         // What was recorded under any painting, loaded with the positions.
@@ -2094,6 +2133,7 @@ impl TimegrapherApp {
         }
         self.bench.take.pending_recorded = None;
         self.bench.take.pending_joins.clear();
+        self.bench.take.pending_settle_s = None;
         self.bench.take.pending_ends = Default::default();
         // Masks carried with the settings stay; anything else opened
         // starts with what its session file masks.
@@ -2340,7 +2380,7 @@ impl TimegrapherApp {
         let counts = &mut self.bench.recording.counts;
         match &l {
             Live::Block(b) => counts.arrived(b.at),
-            Live::Cut => {}
+            Live::Late | Live::Cut => {}
             Live::Break(_) | Live::Dropped(_) | Live::Glitch => counts.broke(l.lost_s()),
         }
         let taken = self.take_block(l);
@@ -2356,18 +2396,18 @@ impl TimegrapherApp {
         ) else {
             return Ok(());
         };
-        // A cut ends a backlog culled after a break: a break with no time
-        // lost, said with the break before it.
+        // Late sound starts with a break of no time lost, said with the
+        // one at its end.
         let gap = l.lost_s();
         let said = match l {
             Live::Break(_) => Some(break_text(gap, false)),
             Live::Dropped(_) => Some(break_text(gap, true)),
             Live::Glitch => Some(timegrapher_core::breaks::GLITCH_TEXT.to_string()),
-            Live::Block(_) | Live::Cut => None,
+            Live::Block(_) | Live::Late | Live::Cut => None,
         };
         let b = match l {
             Live::Block(b) => b,
-            Live::Break(_) | Live::Dropped(_) | Live::Cut | Live::Glitch => {
+            Live::Break(_) | Live::Dropped(_) | Live::Late | Live::Cut | Live::Glitch => {
                 // The computer slept or the input stalled: carry on, as
                 // after a pause, with the time between out, in the same
                 // file (#2605).
@@ -2928,7 +2968,9 @@ impl TimegrapherApp {
             live.duration_s(),
             self.bench.take.position,
         );
-        self.bench.session.load_turns(&self.bench.take.masked);
+        let kept = self.bench.take.pending_settle_s.take();
+        let length_s = live.duration_s();
+        (self.bench.session).load_turns(&self.bench.take.masked, kept, length_s);
         let joins = std::mem::take(&mut self.bench.take.pending_joins);
         self.bench.session.set_joins(joins);
         self.reserve_cycle_card();
