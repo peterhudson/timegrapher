@@ -79,6 +79,9 @@ pub(super) struct Running {
     continued: Option<usize>,
     /// What the save of the last take that a step waits for holds (#3915).
     keeping: Option<session::Metadata>,
+    /// The message saying why a change to a take that is not the plan's
+    /// couldn't be saved, shown again as the next step listens (#4133).
+    pub(super) not_kept: Option<(String, bool)>,
 }
 
 impl Running {
@@ -231,6 +234,7 @@ impl TimegrapherApp {
             live_reads: None,
             continued: None,
             keeping: None,
+            not_kept: None,
             stop_ask: false,
         });
         // Started while the E-STOP holds the stand: the run opens held,
@@ -708,11 +712,19 @@ impl TimegrapherApp {
         };
         let tried = std::mem::replace(&mut r.keeping, change.clone());
         let failed = change.is_some() && change == tried;
-        if failed && !of_plan {
-            r.keeping = None;
-            return false;
+        let lost = failed || self.marks_unsaved();
+        let r = self.bench.test.plan_run.as_mut();
+        if let Some(r) = r.filter(|_| lost && !of_plan) {
+            // Let go of by the next step, so why is said again there; the
+            // next save that works is another take's (#4133).
+            r.not_kept = self.message.clone().filter(|(_, error)| *error);
+            self.bench.keeping.save_said = None;
+            if failed {
+                r.keeping = None;
+                return false;
+            }
         }
-        if of_plan && (failed || self.marks_unsaved()) {
+        if of_plan && lost {
             self.stop_plan_because(now, format!("{}\n{NOT_KEPT}", plan::words::PLAN_STOPPED));
             return true;
         }

@@ -19,6 +19,7 @@ use super::stand_drawing::{Pose, StandDrawing};
 use super::stand_find::{left_out_line, Heard, LeftOut, Mic};
 use super::*;
 use crate::settings::Tape;
+use std::collections::BTreeMap;
 use std::time::Instant;
 use timegrapher_core::capture::InputDevice;
 use timegrapher_core::stand::pairing::{self, Kept, Listed, StandId, LIST_EVERY_S};
@@ -57,6 +58,13 @@ pub(crate) struct Pairing {
     /// written back as it was. Any other is written by where it is
     /// plugged in ([`capture::kept_id`]).
     pub(super) read_mics: Vec<String>,
+    /// Where each input was plugged in when it was last listed
+    /// ([`capture::kept_id`]), by its id. One unplugged since keeps its
+    /// place (#4116).
+    pub(super) mic_ports: BTreeMap<String, String>,
+    /// The card last seen in each USB port
+    /// ([`Settings::mic_cards`](crate::settings::Settings::mic_cards)).
+    pub(super) mic_cards: BTreeMap<String, String>,
 }
 
 impl Default for Pairing {
@@ -89,7 +97,29 @@ impl Default for Pairing {
             stopped: false,
             set_up_next: Vec::new(),
             read_mics: Vec::new(),
+            mic_ports: BTreeMap::new(),
+            mic_cards: BTreeMap::new(),
         }
+    }
+}
+
+impl Pairing {
+    /// Microphone `m` as the settings keep it: as they gave it, unless
+    /// it is `sure`ly the one meant, else by where it was plugged in when last listed, even
+    /// unplugged since (#4116).
+    pub(super) fn mic_kept(&self, m: &str, sure: bool) -> String {
+        match self.mic_ports.get(m) {
+            _ if !sure && self.read_mics.iter().any(|r| r == m) => m.to_string(),
+            Some(port) => port.clone(),
+            None => recording::inputs::kept_id(m),
+        }
+    }
+
+    /// Whether the card called `m` is in another port than when it was
+    /// last listed. Asks the system for its cards, not for the inputs.
+    pub(super) fn mic_moved(&self, m: &str) -> bool {
+        let now = recording::inputs::kept_id(m);
+        now != m && self.mic_ports.get(m).is_some_and(|was| *was != now)
     }
 }
 
@@ -232,19 +262,31 @@ impl TimegrapherApp {
         with.into_iter().zip(listed.kept.iter().copied())
     }
 
+    /// Station `i`'s microphone while it is only the one the settings
+    /// gave, by its name.
+    fn mic_read(&self, i: usize) -> Option<&str> {
+        let read = |m: &&str| self.stands.pairing.read_mics.iter().any(|r| r == m);
+        self.station_mic(i)
+            .filter(|_| !self.stations[i].mic_sure)
+            .filter(read)
+    }
+
+    /// Whether station `i`'s is a USB microphone still kept by its card's
+    /// name.
+    pub(super) fn mic_by_name(&self, i: usize) -> bool {
+        self.mic_read(i)
+            .is_some_and(|m| recording::inputs::kept_id(m) != m)
+    }
+
     /// Whether station `i`'s microphone is still the one the settings kept,
     /// by a name a twin may have now (#3220).
     pub(super) fn mic_unsure(&self, i: usize) -> bool {
-        let Some(mic) = self.station_mic(i) else {
+        let Some(mic) = self.mic_read(i) else {
             return false;
         };
-        if !self.stands.pairing.read_mics.iter().any(|r| r == mic) {
-            return false;
-        }
-        let others: Vec<&str> = (0..self.stations.len())
-            .filter(|&j| j != i)
-            .filter_map(|j| self.station_mic(j))
-            .collect();
+        let kept = self.stations_kept();
+        let others = kept.iter().enumerate().filter(|&(j, _)| j != i);
+        let others: Vec<&str> = others.filter_map(|(_, s)| s.mic.as_deref()).collect();
         !capture::kept_mic_sure(&self.bench.recording.devices, mic, &others)
     }
 
@@ -297,10 +339,12 @@ impl TimegrapherApp {
 
     /// Station `i`'s microphone is surely the one it has: written by where
     /// it is plugged in from now on.
-    fn mic_sure(&mut self, i: usize) {
-        if let Some(m) = self.station_mic(i).map(str::to_string) {
-            self.stands.pairing.read_mics.retain(|r| *r != m);
-        }
+    pub(super) fn mic_sure(&mut self, i: usize) {
+        self.stations[i].mic_sure = true;
+        // Another station may still have it by its name.
+        let read = |m: &String| (0..self.stations.len()).any(|j| self.mic_read(j) == Some(m));
+        let still = self.stands.pairing.read_mics.iter().filter(|m| read(m));
+        self.stands.pairing.read_mics = still.cloned().collect();
     }
 
     /// Open the pairing screen and look for the stands.
@@ -413,13 +457,7 @@ impl TimegrapherApp {
     fn relist_inputs(&mut self) {
         self.stands.pairing.inputs_at = Some(Instant::now());
         if let Some(devices) = (self.stands.pairing.inputs)() {
-            let rec = &self.bench.recording;
-            let open = (self.bench.running()).then(|| (rec.device.clone(), rec.unplugged.clone()));
             self.inputs_listed(devices);
-            if let Some(open) = open {
-                let rec = &mut self.bench.recording;
-                (rec.device, rec.unplugged) = open;
-            }
         }
     }
 

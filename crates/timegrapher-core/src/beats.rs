@@ -667,6 +667,16 @@ pub const NO_WATCH_JITTER_FRACTION: f64 = 0.02;
 /// ([`crate::measure::no_watch_reason`]).
 pub const NOISE_DOUBT_FRACTION: f64 = 0.006;
 
+/// Timing scatter, as a fraction of the beat period, under which a watch
+/// is heard at a rate that was only guessed: on Auto, where listening
+/// never locked on at it ([`crate::stream::lock_heard_in`]). The guess is
+/// the best of many rates, so a short clip of noise can scatter less at
+/// it than at a rate asked for. Of 15,200 clips of 11 to 60 s of noise and
+/// empty stands, 326 were read as a watch, every one at a guessed rate,
+/// and 2 of those scatter under this (Norm 262 on #3894). A watch both
+/// quiet and unsteady is lost to it, until its rate is set.
+pub const GUESSED_RATE_JITTER_FRACTION: f64 = 0.0035;
+
 /// False when a regular beat was looked for and not found: the median
 /// timing scatter in the rate windows (see [`crate::timing::WindowFit`])
 /// is at or above [`NO_WATCH_JITTER_FRACTION`] of a beat, or too few beats
@@ -995,6 +1005,53 @@ pub(crate) fn drop_looking_back(
         .collect()
 }
 
+/// The typical peak of a read's `beats` at `beat` seconds each, whose
+/// qualities are still their peaks: the median, at least the least positive
+/// number. A read on after a lock (`locked`) holds a few beats, so with a
+/// quiet side the median is a loud beat's in one read and a quiet one's in
+/// the next, and the quiet beats would be good by turns. There it is the
+/// lower of the median and the mean of the medians of the two sides (Norm
+/// 268 on #4031), where both keep time: the steps between a side's own
+/// beats scatter under [`NOISE_DOUBT_FRACTION`] of the beat, and there are
+/// enough of them to tell. At twice the watch's rate one side is noise, and
+/// it must not lower the mark it is graded by: that lock was held on noise
+/// passed as good.
+fn typical_peak(beats: &[Beat], beat: f64, locked: bool) -> f32 {
+    let median = |mut peaks: Vec<f32>| median_f32(&mut peaks);
+    let all = median(beats.iter().map(|b| b.quality).collect());
+    let sides = [0, 1].map(|s| {
+        let of_side = beats.iter().filter(|b| side(b.index) == s);
+        of_side.copied().collect::<Vec<Beat>>()
+    });
+    let keeps_time = |of_side: &Vec<Beat>| {
+        let off = |w: &[Beat]| w[1].time - w[0].time - (w[1].index - w[0].index) as f64 * beat;
+        let steps: Vec<f64> = of_side.windows(2).map(off).collect();
+        steps.len() >= crate::confidence::MIN_VALUES
+            && crate::dsp::robust_sd_from_steps(&steps) < NOISE_DOUBT_FRACTION * beat
+    };
+    let typical = if locked && sides.iter().all(keeps_time) {
+        let [a, b] = sides.map(|s| median(s.iter().map(|b| b.quality).collect()));
+        all.min((a + b) / 2.0)
+    } else {
+        all
+    };
+    typical.max(f32::MIN_POSITIVE)
+}
+
+/// Where a read goes on from in its take, for [`detect_carried`].
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct ReadOn {
+    /// Where the sound starts in the take, seconds.
+    pub off: f64,
+    /// How well the typical beat before it matched the template.
+    pub level: Option<f32>,
+    /// The watch's line from an earlier read ([`Carried`]).
+    pub carried: Option<Carried>,
+    /// Whether listening reads on, a few beats at a time, with the beat it
+    /// has locked on to ([`typical_peak`]).
+    pub locked: bool,
+}
+
 /// Find every beat by correlating with a given template, on sound that
 /// follows sound already tracked, whose typical beat matched the template
 /// at `level`: returns the beats and the level to carry on to the sound
@@ -1014,9 +1071,12 @@ pub(crate) fn detect_carried(
     fs: f64,
     bph: u32,
     templates: &crate::templates::Template,
-    level: Option<f32>,
-    off: f64,
-    carried: Option<Carried>,
+    ReadOn {
+        off,
+        level,
+        carried,
+        locked,
+    }: ReadOn,
 ) -> (Vec<Beat>, Option<f32>, Option<Carried>) {
     let beat = 3600.0 / bph as f64;
     let template = &templates.shared[..];
@@ -1070,9 +1130,6 @@ pub(crate) fn detect_carried(
         period: p / fs,
         scatter: sd / fs,
     });
-    let mut q: Vec<f32> = peaks.iter().map(|p| p.1).collect();
-    let typical = median_f32(&mut q).max(f32::MIN_POSITIVE);
-
     let mut beats = Vec::with_capacity(peaks.len());
     let mut index = 0i64;
     for (k, &(t, v, ..)) in peaks.iter().enumerate() {
@@ -1082,8 +1139,12 @@ pub(crate) fn detect_carried(
         beats.push(Beat {
             index,
             time: t + pre / fs,
-            quality: v / typical,
+            quality: v,
         });
+    }
+    let typical = typical_peak(&beats, beat, locked);
+    for b in &mut beats {
+        b.quality /= typical;
     }
     keep_sides_on_one_sound(&corr, fs, typical, &mut beats);
     // A slid beat is never good ([`Slide`]), unless keeping its side on
@@ -1868,6 +1929,72 @@ fn jumps_in(beats: &[Beat]) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A read's typical peak: the median, and on after a lock the lower of
+    /// it and the mean of the two sides' medians, so no beat is graded
+    /// lower there; a read of one side only takes its median in both
+    /// (Norm 268 on #4031).
+    #[test]
+    fn a_reads_typical_peak_weighs_its_two_sides_after_a_lock() {
+        let typical = |peaks: &[(i64, f32)]| {
+            let beat = |&(index, quality): &(i64, f32)| Beat {
+                index,
+                time: index as f64 / 6.0,
+                quality,
+            };
+            let beats: Vec<Beat> = peaks.iter().map(beat).collect();
+            [true, false].map(|locked| typical_peak(&beats, 1.0 / 6.0, locked))
+        };
+        // Nine beats by turns, `a` first, then `b`.
+        let turns = |a: f32, b: f32| -> Vec<(i64, f32)> {
+            (0..9)
+                .map(|k| (k, if k % 2 == 0 { a } else { b }))
+                .collect()
+        };
+        assert_eq!(typical(&turns(4.0, 1.0)), [2.5, 4.0]);
+        assert_eq!(typical(&turns(1.0, 4.0)), [1.0, 1.0]);
+        assert_eq!(typical(&[(1, 1.0), (3, 2.0), (5, 4.0)]), [2.0, 2.0]);
+        assert_eq!(typical(&turns(0.0, 0.0)), [f32::MIN_POSITIVE; 2]);
+        // Too few of a side's beats to tell whether it keeps time.
+        assert_eq!(typical(&turns(4.0, 1.0)[..7]), [4.0, 4.0]);
+    }
+
+    /// A side that doesn't keep time is noise, as every other beat of a lock
+    /// at twice the watch's rate is, and lowers no typical peak: a watch's
+    /// quiet side does, at the same height, off the set rate too.
+    #[test]
+    fn noise_between_the_beats_is_no_quiet_side() {
+        // The quiet side up to `off` seconds off its time, at random, with
+        // every third of its beats missed, the watch 300 s/d fast.
+        let typical = |off: f64| {
+            let mut rng = crate::synth::Rng::new(7);
+            let beats: Vec<Beat> = (0..36)
+                .filter(|k| k % 6 != 5)
+                .map(|k| {
+                    let quiet = k % 2 == 1;
+                    let late = if quiet {
+                        off * (2.0 * rng.next_f64() - 1.0)
+                    } else {
+                        0.0
+                    };
+                    Beat {
+                        index: k as i64,
+                        time: k as f64 / 6.0 * (1.0 - 300.0 / 86_400.0) + late,
+                        quality: if quiet { 1.0 } else { 3.0 + (k % 4) as f32 },
+                    }
+                })
+                .chain([36, 38].map(|k| Beat {
+                    index: k,
+                    time: k as f64 / 6.0 * (1.0 - 300.0 / 86_400.0),
+                    quality: 4.0,
+                }))
+                .collect();
+            typical_peak(&beats, 1.0 / 6.0, true)
+        };
+        let heard = typical(0.001);
+        let noise = typical(0.03);
+        assert!(heard < noise, "{heard} heard, {noise} noise");
+    }
 
     /// The watch's last beat is the end of the latest run of good beats
     /// long enough to keep: stray beats after it, a short run, a gap and a

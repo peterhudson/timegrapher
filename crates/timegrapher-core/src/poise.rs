@@ -65,6 +65,17 @@ pub fn covers(points: &[Point]) -> bool {
     distinct(&gaps) >= MIN_SHOWN && gaps.iter().all(|&g| g <= MAX_STOP_GAP_DEG)
 }
 
+/// Whether `points` go evenly round the dial, so their average is the
+/// middle of their wave: no gap between neighbouring stops wider than an
+/// even share of the dial, and 2° for the stand's read-back at its two
+/// ends (Norm on #2126).
+pub fn even(points: &[Point]) -> bool {
+    let gaps = gaps(points);
+    let share = 360.0 / distinct(&gaps) as f64;
+    gaps.iter()
+        .all(|&g| g <= share + 2.0 * crate::stand::turn::READBACK_DEG)
+}
+
 /// How many distinct upright angles `points` hold: stops within the
 /// stand's read-back (`stand::turn::READBACK_DEG`, 1°) of each other
 /// count as one, so a stop read twice is one angle (math ruling on #3062,
@@ -81,7 +92,7 @@ pub fn reading_angles(readings: &[crate::session::Reading]) -> usize {
 }
 
 /// The upright readings' [`Point`]s ([`point`]), lying ones left out.
-fn reading_points(readings: &[crate::session::Reading]) -> Vec<Point> {
+pub fn reading_points(readings: &[crate::session::Reading]) -> Vec<Point> {
     readings
         .iter()
         .filter_map(|r| point(r.position, &r.measurement))
@@ -309,9 +320,13 @@ pub struct PoiseFit {
 /// length that would give that many (#1960).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ShortPool {
+    /// The readings in the noise pool: a recording's own, so the least
+    /// full one's where the stops are in more than one.
     pub values: usize,
     pub needed: usize,
     pub stops: usize,
+    /// Whether the stops are in one recording, and so share its pool.
+    pub one_take: bool,
     pub stop_s: f64,
     /// The fewest any one stop holds.
     pub fewest: usize,
@@ -334,38 +349,54 @@ impl ShortPool {
     pub fn of<'a>(
         measurements: impl IntoIterator<Item = &'a crate::session::Measurement>,
     ) -> Option<Self> {
-        use crate::confidence::{
-            rate_span_of, rate_value_count, rate_windows_for, NoPm, MIN_NOISE_VALUES, MIN_VALUES,
-        };
-        let (mut values, mut stops, mut short, mut few) = (0, 0, false, false);
-        let mut fewest = usize::MAX;
+        use crate::confidence::{rate_value_count, NoPm, MIN_NOISE_VALUES};
+        let (mut short, mut few, mut fewest) = (false, false, usize::MAX);
+        // Each stop's readings in its pool, and its times.
+        let mut held: Vec<(usize, f64, f64)> = Vec::new();
         for m in measurements {
-            values = values.max(m.confidence.map_or(0, |c| c.rate_pool_values));
-            let rate = m.confidence.map(|c| c.rate);
-            match rate.map(|r| (r.se, r.no_pm)) {
-                Some((Some(_), _)) => {}
-                Some((None, Some(NoPm::PoolShort))) => short = true,
-                Some((None, Some(NoPm::TooFew))) => few = true,
+            let c = m.confidence?;
+            match (c.rate.se, c.rate.no_pm) {
+                (Some(_), _) => {}
+                (None, Some(NoPm::PoolShort)) => short = true,
+                (None, Some(NoPm::TooFew)) => few = true,
                 _ => return None,
             }
             fewest = fewest.min(rate_value_count(m.coverage.rate.windows_used));
-            stops += 1;
+            held.push((c.rate_pool_values, m.start_s, m.end_s));
+        }
+        if !(short || few) {
+            return None;
         }
         // The pool takes every other window of the stops' windows in
         // turn, across one stop's end into the next's (Norm on #2041), so
         // its count is its own, and each stop needs the windows for its own
         // least and its share of the pool's, wherever it falls on their
-        // grid.
-        let each = rate_windows_for(MIN_VALUES)
-            .max(rate_windows_for(MIN_NOISE_VALUES).div_ceil(stops.max(1)));
-        ((short || few) && stops > 0).then(|| ShortPool {
+        // grid. The pool is a recording's own, so stops measured in
+        // recordings of their own don't fill it together. Those of one take
+        // have one count and don't overlap in time (Norm on #2963).
+        held.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let one_take = held
+            .windows(2)
+            .all(|w| w[0].0 == w[1].0 && w[0].2 <= w[1].1);
+        let values = held.iter().map(|h| h.0).min()?;
+        let stops = held.len();
+        Some(ShortPool {
             values,
             needed: MIN_NOISE_VALUES,
             stops,
-            stop_s: rate_span_of(each),
+            one_take,
+            stop_s: Self::stop_s(if one_take { stops } else { 1 }),
             fewest,
             reason: if few { NoPm::TooFew } else { NoPm::PoolShort },
         })
+    }
+
+    /// How long each stop is measured for a ± where `stops` of them are in
+    /// one recording, seconds.
+    fn stop_s(stops: usize) -> f64 {
+        use crate::confidence::{rate_span_of, rate_windows_for, MIN_NOISE_VALUES, MIN_VALUES};
+        let pool = rate_windows_for(MIN_NOISE_VALUES).div_ceil(stops);
+        rate_span_of(rate_windows_for(MIN_VALUES).max(pool))
     }
 
     /// Why there is no ±, in words (Hugh on #1960): where only the pool
@@ -374,10 +405,21 @@ impl ShortPool {
     /// holds fewer than its own least, "The 8 positions hold 16 rate
     /// readings, as few as 2 at one position. A ± needs 3 at each position
     /// and 30 in all, which 50 s measured at each position would give".
+    /// Where the stops are in more than one recording (#2963): "The
+    /// shortest recording holds 22 of the 30 rate readings a ± needs, which
+    /// 5:05 measured at each position would give, or 50 s at each in
+    /// one take".
     pub fn text(&self) -> String {
         use crate::confidence::{NoPm, MIN_VALUES};
         let length = crate::figure_text::duration_text(self.stop_s);
         let (stops, values, needed) = (self.stops, self.values, self.needed);
+        if !self.one_take && values < needed {
+            let one = crate::figure_text::duration_text(Self::stop_s(stops));
+            return format!(
+                "The shortest recording holds {values} of the {needed} rate readings a ± needs, \
+                 which {length} measured at each position would give, or {one} at each in one take"
+            );
+        }
         match self.reason {
             NoPm::TooFew => format!(
                 "The {stops} positions hold {values} rate readings, as few as {} at one \
@@ -1057,7 +1099,7 @@ impl PoiseFit {
         let rate = |t: &Term, signed| figure_with_pm(t.value, t.se, base_digits::RATE, signed);
         let w = &self.wave;
         let mut s = format!(
-            "Once-round wave over {} upright positions: {} s/d each way from the average",
+            "Once-round wave over {} upright positions: {} s/d each way",
             self.positions,
             rate(&w.size, false),
         );

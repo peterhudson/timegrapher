@@ -96,6 +96,14 @@ impl CardScope {
         (self.fault, self.failed_at) = (Some(e), Some(std::time::Instant::now()));
     }
 
+    /// Whether to open its microphone now. A failed open is tried again
+    /// every [`station_scope::RETRY_S`] while the page is open: what held
+    /// the input may have let it go (#3306).
+    fn to_open(&self) -> bool {
+        let due = |t: std::time::Instant| t.elapsed().as_secs_f64() >= station_scope::RETRY_S;
+        self.own.is_none() && self.opening.is_none() && self.failed_at.is_none_or(due)
+    }
+
     /// Take in `x` at `rate`: a scope made afresh at a new rate.
     fn hear(&mut self, rate: u32, x: &[f32], whine_on: bool) {
         if self.scope.as_ref().is_none_or(|s| s.sample_rate() != rate) {
@@ -156,6 +164,10 @@ impl TimegrapherApp {
     /// Station `i`'s card: fed by its bench while that listens, else its
     /// own microphone opened, its sound taken in.
     fn follow_scope(&mut self, i: usize) {
+        let card = self.scopes.cards[i].as_ref();
+        let card = card.filter(|c| Some(c.mic.as_str()) == self.station_mic(i));
+        let opens = !self.station_listening(i) && card.is_none_or(CardScope::to_open);
+        let query = opens.then(|| self.mic_to_open(i)).flatten();
         let Some(mic) = self.station_mic(i).map(str::to_string) else {
             self.scopes.cards[i] = None;
             return;
@@ -175,13 +187,8 @@ impl TimegrapherApp {
             (card.own, card.opening, card.fault, card.failed_at) = (None, None, None, None);
             return;
         }
-        // A failed open is tried again every RETRY_S while the page is
-        // open: what held the input may have let it go (#3306).
-        let due = card
-            .failed_at
-            .is_none_or(|t| t.elapsed().as_secs_f64() >= station_scope::RETRY_S);
-        if card.own.is_none() && card.opening.is_none() && due {
-            card.opening = Some(opener(&mic));
+        if let Some(query) = query {
+            card.opening = Some(opener(&query));
         }
         if let Some(done) = card.opening.as_ref().and_then(Away::answer) {
             card.opening = None;

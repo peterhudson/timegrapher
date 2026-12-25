@@ -3,6 +3,7 @@
 //! anew, so its table reads as the test's end reads it (#2510).
 
 use super::Test;
+use timegrapher_core::analysis::lock_rate_of;
 use timegrapher_core::clock::ClockFit;
 use timegrapher_core::stream::BeatLog;
 
@@ -25,13 +26,15 @@ impl Test {
             self.done.clear();
         }
         self.read_ppm = ppm;
+        let mut lock_rate = None;
         while self.done.len() < self.spans.len() {
             let i = self.done.len();
             let (_, from, to) = self.spans[i];
             if to > settled_s {
                 break;
             }
-            match self.reading(i, from, to, log, clock, masked) {
+            let lock_rate = *lock_rate.get_or_insert_with(|| lock_rate_of(log));
+            match self.reading(i, (from, to), (log, lock_rate), clock, masked) {
                 Some(r) => self.done.push(r),
                 None => break,
             }

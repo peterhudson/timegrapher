@@ -364,6 +364,34 @@ fn the_dial_follows_the_take_on_the_bench() {
     let _ = std::fs::remove_dir_all(&flat_base);
 }
 
+/// The Dial's dotted ring is the average, so a wave with none on its
+/// picture has no ring (#2126).
+#[test]
+fn a_wave_with_no_average_has_no_dotted_ring() {
+    let readings = super::tests::heavy_at_4h30(170.0);
+    let fit = guided::poise_fit(&readings);
+    let dots = |mean: Option<(f64, String)>| {
+        let pic = Picture {
+            points: poise_picture::points(&readings),
+            fit: fit.as_ref(),
+            mean,
+            ..eight_points()
+        };
+        let (shapes, _) = drawn_dial(&pic, DialTurn::default(), (10.0, Vec2::splat(420.0)), None);
+        shapes
+            .iter()
+            .filter(|c| match &c.shape {
+                egui::Shape::LineSegment { points: [a, b], .. } => a.distance(*b) <= 1.01,
+                _ => false,
+            })
+            .count()
+    };
+    let average = guided::poise_mean(&readings);
+    assert!(average.is_some());
+    assert!(dots(average) > 50);
+    assert_eq!(dots(None), 0);
+}
+
 /// Turned to each stop, at several sizes, a ring's number keeps the
 /// names' clear gap from every hour's name (Hugh 136: at 10H30 the outer
 /// ring's "0" sat on "6H"), and its backing never covers another number's

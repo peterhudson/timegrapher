@@ -209,20 +209,25 @@ impl LiveAnalyzer {
     /// The amplitude windows kept, read again at a lift angle changed from
     /// `old` ([`amplitude::relift`]): each stretch at one beat rate at its
     /// own watch's period, a swing being two beats of it (#2228, #3450).
-    pub(super) fn relift_windows(&mut self, old: f64, lift_deg: f64) {
+    /// Returns that swing, seconds, of the watch heard now, the last
+    /// stretch's: fitted over its every beat, so not fitted again (#3572).
+    pub(super) fn relift_windows(&mut self, old: f64, lift_deg: f64) -> Option<f64> {
         let mut stretches = self.rate_stretches();
         if stretches.is_empty() {
             let all = |b| (f64::NEG_INFINITY, f64::INFINITY, b);
             stretches.extend(self.numbered_bph().map(all));
         }
         let escapement = self.cfg.analysis.amplitude.escapement;
+        let mut last = None;
         for (from, to, bph) in stretches {
             let a = self.beats.partition_point(|b| b.time < from);
             let z = self.beats.partition_point(|b| b.time < to);
             let osc_period_s = 2.0 * crate::timing::own_beat_period_s(&self.beats[a..z], bph);
             let wins = self.windows_in((from, to));
             amplitude::relift(&mut self.amp[wins], osc_period_s, old, lift_deg, escapement);
+            last = Some(osc_period_s);
         }
+        last
     }
 
     /// The amplitude windows of the stretch at one beat rate `from` to `to`

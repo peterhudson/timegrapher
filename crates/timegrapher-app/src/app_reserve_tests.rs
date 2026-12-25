@@ -4306,6 +4306,50 @@ fn a_quit_while_a_test_runs_keeps_its_run() {
     }
 }
 
+/// #4131: a test with no watch picked, saved in a folder of the user's while
+/// it runs, as Save… at the quit question does, has its run in that take
+/// once the app has quit. A quit without saving more than 5 s heard since
+/// leaves the take as it was. A lift angle set since and not saved leaves
+/// the run read on the one saved (Vernon 407 on #4147).
+#[test]
+fn a_test_saved_at_the_quit_question_keeps_its_run() {
+    let mut saved_deg = None;
+    for (since, lift) in [(0, None), (2, None), (12, None), (0, Some(44.0))] {
+        let (mut app, base, tx) = reserve_listening(&format!("asked-{since}-{lift:?}"), |a| {
+            a.watches_view.watch_open = None;
+        });
+        let folder = base.join("mine");
+        std::fs::create_dir_all(&folder).unwrap();
+        app.save_into(&folder);
+        app.wait_for_save();
+        let take = app.bench.session.saved_to().expect("saved").to_path_buf();
+        assert!(app.reserve_running() && !app.needs_save_confirmation());
+        assert!(power_reserve::read_in(&take).unwrap().is_none());
+        if since > 0 {
+            hear(&mut app, &tx, &vec![0.001; since * 48_000], None);
+            let t = Instant::now();
+            while app.unsaved_s() < since as f64 - 0.1 {
+                assert!(t.elapsed().as_secs() < 60, "{} s", app.unsaved_s());
+                app.poll_for(std::time::Duration::from_millis(200));
+            }
+        }
+        if let Some(deg) = lift {
+            app.set_lift(deg);
+        }
+        assert_eq!(app.needs_save_confirmation(), since > 5 || lift.is_some());
+        app.bench_exit(true);
+        let run = power_reserve::read_in(&take).unwrap();
+        let kept = run.as_ref().is_some_and(|r| r.run_s > 55.0);
+        assert_eq!(kept, since <= 5, "{since}");
+        if since == 0 {
+            let deg = run.unwrap().hours[0].amplitude_deg.expect("an amplitude");
+            assert!((deg - *saved_deg.get_or_insert(deg)).abs() < 0.01, "{deg}");
+        }
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 /// The run a long take shows, never a Power Reserve Test's, isn't kept beside
 /// its sound at a quit (Vernon 407 on #4114).
 #[test]

@@ -2024,3 +2024,42 @@ fn the_title_menu_takes_the_rates_by_the_rows_room() {
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// In a test with no watch picked, the Calibre card's title is No Watch,
+/// as the status bar says No watch picked: a test is no Quick Listen
+/// (#2127). Set up, running and waiting to be kept; then, the test left,
+/// Quick Listen's own title again.
+#[test]
+fn a_test_with_no_watch_is_not_titled_quick_listen() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let ctx = themed();
+    let title = |app: &mut TimegrapherApp| {
+        let mut text = String::new();
+        for _ in 0..2 {
+            text = painted_text(&ctx.run(screen(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.watch_line(ui, &[]));
+            }));
+        }
+        let line = text.lines().find(|l| l.ends_with('⏷'));
+        line.unwrap_or_default().to_string()
+    };
+    let quick = format!("{NO_WATCH} ⏷");
+    assert_eq!(title(&mut app), quick);
+    app.new_take(NewTake::Positions, true);
+    assert!(app.ready_test().is_some());
+    assert_eq!(title(&mut app), "No Watch ⏷", "set up");
+    app.leave_ready_test();
+    assert_eq!(title(&mut app), quick, "left");
+    let base = std::env::temp_dir().join(format!("otg-test-title-{}", std::process::id()));
+    app.reset_session(48000, "a test".into());
+    app.bench.session.listen();
+    let _tx = super::tests::queued_capture(&mut app, &base);
+    app.bench.test.guided = Some(guided::Test::new());
+    assert!(app.test_listening());
+    assert_eq!(title(&mut app), "No Watch ⏷", "running");
+    let _ = app.bench.session.stop(0.0);
+    app.bench.test.test_keep = Some(TestKeep::Positions);
+    assert_eq!(title(&mut app), "No Watch ⏷", "asked to be kept");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}

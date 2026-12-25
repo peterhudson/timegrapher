@@ -2,7 +2,7 @@
 //! changed in it over what the other has saved since, so that neither
 //! wipes the other's. Of two changes to one setting, the last saved wins.
 
-use crate::settings::{self, Settings, Whole, LAYOUT_KEYS};
+use crate::settings::{self, Settings, Whole, CARDS_KEY, LAYOUT_KEYS};
 use serde_json::Value;
 use std::path::Path;
 
@@ -123,7 +123,10 @@ fn changed_over(mut theirs: Whole, was: &Whole, ours: &Whole) -> Whole {
         match ours.get(k) {
             Some(v) if whole => theirs.insert(k.clone(), v.clone()),
             Some(v) if differs(k) => {
-                let v = merged(theirs.get(k), was.get(k), v);
+                let v = match k == CARDS_KEY {
+                    true => cards_over(theirs.get(k), was.get(k), v),
+                    false => merged(theirs.get(k), was.get(k), v),
+                };
                 theirs.insert(k.clone(), v)
             }
             None if whole || differs(k) => theirs.remove(k),
@@ -131,6 +134,13 @@ fn changed_over(mut theirs: Whole, was: &Whole, ours: &Whole) -> Whole {
         };
     }
     theirs
+}
+
+/// The card in each USB port, kept port by port; none is written where no
+/// port has one.
+fn cards_over(theirs: Option<&Value>, was: Option<&Value>, ours: &Value) -> Value {
+    let ports = |v: Option<&Value>| v.and_then(Value::as_object).cloned().unwrap_or_default();
+    changed_over(ports(theirs), &ports(was), &ports(Some(ours))).into()
 }
 
 /// The stations, each with what was changed in it here. One added in
@@ -155,7 +165,12 @@ fn stations_over(
             (_, Some(w), Some(o)) if another(o, w) => Some(o.clone()),
             (Some(t), Some(w), _) if another(t, w) => Some(t.clone()),
             (Some(t), Some(w), Some(o)) => {
-                let merged = changed_over(value(t)?, &value(w)?, &value(o)?);
+                let mut merged = changed_over(value(t)?, &value(w)?, &value(o)?);
+                // Its bench's panes, as the first station's in [`over`].
+                if let (Some(t), Some(w), Some(o)) = (&t.panes, &w.panes, &o.panes) {
+                    let panes = changed_over(value(t)?, &value(w)?, &value(o)?);
+                    merged.insert("panes".into(), panes.into());
+                }
                 serde_json::from_value(merged.into()).ok()
             }
             (t, _, o) => t.or(o).cloned(),
@@ -298,6 +313,41 @@ mod tests {
             k.steady_info_set,
             [(View::Periods, true), (View::Cycle, true)]
         );
+        let _ = std::fs::remove_dir_all(f.parent().unwrap());
+    }
+
+    /// So are those of a second station's bench, and the card last seen in
+    /// each USB port (Felix 92 on #4129): one new in each copy, with none
+    /// before, and one changed.
+    #[test]
+    fn a_second_stations_switches_and_each_ports_card_are_kept() {
+        let f = file("ports");
+        let mut a = Copy::opened(&f);
+        let second = Station {
+            panes: Some(a.s.view.clone()),
+            ..Station::named(2)
+        };
+        a.s.put_stations(vec![Station::default(), second]);
+        a.save();
+        let [mut a, mut b] = [(); 2].map(|()| Copy::opened(&f));
+        let panes = |c: &mut Copy| c.s.stations[1].panes.clone().unwrap();
+        let (mut one, mut two) = (panes(&mut a), panes(&mut b));
+        let was = (one.reserve_info, one.positions_info);
+        one.reserve_info = !was.0;
+        a.s.stations[1].panes = Some(one);
+        a.s.mic_cards = [("usb:1-1".into(), "A".into())].into();
+        a.save();
+        two.positions_info = !was.1;
+        b.s.stations[1].panes = Some(two);
+        b.s.mic_cards = [("usb:1-2".into(), "B".into())].into();
+        b.save();
+        a.s.mic_cards.insert("usb:1-1".into(), "C".into());
+        a.save();
+        let k = kept(&f);
+        let panes = k.stations[1].panes.as_ref().unwrap();
+        assert_eq!((panes.reserve_info, panes.positions_info), (!was.0, !was.1));
+        let cards = [("usb:1-1", "C"), ("usb:1-2", "B")];
+        assert_eq!(k.mic_cards, cards.map(|(p, c)| (p.into(), c.into())).into());
         let _ = std::fs::remove_dir_all(f.parent().unwrap());
     }
 
