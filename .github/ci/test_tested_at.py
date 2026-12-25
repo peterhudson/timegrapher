@@ -124,6 +124,8 @@ class JobNames(unittest.TestCase):
         parts = [json.loads(p) for p in re.search(
             r"os: \[macos-latest\]\n +part: \$\{\{ fromJSON\(github\.event_name == 'pull_request' "
             r"&& '(.*?)' \|\| '(.*?)'\) \}\}\n", WORKFLOW).groups()]
+        job = WORKFLOW.split("\n  test-macos:\n", 1)[1]
+        self.assertTrue(job.startswith("    name: test (${{ matrix.os }} ${{ matrix.part }})\n"))
         self.assertEqual([tuple(f"test (macos-latest {p})" for p in ps) for ps in parts],
                          [PULL_REQUEST_MACOS_JOBS, MACOS_JOBS])
 
