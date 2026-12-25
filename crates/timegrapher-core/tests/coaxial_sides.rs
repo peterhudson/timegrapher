@@ -454,6 +454,13 @@ fn a_co_axial_reads_the_same_wherever_it_starts() {
         let log = analyze_samples(x, a.sample_rate, &c);
         let m = timegrapher_core::session::measure(&log, None, 20.0 - from, 50.0 - from);
         assert!(m.amplitude_deg.is_some(), "from {from} s: no amplitude");
+        // A take of 30 s has it too (Norm on #4148).
+        let short = analyze_samples(&x[..(30.0 * fs) as usize], a.sample_rate, &c);
+        let m30 = timegrapher_core::session::measure(&short, None, 0.0, 30.0);
+        assert!(
+            m30.amplitude_deg.is_some(),
+            "30 s from {from} s: no amplitude"
+        );
         // The side a take starts on is its even one, so only the size of
         // the beat error is the same.
         (

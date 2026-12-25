@@ -15,8 +15,9 @@
 //! A lever is read with the shared template alone.
 
 use crate::beats::{
-    detect_carried, drop_looking_back, drop_offset, median_template, median_window, track_peaks,
-    Beat, DROP_BLOCK_S, DROP_SHARE, PASS1_GATE_S, POST_S, PRE_S, SIDE_SOUND_GAP_S,
+    detect_carried, drop_looking_back, drop_offset, median_template, median_window,
+    side_drop_offset, track_peaks, Beat, DROP_BLOCK_S, PASS1_GATE_S, POST_S, PRE_S,
+    SIDE_SOUND_GAP_S,
 };
 use crate::dsp::{correlate, parabolic};
 use crate::escapement::Escapement;
@@ -37,6 +38,13 @@ pub const SIDE_REACH_S: f64 = 0.005;
 /// at a lever's share, 0.6 ([`crate::beats::DROP_SHARE`]), where the sound
 /// starts decided which of the two was the drop (Norm on #2616).
 pub(crate) const SIDE_DROP_SHARE: f32 = 0.5;
+
+/// How far the sound must fall before a co-axial side's last sound, as a
+/// share of it, where its highest would else be found alone
+/// ([`side_drop_offset`]): it falls to 0.37 to 0.62 on the 8500's Tock, and
+/// at a lever's 0.5 ([`crate::beats`]) nine minutes of a take had no
+/// amplitude (Norm on #4148).
+pub(crate) const SIDE_ALONE_DIP: f32 = 0.65;
 
 /// The most times a side's beats are put on their own template's match
 /// before it is taken as it is ([`lined_up`]).
@@ -286,7 +294,7 @@ fn on_the_drop(
     let picked = (times.len() >= 3)
         .then(|| median_window(env, fs, &times, PRE_S, PRE_S))
         .flatten()
-        .and_then(|wide| drop_offset(&wide, fs, origin, DROP_SHARE));
+        .and_then(|wide| drop_offset(&wide, fs, origin));
     let groups = picked.map_or(Vec::new(), |d| {
         drop_looking_back(env, fs, &times, d, osc_period_s)
     });
@@ -339,7 +347,7 @@ pub fn side_templates(env: &[f32], fs: f64, beats: &[Beat]) -> Option<Sides> {
 /// (#2616, #3833), so they are lined up first: each put where the template
 /// cut from them all matches it best, and it cut again, until no beat
 /// moves. The drop is then read once, on that sharp template
-/// ([`SIDE_DROP_SHARE`]).
+/// ([`side_drop_offset`]).
 fn lined_up(env: &[f32], fs: f64, times: Vec<f64>) -> Option<Vec<f32>> {
     let step = (times.len() / SIDE_TEMPLATE_MAX).max(1);
     let mut times: Vec<f64> = times.into_iter().step_by(step).collect();
@@ -360,7 +368,7 @@ fn lined_up(env: &[f32], fs: f64, times: Vec<f64>) -> Option<Vec<f32>> {
     }
     let wide = median_window(env, fs, &times, PRE_S, PRE_S)?;
     let origin = (PRE_S * fs).round() as usize;
-    let drop = drop_offset(&wide, fs, origin, SIDE_DROP_SHARE)?;
+    let drop = side_drop_offset(&wide, fs, origin)?;
     times.iter_mut().for_each(|t| *t += drop);
     median_template(env, fs, &times)
 }
@@ -474,6 +482,43 @@ mod tests {
             .filter(|(b, w)| (b.time - **w).abs() > 1e-6)
             .count();
         assert_eq!(moved, 0);
+    }
+
+    /// A co-axial side's drop is its last sound where the sound before it
+    /// falls to 0.6 of it, as on the 8500's Tock, but only if it has no
+    /// other: the 3861's two sounds are apart, and a third as loud 2.2 ms
+    /// after them is not the drop (Norm on #4148).
+    #[test]
+    fn a_sides_lone_sound_is_looked_at_again_and_two_are_not() {
+        let fs = 48_000.0;
+        let origin = (PRE_S * fs).round() as usize;
+        // Sounds at (ms from the origin, height), and the level between two.
+        let drop = |sounds: &[(f64, f32)], (from, to, level): (f64, f64, f32)| {
+            let ms = |i: usize| (i as f64 - origin as f64) / fs * 1e3;
+            let t: Vec<f32> = (0..2 * origin)
+                .map(|i| {
+                    let bumps = sounds.iter().map(|&(at, h)| {
+                        let x = ((ms(i) - at) / 0.2) as f32;
+                        h * (-0.5 * x * x).exp()
+                    });
+                    let between = if ms(i) > from && ms(i) < to {
+                        level
+                    } else {
+                        0.0
+                    };
+                    bumps.fold(between, f32::max)
+                })
+                .collect();
+            side_drop_offset(&t, fs, origin).unwrap() * 1e3
+        };
+        let tock = drop(&[(0.0, 1.0), (2.3, 0.7)], (0.0, 2.3, 0.42));
+        assert!((tock - 2.3).abs() < 0.05, "{tock} ms");
+        // The higher of the two first, and last.
+        for (a, b) in [(1.0, 0.8), (0.8, 1.0)] {
+            let sounds = [(-2.5, a), (0.0, b), (2.2, 0.6)];
+            let at = drop(&sounds, (0.0, 2.2, 0.36));
+            assert!(at.abs() < 0.05, "{at} ms with {a} and {b}");
+        }
     }
 
     /// A co-axial's beats found on either of a side's last two sounds,
