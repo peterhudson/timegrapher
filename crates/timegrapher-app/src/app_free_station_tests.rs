@@ -2004,3 +2004,67 @@ fn the_card_saves_to_the_watch_only_what_is_picked() {
     assert_eq!(watch(&app), (Some(48.0), Some(18_000)));
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A lift angle picked on an opened take isn't written to it while its
+/// sound is being removed, the Watches folder is moved, or this copy can
+/// only read that: the status bar says why.
+#[test]
+fn a_lift_picked_is_not_written_to_a_take_that_cant_be_saved_into() {
+    let (mut app, base) = two("lift-refused");
+    let take = base.join("Timegrapher Data/Pepsi/takes/old one");
+    drop(super::tests::opened_recording(
+        &take,
+        "take_part01-001.wav",
+        10.0,
+    ));
+    let entry = "[[recording]]\nfile = \"take_part01-001.wav\"\nposition = \"DU\"\n";
+    std::fs::write(take.join("session.toml"), entry).unwrap();
+    app.scan_library();
+    app.open_recording(&take, false);
+    while app.bench.recording.batch.is_some() {
+        app.poll();
+    }
+    let file = || std::fs::read_to_string(take.join("session.toml")).unwrap();
+    let was = file();
+    let refused = |app: &mut TimegrapherApp, lift: f64, why: &str| {
+        app.pick_lift(lift);
+        assert_eq!(file(), was, "{why}");
+        let said = app.message.as_ref().map(|(m, _)| m.clone());
+        assert!(said.is_some_and(|m| m.contains(why)), "{why}");
+    };
+    app.bench.keeping.take_keep = Some((
+        take.clone(),
+        String::new(),
+        AnalysisSave {
+            rx: std::sync::mpsc::channel().1,
+            progress: Default::default(),
+            cancel: Default::default(),
+            total_s: 1.0,
+        },
+    ));
+    refused(&mut app, 44.0, "being removed");
+    app.bench.keeping.take_keep = None;
+    let (_tx, rx) = std::sync::mpsc::channel();
+    app.library_moving = Some((base.clone(), rx));
+    refused(&mut app, 45.0, super::library_folder::MOVING_NOW);
+    app.library_moving = None;
+    // The card keeps its lift, so the same one can be picked again.
+    assert_eq!(app.bench.take.lift_deg, DEFAULT_LIFT_DEG);
+    let read_only = |app: &mut TimegrapherApp, why: Option<&str>| match &mut app.library {
+        Ok(Some(l)) => l.read_only = why.map(String::from),
+        _ => panic!("a library"),
+    };
+    read_only(&mut app, Some("Another copy has it open"));
+    refused(&mut app, 46.0, "Another copy has it open");
+    read_only(&mut app, None);
+    // Written, and the Watches list read again: the take's file grew.
+    let bytes = |app: &TimegrapherApp| {
+        app.library.as_ref().unwrap().as_ref().unwrap().watches[0].takes[0].bytes
+    };
+    let before = bytes(&app);
+    app.pick_lift(47.0);
+    assert!(file().contains("lift = 47.0"), "{}", file());
+    let grew = (file().len() - was.len()) as u64;
+    assert_eq!(bytes(&app), before + grew);
+    let _ = std::fs::remove_dir_all(&base);
+}

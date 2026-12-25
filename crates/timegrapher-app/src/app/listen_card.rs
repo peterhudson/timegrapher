@@ -1309,10 +1309,7 @@ impl TimegrapherApp {
     /// (#4200).
     pub(super) fn pick_bph(&mut self, bph: Option<u32>) {
         self.change_bph(bph);
-        // A take that can't be read at another keeps its own.
-        if self.bench.take.bph == bph {
-            self.save_to_watch(|w| w.bph = bph);
-        }
+        self.save_to_watch(|w| w.bph = bph);
     }
 
     /// What the card sets saved to the watch picked by `set`, when it is
@@ -1803,6 +1800,9 @@ impl TimegrapherApp {
     /// kept in the session file of a take opened from the Watches folder
     /// (#4190).
     pub(super) fn pick_lift(&mut self, lift: f64) {
+        if self.lift_waits() {
+            return;
+        }
         self.set_lift(lift);
         self.save_to_watch(|w| w.lift = Some(lift));
         self.keep_lift_in_take();
