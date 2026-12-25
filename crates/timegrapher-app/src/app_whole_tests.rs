@@ -2606,7 +2606,7 @@ fn a_whole_take_out_of_range_says_why_in_the_amplitude_hover() {
                  52°, on the Calibre card.\n\n± 1° is one standard error (0.08, rounded up). It \
                  comes from at least 30 readings of 2 s each: those in this average, or if it has \
                  fewer, the 30 nearest in this take.\n\nWhole take over 1:00, no amplitude: at a \
-                 lift angle of 52°, 19 sides in 14 windows read outside 74° to 380°, and no \
+                 lift angle of 52°, 19 sides in 14 windows were outside 74° to 380°, and no \
                  window read both sides inside it. Every amplitude is worked out from the lift \
                  angle.";
     assert!(hover.ends_with(&format!("\n{whole}")), "{hover}");

@@ -937,10 +937,11 @@ fn out_of_range_text(c: OutOfRange, lift_deg: Option<f64>) -> String {
         }
     };
     format!(
-        "No amplitude: at {at}, {sides} side{} in {windows} window{} read outside {}, and \
+        "No amplitude: at {at}, {sides} side{} in {windows} window{} {} outside {}, and \
          {both}. Every amplitude is worked out from the lift angle.",
         plural(c.sides),
         plural(c.windows),
+        if c.sides == 1 { "was" } else { "were" },
         amplitude_range_words(lift_deg),
         sides = c.sides,
         windows = c.windows,
@@ -1039,7 +1040,9 @@ pub fn no_amplitude_why(
 /// ([`no_amplitude_why`]): a reader with a window-share floor states it
 /// again by its own figure after the assessment's, so one replaces the
 /// other. [`Caveat::UnlockTooFaint`] counts the sides withheld as faint
-/// too, so it takes the place of [`Caveat::FaintSidesWithheld`] (#2822).
+/// too, so it takes the place of [`Caveat::FaintSidesWithheld`] (#2822),
+/// which stands beside a figure read from other windows, as a live one from
+/// its last minute (Vernon 416 on #4198).
 pub fn say_no_amplitude_why(caveats: &mut Vec<Caveat>, c: Option<Caveat>) {
     let faint = matches!(c, Some(Caveat::UnlockTooFaint(_)));
     caveats.retain(|c| match c {
@@ -1292,10 +1295,10 @@ pub enum Caveat {
     /// while their edges still count for the unlock beat error.
     DropNotApart { sides: usize, windows: usize },
     /// The reading gives no amplitude, and `sides` window sides, in
-    /// `windows` windows, had their edges found but read outside
+    /// `windows` windows, were outside
     /// [`crate::amplitude::min_amplitude_deg`] to
     /// [`crate::amplitude::MAX_AMPLITUDE_DEG`] at the lift angle in use
-    /// ([`crate::amplitude::side_deg`]): why the amplitude is missing, as
+    /// ([`crate::amplitude::AmplitudeWindow::out_of_range`]): why the amplitude is missing, as
     /// on a co-axial read at a Swiss lever's lift (#2578). `two_sided` of
     /// the `windows_in_span` windows read both sides inside it: none, or too few for a
     /// figure.
@@ -2140,7 +2143,11 @@ pub fn assess_in(
     if c.watch_heard {
         let any = amplitude_windows.iter().any(|w| w.mean().is_some());
         let n = amplitude_windows.len();
-        say_no_amplitude_why(&mut caveats, no_amplitude_why(amplitude_windows, any, n));
+        // Beside the faint sides withheld: the reader's own figure may be
+        // given yet, from other windows ([`say_no_amplitude_why`]).
+        if let Some(c) = no_amplitude_why(amplitude_windows, any, n) {
+            add(&mut caveats, c);
+        }
     }
     let confidence = c.watch_heard.then(|| Confidence {
         rate_pool_values: confidence::rate_pool_values(take.rate),

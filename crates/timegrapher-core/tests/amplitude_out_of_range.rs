@@ -117,7 +117,7 @@ fn the_caveat_names_the_range_and_the_lift() {
     assert_eq!(
         c.long(Some(52.0)).as_deref(),
         Some(
-            "No amplitude: at a lift angle of 52°, 2 sides in 1 window read outside 74° to \
+            "No amplitude: at a lift angle of 52°, 2 sides in 1 window were outside 74° to \
              380°, and no window read both sides inside it. Every amplitude is worked out \
              from the lift angle."
         )
@@ -125,10 +125,21 @@ fn the_caveat_names_the_range_and_the_lift() {
     assert_eq!(
         c.long(None).as_deref(),
         Some(
-            "No amplitude: at the lift angle used, 2 sides in 1 window read outside 100° × \
+            "No amplitude: at the lift angle used, 2 sides in 1 window were outside 100° × \
              lift / 70 to 380°, and no window read both sides inside it. Every amplitude is \
              worked out from the lift angle."
         )
+    );
+    let one = Caveat::AmplitudeOutOfRange(OutOfRange {
+        sides: 1,
+        windows: 1,
+        two_sided: 0,
+        windows_in_span: 1,
+    });
+    let one = one.long(Some(52.0)).unwrap();
+    assert!(
+        one.contains("1 side in 1 window was outside 74° to 380°"),
+        "{one}"
     );
     // A few windows read both sides, under the floor (Norm 60, Hugh 67 on
     // #2625).
@@ -141,7 +152,7 @@ fn the_caveat_names_the_range_and_the_lift() {
     assert_eq!(
         few.long(Some(48.0)).as_deref(),
         Some(
-            "No amplitude: at a lift angle of 48°, 406 sides in 300 windows read outside \
+            "No amplitude: at a lift angle of 48°, 406 sides in 300 windows were outside \
              69° to 380°, and only 15 of 319 windows read both sides inside it, under the \
              10% an amplitude needs. Every amplitude is worked out from the lift angle."
         )
@@ -404,7 +415,8 @@ fn as_many_faint_sides_as_out_of_range_ones_blame_the_sound() {
         watch_heard: true,
         ..Default::default()
     };
-    let caveats = measure::assess(&[], &[&faint], &heard).caveats;
+    let mut caveats = measure::assess(&[], &[&faint], &heard).caveats;
+    measure::say_no_amplitude_why(&mut caveats, why(&[&faint]));
     let of_sides = |c: &&Caveat| {
         matches!(
             c,
@@ -413,6 +425,32 @@ fn as_many_faint_sides_as_out_of_range_ones_blame_the_sound() {
     };
     let said: Vec<_> = caveats.iter().filter(of_sides).collect();
     assert!(matches!(said[..], [Caveat::UnlockTooFaint(_)]), "{said:?}");
+}
+
+/// Where the last 10 s are too faint and the amplitude is read from the
+/// minute instead, those faint sides are still said: the figure is given,
+/// so nothing takes their caveat's place (Vernon 416 on #4198).
+#[test]
+fn a_figure_from_the_minute_still_names_its_faint_sides() {
+    let cfg = SynthConfig {
+        duration_s: 90.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    let mut log = analyze_samples(&audio.samples, cfg.sample_rate, &StreamConfig::default());
+    for w in &mut log.amplitude_windows {
+        if w.end_s > 79.0 {
+            (w.even_deg, w.odd_deg, w.beat_error_unlock_ms) = (None, None, None);
+            (w.even_unlock_ms, w.odd_unlock_ms) = (None, None);
+            w.edit_extra(|x| x.faint_withheld = [true; 2]);
+        }
+    }
+    let r = LiveAnalyzer::from_log(log, LiveConfig::default()).reading_at(90.0, 10.0);
+    assert!(r.amplitude_deg.is_some(), "{r:?}");
+    let faint = |c: &Caveat| matches!(c, Caveat::FaintSidesWithheld { .. });
+    assert!(r.caveats.iter().any(faint), "{:?}", r.caveats);
+    let blank = |c: &Caveat| matches!(c, Caveat::UnlockTooFaint(_));
+    assert!(!r.caveats.iter().any(blank), "{:?}", r.caveats);
 }
 
 /// Its JSON code and Hugh 108's words.
@@ -494,4 +532,33 @@ fn a_quiet_watch_in_range_is_too_faint_not_out_of_range() {
         }
     }
     assert!(heard > 10, "{heard} readings with a watch heard");
+}
+
+/// A quiet watch swinging under the unlock search's reach is out of range
+/// live for as long as it is listened to, as its saved take is: past the
+/// first minute a pass holds too few beats to show it (Walter 303 on
+/// #4198). One in range, as quiet, is never said to be out of range.
+#[test]
+fn a_quiet_watch_under_the_reach_stays_out_of_range_live() {
+    for (deg, snr_db, out) in [(65.0, 16.0, true), (65.0, 20.0, true), (280.0, 14.0, false)] {
+        let cfg = SynthConfig {
+            duration_s: 200.0,
+            snr_db,
+            ..Default::default()
+        };
+        let audio = generate(&cfg, |_| deg, |_| 0.0);
+        let mut live = LiveAnalyzer::new(cfg.sample_rate, LiveConfig::default());
+        let mut read = 0;
+        for (s, sound) in audio.samples.chunks(cfg.sample_rate as usize).enumerate() {
+            live.push(sound);
+            let r = live.reading(60.0);
+            if s < 30 || r.amplitude_deg.is_some() || r.listening.is_some() {
+                continue;
+            }
+            let said = !out_of_range(&r.caveats).is_empty();
+            assert_eq!(said, out, "{deg}° at {snr_db} dB, {s} s: {:?}", r.caveats);
+            read += 1;
+        }
+        assert!(read > 150, "{deg}°: {read} readings with no amplitude");
+    }
 }
