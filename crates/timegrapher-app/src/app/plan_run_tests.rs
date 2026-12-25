@@ -269,6 +269,26 @@ fn hear_silence(
     }
 }
 
+/// Every step's take counts its hours from the wind Start Plan set, though
+/// the watch's own is set elsewhere while the plan runs (#4187).
+#[test]
+fn a_plans_steps_keep_its_wind_when_the_watch_is_wound_elsewhere() {
+    let mut b = bench("wound-elsewhere", &[four_steps()]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the first test began", |a| a.guided_running());
+    let mut w = b.app.open_watch().unwrap().watch.clone();
+    w.full_wind = Some("2026-12-10T10:00:00.000Z".into());
+    let Ok(Some(lib)) = &mut b.app.library else {
+        panic!("a library");
+    };
+    lib.update(&w).unwrap();
+    assert_eq!(b.app.wound_unix(), Some(T0 + H));
+    assert_eq!(b.app.take_wound(), Some(T0));
+    b.end_test(0, T0 + 600.0);
+    b.until(T0 + 600.0, "the poise test began", |a| a.guided_running());
+    assert_eq!(b.app.take_wound(), Some(T0), "the next step's");
+}
+
 /// The headless run (#3062 spec, "Tests asked for"; A4's row in the plan):
 /// each step in turn, each its own take naming the run and the step, the
 /// stand turning the watch for each, the hold listening only once the
@@ -4843,7 +4863,7 @@ fn a_quit_called_off_doesnt_close_the_app_later() {
 #[test]
 fn quitting_closes_though_the_plans_stop_cant_be_written() {
     let mut b = waiting_a_day("quit-unwritten");
-    std::fs::rename(&b.watch_dir, b.base.join("unplugged")).unwrap();
+    timegrapher_core::recorder::rename_settled(&b.watch_dir, &b.base.join("unplugged")).unwrap();
     let cancel = [egui::ViewportCommand::CancelClose];
     assert_eq!(quit_frame(&mut b.app, true, "").0, cancel);
     b.app.stop_plan();
@@ -5258,6 +5278,7 @@ fn a_cycles_kept_visits_read_as_its_run_on_no_clock() {
     b.app.bench.recording.clock = Some(clockstore::DeviceClock {
         device: "syn".into(),
         id: None,
+        port: None,
         ppm: 50.0,
         ppm_sd: None,
         span_s: 600.0,

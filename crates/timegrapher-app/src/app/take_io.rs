@@ -91,6 +91,7 @@ impl TimegrapherApp {
     pub(super) fn clear_trends(&mut self) {
         self.bench.results.strip_points = None;
         self.bench.results.trend.clear();
+        self.bench.results.trend_run += 1;
         self.bench.results.trend_read_to = None;
     }
 
@@ -123,6 +124,7 @@ impl TimegrapherApp {
                 .with_figures_as_file()
                 .finding_whine(),
         );
+        self.take_gets_wind();
         self.bench.recording.take_no += 1;
         self.bench.recording.live_usb = Some(live_usb::LiveUsb::new(sample_rate));
         self.bench.recording.source_label = label;
@@ -172,6 +174,7 @@ impl TimegrapherApp {
     fn read_afresh(&mut self) {
         self.bench.session.analyse();
         (self.bench.recording.live, self.bench.recording.live_usb) = (None, None);
+        self.take_wind_goes();
         // A take opened has its own positions: a pick held for the next
         // take goes (Vernon 348 on #3263).
         self.bench.take.next_position = None;
@@ -227,6 +230,7 @@ impl TimegrapherApp {
             Ok(s) => s,
             Err(e) => return self.error(format!("Can't load the input's clock correction: {e}")),
         };
+        clocks.left_out.iter().for_each(|why| applog::warn(why));
         self.ensure_devices();
         self.stop();
         if let Some(s) = self.bench.take.mic_setup.take() {
@@ -532,6 +536,7 @@ impl TimegrapherApp {
         self.let_go_of_sound();
         self.bench.session.clear();
         self.bench.recording.live = None;
+        self.take_wind_goes();
         self.bench.recording.take_no += 1;
         // The position picked after Stop is the new take's.
         if let Some(p) = self.bench.take.next_position.take() {
@@ -768,7 +773,11 @@ impl TimegrapherApp {
                 false => "this take couldn't be read again, so it isn't on show. Open it again.",
             }
         });
-        if let Some(why) = reading.or_else(|| self.any_bench(|a| a.copying(&path))) {
+        let why = reading.map(String::from).or_else(|| {
+            let why = self.any_bench(|a| a.copying(&path))?;
+            Some(format!("{why}. Save again once that is done."))
+        });
+        if let Some(why) = why {
             return self.error(format!("The changes are not saved yet: {why}"));
         }
         let theirs = match self.only_reads(&path) {
@@ -845,6 +854,53 @@ impl TimegrapherApp {
         }
     }
 
+    /// The take on show, opened from the Watches folder: it keeps a lift
+    /// angle picked for it. A recording from outside stays as it was
+    /// measured until it is kept in a watch (#1966).
+    fn keeps_lift(&self) -> Option<PathBuf> {
+        let (take, root) = (self.take_on_show()?, self.watches_root()?);
+        library::not_already_in(&take, &root)
+            .is_err()
+            .then_some(take)
+    }
+
+    /// Whether no lift angle can be picked for the moment, which is said:
+    /// the take that keeps it is moving, or being copied. The card keeps
+    /// its own, so the same one can be picked again (Felix 88 on #4210).
+    pub(super) fn lift_waits(&mut self) -> bool {
+        let Some(take) = self.keeps_lift() else {
+            return false;
+        };
+        if self.moving_refuses(&take) {
+            return true;
+        }
+        let why = self.any_bench(|a| a.copying(&take));
+        if let Some(why) = why {
+            self.error(format!(
+                "The lift angle can't change yet: {why}. Pick it again once that is done."
+            ));
+        }
+        why.is_some()
+    }
+
+    /// The lift angle on show, written to the take that keeps it, so it
+    /// reopens and its row reads with it.
+    pub(super) fn keep_lift_in_take(&mut self) {
+        let Some(take) = self.keeps_lift() else {
+            return;
+        };
+        let (lift, known) = (self.bench.take.lift_deg, self.lift_known());
+        let kept = match (self.only_reads(&take), take_dir(&take)) {
+            (Some(why), _) => Err(why),
+            (None, Some(dir)) => library::keep_take_lift(dir, lift, known),
+            (None, None) => return,
+        };
+        match kept {
+            Ok(()) => self.scan_library(),
+            Err(e) => self.error(format!("Couldn't save the lift angle to the take: {e}")),
+        }
+    }
+
     /// Why nothing can be saved into the take at `path` for the moment: the
     /// bench is copying it into a watch or keeping its analysis only, from
     /// its session file as it was at the start, and may then delete it
@@ -853,11 +909,11 @@ impl TimegrapherApp {
         use timegrapher_core::take_path::shares_marks;
         let k = &self.bench.keeping;
         if (k.take_add.as_ref()).is_some_and(|a| shares_marks(a.from(), path)) {
-            return Some("this take is being copied into a watch. Save again once that is done.");
+            return Some("this take is being copied into a watch");
         }
         let kept = k.take_keep.as_ref();
         kept.is_some_and(|(t, ..)| shares_marks(t, path))
-            .then_some("this take's sound is being removed. Save again once that is done.")
+            .then_some("this take's sound is being removed")
     }
 
     /// The marks of the take opened from `path`, as its session file held
@@ -2038,7 +2094,14 @@ impl TimegrapherApp {
                 self.put_masked(r.not_known(end));
                 self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
             }
-            return self.put_recorded(r, path);
+            let lost = r.unplaced() && timegrapher_core::recorder::gone_before_s(path).is_none();
+            self.put_recorded(r, path);
+            if lost {
+                self.add_open_note(
+                    "Some of its sound is gone from the middle, so its positions aren't known.",
+                );
+            }
+            return;
         }
         self.set_watch_setup(WatchSetup::default());
         let from_name =
@@ -2146,10 +2209,12 @@ impl TimegrapherApp {
         // angle, beat rate and positions, before the analysis uses them.
         // Nothing carries over from the take before.
         self.open_setup(manifest.is_some(), carried, path, &files);
+        let mut recordings = Vec::new();
         let (stretches, settles) = match manifest {
             Some((m, entries)) => {
                 let length = info.frames.map(|f| f as f64 / f64::from(info.sample_rate));
                 let layout = folder_layout(path, &m, &entries);
+                recordings = recordings_in_layout(path, &entries, &layout);
                 let length = length.filter(|_| files.len() == 1);
                 let windows = layout.as_ref().map(|l| l.1.as_slice());
                 let out = self.apply_take_manifest(path, &m, &entries, length, windows);
@@ -2193,6 +2258,7 @@ impl TimegrapherApp {
         self.reset_session(info.sample_rate, label.clone());
         self.load_reserve(path);
         self.read_afresh();
+        self.bench.take.recordings = recordings;
         self.bench.recording.batch = Some(Batch {
             rx,
             progress,
@@ -2600,9 +2666,7 @@ impl TimegrapherApp {
                     .reduce(f64::min);
                 if let Some(j) = new {
                     // So does a run read meanwhile, which reaches across it.
-                    self.bench.results.bg.trend = None;
-                    self.bench.results.trend.retain(|p| p.t <= j);
-                    self.bench.results.sound_history.retain(|h| h.0 <= j);
+                    self.bench.results.let_go_past(j);
                 }
                 self.bench.recording.jumps_seen = jumps.to_vec();
             }
@@ -3140,7 +3204,8 @@ impl TimegrapherApp {
         match trend {
             Some(points) => self.put_trend(points),
             None => {
-                (self.bench.results.trend, self.bench.results.strip_points) = (Vec::new(), None)
+                (self.bench.results.trend, self.bench.results.strip_points) = (Vec::new(), None);
+                self.bench.results.trend_run += 1;
             }
         }
         self.bench.recording.source_label = label;
@@ -3242,6 +3307,18 @@ pub(super) fn folder_layout(
     let (files, windows) =
         timegrapher_core::take_context::entry_layout(path, &listed, None).ok()?;
     (files.len() > 1 && windows.len() == entries.len()).then_some((files, windows))
+}
+
+/// The recordings a take opened from the folder `path` is joined from, by
+/// core over its [`folder_layout`]; none for a take that is one.
+fn recordings_in_layout(
+    path: &Path,
+    entries: &[RecordingEntry],
+    layout: &Option<(Vec<FilePart>, Vec<EntryWindow>)>,
+) -> Vec<timegrapher_core::session::Recording> {
+    layout.as_ref().map_or_else(Vec::new, |(files, windows)| {
+        timegrapher_core::take_context::recordings(path, entries, files, windows)
+    })
 }
 
 /// The name an opened take shows with: a folder says how many files.

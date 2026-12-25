@@ -493,7 +493,7 @@ fn a_copy_keeps_the_sides_judged_to_disagree() {
 }
 
 /// A copy keeps which windows had a side read on the wrong sound (#1788),
-/// with the marks kept beside it and without.
+/// and which lie in a chunk under the search's reach (#2822), with the marks kept beside it and without.
 #[test]
 fn a_copy_keeps_the_windows_with_a_side_misread() {
     let dir = folder("misread");
@@ -508,6 +508,7 @@ fn a_copy_keeps_the_windows_with_a_side_misread() {
         x.sides_moved = [true; 2];
         x.faint_withheld = [true; 2];
     });
+    log.amplitude_windows[2].edit_extra(|x| x.under_reach = true);
     let (back, _) = decode(&encode(&log, peak)).expect("the copy reads");
     for (b, w) in back.amplitude_windows.iter().zip(&log.amplitude_windows) {
         assert_eq!(b.extra(), w.extra());

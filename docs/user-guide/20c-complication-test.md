@@ -47,6 +47,9 @@ same test up for the watch picked there, and saves the take into it
 Each stretch settles, then is measured. On the Paper Strip the time the
 test doesn't use is marked **Not Used for Complication Test**.
 
+**Stopped early:** the stretches measured in full keep their rows, also when
+the take is opened again. There is no On less Off without the second Off.
+
 ## The Results
 
 | Part | What it shows |

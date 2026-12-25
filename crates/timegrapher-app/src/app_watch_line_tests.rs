@@ -215,6 +215,15 @@ fn find_in_watches_readies_the_search_and_open_goes_to_the_bench() {
     assert_eq!(app.watches_view.view, View::Bench);
 }
 
+impl TimegrapherApp {
+    /// The lift angle and the beat rate on the Calibre card saved to its
+    /// watch, as picking each there does.
+    pub(super) fn save_card_to_watch(&mut self) {
+        let (lift, bph) = (self.bench.take.lift_deg, self.bench.take.bph);
+        self.save_to_watch(|w| (w.lift, w.bph) = (Some(lift), bph));
+    }
+}
+
 /// A library in a folder of its own holding these watches, the first
 /// with `calibre`, for the Watch line's tests.
 fn line_app(tag: &str, names: &[&str], calibre: Option<&str>) -> (TimegrapherApp, PathBuf) {

@@ -47,6 +47,7 @@ impl TimegrapherApp {
             || !self.watches_view.moves_waiting.is_empty()
             || self.watches_view.keep_waiting.is_some()
             || self.bench.results.bg.test_read.is_some()
+            || (self.bench.test.guided.as_ref()).is_some_and(|t| t.saved_read_due)
             || self.run_down_reading_anywhere()
             || self.results_reading()
             || self.kept_writing()

@@ -371,7 +371,13 @@ impl LiveAnalyzer {
         );
         let mut caveats = assessment.caveats;
         let of = read_from.amplitude();
-        crate::session::say_out_of_range_floored(&mut caveats, &of.wins, &figures, of.cells, read);
+        crate::session::say_no_amplitude_why_floored(
+            &mut caveats,
+            &of.wins,
+            &figures,
+            of.cells,
+            read,
+        );
         say_why_withheld(&mut caveats, watch_heard, finding_beat, fit_waiting);
         let beat_error_ms = sided(self.drop_for(fit, heard(figures.amplitude_deg), &mut caveats));
         let beat_error_unlock_ms = sided(figures.beat_error_unlock_ms);

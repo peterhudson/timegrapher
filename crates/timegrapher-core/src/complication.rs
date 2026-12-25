@@ -89,14 +89,21 @@ pub const ORDER: [Stretch; 3] = [Stretch::Off, Stretch::On, Stretch::Off];
 /// timed from 0, the middles [`change`] weighs the Offs by would say
 /// nothing (Norm 263 on #3945). None for any other take, so a take is
 /// never read as a test it was not.
-pub fn saved_stretches(m: &Manifest) -> Option<(Position, Vec<(f64, f64)>)> {
+fn saved_stretches(m: &Manifest) -> Option<(Position, Vec<(f64, f64)>)> {
+    measured_stretches(m).filter(|(_, spans)| spans.len() == ORDER.len())
+}
+
+/// [`saved_stretches`], those of a test stopped early too: [`ORDER`]'s
+/// first one or two (#4181).
+pub fn measured_stretches(m: &Manifest) -> Option<(Position, Vec<(f64, f64)>)> {
     let entries: Vec<_> = m
         .recordings
         .iter()
         .filter(|e| e.complication.is_some())
         .collect();
     let named = entries.iter().map(|e| e.complication.as_deref());
-    if !named.eq(ORDER.iter().map(|s| Some(s.saved_name()))) {
+    let order = ORDER.iter().take(entries.len());
+    if !named.eq(order.map(|s| Some(s.saved_name()))) {
         return None;
     }
     let code = entries.first()?.position.as_deref()?;
@@ -121,7 +128,7 @@ pub enum Saved {
     /// All of [`ORDER`]'s stretches ([`saved_stretches`]): it has results.
     Whole,
     /// Not all of them as [`saved_stretches`] asks, most often the test
-    /// stopped early: it has none, and its Off and On are still never one
+    /// stopped early: it has no On less Off, and its Off and On are never one
     /// reading (#3652).
     Part,
 }
@@ -548,6 +555,29 @@ mod tests {
             assert_eq!(saved_stretches(&manifest(&entries)), None, "{why}");
         }
         assert_eq!(saved_stretches(&Manifest::default()), None, "no test");
+    }
+
+    /// A test stopped early keeps the stretches it measured (#4181), under
+    /// every other rule a whole one's are.
+    #[test]
+    fn a_test_stopped_early_keeps_what_it_measured() {
+        let all = [
+            ("off", "DU", Some(10.0), Some(70.0)),
+            ("on", "DU", Some(80.0), Some(140.0)),
+            ("off", "DU", Some(150.0), Some(210.0)),
+        ];
+        let spans = [(10.0, 70.0), (80.0, 140.0), (150.0, 210.0)];
+        for n in 1..=3 {
+            let m = manifest(&all[..n]);
+            let some = Some((Position::CH, spans[..n].to_vec()));
+            assert_eq!(measured_stretches(&m), some, "{n}");
+            assert_eq!(saved_stretches(&m).is_some(), n == 3, "{n}");
+        }
+        let four = [&all[..], &[("on", "DU", Some(220.0), Some(280.0))]].concat();
+        let overlap = [all[0], ("on", "DU", Some(60.0), Some(140.0))];
+        for other in [&[][..], &all[1..], &four, &overlap] {
+            assert_eq!(measured_stretches(&manifest(other)), None, "{other:?}");
+        }
     }
 
     /// Stretches in files each timed from 0, or that overlap, have no

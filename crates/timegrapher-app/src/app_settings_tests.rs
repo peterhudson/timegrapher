@@ -1016,6 +1016,7 @@ fn settings_forgets_a_kept_clock() {
     app.bench.recording.clock_track = Some(ClockTrack {
         device: "USB Mic".into(),
         id: None,
+        port: None,
         shown: "USB Mic".into(),
         tracker: timegrapher_core::clock::ClockTracker::new(48_000),
         next_s: CLOCK_MEASURE_S,
@@ -1159,6 +1160,7 @@ fn invalid_clock_store_blocks_fresh_listening_and_keep_without_hardware() {
     app.bench.recording.clock_track = Some(ClockTrack {
         device: "USB".into(),
         id: None,
+        port: None,
         shown: "USB".into(),
         tracker: timegrapher_core::clock::ClockTracker::new(48_000),
         next_s: CLOCK_MEASURE_S,
@@ -1204,6 +1206,7 @@ fn the_input_clock_is_offered_after_twenty_minutes() {
     let mut t = ClockTrack {
         device: "Test Mic".into(),
         id: None,
+        port: None,
         shown: "Test Mic".into(),
         tracker: timegrapher_core::clock::ClockTracker::new(48_000),
         next_s: CLOCK_MEASURE_S,
@@ -1232,6 +1235,7 @@ fn the_input_clock_is_offered_after_twenty_minutes() {
     let kept = |ppm: f64| clockstore::DeviceClock {
         device: "Test Mic".into(),
         id: None,
+        port: None,
         ppm,
         ppm_sd: Some(0.1),
         span_s: 1200.0,
@@ -1890,6 +1894,7 @@ fn a_kept_clocks_decimals_follow_its_plus_minus() {
     let kept = clockstore::DeviceClock {
         device: "Test Mic".into(),
         id: None,
+        port: None,
         ppm: 0.84,
         ppm_sd: Some(0.06),
         span_s: 1200.0,

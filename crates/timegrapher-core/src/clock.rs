@@ -576,6 +576,11 @@ fn slope_sd_within(p: &[(f64, f64)], gaps: &[Break], b: f64) -> f64 {
 const SMALL_STEP_S: f64 = 0.03;
 /// And the smallest in the log's own scatter, one entry's.
 const SMALL_STEP_SCATTERS: f64 = 6.0;
+/// The shortest log, first entry to last, one is looked for in, seconds.
+/// Over fewer entries, what is left once the best place is cut looks
+/// straight whatever the sound did: a log of 159 s read 471 ± 7 ppm
+/// (Norm 262 on #4215).
+const SMALL_STEP_LOG_S: f64 = 480.0;
 
 /// The one step in `p` (sorted, late entries left out) too small for
 /// [`breaks::from_clock_at`] and [`breaks::steps_back`] (under
@@ -591,8 +596,12 @@ const SMALL_STEP_SCATTERS: f64 = 6.0;
 /// where the entries next to it show half of it too: a slow drift of the
 /// card bends the line with no step anywhere. Where another is found once
 /// it is out, neither counts: a log whose times jump back every few minutes
-/// (corpus take `ym42_DD_30min`) is right only over many of its jumps.
+/// (corpus take `ym42_DD_30min`) is right only over many of its jumps. In a
+/// log under [`SMALL_STEP_LOG_S`] none is looked for.
 fn small_step(p: &[Entry], steps: &[Break]) -> Option<Break> {
+    if p.last()?.0 - p.first()?.0 < SMALL_STEP_LOG_S {
+        return None;
+    }
     let found = one_small_step(p, steps)?;
     let mut out = steps.to_vec();
     out.push(found);
@@ -1845,6 +1854,47 @@ mod tests {
         let mut live = ClockTracker::new(48_000);
         live.pairs = stepped_log(2400.0, 0.3, 900.0, 1);
         assert!(live.fit().unwrap().breaks.is_empty());
+    }
+
+    #[test]
+    fn a_short_log_shows_no_small_step() {
+        // #4215: a made-up microphone that ran slow and caught up in jumps.
+        // With one of them cut, the rest read 471 ± 7 ppm.
+        let log = [
+            (0.0, -66.7),
+            (0.0, -133.2),
+            (1.9, -67.5),
+            (2.5, -67.2),
+            (12.1, -63.0),
+            (26.6, -123.1),
+            (40.6, -114.0),
+            (42.6, -115.4),
+            (52.4, -111.0),
+            (62.2, -106.8),
+            (72.3, -102.5),
+            (82.3, -96.0),
+            (93.6, -90.0),
+            (93.7, -90.0),
+            (102.3, -86.4),
+            (112.3, -81.9),
+            (122.3, -77.8),
+            (132.3, -72.9),
+            (150.7, -128.4),
+            (158.9, -60.5),
+        ];
+        let pairs = log.map(|(x, ms)| (x, 1.79e9 + x + ms / 1000.0));
+        let fit = ClockFit::for_rates(&pairs).unwrap();
+        assert!(!fit.corrects() && fit.breaks.is_empty(), "{fit:?}");
+        // 0.2 s lost at the middle, either side of the shortest log.
+        for (n, found) in [(48, false), (50, true)] {
+            for seed in 1..=20 {
+                let pairs = noisy_log(n, 10.0, -20.0, 0.001, n / 2, 0.2, seed);
+                let fit = ClockFit::new(&pairs).unwrap();
+                let what = format!("{n} lines, seed {seed}: {fit:?}");
+                assert_eq!(fit.breaks.len(), usize::from(found), "{what}");
+                assert!(!found || (fit.ppm + 20.0).abs() < 5.0, "{what}");
+            }
+        }
     }
 
     #[test]

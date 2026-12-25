@@ -375,7 +375,7 @@ fn take_in_watches(test: &str) -> (TimegrapherApp, PathBuf) {
         .unwrap();
     std::fs::create_dir_all(&unsorted).unwrap();
     let take = unsorted.join("In Watches");
-    std::fs::rename(&outside, &take).unwrap();
+    timegrapher_core::recorder::rename_settled(&outside, &take).unwrap();
     app.use_library(Some(root));
     app.open_take_tab(take.clone());
     read_whole(&mut app);
@@ -924,7 +924,7 @@ fn a_click_in_watches_leaves_a_take_tab_open() {
         .join(library::TAKES)
         .join("New");
     std::fs::create_dir_all(new.parent().unwrap()).unwrap();
-    std::fs::rename(a_take("watch-click-other", "New"), &new).unwrap();
+    timegrapher_core::recorder::rename_settled(&a_take("watch-click-other", "New"), &new).unwrap();
     l.scan();
     app.list_pick(other.clone());
     app.take_action(Some(watches::TakeAction::Open(new.clone())));

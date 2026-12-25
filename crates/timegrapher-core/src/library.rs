@@ -73,8 +73,9 @@ pub const CACHE_FILE: &str = ".cache.json";
 /// `by_position` (#3593). 11: a turned run is placed in its sound, and a
 /// stop that was lost sound isn't confirmed (#3735). 12: `stand_notes`
 /// are facts, `session.json`'s too (#3191). 13: a take gained
-/// `complication_test` (#3652).
-const CACHE_FORMAT: u32 = 13;
+/// `complication_test` (#3652). 14: a take's last part is as long as its
+/// own sound (#4227).
+const CACHE_FORMAT: u32 = 14;
 pub const LOCK_FILE: &str = ".library.lock";
 /// The folder of takes not yet filed under a watch.
 pub const UNSORTED: &str = "Unsorted";
@@ -250,6 +251,29 @@ impl Watch {
     pub fn hold_calibre(&mut self, given: FromCalibre) {
         self.lift = given.lift.or(self.lift);
         self.bph = given.bph.or(self.bph);
+    }
+
+    /// Follow the user's calibre `was`, renamed `now` or, with none,
+    /// deleted, where it is the watch's: renamed, it stays its calibre;
+    /// deleted, the watch has none, and keeps as its own the lift angle and
+    /// beat rate it last gave (#3556). Whether it was the watch's.
+    pub fn follow_calibre(
+        &mut self,
+        was: &crate::calibre_store::CustomCalibre,
+        now: Option<&str>,
+    ) -> bool {
+        if !(self.calibre.as_deref()).is_some_and(|c| was.is_called(c)) {
+            return false;
+        }
+        if now.is_none() {
+            let gave = crate::calibre_store::Entry::Custom(was);
+            self.hold_calibre(FromCalibre {
+                lift: gave.lift_angle_deg(),
+                bph: gave.bph(),
+            });
+        }
+        self.calibre = now.map(str::to_string);
+        true
     }
 
     /// The beat rate the watch is read at, when inside
@@ -1533,9 +1557,8 @@ impl Library {
     }
 
     /// Follow the user's calibre `was`, renamed `now` or, with none,
-    /// deleted, in the file of every watch of it (#3556). Renamed, it stays
-    /// their calibre. Deleted, they have no calibre, and keep as their own
-    /// the lift angle and beat rate it last gave. Each file is read again
+    /// deleted, in the file of every watch of it
+    /// ([`Watch::follow_calibre`]). Each file is read again
     /// first, so nothing else in it changes. Gives each watch that couldn't
     /// be written, by name, and why; the others are still done.
     pub fn follow_calibre(
@@ -1554,22 +1577,11 @@ impl Library {
         if let Err(e) = self.writable() {
             return dirs.into_iter().map(|(n, _)| (n, e.clone())).collect();
         }
-        let entry = crate::calibre_store::Entry::Custom(was);
-        let gave = FromCalibre {
-            lift: entry.lift_angle_deg(),
-            bph: entry.bph(),
-        };
         let mut failed = Vec::new();
         for (name, dir) in dirs {
-            let done = Watch::read(&dir).and_then(|mut w| {
-                if !of(&w) {
-                    return Ok(());
-                }
-                if now.is_none() {
-                    w.hold_calibre(gave);
-                }
-                w.calibre = now.map(str::to_string);
-                w.write(&dir)
+            let done = Watch::read(&dir).and_then(|mut w| match w.follow_calibre(was, now) {
+                true => w.write(&dir),
+                false => Ok(()),
             });
             if let Err(e) = done {
                 failed.push((name, e));
@@ -2643,6 +2655,12 @@ fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool)
     if let Some(m) = &manifest {
         stand_notes.extend(note::in_entries(&m.recordings));
     }
+    // Its first hours gone with the take it was recorded into, its
+    // session.json still says the whole take's length (#4227): the sound
+    // left says its own.
+    let part = audio
+        && !incomplete
+        && (about.as_ref()).is_some_and(|a| crate::recorder::hours_gone(dir, a));
     let name = file_name(dir);
     let take = Take {
         named_start: started_utc.is_none().then(|| named_start(&name)).flatten(),
@@ -2656,7 +2674,10 @@ fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool)
         duration_s: crate::checkpoint::only(dir)
             .then(|| kept_length(dir))
             .flatten()
-            .or_else(|| about.as_ref().and_then(|a| at(a, "duration_s")))
+            .or_else(|| {
+                let whole = about.as_ref().filter(|_| !part)?;
+                at(whole, "duration_s")
+            })
             .or_else(|| {
                 let m = manifest.as_ref().filter(|_| audio && !incomplete)?;
                 sound_length(dir, m)
@@ -2730,6 +2751,18 @@ pub fn unname_take(take: &Path) -> Result<(), String> {
         Some(_) => write_atomic(&file, doc.to_string().as_bytes()),
         None => Ok(()),
     }
+}
+
+/// The lift angle picked for the take in `take`, opened, and whether it is
+/// `known`, put into its session file: the take reopens and lists with it
+/// (#4190).
+pub fn keep_take_lift(take: &Path, lift: f64, known: bool) -> Result<(), String> {
+    let file = take.join(take::MANIFEST);
+    let Some((_, mut doc)) = session_doc(&file)? else {
+        return Ok(());
+    };
+    set_lift(&mut doc, lift, known);
+    write_atomic(&file, doc.to_string().as_bytes())
 }
 
 /// A take's session file, as written and to edit; none where it has none.

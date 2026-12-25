@@ -533,6 +533,9 @@ pub struct Test {
     pub saved_read: SavedRead,
     /// What it was last read again from is its analysis alone (#2070).
     pub from_kept: bool,
+    /// Read from its saved take before its lift or masks changed: it is
+    /// read from that take again on them (#4166).
+    pub saved_read_due: bool,
     /// When live's template built again took over (core's
     /// `LiveAnalyzer::template_switch_s`) as the positions so far were
     /// read: the beats are timed again then, so a switch since reads them
@@ -643,6 +646,7 @@ impl Test {
             full: None,
             saved_read: SavedRead::NotRead,
             from_kept: false,
+            saved_read_due: false,
             read_after_switch: None,
             read_ppm: None,
             names: Default::default(),
@@ -728,8 +732,8 @@ impl Test {
     }
 
     /// A Complication Test kept with a take, at `p`, its Off, On and Off
-    /// stretches `spans` (seconds of the take's sound) as its session file
-    /// lists them (#1620): finished but not yet read ([`Self::finish`]).
+    /// stretches `spans`, or the first of them (seconds of the take's
+    /// sound), as its session file lists them (#1620): finished but not yet read ([`Self::finish`]).
     /// When it began, in the take's seconds, and how long it settled are
     /// the take's marks', none where it kept none (#3904).
     pub fn saved_complication(
@@ -737,9 +741,6 @@ impl Test {
         spans: &[(f64, f64)],
         (began, settle_s): (Option<f64>, Option<f64>),
     ) -> Option<Self> {
-        if spans.len() != complication::ORDER.len() {
-            return None;
-        }
         let (from, to) = *spans.first()?;
         let mut t = Test::complication(p);
         t.spans = spans.iter().map(|&(a, b)| (p, a, b)).collect();
@@ -1438,15 +1439,21 @@ impl Test {
             return Some(why.to_string());
         }
         match &self.saved_read {
-            SavedRead::Reading => {
+            _ if self.reads_saved() => {
                 Some("Analysing the saved take: these figures may change.".to_string())
             }
             SavedRead::Failed(why) => Some(format!(
                 "These are the figures heard while listening: the saved take couldn't be \
                  analysed again ({why}). Opened again, the take may read differently."
             )),
-            SavedRead::NotRead | SavedRead::Pending | SavedRead::Read => None,
+            _ => None,
         }
+    }
+
+    /// Whether its figures are being read from its saved take, or are about
+    /// to be: those on show are the listening's until then.
+    pub fn reads_saved(&self) -> bool {
+        self.saved_read == SavedRead::Reading || self.saved_read_due
     }
 
     /// What a finished test stopped before any position was measured says
@@ -1478,11 +1485,18 @@ impl Test {
         self.done.clear();
         if self.readings.is_some() {
             self.finish(log, clock, masked);
-            // Read again from its sound once the take is saved with them.
-            self.saved_read = SavedRead::Pending;
+            self.ask_saved_read();
         } else {
             self.read_new(log, clock, masked, settled_s);
         }
+    }
+
+    /// What it was read on has changed: it is read again from its sound,
+    /// its saved take's where it was read from that before, else once the
+    /// take is saved.
+    pub fn ask_saved_read(&mut self) {
+        self.saved_read_due |= !matches!(self.saved_read, SavedRead::NotRead | SavedRead::Pending);
+        self.saved_read = SavedRead::Pending;
     }
 
     /// Step `i`'s stretch of the session, `from` to `to` seconds, leaving

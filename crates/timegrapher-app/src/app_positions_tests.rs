@@ -406,6 +406,163 @@ fn a_test_cut_short_opens_with_its_positions_as_measured() {
     }
 }
 
+/// The session file kept while a guided test runs says that its times
+/// count from the take's start, so that a last part left alone is known to
+/// need them moved back (#4167); the take saved from it doesn't.
+#[test]
+fn a_test_so_far_says_where_its_times_count_from() {
+    let base = std::env::temp_dir().join(format!("tg-app-so-far-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (mut app, kept) = two_positions_measured(&base, guided::Test::new());
+    app.poll();
+    let so_far = |dir: &Path| {
+        let text = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+        text.starts_with(timegrapher_core::recorder::SO_FAR)
+    };
+    assert!(so_far(&kept));
+    let saved = base.join("saved");
+    app.save_into(&saved);
+    app.wait_for_save();
+    let take = std::fs::read_dir(&saved).unwrap().next().unwrap().unwrap();
+    assert!(!so_far(&take.path()));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The last part of a take whose first hour went with it, found at the
+/// next start: each position is read on its own sound (#4167), from the
+/// moves noted as it was heard and from a guided test's session file. With
+/// an hour gone from between two, it is in none, and the app says why.
+#[test]
+fn the_last_part_of_a_take_opens_with_its_positions_on_their_own_sound() {
+    for (test, middle) in [(false, false), (true, false), (true, true)] {
+        let name = format!("tg-app-part-{test}-{middle}-{}", std::process::id());
+        let base = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&base);
+        let app = TimegrapherApp::with_devices(Vec::new(), None);
+        let mut r = Recorder::start(&base, app.info("test", 48_000, 16)).unwrap();
+        let cfg = SynthConfig {
+            duration_s: 43.0,
+            ..Default::default()
+        };
+        let sound = generate(&cfg, |_| 280.0, |_| 0.0).samples;
+        let began = std::time::SystemTime::now();
+        for (i, s) in sound.chunks(48_000).enumerate() {
+            if i == 24 || i == 36 {
+                r.pause().unwrap();
+                r.resume("test");
+            }
+            if i == 26 {
+                r.moved_to("DD").unwrap();
+            }
+            r.write(&timegrapher_core::capture::Block {
+                samples: s.to_vec(),
+                at: began + Duration::from_secs(i as u64 + 1),
+            })
+            .unwrap();
+        }
+        let dir = r.finish_as_flac(None).unwrap();
+        let gone = if middle { 2 } else { 1 };
+        std::fs::remove_file(dir.join(format!("audio-00{gone}.flac"))).unwrap();
+        if test {
+            let entry = |code: &str, from: f64, to: f64| RecordingEntry {
+                file: ".".into(),
+                position: Some(code.into()),
+                start_s: Some(from),
+                end_s: Some(to),
+                settle_s: Some(0.0),
+                ..Default::default()
+            };
+            let mut m = app.take_manifest();
+            m.recordings = vec![entry("DU", 2.0, 25.0), entry("DD", 28.0, 40.0)];
+            let so_far = timegrapher_core::recorder::SO_FAR.to_string();
+            std::fs::write(dir.join(MANIFEST), so_far + &toml::to_string(&m).unwrap()).unwrap();
+        }
+        assert!(kept_sounds(&base)[0].partial);
+        let mut again = TimegrapherApp::with_devices(Vec::new(), None);
+        again.bench.session.set_settle_s(2.0);
+        again.start_batch(&dir);
+        let t = Instant::now();
+        while again.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
+            again.poll();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let now = again.bench.take.position;
+        let read = [Position::DialUp, Position::DialDown];
+        let read = read.map(|p| again.bench.session.settled_spans(now, p));
+        let up = if test {
+            vec![(f64::NEG_INFINITY, 1.0)]
+        } else {
+            vec![]
+        };
+        let down = (4.0, if test { 16.0 } else { f64::INFINITY });
+        let want = if middle {
+            [vec![], vec![]]
+        } else {
+            [up, vec![down]]
+        };
+        assert_eq!(read, want, "{test}");
+        let said = again.message.clone().unwrap().0;
+        assert_eq!(said.contains("positions aren't known"), middle, "{said}");
+        assert_eq!(again.names_no_position(), middle);
+        // A mask saved there leaves them counted so at the next start.
+        again.set_masked(vec![(8.0, 9.0)]);
+        again.save_marks();
+        assert!(!again.marks_unsaved(), "{:?}", again.message);
+        let saved = std::fs::read(dir.join(MANIFEST)).unwrap();
+        assert!(kept_sounds(&base)[0].partial);
+        assert_eq!(std::fs::read(dir.join(MANIFEST)).unwrap(), saved);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// The words for an hour gone from the middle are for a watch that moved.
+/// One that never did keeps its position, and sound whole but begun in no
+/// position says nothing of an hour gone (#4167).
+#[test]
+fn only_a_watch_that_moved_loses_its_positions_with_an_hour() {
+    for gone in [true, false] {
+        let name = format!("tg-app-unmoved-{gone}-{}", std::process::id());
+        let base = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&base);
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        let mut info = app.info("test", 48_000, 16);
+        info.position = if gone { "DD".into() } else { String::new() };
+        let mut r = Recorder::start(&base, info).unwrap();
+        let cfg = SynthConfig {
+            duration_s: 9.0,
+            ..Default::default()
+        };
+        let sound = generate(&cfg, |_| 280.0, |_| 0.0).samples;
+        let began = std::time::SystemTime::now();
+        for (i, s) in sound.chunks(3 * 48_000).take(3).enumerate() {
+            r.write(&timegrapher_core::capture::Block {
+                samples: s.to_vec(),
+                at: began + Duration::from_secs(3 * (i as u64 + 1)),
+            })
+            .unwrap();
+            r.pause().unwrap();
+            r.resume("test");
+        }
+        let dir = r.finish_as_flac(None).unwrap();
+        if gone {
+            std::fs::remove_file(dir.join("audio-002.flac")).unwrap();
+        }
+        app.start_batch(&dir);
+        let t = Instant::now();
+        while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
+            app.poll();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(app.names_no_position(), !gone);
+        if gone {
+            assert_eq!(app.bench.take.position, Position::DialDown);
+        }
+        let said = app.message.clone().unwrap().0;
+        assert!(!said.contains("positions aren't known"), "{said}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 /// A Positions Test or a Dynamic Poise Test saved part way, then quit
 /// without saving the rest: the take keeps the positions finished by then,
 /// as Stop Test would (#4191).
@@ -2091,7 +2248,7 @@ fn a_take_set_against_is_read_again_once_changed() {
     app.read_compare_take(dir.clone());
     land(&mut app);
     // Moved: what was read stays.
-    std::fs::rename(&dir, base.join("aside")).unwrap();
+    timegrapher_core::recorder::rename_settled(&dir, &base.join("aside")).unwrap();
     app.set_lift(lift - 7.0);
     assert_eq!(land(&mut app).lift_angle_deg, Some(lift));
     let _ = std::fs::remove_dir_all(&base);

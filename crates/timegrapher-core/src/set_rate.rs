@@ -6,7 +6,8 @@ use crate::take::{Calibre, SettingFrom};
 
 /// Where a set beat rate came from (`bph_set_from`, Max on #2224): given
 /// for this reading as one of [`crate::beats::STANDARD_BPH`] or typed as
-/// any other, the calibre's table row, or the take's session file.
+/// any other, the calibre's table row, or the take's session file (or
+/// the analysis kept in place of its sound, [`read_as_recorded`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BphFrom {
@@ -201,7 +202,9 @@ pub fn mark_watch_rate(dir: &std::path::Path) -> Result<bool, String> {
 /// one chosen. A take two watches were heard in is read, still on Auto, at
 /// the rate of the one heard the longest, where the recorder kept it
 /// ([`AnalysisConfig::bph_heard_longest`], Norm on #3450). A rate given for
-/// the reading stands. The one rule for
+/// the reading stands, but on a take kept without its sound: its beats
+/// can't be found again, so any rate set is the one they were read at
+/// (#4140). The one rule for
 /// every reader of a take's entries ([`crate::take::open_entry`]) and
 /// for what a reading says it was read at.
 pub fn read_as_recorded(dir: &std::path::Path, a: &mut AnalysisConfig) {
@@ -209,7 +212,21 @@ pub fn read_as_recorded(dir: &std::path::Path, a: &mut AnalysisConfig) {
     if (kept || a.bph.is_none()) && recorded_on_auto(dir) {
         (a.bph, a.bph_from) = (None, None);
         a.bph_heard_longest = crate::recorder::heard_longest(dir);
+    } else if let Some(read) = a.bph.and_then(|_| rate_kept(dir)) {
+        if a.bph != Some(read) {
+            (a.bph, a.bph_from) = (Some(read), Some(BphFrom::Session));
+        }
     }
+}
+
+/// The beat rate the beats of the take in `dir` were read at, where it is
+/// kept without its sound and has any.
+fn rate_kept(dir: &std::path::Path) -> Option<u32> {
+    if !crate::analysis_take::is_analysis_only(dir) {
+        return None;
+    }
+    let header = crate::analysis_take::read_header(dir).ok()?;
+    (header.beats > 0).then_some(header.bph)
 }
 
 /// [`read_as_recorded`] for an entry's settings `s`.

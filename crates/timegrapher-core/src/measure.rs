@@ -396,6 +396,9 @@ pub enum Wait {
     /// lift angle used ([`Caveat::AmplitudeOutOfRange`]): a fact, not a
     /// wait, so never [`Wait::MoreBeats`] (#2578).
     OutOfRange,
+    /// Amplitude, where the unlock was too faint to read
+    /// ([`Caveat::UnlockTooFaint`]): a fact too (Hugh 108 on #2822).
+    UnlockTooFaint,
 }
 
 /// The Beat Error card's own wait: a reading with a rate but neither beat
@@ -480,6 +483,7 @@ impl Wait {
             Wait::TickAndTock => "Waiting for Tick and Tock".into(),
             Wait::TickAndTockUnclear => "Tick and Tock Unclear".into(),
             Wait::OutOfRange => "Out of Range".into(),
+            Wait::UnlockTooFaint => "Unlock Too Faint".into(),
         }
     }
 
@@ -544,6 +548,9 @@ impl Wait {
                 .into(),
             Wait::TickAndTockUnclear => "Beat error needs the Tick and the Tock told apart: \
                                          they weren't told apart in this stretch."
+                .into(),
+            Wait::UnlockTooFaint => "Amplitude needs the unlock sound heard on both sides in \
+                                     enough windows: it was too faint to tell from noise."
                 .into(),
             Wait::OutOfRange => format!(
                 "Amplitude needs both sides read inside {} in enough windows: too few \
@@ -899,6 +906,18 @@ fn out_of_range_short(lift_deg: f64) -> String {
     )
 }
 
+/// The floor that withholds an amplitude of `both` windows read on both
+/// sides, in a span of `n`: "under the 10% an amplitude needs", or a live
+/// reading's few (`live::figures`), "under the 3 an amplitude needs".
+fn under_what_it_needs(both: usize, n: usize) -> String {
+    let floor = if crate::confidence::too_few_windows(both, n) {
+        format!("{:.0}%", crate::confidence::MIN_WINDOW_SHARE * 100.0)
+    } else {
+        crate::confidence::MIN_VALUES.to_string()
+    };
+    format!("under the {floor} an amplitude needs")
+}
+
 /// [`Caveat::AmplitudeOutOfRange`] as a sentence, at the lift angle
 /// `lift_deg` where known (#2578; Norm 60 on #2625 for a few windows read
 /// on both sides).
@@ -913,27 +932,19 @@ fn out_of_range_text(c: OutOfRange, lift_deg: Option<f64>) -> String {
     let both = match c.two_sided {
         0 => "no window read both sides inside it".to_string(),
         k => {
-            let few = crate::confidence::too_few_windows(k, c.windows_in_span);
-            let needs = if few {
-                format!(
-                    "under the {:.0}%",
-                    crate::confidence::MIN_WINDOW_SHARE * 100.0
-                )
-            } else {
-                // A live reading's few (`live::figures`).
-                format!("under the {}", crate::confidence::MIN_VALUES)
-            };
+            let needs = under_what_it_needs(k, c.windows_in_span);
             format!(
-                "only {k} of {} windows read both sides inside it, {needs} an amplitude needs",
+                "only {k} of {} windows read both sides inside it, {needs}",
                 c.windows_in_span
             )
         }
     };
     format!(
-        "No amplitude: at {at}, {sides} side{} in {windows} window{} read outside {}, and \
+        "No amplitude: at {at}, {sides} side{} in {windows} window{} {} outside {}, and \
          {both}. Every amplitude is worked out from the lift angle.",
         plural(c.sides),
         plural(c.windows),
+        if c.sides == 1 { "was" } else { "were" },
         amplitude_range_words(lift_deg),
         sides = c.sides,
         windows = c.windows,
@@ -943,7 +954,8 @@ fn out_of_range_text(c: OutOfRange, lift_deg: Option<f64>) -> String {
 /// What [`Caveat::AmplitudeOutOfRange`] counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutOfRange {
-    /// Window sides read outside the range.
+    /// Window sides outside the range
+    /// ([`crate::amplitude::AmplitudeWindow::out_of_range`]).
     pub sides: usize,
     /// Windows with such a side.
     pub windows: usize,
@@ -968,9 +980,9 @@ pub fn out_of_range(
     if given {
         return None;
     }
-    let culled = amplitude_windows.iter().map(|w| w.culled());
-    let sides = culled.clone().flatten().filter(Option::is_some).count();
-    let windows = culled.filter(|c| *c != [None, None]).count();
+    let out = amplitude_windows.iter().map(|w| w.out_of_range());
+    let sides = out.clone().flatten().filter(|&o| o).count();
+    let windows = out.filter(|o| o.contains(&true)).count();
     let two_sided = amplitude_windows
         .iter()
         .filter(|w| w.mean().is_some())
@@ -983,14 +995,89 @@ pub fn out_of_range(
     }))
 }
 
-/// `caveats` with their [`Caveat::AmplitudeOutOfRange`] as `c` says: a
-/// reader with a window-share floor states it again by its own figure
-/// after the assessment's ([`out_of_range`]), so one replaces the other.
-pub fn say_out_of_range(caveats: &mut Vec<Caveat>, c: Option<Caveat>) {
-    caveats.retain(|c| !matches!(c, Caveat::AmplitudeOutOfRange(_)));
+/// What [`Caveat::UnlockTooFaint`] counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnlockTooFaint {
+    /// Windows with a side whose unlock the sound didn't give.
+    pub windows: usize,
+    /// Windows that read both sides.
+    pub two_sided: usize,
+    /// The reading's windows, as [`OutOfRange::windows_in_span`].
+    pub windows_in_span: usize,
+}
+
+/// Why a reading gives no amplitude, from its `amplitude_windows` as
+/// [`out_of_range`] takes them: the larger cause by sides, one rule for
+/// every reader (Norm 121 on #2822). [`Caveat::AmplitudeOutOfRange`] is a
+/// claim about the watch, so it stands only where more sides read out of
+/// range than the sound left with no unlock
+/// ([`crate::amplitude::AmplitudeWindow::unlock_too_faint`]); else, with
+/// any of those, [`Caveat::UnlockTooFaint`].
+pub fn no_amplitude_why(
+    amplitude_windows: &[&crate::amplitude::AmplitudeWindow],
+    given: bool,
+    windows_in_span: usize,
+) -> Option<Caveat> {
+    if given {
+        return None;
+    }
+    let out = out_of_range(amplitude_windows, given, windows_in_span);
+    let out_sides = match out {
+        Some(Caveat::AmplitudeOutOfRange(c)) => c.sides,
+        _ => 0,
+    };
+    let faint = amplitude_windows.iter().map(|w| w.unlock_too_faint());
+    let sides = faint.clone().flatten().filter(|&f| f).count();
+    if sides == 0 || out_sides > sides {
+        return out;
+    }
+    let both = |w: &&&crate::amplitude::AmplitudeWindow| w.mean().is_some();
+    Some(Caveat::UnlockTooFaint(UnlockTooFaint {
+        windows: faint.filter(|f| f.contains(&true)).count(),
+        two_sided: amplitude_windows.iter().filter(both).count(),
+        windows_in_span,
+    }))
+}
+
+/// `caveats` with why the reading gives no amplitude as `c` says
+/// ([`no_amplitude_why`]): a reader with a window-share floor states it
+/// again by its own figure after the assessment's, so one replaces the
+/// other. [`Caveat::UnlockTooFaint`] counts the sides withheld as faint
+/// too, so it takes the place of [`Caveat::FaintSidesWithheld`] (#2822),
+/// which stands beside a figure read from other windows, as a live one from
+/// its last minute (Vernon 416 on #4198).
+pub fn say_no_amplitude_why(caveats: &mut Vec<Caveat>, c: Option<Caveat>) {
+    let faint = matches!(c, Some(Caveat::UnlockTooFaint(_)));
+    caveats.retain(|c| match c {
+        Caveat::AmplitudeOutOfRange(_) | Caveat::UnlockTooFaint(_) => false,
+        Caveat::FaintSidesWithheld { .. } => !faint,
+        _ => true,
+    });
     if let Some(c) = c {
         add(caveats, c);
     }
+}
+
+/// [`Caveat::UnlockTooFaint`] in a few words.
+const UNLOCK_TOO_FAINT_SHORT: &str = "unlock too faint to read";
+
+/// [`Caveat::UnlockTooFaint`] as a sentence (Hugh 108's words on #2822).
+fn unlock_too_faint_text(c: UnlockTooFaint) -> String {
+    let n = c.windows_in_span;
+    let both = match c.two_sided {
+        0 => "no window read both sides".to_string(),
+        k => format!(
+            "only {k} of {n} window{} read both sides, {}",
+            plural(n),
+            under_what_it_needs(k, n)
+        ),
+    };
+    format!(
+        "No amplitude: in {} of {n} window{} the unlock sound was too faint to tell from \
+         noise, and {both}.",
+        c.windows,
+        plural(n),
+    )
 }
 
 /// The long words of [`Caveat::OtherRateHeard`]: where the beats at
@@ -1211,14 +1298,20 @@ pub enum Caveat {
     /// while their edges still count for the unlock beat error.
     DropNotApart { sides: usize, windows: usize },
     /// The reading gives no amplitude, and `sides` window sides, in
-    /// `windows` windows, had their edges found but read outside
+    /// `windows` windows, were outside
     /// [`crate::amplitude::min_amplitude_deg`] to
     /// [`crate::amplitude::MAX_AMPLITUDE_DEG`] at the lift angle in use
-    /// ([`crate::amplitude::side_deg`]): why the amplitude is missing, as
+    /// ([`crate::amplitude::AmplitudeWindow::out_of_range`]): why the amplitude is missing, as
     /// on a co-axial read at a Swiss lever's lift (#2578). `two_sided` of
     /// the `windows_in_span` windows read both sides inside it: none, or too few for a
     /// figure.
     AmplitudeOutOfRange(OutOfRange),
+    /// The reading gives no amplitude, and in `windows` windows the sound
+    /// gave a side no unlock: too faint to tell from noise, or none found
+    /// at all. Said in place of [`Caveat::AmplitudeOutOfRange`] where such
+    /// sides are as many as those read out of range or more
+    /// ([`no_amplitude_why`], #2822).
+    UnlockTooFaint(UnlockTooFaint),
     /// Stretches of the take were masked out of the readings by hand;
     /// `seconds` is their total within the stretch.
     Masked { seconds: f64 },
@@ -1382,6 +1475,7 @@ impl Caveat {
             }
             Caveat::CoaxialEstimate
             | Caveat::AmplitudeOutOfRange(_)
+            | Caveat::UnlockTooFaint(_)
             | Caveat::DropNotApart { .. } => &[Amplitude],
             Caveat::SidesByCount { .. }
             | Caveat::BeatErrorAsSize
@@ -1461,6 +1555,7 @@ impl Caveat {
                 format!("{sides} side{} left out, drop not distinct", plural(*sides))
             }
             Caveat::AmplitudeOutOfRange(_) => out_of_range_short(lift_deg),
+            Caveat::UnlockTooFaint(_) => UNLOCK_TOO_FAINT_SHORT.to_string(),
             Caveat::SetRateDisagrees { heard } => format!("{heard} bph heard"),
             Caveat::OtherRateHeard { heard, .. } => format!("{heard} bph heard"),
             Caveat::OffStandardRate(_) => "not a standard rate".to_string(),
@@ -1525,6 +1620,7 @@ impl Caveat {
             Caveat::FaintSidesWithheld { sides, windows } => side_caveats::faint_sides_text(*sides, *windows),
             Caveat::DropNotApart { sides, windows } => side_caveats::not_apart_text(*sides, *windows),
             Caveat::AmplitudeOutOfRange(c) => out_of_range_text(*c, lift_deg),
+            Caveat::UnlockTooFaint(c) => unlock_too_faint_text(*c),
             Caveat::SetRateDisagrees { heard } => format!("The beat rate set differs from the {heard} bph heard."),
             Caveat::OtherRateHeard { heard, from_s, to_s } => other_rate_text(*heard, (*from_s, *to_s)),
             Caveat::OffStandardRate(o) => off_standard_text(o),
@@ -1662,7 +1758,7 @@ impl Caveat {
             Caveat::ReadingWindows { .. } => 17,
             Caveat::FaintSidesWithheld { .. } => 17,
             Caveat::DropNotApart { .. } => 17,
-            Caveat::AmplitudeOutOfRange(_) => 17,
+            Caveat::AmplitudeOutOfRange(_) | Caveat::UnlockTooFaint(_) => 17,
             Caveat::PeriodMayBeNoise { .. } => 19,
             Caveat::PeriodSearchUncalibrated { .. } => 19,
             Caveat::TimingModelMisfit { .. } => 19,
@@ -2046,12 +2142,15 @@ pub fn assess_in(
     if let Some(c) = side_caveats::drop_not_apart(amplitude_windows).filter(|_| c.watch_heard) {
         caveats.push(c);
     }
-    // Why no window gives an amplitude, where its sides read out of range
-    // (#2578).
-    let any = amplitude_windows.iter().any(|w| w.mean().is_some());
-    let n = amplitude_windows.len();
-    if let Some(c) = out_of_range(amplitude_windows, any, n).filter(|_| c.watch_heard) {
-        caveats.push(c);
+    // Why no window gives an amplitude (#2578, #2822).
+    if c.watch_heard {
+        let any = amplitude_windows.iter().any(|w| w.mean().is_some());
+        let n = amplitude_windows.len();
+        // Beside the faint sides withheld: the reader's own figure may be
+        // given yet, from other windows ([`say_no_amplitude_why`]).
+        if let Some(c) = no_amplitude_why(amplitude_windows, any, n) {
+            add(&mut caveats, c);
+        }
     }
     let confidence = c.watch_heard.then(|| Confidence {
         rate_pool_values: confidence::rate_pool_values(take.rate),

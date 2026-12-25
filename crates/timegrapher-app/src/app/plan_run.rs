@@ -217,7 +217,7 @@ impl TimegrapherApp {
         self.bench.test.test_ready = None;
         // The before-start line asks for a full wind: the watch is wound
         // now, and every step's take counts its hours from here.
-        self.set_wound(Some(now));
+        self.set_watch_wound(Some(now));
         self.bench.test.plan_run = Some(Running {
             run,
             path,

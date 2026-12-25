@@ -788,7 +788,46 @@ fn a_saved_complication_take_opened_again_shows_its_results() {
     }
     session_finds_the_same(&again, &saved, &back);
     a_new_lift_rereads_it(&mut again);
+    a_test_stopped_early_shows_what_it_measured(&saved, &back);
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The same take as a test stopped before its last Off, then before its On,
+/// saves it: opened again, its rows are the stretches it measured, and
+/// there is no On less Off (Walter 303 on #4181).
+fn a_test_stopped_early_shows_what_it_measured(
+    take: &std::path::Path,
+    whole: &[timegrapher_core::session::Measurement],
+) {
+    let (mut m, _) = read_manifest(take).unwrap().unwrap();
+    for names in [&["Off", "On"][..], &["Off"]] {
+        m.recordings.truncate(names.len());
+        std::fs::write(take.join(MANIFEST), toml::to_string_pretty(&m).unwrap()).unwrap();
+        let mut app = super::tests::reopened(take);
+        let texts: Vec<String> = draw_at(&mut app, Vec2::new(1280.0, 900.0))
+            .into_iter()
+            .map(|(t, _)| t)
+            .collect();
+        let shown = app.complication_shown().expect("its rows");
+        let figures = |m: &[timegrapher_core::session::Measurement]| -> Vec<_> {
+            let of = |m: &timegrapher_core::session::Measurement| {
+                (m.rate_s_per_day, m.amplitude_deg, m.beat_error_ms)
+            };
+            m.iter().map(of).collect()
+        };
+        let read = figures(&measurements(shown));
+        assert_eq!(read, figures(&whole[..names.len()]), "{names:?}");
+        for name in names {
+            assert!(texts.iter().any(|t| t == name), "{name}: {texts:?}");
+        }
+        assert!(
+            !texts.iter().any(|t| t.contains("with the complication on")),
+            "{texts:?}"
+        );
+        let copied = app.complication_export(&egui::Context::default(), '\t');
+        let copied = copied.expect("something to copy");
+        assert!(!copied.contains("On less Off"), "{copied}");
+    }
 }
 
 /// `session` reads each stretch by its entry, and from those the pane's

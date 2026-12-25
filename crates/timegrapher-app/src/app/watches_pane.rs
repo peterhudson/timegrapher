@@ -1042,7 +1042,10 @@ impl TimegrapherApp {
                 _ => None,
             };
             if let Some((p, name)) = went {
-                self.watches_view.pick(p);
+                match p.watch.clone() {
+                    Some(id) => self.pick_with_wind(&id),
+                    None => self.watches_view.pick(p),
+                }
                 // The take as saved names that watch now (#3043).
                 if saved_here {
                     self.bench.session.watch_moved(&name);
@@ -1417,8 +1420,7 @@ impl TimegrapherApp {
             self.confirm = Some(Confirm::PickWatch(Some(id.to_string())));
             return;
         }
-        self.watches_view
-            .pick(watches_view::Picked::watch(id.to_string()));
+        self.pick_with_wind(id);
         self.forget_quick_wind();
         // The watch picked shows, not the list left over from before.
         self.watches_view.list_for = None;
@@ -1576,7 +1578,9 @@ impl TimegrapherApp {
             return false;
         };
         let was = l.bph();
-        l.set_bph(bph) && (was.is_none() || l.bph() == was)
+        let stands = l.set_bph(bph) && (was.is_none() || l.bph() == was);
+        self.reread_finished_test();
+        stands
     }
 
     /// Quick Listen's settings: no watch, no calibre, the default lift
@@ -2038,6 +2042,7 @@ impl TimegrapherApp {
         // have wound it or let it down since the form opened (#4024).
         let now = (self.library.as_ref().ok().and_then(Option::as_ref))
             .and_then(|l| l.watches.iter().find(|e| e.watch.id == w.id));
+        let renamed = now.is_some_and(|e| e.watch.name != w.name);
         if let Some(e) = now {
             w.full_wind = e.watch.full_wind.clone();
             w.balance_kept = e.watch.balance_kept.clone();
@@ -2051,6 +2056,17 @@ impl TimegrapherApp {
         match done {
             Ok(()) => {
                 self.watches_view.watch_form = None;
+                if renamed {
+                    // Each take of it on a Bench has the name its card
+                    // shows (#4205).
+                    self.any_bench(|a| {
+                        if a.card_watch().is_some_and(|e| e.watch.id == w.id) {
+                            a.bench.take.watch = w.name.clone();
+                            a.note_settings();
+                        }
+                        None::<()>
+                    });
+                }
                 if f.new && std::mem::take(&mut self.bench.keeping.add_after_form) {
                     // Add to Watches…: the take opened copied into it.
                     let said = format!("Added {}; this take copied into it.", w.name);
