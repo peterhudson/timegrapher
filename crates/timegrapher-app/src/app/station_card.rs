@@ -606,7 +606,8 @@ impl TimegrapherApp {
     /// Station `i`'s microphone as its clock is kept: the input its bench
     /// last listened to, as it was timed (the system default's own
     /// endpoint, say); else its microphone by its id, and its name as the
-    /// system lists it.
+    /// system lists it. One kept by its USB port goes by the card in it,
+    /// as clocks do, also before the inputs are listed (#4141).
     pub(super) fn station_input(&self, i: usize) -> Option<clockstore::InputId> {
         let heard = self
             .bench_of_station(i)
@@ -615,6 +616,8 @@ impl TimegrapherApp {
             return Some(t.input());
         }
         let id = self.station_mic(i)?;
+        let card = recording::inputs::card_id(id);
+        let id = card.as_deref().unwrap_or(id);
         let name = (self.bench.recording.devices.iter())
             .find(|d| d.id == id)
             .map(|d| d.name.clone())

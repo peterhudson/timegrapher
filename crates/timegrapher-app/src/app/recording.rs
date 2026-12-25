@@ -285,14 +285,25 @@ impl TimegrapherApp {
         };
         let sures: Vec<bool> = self.stations.iter().map(|s| s.mic_sure).collect();
         let pairing = &self.stands.pairing;
-        let follow = |i: usize, mic: &mut String| {
+        // Each port one was followed from, and the port it is in now.
+        let mut moved: Vec<(String, String)> = Vec::new();
+        let mut follow = |i: usize, mic: &mut String| {
             let kept = pairing.mic_kept(mic, sures[i]);
+            let was = pairing.mic_kept(mic, true);
             let there = ports.iter().find(|(id, port)| *port == kept || *id == kept);
             match there {
                 Some((id, _)) => mic.clone_from(id),
                 // Its name is another's: gone, and kept by its place.
                 None if ports.iter().any(|(id, _)| id == mic) && !sure(i, mic) => *mic = kept,
                 None => {}
+            }
+            let now = ports.iter().find(|(id, _)| id == mic);
+            let left = !ports.iter().any(|(_, port)| *port == was);
+            if let Some((_, now)) = now.filter(|_| left) {
+                let went = (was, now.clone());
+                if !moved.contains(&went) {
+                    moved.push(went);
+                }
             }
         };
         for (i, s) in self.stations.iter_mut().enumerate() {
@@ -316,6 +327,16 @@ impl TimegrapherApp {
                 p.mic_cards.insert(port.clone(), id.clone());
             }
             p.mic_ports.insert(id, port);
+        }
+        for on in [&mut self.agc_on, &mut self.usb_whine_on] {
+            // The switches go with a microphone to its new port, and one
+            // kept by a card's name (v1.2) is that card's from now on.
+            for (was, now) in &moved {
+                let own = on.contains(was);
+                on.retain(|k| k != was && k != now);
+                on.extend(own.then(|| now.clone()));
+            }
+            on.iter_mut().for_each(|k| *k = p.mic_kept(k, true));
         }
         self.bench.recording.devices = devices;
         self.bench.recording.devices_listed = true;

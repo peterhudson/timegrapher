@@ -265,15 +265,15 @@ impl TimegrapherApp {
         self.no_marks_yet();
         // Read through the input's Reduce USB Whine as Listen starts, for
         // the whole take (Norm on #3015, Q4).
-        let key = c.device_id.clone().unwrap_or_else(|| self.whine_key());
-        self.bench.take.usb_whine = match self.usb_whine_on.contains(&key) {
+        let key = match &c.device_id {
+            Some(id) => self.switch_key(id),
+            None => self.whine_key(),
+        };
+        self.bench.take.usb_whine = match self.whine_on(&key) {
             true => timegrapher_core::whine::UsbWhine::V2,
             false => timegrapher_core::whine::UsbWhine::Off,
         };
-        self.reset_session(
-            c.sample_rate,
-            format!("{label} at {} Hz, {}-bit", c.sample_rate, c.bits),
-        );
+        self.reset_session(c.sample_rate, heard_from(&label, &c));
         self.bench.recording.input_opened();
         self.bench.session.listen();
         let input = clockstore::InputId {
@@ -349,6 +349,8 @@ impl TimegrapherApp {
         // A settling begun at Resume is left out, too.
         self.mask_engine();
         self.bench.recording.input_opened();
+        // Its card may have another name since the pause (#4160).
+        self.bench.recording.source_label = heard_from(&shown, &c);
         self.bench.panes_view.strip_end = None;
         self.message = None;
         applog::info(&format!("microphone resumed at {} Hz", c.sample_rate));
@@ -358,6 +360,12 @@ impl TimegrapherApp {
         self.apply_agc();
         self.apply_whine_to_hearing();
     }
+}
+
+/// What the status bar says is listened to: `c`, which the microphone
+/// menu names `label`.
+fn heard_from(label: &str, c: &Capture) -> String {
+    format!("{label} at {} Hz, {}-bit", c.sample_rate, c.bits)
 }
 
 #[cfg(test)]

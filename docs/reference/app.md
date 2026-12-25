@@ -3319,7 +3319,8 @@ its own bench's tab (see The screen), and every station's Microphone
 caption is "The input the watch sits on.". Each station keeps its own name, microphone and whether
 its microphone is set up (Set Up the Microphone, below); Automatic Gain,
 Reduce USB Whine and the kept clocks stay kept by input, so they follow
-a microphone to whichever station has it. Settings kept before Stations
+a microphone to whichever station has it. On Linux the first two are kept by
+its USB port (#4144), and go with a station's microphone to another. Settings kept before Stations
 make Station 1 from the microphone and its set-up as kept, and the
 first station is still written there for those builds; the list of
 stations is written beside it unless there is one station alone, called
@@ -3580,7 +3581,9 @@ says why as Listen starts, and so does the hover on "Not saved" (#3844). The Wat
   a switch captioned "Lowers a USB stand's 1 kHz whine.": reads the sound through the USB whine canceller
   (`timegrapher_core::whine`, `usb_whine = "v2"`), which takes out steady
   lines at 1 kHz and its multiples on the USB frame clock, as some USB
-  stands add. Off by default and kept for each input (by its device id).
+  stands add. Off by default and kept for each input: by its device id, and
+  on Linux by its USB port, as a station's microphone is, whatever its card
+  is called (#4144).
   Headphones hear the change once the take's reading has found the lines,
   faded over 20 ms (`timegrapher_core::hearing`), through lines that
   follow the ones it found; with the switch off at Listen the reading

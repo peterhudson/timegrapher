@@ -150,11 +150,38 @@ impl TimegrapherApp {
 
     /// The key Settings keeps the selected input's automatic gain under.
     fn agc_key(&self) -> String {
-        self.bench
-            .recording
-            .device
-            .clone()
-            .unwrap_or_else(|| "default".into())
+        let device = self.bench.recording.device.as_deref();
+        self.switch_key(device.unwrap_or("default"))
+    }
+
+    /// What the input `id`'s switches (Automatic Gain, Reduce USB Whine)
+    /// are kept under: its USB port where it has one, as its station's
+    /// microphone is, so they stay with it whatever its card is called
+    /// (#4144).
+    pub(super) fn switch_key(&self, id: &str) -> String {
+        self.stands.pairing.mic_kept(id, true)
+    }
+
+    /// Whether `on` has the input `key` ([`Self::switch_key`]), kept by
+    /// its port or, in older settings, by its card's name.
+    fn has_key(&self, on: &[String], key: &str) -> bool {
+        on.iter().any(|k| self.switch_key(k) == key)
+    }
+
+    /// Put the input `key` in `on`, or take it out.
+    fn put_key(&self, on: &mut Vec<String>, key: String, put: bool) {
+        on.retain(|k| self.switch_key(k) != key);
+        on.extend(put.then_some(key));
+    }
+
+    /// Whether the input `key` is set to Reduce USB Whine.
+    pub(super) fn whine_on(&self, key: &str) -> bool {
+        self.has_key(&self.usb_whine_on, key)
+    }
+
+    /// Whether the selected input's Automatic Gain is left on.
+    pub(super) fn agc_wanted(&self) -> bool {
+        self.has_key(&self.agc_on, &self.agc_key())
     }
 
     /// The selected input's automatic gain switch, read back, after
@@ -236,7 +263,7 @@ impl TimegrapherApp {
     /// Settings says so: each time the app opens the input, since a stand
     /// turns it back on when it is plugged in.
     pub(super) fn apply_agc(&mut self) {
-        let want = self.agc_on.contains(&self.agc_key());
+        let want = self.agc_wanted();
         if self.bench.recording.meter.gain_device != self.bench.recording.device {
             self.read_gain();
         }
@@ -345,26 +372,22 @@ impl TimegrapherApp {
         );
     }
 
-    /// The input Reduce USB Whine is kept for (#3015): the open input's
-    /// endpoint id, else the one picked in the menu, else the system
-    /// default's own, so the choice follows the device itself.
+    /// The input Reduce USB Whine is kept for (#3015): the open input,
+    /// else the one picked in the menu, else the system default's own, so
+    /// the choice follows the device itself ([`Self::switch_key`]).
     pub(super) fn whine_key(&self) -> String {
         let rec = &self.bench.recording;
-        rec.capture
-            .as_ref()
-            .and_then(|c| c.device_id.clone())
-            .or_else(|| rec.device.clone())
-            .or_else(|| {
-                (rec.devices.iter())
-                    .find(|d| d.is_default)
-                    .map(|d| d.id.clone())
-            })
-            .unwrap_or_else(|| "default".into())
+        let default = || rec.devices.iter().find(|d| d.is_default);
+        let open = rec.capture.as_ref().and_then(|c| c.device_id.as_deref());
+        let id = open
+            .or(rec.device.as_deref())
+            .or_else(|| default().map(|d| d.id.as_str()));
+        self.switch_key(id.unwrap_or("default"))
     }
 
     /// Whether the input is set to Reduce USB Whine.
     pub(super) fn whine_wanted(&self) -> bool {
-        self.usb_whine_on.contains(&self.whine_key())
+        self.whine_on(&self.whine_key())
     }
 
     /// Hear the open input through the USB whine filter where it is set
@@ -381,7 +404,7 @@ impl TimegrapherApp {
     /// Listen began. None while they agree, or with no take listening.
     pub(super) fn whine_differs(&self, i: usize) -> Option<&'static str> {
         let b = self.bench_of_station(i).filter(|b| b.running())?;
-        let on = self.usb_whine_on.contains(&self.card_whine_key(i)?);
+        let on = self.whine_on(&self.card_whine_key(i)?);
         match (on, b.take.usb_whine.is_off()) {
             (true, true) => Some(READ_WITHOUT),
             (false, false) => Some(READ_WITH),
@@ -404,13 +427,12 @@ impl TimegrapherApp {
                 .inner
                 .on_disabled_hover_text("Choose this station's microphone first");
         };
-        let mut on = self.usb_whine_on.contains(&key);
+        let mut on = self.whine_on(&key);
         let r = theme::switch(ui, &mut on).on_hover_text(WHINE_HINT);
         if r.changed() {
-            self.usb_whine_on.retain(|k| k != &key);
-            if on {
-                self.usb_whine_on.push(key);
-            }
+            let mut all = std::mem::take(&mut self.usb_whine_on);
+            self.put_key(&mut all, key, on);
+            self.usb_whine_on = all;
             applog::info(&format!(
                 "reduce USB whine {}",
                 if on { "on" } else { "off" }
@@ -426,13 +448,11 @@ impl TimegrapherApp {
         if self.bench.recording.meter.agc_read.is_none() {
             return false;
         }
-        let key = self.agc_key();
-        let mut on = self.agc_on.contains(&key);
+        let mut on = self.agc_wanted();
         if theme::switch(ui, &mut on).on_hover_text(AGC_HINT).changed() {
-            self.agc_on.retain(|k| k != &key);
-            if on {
-                self.agc_on.push(key);
-            }
+            let mut all = std::mem::take(&mut self.agc_on);
+            self.put_key(&mut all, self.agc_key(), on);
+            self.agc_on = all;
             self.apply_agc();
         }
         true
@@ -442,7 +462,7 @@ impl TimegrapherApp {
     /// what was asked.
     pub(super) fn agc_message(&self) -> Option<String> {
         let now = self.bench.recording.meter.agc_read?;
-        let on = self.agc_on.contains(&self.agc_key());
+        let on = self.agc_wanted();
         (now != on).then(|| {
             format!(
                 "The microphone reports its automatic gain {}.",

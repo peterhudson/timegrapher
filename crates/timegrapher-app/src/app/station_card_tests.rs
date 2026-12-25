@@ -1654,4 +1654,186 @@ mod alike {
         assert!(!shows(&mut back, "wrong microphone"));
         assert_eq!(back.stations_kept()[0].mic, Some(port(1)));
     }
+
+    /// Each station's Reduce USB Whine, as its card shows it, and the
+    /// first's Automatic Gain.
+    fn switches(app: &TimegrapherApp) -> (Vec<bool>, bool) {
+        let whine = |i| app.whine_on(&app.card_whine_key(i).unwrap());
+        let whine = (0..app.stations.len()).map(whine).collect();
+        (whine, app.agc_wanted())
+    }
+
+    /// Reduce USB Whine turned on before the inputs are listed is still on
+    /// once Listen has listed them, reads the take, and is kept by the
+    /// USB port (#4144).
+    #[test]
+    fn a_switch_turned_on_before_the_first_listen_stays_on() {
+        use timegrapher_core::whine::UsbWhine;
+        let mut back = three();
+        back.bench.recording.devices.clear();
+        back.bench.recording.devices_listed = false;
+        PLUGGED_IN.set(plugged(&[1, 2]));
+        back.apply_settings(two().settings());
+        let ctx = themed();
+        let size = (2560.0, 1440.0);
+        let out = settled(&mut back, &ctx, size.0, size.1);
+        let name = placed(&out, "Reduce USB Whine")[0];
+        let right = placed(&out, "–")[0].right();
+        let at = egui::pos2(right - 14.0, name.bottom());
+        click(&mut back, &ctx, at, size);
+        assert_eq!(switches(&back).0, [true, false]);
+        crate::app::recording::opening::HOLD_OPEN.with(|h| h.set(true));
+        back.bench.recording.quick_listen = true;
+        back.start_microphone();
+        let dir = std::env::temp_dir().join(format!("otg-whine-port-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (mut capture, _tx) = quiet_input(&dir);
+        capture.device_id = Some("alsa:hw:CARD=0,DEV=0".into());
+        back.opened_with(capture);
+        back.poll();
+        crate::app::recording::opening::HOLD_OPEN.with(|h| h.set(false));
+        assert!(back.running(), "{:?}", back.message);
+        assert_eq!(switches(&back).0, [true, false]);
+        assert_eq!(back.bench.take.usb_whine, UsbWhine::V2);
+        assert_eq!(back.settings().usb_whine_on, [port(1)]);
+        // Off again, whatever it is kept under.
+        click(&mut back, &ctx, at, size);
+        assert!(back.settings().usb_whine_on.is_empty());
+        back.usb_whine_on = vec!["alsa:hw:CARD=0,DEV=0".into()];
+        assert_eq!(switches(&back).0, [true, false]);
+        click(&mut back, &ctx, at, size);
+        assert_eq!(switches(&back).0, [false, false], "kept by its name");
+        back.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The names swapped, while the app is open or closed, and a switch
+    /// kept by a card's name, as v1.2 keeps it: each stays with its
+    /// microphone (#4144).
+    #[test]
+    fn the_switches_stay_with_the_microphone_when_the_names_swap() {
+        let first = "alsa:hw:CARD=0,DEV=0".to_string();
+        for on in [port(1), first] {
+            let mut app = two();
+            app.usb_whine_on = vec![on.clone()];
+            app.agc_on = vec![on];
+            let own = (vec![true, false], true);
+            assert_eq!(switches(&app), own);
+            app.inputs_listed(plugged(&[1, 2]));
+            for ports in [&[2, 1][..], &[2], &[], &[1, 2]] {
+                app.inputs_listed(plugged(ports));
+                assert_eq!(switches(&app), own, "{ports:?}");
+            }
+            assert_eq!(app.settings().usb_whine_on, [port(1)]);
+            assert_eq!(app.settings().agc_on, [port(1)]);
+            assert_eq!(switches(&again(&mut app, &[2, 1])), own);
+        }
+        // The second station's, whose bench isn't on show.
+        let mut app = two();
+        app.usb_whine_on = vec![port(2)];
+        for ports in [&[1, 2][..], &[2, 1]] {
+            app.inputs_listed(plugged(ports));
+            assert_eq!(switches(&app).0, [false, true], "{ports:?}");
+        }
+    }
+
+    /// A station that only knows its microphone's name goes with the name,
+    /// and the switch stays with the microphone that is still in its port.
+    #[test]
+    fn a_switch_stays_in_its_port_when_a_station_goes_by_a_name() {
+        let mut kept = two().settings();
+        kept.device = Some("alsa:hw:CARD=0,DEV=0".into());
+        kept.stations.clear();
+        kept.usb_whine_on = vec![port(1)];
+        let mut app = three();
+        app.apply_settings(kept);
+        for (ports, on) in [(&[1, 2][..], true), (&[2, 1], false)] {
+            app.inputs_listed(plugged(ports));
+            assert_eq!(switches(&app).0, [on], "{ports:?}");
+            assert_eq!(app.usb_whine_on, [port(1)]);
+        }
+    }
+
+    /// The only microphone, moved to another port, has its switches there,
+    /// and not those of one that was in it before.
+    #[test]
+    fn the_switches_follow_a_microphone_to_another_port() {
+        for on in [true, false] {
+            let mut app = three();
+            app.bench.recording.device = None;
+            app.inputs_listed(plugged(&[1]));
+            let was = if on { port(1) } else { port(3) };
+            app.usb_whine_on = vec![was.clone(), port(5)];
+            app.agc_on = vec![was];
+            // The station keeps it beside its bench, as a paused take does.
+            app.stations[0].mic = app.bench.recording.device.clone();
+            assert!(app.stations[0].mic.is_some());
+            app.inputs_listed(plugged(&[3]));
+            assert_eq!(switches(&app), (vec![on], on));
+            let kept = app.settings().usb_whine_on;
+            assert_eq!(kept.contains(&port(3)), on);
+            assert!(!kept.contains(&port(1)) && kept.contains(&port(5)));
+        }
+    }
+
+    /// A clock kept for a card shows on the card of the station whose
+    /// microphone is in that USB port, before the inputs are listed
+    /// (#4141), by its id or by its name.
+    #[test]
+    fn a_kept_clock_shows_before_the_inputs_are_listed() {
+        for id in [Some("alsa:hw:CARD=0,DEV=0".to_string()), None] {
+            let app = two();
+            let mut store = clockstore::ClockStore::default();
+            store.set(clockstore::DeviceClock {
+                device: "hw:CARD=0,DEV=0".into(),
+                id,
+                ppm: -12.5,
+                ppm_sd: None,
+                span_s: 1500.0,
+                measured_utc: "2026-10-20T00:00:00Z".into(),
+                source: "set".into(),
+            });
+            let mut back = three();
+            back.bench.recording.devices.clear();
+            back.bench.recording.devices_listed = false;
+            back.apply_settings(app.settings());
+            back.kept_clocks = Ok(store);
+            assert_eq!(back.station_mic(0), Some(port(1).as_str()));
+            let ppm = |i| back.station_kept(i).unwrap().map(|c| c.ppm);
+            assert_eq!([ppm(0), ppm(1)], [Some(-12.5), None]);
+        }
+    }
+
+    /// Resumed after the names swapped, the status bar names the card
+    /// that listens now (#4160).
+    #[test]
+    fn a_resume_names_the_card_that_listens() {
+        let dir = std::env::temp_dir().join(format!("otg-resume-names-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut app = two();
+        crate::app::recording::opening::HOLD_OPEN.with(|h| h.set(true));
+        app.bench.recording.quick_listen = true;
+        let mut said = Vec::new();
+        for (n, ports) in [[1, 2], [2, 1]].iter().enumerate() {
+            PLUGGED_IN.set(plugged(ports));
+            match n {
+                0 => app.start_microphone(),
+                _ => app.resume_microphone(),
+            }
+            let (mut capture, _tx) = quiet_input(&dir.join(n.to_string()));
+            capture.device_id = Some(format!("alsa:hw:CARD={n},DEV=0"));
+            capture.label = "USB PnP Sound Device".into();
+            app.opened_with(capture);
+            assert!(app.running(), "{:?}", app.message);
+            let label = app.mic_label(0);
+            let heard = &app.bench.recording.source_label;
+            assert!(heard.starts_with(&format!("{label} at ")), "{heard}");
+            said.push(label);
+            app.pause();
+        }
+        crate::app::recording::opening::HOLD_OPEN.with(|h| h.set(false));
+        assert_ne!(said[0], said[1]);
+        app.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

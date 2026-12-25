@@ -148,12 +148,14 @@ pub struct Settings {
     /// The Settings window's category last left on, which it opens at.
     pub settings_section: String,
     /// The inputs whose own automatic gain is left on, by device id
-    /// ("default" for the system default). Every other input with the
+    /// ("default" for the system default), or its USB port where it has
+    /// one, as a station's microphone (#4144). Every other input with the
     /// switch has it turned off each time the app opens it.
     pub agc_on: Vec<String>,
     /// Settings > Stations > Reduce USB Whine (#3015): the inputs heard
     /// and read through the USB whine filter, by the endpoint id of the
-    /// device opened (the system default's own when it is picked).
+    /// device opened (the system default's own when it is picked), or its
+    /// USB port, as `agc_on`.
     pub usb_whine_on: Vec<String>,
     /// The card last seen in the USB port each microphone is kept by, for
     /// v1.2 ([`CARDS_KEY`]) while nothing is plugged in there.
@@ -673,6 +675,10 @@ fn shared(whole: &Whole) -> Whole {
     let stations = all.get_mut("stations").and_then(|s| s.as_array_mut());
     let mics = stations.into_iter().flatten();
     mics.filter_map(|s| s.get_mut("mic")).for_each(by_card);
+    for key in ["agc_on", "usb_whine_on"] {
+        let on = all.get_mut(key).and_then(|on| on.as_array_mut());
+        on.into_iter().flatten().for_each(by_card);
+    }
     all
 }
 
@@ -712,20 +718,35 @@ fn store_with(
     let mics = s.stations.iter().map(|s| &s.mic).chain([&s.device]);
     let card_of = |mic: &String| card_of(mic).or_else(|| s.mic_cards.get(mic).cloned());
     let card = |mic: &String| Some((mic.clone(), card_of(mic)?.into()));
-    let cards: Whole = mics.flatten().filter_map(card).collect();
+    let switched = s.agc_on.iter().chain(&s.usb_whine_on);
+    let cards: Whole = mics.flatten().chain(switched).filter_map(card).collect();
     whole.insert(CARDS_KEY.into(), cards.into());
     storage.set_string(KEY, serde_json::Value::from(shared(&whole)).to_string());
     storage.set_string(WHOLE_KEY, serde_json::Value::from(whole).to_string());
 }
 
 impl Settings {
-    /// Give each station, and the microphone kept beside them, the USB
-    /// port it has in `whole` where it still has the card name `cards`
-    /// says was written for that port. Any other is what v1.2 changed it
-    /// to, and stays.
+    /// Give each station, the microphone kept beside them, and each
+    /// input's switches the USB port they have in `whole` where they still
+    /// have the card name `cards` says was written for that port. Any
+    /// other is what v1.2 changed it to, and stays.
     fn mics_by_port(&mut self, whole: &Settings, cards: &serde_json::Value) {
+        let card = |port: &String| cards.get(port)?.as_str();
+        let switches = [
+            (&mut self.agc_on, &whole.agc_on),
+            (&mut self.usb_whine_on, &whole.usb_whine_on),
+        ];
+        for (on, was) in switches {
+            // Two ports may have been written as one card: each once.
+            let mut ports: Vec<&String> = was.iter().collect();
+            for k in on {
+                if let Some(at) = ports.iter().position(|p| card(p) == Some(k.as_str())) {
+                    k.clone_from(ports.remove(at));
+                }
+            }
+        }
         let back = |mic: &mut Option<String>, was: &Option<String>| {
-            let card = was.as_ref().and_then(|port| cards.get(port)?.as_str());
+            let card = was.as_ref().and_then(card);
             if card.is_some() && mic.as_deref() == card {
                 mic.clone_from(was);
             }
@@ -1056,6 +1077,41 @@ mod tests {
             let back = back.unwrap();
             assert_eq!(back.device, s.device);
             assert_eq!(back.mic_cards, s.mic_cards, "for the next quit");
+        }
+    }
+
+    /// An input's switches kept by its USB port (#4144): v1.2 has them by
+    /// the card's name, two ports it was given as one card too, and this
+    /// build by the port again, but for what v1.2 switched.
+    #[test]
+    fn switches_kept_by_a_usb_port_are_found_by_v1_2_and_keep_their_port() {
+        let port = |n: u8| format!("alsa:usb:1-2.{n},DEV=0");
+        let card = |n: u8| format!("alsa:hw:CARD=Device_{n},DEV=0");
+        let mut s = newer(Vec::new());
+        s.usb_whine_on = vec![port(1), port(2), "default".into()];
+        s.agc_on = vec![port(2), port(3)];
+        s.mic_cards = [1, 2, 3].map(|n| (port(n), card(n.min(2)))).into();
+        let mut kept = Entries::default();
+        store_with(&mut kept, &s, |_| None);
+        let shared: Settings = serde_json::from_str(&kept.0[KEY]).unwrap();
+        assert_eq!(shared.usb_whine_on, [card(1), card(2), "default".into()]);
+        assert_eq!(shared.agc_on, [card(2), card(2)]);
+        run_v1_2(&mut kept);
+        let own = serde_json::to_value(&s).unwrap();
+        let own = own.as_object().unwrap().clone();
+        let both = |kept: &Entries| [load(kept), load_over(Some(kept), own.clone())];
+        for back in both(&kept) {
+            let back = back.unwrap();
+            assert_eq!(back.usb_whine_on, s.usb_whine_on);
+            assert_eq!(back.agc_on, s.agc_on);
+        }
+        // Switched in v1.2: the first off, a fourth on.
+        let mut v: serde_json::Value = serde_json::from_str(&kept.0[KEY]).unwrap();
+        v["usb_whine_on"] = serde_json::json!([card(2), "default", card(4)]);
+        kept.0.insert(KEY.into(), v.to_string());
+        for back in both(&kept) {
+            let on = [port(2), "default".into(), card(4)];
+            assert_eq!(back.unwrap().usb_whine_on, on);
         }
     }
 
