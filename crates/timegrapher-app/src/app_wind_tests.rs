@@ -1141,10 +1141,19 @@ fn the_edit_watch_form_leaves_a_wind_let_go_meanwhile() {
         error: None,
     });
     app.wind_let_down();
+    // Its balance kept meanwhile, as Dynamic Poise keeps one.
+    let mut now = app.open_watch().unwrap().watch.clone();
+    let balance = toml::Table::from_iter([("screws".to_string(), toml::Value::Integer(8))]);
+    now.balance_kept = Some(balance.clone());
+    let Ok(Some(lib)) = &mut app.library else {
+        panic!("no library")
+    };
+    lib.update(&now).unwrap();
     app.save_watch_form();
     let watch = &app.open_watch().unwrap().watch;
     assert_eq!(watch.notes.as_deref(), Some("Serviced"));
     assert_eq!(watch.full_wind, None);
+    assert_eq!(watch.balance_kept, Some(balance));
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }

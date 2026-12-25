@@ -115,7 +115,8 @@ saying that its beats and readings are kept without sound.
 
 The beat rate can't be changed while an Analysis Only test runs: with no
 sound to read again, its take is read at the beat rate the test started
-with. If that is wrong, stop the test, set the beat rate and start again.
+with. If that is wrong, stop the test, press **New Test**, set the beat
+rate and start it.
 
 ## The Results
 
