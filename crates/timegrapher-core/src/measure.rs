@@ -1463,8 +1463,8 @@ impl Caveat {
             ),
             Caveat::BreaksUnlisted { why } => {
                 format!(
-                    "{}, so its breaks were read from the clock log instead, which shows \
-                     a pause only where the time it lost is {:.1} s or more.",
+                    "{}, so its breaks were read from the clock log instead, which can \
+                     miss a pause that lost under {:.1} s.",
                     why.what(),
                     crate::breaks::MIN_GAP_S
                 )
@@ -2813,8 +2813,7 @@ mod tests {
         assert_eq!(
             unread.long(None).unwrap(),
             "This take's session.json could not be read, so its breaks were read from the \
-             clock log instead, which shows a pause only where the time it lost is 0.5 s or \
-             more."
+             clock log instead, which can miss a pause that lost under 0.5 s."
         );
         assert_eq!(
             serde_json::to_value(unread).unwrap(),
@@ -3007,8 +3006,8 @@ mod tests {
             },
             "breaks from the clock log",
             "Some of the breaks this take's session.json lists give no place or gap, so \
-             its breaks were read from the clock log instead, which shows a pause only \
-             where the time it lost is 0.5 s or more.",
+             its breaks were read from the clock log instead, which can miss a pause \
+             that lost under 0.5 s.",
         ),
         (
             Caveat::BreaksUnlisted {
@@ -3016,8 +3015,8 @@ mod tests {
             },
             "breaks from the clock log",
             "These files are not the whole of the take its session.json describes, so its \
-             breaks were read from the clock log instead, which shows a pause only where \
-             the time it lost is 0.5 s or more.",
+             breaks were read from the clock log instead, which can miss a pause that \
+             lost under 0.5 s.",
         ),
         (
             Caveat::PausesUnseen { count: 1 },
