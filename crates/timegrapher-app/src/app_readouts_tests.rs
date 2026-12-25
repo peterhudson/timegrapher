@@ -2112,7 +2112,8 @@ fn an_unlock_too_faint_is_said_in_the_amplitudes_place() {
         live.push(b);
     }
     app.poll();
-    let text = cards_text(&app, &themed());
+    // Over two lines where the card is narrow.
+    let text = cards_text(&app, &themed()).replace('\n', " ");
     assert!(text.contains("Unlock Too Faint"), "{text}");
     assert!(!text.contains("Out of Range"), "{text}");
 }
