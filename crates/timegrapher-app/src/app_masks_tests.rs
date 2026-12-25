@@ -1520,6 +1520,8 @@ fn a_copy_that_takes_over_shows_what_the_other_saved() {
     b.paint_position(15.0, 30.0);
     b.save_marks();
     assert!(!b.marks_unsaved(), "{:?}", b.message);
+    // What it showed at the takeover is not another's any more.
+    assert!(!b.message.clone().unwrap().0.contains("another copy"));
     let painted = b.bench.session.stretches();
     drop(b);
     taken_over(&mut c);
@@ -1593,5 +1595,84 @@ fn a_save_after_a_takeover_keeps_what_the_other_copy_saved() {
         [[10.0, 12.0], [20.0, 22.0], [25.0, 26.0]]
     );
     drop(d);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Read again at another beat rate after the other copy saved: what is on
+/// show is still the file as it was first opened, so a Save after the
+/// takeover keeps the other copy's mask with its own (#3999).
+#[test]
+fn a_take_read_again_before_the_takeover_keeps_the_other_copys_masks() {
+    let (base, root, take) = take_in_watches("marks-reread", 30.0);
+    let mut a = opened_in(&root, &take);
+    let mut b = opened_in(&root, &take);
+    a.set_masked(vec![(10.0, 12.0)]);
+    a.save_marks();
+    assert!(!a.marks_unsaved(), "{:?}", a.message);
+    drop(a);
+    b.change_bph(Some(21600));
+    assert!(b.bench.recording.batch.is_some(), "{:?}", b.message);
+    read_whole(&mut b);
+    b.set_masked(vec![(2.0, 4.0), (20.0, 22.0)]);
+    taken_over(&mut b);
+    b.save_marks();
+    assert!(!b.marks_unsaved(), "{:?}", b.message);
+    assert_eq!(masks_on_disk(&take), [[10.0, 12.0], [20.0, 22.0]]);
+    drop(b);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A recording with no session file, open in both copies: the first save
+/// makes one, and the other copy's Save after the takeover keeps the mask
+/// in it (#3999).
+#[test]
+fn a_session_file_the_other_copy_made_keeps_its_masks() {
+    let (base, root, take) = take_in_watches("marks-first-file", 30.0);
+    std::fs::remove_file(take.join(MANIFEST)).unwrap();
+    let mut a = opened_in(&root, &take);
+    let mut b = opened_in(&root, &take);
+    a.set_masked(vec![(10.0, 12.0)]);
+    a.save_marks();
+    assert!(!a.marks_unsaved(), "{:?}", a.message);
+    drop(a);
+    b.set_masked(vec![(20.0, 22.0)]);
+    taken_over(&mut b);
+    b.save_marks();
+    read_whole(&mut b);
+    assert!(!b.marks_unsaved(), "{:?}", b.message);
+    assert_eq!(masks_on_disk(&take), [[10.0, 12.0], [20.0, 22.0]]);
+    drop(b);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Where the take can't be read again after a Save beside the other copy's
+/// positions, those are still not the ones on show: positions painted here
+/// next are refused, never written over them (#3999).
+#[test]
+fn a_save_that_cant_read_the_take_again_keeps_the_other_copys_positions() {
+    let (base, root, take) = take_in_watches("marks-unread", 30.0);
+    let mut a = opened_in(&root, &take);
+    let mut b = opened_in(&root, &take);
+    a.bench.take.brush = Some(Position::CrownUp);
+    a.paint_position(15.0, 30.0);
+    a.save_marks();
+    assert!(!a.marks_unsaved(), "{:?}", a.message);
+    drop(a);
+    b.set_masked(vec![(20.0, 22.0)]);
+    taken_over(&mut b);
+    // Its sound is out of reach for a moment.
+    let away = base.join("away.wav");
+    std::fs::rename(take.join("take.wav"), &away).unwrap();
+    b.save_marks();
+    assert!(b.bench.recording.batch.is_none(), "{:?}", b.message);
+    std::fs::rename(&away, take.join("take.wav")).unwrap();
+    let before = std::fs::read(take.join(MANIFEST)).unwrap();
+    b.bench.take.brush = Some(Position::CrownDown);
+    b.paint_position(0.0, 10.0);
+    b.save_marks();
+    let (said, error) = b.message.clone().unwrap();
+    assert!(error && said.contains("another copy"), "{said}");
+    assert_eq!(std::fs::read(take.join(MANIFEST)).unwrap(), before);
+    drop(b);
     let _ = std::fs::remove_dir_all(&base);
 }

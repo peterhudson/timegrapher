@@ -753,7 +753,12 @@ impl TimegrapherApp {
                 }
                 self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
                 self.bench.take.opened_positions = Some(self.positions_now());
-                self.bench.take.file_marks = marks_in(&path);
+                // Where their positions are to be read, the reading takes the
+                // file's marks up with them: not before, or a take that
+                // can't be read has its next save over them (#3999).
+                if !repainted {
+                    self.bench.take.file_marks = marks_in(&path);
+                }
                 let kept = match theirs {
                     Some(_) => " What another copy of the app changed there is kept too.",
                     None => "",
