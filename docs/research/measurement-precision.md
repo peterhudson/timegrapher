@@ -179,6 +179,14 @@ so there it seldom fires. Outside the simulated models (a slow
 wander under white readings, flicker in the timing) the rate is not
 guaranteed.
 
+The timing's first and last 5% are faded before its spectrum, and its steps
+are whole beats, so the cycles named don't turn on the second the reading
+starts on (#3901). Its rows of the table on 0.25 s and 4 s steps are drawn
+with the fade. On fresh takes (300 a cell) their maxima fall under p 0.01 in
+848 of 177,300 (1,773 expected) and under 0.001 in 76 (177). The rows on
+0.5 s steps are the ones drawn before it, kept because they hold on fresh
+takes with the fade: 123 and 9 of 23,100 (231 and 23).
+
 Default acceptance also requires a folded component to explain at least 0.5%
 of the detrended variance; up to four components are sought. The search refines
 periods using folds and subtracts them before further searches. These additional
