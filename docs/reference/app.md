@@ -1646,6 +1646,11 @@ differently.", and `positions-test.json` says `listened: true`. After Save
 Analysis Only it is read again the same way, from the analysis kept, and
 its results are written into that folder; a full save after that reads it
 from the sound (#2070).
+A lift angle or mask changed after that is read from the saved take the
+same way, one reading at a time, with the same line meanwhile; the
+take's files keep what was saved until the next save (#4166). While the
+saved take is read, the pane's Save and Copy buttons are greyed, saying
+"Analysing the saved take: wait for its figures".
 A test stopped before any position was measured has nothing to read
 again: whatever comes of the read, that line says "The test was stopped
 before any position was measured." ("The test was stopped before

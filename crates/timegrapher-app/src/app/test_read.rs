@@ -33,6 +33,9 @@ pub(super) struct TestRead {
     began_unix: f64,
     /// The take it reads, where its results are written again.
     dir: PathBuf,
+    /// As the take is saved, so its results are written into it: not on a
+    /// lift or masks changed since, which the next save writes.
+    as_saved: bool,
     rx: std::sync::mpsc::Receiver<Saved>,
 }
 
@@ -77,15 +80,60 @@ impl TimegrapherApp {
         if masks(&m) != masks(&self.take_manifest()) {
             return;
         }
-        let settings = self.entry_settings(&m);
-        let Some(t) = (self.bench.test.guided.as_mut()).filter(|t| match t.saved_read {
+        let reads = (self.bench.test.guided.as_ref()).is_some_and(|t| match t.saved_read {
             guided::SavedRead::Pending | guided::SavedRead::Reading => true,
             guided::SavedRead::Read | guided::SavedRead::Failed(_) => t.from_kept,
             guided::SavedRead::NotRead => false,
-        }) else {
+        });
+        if reads {
+            self.start_test_read(dir, m, true);
+        }
+    }
+
+    /// A finished test read from its saved take whose lift or masks have
+    /// changed since: read from that take again on those now on show, as
+    /// reopening it would, one reading at a time (#4166).
+    fn read_changed_test(&mut self) {
+        let Some(t) = (self.bench.test.guided.as_mut()).filter(|t| t.saved_read_due) else {
+            return;
+        };
+        t.saved_read_due = false;
+        // Another save's reading is on its way, or none to read from.
+        if t.saved_read != guided::SavedRead::Pending {
+            return;
+        }
+        let kept = t.from_kept;
+        let keeping = &self.bench.keeping;
+        let dir = match keeping.analysis_kept_to.as_ref().filter(|_| kept) {
+            Some((dir, _)) => dir.clone(),
+            None => match self.bench.session.saved_to() {
+                Some(dir) => dir.to_path_buf(),
+                None => return,
+            },
+        };
+        let Ok(Some((mut m, _))) = read_manifest(&dir) else {
+            return;
+        };
+        let shown = self.take_manifest().recordings;
+        if shown.len() != m.recordings.len() {
+            return;
+        }
+        for (e, now) in m.recordings.iter_mut().zip(shown) {
+            e.masked = now.masked;
+        }
+        self.start_test_read(&dir, m, false);
+    }
+
+    /// Read the finished test on the Bench from the take in `dir`, as
+    /// session file `m` lists it, in the background; `as_saved` as
+    /// [`TestRead::as_saved`].
+    fn start_test_read(&mut self, dir: &Path, m: Manifest, as_saved: bool) {
+        let settings = self.entry_settings(&m);
+        let Some(t) = self.bench.test.guided.as_mut() else {
             return;
         };
         t.saved_read = guided::SavedRead::Reading;
+        t.saved_read_due = false;
         t.from_kept = timegrapher_core::analysis_take::is_analysis_only(dir);
         let (tx, rx) = std::sync::mpsc::channel();
         let read_dir = dir.to_path_buf();
@@ -101,6 +149,7 @@ impl TimegrapherApp {
         self.bench.results.bg.test_read = Some(TestRead {
             began_unix: t.began_unix,
             dir: dir.to_path_buf(),
+            as_saved,
             rx,
         });
     }
@@ -118,6 +167,7 @@ impl TimegrapherApp {
         self.bench.results.bg.test_read = Some(TestRead {
             began_unix: 0.0,
             dir: dir.to_path_buf(),
+            as_saved: true,
             rx: std::sync::mpsc::channel().1,
         });
     }
@@ -130,15 +180,11 @@ impl TimegrapherApp {
         use std::sync::mpsc::TryRecvError;
         // Nothing lands while a save is written: one of the same take
         // starts the reading over once it is done.
-        let Some(job) = self
-            .bench
-            .results
-            .bg
-            .test_read
-            .as_ref()
-            .filter(|_| self.bench.keeping.saving.is_none())
-        else {
+        if self.bench.keeping.saving.is_some() {
             return;
+        }
+        let Some(job) = self.bench.results.bg.test_read.as_ref() else {
+            return self.read_changed_test();
         };
         let saved = match job.rx.try_recv() {
             Ok(s) => s,
@@ -146,7 +192,10 @@ impl TimegrapherApp {
             Err(TryRecvError::Disconnected) => Err("it stopped part way".to_string()),
         };
         let Some(TestRead {
-            began_unix, dir, ..
+            began_unix,
+            dir,
+            as_saved,
+            ..
         }) = self.bench.results.bg.test_read.take()
         else {
             return;
@@ -164,8 +213,12 @@ impl TimegrapherApp {
             })
         });
         match read {
-            Ok(()) => self.done_msg(SAVED_READ_DONE.into()),
+            Ok(()) if as_saved => self.done_msg(SAVED_READ_DONE.into()),
+            Ok(()) => {}
             Err(why) => t.saved_read = guided::SavedRead::Failed(why),
+        }
+        if !as_saved {
+            return;
         }
         let dir = self.results_dir(dir);
         self.write_results_into(&dir);
