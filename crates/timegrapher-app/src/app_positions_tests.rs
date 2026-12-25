@@ -864,6 +864,10 @@ fn a_ready_test_finds_the_picked_watchs_full_wind() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.use_library(Some(root));
     app.pick_watch(&seiko);
+    // Nothing in its way: the pane says to wind the watch and start.
+    app.new_take(NewTake::Positions, false);
+    let drawn = super::poise_tests::draw(&mut app, Pane::PositionsTest);
+    assert!(drawn.contains("press Start Test"), "{drawn}");
     app.bench.test.guided_after = true;
     app.new_take(NewTake::Positions, false);
     assert_eq!(app.ready_test(), Some(NewTake::Positions));

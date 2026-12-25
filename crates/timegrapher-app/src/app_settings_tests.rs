@@ -753,6 +753,23 @@ fn a_failed_move_is_said_under_its_button() {
     app.library_action(settings_window::LibraryAction::Move);
     app.watches_view.take_readings.set_now(None);
     assert!(!text(&mut app).contains(failed));
+    // Nor is it there when Settings is opened again.
+    app.library_move_failed = Some(failed.into());
+    app.open_settings(Tab::General);
+    assert!(!text(&mut app).contains(failed));
+    // A move that left something behind says so there too, and so does one
+    // that stopped.
+    for left in [Some("Some of it is still there."), None] {
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.library_moving = Some((root.clone(), rx));
+        if let Some(why) = left {
+            tx.send(Ok(Some(why.into()))).unwrap();
+        }
+        drop(tx);
+        app.poll_library_move(&ctx);
+        let why = left.unwrap_or("Moving your watches stopped without finishing.");
+        assert!(text(&mut app).contains(why), "{why}");
+    }
     let _ = std::fs::remove_dir_all(&base);
 }
 

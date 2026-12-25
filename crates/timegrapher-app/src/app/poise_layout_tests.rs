@@ -129,7 +129,7 @@ const WIDE: Vec2 = Vec2::new(2400.0, 1300.0);
 /// (#3908): it sat over the top of one fastest near 10H30.
 #[test]
 fn the_plots_key_covers_none_of_the_wave() {
-    for top in (0..8).map(|i| f64::from(i) * 45.0) {
+    for top in (0..16).map(|i| f64::from(i) * 22.5) {
         for size in [Vec2::new(1400.0, 900.0), Vec2::new(1000.0, 620.0)] {
             let shapes = body(size, [true, false, false], &eight_fastest(top), None, None);
             let t = texts(&shapes);
@@ -146,6 +146,12 @@ fn the_plots_key_covers_none_of_the_wave() {
             assert!(wave.len() > 50, "{} points", wave.len());
             let under = wave.iter().find(|p| key.contains(**p));
             assert_eq!(under, None, "fastest at {top}, {size:?}, key {key:?}");
+            // And stays between the plot's own sides.
+            let (left, right) = (wave[0].x, wave[wave.len() - 1].x);
+            assert!(
+                left < key.left() && key.right() < right,
+                "fastest at {top}, {size:?}, key {key:?} in {left} to {right}"
+            );
         }
     }
 }
