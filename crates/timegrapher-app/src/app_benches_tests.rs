@@ -1545,7 +1545,7 @@ fn keep_analysis_only_leaves_another_take_put_in_its_place() {
     let (done, rx) = std::sync::mpsc::channel();
     done.send(kept).unwrap();
     job.rx = rx;
-    std::fs::rename(&take, b.join("moved")).unwrap();
+    timegrapher_core::recorder::rename_settled(&take, &b.join("moved")).unwrap();
     std::fs::create_dir(&take).unwrap();
     std::fs::write(take.join("other.wav"), "other sound").unwrap();
     std::fs::write(take.join(MANIFEST), "[[recording]]\nfile = \".\"\n").unwrap();
