@@ -2393,6 +2393,41 @@ fn an_opened_recording_of_silence_says_no_beats_heard() {
     assert!(!text.contains("Regular"), "{text}");
 }
 
+/// Noise opened on Auto, read at a rate only guessed: its beats were
+/// found, so the cards, the strip and the profile say why there are no
+/// figures, with what helps, never "No Beats Heard" (Walter 303 on #4115).
+#[test]
+fn a_take_read_at_a_guessed_rate_says_so_on_every_pane() {
+    use timegrapher_core::measure::{NoWatchReason, NO_WATCH_TITLE};
+    use timegrapher_core::stream::{analyze_samples, StreamConfig};
+    let ctx = themed();
+    let mut rng = timegrapher_core::synth::Rng::new(10);
+    let hiss: Vec<f32> = (0..11 * 48_000)
+        .map(|_| (0.01 * rng.normal()) as f32)
+        .collect();
+    let log = analyze_samples(&hiss, 48_000, &StreamConfig::default());
+    let mut app = synthetic(30.0, 5.0);
+    app.bench.recording.live = Some(timegrapher_core::live::LiveAnalyzer::from_log(
+        log,
+        timegrapher_core::live::LiveConfig::default(),
+    ));
+    app.bench.results.trend.clear();
+    let r = app.card_reading().expect("a reading");
+    assert!(r.bph.is_none() && r.beats_used > 0, "{r:?}");
+    let (title, hover) = app.cards_unheard().expect("no figures");
+    assert_eq!(title, NO_WATCH_TITLE);
+    let why = NoWatchReason::RateGuessed.why_text().expect("a reason");
+    assert!(hover.contains("the beat rate was only guessed"), "{hover}");
+    assert!(hover.ends_with(&why), "{hover}");
+    let text = cards_text(&app, &ctx);
+    assert!(!text.contains("No Beats"), "{text}");
+    let (line, _, hover) = app.no_watch_words(Some(&r));
+    assert!(line.contains("the beat rate was only guessed"), "{line}");
+    assert_eq!(hover, Some(why));
+    let strip = strip_text(&mut app, &ctx, true);
+    assert!(!strip.contains("No Beats"), "{strip}");
+}
+
 /// After New Session no figure is shown, so the sound card's clock line
 /// a cleared take left behind isn't in the Rate card's hover; with a
 /// figure it is (Walter on #2036, #1721).
@@ -3681,4 +3716,79 @@ fn a_stopped_take_just_after_a_mask_is_finding_the_beat() {
         }
     }
     let _ = std::fs::remove_dir_all(base);
+}
+
+/// An amplitude and a beat error found in too few of the last 10 s's
+/// windows are the last minute's, and their hovers say so in core's words;
+/// found in them all, they say nothing of it (#3977). Found in none of the
+/// minute's, the blank Amplitude card's hover says so, and which minute the
+/// whole take's figure stands beside; one with sides read out of range says
+/// that alone (#4161).
+#[test]
+fn a_figure_read_over_the_last_minute_says_so_in_its_hover() {
+    use timegrapher_core::live::{LiveAnalyzer, LiveConfig};
+    let cfg = SynthConfig {
+        duration_s: 90.0,
+        ..Default::default()
+    };
+    let sound = generate(&cfg, |_| 270.0, |_| 0.0);
+    let stream = timegrapher_core::stream::StreamConfig::default();
+    let log = timegrapher_core::stream::analyze_samples(&sound.samples, 48_000, &stream);
+    let hovers = |lost_after_s: f64, culled: Option<[f64; 2]>| {
+        let mut log = log.clone();
+        for w in (log.amplitude_windows.iter_mut()).filter(|w| w.start_s > lost_after_s) {
+            (w.even_deg, w.odd_deg, w.beat_error_unlock_ms) = (None, None, None);
+            w.set_culled([culled; 2]);
+        }
+        let mut app = synthetic(12.0, 0.0);
+        app.bench.recording.live = Some(LiveAnalyzer::from_log(log, LiveConfig::default()));
+        let r = app.card_reading().expect("a reading");
+        let ctx = themed();
+        ctx.style_mut(|s| {
+            s.interaction.tooltip_delay = 0.0;
+            s.interaction.show_tooltips_only_when_still = false;
+        });
+        let mut drawn = |at: Option<egui::Pos2>| {
+            let input = || egui::RawInput {
+                events: Vec::from_iter(at.map(egui::Event::PointerMoved)),
+                ..screen()
+            };
+            for _ in 0..3 {
+                let _ = ctx.run(input(), |ctx| app.panels(ctx));
+            }
+            ctx.run(input(), |ctx| app.panels(ctx))
+        };
+        let out = drawn(None);
+        [
+            readouts::amplitude_figure(&r).unwrap_or("—".into()),
+            readouts::beat_error_figure(&r).expect("a beat error"),
+        ]
+        .map(|f| {
+            let at = out.shapes.iter().find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == f => {
+                    Some(t.galley.rect.translate(t.pos.to_vec2()).center())
+                }
+                _ => None,
+            });
+            assert!(at.is_some(), "{f} drawn: {}", painted_text(&out));
+            painted_text(&drawn(at))
+        })
+    };
+    let note = "Over the last 60 s, not 10 s: too few of the 2 s readings";
+    for words in hovers(81.0, None) {
+        assert!(words.contains(note), "{words}");
+    }
+    let why =
+        "No amplitude: none of the 30 readings of 2 s in the last 60 s found it, and it needs 3.";
+    for words in hovers(90.0, None) {
+        assert!(!words.contains("Over the last"), "{words}");
+        assert!(!words.contains("No amplitude"), "{words}");
+    }
+    let [blank, _] = hovers(29.0, None);
+    assert!(blank.contains(why), "{blank}");
+    let big = "The big figure is the last 60 s";
+    assert!(blank.contains(big), "{blank}");
+    let [out, _] = hovers(29.0, Some([-40.0, 0.0]));
+    assert!(out.contains("No amplitude"), "{out}");
+    assert!(!out.contains("found it, and it needs"), "{out}");
 }

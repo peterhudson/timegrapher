@@ -32,7 +32,7 @@ use crate::strip::showing;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-use timegrapher_core::recorder::Recorder;
+use timegrapher_core::recorder::{sound_not_in, NotIn, Recorder};
 use timegrapher_core::take_context::{stretches_of, Stretches};
 
 /// Where an opened take's last position stops being read, as its session
@@ -101,7 +101,8 @@ pub struct RecordingFault {
     /// The take in its own folder already, and how many seconds of the
     /// sound it holds, when the recording failed (#3868).
     pub saved: Option<(f64, PathBuf)>,
-    /// The seconds after those, only in `recovery_dir`.
+    /// The seconds after those, only in `recovery_dir`, as the next start
+    /// measures them there.
     pub only_here_s: f64,
     pub marker_error: Option<String>,
 }
@@ -110,13 +111,10 @@ impl RecordingFault {
     pub fn description(&self) -> String {
         let mut text = match &self.saved {
             Some((through_s, take)) => format!(
-                "Recording stopped: {}. The take is saved up to {} in {}. It can't go on, and \
-                 nothing more can be added to it. The files it was recorded in stay in {} and \
-                 may be incomplete.",
+                "Recording stopped: {}. The take is saved up to {} in {}. It can't go on.",
                 self.reason,
                 timegrapher_core::take_length::length_text(*through_s),
-                take.display(),
-                self.recovery_dir.display()
+                take.display()
             ),
             None => format!(
                 "Recording stopped: {}. Remaining files may be incomplete and need manual recovery: {}. \
@@ -126,11 +124,11 @@ impl RecordingFault {
         };
         if self.saved.is_some() && more_than_seconds(self.only_here_s) {
             text.push_str(&format!(
-                " The last {} are only in those files.",
+                " The last {} are kept apart, and offered at the next start.",
                 timegrapher_core::take_length::length_text(self.only_here_s)
             ));
         }
-        if let Some(error) = &self.marker_error {
+        if let (None, Some(error)) = (&self.saved, &self.marker_error) {
             text.push_str(&format!(
                 " Couldn't write the recording-error marker: {error}."
             ));
@@ -1356,6 +1354,11 @@ impl Session {
         })
     }
 
+    /// The settings the last saved copy was saved with.
+    pub fn saved_settings(&self) -> Option<&Metadata> {
+        self.saved_metadata.as_ref().map(|m| &m.key)
+    }
+
     fn saved_through_s(&self) -> f64 {
         self.saved_copy().map_or(0.0, |(s, _)| s)
     }
@@ -1437,6 +1440,16 @@ impl Session {
     pub fn recording_failed(&mut self, now: f64, reason: String) {
         let Some(r) = &self.recorder else { return };
         let recovery_dir = r.dir().to_path_buf();
+        let saved = (self.saved_copy())
+            .filter(|(_, take)| take.is_dir())
+            .map(|(through_s, take)| (through_s, take.to_path_buf()));
+        // What is on the disk, as the next start offers it: what was still
+        // to be written is in neither (#4118).
+        let only_here_s = match (saved.as_ref()).map(|(_, take)| sound_not_in(&recovery_dir, take))
+        {
+            Some(NotIn::Lacks(s)) => s,
+            _ => self.unsaved_s(),
+        };
         self.anchor_audio(now, false);
         self.state = State::Paused {
             since: Instant::now(),
@@ -1444,16 +1457,15 @@ impl Session {
         let mut fault = RecordingFault {
             reason,
             recovery_dir,
-            saved: (self.saved_copy())
-                .filter(|(_, take)| take.is_dir())
-                .map(|(through_s, take)| (through_s, take.to_path_buf())),
-            only_here_s: self.unsaved_s(),
+            saved,
+            only_here_s,
             marker_error: None,
         };
         if let Err(e) = std::fs::write(
             fault.recovery_dir.join("RECORDING-ERROR.txt"),
             fault.description() + "\n",
         ) {
+            crate::applog::info(&format!("the recording-error marker wasn't written: {e}"));
             fault.marker_error = Some(e.to_string());
         }
         self.recording_fault = Some(fault);

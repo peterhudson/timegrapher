@@ -1865,6 +1865,29 @@ mod tests {
         assert_eq!(edge(peak - reach - 1), None);
     }
 
+    /// A line that meets half height at the drop's peak or after it, still
+    /// inside the averaged sound, is no edge either: a drop starts before
+    /// its peak (Vernon 406 on #4045). One that meets it just before is
+    /// drawn, as a sound still over half there always was.
+    #[test]
+    fn a_drop_has_no_edge_at_or_past_its_peak() {
+        let (peak, reach) = (300usize, 96usize);
+        let start = peak - reach;
+        // The last pair in reach falls so that its line meets half height
+        // `meets` samples after its first sample, `start - 1`.
+        let edge = |meets: f32| {
+            let mut t = vec![0.7f32; 600];
+            t[start - 1] = 0.7 + 0.2 / (meets - 1.0);
+            t[peak] = 1.0;
+            drop_edge(&t, peak, 0.0, reach, Escapement::SwissLever, |_, _, _| None).map(|e| e.0)
+        };
+        let near = edge(90.0).expect("an edge before the peak");
+        assert!((near - (start + 89) as f64).abs() < 0.01, "{near}");
+        for meets in [98.0, 120.0, 250.0] {
+            assert_eq!(edge(meets), None, "{meets}");
+        }
+    }
+
     /// A sound still over half the drop's height where the search for its
     /// rise ends, 2 ms before the peak, has no edge there to time: no edges,
     /// and never one drawn outside the two samples (#4045). Falling that

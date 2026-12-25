@@ -234,3 +234,92 @@ fn the_poise_table_shows_for_a_stop_ended_in_settle_or_under_10_s() {
     drop(tx);
     let _ = std::fs::remove_dir_all(base);
 }
+
+/// The reading cards' word at each of `secs` further seconds of the watch
+/// at `bph`, or of silence for none; with no word, the figure shown.
+fn words(app: &mut TimegrapherApp, bph: Option<u32>, secs: usize) -> Vec<String> {
+    let cfg = SynthConfig {
+        duration_s: secs as f64,
+        bph: bph.unwrap_or(28_800),
+        ..Default::default()
+    };
+    let mut sound = generate(&cfg, |_| 280.0, |_| 0.0).samples;
+    if bph.is_none() {
+        sound.fill(0.0);
+    }
+    (sound.chunks(48_000))
+        .map(|second| {
+            let live = app.bench.recording.live.as_mut().expect("live");
+            second.chunks(4_800).for_each(|b| {
+                live.push(b);
+            });
+            live.read_as_file_now();
+            let shown = app.shown_on_cards();
+            let figure = shown.and_then(|r| r.rate_s_per_day.or(r.amplitude_deg));
+            let word = app.cards_unheard().map(|w| w.0);
+            word.unwrap_or_else(|| format!("{figure:?}"))
+        })
+        .collect()
+}
+
+/// #4090: a watch that falls silent in the Settle after a move is waited
+/// for from 2 s after the Settle's end, and no figure is given meanwhile;
+/// moved again in it, the later Settle's end counts; beats back later never
+/// say Settling again.
+#[test]
+fn a_watch_silent_since_its_settle_is_waited_for() {
+    let waits = |w: &[String]| w.iter().all(|w| w == Wait::NoBeats.title().as_str());
+    let settles = |w: &[String]| w.iter().all(|w| w.starts_with("Settling, "));
+    for (heard, again) in [(0, false), (1, false), (15, false), (1, true)] {
+        let tag = format!("otg-settle-silent-{heard}-{again}-{}", std::process::id());
+        let base = std::env::temp_dir().join(tag);
+        let (mut app, tx) = listening(&base, 12.0);
+        app.bench.session.set_settle_s(20.0);
+        app.change_position(Position::DialDown);
+        words(&mut app, Some(28_800), heard);
+        let mut settling = 21 - heard;
+        if again {
+            assert!(settles(&words(&mut app, None, 10)));
+            app.change_position(Position::CrownUp);
+            settling = 21;
+        }
+        let said = words(&mut app, None, settling);
+        assert!(settles(&said), "{heard} s heard, {again}: {said:?}");
+        assert_eq!(said.last().unwrap(), "Settling, 1 s");
+        let strip = |a: &TimegrapherApp| a.strip_note_shown(false, &[], false, 0.0);
+        assert_eq!(strip(&app), None, "its band says Settling");
+        let said = words(&mut app, None, 60);
+        assert!(waits(&said), "{heard} s heard, {again}: {said:?}");
+        assert_eq!(strip(&app).as_deref(), Some("Waiting for Beats."));
+        // Stopped, the settle is asked at the newest beat, as it was.
+        let capture = app.bench.recording.capture.take();
+        assert_eq!(app.settling_left(), app.settle_left_at(app.latest_s()));
+        assert_eq!(app.settling_left().is_some(), heard > 0);
+        app.bench.recording.capture = capture;
+        let said = words(&mut app, Some(28_800), 5);
+        assert!(!said.iter().any(|w| w.starts_with("Settling")), "{said:?}");
+        drop(tx);
+        let _ = std::fs::remove_dir_all(base);
+    }
+}
+
+/// #4090: a watch heard on through its Settle is never waited for, fast or
+/// slow: its newest beat lags the sound by less.
+#[test]
+fn a_watch_heard_through_its_settle_is_never_waited_for() {
+    for bph in [12_000, 28_800] {
+        let base = std::env::temp_dir().join(format!("otg-settle-on-{bph}-{}", std::process::id()));
+        let (mut app, tx) = listening(&base, 0.0);
+        app.bench.session.set_settle_s(20.0);
+        app.change_position(Position::DialDown);
+        let said = words(&mut app, Some(bph), 26);
+        let waited = Wait::NoBeats.title();
+        assert!(!said.contains(&waited.to_string()), "{bph}: {said:?}");
+        assert!(
+            said[..19].iter().all(|w| w.starts_with("Settling, ")),
+            "{said:?}"
+        );
+        drop(tx);
+        let _ = std::fs::remove_dir_all(base);
+    }
+}

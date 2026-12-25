@@ -254,6 +254,19 @@ pub struct LiveReading {
     /// `beat_error_unlock_ms`'s ±: the standard error of its 2 s windows
     /// in the averaging time, its noise borrowed as the amplitude's.
     pub beat_error_unlock_error_ms: Option<f64>,
+    /// How long before the reading's end its amplitude is read over,
+    /// seconds, where that is longer than the reading's own time: too few
+    /// of its own 2 s windows gave it ([`figures::LiveFigures`],
+    /// #3977). None otherwise. Not saved.
+    #[serde(skip)]
+    pub amplitude_over_s: Option<f64>,
+    /// [`Self::amplitude_over_s`] for the unlock beat error.
+    #[serde(skip)]
+    pub unlock_over_s: Option<f64>,
+    /// Why there is no amplitude where too few 2 s windows found it, for its
+    /// hover (#4161). Not saved.
+    #[serde(skip)]
+    pub amplitude_not_found: Option<measure::AmplitudeNotFound>,
     /// What limits the readings, in `measure`'s order.
     pub caveats: Vec<Caveat>,
     /// Where the reading waits for its verdict
@@ -288,10 +301,14 @@ pub fn no_beat(bph: Option<u32>, beats_used: usize) -> bool {
 impl LiveReading {
     /// Whether this reading's stretch holds no beat at all ([`no_beat`]):
     /// a beat being found holds beats, though none is fitted yet, as just
-    /// after a mask (Norm 260 on #3363).
+    /// after a mask (Norm 260 on #3363). One read at a rate only guessed
+    /// gives no beat rate, but its beats were found, and its own reason
+    /// says why it has no figures (Walter 303 on #4115).
     pub fn no_beat(&self) -> bool {
+        let guessed =
+            measure::no_watch_reason_in(&self.caveats) == Some(NoWatchReason::RateGuessed);
         no_beat(
-            self.bph,
+            self.bph.or(guessed.then_some(0)),
             usize::from(self.finding_beat).max(self.beats_used),
         )
     }
@@ -416,6 +433,9 @@ impl LiveReading {
             beat_error_unlock_ms: whole.beat_error_unlock_ms,
             beat_error_source: whole.beat_error_source,
             beat_error_unlock_error_ms: c.and_then(|c| c.beat_error.se),
+            amplitude_over_s: None,
+            unlock_over_s: None,
+            amplitude_not_found: None,
             jitter_us: whole.jitter_us,
             beats_used: whole.beats_fitted,
             span_s: whole.end_s - whole.start_s - whole.masked_s,
@@ -614,10 +634,12 @@ pub struct LiveAnalyzer {
     breaks: Vec<f64>,
     /// Each stretch [`Self::skip`] moved the clock on by.
     lost: Vec<(f64, f64)>,
-    /// Stretches masked out of the readings by hand, start and end in
-    /// seconds, sorted and apart: cut like breaks, and nothing read in
-    /// them.
+    /// Stretches masked out of the readings, start and end in seconds,
+    /// sorted and apart: cut like breaks, and nothing read in them.
     masked: Vec<(f64, f64)>,
+    /// Those of `masked` masked by hand, the only ones a reading's caveat
+    /// counts: a settling is part of every take (#2182).
+    by_hand: Vec<(f64, f64)>,
     /// The other watches of the log this was built from
     /// ([`BeatLog::other_rates`]).
     log_other_rates: Vec<crate::other_rate::OtherRate>,
@@ -750,6 +772,7 @@ impl LiveAnalyzer {
             breaks: Vec::new(),
             lost: Vec::new(),
             masked: Vec::new(),
+            by_hand: Vec::new(),
             clock_known: false,
             rate_clock: None,
         }
@@ -847,6 +870,13 @@ impl LiveAnalyzer {
     /// ([`Self::guessed_bph`]).
     fn numbered_bph(&self) -> Option<u32> {
         self.bph.or(self.logged_bph).or(self.guessed_bph)
+    }
+
+    /// Whether the rate the beats up to `t` are numbered at was only
+    /// guessed: an imported log's ([`Self::guessed_bph`]). Listening takes
+    /// a rate from its lock alone, so it never reads at a guess.
+    fn only_guessed_at(&self, t: f64) -> bool {
+        self.guessed_bph.is_some() && self.bph.is_none() && self.lock_bph_at(t).is_none()
     }
 
     /// The rate the beats a reading ending at `t` reads are numbered at:
@@ -1225,12 +1255,19 @@ impl LiveAnalyzer {
     /// overlapping ones are joined). The beats in them are kept, for the
     /// strip, but no reading uses them or reaches across one.
     pub fn set_masked(&mut self, spans: &[(f64, f64)]) {
+        self.set_masked_and_holes(spans, &[]);
+    }
+
+    /// [`Self::set_masked`] with `by_hand`, and `holes` (a take's
+    /// settlings) left out as a mask is
+    /// ([`crate::session::with_holes`]) but never called masked (#2182).
+    pub fn set_masked_and_holes(&mut self, by_hand: &[(f64, f64)], holes: &[(f64, f64)]) {
         self.newest = Default::default();
-        let pairs: Vec<[f64; 2]> = spans.iter().map(|&(a, b)| [a, b]).collect();
-        self.masked = crate::session::masked_spans(&pairs);
-        self.in_shadow(|l| l.set_masked(spans));
-        self.in_view(|l| l.set_masked(spans));
-        self.in_held(|l| l.set_masked(spans));
+        self.masked = crate::session::with_holes(by_hand, holes);
+        self.by_hand = crate::session::with_holes(by_hand, &[]);
+        self.in_shadow(|l| l.set_masked_and_holes(by_hand, holes));
+        self.in_view(|l| l.set_masked_and_holes(by_hand, holes));
+        self.in_held(|l| l.set_masked_and_holes(by_hand, holes));
     }
 
     /// The USB frame clock against the sound card's that the USB whine
@@ -1396,11 +1433,11 @@ impl LiveAnalyzer {
         self.newest = Default::default();
         let old = self.cfg.analysis.amplitude.lift_deg;
         if lift_deg > 0.0 && lift_deg != old {
-            if let Some(bph) = self.numbered_bph() {
-                // A swing is two beats, at the balance's own period (#2228).
-                let own = self.beats.partition_point(|b| b.time < self.rate_since());
-                let osc_period_s = 2.0 * crate::timing::own_beat_period_s(&self.beats[own..], bph);
-                self.relift_windows(old, lift_deg);
+            let numbered = self.numbered_bph().is_some();
+            if let Some(osc_period_s) = numbered
+                .then(|| self.relift_windows(old, lift_deg))
+                .flatten()
+            {
                 // Each profile at the new lift (`TickProfile::at_lift`): an
                 // amplitude it has is scaled to it, through the same gate;
                 // one with none is read from its own edges (#1539, #2228).
@@ -2941,6 +2978,7 @@ pub use kept_trend::keep_trend_point;
 mod numbering;
 pub use numbering::NumberingSeen;
 mod by_timing;
+mod figures;
 mod heard;
 mod read_again;
 mod rebuild;
@@ -2949,6 +2987,8 @@ pub(crate) use by_timing::{held_guess, number_peaks, pass_span, timing_heard_rat
 mod unheard;
 pub use unheard::{heard_seconds, heard_spans, in_spans, spans_outside, unheard_spans};
 
+#[cfg(test)]
+mod few_windows_tests;
 #[cfg(test)]
 mod glitch_tests;
 #[cfg(test)]

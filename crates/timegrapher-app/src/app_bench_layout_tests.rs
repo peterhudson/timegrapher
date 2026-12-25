@@ -140,6 +140,54 @@ fn a_layout_with_a_later_builds_pane_keeps_every_other_setting() {
     assert!(back.bench.panes_view.panes == fresh.bench.panes_view.panes);
 }
 
+/// A choice this build doesn't know (kept by a later build) is the default
+/// alone, and one pane's switch goes without the others' (#3139).
+#[test]
+fn a_later_builds_choice_keeps_every_other_setting() {
+    let mut s = Settings {
+        ten_positions: true,
+        theme: egui::ThemePreference::Dark,
+        ..Settings::default()
+    };
+    let known = vec![(crate::steady::View::Fft, true)];
+    s.view.maps_db_set = known.clone();
+    s.view.steady_info_set = known.clone();
+    s.view.marks.show_wheels_set = known.clone();
+    s.view.marks.show_meshes_set = known.clone();
+    s.view.steady_shown = vec![(crate::steady::View::Fft, [true; 3])];
+    let whole = serde_json::to_value(&s).unwrap();
+    let fresh = serde_json::to_value(Settings::default()).unwrap();
+    let load = |v: &serde_json::Value| {
+        let s = crate::settings::load(&Kept(Some(v.to_string()))).expect("the settings are read");
+        serde_json::to_value(s).unwrap()
+    };
+    for key in [
+        "theme",
+        "stand_read_every",
+        "position_names",
+        "iso_view",
+        "scope",
+        "sound",
+    ] {
+        let (mut v, mut want) = (whole.clone(), whole.clone());
+        v[key] = serde_json::json!("later");
+        want[key] = fresh[key].clone();
+        assert_eq!(load(&v), want, "{key}");
+    }
+    for key in [
+        "maps_db_set",
+        "steady_info_set",
+        "show_wheels_set",
+        "show_meshes_set",
+        "steady_shown",
+    ] {
+        let mut v = whole.clone();
+        let list = v[key].as_array_mut().unwrap();
+        list.insert(0, serde_json::json!(["later", true]));
+        assert_eq!(load(&v), whole, "{key}");
+    }
+}
+
 /// A settings file this build can't read whole, as before #3075, is no
 /// settings: the app starts on the defaults.
 #[test]

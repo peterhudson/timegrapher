@@ -29,7 +29,7 @@ const picture = {
   wave: [[0, 1], [180, -1], [360, 1]],
   fastest: { at: 60, rate_s_per_day: 3, name: "Fastest 2H" },
   slowest_deg: 240,
-  mean: { at: 0.5, rate_s_per_day: 0.5, name: "Average +0.5", figure: "+0.5" }, unit: "s/d", mean_title: "Average", rate_title: "Rate",
+  mean: { at: 0.5, rate_s_per_day: 0.5, name: "Average +0.5", figure: "+0.5" }, average: "+0.5", unit: "s/d", mean_title: "Average", rate_title: "Rate",
   axis: [-4, 4, 2], key: ["Upright positions (5)", "Fitted wave"],
   heavy: ["Heavy spot", "8H at the top, 240 ± 20°"], hours,
   title: "Dynamic Poise", hour_axis: "Hour at the top", dial_key: "Further out = faster, s/d",
@@ -44,6 +44,13 @@ test("the table gives each upright position's rate, then the mean", () => {
   assert.ok(markup.includes('<tr class="avg"><td>Average</td><td>+0.5</td></tr>'), markup);
   assert.ok(markup.includes("8H at the top, 240 ± 20°"), "the heavy spot stays in view");
   assert.ok(/<details class="info">[\s\S]*Core words on the fit\.[\s\S]*<\/details>/.test(markup), "core's words behind the i");
+});
+
+test("a picture with no average line keeps the table's Average row", () => {
+  const uneven = { ...picture, mean: null };
+  const row = '<tr class="avg"><td>Average</td><td>+0.5</td></tr>';
+  assert.ok(context.poisePane({ ...p, picture: uneven }, "p0", null).includes(row));
+  for (const svg of [context.poisePlot(uneven), context.poiseDial(uneven)]) assert.ok(!svg.includes("Average"), svg);
 });
 
 test("several states of wind name the pane for its state", () => {

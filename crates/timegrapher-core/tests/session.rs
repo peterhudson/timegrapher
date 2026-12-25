@@ -43,6 +43,7 @@ fn reading(position: Position, wind_h: f64, rate: f64, amp: f64, beat_error: f64
         bph_set: Some(cfg.bph),
         bph_set_from: None,
         run: None,
+        complication: None,
         label: format!("{}.wav", position.code()),
         position,
         wind_h: Some(wind_h),
@@ -2150,36 +2151,23 @@ fn a_report_is_set_only_against_full_wind() {
 /// [`Position::UPRIGHT`], then [`poise::shown_fit`]); with the rate
 /// windows the stops hold in all.
 fn poise_of_stops(stop_s: f64, off: f64) -> (timegrapher_core::poise::PoiseFit, usize) {
-    let gap = 10.0;
-    // Each stop the same way off the grid: they are 5 s steps apart.
-    let first = gap + off;
-    let cfg = SynthConfig {
-        duration_s: first + 8.0 * (stop_s + gap),
-        rate_s_per_day: 10.0,
-        snr_db: 26.0,
-        ..Default::default()
-    };
-    let at = move |t: f64| ((t - first) / (stop_s + gap)).floor().clamp(0.0, 7.0) as usize;
-    let angle = |i: usize| Position::UPRIGHT[i].top_deg().unwrap();
-    let faster = move |t: f64| 30.0 * angle(at(t)).to_radians().cos();
-    let path = temp_wav("poise-stops");
-    write_wav(&path, &generate(&cfg, |_| 280.0, faster)).unwrap();
-    let log = analyze_file(&path, &StreamConfig::default(), |_| {}).unwrap();
-    std::fs::remove_file(&path).ok();
-    let stops: Vec<(Position, f64, f64)> = (0..8)
-        .map(|i| {
-            let from = first + i as f64 * (stop_s + gap);
-            (Position::UPRIGHT[i], from, from + stop_s)
-        })
+    poise_of_takes(stop_s, off, 8)
+}
+
+/// [`poise_of_stops`], a recording for every `in_take` of the stops.
+fn poise_of_takes(
+    stop_s: f64,
+    off: f64,
+    in_take: usize,
+) -> (timegrapher_core::poise::PoiseFit, usize) {
+    let rows: Vec<_> = Position::UPRIGHT
+        .chunks(in_take)
+        .flat_map(|held| rows_of_take(stop_s, off, held))
         .collect();
-    let rows = session::position_rows(
-        &Position::UPRIGHT,
-        (&log, None, &[], &[]),
-        &stops,
-        session::POSITION_MIN_S,
-    );
+    // Last held first: the table's order needn't be the take's.
     let read = || {
         rows.iter()
+            .rev()
             .filter_map(|r| Some((r.position, r.measurement.as_ref()?)))
     };
     let windows = read().map(|(_, m)| m.coverage.rate.windows_used).sum();
@@ -2187,12 +2175,47 @@ fn poise_of_stops(stop_s: f64, off: f64) -> (timegrapher_core::poise::PoiseFit, 
     (fit, windows)
 }
 
+/// One recording of [`poise_of_stops`]' watch, held at `held` in turn.
+fn rows_of_take(
+    stop_s: f64,
+    off: f64,
+    held: &'static [Position],
+) -> Vec<timegrapher_core::session::PositionRow> {
+    let gap = 10.0;
+    // Each stop the same way off the grid: they are 5 s steps apart.
+    let first = gap + off;
+    let cfg = SynthConfig {
+        duration_s: first + held.len() as f64 * (stop_s + gap),
+        rate_s_per_day: 10.0,
+        snr_db: 26.0,
+        ..Default::default()
+    };
+    let last = held.len() as f64 - 1.0;
+    let at = move |t: f64| ((t - first) / (stop_s + gap)).floor().clamp(0.0, last) as usize;
+    let angle = |i: usize| held[i].top_deg().unwrap();
+    let faster = move |t: f64| 30.0 * angle(at(t)).to_radians().cos();
+    let path = temp_wav("poise-stops");
+    write_wav(&path, &generate(&cfg, |_| 280.0, faster)).unwrap();
+    let log = analyze_file(&path, &StreamConfig::default(), |_| {}).unwrap();
+    std::fs::remove_file(&path).ok();
+    let stops: Vec<(Position, f64, f64)> = (0..held.len())
+        .map(|i| {
+            let from = first + i as f64 * (stop_s + gap);
+            (held[i], from, from + stop_s)
+        })
+        .collect();
+    session::position_rows(
+        held,
+        (&log, None, &[], &[]),
+        &stops,
+        session::POSITION_MIN_S,
+    )
+}
+
 /// The words after a wave's size, which core gives.
 fn after_size(text: &str) -> &str {
     let at = text.find("Once-round wave").expect("the sentence");
-    let (head, tail) = text[at..]
-        .split_once(" s/d each way from the average")
-        .expect("its size");
+    let (head, tail) = text[at..].split_once(" s/d each way").expect("its size");
     let size = head
         .strip_prefix("Once-round wave over 8 upright positions: ")
         .expect("its head");
@@ -2234,6 +2257,72 @@ fn poise_stops_too_short_for_a_rate_pm_say_why() {
         long.wave_clear && long.text.contains("fastest at"),
         "{}",
         long.text
+    );
+}
+
+/// Stops in more than one recording hold their rate readings apart, so
+/// the length named is what a stop alone in its recording needs, 305 s,
+/// and beside it the length in one take, which
+/// [`poise_stops_too_short_for_a_rate_pm_say_why`] names. At 305 s each has
+/// its ±. All in one take, however short, keep their own words (#2963,
+/// Norm).
+#[test]
+fn poise_stops_in_recordings_of_their_own_name_their_own_length() {
+    let reads = [(200.0, 1), (30.0, 1), (60.0, 4), (305.0, 1), (10.0, 8)];
+    let fits = timegrapher_core::cores::on_every_core(&reads, |&(stop_s, in_take)| {
+        poise_of_takes(stop_s, 2.5, in_take).0
+    });
+    for fit in &fits[..3] {
+        let pool = fit.rate_pool.expect("the reason");
+        assert_eq!((pool.one_take, pool.stop_s), (false, 305.0), "{}", fit.text);
+        let why = format!(
+            ", with no ±, so no fastest hour. The shortest recording holds {} of the 30 rate \
+             readings a ± needs, which 5:05 measured at each position would give, or 50 s at \
+             each in one take.",
+            pool.values
+        );
+        assert!(after_size(&fit.text).starts_with(&why), "{}", fit.text);
+    }
+    assert_eq!(fits[0].rate_pool.map(|p| p.values), Some(22));
+    assert!(fits[3].wave.size.se.is_some(), "{}", fits[3].text);
+    assert_eq!(fits[3].rate_pool, None);
+    let pool = fits[4].rate_pool.expect("the reason");
+    assert_eq!((pool.one_take, pool.stop_s), (true, 50.0));
+    assert!(
+        fits[4].text.contains("The 8 positions hold"),
+        "{}",
+        fits[4].text
+    );
+}
+
+/// Seven stops in one take and the eighth alone are not one take, though
+/// none overlap in time: their counts differ, and the fewer is the one
+/// named (#2963; Felix 88, Vernon 416).
+#[test]
+fn seven_stops_in_one_take_and_one_alone_are_not_one_take() {
+    let (seven, alone) = Position::UPRIGHT.split_at(7);
+    let mut rows = rows_of_take(45.0, 0.0, seven);
+    let from = 7.0 * 60.0;
+    rows.extend(rows_of_take(200.0, 0.0, alone));
+    let mut read: Vec<_> = rows
+        .iter()
+        .filter_map(|r| Some((r.position, r.measurement.clone()?)))
+        .collect();
+    let counts: Vec<usize> = read
+        .iter()
+        .map(|(_, m)| m.confidence.expect("heard").rate_pool_values)
+        .collect();
+    assert!(counts[7] < counts[0], "{counts:?}");
+    let eighth = &mut read[7].1;
+    (eighth.start_s, eighth.end_s) = (eighth.start_s + from, eighth.end_s + from);
+    let fit = timegrapher_core::poise::shown_fit(read.iter().map(|(p, m)| (*p, m)))
+        .expect("eight stops fit");
+    let pool = fit.rate_pool.expect("the reason");
+    assert_eq!(
+        (pool.values, pool.one_take, pool.stop_s),
+        (counts[7], false, 305.0),
+        "{}",
+        fit.text
     );
 }
 

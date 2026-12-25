@@ -165,7 +165,7 @@ fn mean_between(g: &Grid, a: f64, b: f64) -> Option<f64> {
 ///
 /// The standard error is read from the residual's own power beside the
 /// line ([`near_power`]), not from its scatter and a lag-one correlation:
-/// the beat timing on its 0.25 s grid wanders like a walk, so its
+/// the beat timing on its grid of beats wanders like a walk, so its
 /// neighbours correlate past any ρ̂ that can be read (it sat at the 0.99
 /// clamp in 10 of 11 windows on YM42's 2 h take, #1618), and the power at
 /// one period is not what an AR(1) of the whole scatter says it is.

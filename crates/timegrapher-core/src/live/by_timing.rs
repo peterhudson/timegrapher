@@ -286,6 +286,6 @@ fn timing_hears(
     beat_sound: Option<bool>,
 ) -> bool {
     assessed
-        && measure::no_watch_reason(jitter_us, bph, assessed, beat_sound).is_none()
+        && measure::no_watch_reason(jitter_us, (bph, false), assessed, beat_sound).is_none()
         && (!measure::beat_sound_needed(jitter_us, bph, assessed) || beat_sound == Some(true))
 }

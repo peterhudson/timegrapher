@@ -152,7 +152,10 @@ mod tests {
             assert_eq!(live.reading(10.0).bph, None);
             live.put_read(&read, at);
 
-            assert_eq!(live.reading(10.0).bph, Some(21_600), "{guessed}");
+            // At 10 s, one beat in, it has no timing scatter yet, so a rate
+            // only guessed is not heard there (#3894).
+            let named = (!guessed).then_some(21_600);
+            assert_eq!(live.reading(10.0).bph, named, "{guessed}");
             let rates = |l: &LiveAnalyzer| {
                 let read = (l.bph, l.logged_bph, l.log_read_on_auto);
                 (read, l.guessed_bph, l.guessed_heard)

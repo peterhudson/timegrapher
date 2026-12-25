@@ -236,9 +236,10 @@ fn lay_cards(
 }
 
 /// The reading the cards show: none when the beats scatter like noise,
-/// which is no watch.
+/// which is no watch. One with no beat rate and no beat waits instead
+/// ([`no_beat`]).
 pub(super) fn heard(r: Option<&LiveReading>) -> bool {
-    r.is_none_or(|r| r.watch_heard || r.bph.is_none())
+    r.is_none_or(|r| r.watch_heard || r.bph.is_none() && no_beat(r))
 }
 
 /// The Rate card's figure, signed, to its ±'s decimals.
@@ -287,7 +288,8 @@ pub(super) fn rate_pm_words(r: &LiveReading) -> Option<String> {
 pub(super) fn amplitude_pm_words(r: &LiveReading, average_s: f64) -> Option<String> {
     use timegrapher_core::confidence::{NoPm, MIN_NOISE_VALUES as NEED, MIN_VALUES};
     r.amplitude_deg?;
-    let stretch = floored_stretch(average_s).unwrap_or_else(|| "this average".into());
+    let stretch =
+        floored_stretch(r.amplitude_over_s, average_s).unwrap_or_else(|| "this average".into());
     Some(match r.amplitude_error_deg {
         Some(se) => format!(
             "± {}° is one standard error ({se:.2}, rounded up). It comes from at \
@@ -610,9 +612,13 @@ fn with_moment(moment: Option<&str>, hover: &str) -> String {
 
 /// Where the amplitude and the unlock beat error are read when Average
 /// Over is shorter than they need: "the last 10 s", from core's floor
-/// (#1951). None where they are read over the average.
-fn floored_stretch(average_s: f64) -> Option<String> {
-    measure::amplitude_span_s(average_s).map(|s| format!("the last {} s", fields::plain(s)))
+/// (#1951), or `over_s`, the reading's own word that too few of its
+/// windows gave the figure ([`LiveReading::amplitude_over_s`], #3977).
+/// None where they are read over the average.
+fn floored_stretch(over_s: Option<f64>, average_s: f64) -> Option<String> {
+    over_s
+        .or_else(|| measure::amplitude_span_s(average_s))
+        .map(|s| format!("the last {s:.0} s"))
 }
 
 /// The whole take's figure for a card's hover, after the big figure's
@@ -634,12 +640,9 @@ fn whole_text(
 }
 
 /// The big figure's stretch, as [`whole_text`] names it: the amplitude's
-/// and the unlock's, `floored`, are [`floored_stretch`] (#1951).
-fn big_stretch(average_s: f64, floored: bool) -> String {
-    floored
-        .then(|| floored_stretch(average_s))
-        .flatten()
-        .unwrap_or_else(|| "the stretch of Average Over".into())
+/// and the unlock's are [`floored_stretch`]'s, `floored` (#1951).
+fn big_stretch(floored: Option<String>) -> String {
+    floored.unwrap_or_else(|| "the stretch of Average Over".into())
 }
 
 /// The hover of the status bar's fact while the Watches list's takes are
@@ -675,21 +678,15 @@ impl TimegrapherApp {
     /// While a test's stand turns the watch, or has and listening catches
     /// up, the cards name where it goes: no figure of the position before
     /// stands under that name (Walter 299 on #3710). The turn is masked
-    /// from its ask (#3749). A run's turn is its own Settling (#3484), by
-    /// the sound's length: the newest beat may be from before it (#3816).
+    /// from its ask (#3749). A run's turn is its own Settling (#3484).
     fn turned_from(&self) -> Option<(String, String)> {
-        if self.bench.panes_view.strip_end.is_some() {
-            return None;
-        }
-        let left = (self.heard_now().filter(|_| self.running()))
-            .and_then(|now| self.cycle_settle_left(now));
-        if self.test_turning().is_none() && left.is_none() {
-            return None;
-        }
-        Some(match left {
-            _ if self.cards_not_known() => wait_words(measure::Wait::PositionNotKnown),
-            Some(left_s) if !self.cards_masked() => self.settle_words(left_s),
-            _ => wait_words(measure::Wait::Masked),
+        let live = self.bench.panes_view.strip_end.is_none();
+        self.test_turning().filter(|_| live).map(|_| {
+            wait_words(if self.cards_not_known() {
+                measure::Wait::PositionNotKnown
+            } else {
+                measure::Wait::Masked
+            })
         })
     }
 
@@ -1033,8 +1030,7 @@ impl TimegrapherApp {
         // A compact Listen card has no room beside its buttons for the
         // take's length: it goes in the title row, before the "?".
         let length = listen_compact.then(|| {
-            let live = self.bench.recording.live.as_ref();
-            let length = length_text(live.map_or(0.0, |l| l.duration_s()));
+            let length = self.take_length_text();
             (
                 length.clone(),
                 format!(
@@ -1168,7 +1164,7 @@ impl TimegrapherApp {
                 &c.whole_breaks,
                 true_minus(&format!("{} s/d", with_pm(v, se, base::RATE, true))),
                 spread,
-                (w.span, &big_stretch(self.bench.take.average_s, false)),
+                (w.span, &big_stretch(None)),
             );
         }
         // In the unit's place: what the reading waits on, as every card
@@ -1482,10 +1478,18 @@ impl TimegrapherApp {
         {
             behind = sides_text(a, b, amp_pm);
         }
-        // Read over at least 10 s where Average Over is shorter (#1951).
-        if let Some(note) = r.and_then(|_| measure::amplitude_span_note(self.bench.take.average_s))
-        {
+        // Read over at least 10 s where Average Over is shorter (#1951), or
+        // the last minute where too few of its windows gave it (#3977).
+        let average_s = self.bench.take.average_s;
+        let over_s = r.and_then(|r| r.amplitude_over_s);
+        if let Some(note) = r.and_then(|_| measure::amplitude_over_note(over_s, average_s)) {
             behind += &format!(" {note}");
+        }
+        // Too few of its windows found it, where the card doesn't say why
+        // it is empty itself (#4161).
+        let few = r.and_then(|r| r.amplitude_not_found);
+        if let Some(few) = few.filter(|_| !amplitude_said(caveats)) {
+            behind += &format!(" {}", few.text());
         }
         let whole_amplitude = whole.as_ref().and_then(|w| Some((w, w.m.amplitude_deg?)));
         if let Some((w, v)) = whole_amplitude {
@@ -1495,7 +1499,8 @@ impl TimegrapherApp {
                 format!("2 s windows {}° to {}°", deg(a), deg(b))
             });
             let text = format!("{}°", with_pm(v, se, base::AMPLITUDE, false));
-            let big = big_stretch(self.bench.take.average_s, true);
+            let read_over_s = over_s.or(few.map(|f| f.over_s));
+            let big = big_stretch(floored_stretch(read_over_s, average_s));
             behind += &whole_text(&c.whole_breaks, text, spread, (w.span, &big));
         }
         // Out of Range's own sentence names the lift (Walter 86, Hugh 67).
@@ -1507,7 +1512,7 @@ impl TimegrapherApp {
         }
         if let Some(t) = r
             .filter(|_| c.heard)
-            .and_then(|r| amplitude_pm_words(r, self.bench.take.average_s))
+            .and_then(|r| amplitude_pm_words(r, average_s))
         {
             behind += &format!("\n\n{t}");
         }
@@ -1573,9 +1578,9 @@ impl TimegrapherApp {
             (None, Some(_)) => "From the drop: the unlock couldn't be timed.".into(),
             _ => "From the unlock, the usual reading, as tg shows it.".into(),
         };
-        if let Some(note) =
-            unlock.and_then(|_| measure::unlock_span_note(self.bench.take.average_s))
-        {
+        let average_s = self.bench.take.average_s;
+        let over_s = r.and_then(|r| r.unlock_over_s);
+        if let Some(note) = unlock.and_then(|_| measure::unlock_over_note(over_s, average_s)) {
             from += &format!(" {note}");
         }
         let whole_be = whole.as_ref().and_then(|w| Some((w, w.m.beat_error()?)));
@@ -1583,7 +1588,7 @@ impl TimegrapherApp {
             let se = w.m.confidence.and_then(|c| c.beat_error.se);
             let text = format!("{} ms", with_pm(v, se, base::BEAT_ERROR, false));
             // The unlock's stretch where it gives the figure (#1951).
-            let big = big_stretch(self.bench.take.average_s, unlock.is_some());
+            let big = big_stretch(unlock.and_then(|_| floored_stretch(over_s, average_s)));
             from += &whole_text(&c.whole_breaks, text, None, (w.span, &big));
             if w.m.caveats.contains(&Caveat::BeatErrorAsSize) {
                 from += &format!(
@@ -1629,11 +1634,10 @@ impl TimegrapherApp {
         self.calibre_rate_not_read_at()
             .filter(|_| self.take_shows_rate_and_lift())
             .map(|(cb, read)| {
-                let to_do = if self.kept_running() {
-                    RATE_KEPT.to_string()
-                } else {
-                    format!("Pick the calibre again to read the take at {cb} bph.")
-                };
+                let to_do = self.rate_kept().map_or_else(
+                    || format!("Pick the calibre again to read the take at {cb} bph."),
+                    str::to_string,
+                );
                 (
                     format!("{calibre} is {cb} bph"),
                     format!("The {calibre} beats at {cb} bph. This take is {read}. {to_do}"),
@@ -1927,7 +1931,10 @@ impl TimegrapherApp {
         // A masked moment has no readings to limit: the cards say Masked,
         // not that its beats span too little (#3303).
         let shown = self.shown_on_cards().filter(|_| !self.cards_masked());
-        let r = shown.as_ref().filter(|r| heard(Some(r)));
+        // Nor has one with no watch heard, its beat rate known or not
+        // ([`heard`] passes one with none): no share of a watch's beats is
+        // found in noise (#2968).
+        let r = shown.as_ref().filter(|r| r.watch_heard);
         let amplitude_empty = r.and_then(|r| r.amplitude_deg).is_none();
         let mut caveats = self.shown_caveats(r);
         let set_rate = |c: &&Caveat| matches!(c, Caveat::SetRateDisagrees { .. });
@@ -2024,7 +2031,7 @@ impl TimegrapherApp {
             );
             popover(&resp, &mut |ui| self.update_notice(ui));
         }
-        if let Some(k) = self.last_run.kept.first() {
+        if let Some(k) = self.kept_offered() {
             // Named by what the first one offered is (Hugh on #1806).
             let tip = match k.parts {
                 true => {

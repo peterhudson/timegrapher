@@ -672,7 +672,7 @@ impl TimegrapherApp {
         if rs.kept.as_ref() == Some(&now) {
             return;
         }
-        let Some(r) = t.cycle_so_far(rs.turning_from, self.to_true()) else {
+        let Some(r) = t.run_so_far(rs.turning_from, self.to_true()) else {
             return;
         };
         let Some(rec) = self.bench.session.recorder.as_ref() else {
@@ -711,9 +711,17 @@ impl TimegrapherApp {
     /// sound, until a save has them: a crash before then opens it as it
     /// ended (Felix 80 on #3570).
     pub(super) fn keep_cycle_results(&self) {
-        let t = self.bench.test.reserve.as_ref();
-        let ended = t.filter(|t| t.cycle.is_some() && !t.running());
+        if (self.bench.test.reserve.as_ref()).is_some_and(|t| t.cycle.is_some()) {
+            self.keep_run_results();
+        }
+    }
+
+    /// The same for any ended run, as the app quits with its sound not saved:
+    /// the next start opens that sound with its run (#4124).
+    pub(super) fn keep_run_results(&self) {
+        let ended = (self.bench.test.reserve.as_ref()).filter(|t| !t.running());
         let results = ended.and_then(|t| t.results.clone());
+        let results = results.filter(|r| r.source.is_test());
         let (Some(r), Some(rec)) = (results, self.bench.session.recorder.as_ref()) else {
             return;
         };

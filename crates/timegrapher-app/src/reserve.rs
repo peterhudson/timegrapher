@@ -92,6 +92,8 @@ pub struct Test {
     pub read_on: Option<ReadOn>,
     /// Read again and not yet in its take.
     pub owed: bool,
+    /// So read at another beat rate: a run its take doesn't have.
+    pub new_run: bool,
     /// While it runs, its hours so far, the newest still filling.
     pub so_far: Vec<power_reserve::Hour>,
     /// How many of those hours no later round can change, for a run
@@ -150,6 +152,7 @@ impl Test {
             results: None,
             read_on: None,
             owed: false,
+            new_run: false,
             so_far: Vec::new(),
             settled: None,
             saved: None,
@@ -231,23 +234,25 @@ impl Test {
         self.results.as_ref()
     }
 
-    /// A running cycled run's results so far, as a crash now would leave
-    /// it (#3483): ended [`Ending::RecordingFailed`], at least as long as
+    /// A running test's results so far, as a crash now would leave it
+    /// (#3483) and as a save now has it (#4191): ended [`Ending::RecordingFailed`], at least as long as
     /// heard, as core ends a test whose save never finished
     /// ([`power_reserve::from_parts`]), with its hours so far. A turn
-    /// under way since `turning_from` ends the visit it left. `None` for a
-    /// run in one position, or before its first beat.
-    pub fn cycle_so_far(
+    /// under way since `turning_from` ends the visit it left. `None` before
+    /// its first beat.
+    pub fn run_so_far(
         &self,
         turning_from: Option<f64>,
         to_true: impl Fn(f64) -> f64,
     ) -> Option<Results> {
-        let mut c = self.cycle.clone()?;
-        if let Some(from) = turning_from {
-            c.lost(from);
+        let mut cycle = self.cycle.clone();
+        if let Some(c) = &mut cycle {
+            if let Some(from) = turning_from {
+                c.lost(from);
+            }
+            c.lost_at(self.now_s);
         }
-        c.lost_at(self.now_s);
-        let mut r = self.results_as(Ending::RecordingFailed, Some(&c), to_true)?;
+        let mut r = self.results_as(Ending::RecordingFailed, cycle.as_ref(), to_true)?;
         r.keep_hours(self.so_far.clone());
         r.wind_s = self.wind_s;
         Some(r)

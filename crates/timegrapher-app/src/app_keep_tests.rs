@@ -3179,12 +3179,10 @@ fn a_stop_withholds_the_faint_sides_of_the_open_chunk() {
     let _ = std::fs::remove_dir_all(base);
 }
 
-/// A finished test whose take is kept by Save Analysis Only has no sound
-/// to be read again from: its table says its figures are the listening's,
-/// and its file says `listened` (#2070, Hugh 5's words). A full save never
-/// shows that note: its test is read again instead.
+/// A test not finished is left as it is by Save Analysis Only, with no
+/// note (Trevor on #2080).
 #[test]
-fn a_test_kept_without_its_sound_says_its_figures_are_the_listenings() {
+fn an_unfinished_test_is_not_read_from_its_kept_analysis() {
     let base = std::env::temp_dir().join(format!("tg-app-2070-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
@@ -3213,8 +3211,6 @@ fn a_test_kept_without_its_sound_says_its_figures_are_the_listenings() {
     for samples in audio.samples.chunks(960) {
         app.bench.recording.live.as_mut().unwrap().push(samples);
     }
-    // A test not finished is left as it is, with no note (Trevor on
-    // #2080).
     app.bench.test.guided = Some(guided::Test::poise());
     assert!(app.can_save_analysis());
     app.start_analysis_save(&base.join("unfinished"));
@@ -3227,41 +3223,6 @@ fn a_test_kept_without_its_sound_says_its_figures_are_the_listenings() {
     let t = app.bench.test.guided.as_ref().unwrap();
     assert_eq!(t.saved_read, guided::SavedRead::NotRead);
     assert_eq!(t.saved_read_note(), None);
-    app.bench.keeping.analysis_kept_to = None;
-    let mut test = guided::Test::poise();
-    test.saved_read = guided::SavedRead::Pending;
-    app.bench.test.guided = Some(test);
-    assert_eq!(
-        app.bench.test.guided.as_ref().unwrap().saved_read_note(),
-        None
-    );
-    assert!(app.can_save_analysis());
-    app.start_analysis_save(&base.join("kept"));
-    wait_for_jobs(&mut app);
-    assert!(
-        app.bench.keeping.analysis_kept_to.is_some(),
-        "{:?}",
-        app.message
-    );
-    let t = app.bench.test.guided.as_ref().unwrap();
-    assert_eq!(t.saved_read, guided::SavedRead::NoSound);
-    assert!(t.listened());
-    assert_eq!(
-        t.saved_read_note().as_deref(),
-        Some(
-            "These are the figures heard while listening: the take was saved without its \
-             sound, so it couldn't be analysed again. Opened again, the take may read \
-             differently."
-        )
-    );
-    // Saved in full after: read again from the sound that save keeps, so
-    // the note goes (Hugh 5 on #2080).
-    app.save_into(&base.join("full"));
-    app.wait_for_save();
-    assert!(app.bench.session.saved_to().is_some());
-    let t = app.bench.test.guided.as_ref().unwrap();
-    assert_ne!(t.saved_read, guided::SavedRead::NoSound);
-    assert_ne!(t.saved_read, guided::SavedRead::Pending);
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -3489,7 +3450,7 @@ fn later_goes_on(streamed: bool) {
     let drawn = draw(&mut app, None);
     has(&drawn, "Unsaved Take Found…");
     let notice = match streamed {
-        true => "Open Timegrapher stopped while \"Take\"",
+        true => "The recording of \"Take\" into its folder was cut off",
         false => "Sound from an earlier session",
     };
     has(
@@ -3755,6 +3716,7 @@ fn an_unsaved_take_opens_on_the_station_that_recorded_it() {
     press_kept(&mut app, "Open Take");
     assert_eq!(shown(&app), 1, "Station 2 recorded it");
     assert_eq!(path(&app), take.display().to_string());
+    super::take_tab_tests::read_whole(&mut app);
     assert_eq!(app.last_run.kept, kept[1..], "the rest go with it");
     let left = app.bench_at(0);
     assert_eq!(left.recording.file_path, before, "Station 1 is as it was");
@@ -3762,6 +3724,7 @@ fn an_unsaved_take_opens_on_the_station_that_recorded_it() {
     press_kept(&mut app, "Open");
     assert_eq!(shown(&app), 1, "no station has its microphone");
     assert_eq!(path(&app), kept[1].dir.display().to_string());
+    super::take_tab_tests::read_whole(&mut app);
 
     // Station 1 has sound of its own not saved.
     app.show_bench(0);

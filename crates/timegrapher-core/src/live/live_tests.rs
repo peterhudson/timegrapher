@@ -697,8 +697,12 @@ fn a_window_across_a_jump_in_a_read_recording_is_left_out() {
         extra: None,
         sound_1: [f32::NAN; 2],
     };
-    // The jump is at 60.03 s: the window from 60 s reaches across it.
-    log.amplitude_windows = vec![win(58.0, 280.0), win(60.0, 350.0), win(62.0, 280.0)];
+    // The jump is at 60.03 s: the window from 60 s reaches across it. The
+    // 10 s before it are found in three windows of five, enough for a figure
+    // of their own (#3977).
+    log.amplitude_windows = [54.0, 56.0, 58.0].map(|a| win(a, 280.0)).to_vec();
+    log.amplitude_windows
+        .extend([win(60.0, 350.0), win(62.0, 280.0)]);
     let a = LiveAnalyzer::from_log(log, LiveConfig::default());
     assert_eq!(a.reading_at(62.5, 2.0).amplitude_deg, None);
     assert_eq!(a.reading_at(64.0, 4.0).amplitude_deg, Some(280.0));
@@ -854,6 +858,30 @@ fn a_masked_stretch_is_cut_like_a_break() {
         .any(|c| matches!(c, Caveat::Masked { .. })));
     a.set_masked(&[]);
     assert_eq!(a.reading_at(90.0, 60.0).span_s, before.span_s);
+}
+
+/// A settling is left out as a mask is, but only what was masked by hand
+/// is called masked (#2182).
+#[test]
+fn only_a_mask_by_hand_is_called_masked() {
+    let mut log = viewer_phase_log(10.0, 200.0);
+    log.jumps.clear();
+    let read = |by_hand: &[(f64, f64)], holes: &[(f64, f64)]| {
+        let mut a = LiveAnalyzer::from_log(log.clone(), LiveConfig::default());
+        a.set_masked_and_holes(by_hand, holes);
+        let r = a.reading_at(90.0, 60.0);
+        let masked = r.caveats.iter().find_map(|c| match c {
+            Caveat::Masked { seconds } => Some(*seconds),
+            _ => None,
+        });
+        (a.masked().to_vec(), r.rate_s_per_day, r.span_s, masked)
+    };
+    let (settle, hand) = ((55.0, 75.0), (78.0, 83.0));
+    let all = read(&[settle, hand], &[]);
+    let one = read(&[hand], &[settle]);
+    assert_eq!((&one.0, one.1, one.2), (&all.0, all.1, all.2));
+    assert_eq!((one.3, all.3), (Some(5.0), Some(25.0)));
+    assert_eq!(read(&[], &[settle]).3, None);
 }
 
 /// A reading is whole only when its averaging time reaches into no

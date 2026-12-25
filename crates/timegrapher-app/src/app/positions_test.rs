@@ -400,6 +400,7 @@ impl TimegrapherApp {
             self.bench.test.guided_saved = None;
             self.read_results_again(dir);
         }
+        self.saved_test_wind(dir);
         self.load_test_marks(dir);
     }
 

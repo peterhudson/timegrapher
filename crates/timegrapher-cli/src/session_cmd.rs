@@ -7,6 +7,7 @@ use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use timegrapher_core::calibre_store::{self, UserCalibres};
 use timegrapher_core::calibres;
+use timegrapher_core::complication::Stretch;
 use timegrapher_core::library::fixed_text;
 use timegrapher_core::longrun;
 use timegrapher_core::longterm::LongConfig;
@@ -928,6 +929,7 @@ fn read_one_inner(
             shape,
             reference: e.reference.clone(),
             run: None,
+            complication: Stretch::from_saved(e.complication.as_deref()),
         },
         context,
         (run, heard_s),
@@ -1013,12 +1015,10 @@ pub struct Session<'a> {
     pub poise_trial: Option<PoiseTrial>,
     /// The plain-text reports ([`text_reports`]), each written to its
     /// `file` beside `report.html`.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub text_reports: Vec<TextReport>,
     /// The same tables as CSV (core `csv_report`, #2851), each written to
     /// its `file` beside the text report, the file opening with a
     /// byte-order mark that `text` leaves out.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub csv_reports: Vec<TextReport>,
 }
 
@@ -1092,17 +1092,7 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
     if ctx.tty {
         eprintln!();
     }
-    // Which positions a test was of is the take's own, never of the folder
-    // the command was run from.
-    let folder = take_folder(paths);
-    let tested = (folder.as_ref())
-        .map(|f| take::test_positions(f, &m))
-        .transpose()?;
-    let mut report = match tested.flatten() {
-        Some(list) => session::evaluate_test(&readings, &list),
-        None => session::evaluate(&readings),
-    };
-    report.test_note = folder.and_then(|f| test_note(&f, &m));
+    let report = report_of(&readings, &m, take_folder(paths))?;
     let bph = readings.first().and_then(Reading::rate);
     let files: Vec<PathBuf> = m.recordings.iter().map(|e| base.join(&e.file)).collect();
     let read_with = stream_config(&ctx)?.0;
@@ -1152,7 +1142,11 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
         csv_reports: Vec::new(),
     };
     let poise_trial = take_folder(paths).and_then(|folder| trial::of_take(&folder, &s.readings, o));
-    let (text_reports, csv_reports) = text_reports(&s, &base);
+    // A Complication Test's take is of neither test they are of (#3945).
+    let (text_reports, csv_reports) = match s.report.complication {
+        Some(_) => (Vec::new(), Vec::new()),
+        None => text_reports(&s, &base),
+    };
     let s = Session {
         text_reports,
         csv_reports,
@@ -1160,6 +1154,29 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
         ..s
     };
     write_out(&s, o, &base)
+}
+
+/// The report over `readings`, as the test that made the take `m` asks:
+/// a Complication Test's gives what it found and averages nothing (#3945).
+fn report_of(
+    readings: &[Reading],
+    m: &Manifest,
+    folder: Option<PathBuf>,
+) -> Result<SessionReport, String> {
+    if let Some(test) = timegrapher_core::complication::saved(m) {
+        return Ok(session::evaluate_complication(readings, test));
+    }
+    // Which positions a test was of is the take's own, never of the folder
+    // the command was run from.
+    let tested = (folder.as_ref())
+        .map(|f| take::test_positions(f, m))
+        .transpose()?;
+    let mut report = match tested.flatten() {
+        Some(list) => session::evaluate_test(readings, &list),
+        None => session::evaluate(readings),
+    };
+    report.test_note = folder.and_then(|f| test_note(&f, m)).map(String::from);
+    Ok(report)
 }
 
 /// Every entry of the session file read: an entry with nothing to read is
@@ -1501,7 +1518,7 @@ fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) 
             text: csv_report::poise(&head, &readings, &Position::UPRIGHT, ','),
         });
     }
-    if let Some(n) = s.report.test_note {
+    if let Some(n) = s.report.test_note.as_deref() {
         for r in &mut text {
             // Under its title.
             let note = format!("\n\n{}\n", text_report::wrap(n, ""));
@@ -1563,10 +1580,14 @@ fn wind_state(w: Option<f64>, run: Option<&str>) -> String {
     }
 }
 
+/// `readings.csv`. A Complication Test's take has a last column more,
+/// which stretch each reading is (#3945).
 fn csv(s: &Session) -> String {
+    let test = s.report.complication.is_some();
     let mut t = String::from(
-        "recording,position,wind_h,measured_s,beats,clean_fraction,calibrated,rate_s_per_day,rate_window_median_s_per_day,amplitude_deg,beat_error_unlock_ms,beat_error_drop_ms,jitter_us,rate_p05,rate_p95,clipped_fraction,ref_rate,ref_amplitude,ref_beat_error\n",
+        "recording,position,wind_h,measured_s,beats,clean_fraction,calibrated,rate_s_per_day,rate_window_median_s_per_day,amplitude_deg,beat_error_unlock_ms,beat_error_drop_ms,jitter_us,rate_p05,rate_p95,clipped_fraction,ref_rate,ref_amplitude,ref_beat_error",
     );
+    t.push_str(if test { ",complication\n" } else { "\n" });
     // An unknown number is an empty field. Each number is emptied on its
     // own, so a dash in a recording's quoted name is kept as it is.
     let num = |v: Option<f64>, digits: usize| match opt(v, digits) {
@@ -1580,7 +1601,7 @@ fn csv(s: &Session) -> String {
         let (beats, clean_fraction) = m.watch_counts();
         let rf = r.reference.clone().unwrap_or_default();
         t.push_str(&format!(
-            "{},{},{},{:.1},{},{:.3},{},{},{},{},{},{},{},{},{},{:.4},{},{},{}\n",
+            "{},{},{},{:.1},{},{:.3},{},{},{},{},{},{},{},{},{},{:.4},{},{},{}",
             csv::field(&r.label, ','),
             r.position,
             num(r.wind_h, 1).replace('-', ""),
@@ -1601,6 +1622,11 @@ fn csv(s: &Session) -> String {
             num(rf.amplitude_deg, 0),
             num(rf.beat_error_ms, 2),
         ));
+        if test {
+            t.push(',');
+            t.push_str(r.complication.map_or("", |c| c.saved_name()));
+        }
+        t.push('\n');
     }
     t
 }
@@ -1612,7 +1638,7 @@ fn finding_lines(f: &Finding) {
 
 fn print_summary(s: &Session) {
     print_watch(s);
-    if let Some(n) = s.report.test_note {
+    if let Some(n) = &s.report.test_note {
         println!("{n}");
     }
     println!();
@@ -1689,14 +1715,25 @@ fn print_watch(s: &Session) {
     }
 }
 
+/// The columns a reading's name takes: 21, or a Complication Test's
+/// longest with its stretch.
+fn name_width(s: &Session) -> usize {
+    (s.readings.iter())
+        .filter(|r| r.complication.is_some())
+        .map(|r| r.name_in(s.names).chars().count())
+        .fold(21, usize::max)
+}
+
 /// One line for each position's reading, under its heading.
 fn print_readings(s: &Session) {
     // As wide as the longest words: a cycled run's, or many hours after winding.
     let w = (s.readings.iter())
         .map(|r| wind(r).chars().count())
         .fold(18, usize::max);
+    let name = |r: &Reading| r.name_in(s.names);
+    let p = name_width(s);
     println!(
-        "{:<21} {:<w$} {:>7} {:>5} {:>5} {:>5} {:>7} {:>15} {:>6} {:>5} {:>17}  Recording",
+        "{:<p$} {:<w$} {:>7} {:>5} {:>5} {:>5} {:>7} {:>15} {:>6} {:>5} {:>17}  Recording",
         "Position",
         "Wind",
         "Rate",
@@ -1710,7 +1747,7 @@ fn print_readings(s: &Session) {
         "Reference"
     );
     println!(
-        "{:<21} {:<w$} {:>7} {:>5} {:>5} {:>5} {:>7} {:>15} {:>6} {:>5} {:>17}",
+        "{:<p$} {:<w$} {:>7} {:>5} {:>5} {:>5} {:>7} {:>15} {:>6} {:>5} {:>17}",
         "", "", "s/d", "deg", "ms", "ms", "us", "s/d", "%", "%", "s/d, deg, ms"
     );
     for rd in &s.readings {
@@ -1730,8 +1767,8 @@ fn print_readings(s: &Session) {
         let clock = if m.calibrated { "" } else { " (card clock)" };
         if !m.watch_heard {
             println!(
-                "{:<21} {:<w$} {:<62} {:>17}  {}{clock}",
-                rd.position.label_in(s.names),
+                "{:<p$} {:<w$} {:<62} {:>17}  {}{clock}",
+                name(rd),
                 wind(rd),
                 session::no_regular_beat_in(m, rd.bph_set),
                 rf,
@@ -1740,8 +1777,8 @@ fn print_readings(s: &Session) {
             continue;
         }
         println!(
-            "{:<21} {:<w$} {:>7} {:>5} {:>5} {:>5} {:>7} {:>15} {:>6} {:>5} {:>17}  {}{clock}",
-            rd.position.label_in(s.names),
+            "{:<p$} {:<w$} {:>7} {:>5} {:>5} {:>5} {:>7} {:>15} {:>6} {:>5} {:>17}  {}{clock}",
+            name(rd),
             wind(rd),
             signed(m.rate_s_per_day, 1),
             opt(m.amplitude_deg, 0),
@@ -1778,7 +1815,7 @@ fn caveat_lines(s: &Session, kept: fn(&timegrapher_core::measure::Caveat) -> boo
     for r in s.readings.iter().filter(|r| r.measurement.watch_heard) {
         let caveats = r.measurement.caveats.iter();
         for c in caveats.filter(|c| kept(c)) {
-            let (at, said) = (r.position.label_in(s.names), c.long(None));
+            let (at, said) = (r.name_in(s.names), c.long(None));
             lines.push(format!("{at}, {}: {}", r.label, said.unwrap_or_default()));
         }
     }
@@ -1870,14 +1907,18 @@ fn state_line(
 /// Each reading's states, the wind states, isochronism and Im, Ie.
 fn print_states(s: &Session) {
     let r = &s.report;
+    let p = name_width(s);
     for rd in s.readings.iter().filter(|r| r.measurement.watch_heard) {
         let m = &rd.measurement;
         println!(
-            "States       {:<21} {}; {}",
-            rd.position.label_in(s.names),
+            "States       {:<p$} {}; {}",
+            rd.name_in(s.names),
             twostate::describe(&m.amplitude_states, "amplitude"),
             twostate::describe(&m.rate_states, "rate")
         );
+    }
+    if r.states.is_empty() {
+        return;
     }
     println!();
     for st in &r.states {

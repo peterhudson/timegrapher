@@ -703,6 +703,13 @@ impl TimegrapherApp {
             .find_map(|i| Some((i, self.bench_at(i).has_take(path)?)))
     }
 
+    /// The take here whose read failed ([`Bench::take_not_read`]), to be read
+    /// again. Opened in another tab since, it is that tab's (#4152).
+    pub(super) fn take_to_read_again(&self) -> Option<PathBuf> {
+        let waits = self.bench.take_not_read();
+        waits.filter(|t| self.tab_with(t).is_none())
+    }
+
     /// Show tab `i`, which has `held`, asked for `path`. Where one is only
     /// a recording in the other, the status line says so, in words that stay
     /// so on any tab turned to since.
@@ -740,7 +747,8 @@ impl TimegrapherApp {
     /// on it) goes. That is an open that failed or was called off, or a
     /// take let go later: New Session, another watch picked, the take
     /// deleted or kept elsewhere (Vernon 259, Walter 192), or Stop while
-    /// it is read, which keeps nothing of a read whole. One that never
+    /// it is read, which keeps nothing of a read whole. One whose take was
+    /// shown and then failed to be read again stays (#4061). One that never
     /// showed its take brings back the tab and view shown before it; any
     /// other closes as × closes it, and the tab on show stays. Each frame,
     /// for every bench.
@@ -749,7 +757,10 @@ impl TimegrapherApp {
             let b = self.bench_at(i);
             let k = &b.keeping;
             let asked = i == self.shown_at && self.confirm.is_some();
+            // Shown before, it waits for a beat rate that reads it (#4061).
+            let waits = b.back_to.is_none() && b.take_not_read().is_some();
             b.take_only
+                && !waits
                 && b.take_on_show().is_none()
                 && b.recording.batch.is_none()
                 && b.test.run_down.is_none()

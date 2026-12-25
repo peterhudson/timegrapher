@@ -363,6 +363,23 @@ fn at_flicker(cells: &[&Cell], model: NullModel, mix: f64, flicker: f64) -> Opti
     Some(blend(&a, &b, t))
 }
 
+/// The table's timing rows by their step, and the grid steps each is read
+/// for, seconds. A take's step is a whole number of its beats
+/// ([`crate::longrun::timing_step`]), the table's a round one. A row holds
+/// for a finer step, which searches the same periods, and for a somewhat
+/// longer one, which searches fewer (Norm on #3901).
+const TIMING_ROWS: [(f64, [f64; 2]); 3] =
+    [(0.25, [0.1, 0.3]), (0.5, [0.5, 0.8]), (4.0, [4.0, 4.3])];
+
+/// The step of the table's row a timing grid of `step_s` is read on;
+/// None where none holds.
+pub fn timing_row_s(step_s: f64) -> Option<f64> {
+    TIMING_ROWS
+        .iter()
+        .find(|(_, [from, to])| step_s >= from * (1.0 - 1e-3) && step_s <= to * (1.0 + 1e-3))
+        .map(|r| r.0)
+}
+
 /// The table's levelling for a take of `span_s` on a `step_s` grid at
 /// `mix` and `flicker` (0 for readings), interpolated between the cells
 /// around it (log span, mix axis, flicker axis); None outside the table,
@@ -388,6 +405,10 @@ pub fn levelling_in(
     if mix.is_nan() || flicker.is_nan() {
         return None;
     }
+    let step_s = match model {
+        NullModel::Timing => timing_row_s(step_s)?,
+        NullModel::Readings => step_s,
+    };
     let median = span_s >= super::MEDIAN_FROM_S;
     let ours: Vec<&Cell> = cells
         .iter()

@@ -469,6 +469,9 @@ pub enum Origin {
     /// Worked out from tooth and leaf counts ([`crate::train`]), where
     /// nobody gave the period.
     Counts,
+    /// A custom calibre's balance, worked out from its beat rate
+    /// ([`CustomCalibre::balance_from_rate`]).
+    BeatRate,
     /// Nobody has given it yet.
     Unknown,
 }
@@ -482,7 +485,8 @@ pub struct Slot {
     /// The table's period when the user's replaces it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shipped_period_s: Option<f64>,
-    /// How the table's period is known, or the user's note.
+    /// How the table's period is known or a worked out one was, or the
+    /// user's note.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub basis: Option<String>,
 }
@@ -642,6 +646,10 @@ impl<'a> Catalog<'a> {
             Entry::Custom(c) => {
                 for w in &c.wheels {
                     put(&w.name, w.period_s, Origin::User, None);
+                }
+                if let Some((p, bph)) = c.balance_from_rate().zip(c.bph) {
+                    let how = format!("From the beat rate, {bph} bph");
+                    put("balance", p, Origin::BeatRate, Some(how));
                 }
             }
         }
@@ -1183,6 +1191,32 @@ mod tests {
         assert_eq!(c(&u).balance_from_rate(), None);
         u.clear_wheel("My Movement", "balance");
         assert!(c(&u).wheels.iter().all(|w| w.name != "balance"));
+    }
+
+    /// Its slot says so: the rate's period, kept or not, and never the
+    /// user's until typed (#2511).
+    #[test]
+    fn a_custom_balance_slot_says_where_it_comes_from() {
+        let mut u = store();
+        let third = crate::train::balance_period_s(21600);
+        let slot = |u: &UserCalibres| {
+            let cat = Catalog::new(u);
+            let slots = cat.slots(cat.find("My Movement").unwrap());
+            let s = slots.into_iter().find(|s| s.name == "balance").unwrap();
+            (s.period_s, s.origin, s.basis)
+        };
+        let from_rate = (
+            Some(third),
+            Origin::BeatRate,
+            Some("From the beat rate, 21600 bph".to_string()),
+        );
+        u.custom[0].wheels.retain(|w| w.name != "balance");
+        assert_eq!(slot(&u), from_rate);
+        u.set_wheel("My Movement", "balance", third, None);
+        assert_eq!(slot(&u), from_rate);
+        u.set_wheel("My Movement", "balance", 0.4, None);
+        assert_eq!(slot(&u), (Some(0.4), Origin::User, None));
+        assert_eq!(serde_json::to_value(Origin::BeatRate).unwrap(), "beat_rate");
     }
 
     /// The balance follows a new beat rate while it was the old rate's or

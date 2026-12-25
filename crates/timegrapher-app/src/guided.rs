@@ -37,6 +37,7 @@ use free_marks::{
 pub use free_marks::{opened_readings, FreeMarks};
 pub(crate) use table_cols::poise_table_ws;
 use table_cols::{cols, live_cells, Cols};
+use timegrapher_core::analysis::lock_rate_of;
 use timegrapher_core::clock::ClockFit;
 use timegrapher_core::figure_text::base_digits::{AMPLITUDE, BEAT_ERROR, RATE};
 use timegrapher_core::figure_text::{
@@ -530,6 +531,8 @@ pub struct Test {
     pub full: Option<(FullWind, f64)>,
     /// Its figures read again from its sound as saved, as it ends (#1958).
     pub saved_read: SavedRead,
+    /// What it was last read again from is its analysis alone (#2070).
+    pub from_kept: bool,
     /// When live's template built again took over (core's
     /// `LiveAnalyzer::template_switch_s`) as the positions so far were
     /// read: the beats are timed again then, so a switch since reads them
@@ -597,16 +600,13 @@ pub enum SavedRead {
     /// Finished, its figures the listening's until its take is saved and
     /// read again: as it ends, or once its masks change.
     Pending,
-    /// Being read again from its sound.
+    /// Being read again from its take.
     Reading,
     /// Read again: its figures are the take's as saved.
     Read,
     /// It couldn't be read again, and why: its figures are the
     /// listening's.
     Failed(String),
-    /// Its take was kept by Save Analysis Only, with no sound to read it
-    /// again from: its figures are the listening's (#2070).
-    NoSound,
 }
 
 impl Test {
@@ -642,6 +642,7 @@ impl Test {
             began_unix: unix_now(),
             full: None,
             saved_read: SavedRead::NotRead,
+            from_kept: false,
             read_after_switch: None,
             read_ppm: None,
             names: Default::default(),
@@ -872,10 +873,17 @@ impl Test {
     /// full-wind test's for the 24 hour half, or a 24 hour half's with the
     /// results it was set against. None for an unfinished test.
     pub fn kept(&self, about: &About) -> Option<FullWind> {
-        if self.kind != Kind::Positions {
+        self.readings.as_ref()?;
+        self.kept_so_far(about)
+    }
+
+    /// [`Self::kept`], and an unfinished test's too, as Stop Test would
+    /// keep it: the positions it has finished, once there is one (#4191).
+    pub fn kept_so_far(&self, about: &About) -> Option<FullWind> {
+        if self.kind != Kind::Positions || !self.has_results() {
             return None;
         }
-        let readings = self.readings.as_ref()?;
+        let readings = self.readings_so_far();
         Some(FullWind {
             format: RESULTS_FORMAT.into(),
             began_utc: self.began_utc(),
@@ -903,7 +911,7 @@ impl Test {
                 .collect(),
             wind_h: self.wind_h(),
             against: self.full.as_ref().map(|f| Box::new(f.0.clone())),
-            listened: self.listened(),
+            listened: self.readings.is_none() || self.listened(),
             stops: if self.list == List::Picked {
                 self.stops.clone()
             } else {
@@ -1137,6 +1145,12 @@ impl Test {
         self.readings.is_none() && self.done.len() < self.spans.len()
     }
 
+    /// Whether there are results to keep: the test finished, or a position
+    /// has.
+    pub fn has_results(&self) -> bool {
+        self.readings.is_some() || !self.done.is_empty()
+    }
+
     /// The readings so far: each position measured, in order.
     pub fn readings_so_far(&self) -> &[Reading] {
         self.readings.as_deref().unwrap_or(&self.done)
@@ -1217,7 +1231,7 @@ impl Test {
     }
 
     /// Whether it ended whole: every position measured, and read.
-    fn ended_whole(&self) -> bool {
+    pub(crate) fn ended_whole(&self) -> bool {
         let n = self.order().len();
         self.readings.is_some() && self.step >= n && self.spans.len() == n
     }
@@ -1367,11 +1381,14 @@ impl Test {
     /// Read each position's stretch of the session, as `session` reads a
     /// recording after its settling time.
     pub fn finish(&mut self, log: &BeatLog, clock: Option<&ClockFit>, masked: &[(f64, f64)]) {
+        let lock_rate = lock_rate_of(log);
         let readings = self
             .spans
             .iter()
             .enumerate()
-            .filter_map(|(i, &(_, from, to))| self.reading(i, from, to, log, clock, masked))
+            .filter_map(|(i, &(_, from, to))| {
+                self.reading(i, (from, to), (log, lock_rate), clock, masked)
+            })
             .collect();
         self.readings = Some(readings);
     }
@@ -1400,7 +1417,7 @@ impl Test {
     pub fn listened(&self) -> bool {
         matches!(
             self.saved_read,
-            SavedRead::Pending | SavedRead::Reading | SavedRead::Failed(_) | SavedRead::NoSound
+            SavedRead::Pending | SavedRead::Reading | SavedRead::Failed(_)
         )
     }
 
@@ -1428,12 +1445,6 @@ impl Test {
                 "These are the figures heard while listening: the saved take couldn't be \
                  analysed again ({why}). Opened again, the take may read differently."
             )),
-            SavedRead::NoSound => Some(
-                "These are the figures heard while listening: the take was saved without its \
-                 sound, so it couldn't be analysed again. Opened again, the take may read \
-                 differently."
-                    .to_string(),
-            ),
             SavedRead::NotRead | SavedRead::Pending | SavedRead::Read => None,
         }
     }
@@ -1475,13 +1486,14 @@ impl Test {
     }
 
     /// Step `i`'s stretch of the session, `from` to `to` seconds, leaving
-    /// out the stretches `masked` as `session` does.
+    /// out the stretches `masked` as `session` does. `lock_rate` is `log`'s
+    /// ([`lock_rate_of`]), read once for every step: finding it goes through
+    /// the whole take's beats (#3572).
     fn reading(
         &self,
         i: usize,
-        from: f64,
-        to: f64,
-        log: &BeatLog,
+        (from, to): (f64, f64),
+        (log, lock_rate): (&BeatLog, Option<f64>),
         clock: Option<&ClockFit>,
         masked: &[(f64, f64)],
     ) -> Option<Reading> {
@@ -1499,7 +1511,7 @@ impl Test {
             session::measure_reading(log, clock, &jumps, masked, (from, to), &stops);
         // On Auto, a lock off every standard rate gives no rate in s/d, as
         // `session` reads the saved take's positions (#2253).
-        measurement.judge_lock(self.bph_set, log);
+        measurement.judge_lock_at(self.bph_set, log, lock_rate);
         self.reading_of(i, to - from, log.bph, measurement)
     }
 
@@ -1517,6 +1529,9 @@ impl Test {
             // Where the app's set rate came from is step 5's (#2224).
             bph_set_from: None,
             run: None,
+            complication: (self.kind == Kind::Complication)
+                .then(|| complication::ORDER.get(i).copied())
+                .flatten(),
             label: self.step_name(i),
             position: session::Position::parse(p.code())?,
             wind_h: self.wind_h(),
@@ -2697,10 +2712,30 @@ fn earlier_line(full: &FullWind) -> String {
     parts.join(" · ")
 }
 
+/// The least height left under a held banner: the table's headings and a
+/// few of its rows.
+const UNDER_BANNER_H: f32 = 160.0;
+
+/// Whether the pane is tall enough to hold the banner over what scrolls,
+/// by the banner's height as last drawn, kept at `id`. A little less will
+/// do for one held already: its height can change as it goes in and out of
+/// what scrolls, and must not send it back.
+fn banner_held(ui: &egui::Ui, id: egui::Id) -> bool {
+    let was = id.with("held");
+    let (h, held) = ui.data(|d| (d.get_temp::<f32>(id), d.get_temp(was)));
+    let least = UNDER_BANNER_H - if held.unwrap_or(false) { 40.0 } else { 0.0 };
+    let held = ui.available_height() - h.unwrap_or(0.0) >= least;
+    ui.data_mut(|d| d.insert_temp(was, held));
+    held
+}
+
 /// The pane's body under its toolbar: the banner while the test runs,
-/// the table filling in as each position is measured, and with earlier
-/// results loaded, those results and both tests side by side. Returns
-/// what a button asked for.
+/// held above what scrolls, as `test_body` holds the other tests', so the
+/// next Start is in view however far the pane is scrolled (#2153, #2180),
+/// or at the top of what scrolls where the pane is too short to show the
+/// table under it ([`banner_held`]); the table filling in as each position
+/// is measured, and with earlier results loaded, those results and both
+/// tests side by side. Returns what a button asked for.
 #[allow(clippy::too_many_arguments)]
 pub fn pane(
     ui: &mut egui::Ui,
@@ -2715,12 +2750,13 @@ pub fn pane(
     note: Option<&str>,
     (card, info, shown, ready, list): (&str, bool, [bool; 3], bool, (List, &str)),
 ) -> Option<Action> {
+    let on = test.zip(phase).filter(|(t, ph)| shows_banner(t, *ph));
     // When the banner comes or goes (a test starts, stops or finishes),
     // the pane starts again from its top, not where it was scrolled.
-    let banner_on = test.zip(phase).is_some_and(|(t, ph)| shows_banner(t, ph));
     let id = ui.id().with("guided banner on");
-    let changed = ui.data(|d| d.get_temp::<bool>(id)) != Some(banner_on);
-    ui.data_mut(|d| d.insert_temp(id, banner_on));
+    let changed = ui.data(|d| d.get_temp::<bool>(id)) != Some(on.is_some());
+    ui.data_mut(|d| d.insert_temp(id, on.is_some()));
+    let banner_h = ui.id().with("guided banner height");
     // Wheel and scroll bar only, as every scroll area (#2113).
     let mut area = theme::scroll(egui::ScrollArea::both()).auto_shrink([false, false]);
     if changed {
@@ -2757,7 +2793,29 @@ pub fn pane(
         if test.is_none() && free.is_some_and(|f| f.0.none_measured()) {
             none_measured_line(ui);
         }
-        action = crate::position_lanes::beside(ui, area, &lines, |ui| body.show(ui));
+        let mut pressed = None;
+        let mut head = |ui: &mut egui::Ui| {
+            let Some((t, ph)) = on else { return };
+            let top = ui.cursor().top();
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                pressed = banner(ui, t, ph, None);
+                ui.add_space(6.0);
+            });
+            let h = ui.cursor().top() - top;
+            ui.data_mut(|d| d.insert_temp(banner_h, h));
+        };
+        let held = on.is_some() && banner_held(ui, banner_h);
+        if held {
+            head(ui);
+        }
+        let scrolled = |ui: &mut egui::Ui| {
+            if !held {
+                head(ui);
+            }
+        };
+        let asked = crate::position_lanes::beside(ui, area, &lines, scrolled, |ui| body.show(ui));
+        action = pressed.or(asked);
     });
     action
 }
@@ -2876,9 +2934,9 @@ impl Body<'_> {
         if let Some(n) = self.note {
             ui.label(RichText::new(n).color(pal.text_secondary));
         }
-        let mut action = self.tables(ui);
+        self.tables(ui);
         self.comparison(ui);
-        action = self.full_winds(ui).or(action);
+        let action = self.full_winds(ui);
         ui.add_space(10.0);
         let about = about_text_for(
             self.test,
@@ -2898,16 +2956,8 @@ impl Body<'_> {
         action
     }
 
-    /// The banner while a test runs, then this test's table, the saved
-    /// run, or the take's own table; what the banner asked for.
-    fn tables(&self, ui: &mut egui::Ui) -> Option<Action> {
-        let mut action = None;
-        if let (Some(t), Some(ph)) = (self.test, self.phase) {
-            if shows_banner(t, ph) {
-                action = banner(ui, t, ph, None);
-                ui.add_space(6.0);
-            }
-        }
+    /// This test's table, the saved run, or the take's own table.
+    fn tables(&self, ui: &mut egui::Ui) {
         if let Some(t) = self.test {
             this_test(ui, t, self.phase, self.live);
         }
@@ -2926,7 +2976,6 @@ impl Body<'_> {
             }
             _ => {}
         }
-        action
     }
 
     /// The full-wind test loaded at the start against this one, when
@@ -3584,6 +3633,7 @@ pub fn take_readings(
                     bph_set,
                     bph_set_from: None,
                     run: None,
+                    complication: None,
                     measurement: r.measurement.clone()?,
                     cycles: Vec::new(),
                     shape: None,

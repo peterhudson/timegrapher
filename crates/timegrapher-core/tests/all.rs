@@ -5,6 +5,7 @@
 
 mod amplitude_out_of_range;
 mod amplitude_under_reach;
+mod auto_guess;
 mod breaks;
 mod coaxial;
 mod coaxial_sides;

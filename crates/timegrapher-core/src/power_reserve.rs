@@ -613,6 +613,12 @@ fn close(run: Option<(f64, f64, usize)>, out: &mut Heard) {
     out.last_s = Some(b);
 }
 
+/// The reason [`crate::measure::NoWatchReason::RateGuessed`] in an hour's
+/// caveat, and as [`FILE`] keeps it. A quote inside a name is escaped in
+/// JSON, so no name holds either.
+const GUESSED: &str = r#""reason": "rate_guessed""#;
+const GUESSED_KEPT: &str = r#""rate_guessed": true"#;
+
 /// One hour of the run (or its last part hour), as read from the beats.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Hour {
@@ -967,16 +973,20 @@ impl Results {
         })
     }
 
+    /// The text of [`FILE`]. An hour read at a rate only guessed keeps its
+    /// reason as [`GUESSED_KEPT`]: v1.2.1 and before refuse the whole file
+    /// over a reason they don't know (Felix 91 on #4115).
     pub fn to_json(&self) -> String {
-        serde_json::to_string_pretty(self).expect("results serialise") + "\n"
+        let text = serde_json::to_string_pretty(self).expect("results serialise") + "\n";
+        text.replace(GUESSED, GUESSED_KEPT)
     }
 
     /// The results `text` keeps. The hours of a run turned through several
     /// positions kept before they were read over whole rounds are left
     /// out ([`Results::hours_left_out`]).
     pub fn from_json(text: &str) -> Result<Results, String> {
-        let mut r: Results =
-            serde_json::from_str(text).map_err(|e| format!("Couldn't read {FILE}: {e}"))?;
+        let mut r: Results = serde_json::from_str(&text.replace(GUESSED_KEPT, GUESSED))
+            .map_err(|e| format!("Couldn't read {FILE}: {e}"))?;
         if r.schema != SCHEMA {
             return Err(format!("{FILE} is {}, not {SCHEMA}", r.schema));
         }
@@ -2134,6 +2144,30 @@ mod tests {
         }
     }
 
+    /// The runs go to the watch's own rate where a slower one hears it too:
+    /// after a slower first lock, and once both sides are heard again. So
+    /// clicks after it stops, too far apart for its rate, don't keep the
+    /// test going.
+    #[test]
+    fn the_runs_leave_a_slower_rate_for_the_watchs() {
+        for (a, b, rates) in [
+            (0.0, 20.0, [14_400, 28_800, 28_800]),
+            (300.0, 400.0, [28_800, 14_400, 28_800]),
+        ] {
+            let mut heard = beats(0.0, a, 0.125, 1.0);
+            heard.extend(beats(a, b, 0.25, 1.0));
+            heard.extend(beats(b, 600.0, 0.125, 1.0));
+            heard.extend(beats(900.0, 910.0, 0.3, 1.0));
+            let (mut rate, mut held) = (TestRate::default(), None);
+            let locks = rates.into_iter().map(Some).zip([a.max(19.0), 390.0, 590.0]);
+            for (lock, at) in locks.chain([(None, 1201.0)]) {
+                let upto = &heard[..heard.partition_point(|x| x.time <= at)];
+                let (_, h) = rate.hold(&mut held, lock, upto);
+                assert_eq!(h.stopped(at), at > 1200.0, "{a}, at {at} s: {:?}", h.last_s);
+            }
+        }
+    }
+
     /// A watch that loses one side after 5 minutes keeps its hours at its
     /// own rate, though Auto locks at half of it, and is heard on to its
     /// last beat: the test ends 10 minutes after that, not before (#4081).
@@ -2540,6 +2574,27 @@ mod tests {
             from_long_take(&silent, None, &[], &[], &["DU"], "", true),
             None
         );
+    }
+
+    /// An hour read at a rate only guessed: the file names no reason
+    /// v1.2.1 would refuse it for, and reads back as it was. A name that
+    /// holds the words is left alone (Felix 91 on #4115).
+    #[test]
+    fn an_hour_at_a_guessed_rate_keeps_the_file_readable_to_v1_2_1() {
+        use crate::measure::{Caveat, NoWatchReason};
+        let long = take_of(LONG_TAKE_S + 60.0, 0.0);
+        let position = r#""reason": "rate_guessed" "rate_guessed": true"#;
+        let mut r = from_long_take(&long, None, &[], &[], &["DU"], "", true).unwrap();
+        r.position = position.into();
+        let reason = NoWatchReason::RateGuessed;
+        r.hours[0].caveats = vec![Caveat::NoWatch { reason }];
+        let v: serde_json::Value = serde_json::from_str(&r.to_json()).unwrap();
+        let kept = serde_json::json!([{ "code": "no_watch", "rate_guessed": true }]);
+        assert_eq!(v["hours"][0]["caveats"], kept);
+        assert_eq!(v["position"], position);
+        let back = Results::from_json(&r.to_json()).unwrap();
+        assert_eq!(back.hours[0].caveats, r.hours[0].caveats);
+        assert_eq!(back.position, position);
     }
 
     /// A test's file is as it was, with no `source`; a long take's run

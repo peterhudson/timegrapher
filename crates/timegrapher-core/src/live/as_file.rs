@@ -391,6 +391,7 @@ impl LiveAnalyzer {
         v.rate_clock = self.rate_clock.clone();
         v.clock_known = self.clock_known;
         v.masked = self.masked.clone();
+        v.by_hand = self.by_hand.clone();
         let caller: Vec<f64> = self.given_breaks().collect();
         if !caller.is_empty() {
             v.set_breaks(caller);
@@ -493,6 +494,10 @@ fn with_read_figures(own: LiveReading, read: LiveReading) -> LiveReading {
     for c in own.caveats.into_iter().filter(listening_caveat) {
         measure::add(&mut caveats, c);
     }
+    let finding_beat = own.finding_beat || read.finding_beat;
+    if finding_beat {
+        heard::drop_no_watch_verdict(&mut caveats);
+    }
     LiveReading {
         bph: own.bph,
         bph_set: own.bph_set,
@@ -500,7 +505,7 @@ fn with_read_figures(own: LiveReading, read: LiveReading) -> LiveReading {
         clipped_beats: own.clipped_beats,
         clipped_fraction: own.clipped_fraction,
         watch_heard: own.watch_heard && !read.finding_beat,
-        finding_beat: own.finding_beat || read.finding_beat,
+        finding_beat,
         caveats,
         ..read
     }
@@ -509,8 +514,10 @@ fn with_read_figures(own: LiveReading, read: LiveReading) -> LiveReading {
 /// Live's listening state with no figures, while no read has figures of
 /// the watch live hears: the beat is still being found, as when live
 /// itself first hears a regular run, its beats heard still counted
-/// (Norm on #2133).
+/// (Norm on #2133), and never said to be no watch (Norm 262 on #3380).
 pub(super) fn without_figures(own: LiveReading) -> LiveReading {
+    let mut caveats: Vec<Caveat> = own.caveats.into_iter().filter(listening_caveat).collect();
+    heard::drop_no_watch_verdict(&mut caveats);
     LiveReading {
         rate_s_per_day: None,
         beat_error_ms: None,
@@ -531,7 +538,10 @@ pub(super) fn without_figures(own: LiveReading) -> LiveReading {
         amplitude_values: 0,
         amplitude_noise_values: 0,
         beat_error_unlock_error_ms: None,
-        caveats: own.caveats.into_iter().filter(listening_caveat).collect(),
+        amplitude_over_s: None,
+        unlock_over_s: None,
+        amplitude_not_found: None,
+        caveats,
         whole_take: false,
         watch_heard: false,
         finding_beat: true,
@@ -1308,6 +1318,36 @@ mod tests {
         assert!(r.beats_used > 0, "its beats are heard");
     }
 
+    /// A read still finding the beat takes live's verdict of no watch off
+    /// the reading, but for a run too short, or places skipped beside the
+    /// rate it is heard at; a read with figures leaves it (Norm 262 on
+    /// #3380).
+    #[test]
+    fn a_read_finding_the_beat_drops_lives_no_watch_verdict() {
+        use measure::NoWatchReason::{Scatter, SkipsPlaces, TooShort};
+        let mut live = LiveAnalyzer::new(48_000, LiveConfig::default());
+        live.push(&watch(28_800));
+        let heard = live.reading(10.0);
+        assert!(heard.watch_heard && !heard.finding_beat, "{heard:?}");
+        let said = |reason, finding_beat, other: Option<u32>| {
+            let mut own = heard.clone();
+            (own.caveats).extend(other.map(|heard| Caveat::SetRateDisagrees { heard }));
+            measure::add(&mut own.caveats, Caveat::NoWatch { reason });
+            let mut read = heard.clone();
+            read.finding_beat = finding_beat;
+            let r = with_read_figures(own, read);
+            assert_eq!(r.finding_beat, finding_beat);
+            measure::no_watch_reason_in(&r.caveats)
+        };
+        assert_eq!(said(Scatter, true, None), None);
+        assert_eq!(said(SkipsPlaces, true, None), None);
+        assert_eq!(said(TooShort, true, None), Some(TooShort));
+        assert_eq!(said(Scatter, false, None), Some(Scatter));
+        let other = Some(21_600);
+        assert_eq!(said(Scatter, true, other), None);
+        assert_eq!(said(SkipsPlaces, true, other), Some(SkipsPlaces));
+    }
+
     /// A synthetic watch at `bph`, 20 s, that stops: 6 s of digital
     /// silence after it.
     fn stopping(bph: u32) -> Vec<f32> {
@@ -1319,7 +1359,7 @@ mod tests {
     /// Vernon 406's mutants M5 to M7 on #3397 (Norm 261 on #3375): read as
     /// a file, once the read has landed, a watch that stopped 6 s before
     /// the reading's end is no watch over its 10 s window, with the reason
-    /// `stops_early`: not heard, not being found, still withheld by the
+    /// `StopsEarly`: not heard, not being found, still withheld by the
     /// fit-span rule. A read at another beat rate than live's is not that
     /// verdict: the beat is still being found.
     #[test]

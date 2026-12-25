@@ -668,6 +668,16 @@ pub const NO_WATCH_JITTER_FRACTION: f64 = 0.02;
 /// ([`crate::measure::no_watch_reason`]).
 pub const NOISE_DOUBT_FRACTION: f64 = 0.006;
 
+/// Timing scatter, as a fraction of the beat period, under which a watch
+/// is heard at a rate that was only guessed: on Auto, where listening
+/// never locked on at it ([`crate::stream::lock_heard_in`]). The guess is
+/// the best of many rates, so a short clip of noise can scatter less at
+/// it than at a rate asked for. Of 15,200 clips of 11 to 60 s of noise and
+/// empty stands, 326 were read as a watch, every one at a guessed rate,
+/// and 2 of those scatter under this (Norm 262 on #3894). A watch both
+/// quiet and unsteady is lost to it, until its rate is set.
+pub const GUESSED_RATE_JITTER_FRACTION: f64 = 0.0035;
+
 /// False when a regular beat was looked for and not found: the median
 /// timing scatter in the rate windows (see [`crate::timing::WindowFit`])
 /// is at or above [`NO_WATCH_JITTER_FRACTION`] of a beat, or too few beats
