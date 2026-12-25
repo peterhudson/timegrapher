@@ -902,6 +902,9 @@ impl TimegrapherApp {
         if let Some(l) = self.bench.recording.live.as_mut() {
             l.set_lift(lift);
         }
+        // The Stop read's engine too, before a table is worked out from it
+        // or a save writes its figures (#4195).
+        self.poll_stop_read();
         // The guided test follows at once, the charts once they are read
         // again in the background ([`Self::refresh_trend_shown`]).
         self.reread_guided();

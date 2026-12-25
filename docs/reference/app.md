@@ -417,8 +417,8 @@ the watch is heard at another rate), with the beat rate and lift angle
 it sets as text (Edit… on the watch changes them), the calibre in the
 figure's size. A watch with no calibre the table knows reads "No
 Calibre" there, its Lift and beat rate set on the card, and what is set
-there is saved to the watch, as Edit Watch would ("Saved to Seiko 6R15
-Diver." in their hovers). Lines too long for the card end in "…", with
+there is saved to the watch, that figure alone (#4200), as Edit Watch
+would ("Saved to Seiko 6R15 Diver." in their hovers). Lines too long for the card end in "…", with
 the whole sentence on hover.
 
 **Narrower windows.** Current Position, Listen and Calibre keep their
@@ -882,9 +882,12 @@ passes drops to the app (Windows, macOS and X11; not Wayland).
 However it is opened, a watch's take opens as that watch's, whichever was
 picked in Watches: the bar, the cards and Watches change to it, and a
 calibre, lift angle or beat rate set then goes to it and to no other
-(#3662). One in Unsorted Takes opens there. A recording that isn't in the
-watches leaves the watch picked as it was, to be kept in it (#1966), or
-with **Just Open It** picks none; nothing set on the cards is saved to a
+(#3662). A lift angle picked on the card is written to the take's
+`session.toml` too, so it reopens and lists with it (#4190). The table of a
+test kept in it is read again at that lift too, "Reading the take…"
+meanwhile (#4211). One in Unsorted Takes opens there. A recording that isn't
+in the watches leaves the watch picked as it was, to be kept in it (#1966),
+or with **Just Open It** picks none; nothing set on the cards is saved to a
 watch.
 
 The beats found in a take's sound are kept in the system's cache folder
