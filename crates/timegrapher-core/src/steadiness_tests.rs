@@ -905,7 +905,54 @@ fn a_slide_is_drifting() {
         &Config::default(),
     );
     assert_eq!(s.lead, Lead::Drifting, "{}", s.headline);
+    assert!(!s.headline.contains("also"), "{}", s.headline);
     assert!((s.trend.unwrap().per_hour + 10.0).abs() < 1.0);
+}
+
+/// `n` rate readings 10 s apart with a 40 s cycle of 0.4 s/d on them
+/// and `base` s/d under it, told how far through the take each is.
+fn cycle_over(n: usize, base: fn(f64) -> f64) -> SeriesCheck {
+    let mut z = Noise(5);
+    let y: Vec<f64> = (0..n)
+        .map(|i| {
+            let turn = std::f64::consts::TAU * i as f64 * 10.0 / 40.0;
+            base(i as f64 / n as f64) + 0.2 * (turn + 0.6).sin() + 0.05 * z.next()
+        })
+        .collect();
+    let d = grid(y, 10.0);
+    let cfg = Config::default();
+    let s = check_series(SeriesKind::Rate, d, None, None, None, &[], &cfg);
+    assert!(
+        s.headline.starts_with("Rate repeats every 40 s, "),
+        "{}",
+        s.headline
+    );
+    s
+}
+
+/// A slide under a cycle is named after it, ten times the cycle's size
+/// here, as are a curve and a level change; under a cycle on a flat rate
+/// none is (Norm, #4239).
+#[test]
+fn a_slide_under_a_cycle_is_named() {
+    let slide = cycle_over(120, |x| 6.4 + 4.0 * x);
+    let also = " peak to peak. The rate also slides from +6.4 s/d to +10.3 s/d over the take.";
+    assert!(slide.headline.ends_with(also), "{}", slide.headline);
+    let t = slide.trend.unwrap();
+    assert!(t.named && t.note.is_none(), "{:?}", t.note);
+
+    let curve = cycle_over(120, |x| 6.0 + 1.6 * x * (1.0 - x)).headline;
+    let also = "The rate also changes slowly along a curve: from +";
+    assert!(curve.contains(also), "{curve}");
+
+    let step = cycle_over(720, |x| if x < 0.5 { 6.0 } else { 6.6 });
+    let level = "The rate's level also moves over the take, between +6.0 s/d and +6.6 s/d.";
+    assert!(step.headline.ends_with(level), "{}", step.headline);
+    assert!(!step.trend.unwrap().named);
+
+    let flat = cycle_over(120, |_| 6.4);
+    assert!(!flat.headline.contains("also"), "{}", flat.headline);
+    assert!(!flat.trend.unwrap().named);
 }
 
 #[test]
