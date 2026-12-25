@@ -24,6 +24,13 @@ pub(super) struct Busy {
     pub(super) ends: bool,
 }
 
+/// What the list says with no watch in it.
+fn no_watches_yet(ui: &mut egui::Ui) {
+    let words =
+        "No watches yet. New Watch… adds one, and the takes of it you save are kept with it.";
+    ui.label(RichText::new(words).color(theme::pal(ui).text_secondary));
+}
+
 /// What Keep Analysis Only reads a take from: its sound files, their
 /// length in seconds, the companion files, the settings and the shape
 /// stretches.
@@ -246,6 +253,7 @@ impl TimegrapherApp {
         let pal = theme::pal(ui);
         let shows = self.list_shows().map(str::to_string);
         let mut show_unsorted = false;
+        let mut unread = None;
         let writing = self.takes_writing();
         let picked = match &self.library {
             Ok(Some(l)) => {
@@ -267,18 +275,12 @@ impl TimegrapherApp {
                 ) {
                     show_unsorted = true;
                 }
-                if l.watches.is_empty() {
-                    ui.label(
-                        RichText::new(
-                            "No watches yet. New Watch… adds one, and the takes of it you \
-                             save are kept with it.",
-                        )
-                        .color(pal.text_secondary),
-                    );
-                } else if shown.is_empty() {
+                if !l.watches.is_empty() && shown.is_empty() {
                     ui.label(
                         RichText::new("No watch matches the search.").color(pal.text_secondary),
                     );
+                } else if l.watches.is_empty() && l.unreadable.is_empty() {
+                    no_watches_yet(ui);
                 }
                 let picked = watches::list(
                     ui,
@@ -289,6 +291,7 @@ impl TimegrapherApp {
                     &self.watches_view.watch_search,
                     &writing,
                 );
+                unread = watches::unread_lines(ui, &l.unreadable);
                 // How many the search hid.
                 if !self.watches_view.watch_search.trim().is_empty() && !l.watches.is_empty() {
                     ui.label(
@@ -316,13 +319,7 @@ impl TimegrapherApp {
                 picked
             }
             Ok(None) => {
-                ui.label(
-                    RichText::new(
-                        "No watches yet. New Watch… adds one, and the takes of it you save \
-                         are kept with it.",
-                    )
-                    .color(pal.text_secondary),
-                );
+                no_watches_yet(ui);
                 None
             }
             Err(e) => {
@@ -337,6 +334,11 @@ impl TimegrapherApp {
         };
         if show_unsorted {
             self.unsorted_clicked();
+        }
+        if let Some(dir) = unread {
+            if let Err(e) = reveal(&dir) {
+                self.error(format!("Couldn't open {}: {e}", dir.display()));
+            }
         }
         if let Some(id) = picked {
             self.list_pick(id);

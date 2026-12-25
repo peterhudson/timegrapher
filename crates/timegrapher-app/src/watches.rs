@@ -14,7 +14,9 @@ use std::path::{Path, PathBuf};
 use timegrapher_core::complication::Saved;
 use timegrapher_core::figure_text::true_minus;
 use timegrapher_core::library::{length_text, size_text, Reading, TakeTest};
-use timegrapher_core::library::{Field, FieldKind, FromCalibre, Library, Take, Watch, WatchEntry};
+use timegrapher_core::library::{
+    Field, FieldKind, FromCalibre, Library, Take, Unread, Watch, WatchEntry,
+};
 use timegrapher_core::plan::takes::TakesRow;
 use timegrapher_core::plan::words;
 use timegrapher_core::session::Position;
@@ -422,6 +424,28 @@ pub fn list(
         .clicked()
         {
             picked = Some(w.id.clone());
+        }
+    }
+    picked
+}
+
+/// A line for each folder that can't be read, under the watches, as its
+/// watch or take is not listed (#4038): its folder, when one was clicked.
+pub fn unread_lines(ui: &mut egui::Ui, unread: &[Unread]) -> Option<PathBuf> {
+    let mut picked = None;
+    for u in unread {
+        let words = format!("{} can't be read", u.name);
+        let line = theme::alert_label(ui, theme::Alert::Warning, &words, false);
+        // Over the words too, which would take the pointer to be selected.
+        let line = ui
+            .interact(line.rect, line.id.with("folder"), egui::Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(format!(
+                "It is left as it is. Click to show its folder.\n\n{}",
+                u.why.trim_end()
+            ));
+        if line.clicked() {
+            picked = Some(u.dir.clone());
         }
     }
     picked
