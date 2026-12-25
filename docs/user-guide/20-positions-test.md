@@ -142,7 +142,7 @@ regular beat, clipping, under 10 s of beats, or a beat error read as a
 size. The table gives no verdict and no pass or fail.
 
 **In the picture,** the five positions measured so far range from −22.7
-s/d crown up to +73.4 s/d crown left, a largest difference of 96.1 s/d,
+s/d crown up to +73.3 s/d crown left, a largest difference of 96.1 s/d,
 with the amplitude 242° to 267°.
 
 ## On the Strip
