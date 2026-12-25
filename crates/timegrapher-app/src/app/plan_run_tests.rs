@@ -2799,11 +2799,13 @@ fn hear_until_at(
         ..Default::default()
     };
     let ticks = generate(&cfg, |_| deg, |_| 0.0).samples;
+    // The blocks' clock carries on from what the take has heard.
+    let from_s = b.app.heard_s().round() as u64;
     for (k, chunk) in ticks.chunks(48_000).enumerate() {
         if done(&b.app) {
             return true;
         }
-        let at = b.clock + std::time::Duration::from_secs(k as u64);
+        let at = b.clock + std::time::Duration::from_secs(from_s + k as u64);
         if tx
             .send(Event::Audio(timegrapher_core::capture::Block {
                 samples: chunk.to_vec(),
