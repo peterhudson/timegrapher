@@ -515,7 +515,7 @@ fn the_drawn_pose_is_the_rest_pose() {
 fn motors_near_the_seam_turns_the_way_with_room_and_back() {
     // Vernon 241: within a few degrees of the seam, Motors still shows
     // what the servo does, the way that doesn't pass it.
-    let p = scratch("show-seam");
+    let p = scratch("show-room");
     let (bus, mut s) = set_up([20, 4080], &p);
     s.show(LOW).unwrap();
     s.show(HIGH).unwrap();

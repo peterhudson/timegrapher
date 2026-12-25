@@ -3768,7 +3768,7 @@ fn an_unsaved_take_opens_on_the_station_that_recorded_it() {
 /// is put right (#4038).
 #[test]
 fn a_watch_that_cant_be_read_is_named_in_the_list() {
-    let base = std::env::temp_dir().join(format!("tg-app-unread-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("tg-app-unread-watch-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let root = base.join("Timegrapher Data");
     let mut lib = library::Library::create(&root).unwrap();
