@@ -469,7 +469,7 @@ mod tests {
     }
 
     /// A side at 0.35 of the other is good in every read on after a lock,
-    /// whichever side the read's three beats have more of; a file's read
+    /// whichever side the read's nine beats have more of; a file's read
     /// grades by the median alone, and a read of one side only grades
     /// alike in both (Norm 268 on #4031).
     #[test]
@@ -496,9 +496,13 @@ mod tests {
             let file = t.detect_carried(&env, fs, 21_600, None, 0.0, None).0;
             [locked, file].map(|b| b.iter().map(Beat::is_good).collect::<Vec<_>>())
         };
-        let (all, loud) = (vec![true; 3], vec![true, false, true]);
-        assert_eq!(good(&[1.0, 0.35, 1.0]), [all.clone(), loud]);
-        assert_eq!(good(&[0.35, 1.0, 0.35]), [all.clone(), all]);
+        let turns = |a: f32, b: f32| [a, b, a, b, a, b, a, b, a];
+        let (all, loud) = (
+            vec![true; 9],
+            (0..9).map(|k| k % 2 == 0).collect::<Vec<_>>(),
+        );
+        assert_eq!(good(&turns(1.0, 0.35)), [all.clone(), loud]);
+        assert_eq!(good(&turns(0.35, 1.0)), [all.clone(), all]);
         assert_eq!(good(&[1.0]), [vec![true], vec![true]]);
     }
 }
