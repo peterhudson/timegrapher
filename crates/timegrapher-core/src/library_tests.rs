@@ -479,7 +479,8 @@ fn a_takes_folder_name_gives_its_start() {
 
 /// A take with no `session.json` takes its place, newest first, by the
 /// start its folder's name gives, in this computer's time, and counts as
-/// the watch's last take (#4266). One with no start at all is last.
+/// the watch's last take (#4266). Those with no start at all are last, by
+/// name.
 #[test]
 fn a_take_with_only_a_named_start_is_in_order() {
     let root = scratch("named-order");
@@ -496,6 +497,7 @@ fn a_take_with_only_a_named_start_is_in_order() {
         ("a after", Some(utc(8))),
         ("2026-07-30 16.07 Dial Up", None),
         ("z before", Some(utc(6))),
+        ("yy copied", None),
         ("zz copied", None),
     ] {
         let d = dir.join(name);
@@ -522,6 +524,7 @@ fn a_take_with_only_a_named_start_is_in_order() {
         "2026-07-30 16.07 Dial Up",
         "z before",
         "zz copied",
+        "yy copied",
     ];
     assert_eq!(names(&lib), order);
     fs::remove_dir_all(dir.join("a after")).unwrap();
@@ -529,6 +532,10 @@ fn a_take_with_only_a_named_start_is_in_order() {
     let last = lib.watches[0].last_start().unwrap();
     let last = last.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     assert_eq!(last, utc(7), "the named one is the last");
+    // The name's time is the zone's own, 7 hours west here, not UTC.
+    let west = chrono::FixedOffset::west_opt(7 * 3600).unwrap();
+    let start = lib.watches[0].takes[0].start_in(&west).unwrap();
+    assert_eq!(start.to_rfc3339(), "2026-07-30T23:07:00+00:00");
     fs::remove_dir_all(&root).unwrap();
 }
 

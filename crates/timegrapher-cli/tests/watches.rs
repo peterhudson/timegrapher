@@ -85,6 +85,27 @@ fn library(name: &str) -> PathBuf {
     root
 }
 
+/// A take with no `session.json` counts as the newest by the start its
+/// folder's name gives, in this computer's time, given in UTC (#4266).
+#[test]
+fn the_newest_start_counts_a_take_named_by_its_start() {
+    let root = library("named-newest");
+    let d = root.join("Pepsi").join(TAKES).join("2026-12-20 09.00");
+    take(&d, "DU", "");
+    std::fs::remove_file(d.join("session.json")).unwrap();
+    let lib = root.to_string_lossy().into_owned();
+    let out = run(&["watches", "list", "--library", &lib, "--json"]);
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 20).unwrap();
+    let nine = day.and_hms_opt(9, 0, 0).unwrap();
+    let nine = nine.and_local_timezone(chrono::Local).unwrap().to_utc();
+    assert_eq!(
+        doc["watches"][0]["newest_started_utc"],
+        nine.format("%Y-%m-%dT%H:%M:%SZ").to_string()
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 #[expect(
     clippy::cognitive_complexity,

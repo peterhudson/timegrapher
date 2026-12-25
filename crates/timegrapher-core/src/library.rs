@@ -1037,6 +1037,11 @@ impl Take {
     /// its `started_utc`, else its `named_start`, which has no zone, read
     /// in this computer's. None when neither says.
     pub fn start(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        self.start_in(&chrono::Local)
+    }
+
+    /// [`Take::start`] in the time zone `tz`.
+    fn start_in<Tz: chrono::TimeZone>(&self, tz: &Tz) -> Option<chrono::DateTime<chrono::Utc>> {
         if let Some(s) = &self.started_utc {
             return Some(chrono::DateTime::parse_from_rfc3339(s).ok()?.to_utc());
         }
@@ -1046,7 +1051,7 @@ impl Take {
         // A minute the clocks here skip going forward is read as the hour
         // after: it was a real one where the take was made.
         [0, 1].into_iter().find_map(|h| {
-            let t = (named + chrono::Duration::hours(h)).and_local_timezone(chrono::Local);
+            let t = (named + chrono::Duration::hours(h)).and_local_timezone(tz.clone());
             Some(t.earliest()?.to_utc())
         })
     }
