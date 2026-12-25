@@ -163,10 +163,7 @@ impl TimegrapherApp {
             .as_ref()
             .is_some_and(|(_, at)| at.elapsed() >= STREAM_RETRY);
         if again {
-            if let Some((u, _)) = self.bench.recording.kept_live.unwritten.take() {
-                let at = u.recording.clone();
-                self.write_kept(at, Box::new(move || Ok(u)));
-            }
+            self.write_kept_again();
         }
     }
 
@@ -260,6 +257,28 @@ impl TimegrapherApp {
             .analysis_copy_files(&calibre, result.as_ref(), &required)
             .map_err(|e| e.to_string())?;
         Ok(files)
+    }
+
+    /// Whether the session's test has ended and its analysis isn't written
+    /// yet: no take holds it, and there is no sound to save in its place.
+    pub(super) fn kept_waits(&self) -> bool {
+        let k = &self.bench.recording.kept_live;
+        k.run.is_some() && !self.running()
+            || (k.writing.iter()).any(|(_, dir)| self.is_recording(dir))
+            || (k.unwritten.iter()).any(|(u, _)| self.is_recording(&u.recording))
+    }
+
+    /// Save, while [`Self::kept_waits`]: the write that failed is tried
+    /// again now, or the one refused is started.
+    pub(super) fn write_kept_again(&mut self) {
+        if let Some((u, _)) = self.bench.recording.kept_live.unwritten.take() {
+            let at = u.recording.clone();
+            self.write_kept(at, Box::new(move || Ok(u)));
+        } else if self.kept_running() {
+            self.save_reserve();
+        } else {
+            self.kept_writing_busy();
+        }
     }
 
     /// Write the take `from` gives, on a thread of its own.
