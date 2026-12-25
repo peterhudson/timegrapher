@@ -622,7 +622,6 @@ fn a_second_watch_that_fades_stays_out_of_the_first_ones_rate() {
         samples: x,
     };
     let s = crate::analysis::analyze(&audio, &Default::default()).summary;
-    eprintln!("FADE {:?} {:?}", s.rate_s_per_day, s.caveats);
     assert!((s.rate_s_per_day.unwrap() - A.0).abs() < 0.3, "{s:?}");
 }
 
