@@ -593,7 +593,7 @@ pub(super) mod tests {
     /// the test on the Bench too (#4209).
     #[test]
     fn a_position_masked_whole_fails_no_other() {
-        let dir = std::env::temp_dir().join(format!("otg-again-mask-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("otg-again-whole-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut was = finished(&dir);
         let noted = guided::KeptRow {
