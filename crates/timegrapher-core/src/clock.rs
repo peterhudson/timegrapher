@@ -1847,18 +1847,53 @@ mod tests {
 
     #[test]
     fn a_gap_is_no_error_of_the_card() {
-        // A 60 s pause right at a 2 s window's end, inside it and before it.
+        // A 60 s pause at the end of a 2 s window, in it, at its start and
+        // outside it, and a second break beside it (#4098).
         let mut fit = ClockFit::new(&noisy_log(60, 10.0, -20.0, 0.0, 30, 60.0, 1)).unwrap();
         fit.place_breaks(&[Break {
-            audio_s: 300.125,
+            audio_s: 306.125,
             gap_s: 60.0,
         }]);
-        assert_eq!(fit.breaks[0].audio_s, 300.125);
-        for from in [298.125, 299.0, 300.125, 100.0] {
-            let ppm = fit.ppm_over(from, from + 2.0);
-            assert!((ppm + 20.0).abs() < 0.1, "from {from}: {ppm}");
+        assert_eq!(fit.breaks[0].audio_s, 306.125);
+        for beside in [false, true] {
+            if beside {
+                fit.breaks.push(Break {
+                    audio_s: 307.0,
+                    gap_s: 5.0,
+                });
+            }
+            for from in [304.125, 305.0, 306.125, 100.0] {
+                let ppm = fit.ppm_over(from, from + 2.0);
+                assert!((ppm + 20.0).abs() < 0.1, "from {from}: {ppm}");
+            }
+            assert!((fit.correct_rate(5.0, 304.125, 306.125) - 3.272).abs() < 0.01);
         }
-        assert!((fit.correct_rate(5.0, 298.125, 300.125) - 6.728).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_window_beside_a_pause_follows_a_drifting_card() {
+        // Six hours, the card's error going from 0 to -20 ppm, with 60 s
+        // paused half way.
+        let span = 21_600.0;
+        let pairs: Vec<Entry> = (0..=2160)
+            .map(|i| {
+                let x = i as f64 * 10.0;
+                let gap = if x > 10_800.0 { 60.0 } else { 0.0 };
+                (x, 1.7e9 + x + 20e-6 * x * x / (2.0 * span) + gap)
+            })
+            .collect();
+        let fit = ClockFit::new(&pairs).unwrap();
+        assert!(fit.tracks_drift);
+        let paused = fit.breaks[0].audio_s;
+        for (from, to) in [
+            (5400.0, 5402.0),
+            (paused - 2.0, paused),
+            (paused, paused + 2.0),
+            (16_200.0, 16_202.0),
+        ] {
+            let ppm = fit.ppm_over(from, to);
+            assert!((ppm + 20.0 * from / span).abs() < 1.0, "{from}: {ppm}");
+        }
     }
 
     #[test]
