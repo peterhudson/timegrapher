@@ -797,6 +797,28 @@ fn show_every_input_and_rescan_are_in_the_menu() {
     assert!(app.bench.recording.all_inputs, "Show Every Input picked");
 }
 
+/// The microphone standing in for a station's own, picked by hand, is the
+/// station's from then on (#4046).
+#[test]
+fn the_microphone_standing_in_picked_by_hand_is_kept() {
+    let size = (1600.0, 1000.0);
+    let ctx = themed();
+    let mut app = three();
+    let listed = app.bench.recording.devices.clone();
+    app.bench.recording.device = Some("coreaudio:own".into());
+    app.inputs_listed(listed);
+    let kept = |app: &TimegrapherApp| app.stations_kept()[0].mic.clone();
+    assert_eq!(kept(&app).as_deref(), Some("coreaudio:own"));
+    let stands_in = app.mic_label(0);
+    let out = settled(&mut app, &ctx, size.0, size.1);
+    let menu = placed(&out, &stands_in)[0].center();
+    click(&mut app, &ctx, menu, size);
+    let out = settled(&mut app, &ctx, size.0, size.1);
+    let row = placed(&out, &stands_in).last().unwrap().center();
+    click(&mut app, &ctx, row, size);
+    assert_eq!(kept(&app), app.bench.recording.device);
+}
+
 /// With two stations, a station's microphone menu says System default may
 /// be one of the others, so one microphone isn't given to both; with one
 /// station it doesn't matter and isn't said (#3462).

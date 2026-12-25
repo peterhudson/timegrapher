@@ -30,8 +30,9 @@ impl TimegrapherApp {
 
     /// The stations as the settings keep them, each a bench listens for
     /// with the microphone picked on it, or its own while another stands in
-    /// for it unplugged (#4046), and its bench's panes (#1862, M7). The first station's panes are never in it: they are kept in
-    /// the keys builds before per-bench layouts read ([`Self::first_panes`]).
+    /// for it unplugged (#4046), and its bench's panes (#1862, M7). The
+    /// first station's panes are never in it: they are kept in the keys
+    /// builds before per-bench layouts read ([`Self::first_panes`]).
     /// A microphone is written by where it is plugged in
     /// ([`capture::kept_id`]), unless it is still the one the settings
     /// kept and nothing has said it surely is (#3220): then as it was.
@@ -201,8 +202,24 @@ impl TimegrapherApp {
     /// name as shown. One microphone serves one station.
     pub(super) fn mic_held_by(&self, id: &str, except: usize) -> Option<String> {
         (0..self.stations.len())
-            .find(|&j| j != except && self.station_mic(j) == Some(id))
+            .find(|&j| j != except && (self.station_mic(j) == Some(id) || self.waits_for(j, id)))
             .map(|j| self.station_title(j))
+    }
+
+    /// Station `i`'s microphone was picked by hand: it stands in for no
+    /// other (#4046).
+    fn picked_by_hand(&mut self, i: usize) {
+        let benches = std::iter::once(&mut self.bench).chain(&mut self.hidden);
+        for b in benches.filter(|b| b.listens_for(i)) {
+            b.recording.unplugged = None;
+        }
+    }
+
+    /// Whether station `j` listens on another while `id`, its own, was
+    /// unplugged: still its own (#4046).
+    fn waits_for(&self, j: usize, id: &str) -> bool {
+        let own = self.bench_of_station(j).and_then(|b| b.recording.away());
+        own.is_some_and(|own| own == id || own == capture::kept_id(id))
     }
 
     /// The bench's microphone, as its menu names it.
@@ -332,18 +349,12 @@ impl TimegrapherApp {
         let before = self.station_mic(station).map(str::to_string);
         let mut pick = before.clone();
         let mut every = self.bench.recording.all_inputs;
-        let mut rescan = false;
+        let (mut rescan, mut picked) = (false, false);
         let salt = match bench {
             true => "device".to_string(),
             false => format!("device {station}"),
         };
-        let about = match bench {
-            true => {
-                "The microphone to listen to. Show Every Input, in the menu, lists every \
-                     device the system offers."
-            }
-            false => "The microphone this station's watch sits on.",
-        };
+        let about = menu_about(bench);
         let mut opened = false;
         // Kept to the card's width, the name cut short to fit: a combo box
         // is otherwise as wide as its words, and a long name (as macOS
@@ -375,6 +386,7 @@ impl TimegrapherApp {
                         let r = ui.add_enabled_ui(held.is_none(), |ui| {
                             ui.selectable_value(&mut pick, Some(c.id.clone()), &c.label)
                         });
+                        picked |= r.inner.clicked();
                         let r = match held {
                             Some(by) => r
                                 .inner
@@ -411,6 +423,9 @@ impl TimegrapherApp {
         if pick != before {
             *self.station_mic_mut(station) = pick;
         }
+        if picked {
+            self.picked_by_hand(station);
+        }
         if every != self.bench.recording.all_inputs {
             // One choice for every menu, whichever tab is on show.
             for b in std::iter::once(&mut self.bench).chain(&mut self.hidden) {
@@ -424,6 +439,17 @@ impl TimegrapherApp {
             self.ensure_devices();
             ui.ctx().request_repaint();
         }
+    }
+}
+
+/// What a microphone menu is for, `bench` or another station's.
+fn menu_about(bench: bool) -> &'static str {
+    match bench {
+        true => {
+            "The microphone to listen to. Show Every Input, in the menu, lists every \
+             device the system offers."
+        }
+        false => "The microphone this station's watch sits on.",
     }
 }
 
@@ -952,7 +978,30 @@ mod tests {
             assert_eq!(kept(&app), own);
             app.inputs_listed(Vec::new());
             app.inputs_listed(listed.clone());
+            app.inputs_listed(listed[1..].to_vec());
+            assert_ne!(app.bench.recording.device, stands_in);
             assert_eq!(kept(&app), own, "unplugged in turn");
+            assert!(
+                app.mic_held_by("coreaudio:own", 1).is_some(),
+                "still its own"
+            );
+            // Plugged in as the station listens: not changed under it.
+            let base = std::env::temp_dir().join(format!("otg-own-mic-{}", std::process::id()));
+            let tx = crate::app::tests::queued_capture(&mut app, &base);
+            let listening_on = app.bench.recording.device.clone();
+            app.inputs_listed(with_own.clone());
+            assert_eq!(app.bench.recording.device, listening_on);
+            // Nor is it a new station's, every other one taken.
+            app.bench
+                .recording
+                .devices
+                .retain(|d| Some(&d.id) == own.as_ref() || Some(&d.id) == listening_on.as_ref());
+            app.add_station();
+            assert_eq!(app.stations_kept()[1].mic, None);
+            app.stations.truncate(1);
+            app.bench.recording.capture = None;
+            drop(tx);
+            let _ = std::fs::remove_dir_all(base);
             app.inputs_listed(with_own.clone());
             assert_eq!(
                 (app.bench.recording.device.clone(), kept(&app)),

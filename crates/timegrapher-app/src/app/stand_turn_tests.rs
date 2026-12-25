@@ -531,6 +531,29 @@ fn a_plans_position_heard_in_one_go_is_still_read_back() {
     assert_eq!(asked, [&*turns[0], "start", "end", &*turns[1]]);
 }
 
+/// A plan's position is read back once, however long the stand takes to
+/// answer (#3855).
+#[test]
+fn a_plans_position_is_read_back_once() {
+    let test = guided::Test::new().timed(0.5, 2.0);
+    let (mut app, _gone) = bench_with(test, fake(&Log::default()), "once");
+    let mut stand = app.bench.test.stand.take().unwrap();
+    let (ask, asks) = mpsc::channel();
+    stand.asks = Some(ask);
+    let mut t = guided::Test::new().timed(0.5, 2.0);
+    t.unattended = true;
+    t.tick(0.0);
+    for _ in 0..3 {
+        let phase = t.tick(2.6);
+        follow_reading(&mut stand, &t, phase);
+    }
+    let asked: Vec<_> = asks.try_iter().collect();
+    assert!(
+        matches!(asked[..], [Ask::Start, Ask::End(Some(0))]),
+        "{asked:?}"
+    );
+}
+
 /// A step's note goes with its reading: measured again, it is gone, and
 /// a note for a step not measured is never kept.
 #[test]

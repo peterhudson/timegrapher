@@ -1777,7 +1777,6 @@ fn follow_reading(stand: &mut TestStand, test: &guided::Test, phase: guided::Pha
     if measuring && stand.reading.is_none() {
         stand.ask(Ask::Start);
         stand.reading = Some(test.step);
-        stand.read_back = None;
     }
 }
 

@@ -431,8 +431,8 @@ pub struct Turner {
     id: Option<StandId>,
     /// Told what both servos read as it turns (the Stand pane, #3510).
     live: Option<Live>,
-    /// Whether the last turn, visit's or reading's read found a servo off its goal
-    /// ([`Turner::moved`]).
+    /// Whether the last turn, visit's or reading's read found a servo off
+    /// its goal ([`Turner::moved`]).
     slipped: bool,
     /// How many such slips since a visit or a reading last held.
     slips: u32,
@@ -623,9 +623,9 @@ impl Turner {
             .map_err(|e| self.lost(e).in_names(names).to_string())
     }
 
-    /// Whether the last turn or read of a visit or reading failed because a servo was found
-    /// off where it was sent, rather than one that couldn't be
-    /// driven or read.
+    /// Whether the last turn or read of a visit or reading failed because a
+    /// servo was found off where it was sent, rather than one that couldn't
+    /// be driven or read.
     pub fn moved(&self) -> bool {
         self.slipped
     }
@@ -633,9 +633,9 @@ impl Turner {
     /// Whether an unattended run carries on after the failure just given,
     /// its stand turning on with nobody asked (the owner's pick on #3415,
     /// which changes #3184 for these runs): only after a slip
-    /// ([`Turner::moved`]), the first since a visit or reading held, with both
-    /// servos read inside their limits now. A slip isn't a lost angle, and
-    /// the next turn is checked on arrival as any is.
+    /// ([`Turner::moved`]), the first since a visit or reading held, with
+    /// both servos read inside their limits now. A slip isn't a lost angle,
+    /// and the next turn is checked on arrival as any is.
     pub fn carries_on(&mut self) -> bool {
         if !std::mem::take(&mut self.slipped) {
             return false;

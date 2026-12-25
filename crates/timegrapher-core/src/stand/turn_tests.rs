@@ -1630,19 +1630,27 @@ fn a_plans_test_carries_on_after_one_slip_until_a_whole_reading_holds() {
     assert!(!t.carries_on() && !t.confirmed(), "two in a row");
 }
 
-/// A plan's reading whose servo can't be read as it ends, or reads outside
-/// its limits, isn't used, and the plan doesn't go on (Norm 262 on #3855).
+/// A plan's reading whose servo can't be read as it starts or ends, or
+/// reads outside its limits, isn't used, and the plan doesn't go on (Norm 262 on #3855).
 #[test]
 fn a_plans_test_never_carries_on_past_an_unread_servo_or_a_limit() {
-    let (mut t, w, _) = opened(9082);
-    t.confirm();
-    t.turn(Position::H9).unwrap();
-    t.reading_starts().unwrap();
-    for _ in 0..8 {
-        w.bus.bus().queue_fault(Fault::Drop);
+    for (serial, starts) in [(9082, false), (9084, true)] {
+        let (mut t, w, _) = opened(serial);
+        t.confirm();
+        t.turn(Position::H9).unwrap();
+        if !starts {
+            t.reading_starts().unwrap();
+        }
+        for _ in 0..8 {
+            w.bus.bus().queue_fault(Fault::Drop);
+        }
+        let read = match starts {
+            true => t.reading_starts(),
+            false => t.reading_held(true).map(|_| ()),
+        };
+        assert!(read.is_err());
+        assert!(!t.moved() && !t.carries_on() && !t.confirmed());
     }
-    assert!(t.reading_held(true).is_err());
-    assert!(!t.moved() && !t.carries_on() && !t.confirmed());
     let (mut t, w, _) = opened(9083);
     t.confirm();
     t.turn(Position::H9).unwrap();

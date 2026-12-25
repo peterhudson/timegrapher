@@ -2735,6 +2735,17 @@ fn a_finished_test_read_again_waits_for_nothing() {
     assert!(!t.needs_reading());
 }
 
+/// A plan's test ended whole has let its stand go, so its last position
+/// measured again ends without a read-back (#3855).
+#[test]
+fn a_plans_last_position_measured_again_ends() {
+    let mut t = ended_whole(20.0, 60.0);
+    t.unattended = true;
+    assert!(t.measure_last_again(700.0));
+    assert_eq!(t.tick(730.0), Phase::Measuring(10.0));
+    assert_eq!(t.tick(780.0), Phase::Turn);
+}
+
 /// Ended whole, the last position is measured again in the take carried
 /// on (#3012): its stretch and the time since the end are Not Used, it
 /// settles and measures afresh in Crown Right, and the test ends again

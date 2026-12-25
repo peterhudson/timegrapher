@@ -1256,6 +1256,8 @@ impl Test {
         if let Some(ended) = self.start.filter(|&e| now > e) {
             self.unused.push((ended, now, not_used));
         }
+        // Its stand was let go as it ended: nothing reads this one back.
+        self.unattended = false;
         self.step = last;
         self.spans.truncate(last);
         self.done.truncate(last);

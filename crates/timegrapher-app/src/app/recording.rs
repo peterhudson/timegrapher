@@ -110,7 +110,7 @@ impl Recording {
 
     /// The station's own microphone while another stands in for it: not
     /// once another has been picked.
-    fn away(&self) -> Option<&str> {
+    pub(super) fn away(&self) -> Option<&str> {
         let (own, other) = self.unplugged.as_ref()?;
         (*other == self.device).then_some(own)
     }
@@ -274,7 +274,7 @@ impl TimegrapherApp {
     }
 
     /// The station's own microphone, plugged in again, is the bench's
-    /// again, unless it listens now or another station has it.
+    /// again, unless it listens now.
     fn back_on_its_own(&mut self) {
         let rec = &self.bench.recording;
         let own = rec
@@ -283,8 +283,7 @@ impl TimegrapherApp {
         let Some(own) = own.map(|d| d.id.clone()) else {
             return;
         };
-        let free = (self.shown_station()).is_some_and(|s| self.mic_held_by(&own, s).is_none());
-        if free && rec.capture.is_none() && !self.opening_input() {
+        if rec.capture.is_none() && !self.opening_input() {
             self.bench.recording.device = Some(own);
             self.bench.recording.unplugged = None;
         }

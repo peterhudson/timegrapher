@@ -125,7 +125,15 @@ fn a_poise_stop_knocked_once_is_measured_again() {
 #[test]
 fn a_position_knocked_twice_stops_the_plan_with_no_figure_there() {
     let slips = [Fault::Slip("ends CB"), Fault::Slip("ends CB")];
-    let mut b = positions("twice", &slips);
+    let mut b = begun("twice", Step::positions_test(Wind::FullWind), &slips);
+    let said = format!("{DD_AGAIN}. The plan goes on.");
+    let turns_back = |b: &mut Bench| b.app.message.as_ref().is_some_and(|m| m.0 == said);
+    assert!(
+        hear_no_frames(&mut b, 300, turns_back),
+        "{:?}",
+        b.app.message
+    );
+    hear_test_end(&mut b);
     stopped(&mut b);
     assert_eq!(turned(&b), ["CH", "CB", "CB"]);
     let said = format!("The plan stopped\nThe stand moved during Dial Down: {SLIPPED}.");
