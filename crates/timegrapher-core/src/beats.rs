@@ -995,6 +995,40 @@ pub(crate) fn drop_looking_back(
         .collect()
 }
 
+/// The typical peak of a read's `beats`, whose qualities are still their
+/// peaks: the median, at least the least positive number. A read on after
+/// a lock (`locked`) holds a few beats, so with a quiet side the median is
+/// a loud beat's in one read and a quiet one's in the next, and the quiet
+/// beats would be good by turns. There it is the lower of the median and
+/// the mean of the medians of the sides heard (Norm 268 on #4031).
+fn typical_peak(beats: &[Beat], locked: bool) -> f32 {
+    let median = |mut peaks: Vec<f32>| median_f32(&mut peaks);
+    let all = median(beats.iter().map(|b| b.quality).collect());
+    let of_side = |s: usize| {
+        let peaks = beats.iter().filter(|b| side(b.index) == s);
+        median(peaks.map(|b| b.quality).collect())
+    };
+    let typical = match [of_side(0), of_side(1)] {
+        [a, b] if locked && !a.is_nan() && !b.is_nan() => all.min((a + b) / 2.0),
+        _ => all,
+    };
+    typical.max(f32::MIN_POSITIVE)
+}
+
+/// Where a read goes on from in its take, for [`detect_carried`].
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct ReadOn {
+    /// Where the sound starts in the take, seconds.
+    pub off: f64,
+    /// How well the typical beat before it matched the template.
+    pub level: Option<f32>,
+    /// The watch's line from an earlier read ([`Carried`]).
+    pub carried: Option<Carried>,
+    /// Whether listening reads on, a few beats at a time, with the beat it
+    /// has locked on to ([`typical_peak`]).
+    pub locked: bool,
+}
+
 /// Find every beat by correlating with a given template, on sound that
 /// follows sound already tracked, whose typical beat matched the template
 /// at `level`: returns the beats and the level to carry on to the sound
@@ -1014,9 +1048,12 @@ pub(crate) fn detect_carried(
     fs: f64,
     bph: u32,
     templates: &crate::templates::Template,
-    level: Option<f32>,
-    off: f64,
-    carried: Option<Carried>,
+    ReadOn {
+        off,
+        level,
+        carried,
+        locked,
+    }: ReadOn,
 ) -> (Vec<Beat>, Option<f32>, Option<Carried>) {
     let beat = 3600.0 / bph as f64;
     let template = &templates.shared[..];
@@ -1070,9 +1107,6 @@ pub(crate) fn detect_carried(
         period: p / fs,
         scatter: sd / fs,
     });
-    let mut q: Vec<f32> = peaks.iter().map(|p| p.1).collect();
-    let typical = median_f32(&mut q).max(f32::MIN_POSITIVE);
-
     let mut beats = Vec::with_capacity(peaks.len());
     let mut index = 0i64;
     for (k, &(t, v, ..)) in peaks.iter().enumerate() {
@@ -1082,8 +1116,12 @@ pub(crate) fn detect_carried(
         beats.push(Beat {
             index,
             time: t + pre / fs,
-            quality: v / typical,
+            quality: v,
         });
+    }
+    let typical = typical_peak(&beats, locked);
+    for b in &mut beats {
+        b.quality /= typical;
     }
     keep_sides_on_one_sound(&corr, fs, typical, &mut beats);
     // A slid beat is never good ([`Slide`]), unless keeping its side on
@@ -1868,6 +1906,27 @@ fn jumps_in(beats: &[Beat]) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A read's typical peak: the median, and on after a lock the lower of
+    /// it and the mean of the two sides' medians, so no beat is graded
+    /// lower there; a read of one side only takes its median in both
+    /// (Norm 268 on #4031).
+    #[test]
+    fn a_reads_typical_peak_weighs_its_two_sides_after_a_lock() {
+        let typical = |peaks: &[(i64, f32)]| {
+            let beat = |&(index, quality): &(i64, f32)| Beat {
+                index,
+                time: index as f64 / 6.0,
+                quality,
+            };
+            let beats: Vec<Beat> = peaks.iter().map(beat).collect();
+            [true, false].map(|locked| typical_peak(&beats, locked))
+        };
+        assert_eq!(typical(&[(0, 4.0), (1, 1.0), (2, 4.0)]), [2.5, 4.0]);
+        assert_eq!(typical(&[(0, 1.0), (1, 4.0), (2, 1.0)]), [1.0, 1.0]);
+        assert_eq!(typical(&[(1, 1.0), (3, 2.0), (5, 4.0)]), [2.0, 2.0]);
+        assert_eq!(typical(&[(0, 0.0), (1, 0.0)]), [f32::MIN_POSITIVE; 2]);
+    }
 
     /// The watch's last beat is the end of the latest run of good beats
     /// long enough to keep: stray beats after it, a short run, a gap and a

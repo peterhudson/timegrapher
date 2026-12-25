@@ -1826,7 +1826,7 @@ impl LiveAnalyzer {
     ) -> (u32, Vec<Beat>) {
         let fs = self.fs;
         match (&self.template, self.bph) {
-            (Some(t), Some(bph)) => (bph, t.detect_after_at(env, fs, bph, None, off).0),
+            (Some(t), Some(bph)) => (bph, t.detect_after_at(env, fs, bph, off)),
             _ => {
                 let bph = bph_set.unwrap_or_else(|| beats::guess_bph(env, fs));
                 let escapement = self.cfg.analysis.amplitude.escapement;
