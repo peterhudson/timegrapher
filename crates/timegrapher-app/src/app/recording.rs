@@ -227,14 +227,28 @@ impl TimegrapherApp {
     }
 
     /// List the inputs, once, and keep the chosen one if it is still there,
-    /// else take the first; and again when a station's was plugged in
-    /// again and has another port, or its twin has its name (#4116).
+    /// else take the first.
     pub(super) fn ensure_devices(&mut self) {
-        let mut mics = (0..self.stations.len()).filter_map(|i| self.station_mic(i));
-        let moved = mics.any(|m| self.stands.pairing.mic_moved(m));
-        if moved || !self.bench.recording.devices_listed {
+        if !self.bench.recording.devices_listed {
             self.rescan();
         }
+    }
+
+    /// Station `i`'s microphone, for whatever opens it, now: a take's
+    /// bench or its card (#4116). By its USB port where it has one, which
+    /// core looks up as it opens it, so its twin with its name never
+    /// opens instead. The inputs are listed again first if a card has
+    /// moved since, or if this one is only known by its name, so its card
+    /// can say so; else they aren't, as listing opens each for a moment.
+    pub(super) fn mic_to_open(&mut self, i: usize) -> Option<String> {
+        let mut mics = (0..self.stations.len()).filter_map(|j| self.station_mic(j));
+        let moved = mics.any(|m| self.stands.pairing.mic_moved(m));
+        if moved || (!self.bench.recording.devices_listed && self.mic_by_name(i)) {
+            self.rescan();
+        }
+        let sure = self.stations[i].mic_sure;
+        let mic = self.station_mic(i)?;
+        Some(self.stands.pairing.mic_kept(mic, sure))
     }
 
     /// List the inputs again, after one is plugged in.
@@ -242,10 +256,15 @@ impl TimegrapherApp {
         self.inputs_listed(inputs::list().unwrap_or_default());
     }
 
-    /// The inputs `devices` listed, and the bench on one of them.
+    /// The inputs `devices` listed, and the bench on one of them. A
+    /// take's microphone is never changed under it, even if a listing
+    /// leaves it out (Vernon 330).
     pub(super) fn inputs_listed(&mut self, devices: Vec<InputDevice>) {
         self.follow_inputs(devices);
-        self.settle_input();
+        let capture = self.bench.recording.capture.as_ref();
+        if capture.is_none_or(|c| c.is_file) {
+            self.settle_input();
+        }
     }
 
     /// The inputs `devices` listed. A station's microphone is the one
@@ -253,7 +272,7 @@ impl TimegrapherApp {
     /// gives a USB card's name to its twin when they are plugged in again
     /// in another order (#3220, #4116). With no twin, one moved to
     /// another port is found by its name.
-    pub(super) fn follow_inputs(&mut self, devices: Vec<InputDevice>) {
+    fn follow_inputs(&mut self, devices: Vec<InputDevice>) {
         let ports: Vec<(String, String)> = (devices.iter())
             .map(|d| (d.id.clone(), inputs::kept_id(&d.id)))
             .collect();
@@ -264,9 +283,10 @@ impl TimegrapherApp {
             let others: Vec<&str> = others.filter_map(|(_, m)| m.as_deref()).collect();
             capture::kept_mic_sure(&devices, m, &others)
         };
+        let sures: Vec<bool> = self.stations.iter().map(|s| s.mic_sure).collect();
         let pairing = &self.stands.pairing;
         let follow = |i: usize, mic: &mut String| {
-            let kept = pairing.mic_kept(mic);
+            let kept = pairing.mic_kept(mic, sures[i]);
             let there = ports.iter().find(|(id, port)| *port == kept || *id == kept);
             match there {
                 Some((id, _)) => mic.clone_from(id),
@@ -290,7 +310,13 @@ impl TimegrapherApp {
                 heard.id.iter_mut().for_each(|m| follow(b.station, m));
             }
         }
-        self.stands.pairing.mic_ports.extend(ports);
+        let p = &mut self.stands.pairing;
+        for (id, port) in ports {
+            if port != id {
+                p.mic_cards.insert(port.clone(), id.clone());
+            }
+            p.mic_ports.insert(id, port);
+        }
         self.bench.recording.devices = devices;
         self.bench.recording.devices_listed = true;
     }
@@ -298,7 +324,7 @@ impl TimegrapherApp {
     /// The bench's microphone kept if it is listed, else the first no
     /// other station has (#1862), or still its own, gone, where there is
     /// none (#3456).
-    pub(super) fn settle_input(&mut self) {
+    fn settle_input(&mut self) {
         self.back_on_its_own();
         let there = self
             .bench
@@ -317,14 +343,14 @@ impl TimegrapherApp {
     }
 
     /// The station's own microphone, plugged in again, is the bench's
-    /// again, unless it listens now.
+    /// again.
     fn back_on_its_own(&mut self) {
         let rec = &self.bench.recording;
         let own = (rec.away()).filter(|own| rec.devices.iter().any(|d| d.id == *own));
         let Some(own) = own.map(str::to_string) else {
             return;
         };
-        if rec.capture.is_none() && !self.opening_input() {
+        if !self.opening_input() {
             self.bench.recording.device = Some(own);
             self.bench.recording.unplugged = None;
         }

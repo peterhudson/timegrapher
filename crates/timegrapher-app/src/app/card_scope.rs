@@ -164,7 +164,10 @@ impl TimegrapherApp {
     /// Station `i`'s card: fed by its bench while that listens, else its
     /// own microphone opened, its sound taken in.
     fn follow_scope(&mut self, i: usize) {
-        self.list_before_opening(i);
+        let card = self.scopes.cards[i].as_ref();
+        let card = card.filter(|c| Some(c.mic.as_str()) == self.station_mic(i));
+        let opens = !self.station_listening(i) && card.is_none_or(CardScope::to_open);
+        let query = opens.then(|| self.mic_to_open(i)).flatten();
         let Some(mic) = self.station_mic(i).map(str::to_string) else {
             self.scopes.cards[i] = None;
             return;
@@ -184,8 +187,8 @@ impl TimegrapherApp {
             (card.own, card.opening, card.fault, card.failed_at) = (None, None, None, None);
             return;
         }
-        if card.to_open() {
-            card.opening = Some(opener(&mic));
+        if let Some(query) = query {
+            card.opening = Some(opener(&query));
         }
         if let Some(done) = card.opening.as_ref().and_then(Away::answer) {
             card.opening = None;
@@ -217,22 +220,6 @@ impl TimegrapherApp {
         if let Some(c) = &card.own {
             c.set_usb_whine(whine_on);
             c.set_usb_whine_ratio(card.scope.as_ref().and_then(Scope::whine_ratio));
-        }
-    }
-
-    /// Before station `i`'s card opens its microphone: the inputs listed
-    /// if its card's name may be another's now, so it opens the right one
-    /// or says it can't tell (#4116). Else they aren't, as listing opens
-    /// each for a moment.
-    fn list_before_opening(&mut self, i: usize) {
-        let card = self.scopes.cards[i].as_ref();
-        if self.station_listening(i) || !card.is_none_or(CardScope::to_open) {
-            return;
-        }
-        let p = &self.stands.pairing;
-        let doubt = |m| p.mic_moved(m) || p.mic_by_name(m);
-        if self.station_mic(i).is_some_and(doubt) {
-            self.ensure_devices();
         }
     }
 

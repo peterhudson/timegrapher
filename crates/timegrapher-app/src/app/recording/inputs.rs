@@ -22,6 +22,9 @@ thread_local! {
     /// The inputs a test has plugged in.
     pub(in crate::app) static PLUGGED_IN: std::cell::RefCell<Vec<InputDevice>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    /// What was asked to open last.
+    pub(in crate::app) static ASKED: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
     /// Where a test has them plugged in: each its id and what core's
     /// `kept_id` makes of it.
     pub(in crate::app) static PORTS: std::cell::RefCell<Vec<(String, String)>> =
@@ -47,6 +50,7 @@ pub(in crate::app) fn open_input(
     query: Option<&str>,
     _rate: Option<u32>,
 ) -> Result<Capture, String> {
+    ASKED.set(query.map(str::to_string));
     Err(capture::no_input_error(query))
 }
 

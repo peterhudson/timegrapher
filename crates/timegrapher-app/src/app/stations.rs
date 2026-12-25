@@ -43,7 +43,8 @@ impl TimegrapherApp {
                 Some(b) => b.recording.own_mic(),
                 None => s.mic.as_deref(),
             };
-            s.mic = own.map(|m| self.stands.pairing.mic_kept(m));
+            s.mic = own.map(|m| self.stands.pairing.mic_kept(m, s.mic_sure));
+            s.mic_sure = false;
             if let Some(b) = self.bench_of_station(i) {
                 s.panes = Some(b.panes_view.kept());
             }
@@ -110,6 +111,9 @@ impl TimegrapherApp {
         self.stands.pairing.read_mics = (self.stations.iter())
             .filter_map(|s| s.mic.clone())
             .collect();
+        for s in &mut self.stations {
+            s.mic_sure = s.mic.as_deref().is_some_and(capture::kept_by_port);
+        }
         // Kept as Green, no station's colour now (#3273): taken afresh.
         for s in &mut self.stations {
             s.colour = s.colour.filter(|c| Tape::ALL.contains(c));

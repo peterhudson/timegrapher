@@ -1366,7 +1366,7 @@ fn the_tab_names_keep_still_as_the_pick_moves() {
 /// the order they were plugged in, as Linux does (#4116).
 mod alike {
     use super::*;
-    use crate::app::recording::inputs::{PLUGGED_IN, PORTS};
+    use crate::app::recording::inputs::{self, PLUGGED_IN, PORTS};
 
     /// The microphones plugged in, in `ports`' order.
     fn plugged(ports: &[u32]) -> Vec<InputDevice> {
@@ -1469,26 +1469,110 @@ mod alike {
         }
     }
 
-    /// Plugged in the other way round and not listed since: Listen, and a
-    /// card opening its microphone, find each station's own first. The
+    /// Plugged in the other way round and not listed since: Listen, Resume
+    /// (and so Restart), a pick made while one opens and a card each open
+    /// the microphone in the station's own port, and know its new name. The
     /// inputs aren't listed again for nothing (Walter 299 on #4129).
     #[test]
-    fn what_opens_a_microphone_finds_the_stations_own_first() {
+    fn whatever_opens_a_microphone_opens_the_stations_own() {
         let listen = |app: &mut TimegrapherApp| app.start_microphone();
-        let card = |app: &mut TimegrapherApp| app.follow_scopes(&themed());
-        for open in [&listen as &dyn Fn(&mut TimegrapherApp), &card] {
-            let mut app = two();
+        let resume = |app: &mut TimegrapherApp| app.resume_microphone();
+        let pick = |app: &mut TimegrapherApp| {
+            let _opening = app.resume_opening();
+            app.open_the_pick();
+        };
+        // Both stations' cards, the second's last.
+        let cards = |app: &mut TimegrapherApp| app.follow_scopes(&themed());
+        type Way<'a> = (&'a dyn Fn(&mut TimegrapherApp), u32);
+        let ways: [Way; 4] = [(&listen, 1), (&resume, 1), (&pick, 1), (&cards, 2)];
+        for (open, own) in ways {
+            let start = || {
+                let mut app = two();
+                app.scopes.opener = |m| inputs::open_away(Some(m.into()), None);
+                app
+            };
+            let mut app = start();
             PLUGGED_IN.set(plugged(&[2, 1]));
             open(&mut app);
             assert_eq!(on(&app), [port(1), port(2)]);
+            assert_eq!(inputs::ASKED.take(), Some(port(own)));
             for ports in [&[1, 2][..], &[]] {
-                let mut app = two();
+                let mut app = start();
                 let _ = plugged(ports);
                 PLUGGED_IN.set(Vec::new());
                 open(&mut app);
                 assert_eq!(app.bench.recording.devices.len(), 2, "not listed again");
             }
         }
+    }
+
+    /// Station 1's kept by its port, Station 2's by a name, which the card
+    /// in Station 1's port has now: the first keeps its port, and the
+    /// second says it may be the wrong one (Felix 92 on #4129).
+    #[test]
+    fn a_name_in_doubt_costs_no_other_station_its_port() {
+        let name = Some("alsa:hw:CARD=1,DEV=0".to_string());
+        let mut settings = two().settings();
+        settings.stations[1].mic.clone_from(&name);
+        let mut app = three();
+        app.apply_settings(settings);
+        app.station_tabs_settled();
+        app.inputs_listed(plugged(&[2, 1]));
+        assert_eq!(on(&app)[0], port(1));
+        assert_eq!(kept(&app), [Some(port(1)), name]);
+        assert!(!app.mic_unsure(0) && app.mic_unsure(1));
+        // Picked by hand, the first's changes nothing for the second.
+        app.mic_sure(0);
+        assert!(app.mic_unsure(1));
+        // Nor is anything listed again for a name in doubt.
+        PLUGGED_IN.set(Vec::new());
+        app.start_microphone();
+        assert_eq!(inputs::ASKED.take(), Some(port(1)));
+        assert_eq!(app.mic_to_open(1), Some("alsa:hw:CARD=1,DEV=0".into()));
+        assert_eq!(app.bench.recording.devices.len(), 2);
+    }
+
+    /// With one plugged in alone, a name in doubt is the other station's by
+    /// its port, and still in doubt.
+    #[test]
+    fn a_name_another_station_has_by_its_port_is_in_doubt() {
+        let mut settings = two().settings();
+        settings.stations[1].mic = Some("alsa:hw:CARD=0,DEV=0".into());
+        let mut app = three();
+        app.apply_settings(settings);
+        app.station_tabs_settled();
+        app.inputs_listed(plugged(&[1]));
+        assert_eq!(app.station_mic(0), app.station_mic(1));
+        assert!(!app.mic_unsure(0) && app.mic_unsure(1));
+    }
+
+    /// A take that records keeps its microphone, though a listing for
+    /// another station's leaves it out (Vernon 419 on #4129).
+    #[test]
+    fn a_listing_never_changes_a_takes_microphone() {
+        let mut app = two();
+        let base = std::env::temp_dir().join(format!("otg-alike-take-{}", std::process::id()));
+        let _tx = crate::app::tests::queued_capture(&mut app, &base);
+        let mut devices = plugged(&[3, 4, 2]);
+        devices.remove(0);
+        app.inputs_listed(devices);
+        assert_eq!(app.station_mic(0), Some("alsa:hw:CARD=0,DEV=0"));
+        assert_eq!(app.bench.recording.away(), None);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// The card last seen in each port is kept for v1.2, which finds a
+    /// microphone by it, though unplugged at Quit or since before the
+    /// start (#4017).
+    #[test]
+    fn the_card_last_seen_in_a_port_is_kept() {
+        let mut app = two();
+        let cards = app.settings().mic_cards;
+        assert_eq!(cards[&port(1)], "alsa:hw:CARD=0,DEV=0");
+        assert_eq!(cards[&port(2)], "alsa:hw:CARD=1,DEV=0");
+        app.inputs_listed(plugged(&[]));
+        assert_eq!(app.settings().mic_cards, cards);
+        assert_eq!(again(&mut app, &[]).settings().mic_cards, cards);
     }
 
     /// A paused take's microphone is still its own under another name, so

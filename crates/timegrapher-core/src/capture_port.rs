@@ -32,6 +32,12 @@ pub fn kept_id(id: &str) -> String {
     }
 }
 
+/// Whether the microphone kept as `kept` is kept by a USB port path, and
+/// so surely the one in it.
+pub fn kept_by_port(kept: &str) -> bool {
+    kept.starts_with(USB_PREFIX)
+}
+
 /// [`kept_id`] with sysfs at `sys`.
 pub(super) fn kept_id_in(sys: &Path, id: &str) -> String {
     let Some((card, dev)) = hw_parts(id) else {
