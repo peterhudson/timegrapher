@@ -556,7 +556,8 @@ timegrapher doctor [--device NAME] [--card N] [--seconds 10] [--file WAV]
 ```
 
 Records a few seconds from the default input (or `--device`, matched against
-the id or name from `devices`), or reads `--file`, and reports in `check`.
+the id or name from `devices`; a name two inputs share is refused with their
+ids, here, in `record` and in `clock measure`, #4175), or reads `--file`, and reports in `check`.
 A file is read with the beat rate, escapement and other settings `analyze`
 reads it with: a sound file its folder's `session.toml` lists, with that
 take's; `--bph` comes first. `input.settings.bph` is the beat rate used, null

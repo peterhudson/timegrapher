@@ -671,14 +671,14 @@ pub(super) fn fault_face(f: &str) -> String {
     })
 }
 
-/// "Kept clocks of n other microphones ›", "‹" once open.
+/// "Kept clocks of n other microphones ›", "⏷" once open.
 fn other_clocks_words(n: usize, open: bool) -> String {
     let what = match n {
         1 => "Kept clock of 1 other microphone".to_string(),
         n => format!("Kept clocks of {n} other microphones"),
     };
     match open {
-        true => format!("{what} ⌄"),
+        true => format!("{what} ⏷"),
         false => format!("{what} ›"),
     }
 }

@@ -934,6 +934,11 @@ fn kept_clocks_of_other_microphones_are_counted_under_the_grid() {
     click(&mut app, &ctx, more[0].center(), (2560.0, 1440.0));
     let out = settled(&mut app, &ctx, 2560.0, 1440.0);
     assert_eq!(placed(&out, "Forget").len(), 3, "{}", painted_text(&out));
+    // Open, the line ends in a mark the app's font has (#4184).
+    let open = "Kept clocks of 2 other microphones ⏷";
+    assert_eq!(placed(&out, open).len(), 1, "{}", painted_text(&out));
+    let font = egui::FontId::proportional(theme::CAPTION_PT);
+    assert!(ctx.fonts_mut(|f| f.has_glyphs(&font, open)));
     // Every microphone a station's: nothing under the grid.
     app.add_station();
     app.add_station();
