@@ -269,10 +269,10 @@ fn a_recovered_take_opens_with_the_positions_it_was_moved_through() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// A Positions Test with no watch picked, two positions measured and the
-/// third begun, the watch in the hand between them, recording under `base`:
+/// A guided test, `test`, with no watch picked, two positions measured and
+/// the third begun, the watch in the hand between them, recording under `base`:
 /// the app and the recording's folder.
-fn two_positions_measured(base: &Path) -> (TimegrapherApp, PathBuf) {
+fn two_positions_measured(base: &Path, test: guided::Test) -> (TimegrapherApp, PathBuf) {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.reset_session(48_000, "test".into());
     app.bench.session.set_settle_s(2.0);
@@ -281,7 +281,7 @@ fn two_positions_measured(base: &Path) -> (TimegrapherApp, PathBuf) {
     let r = Recorder::start(&base.join("unsaved"), info).unwrap();
     let kept = r.dir().to_path_buf();
     app.bench.session.recorder = Some(r);
-    let mut test = guided::Test::new().timed(2.0, 12.0);
+    let mut test = test.timed(2.0, 12.0);
     test.tick(0.0);
     app.bench.test.guided = Some(test);
     // In the hand from 16 s to 26 s, 300 s/d fast.
@@ -341,7 +341,7 @@ fn a_test_cut_short_opens_with_its_positions_as_measured() {
     for name in ["crash", "quit", "new take"] {
         let base = std::env::temp_dir().join(format!("tg-app-cut-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
-        let (mut app, kept) = two_positions_measured(&base);
+        let (mut app, kept) = two_positions_measured(&base, guided::Test::new());
         let spans = app.bench.test.guided.as_ref().unwrap().stretches().to_vec();
         assert_eq!(spans.len(), 2, "{spans:?}");
         app.poll();
@@ -402,6 +402,50 @@ fn a_test_cut_short_opens_with_its_positions_as_measured() {
         }
         let measured = |i: usize| vec![(spans[i].1, spans[i].2)];
         assert_eq!(cut, [measured(0), measured(1), Vec::new()], "{name}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// A Positions Test or a Dynamic Poise Test saved part way, then quit
+/// without saving the rest: the take keeps the positions finished by then,
+/// as Stop Test would (#4191).
+#[test]
+fn a_test_saved_part_way_keeps_its_finished_positions() {
+    use timegrapher_core::library::POISE_TEST_FILE;
+    for (name, test) in [
+        ("positions", guided::Test::new()),
+        ("poise", guided::Test::poise()),
+    ] {
+        let base = std::env::temp_dir().join(format!("tg-app-part-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let mut begun = TimegrapherApp::with_devices(Vec::new(), None);
+        begun.bench.test.guided = Some(test);
+        let none = begun.results_files().unwrap();
+        assert!(none.is_empty(), "{name}: none finished");
+        let test = begun.bench.test.guided.take().unwrap();
+        let (mut app, _) = two_positions_measured(&base, test);
+        app.poll();
+        app.guided_tick(&egui::Context::default());
+        let done = app.bench.test.guided.as_ref().unwrap().readings_so_far();
+        let done: Vec<_> = done.iter().map(|r| r.position.file_code()).collect();
+        assert_eq!(done.len(), 2, "{name}");
+        assert!(!app.metadata_unsaved());
+        app.save_into(&base.join("saved"));
+        app.wait_for_save();
+        assert!(!app.metadata_unsaved(), "{name}");
+        let take = app.bench.session.saved_to().expect("saved").to_path_buf();
+        app.set_lift(44.0);
+        app.bench_exit(true);
+        assert_eq!(take.join(POISE_TEST_FILE).is_file(), name == "poise");
+        let kept = std::fs::read_to_string(take.join(guided::RESULTS_FILE));
+        if name == "positions" {
+            let kept = guided::FullWind::from_json(&kept.unwrap()).unwrap();
+            let rows: Vec<_> = kept.positions.iter().map(|p| p.position.as_str()).collect();
+            assert_eq!(rows, done);
+            assert!(kept.listened && kept.lift_angle_deg != Some(44.0));
+        } else {
+            assert!(kept.is_err());
+        }
         let _ = std::fs::remove_dir_all(&base);
     }
 }
