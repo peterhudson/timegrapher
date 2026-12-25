@@ -97,6 +97,76 @@ pub fn mend_stopped(dir: &Path) -> io::Result<Option<f64>> {
     Ok(Some(length_s))
 }
 
+/// How much of its take is gone from before the sound in the recording
+/// folder `dir`, seconds: the first hours its `session.json` lists, kept
+/// in the take alone (#2040), which has gone since. The times the program
+/// kept of it count from the take's start (#4167). None where that can't
+/// be known: an hour is gone between two that are here.
+pub fn gone_before_s(dir: &Path) -> Option<f64> {
+    let Some(about) = read_record(dir) else {
+        return Some(0.0);
+    };
+    let listed = listed_segments(&about);
+    // None of them here, its sound goes by other names now.
+    let first = listed.iter().position(|s| segment_here(dir, s));
+    let first = first.unwrap_or_default();
+    if first == 0 && listed.iter().all(|s| !segment_here(dir, s)) {
+        return Some(0.0);
+    }
+    if !listed[first..].iter().all(|s| segment_here(dir, s)) {
+        return None;
+    }
+    let rate = about["sample_rate"].as_u64()?;
+    let breaks = || about["breaks"].as_array().into_iter().flatten();
+    // Each starts an hour after the one before, or at the pause that
+    // closed that one early: the first break in it.
+    let start = listed[..=first].iter().skip(1).fold(0, |start, name| {
+        let paused = breaks().filter(|b| b["segment"] == **name);
+        let paused = paused.filter_map(|b| b["frame"].as_u64()).min();
+        (start + SEGMENT_S * rate).min(paused.unwrap_or(u64::MAX))
+    });
+    Some(start as f64 / rate as f64)
+}
+
+/// The first line of the session file kept beside a guided test's sound as
+/// it goes (#4155): its times count from the take's start, whatever sound
+/// is still here. No session file written of a take opened has it.
+pub const SO_FAR: &str = "# A test so far: its times count from the start of the whole take.\n";
+
+/// Bring the session file a guided test kept beside its sound in `dir`
+/// ([`SO_FAR`]), left by a program that stopped, to the sound still there:
+/// its positions and masks moved back by what is gone before it
+/// ([`gone_before_s`]), once. The file goes where none of its positions
+/// is left, or where they can't be placed.
+pub fn mend_positions(dir: &Path) -> io::Result<()> {
+    let file = dir.join(take::MANIFEST);
+    let gone_s = gone_before_s(dir);
+    if gone_s == Some(0.0) || !file.is_file() {
+        return Ok(());
+    }
+    let text = read_settled(&file)?;
+    let Some(so_far) = text.strip_prefix(SO_FAR) else {
+        return Ok(());
+    };
+    let mut m: crate::session::Manifest = toml::from_str(so_far).map_err(io::Error::other)?;
+    m.recordings.retain_mut(|e| {
+        let Some(gone_s) = gone_s.filter(|g| e.end_s.is_none_or(|to| to > *g)) else {
+            return false;
+        };
+        let back = |t: f64| (t - gone_s).max(0.0);
+        e.start_s = e.start_s.map(back);
+        e.end_s = e.end_s.map(back);
+        e.masked.iter_mut().flatten().for_each(|t| *t = back(*t));
+        e.masked.retain(|[from, to]| to > from);
+        true
+    });
+    if m.recordings.is_empty() {
+        return fs::remove_file(&file);
+    }
+    let text = toml::to_string_pretty(&m).map_err(io::Error::other)?;
+    crate::library::write_atomic(&file, text.as_bytes()).map_err(io::Error::other)
+}
+
 fn read_record(dir: &Path) -> Option<serde_json::Value> {
     let bytes = fs::read(dir.join(take::RECORD)).ok()?;
     serde_json::from_slice::<serde_json::Value>(&bytes)

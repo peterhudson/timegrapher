@@ -2033,7 +2033,14 @@ impl TimegrapherApp {
                 self.put_masked(r.not_known(end));
                 self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
             }
-            return self.put_recorded(r, path);
+            let lost = r.unplaced() && timegrapher_core::recorder::gone_before_s(path).is_none();
+            self.put_recorded(r, path);
+            if lost {
+                self.add_open_note(
+                    "Some of its sound is gone from the middle, so its positions aren't known.",
+                );
+            }
+            return;
         }
         self.set_watch_setup(WatchSetup::default());
         let from_name =

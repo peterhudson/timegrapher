@@ -3954,7 +3954,9 @@ as unsaved sound like any other. Where the take held its earlier hours
 alone, the message gives no length and says "Only its last part is here:
 the take it was recording into held the rest, and has since been moved
 or deleted", Delete… says that last part can't be got back, and Open
-reads the part that is there. A Power Reserve Test with Analysis Only
+reads the part that is there. Its positions and masks are counted from the
+start of that part. Where an hour is gone from the middle, they can't be,
+so it opens in no position, all of it masked, and the status bar says why (#4167). A Power Reserve Test with Analysis Only
 that stopped before its take was written leaves no sound but its
 analysis kept in parts: the next start offers it the same way, "An
 unsaved Power Reserve Test was found (Analysis Only): started …,
