@@ -658,8 +658,12 @@ impl TimegrapherApp {
     }
 
     /// The positions shown and their settling, and those recorded under
-    /// any painting, as the session has them now.
+    /// any painting, as the session has them now; while the take is read
+    /// again, when the session has none, those to be put back (#4072).
     pub(super) fn positions_now(&self) -> Layers {
+        if let Some((now, _)) = &self.bench.take.carried_positions {
+            return now.clone();
+        }
         (
             (self.bench.session.stretches(), self.bench.session.settles()),
             self.bench.session.recorded(),
@@ -702,7 +706,14 @@ impl TimegrapherApp {
         if self.moving_refuses(&path) {
             return;
         }
-        if let Some(why) = self.any_bench(|a| a.copying(&path)) {
+        // Read again, its positions aren't back yet (#4072).
+        let reading = (self.bench.take.carried_positions.is_some()).then(|| {
+            match self.bench.recording.batch.is_some() {
+                true => "this take is being read again. Save again once that is done.",
+                false => "this take couldn't be read again, so it isn't on show. Open it again.",
+            }
+        });
+        if let Some(why) = reading.or_else(|| self.any_bench(|a| a.copying(&path))) {
             return self.error(format!("The changes are not saved yet: {why}"));
         }
         let theirs = match self.only_reads(&path) {

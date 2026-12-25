@@ -1529,12 +1529,15 @@ impl TimegrapherApp {
     /// escapement (#2600).
     pub(super) fn read_on_show_again(&mut self, take: &Path) {
         let masked = self.bench.take.masked.clone();
+        let was = self.bench.take.carried_positions.clone();
         self.bench.take.carried_positions = Some((
             self.positions_now(),
             self.bench.take.opened_positions.clone(),
         ));
         self.bench.take.reread_with = Some(self.watch_setup());
-        self.analyse_whole(take, None);
+        if !self.analyse_whole(take, None) {
+            self.bench.take.carried_positions = was;
+        }
         self.bench.take.reread_with = None;
         self.put_masked(masked);
     }
