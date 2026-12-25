@@ -125,3 +125,118 @@ fn a_run_kept_before_with_sound_lost_reads_as_one_kept_now() {
     assert_eq!(now["power_reserve"]["times"], "sound");
     assert_eq!(read(&old), now);
 }
+
+/// A run's take moved to a watch with another lift angle gives its hours at
+/// that one, as its readings are, whether its file says the lift they were
+/// read at or, kept before it did, `session.json` does; back at its own, the
+/// file's hours stand. Nothing is written into it, and where its sound can't
+/// be read the old hours are left out, never shown (#4289).
+#[test]
+fn a_moved_runs_hours_are_read_at_the_lift_of_its_watch_now() {
+    let dir = Dir(std::env::temp_dir().join(format!("tg-moved-lift-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&dir.0);
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let wav = dir.0.join("take.wav");
+    tg(&["synth", wav.to_str().unwrap(), "--duration=100", "--rate=4"]);
+    let at_lift = |lift: f64| {
+        let session = format!(
+            "bph = 28800\nlift = {lift}\n\n[[recording]]\nfile = \"take.wav\"\n\
+             position = \"DU\"\nsettle_s = 0\n"
+        );
+        std::fs::write(dir.0.join("session.toml"), session).unwrap();
+    };
+    let heard = Heard {
+        first_s: Some(0.0),
+        last_s: Some(99.0),
+        pauses: Vec::new(),
+        lost: Vec::new(),
+    };
+    let kept = Results::of(&heard, Ending::ByHand, "", "DU", true, |s| s).unwrap();
+    let mut kept: serde_json::Value = serde_json::from_str(&kept.to_json()).unwrap();
+    kept["hours"] = serde_json::json!([{ "hour": 0, "span_s": 99.0, "rate_s_per_day": 6.0,
+        "amplitude_deg": 279.6, "beat_error_ms": 0.1, "read_s": 90.0 }]);
+    let lever = |lift: f64| serde_json::json!({ "lift_deg": lift, "escapement": "swiss lever" });
+    let file = dir.0.join(FILE);
+    let record = dir.0.join("session.json");
+    let read = || -> serde_json::Value {
+        let json = tg(&["session", dir.0.to_str().unwrap(), "--json"]);
+        serde_json::from_str(&json).unwrap()
+    };
+    for says in [true, false] {
+        match says {
+            true => kept["read_at"] = lever(52.0),
+            false => {
+                kept.as_object_mut().unwrap().remove("read_at");
+                std::fs::write(&record, r#"{"lift_deg": 52.0}"#).unwrap();
+            }
+        }
+        let text = kept.to_string();
+        std::fs::write(&file, &text).unwrap();
+        at_lift(38.0);
+        let doc = read();
+        let run = &doc["power_reserve"];
+        assert_eq!(run["read_at"], lever(38.0));
+        let hour = run["hours"][0]["amplitude_deg"].as_f64().unwrap();
+        let reading = doc["readings"][0]["measurement"]["amplitude_deg"].as_f64();
+        let reading = reading.expect("the take's amplitude");
+        assert!(
+            (hour - reading).abs() < 2.0 && hour < 230.0,
+            "{hour} {reading}"
+        );
+        let step = timegrapher_core::plan::run_down::open(0, &dir.0).unwrap();
+        assert_eq!(step.hours[0].amplitude_deg, Some(hour), "the run-down's");
+        at_lift(52.0);
+        let back = &read()["power_reserve"];
+        assert_eq!(back["read_at"], lever(52.0));
+        assert_eq!(back["hours"][0]["amplitude_deg"], 279.6);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    }
+    at_lift(38.0);
+    std::fs::remove_file(&wav).unwrap();
+    let gone = timegrapher_core::power_reserve::read_whole(&dir.0).unwrap();
+    assert!(gone.unwrap().hours.is_empty());
+}
+
+/// A run's take is opened whole for its calibre's escapement and lift angle,
+/// as `session` reads it, where its session file names only the calibre, and
+/// its hours read again where they were read for another escapement.
+#[test]
+fn a_run_opened_whole_is_read_with_its_calibre() {
+    let dir = Dir(std::env::temp_dir().join(format!("tg-run-calibre-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&dir.0);
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let wav = dir.0.join("take.wav");
+    tg(&[
+        "synth",
+        wav.to_str().unwrap(),
+        "--duration=30",
+        "--bph=21600",
+    ]);
+    let session =
+        "calibre = \"Omega 3861\"\n\n[[recording]]\nfile = \"take.wav\"\nposition = \"DU\"\n";
+    std::fs::write(dir.0.join("session.toml"), session).unwrap();
+    // Its run, kept as a lever's at the same lift angle.
+    let heard = Heard {
+        first_s: Some(0.0),
+        last_s: Some(29.0),
+        pauses: Vec::new(),
+        lost: Vec::new(),
+    };
+    let mut kept = Results::of(&heard, Ending::ByHand, "", "DU", true, |s| s).unwrap();
+    kept.read_at = Some(timegrapher_core::power_reserve::ReadAt {
+        lift_deg: 38.0,
+        escapement: Default::default(),
+    });
+    std::fs::write(dir.0.join(FILE), kept.to_json()).unwrap();
+    let (_, ctx, _) = timegrapher_core::plan::run_down::whole_take(&dir.0).unwrap();
+    let now = &ctx.settings.stream.analysis.amplitude;
+    assert_eq!(
+        now.escapement,
+        timegrapher_core::escapement::Escapement::CoAxial
+    );
+    let doc = tg(&["session", dir.0.to_str().unwrap(), "--json"]);
+    let doc: serde_json::Value = serde_json::from_str(&doc).unwrap();
+    assert_eq!(doc["lift_deg"], now.lift_deg);
+    let said = &doc["power_reserve"]["read_at"];
+    assert_eq!(said["escapement"], "co-axial", "read again for it");
+}

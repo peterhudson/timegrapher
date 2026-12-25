@@ -345,7 +345,7 @@ fn position_whole(
 }
 
 /// The take in `dir`'s session file.
-pub(super) fn manifest_of(dir: &Path) -> Result<Manifest, String> {
+pub(crate) fn manifest_of(dir: &Path) -> Result<Manifest, String> {
     let file = dir.join(crate::take::MANIFEST);
     let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
     toml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))
