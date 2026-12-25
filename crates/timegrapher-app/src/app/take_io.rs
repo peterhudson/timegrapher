@@ -11,6 +11,9 @@ use timegrapher_core::take_context::{EntryWindow, FilePart};
 /// ([`TimegrapherApp::behind_save`]).
 pub(super) type AfterSave = Box<dyn FnOnce(&mut TimegrapherApp) + Send>;
 
+/// What an ask waiting behind a save says.
+pub(super) const GOES_AHEAD: &str = "Saving into its take: this goes ahead once it is written.";
+
 /// Of an input that is open and sends nothing.
 pub(super) const NO_SOUND: &str = "No sound is arriving from this input.";
 
@@ -1016,7 +1019,7 @@ impl TimegrapherApp {
             return false;
         }
         self.bench.keeping.after_save.push(Box::new(then));
-        self.info_msg("Saving into its take: this goes ahead once it is written.".into());
+        self.info_msg(GOES_AHEAD.into());
         true
     }
 

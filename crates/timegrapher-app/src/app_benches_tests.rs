@@ -1489,6 +1489,12 @@ fn keep_analysis_only_saves_what_its_station_has_not_saved() {
             bytes: 0,
             sound: 0,
         });
+        // The window carries on while it is saved.
+        assert!(app.watches_view.keep_waiting.is_some(), "{what}");
+        assert!(app.bench.keeping.take_keep.is_none(), "{what}");
+        app.with_bench(station, |a| a.wait_for_save());
+        app.keep_when_saved();
+        assert!(app.watches_view.keep_waiting.is_none(), "{what}");
         assert_eq!(app.bench.keeping.take_keep.is_none(), fails, "{what}");
         let began = Instant::now();
         while app.bench.keeping.take_keep.is_some() && began.elapsed().as_secs() < 120 {

@@ -1141,7 +1141,8 @@ impl TimegrapherApp {
         if let Some(why) = busy {
             return self.info_msg(why);
         }
-        if matches!(&ask, watches::Ask::Keep { take, .. } if !self.saved_whole(take)) {
+        if matches!(&ask, watches::Ask::Keep { take, .. } if self.saves_first(take)) {
+            self.watches_view.keep_waiting = Some(ask);
             return;
         }
         // The session just saved into the take, stopped, lets go of it:
@@ -1202,25 +1203,44 @@ impl TimegrapherApp {
         }
     }
 
-    /// Save into `take` what a stopped session saved there still holds that
-    /// the take lacks, a changed lift angle or sound a failed save left out,
+    /// Whether the bench's stopped session, saved into `take`, holds what
+    /// the take lacks: a changed lift angle, or sound a failed save left
+    /// out.
+    fn holds_unsaved(&self, take: &Path) -> bool {
+        let into = (self.bench.session.saved_to()).is_some_and(|p| p.starts_with(take));
+        into && !self.running() && (self.unsaved_s() > 0.0 || self.metadata_unsaved())
+    }
+
+    /// Whether some bench holds what `take` lacks, now being saved into it:
     /// before its analysis is kept and the session lets go of it (#3983).
-    /// False where that save fails, which says why: the take then stays as
-    /// it is.
-    fn saved_whole(&mut self, take: &Path) -> bool {
-        (0..self.bench_count()).all(|i| {
-            self.with_bench(i, |a| {
-                let into = (a.bench.session.saved_to()).is_some_and(|p| p.starts_with(take));
-                let lacks = |a: &Self| a.unsaved_s() > 0.0 || a.metadata_unsaved();
-                if !into || a.running() || !lacks(a) {
-                    return true;
-                }
+    fn saves_first(&mut self, take: &Path) -> bool {
+        self.any_bench(|a| {
+            a.holds_unsaved(take).then(|| {
+                a.info_msg(take_io::GOES_AHEAD.into());
                 a.save_again();
-                a.wait_for_save();
-                !lacks(a)
             })
-            .unwrap_or(true)
         })
+        .is_some()
+    }
+
+    /// Go on with the Keep Analysis Only that waits for what its take
+    /// lacked, once that is saved; the window carries on meanwhile. Where
+    /// it couldn't be saved, which says why, the take stays as it is
+    /// (#3983).
+    pub(super) fn keep_when_saved(&mut self) {
+        let Some(watches::Ask::Keep { take, .. }) = &self.watches_view.keep_waiting else {
+            return;
+        };
+        let take = take.clone();
+        let saving = |a: &mut Self| a.saving_into(&take).then_some(());
+        if self.any_bench(saving).is_some() {
+            return;
+        }
+        let ask = self.watches_view.keep_waiting.take();
+        let lacks = |a: &mut Self| a.holds_unsaved(&take).then_some(());
+        if self.any_bench(lacks).is_none() {
+            ask.into_iter().for_each(|ask| self.answer_take_ask(ask));
+        }
     }
 
     /// How Keep Analysis Only reads a take with session file `m`: as core
