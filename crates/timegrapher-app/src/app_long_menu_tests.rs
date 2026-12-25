@@ -95,6 +95,18 @@ impl Window {
         })
     }
 
+    /// Everywhere `words` are drawn, cut or not.
+    fn drawn(out: &egui::FullOutput, words: &str) -> Vec<egui::Rect> {
+        (out.shapes.iter())
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == words => {
+                    Some(t.galley.rect.translate(t.pos.to_vec2()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     /// The menu `opener` opens lists its watches from the first, not
     /// `last` (its last item); the wheel brings the last watch and `last`
     /// into view. Leaves it open there, and returns where `last` is.
@@ -177,6 +189,47 @@ fn a_menu_opened_before_a_watch_was_added_grows() {
     }
 }
 
+/// A long name stays on its one line, as a short one does.
+#[test]
+fn a_long_name_stays_on_one_line() {
+    let long = "A watch with a long name, ".repeat(4);
+    let mut others = listed(1);
+    others.push(("long".into(), long.clone()));
+    let mut draw = |ui: &mut egui::Ui| {
+        move_to(ui, &others);
+    };
+    let mut w = Window::new(LOW);
+    let out = w.pass(&mut draw, vec![]);
+    let button = w.shown(&out, "Move To").unwrap();
+    let out = w.click(&mut draw, button);
+    let [short, long] = [&name(1), &long].map(|n| Window::drawn(&out, n)[0].height());
+    assert_eq!(long, short);
+}
+
+/// A menu with more below shows its bar at rest, the pointer elsewhere, as
+/// wide as egui's solid one; a menu that fits has none.
+#[test]
+fn a_menu_with_more_below_shows_its_bar_at_rest() {
+    let bar = egui::style::ScrollStyle::solid().bar_width;
+    for (n, bars) in [(3, false), (WATCHES, true)] {
+        let others = listed(n);
+        let mut draw = |ui: &mut egui::Ui| {
+            move_to(ui, &others);
+        };
+        let mut w = Window::new(LOW);
+        let out = w.pass(&mut draw, vec![]);
+        let button = w.shown(&out, "Move To").unwrap();
+        let out = w.click(&mut draw, button);
+        let handles = (out.shapes.iter()).filter(|c| match &c.shape {
+            egui::Shape::Rect(r) => {
+                r.fill.a() > 0 && (r.rect.width() - bar).abs() < 0.1 && r.rect.height() > 50.0
+            }
+            _ => false,
+        });
+        assert_eq!(handles.count() > 0, bars, "{n} watches");
+    }
+}
+
 /// Keep This Test?'s Keep in a Watch… scrolls to New Watch….
 #[test]
 fn a_tests_keep_in_a_watch_reaches_every_watch() {
@@ -229,8 +282,9 @@ fn keep_in_a_watch_reaches_every_watch() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// "+" › Open a Take scrolls to every watch and Unsorted Takes, and a
-/// watch reached so still opens its takes.
+/// "+" › Open a Take scrolls to every watch and Unsorted Takes. A watch
+/// reached so, whole or cut by the menu's top or bottom edge, opens its
+/// takes beside the list, not over it.
 #[test]
 fn open_a_take_reaches_every_watch() {
     let base = std::env::temp_dir().join(format!("otg-long-open-{}", std::process::id()));
@@ -242,14 +296,40 @@ fn open_a_take_reaches_every_watch() {
     let out = w.pass(&mut draw, vec![]);
     let button = w.shown(&out, tabs::OPEN_A_TAKE).unwrap();
     w.reaches(&mut draw, button, tabs::UNSORTED_TAKES);
-    let out = w.pass(&mut draw, vec![]);
-    let at = w.shown(&out, &name(WATCHES)).unwrap();
-    let out = w.pass(&mut draw, vec![egui::Event::PointerMoved(at)]);
-    assert!(
-        w.shown(&out, tabs::SHOW_ALL).is_some(),
-        "{}",
-        painted_text(&out)
-    );
+    let up = |by| egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: Vec2::new(0.0, by),
+        modifiers: Default::default(),
+    };
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, LOW);
+    let mut cut = [0, 0];
+    // A few points at a time, so rows are cut in many places.
+    for _ in 0..20 {
+        let out = w.pass(&mut draw, vec![up(5.0)]);
+        let rows: Vec<egui::Rect> = (1..=WATCHES)
+            .flat_map(|i| Window::drawn(&out, &name(i)))
+            .filter(|r| window.intersects(*r))
+            .collect();
+        let whole = rows
+            .iter()
+            .filter(|r| window.shrink(16.0).contains_rect(**r));
+        let whole = whole.copied().next().unwrap();
+        for (edge, y) in [(0, 8.5), (1, LOW.y - 8.5)] {
+            let at = egui::pos2(whole.center().x, y);
+            // Off the row before, then on this one.
+            w.pass(&mut draw, vec![egui::Event::PointerMoved(whole.center())]);
+            let out = w.pass(&mut draw, vec![egui::Event::PointerMoved(at)]);
+            let Some(all) = Window::drawn(&out, tabs::SHOW_ALL).pop() else {
+                continue;
+            };
+            cut[edge] += 1;
+            assert!(
+                all.left() > whole.right(),
+                "over the list: {all:?} {whole:?}"
+            );
+        }
+    }
+    assert!(cut.iter().all(|&n| n > 5), "{cut:?}");
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }

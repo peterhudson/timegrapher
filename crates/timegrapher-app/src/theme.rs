@@ -3284,6 +3284,9 @@ pub fn long_menu<R>(ui: &mut Ui, items: impl FnOnce(&mut Ui) -> R) -> R {
     // Each item on one line, the menu as wide as its longest and the bar:
     // a watch's name broke at its hyphen (#2129).
     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+    // Items stop at the menu's own edge: one cut there, reaching past it,
+    // opened its submenu over the menu, having no room beside it.
+    ui.visuals_mut().clip_rect_margin = 0.0;
     let id = ui.id().with("long menu");
     let area = scroll(egui::ScrollArea::vertical())
         .id_salt(id)
