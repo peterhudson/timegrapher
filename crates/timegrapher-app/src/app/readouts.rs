@@ -33,6 +33,8 @@ struct CardCtx<'a> {
     /// "at hh:mm:ss, set by the Paper Strip", for the figures' hovers,
     /// when the strip is moved back: the strip's own label says it.
     moment: Option<String>,
+    /// Where the big figures end, for [`whole_text`].
+    ends: String,
     /// The reading cards go without their "?" ([`cards_short`]).
     short: bool,
 }
@@ -623,17 +625,17 @@ fn floored_stretch(over_s: Option<f64>, average_s: f64) -> Option<String> {
 
 /// The whole take's figure for a card's hover, after the big figure's
 /// own stretch, `big`: "the stretch of Average Over", or for a figure
-/// read over at least 10 s, "the last 10 s" (#1951).
+/// read over at least 10 s, "the last 10 s" (#1951); and where it ends.
 fn whole_text(
     whole_breaks: &str,
     figure: String,
     spread: Option<String>,
-    (span, big): (f64, &str),
+    (span, big, ends): (f64, &str, &str),
 ) -> String {
     let spread = spread.map_or_else(String::new, |s| format!(", {s}"));
     format!(
         "\n\nWhole take {figure}{spread} over {}. The big figure is {big} \
-         ending at the strip's newest edge; this is the take in this position, settling left out, read \
+         ending {ends}; this is the take in this position, settling left out, read \
          as the command line reads it.{whole_breaks}",
         length_text(span)
     )
@@ -1069,6 +1071,10 @@ impl TimegrapherApp {
                 .filter(|r| !no_beat(r))
                 .map_or_else(Vec::new, |r| self.spark_trend(r)),
             moment: self.moment_hover(),
+            ends: self.read_to_before_end().map_or_else(
+                || "at the strip's newest edge".into(),
+                |s| format!("at {}, where the reading stops", length_text(s)),
+            ),
             short: cards_short(
                 ui,
                 &[
@@ -1164,7 +1170,7 @@ impl TimegrapherApp {
                 &c.whole_breaks,
                 true_minus(&format!("{} s/d", with_pm(v, se, base::RATE, true))),
                 spread,
-                (w.span, &big_stretch(None)),
+                (w.span, &big_stretch(None), &c.ends),
             );
         }
         // In the unit's place: what the reading waits on, as every card
@@ -1288,6 +1294,32 @@ impl TimegrapherApp {
             Some(_) => self.reading_at_time(self.strip_end_s()),
             None => self.reading(),
         }
+    }
+
+    /// Where the cards' position stops being read, with the strip at a
+    /// stopped take's end and sound after it that is none of the
+    /// position's: a test cut short and opened (#4186), or a take stopped
+    /// inside a settle.
+    pub(super) fn read_to_before_end(&self) -> Option<f64> {
+        if self.running() || self.bench.panes_view.strip_end.is_some() {
+            return None;
+        }
+        self.stopped_in_settle().or_else(|| {
+            let live = self.bench.recording.live.as_ref()?;
+            // One just stopped reads to its end.
+            let opened = self.stopped_take().is_none();
+            let end = self.opened_end_s().filter(|_| opened)?;
+            (end < live.duration_s()).then_some(end)
+        })
+    }
+
+    /// The moment the sound panes show: the strip's newest edge, or just
+    /// before the cards' position stops being read, as the cards are read:
+    /// the turn after it is masked from that very moment.
+    pub(super) fn sound_end_s(&self) -> f64 {
+        let end = self.strip_end_s();
+        self.read_to_before_end()
+            .map_or(end, |s| s.next_down().min(end))
     }
 
     /// With the strip at a stopped or opened take's end, its reading where
@@ -1501,7 +1533,7 @@ impl TimegrapherApp {
             let text = format!("{}°", with_pm(v, se, base::AMPLITUDE, false));
             let read_over_s = over_s.or(few.map(|f| f.over_s));
             let big = big_stretch(floored_stretch(read_over_s, average_s));
-            behind += &whole_text(&c.whole_breaks, text, spread, (w.span, &big));
+            behind += &whole_text(&c.whole_breaks, text, spread, (w.span, &big, &c.ends));
         }
         // Out of Range's own sentence names the lift (Walter 86, Hugh 67).
         if out.is_none() {
@@ -1589,7 +1621,7 @@ impl TimegrapherApp {
             let text = format!("{} ms", with_pm(v, se, base::BEAT_ERROR, false));
             // The unlock's stretch where it gives the figure (#1951).
             let big = big_stretch(unlock.and_then(|_| floored_stretch(over_s, average_s)));
-            from += &whole_text(&c.whole_breaks, text, None, (w.span, &big));
+            from += &whole_text(&c.whole_breaks, text, None, (w.span, &big, &c.ends));
             if w.m.caveats.contains(&Caveat::BeatErrorAsSize) {
                 from += &format!(
                     " The {WHOLE_AS_SIZES}, so the sizes either side are combined \
