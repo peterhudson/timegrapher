@@ -1445,7 +1445,7 @@ fn a_still_stand_whose_read_fails_is_looked_for() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     still_stand(&mut app);
     app.stands.details_open = true;
-    let mut look = |app: &mut TimegrapherApp, read, at: f64, gone: bool| {
+    let look = |app: &mut TimegrapherApp, read, at: f64, gone: bool| {
         DETAILS.with(|d| *d.borrow_mut() = Some(read));
         app.stands.lister = match gone {
             true => |_| Vec::new(),

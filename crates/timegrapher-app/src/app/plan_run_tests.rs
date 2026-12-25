@@ -2037,8 +2037,8 @@ fn a_cycles_cards_drop_the_old_figures_as_its_turn_begins() {
             if k == 8 {
                 release.store(true, Ordering::Relaxed);
             }
-            let visit = |a: &TimegrapherApp| Some(a.reserve_visits()?.get(1)?.measure_from_s);
-            settled = visit(&b.app);
+            let visits = b.app.reserve_visits();
+            settled = visits.and_then(|v| Some(v.get(1)?.measure_from_s));
             if settled.is_some_and(|s| b.app.heard_s() >= s) {
                 break;
             }
