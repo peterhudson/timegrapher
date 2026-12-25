@@ -684,7 +684,7 @@ under it its calibre, beat rate, lift angle and added fields, with
   and a Power Reserve Test's shows its run time as its Length and a dim
   "—" for the figures, which are hour by hour in the take ("open it", the
   hover says; "and by position" too for one a stand turned through positions). A Complication
-  Test's row shows the same "—": its figures are off and on in the take, and one stopped early has none, as
+  Test's row shows the same "—": its figures are off and on in the take, and one stopped early has no On less Off, as
   its hover says (#3652). A Dynamic Poise Test's row shows its pane's Average row:
   rate, amplitude and beat error over its upright stops, each read again
   from the take on a thread of its own, one take at a time, by the one
@@ -1934,6 +1934,7 @@ table, the plots keep a fixed height so the table shows under them.
 Copy writes the watch, when the test began, its settling and measuring
 times, the position, the table and the findings; from an opened take the
 three times are the take's own, left out where it doesn't say (#3904).
+A take of a test stopped early opens with the rows it measured (#4181).
 
 **A stand turns the watch.** With a stand picked for the station and set
 up (Set Up a stand, below), Start Test on a Positions Test or a Dynamic
