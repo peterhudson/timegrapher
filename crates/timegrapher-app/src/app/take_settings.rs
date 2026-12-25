@@ -90,6 +90,9 @@ pub(super) struct TakeSettings {
     /// `None` for a session heard here, whose readings go by the clock
     /// kept for the input.
     pub(super) take_breaks: Option<Vec<timegrapher_core::breaks::Break>>,
+    /// The recordings the take on show is joined from; none where it is
+    /// one (core's `TakeContext::recordings`). Cleared with its breaks.
+    pub(super) recordings: Vec<timegrapher_core::session::Recording>,
     /// Why those breaks are not all the take's own list's, where they
     /// aren't (core's `breaks::Unlisted`), for the caveat that says so.
     pub(super) take_unlisted: Option<timegrapher_core::breaks::Unlisted>,
@@ -152,6 +155,7 @@ impl Default for TakeSettings {
             take_clock_source: None,
             take_usb_not_used: None,
             take_breaks: None,
+            recordings: Vec::new(),
             take_unlisted: None,
             brush: None,
             remove_masks_asked: false,

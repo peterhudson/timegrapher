@@ -138,6 +138,7 @@ fn run(visits: Vec<Visit>, log: &BeatLog) -> Results {
 
 fn opened(log: BeatLog, masked: Vec<(f64, f64)>) -> OpenedEntry {
     OpenedEntry {
+        recording: None,
         files: Vec::new(),
         kept: None,
         log,

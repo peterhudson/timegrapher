@@ -478,6 +478,14 @@ pub fn names_whole_folder(file: &str) -> bool {
     matches!(file, "." | "./" | "")
 }
 
+/// The recording entry `e` of the take in `base` is read from, which its
+/// noise is taken within (#4139, Norm 263): the file it names, or the
+/// take's whole folder however spelt ([`names_whole_folder`]), so entries
+/// that name the same are of one recording.
+pub fn recording_of(base: &Path, e: &RecordingEntry) -> PathBuf {
+    base.join(&e.file).components().collect()
+}
+
 /// Where the take `m` lists the entry `e`; none for one made up to read
 /// the take whole ([`whole_take`]).
 fn listed_at(e: &RecordingEntry, m: &Manifest) -> Option<usize> {
@@ -1019,6 +1027,8 @@ pub struct EntrySettings {
 /// as [`measure_entry`] reads them, before any stretch is measured.
 #[derive(Clone)]
 pub struct OpenedEntry {
+    /// The recording it is ([`recording_of`]); none for loose sound files.
+    pub recording: Option<PathBuf>,
     /// The sound files read, in order; empty for a take kept as its
     /// analysis alone.
     pub files: Vec<PathBuf>,
@@ -1255,7 +1265,9 @@ pub fn open_entry(
         clock_path: e.clock.as_ref().map(|p| base.join(p)),
         masked: &e.masked,
     };
-    open_sound(sound, s, usb, correction, progress)
+    let mut opened = open_sound(sound, s, usb, correction, progress)?;
+    opened.recording = Some(recording_of(base, e));
+    Ok(opened)
 }
 
 /// The sound files [`open_entry`] reads of entry `e` of the take at `base`.
@@ -1361,6 +1373,7 @@ fn open_sound(
     )?;
     let breaks::Found { breaks, unlisted } = found;
     let opened = OpenedEntry {
+        recording: None,
         files,
         kept,
         log,
@@ -1817,6 +1830,7 @@ pub fn measure_opened(
     s: &EntrySettings,
 ) -> Result<EntryRead, EntryError> {
     let OpenedEntry {
+        recording,
         files,
         kept,
         mut log,
@@ -1873,6 +1887,7 @@ pub fn measure_opened(
             measurement = measure(&log);
         }
     }
+    measurement.recordings = recording.into_iter().collect();
     measurement.take_doubts(s.stream.analysis.lift_known, unlisted);
     // On Auto, a lock off every standard rate gives no rate in s/d
     // (#2223), judged once on the lock's first 10 s (Norm on #2316).

@@ -351,8 +351,7 @@ impl ShortPool {
     ) -> Option<Self> {
         use crate::confidence::{rate_value_count, NoPm, MIN_NOISE_VALUES};
         let (mut short, mut few, mut fewest) = (false, false, usize::MAX);
-        // Each stop's readings in its pool, and its times.
-        let mut held: Vec<(usize, f64, f64)> = Vec::new();
+        let (mut values, mut held) = (usize::MAX, Vec::new());
         for m in measurements {
             let c = m.confidence?;
             match (c.rate.se, c.rate.no_pm) {
@@ -362,24 +361,20 @@ impl ShortPool {
                 _ => return None,
             }
             fewest = fewest.min(rate_value_count(m.coverage.rate.windows_used));
-            held.push((c.rate_pool_values, m.start_s, m.end_s));
+            values = values.min(c.rate_pool_values);
+            held.push(&m.recordings);
         }
         if !(short || few) {
             return None;
         }
+        let stops = held.len();
+        let one_take = held.iter().all(|r| *r == held[0]);
         // The pool takes every other window of the stops' windows in
         // turn, across one stop's end into the next's (Norm on #2041), so
         // its count is its own, and each stop needs the windows for its own
         // least and its share of the pool's, wherever it falls on their
         // grid. The pool is a recording's own, so stops measured in
-        // recordings of their own don't fill it together. Those of one take
-        // have one count and don't overlap in time (Norm on #2963).
-        held.sort_by(|a, b| a.1.total_cmp(&b.1));
-        let one_take = held
-            .windows(2)
-            .all(|w| w[0].0 == w[1].0 && w[0].2 <= w[1].1);
-        let values = held.iter().map(|h| h.0).min()?;
-        let stops = held.len();
+        // recordings of their own don't fill it together (Norm on #2963).
         Some(ShortPool {
             values,
             needed: MIN_NOISE_VALUES,
