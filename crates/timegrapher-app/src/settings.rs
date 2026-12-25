@@ -11,6 +11,7 @@ use crate::steady;
 use crate::strip::StripView;
 use eframe::egui::ThemePreference;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use timegrapher_core::capture;
 use timegrapher_core::plan::{picks, RunDownPositions};
 use timegrapher_core::stand::pairing::StandId;
@@ -154,6 +155,10 @@ pub struct Settings {
     /// and read through the USB whine filter, by the endpoint id of the
     /// device opened (the system default's own when it is picked).
     pub usb_whine_on: Vec<String>,
+    /// The card last seen in the USB port each microphone is kept by, for
+    /// v1.2 ([`CARDS_KEY`]) while nothing is plugged in there.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub mic_cards: BTreeMap<String, String>,
     /// The field the Watches view's list shows under each name (List
     /// Shows); `None` is the calibre.
     pub watch_list_shows: Option<String>,
@@ -309,6 +314,11 @@ pub struct Station {
         deserialize_with = "kept"
     )]
     pub colour: Option<Tape>,
+    /// Its microphone is surely the one meant, as it was kept by its USB
+    /// port, picked or heard: not the one a twin with its name has
+    /// (#4116). Not kept.
+    #[serde(skip)]
+    pub mic_sure: bool,
 }
 
 /// A station's colour (#3225), named for common electrical tape so a
@@ -432,6 +442,7 @@ impl Station {
             stand: None,
             panes: None,
             colour: None,
+            mic_sure: false,
         }
     }
 }
@@ -506,6 +517,7 @@ impl Default for Settings {
             settings_section: "general".into(),
             agc_on: Vec::new(),
             usb_whine_on: Vec::new(),
+            mic_cards: BTreeMap::new(),
             watch_list_shows: None,
             after_save_command: String::new(),
             position_names: Default::default(),
@@ -627,7 +639,10 @@ pub fn load_over(storage: Option<&dyn eframe::Storage>, mut whole: Whole) -> Opt
     match last.filter(|last| all.as_ref().map(shared).as_ref() != Some(last)) {
         Some(last) => {
             let cards = all.as_mut().and_then(|all| all.remove(CARDS_KEY));
-            whole.insert(CARDS_KEY.into(), cards.unwrap_or_default());
+            whole.insert(
+                CARDS_KEY.into(),
+                cards.unwrap_or_else(|| serde_json::json!({})),
+            );
             joined(last, whole)
         }
         None => serde_json::from_value(whole.into()).ok(),
@@ -670,7 +685,7 @@ fn without_layout(mut all: Whole) -> Whole {
 /// last wrote, over them; the layout stays `all`'s.
 fn joined(last: Whole, mut all: Whole) -> Option<Settings> {
     let whole: Settings = serde_json::from_value(all.clone().into()).unwrap_or_default();
-    let cards = all.remove(CARDS_KEY).unwrap_or_default();
+    let cards = all.get(CARDS_KEY).cloned().unwrap_or_default();
     all.extend(without_layout(last));
     let mut s: Settings = serde_json::from_value(all.into()).ok()?;
     s.mics_by_port(&whole, &cards);
@@ -684,7 +699,8 @@ pub fn store(storage: &mut dyn eframe::Storage, s: &Settings) {
     store_with(storage, s, capture::card_id);
 }
 
-/// [`store`], with the card in a USB port now as `card_of` gives it.
+/// [`store`], with the card in a USB port now as `card_of` gives it. An
+/// empty port has the card last seen in it.
 fn store_with(
     storage: &mut dyn eframe::Storage,
     s: &Settings,
@@ -694,6 +710,7 @@ fn store_with(
         return;
     };
     let mics = s.stations.iter().map(|s| &s.mic).chain([&s.device]);
+    let card_of = |mic: &String| card_of(mic).or_else(|| s.mic_cards.get(mic).cloned());
     let card = |mic: &String| Some((mic.clone(), card_of(mic)?.into()));
     let cards: Whole = mics.flatten().filter_map(card).collect();
     whole.insert(CARDS_KEY.into(), cards.into());
@@ -1016,6 +1033,29 @@ mod tests {
             // The second it gave another microphone, by its card.
             let back = mics(&load(&kept).unwrap());
             assert_eq!(back, [port(1), card(1)]);
+        }
+    }
+
+    /// With nothing in its port, v1.2 is given the card last seen there,
+    /// and this build has the port again after (Felix 92 on #4129).
+    #[test]
+    fn a_mic_unplugged_at_quit_is_found_by_v1_2_and_keeps_its_port() {
+        let (port, card) = ("alsa:usb:1-2.3,DEV=0", "alsa:hw:CARD=Device,DEV=0");
+        let mut s = newer(Vec::new());
+        s.device = Some(port.into());
+        s.mic_cards = BTreeMap::from([(port.into(), card.into())]);
+        let mut kept = Entries::default();
+        store_with(&mut kept, &s, |_| None);
+        let shared: Settings = serde_json::from_str(&kept.0[KEY]).unwrap();
+        assert_eq!(shared.device.as_deref(), Some(card));
+        assert!(shared.mic_cards.is_empty());
+        run_v1_2(&mut kept);
+        let own = serde_json::to_value(&s).unwrap();
+        let own = own.as_object().unwrap().clone();
+        for back in [load(&kept), load_over(Some(&kept), own)] {
+            let back = back.unwrap();
+            assert_eq!(back.device, s.device);
+            assert_eq!(back.mic_cards, s.mic_cards, "for the next quit");
         }
     }
 
