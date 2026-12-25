@@ -2025,9 +2025,61 @@ fn set_wind_is_shown_on_every_tab_the_take_is_open_in() {
     assert_eq!(app.shown_wind(), Some(Some(2.0)));
     assert_eq!(app.positions_saved().unwrap().wind_h, Some(2.0));
     app.show_station(1);
+    // Another test's results on show here keep their own wind.
+    app.bench.test.guided_saved = Some(guided::FullWind {
+        wind_h: Some(7.0),
+        ..guided::FullWind::from_json(&half.to_json()).unwrap()
+    });
     app.set_take_wind(&take, Some(5.0));
+    assert_eq!(app.positions_saved().unwrap().wind_h, Some(7.0));
     app.show_station(0);
     assert_eq!(app.shown_wind(), Some(Some(5.0)));
     assert_eq!(app.positions_saved().unwrap().wind_h, Some(5.0));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Nor is a take opened whose read failed: it waits for a beat rate picked
+/// for it, never read again at the calibre's by itself (#4061, #4202).
+#[test]
+fn a_calibres_new_beat_rate_leaves_a_take_whose_read_failed() {
+    let (mut app, base) = two("calibre-failed");
+    add_mine(&mut app);
+    let take = base.join("Timegrapher Data/Seiko/takes/old one");
+    drop(super::tests::opened_recording(&take, "a.wav", 10.0));
+    app.scan_library();
+    app.bench.recording.input = Input::File;
+    app.open_recording(&take, true);
+    app.put_calibre("Mine".into());
+    app.bench.recording.batch.as_mut().expect("a read").rx = std::sync::mpsc::channel().1;
+    app.poll();
+    assert!(app.bench.take_not_read().is_some());
+    let was = app.bench.take.bph;
+    app.cal.user.custom[0].set_bph(Some(28_800));
+    let change = calibre_ui::Change {
+        bph: Some(28_800),
+        ..Default::default()
+    };
+    app.calibre_changed("Mine", &change);
+    assert!(app.bench.recording.batch.is_none(), "not read again");
+    assert_eq!(app.bench.take.bph, was);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Edit Watch open on a watch of another calibre keeps it (#4204).
+#[test]
+fn edit_watch_keeps_a_calibre_that_wasnt_renamed() {
+    let (mut app, base) = two("form-other");
+    let mine = add_mine(&mut app);
+    let pepsi = watch_id(&app, "Pepsi");
+    edit(&mut app, &pepsi, |w| w.calibre = Some("Theirs".into()));
+    open_form(&mut app, &pepsi);
+    let change = calibre_ui::Change {
+        renamed: Some("Ours".into()),
+        was: Some(mine),
+        ..Default::default()
+    };
+    app.calibre_changed("Mine", &change);
+    app.save_watch_form();
+    assert_eq!(record(&app, &pepsi).calibre.as_deref(), Some("Theirs"));
     let _ = std::fs::remove_dir_all(&base);
 }

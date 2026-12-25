@@ -765,7 +765,9 @@ impl TimegrapherApp {
             self.bench.take.lift_context = (l, true);
         }
         // A take on the Bench keeps the beat rate it is read at (#4202).
-        let taken = self.bench.recording.live.is_some() || self.take_on_show().is_some();
+        let taken = self.bench.recording.live.is_some()
+            || self.take_on_show().is_some()
+            || self.bench.take_not_read().is_some();
         // One out of range is set aside, as when the calibre is picked.
         if let Some(b) = change
             .bph
