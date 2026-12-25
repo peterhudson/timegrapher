@@ -1084,7 +1084,9 @@ fn put_back_sides(w: &mut AmplitudeWindow) {
 /// differ only as the screen does: a window with both sides culled gives
 /// no unlock beat error on a lever, and the sides are judged against the
 /// escapement's own reference (#1788). A log read for the same
-/// escapement is left as it was.
+/// escapement is left as it was. The edges stay as the other escapement
+/// found them until the sound is read again: a co-axial's drop edge is
+/// found by its own rule ([`drop_edge`], #4110).
 pub fn kept_for(wins: &mut [AmplitudeWindow], escapement: crate::escapement::Escapement) {
     screen_unlock_beat_error(wins, escapement);
 }
