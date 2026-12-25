@@ -1432,6 +1432,74 @@ fn a_failed_read_says_so_and_is_tried_again() {
     DETAILS.with(|d| *d.borrow_mut() = None);
 }
 
+/// A still stand unplugged with Details on: once a read fails, the ports
+/// are listed again, and the pane says "Not connected", not "Still" beside
+/// a read that says it isn't there (#3661). One still listed stays.
+#[test]
+fn a_still_stand_whose_read_fails_is_looked_for() {
+    use super::position_card::StandDoing;
+    fn unplugged(_: &StandId) -> Result<Details, String> {
+        Err("it isn't there".into())
+    }
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    still_stand(&mut app);
+    app.stands.details_open = true;
+    let look = |app: &mut TimegrapherApp, read, at: f64, gone: bool| {
+        DETAILS.with(|d| *d.borrow_mut() = Some(read));
+        app.stands.lister = match gone {
+            true => |_| Vec::new(),
+            false => |_| crate::app::stand_row::tests::two_found().stands,
+        };
+        for _ in 0..2 {
+            frame_at(app, &ctx, Some(at), Vec::new());
+        }
+        app.bench.test.stand_watch = Default::default();
+        app.follow_stand_watch();
+        frame_at(app, &ctx, Some(at), Vec::new()).0
+    };
+    let texts = look(&mut app, sim_read, 10.0, true);
+    assert!(has(&texts, STILL), "read, so not looked for: {texts:?}");
+    let texts = look(&mut app, unplugged, 20.0, false);
+    assert!(has(&texts, STILL), "still listed: {texts:?}");
+    // A test has its own rules for a stand gone.
+    let on = crate::reserve::Test::new(app.shown_position(), true, String::new(), 0.0);
+    app.bench.test.reserve = Some(on);
+    let texts = look(&mut app, unplugged, 25.0, true);
+    assert!(has(&texts, STILL), "in a test: {texts:?}");
+    app.bench.test.reserve = None;
+    let texts = look(&mut app, unplugged, 30.0, true);
+    assert_eq!(app.stand_doing(), Some(StandDoing::NotConnected));
+    assert!(has(&texts, NOT_CONNECTED), "{texts:?}");
+    assert!(!has(&texts, STILL), "{texts:?}");
+    DETAILS.with(|d| *d.borrow_mut() = None);
+}
+
+/// A stand the E-STOP holds at rest in a position the app knows has its
+/// angles on Should be; one whose position is lost has none (#3661).
+#[test]
+fn should_be_is_kept_through_an_e_stop_at_rest() {
+    DETAILS.with(|d| *d.borrow_mut() = Some(sim_read));
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    still_stand(&mut app);
+    app.stands.details_open = true;
+    if let Some((_, _, Some(pose))) = &mut app.stands.pane_pose {
+        (pose.tilt_deg, pose.rotation_deg) = (50.0, 51.0);
+    }
+    app.e_stop();
+    let shown = |app: &mut TimegrapherApp| {
+        frame(app, &ctx, Vec::new());
+        let (texts, _) = frame(app, &ctx, Vec::new());
+        ["+50°", "+51°", "Not known"].map(|w| has(&texts, w))
+    };
+    assert_eq!(shown(&mut app), [true, true, false]);
+    let id = app.station().stand.clone().unwrap();
+    app.stand_motion(&id).set_lost(true);
+    assert_eq!(shown(&mut app), [false, false, true]);
+    DETAILS.with(|d| *d.borrow_mut() = None);
+}
+
 /// The blue plates of lit values in `out`.
 fn lit_plates(ctx: &egui::Context, out: &egui::FullOutput) -> usize {
     let blue = theme::palette(ctx.style().visuals.dark_mode)

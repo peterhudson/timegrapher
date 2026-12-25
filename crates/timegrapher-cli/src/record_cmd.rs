@@ -266,13 +266,8 @@ fn place(o: &mut Options) -> Result<Placed, String> {
         ));
     }
     let lib = hold(&root)?;
-    let e = lib.find(&name).ok_or_else(|| {
-        format!(
-            "there is no watch called \"{}\" in {}: add it in the app, or give the session \
-             FOLDER",
-            name.trim(),
-            root.display()
-        )
+    let e = lib.named(&name).map_err(|e| {
+        format!("give the name of a watch in the app's Watches, or the session FOLDER: {e}")
     })?;
     let w = &e.watch;
     o.watch = Some(w.name.clone());
@@ -441,7 +436,7 @@ fn record_in(
     };
     write_take_manifest(&dir, pos, &set, Some("clock.csv"))?;
     let reserve = if o.power_reserve {
-        let (ending, test_bph) = ending.unwrap_or((power_reserve::Ending::ByHand, set.bph));
+        let (ending, test_bph) = ending.unwrap_or((power_reserve::Ending::ByHand, [set.bph; 2]));
         Some(reserve_results(
             &dir,
             &started,
@@ -649,14 +644,13 @@ fn resolved(
 }
 
 /// The take's station, its source, its sample rate, how a Power Reserve
-/// Test ended and the rate it read its beats at ([`StopWatch::ended`]),
+/// Test ended and the rates it read its beats at ([`StopWatch::ended`]),
 /// and whether `--stop-file` ended it early.
 type Captured = (Station, String, u32, Option<TestEnd>, bool);
 
-/// How a Power Reserve Test ended, and the rate it read its beats at:
-/// the rate given, else the one the watch was heard at last
-/// ([`power_reserve::TestRate`]).
-type TestEnd = (power_reserve::Ending, Option<u32>);
+/// How a Power Reserve Test ended, and the rates it read its hours and its
+/// runs at ([`power_reserve::TestRate`]).
+type TestEnd = (power_reserve::Ending, [Option<u32>; 2]);
 
 /// The take recorded through a station of core's ([`Station`]), as the
 /// app's benches will record: the input, the take's writer and clock log,
@@ -782,10 +776,10 @@ impl<'a> StopFile<'a> {
 struct StopWatch {
     live: LiveAnalyzer,
     next_s: f64,
-    /// Reads the beats at the test's one rate, each only once (#1892,
+    /// Reads the beats at the test's own rates, each only once (#1892,
     /// #2496).
     rate: power_reserve::TestRate,
-    /// The rate the test reads its beats at: the rate given, else as
+    /// The rate the test's hours are read at: the rate given, else as
     /// [`power_reserve::TestRate::hold`] holds it.
     bph: Option<u32>,
 }
@@ -824,20 +818,20 @@ impl StopWatch {
     }
 
     /// How the test ended when the recording did (by hand unless the
-    /// watch had stopped or the limit was reached), and the rate it read
-    /// its beats at: what its results are read at (#2543).
+    /// watch had stopped or the limit was reached), and the rates it read
+    /// its hours and its runs at: what its results are read at (#2543).
     fn ended(&mut self) -> TestEnd {
         let ending = self.ending().unwrap_or(power_reserve::Ending::ByHand);
-        (ending, self.bph)
+        (ending, [self.bph, self.rate.run_bph()])
     }
 }
 
 /// A Power Reserve Test's results from its take `dir`, read from the
 /// sound as `session` reads it, on the take's clock log: the stop, the run
 /// time and each hour. `bph` is the rate given (`None` on Auto) and
-/// `test_bph` the rate the test read its beats at
-/// ([`power_reserve::TestRate`]): the run and its hours are read at it,
-/// as the live check and the app read them (#2543). It ended as `ending`
+/// `test_bph` and `run_bph` the rates the test read its hours and its runs
+/// at ([`power_reserve::TestRate`]): both are read at them again, as the
+/// live check and the app read them (#2543). It ended as `ending`
 /// says, as decided while it listened, unless the take read at its own
 /// rate contradicts a stop ([`power_reserve::of_test`], #2502). The take
 /// is opened as `session` opens it, with the calibre's row and for the
@@ -846,7 +840,7 @@ fn reserve_results(
     dir: &Path,
     started: &str,
     pos: Position,
-    (set, test_bph): (&Settings, Option<u32>),
+    (set, [test_bph, run_bph]): (&Settings, [Option<u32>; 2]),
     ending: power_reserve::Ending,
 ) -> Result<power_reserve::Results, String> {
     // Opened as every command opens a take (core's `TakeContext::open` on
@@ -890,6 +884,7 @@ fn reserve_results(
     };
     power_reserve::of_test(
         at_rate,
+        run_bph,
         &own,
         ctx.clock.as_ref(),
         &ctx.breaks,
@@ -2130,7 +2125,7 @@ mod tests {
             &dir,
             "2026-10-27T18:00:00Z",
             Position::parse("DU").unwrap(),
-            (&reserve_set(Some(28800)), Some(28800)),
+            (&reserve_set(Some(28800)), [Some(28800); 2]),
             power_reserve::Ending::ByHand,
         )
         .unwrap();
@@ -2153,7 +2148,7 @@ mod tests {
             &dir,
             "2026-10-27T18:00:00Z",
             Position::parse("DU").unwrap(),
-            (&reserve_set(Some(28800)), Some(28800)),
+            (&reserve_set(Some(28800)), [Some(28800); 2]),
             power_reserve::Ending::ByHand,
         )
         .unwrap();
@@ -2807,7 +2802,7 @@ mod tests {
             dir,
             "2026-11-28T09:00:00Z",
             du,
-            (&reserve_set(None), None),
+            (&reserve_set(None), [None; 2]),
             ending,
         )
         .unwrap()

@@ -196,11 +196,17 @@ impl TimegrapherApp {
     /// The line under the name: the stand turning the watch, or holding
     /// it once Set Up has matched it (Walter 254 on #3290); with no
     /// stand, typed angles' angles (Hugh 180), else none. Never held over
-    /// an opened take's position, which isn't the stand's (#3560).
+    /// an opened take's position, which isn't the stand's (#3560), by the
+    /// E-STOP or not, nor while the app asks whether the stand matches its
+    /// drawing (#3992).
     pub(super) fn position_sub_line(&self) -> Option<String> {
         let doing = self.stand_doing();
         let opened = self.opened_position() || self.bench.recording.batch.is_some();
-        let elsewhere = doing == Some(StandDoing::Held) && opened;
+        let elsewhere = match doing {
+            Some(StandDoing::Held) => opened || self.stand_asks(),
+            Some(StandDoing::EStopped) => opened,
+            _ => false,
+        };
         if let Some(doing) = doing.filter(|_| !elsewhere) {
             match doing {
                 StandDoing::EStopped => Some(e_stop::HELD_LINE.into()),
@@ -371,7 +377,7 @@ impl TimegrapherApp {
         });
         // A 45° stop on show keeps the card at 10 until it is left.
         if switched && (ten || !held) {
-            self.bench.test.ten_positions = ten;
+            self.set_own_ten(ten);
             self.bench.test.cursor = None;
             self.note_settings();
         }

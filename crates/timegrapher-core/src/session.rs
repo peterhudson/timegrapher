@@ -16,7 +16,7 @@
 use crate::amplitude::AmplitudeWindow;
 use crate::beats::Beat;
 use crate::breaks::Break;
-use crate::clean::Cuts;
+use crate::clean::{counted, Cuts};
 use crate::clock::ClockFit;
 use crate::dsp::percentile;
 use crate::dsp::{mean_of, median_of};
@@ -911,16 +911,17 @@ pub fn unlock_inconsistent(wins: &[&AmplitudeWindow], turned: bool) -> bool {
     crate::confidence::unlock_inconsistent(&v)
 }
 
-/// The 2 s cells of the take's one tiling on true time (#636), from 0 to
-/// `duration_t`, that a stretch from `from_t` to `to_t` (true time) takes
-/// in by the rule its windows are taken in by (middle inside, half-open)
-/// and that are clear of every hole: with nothing culled, every one holds
-/// a window. The nominal count each window figure's coverage is read
-/// against.
-pub fn window_cells(holes: &Cuts, duration_t: f64, part: f64, from_t: f64, to_t: f64) -> usize {
-    crate::clean::nominal_windows(0.0, duration_t, part, part)
-        .filter(|&(a, b)| window_span_in(a, b, from_t, to_t))
-        .filter(|&(a, b)| holes.clear(a, b))
+/// The 2 s cells, laid from the sound's start to `duration_s` as the
+/// measured windows are, that a stretch from `from_s` to `to_s` takes in
+/// by the rule its windows are taken in by ([`stretch_windows`]): middle
+/// inside, half-open, on the sound's own clock, and clear of every hole.
+/// With nothing culled, every one holds a window. The nominal count each
+/// window figure's coverage is read against; counted on true time, a
+/// window on the stretch's edge was used but not possible (#3938).
+pub fn window_cells(holes: &Cuts, duration_s: f64, part: f64, from_s: f64, to_s: f64) -> usize {
+    crate::clean::nominal_windows(0.0, duration_s, part, part)
+        .filter(|&(a, b)| window_span_in(a, b, from_s, to_s))
+        .filter(|&(a, b)| holes.clear(holes.true_time(a), holes.true_time(b)))
         .count()
 }
 
@@ -1314,17 +1315,16 @@ pub(crate) fn measure_reading_joined(
     };
     let part = window_part_s(&log.amplitude_windows);
     let windows = scatter_windows(&holes, &beats, log.bph, from_t, to_t, part);
-    let rates: Vec<f64> = windows.iter().map(|w| w.fit.rate_s_per_day).collect();
-    let rate_samples: Vec<twostate::Sample> = holes
-        .windows(
-            &beats,
-            log.bph,
-            from_t,
-            to_t,
-            RATE_WINDOW_S,
-            RATE_WINDOW_S,
-            part,
-        )
+    let every_10_s = holes.windows(
+        &beats,
+        log.bph,
+        from_t,
+        to_t,
+        RATE_WINDOW_S,
+        RATE_WINDOW_S,
+        part,
+    );
+    let rate_samples: Vec<twostate::Sample> = counted(every_10_s, &beats)
         .iter()
         .map(|w| twostate::Sample {
             start_s: w.start_s,
@@ -1342,7 +1342,7 @@ pub(crate) fn measure_reading_joined(
         turned,
         figures,
     } = stretch_fits(&beats, Some(log.bph), &cuts, &amp);
-    let cells = window_cells(&holes, holes.true_time(log.duration_s), part, from_t, to_t);
+    let cells = window_cells(&holes, log.duration_s, part, from_s, to_s);
     let figures = floor_figures(figures, &amp, cells);
     let amps: Vec<f64> = amp.iter().filter_map(|w| w.mean()).collect();
     // On true time, as the rate samples are, so a pause is a hole in the
@@ -1380,6 +1380,8 @@ pub(crate) fn measure_reading_joined(
         .count();
     let listened_s = to_s - from_s - masked_s;
     let judged = judged_scatter(log, &holes, (from_s, to_s), (from_t, to_t), &windows);
+    let windows = counted(windows, &beats);
+    let rates: Vec<f64> = windows.iter().map(|w| w.fit.rate_s_per_day).collect();
     let jitter_us = judged.jitter_us;
     // Where regularity is not judged, the beats' averaged sound (outside
     // the masks) says whether a watch is heard.
@@ -1486,7 +1488,8 @@ pub(crate) fn measure_reading_joined(
                 .into_iter()
                 .flat_map(|(a, b)| {
                     let near = pool_cuts.beats(&log.beats[stretch_beats(&log.beats, a, b)]);
-                    scatter_windows(&pool_cuts, &near, log.bph, map(a), map(b), part)
+                    let w = scatter_windows(&pool_cuts, &near, log.bph, map(a), map(b), part);
+                    counted(w, &near)
                 })
                 .collect()
         },
@@ -3036,10 +3039,10 @@ fn reading_coverage(
     });
     let amp_total = window_cells(
         holes,
-        holes.true_time(log.duration_s),
+        log.duration_s,
         window_part_s(&log.amplitude_windows),
-        holes.true_time(from),
-        holes.true_time(to),
+        from,
+        to,
     );
     FigureCoverage {
         rate: Coverage {
@@ -3350,11 +3353,12 @@ mod reading_coverage_tests {
         assert_eq!(m.coverage.rate.windows_in_span, 11);
     }
 
-    /// The cells a stretch takes in are counted on true time (#636): on a
-    /// sound card well off true time, its ends read on the audio's own
-    /// clock would take in another number of cells.
+    /// The cells a stretch takes in are counted on the sound's own clock,
+    /// where the windows are laid (#3938): on a sound card well off true
+    /// time, its ends on true time would take in another number of cells,
+    /// one of which no window could fill.
     #[test]
-    fn coverage_counts_cells_on_true_time() {
+    fn coverage_counts_cells_on_the_sounds_own_clock() {
         let log = log();
         let k = 1.0 + 0.005;
         let pairs: Vec<(f64, f64)> = (0..=6)
@@ -3373,11 +3377,191 @@ mod reading_coverage_tests {
         };
         assert_ne!(
             cells(from, to),
-            cells(10.0, 40.0),
+            cells(10.0, 40.9),
             "the test needs ends that differ"
         );
-        let m = measure(&log, Some(&clock), 10.0, 40.9);
-        assert_eq!(m.coverage.amplitude.windows_in_span, cells(from, to));
+        let c = measure(&log, Some(&clock), 10.0, 40.9).coverage.amplitude;
+        assert_eq!((c.windows_used, c.windows_in_span), (15, 15));
+    }
+
+    /// The clock of a sound card `ppm` slow, over [`log`]'s minute.
+    fn off_by(ppm: f64) -> ClockFit {
+        let at = |t: f64| (t, 1.79e9 + t * (1.0 + ppm * 1e-6));
+        let pairs: Vec<_> = (0..=6).map(|i| at(f64::from(i) * 10.0)).collect();
+        ClockFit::new(&pairs).unwrap()
+    }
+
+    /// Whatever the sound card's error, a stretch uses no more windows than
+    /// it could hold, a window with its middle on the edge where two
+    /// stretches meet counts in one of them, and a mask or a pause takes the
+    /// same windows from both counts (#3938): with every window read, all of
+    /// them are used.
+    #[test]
+    fn every_window_read_is_used_of_as_many_whatever_the_clock() {
+        let log = log();
+        for ppm in [-200.0, -20.0, 0.0, 20.0, 200.0] {
+            let clock = off_by(ppm);
+            let paused = Break {
+                audio_s: 27.0,
+                gap_s: 60.0,
+            };
+            for (breaks, masked) in [
+                (vec![], vec![]),
+                (vec![], vec![(24.0, 31.0)]),
+                (vec![paused], vec![]),
+            ] {
+                let used = |from, to| {
+                    let m = measure_masked(&log, Some(&clock), &breaks, &masked, from, to);
+                    let c = m.coverage.amplitude;
+                    let at = format!("{from} to {to} at {ppm} ppm, {breaks:?} {masked:?}");
+                    assert_eq!(c.windows_used, c.windows_in_span, "{at}");
+                    c.windows_used
+                };
+                for meet in [21.0, 22.0, 33.0, 40.0] {
+                    let parts = used(11.0, meet) + used(meet, 51.0);
+                    assert_eq!(parts, used(11.0, 51.0), "met at {meet}, {ppm} ppm");
+                }
+            }
+        }
+    }
+
+    /// One window read of eleven gives no amplitude and no unlock beat
+    /// error, whichever way the sound card is off (#3938): at 20 ppm slow it
+    /// was counted as one of ten and shown.
+    #[test]
+    fn the_floor_on_the_windows_read_does_not_move_with_the_clock() {
+        let mut log = log();
+        for (i, w) in log.amplitude_windows.iter_mut().enumerate() {
+            if i != 8 {
+                (w.even_deg, w.odd_deg, w.beat_error_unlock_ms) = (None, None, None);
+            }
+        }
+        for ppm in [-20.0, 0.0, 20.0] {
+            let m = measure(&log, Some(&off_by(ppm)), 11.0, 32.0);
+            let c = m.coverage.amplitude;
+            assert_eq!((c.windows_used, c.windows_in_span), (1, 11), "{ppm} ppm");
+            assert_eq!(m.amplitude_deg, None, "{ppm} ppm");
+            assert_eq!(m.beat_error_unlock_ms, None, "{ppm} ppm");
+        }
+    }
+
+    /// A watch exactly on its rate, some of its beats not heard and the
+    /// ones after them 3 ms late, under the jump rule: no 10 s window is
+    /// read across more than 1 s with no good beat, wherever that lies on
+    /// the 2 s grid, so the spread stays the watch's (#3936). Beats that
+    /// time badly in the gap don't bridge it, and a gap of a second or
+    /// less is read across. The windows not read are sound listened to, so
+    /// they still count as possible, as at a listed break they don't.
+    #[test]
+    fn no_rate_window_is_read_across_a_count_gap() {
+        let whole = log();
+        // Its beats, the last before and the first after: inside a 2 s
+        // part, over the edge of one, over the start of a 10 s window.
+        for (last, first) in [(162, 172), (188, 198), (156, 166), (162, 169), (188, 195)] {
+            for bridged in [false, true] {
+                let mut log = whole.clone();
+                if bridged {
+                    for b in &mut log.beats[last + 1..first] {
+                        b.quality = crate::beats::JUMP_QUALITY;
+                    }
+                } else {
+                    log.beats.drain(last + 1..first);
+                }
+                for b in log.beats.iter_mut().filter(|b| b.index >= first as i64) {
+                    b.time += 0.003;
+                }
+                let across = first - last > 7;
+                let m = measure(&log, None, 0.0, 60.0);
+                let c = m.coverage.rate;
+                let at = format!("beats {last} to {first}, {bridged}: {c:?}");
+                assert_eq!(c.windows_in_span, 11, "{at}");
+                assert_eq!(c.windows_used < 11, across, "{at}");
+                let p05 = m.rate_p05.expect("a spread");
+                assert_eq!(p05.abs() < 0.01, across, "{p05} s/d, {at}");
+                if across {
+                    let cut = Break {
+                        audio_s: log.beats[last].time + 0.5,
+                        gap_s: 0.0,
+                    };
+                    let c = measure_masked(&log, None, &[cut], &[], 0.0, 60.0);
+                    let c = c.coverage.rate;
+                    assert_eq!(c.windows_used, c.windows_in_span, "{at}, cut: {c:?}");
+                }
+            }
+        }
+    }
+
+    /// Every `step_s` from `from_s` on, 1.2 s of `log`'s beats go and those
+    /// after them are 3 ms later.
+    fn jump_every(log: &mut BeatLog, from_s: f64, step_s: f64) {
+        let times = (0..).map(|i| from_s + step_s * i as f64);
+        for from_s in times.take_while(|&t| t < log.duration_s) {
+            log.beats
+                .retain(|b| !(from_s..from_s + 1.2).contains(&b.time));
+            for b in log.beats.iter_mut().filter(|b| b.time > from_s) {
+                b.time += 0.003;
+            }
+        }
+    }
+
+    /// The noise a short reading borrows for its rate's ± is the watch's:
+    /// windows over count gaps elsewhere in the take, which read the jumps
+    /// there as rate, are not borrowed (#3936, Vernon 406).
+    #[test]
+    fn a_reading_borrows_no_window_over_a_count_gap() {
+        let mut log = long_log(30);
+        for b in &mut log.beats {
+            b.time += 1e-4 * (0.63 * b.time).sin();
+        }
+        let se = |log: &BeatLog| {
+            let c = measure(log, None, 26.0, 64.0).confidence;
+            c.and_then(|c| c.rate.se).expect("a ±")
+        };
+        let steady = se(&log);
+        jump_every(&mut log, 64.5, 16.0);
+        let gaps = se(&log);
+        assert!(gaps < 2.0 * steady, "{gaps}, {steady} s/d");
+    }
+
+    /// The 10 s rate readings of Distributions and Steadiness are read
+    /// across no count gap either (#3936, Vernon 406).
+    #[test]
+    fn steadiness_reads_no_rate_across_a_count_gap() {
+        let mut log = log();
+        jump_every(&mut log, 24.5, 40.0);
+        let read = crate::steadiness::rate_windows(&log, None, &[], 10.0);
+        let starts: Vec<f64> = read.iter().map(|w| w.start_s).collect();
+        assert_eq!(starts, [0.0, 10.0, 30.0, 40.0, 50.0]);
+    }
+
+    /// A steady watch whose beats jump 3 ms across a gap every 40 s runs at
+    /// one rate, not two: the windows over the gaps, which would read 26 s/d
+    /// slow, are no level of it (#3936, Vernon 412).
+    #[test]
+    fn windows_over_count_gaps_are_no_second_rate_level() {
+        let mut log = long_log(12);
+        jump_every(&mut log, 24.5, 40.0);
+        let states = measure(&log, None, 0.0, 720.0).rate_states;
+        assert!(states.fitted && !states.two_levels, "{states:?}");
+    }
+
+    /// A 10 s reading with a gap in it gives no rate, as no 10 s run of
+    /// beats is there to fit, and says none of its windows gave one; the
+    /// watch is still heard, so its amplitude stands. One with 10 s clear
+    /// on one side of the gap keeps its rate (#3936).
+    #[test]
+    fn a_reading_too_short_to_clear_a_count_gap_keeps_its_amplitude() {
+        let mut log = log();
+        log.beats.retain(|b| !(36..45).contains(&b.index));
+        let short = measure(&log, None, 0.0, 10.0);
+        assert!(short.watch_heard);
+        let c = short.coverage.rate;
+        assert_eq!((c.windows_used, c.windows_in_span), (0, 1));
+        assert_eq!((short.rate_s_per_day, short.rate_p05), (None, None));
+        assert!(short.amplitude_deg.is_some());
+        let long = measure(&log, None, 0.0, 17.0);
+        assert!(long.rate_s_per_day.expect("a rate").abs() < 0.01);
+        assert!(long.amplitude_deg.is_some() && long.beat_error_ms.is_some());
     }
 
     #[test]

@@ -55,6 +55,16 @@ pub const RUN_BEATS_KEPT: usize =
 /// no position the cycle names (Hugh 167 on #3114).
 const CYCLE_LOST: &str = "no named position, where the stand stopped turning it";
 
+/// What an ended run was read on, to read it again where that changes
+/// (#4058): the settings on show and the stretches masked by hand.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReadOn {
+    pub lift_deg: f64,
+    pub bph: Option<u32>,
+    pub escapement: timegrapher_core::escapement::Escapement,
+    pub masked: Vec<(f64, f64)>,
+}
+
 /// A test under way or finished.
 #[derive(Debug, Clone)]
 pub struct Test {
@@ -70,7 +80,7 @@ pub struct Test {
     pub heard: Heard,
     /// Reads the beats since it began, each only once (#1892).
     hearing: power_reserve::Hearing,
-    /// Picks the one rate it reads at ([`Test::bph`], #2496).
+    /// Picks the rates it reads at ([`Test::bph`], [`Test::run_beat_s`]).
     rate: power_reserve::TestRate,
     /// The session's audio seconds when last looked at.
     pub now_s: f64,
@@ -78,6 +88,10 @@ pub struct Test {
     pub ending: Option<Ending>,
     /// Its results, once it has ended and the stop was found.
     pub results: Option<Results>,
+    /// What they were read on; none yet for an opened take's.
+    pub read_on: Option<ReadOn>,
+    /// Read again and not yet in its take.
+    pub owed: bool,
     /// While it runs, its hours so far, the newest still filling.
     pub so_far: Vec<power_reserve::Hour>,
     /// How many of those hours no later round can change, for a run
@@ -92,10 +106,11 @@ pub struct Test {
     /// failed (the disk full, say): the take, and when the write last
     /// failed, tried again a minute later (#1380).
     pub unwritten: Option<(PathBuf, std::time::Instant)>,
-    /// The beat rate it reads at, as [`power_reserve::TestRate::hold`]
-    /// holds it from the session's locks ([`Test::hold_bph`]): its stop
-    /// and hours are read at it after an automatic rate lets go (#1394)
-    /// or locks on noise (#1617, #2496).
+    /// The beat rate its hours are read at, as
+    /// [`power_reserve::TestRate::hold`] holds it from the session's locks
+    /// ([`Test::hold_bph`]), after an automatic rate lets go (#1394) or
+    /// locks on noise (#1617, #2496) too. Its stop is read at
+    /// [`Test::run_beat_s`].
     pub bph: Option<u32>,
     /// Its take's hours since full wind at its start, fixed when it
     /// began: a stop found later lets the watch's wind go, never the
@@ -133,6 +148,8 @@ impl Test {
             now_s: began_s,
             ending: None,
             results: None,
+            read_on: None,
+            owed: false,
             so_far: Vec::new(),
             settled: None,
             saved: None,
@@ -177,6 +194,23 @@ impl Test {
     pub fn hold_bph(&mut self, beats: &[Beat], lock: Option<u32>) -> Option<u32> {
         let from = beats.partition_point(|b| b.time < self.began_s);
         self.rate.hold(&mut self.bph, lock, &beats[from..]).0
+    }
+
+    /// One beat, seconds, at the rate its runs are read at
+    /// ([`power_reserve::TestRate::run_bph`]): what [`Test::update`] takes.
+    pub fn run_beat_s(&self) -> f64 {
+        power_reserve::beat_s(self.rate.run_bph().or(self.bph))
+    }
+
+    /// The ended run's beats at another beat rate, `bph`, in the session's
+    /// `beats` with no sound in the stretches `lost`: its results are then
+    /// those of [`Test::finish`] again.
+    pub fn read_at(&mut self, beats: &[Beat], bph: Option<u32>, lost: &[(f64, f64)]) {
+        self.bph = bph;
+        self.hearing = power_reserve::Hearing::default();
+        self.hearing.without(lost);
+        let from = beats.partition_point(|b| b.time < self.began_s);
+        self.heard = (self.hearing).update(&beats[from..], power_reserve::beat_s(bph));
     }
 
     /// End it by hand.
@@ -304,9 +338,14 @@ pub fn pane_first(
         return;
     };
     let pal = theme::pal(ui);
-    // One line, its height fixed, so nothing under it moves as it changes.
-    let line = run_title(t);
-    ui.add(egui::Label::new(theme::caption(&line).color(pal.text)).truncate());
+    // While it runs one line, its height fixed, so nothing under it moves
+    // as it changes; ended, whole, on two where the pane is narrow.
+    let line = egui::Label::new(theme::caption(&run_title(t)).color(pal.text));
+    ui.add(if t.running() {
+        line.truncate()
+    } else {
+        line.wrap()
+    });
     if let Some(chip) = t.results.as_ref().and_then(|r| r.source.chip()) {
         let full = t.results.as_ref().and_then(|r| r.source.text());
         let why: Vec<String> = full.map(|w| format!("{w}.")).into_iter().collect();
@@ -366,13 +405,16 @@ pub fn run_down_pane(
 
 /// The run's title line (#1528): while it runs, the run so far and how
 /// the beats stand ("4 h 12 min · Running"); once it ends, core's
-/// [`power_reserve::title`] ("Ran 9 h 46 min · No beat heard"). Either
+/// [`power_reserve::title`] ("Ran 9 h 46 min · No beat heard"). A later
+/// step's counts from the plan's wind, and says so. Either
 /// says what the hours under it are the mean of
 /// ([`power_reserve::rounds::titled`], #3430).
 pub(crate) fn run_title(t: &Test) -> String {
     let hours = t.results.as_ref().map_or(&t.so_far, |r| &r.hours);
     let over = t.mean_over().filter(|_| !hours.is_empty());
-    power_reserve::rounds::titled(run_words(t), over)
+    let wind_s = t.results.as_ref().map_or(t.wind_s, |r| r.wind_s);
+    let line = power_reserve::from_wind(run_words(t), wind_s);
+    power_reserve::rounds::titled(line, over)
 }
 
 fn run_words(t: &Test) -> String {

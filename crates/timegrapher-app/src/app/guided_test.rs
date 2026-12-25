@@ -63,6 +63,8 @@ pub(super) struct GuidedTest {
     /// A take that is no saved Positions Test, being read to compare
     /// with (#1851).
     pub(super) compare_take: Option<compare_take::Reading>,
+    /// The take `guided_earlier` was read from, and what it was read on.
+    pub(super) compare_read: Option<(PathBuf, compare_take::Basis)>,
     /// What `guided_choices` was found for: the watch, the Wind setting,
     /// the minute and the watch's takes folder. Any of them otherwise, it
     /// is searched for again, so a test passing the 12 hour mark, or a
@@ -166,6 +168,7 @@ impl Default for GuidedTest {
             guided_choices: Vec::new(),
             guided_earlier_file: false,
             compare_take: None,
+            compare_read: None,
             guided_earlier_for: None,
             guided_after: false,
             test_ready: None,

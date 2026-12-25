@@ -73,7 +73,7 @@ mod keeping;
 mod kept_analysis;
 mod unsaved;
 mod watches_view;
-use unsaved::{kept_sounds, move_kept, KeptSound};
+use unsaved::{kept_sounds, move_kept, take_name, KeptSound};
 mod library_folder;
 mod listen_card;
 mod revision;
@@ -106,6 +106,7 @@ mod power_reserve_pane;
 mod readings_strip;
 mod readouts;
 mod recording;
+mod reserve_again;
 mod reserve_cycle;
 mod result_keys;
 mod results;
@@ -1634,6 +1635,15 @@ pub struct TimegrapherApp {
     updates: crate::update::Updates,
     /// What an earlier run left unsaved, and its crash (#3685).
     last_run: unsaved::LastRun,
+    /// The app's own settings file ([`crate::settings_file`]).
+    settings_file: Option<PathBuf>,
+    /// The Watches folder and the count of stations at the last frame,
+    /// and whether Settings was open.
+    settings_were: Option<(Option<PathBuf>, usize, bool)>,
+    /// What became of settings that couldn't be read, till OK is pressed.
+    settings_unread: Option<String>,
+    /// Why the last save of the settings failed, till one works (#4057).
+    settings_unsaved: Option<String>,
     update_dialog: Option<dialogs::UpdateDialog>,
     /// Look for a newer release each time the app starts.
     check_at_start: bool,
@@ -1708,6 +1718,9 @@ pub struct TimegrapherApp {
     theme: egui::ThemePreference,
 
     message: Option<(String, bool)>,
+    /// The tab whose bench said the message; None for the app's own
+    /// ([`Self::message_here`]).
+    message_from: Option<tabs::TabOf>,
     /// The last message saying a stand stopped what listened
     /// ([`Self::stand_error`]).
     stand_said: Option<String>,
@@ -1744,6 +1757,15 @@ pub struct TimegrapherApp {
 }
 
 impl TimegrapherApp {
+    /// The app on the settings `kept`, saying so where they couldn't be
+    /// read.
+    pub fn opened(file: Option<PathBuf>, kept: crate::settings_file::Opened) -> Self {
+        let mut app = Self::new(file, kept.settings);
+        app.settings_file = kept.file;
+        app.settings_unread = kept.said;
+        app
+    }
+
     pub fn new(file: Option<PathBuf>, saved: Option<Settings>) -> Self {
         // No device is touched at launch: see `devices_listed`.
         // A take in Watches is opened by its name there, however it was given.
@@ -1797,7 +1819,7 @@ impl TimegrapherApp {
             folded: self.watches_view.folded.iter().cloned().collect(),
             theme: self.theme,
             positions_settle_s: self.plan_timings().0,
-            ten_positions: self.bench.test.ten_positions,
+            ten_positions: self.own_ten(),
             reserve_positions: reserve_cycle::kept(&self.bench.test.reserve_positions),
             test_positions: (self.bench.test.test_positions != RunDownPositions::CycleSix)
                 .then(|| self.bench.test.test_positions.clone()),
@@ -1950,6 +1972,10 @@ impl TimegrapherApp {
             report: ReportDialog::default(),
             updates: Default::default(),
             last_run: Default::default(),
+            settings_file: None,
+            settings_were: None,
+            settings_unread: None,
+            settings_unsaved: None,
             update_dialog: None,
             check_at_start: true,
             keep_awake: true,
@@ -1985,6 +2011,7 @@ impl TimegrapherApp {
             agc_on: Vec::new(),
             usb_whine_on: Vec::new(),
             message: None,
+            message_from: None,
             stand_said: None,
         };
         if let Some(f) = file {
@@ -3171,13 +3198,24 @@ impl TimegrapherApp {
         if self.library_moving.is_none() && self.quit_asks_about_plans(ctx) {
             return;
         }
-        // Closing the window on a take recording into its folder: Stop,
-        // which saves the last seconds, then close once that is written.
-        // Nothing is unsaved then, so nothing is asked, unless that save
-        // failed (#3897).
+        // Changes on the other tabs are asked about before a take recording
+        // into its folder is stopped, so Cancel leaves it going (#4091).
         if ctx.input(|i| i.viewport().close_requested())
             && self.library_moving.is_none()
             && self.streams()
+            && self.quit_asks(ctx)
+        {
+            return;
+        }
+        // Closing the window on a take recording into its folder: Stop,
+        // which saves the last seconds, then close once that is written.
+        // Nothing is unsaved then, so nothing is asked, unless that save
+        // failed (#3897). One already told to quit without its save isn't
+        // saved here again: that would fail, and hold the window open.
+        if ctx.input(|i| i.viewport().close_requested())
+            && self.library_moving.is_none()
+            && self.streams()
+            && self.bench.keeping.quit_answered != Some(true)
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.stop_listening();
@@ -3199,15 +3237,28 @@ impl TimegrapherApp {
                     .into(),
             );
         }
-        // Closing the window with unsaved sound asks first.
-        if ctx.input(|i| i.viewport().close_requested())
-            && self.bench.keeping.saving.is_none()
-            && !self.may_close
-            && self.needs_save_confirmation()
-        {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.confirm = Some(Confirm::Quit);
+        // Closing the window with unsaved sound, or changes on any tab, asks
+        // first.
+        if ctx.input(|i| i.viewport().close_requested()) && self.bench.keeping.saving.is_none() {
+            self.quit_asks(ctx);
         }
+    }
+
+    /// The window's close asked for: whether it is held for a question. What
+    /// a Quit called off was told no longer counts.
+    fn quit_asks(&mut self, ctx: &egui::Context) -> bool {
+        if self.may_close {
+            return false;
+        }
+        self.bench.keeping.quit_answered = None;
+        for b in &mut self.hidden {
+            b.keeping.quit_answered = None;
+        }
+        let asks = self.quit_asks_next();
+        if asks {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+        asks
     }
 }
 
@@ -3219,7 +3270,7 @@ impl eframe::App for TimegrapherApp {
         self.catch_esc(raw_input);
     }
 
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         crate::frame_built();
         let esc = self.e_stop_if_pressed();
         let was_working = self.repaint_every().is_some();
@@ -3278,6 +3329,8 @@ impl eframe::App for TimegrapherApp {
         self.delete_plan_dialog(ctx);
         self.open_ask_dialog(ctx);
         self.setup_sheet_dialog(ctx);
+        // After it: Return pressing OK here is not Done there.
+        self.settings_unread_dialog(ctx);
         self.take_ask_dialog(ctx);
         self.take_note_dialog(ctx);
         self.move_when_read();
@@ -3286,13 +3339,18 @@ impl eframe::App for TimegrapherApp {
         self.take_over_library(ctx);
         self.report_ui(ctx);
         self.report_save_asked();
+        self.save_settings_that_cannot_wait(frame.storage_mut());
         self.e_stop_over_the_frame(esc);
         theme::popups_above_dialogs(ctx);
         self.draw_again(ctx, was_working);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        crate::settings::store(storage, &self.settings());
+        let (s, file) = (self.settings(), self.settings_file.as_deref());
+        self.settings_unsaved = crate::settings_file::save(storage, file, &s).err();
+        if let Some(e) = &self.settings_unsaved {
+            applog::error(&format!("The settings couldn't be saved: {e}"));
+        }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -3300,11 +3358,13 @@ impl eframe::App for TimegrapherApp {
         // long take takes time to save. Set Up's and Find Pairs' are
         // waited for after (#3587).
         let ending = self.stop_stands_to_quit();
-        // Benches not on show were never asked about at Close: each keeps
-        // its unsaved sound for the next start to offer back (#1862).
+        // What a bench not on show holds goes only by its own answer at Close
+        // (#4091), else it is kept for the next start to offer back (#1862).
         let shown = self.shown_at;
         for i in (0..self.bench_count()).filter(|&i| i != shown) {
-            self.with_bench(i, |a| a.bench_exit(false));
+            self.with_bench(i, |a| {
+                a.bench_exit(a.may_close && a.bench.keeping.quit_answered == Some(true));
+            });
         }
         self.bench_exit(self.may_close);
         Self::wait_for_stands(&ending, e_stop::QUIT_WAIT);

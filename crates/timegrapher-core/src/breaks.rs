@@ -154,10 +154,10 @@ pub fn offset_s(at: SystemTime, end_s: f64) -> f64 {
 /// come and the offset is back down by then.
 pub const HOLD_S: f64 = 5.0;
 
-/// After a rise of more than [`HOLD_S`], the late sound is still coming
-/// while the offset fell by more than [`CATCH_UP_S`] over the last this
-/// many seconds of held sound: long enough that input coming in lumps
-/// doesn't look settled between two of them (#3839).
+/// After a rise, the late sound is still coming while the offset fell by
+/// more than [`CATCH_UP_S`] over the last this many seconds of held sound:
+/// long enough that input coming in lumps doesn't look settled between two
+/// of them (#3839).
 pub const CATCH_UP_SPAN_S: f64 = 1.0;
 
 /// See [`CATCH_UP_SPAN_S`], seconds: above a block's ordinary jitter.
@@ -180,7 +180,9 @@ pub const CATCH_UP_S: f64 = 0.1;
 /// slept) an input can have kept more sound than that, so the hold goes on
 /// while the late sound is still coming ([`CATCH_UP_SPAN_S`]). What the
 /// last blocks keep is then the time lost, a break from [`MIN_GAP_S`] up,
-/// however much sound came late before them (#3839).
+/// however much sound came late before them (#3839). A shorter rise is
+/// held on in the same way only while the blocks keep [`MIN_GAP_S`] or
+/// more of it: that much may be late or lost (#3841, #4039).
 ///
 /// When the first late block rose more than the gap, the blocks that cover
 /// the excess are a backlog of sound from before the gap that came late
@@ -192,8 +194,12 @@ pub const CATCH_UP_S: f64 = 0.1;
 pub struct GapWatch {
     rate: f64,
     frames: u64,
-    /// The offset at the clock log's last line, and that block's arrival.
+    /// The offset at the clock log's last line, and the arrival of the
+    /// block it was taken at.
     line: Option<(f64, SystemTime)>,
+    /// The lowest offset let through since that line: the next line's, as
+    /// the recorder logs its least late block (#3923).
+    low: f64,
     /// What is held back after a rise, in stream order (#1048).
     held: Vec<Held>,
     /// A [`Live::Glitch`] given back, with no block since: another before
@@ -204,6 +210,8 @@ pub struct GapWatch {
     /// then the line before the drop stays, so a rise that comes with the
     /// drop (a suspend) is still judged (#1051).
     relog: bool,
+    /// When the last block let through came.
+    let_at: Option<SystemTime>,
 }
 
 /// What [`GapWatch`] holds back after a rise, in stream order: a block,
@@ -236,15 +244,34 @@ impl Held {
     }
 }
 
+/// Whether late sound is still coming at the last block held
+/// ([`CATCH_UP_SPAN_S`]).
+fn catching_up(held: &[Held]) -> bool {
+    let mut back = held.iter().rev().filter_map(Held::block);
+    back.next().is_some_and(|(off, end_s)| {
+        back.find(|(_, e)| end_s - e >= CATCH_UP_SPAN_S - 1e-9)
+            .is_some_and(|(o, _)| o - off > CATCH_UP_S)
+    })
+}
+
+/// What the last [`HELD_ENTRIES`] blocks held keep over the offset `line`.
+fn held_kept(held: &[Held], line: f64) -> f64 {
+    let last = held.iter().rev().filter_map(Held::block);
+    let offs: Vec<f64> = last.take(HELD_ENTRIES).map(|b| b.0).collect();
+    held_step(line, &offs)
+}
+
 impl GapWatch {
     pub fn new(sample_rate: u32) -> Self {
         GapWatch {
             rate: sample_rate.max(1) as f64,
             frames: 0,
             line: None,
+            low: f64::INFINITY,
             held: Vec::new(),
             glitched: false,
             relog: false,
+            let_at: None,
         }
     }
 
@@ -295,6 +322,12 @@ impl GapWatch {
         !self.held.is_empty()
     }
 
+    /// While it holds blocks back, when the last one let through came: the
+    /// sound taken in goes no further, whatever was lost since (#4003).
+    pub fn held_since(&self) -> Option<SystemTime> {
+        self.let_at.filter(|_| self.holds())
+    }
+
     /// The blocks still held back, at the end of the input, judged on the
     /// blocks there are, as the clock log's last entries are.
     pub fn finish(&mut self) -> Vec<Live> {
@@ -326,10 +359,16 @@ impl GapWatch {
     }
 
     fn let_through(&mut self, b: Block, off: f64, end_s: f64, out: &mut Vec<Live>) {
+        if self.relog || self.line.is_none() {
+            self.low = f64::INFINITY; // The first block after a break.
+        }
+        self.low = self.low.min(off);
         if self.relog || crate::recorder::clock_line_due(end_s, self.line.map(|l| l.1), b.at) {
-            self.line = Some((off, b.at));
+            self.line = Some((self.low, b.at));
+            self.low = f64::INFINITY;
             self.relog = false;
         }
+        self.let_at = Some(b.at);
         out.push(Live::Block(b));
     }
 
@@ -348,12 +387,8 @@ impl GapWatch {
         let start_s = self.held[0].start_s(self.rate);
         let covered = blocks.any(|(_, e)| e - start_s >= rise.min(HOLD_S) - 1e-9)
             && blocks.nth(HELD_ENTRIES - 1).is_some();
-        let catching_up = || {
-            let mut back = self.held.iter().rev().filter_map(Held::block);
-            back.find(|(_, e)| end_s - e >= CATCH_UP_SPAN_S - 1e-9)
-                .is_some_and(|(o, _)| o - off > CATCH_UP_S)
-        };
-        if covered && !(rise > HOLD_S && catching_up()) {
+        let still_late = || held_kept(&self.held, line.unwrap_or(off)) >= MIN_GAP_S;
+        if covered && !(catching_up(&self.held) && (rise > HOLD_S || still_late())) {
             self.settle(out);
         }
     }
@@ -364,13 +399,15 @@ impl GapWatch {
     /// is held.
     fn settle(&mut self, out: &mut Vec<Live>) {
         let held = std::mem::take(&mut self.held);
-        let offs: Vec<f64> = held.iter().filter_map(|h| h.block().map(|b| b.0)).collect();
-        let line = self.line.map_or(offs[0], |l| l.0);
-        let step = offs[0] - line;
-        let kept = held_step(line, &offs[offs.len().saturating_sub(HELD_ENTRIES)..]);
+        let first_off = held[0].block().expect("a held block").0;
+        let line = self.line.map_or(first_off, |l| l.0);
+        let step = first_off - line;
+        let kept = held_kept(&held, line);
         let long = step > HOLD_S;
-        let gap = if long {
-            (kept >= MIN_GAP_S).then(|| kept.min(step))
+        // An input that ends while a short rise's late sound still comes
+        // says nothing yet of what was lost: only the half rule judges it.
+        let gap = if long || !catching_up(&held) {
+            (kept >= MIN_GAP_S.min(0.5 * step)).then(|| kept.min(step))
         } else {
             kept_gap(step, kept)
         };
@@ -400,20 +437,16 @@ impl GapWatch {
         } else {
             let first = rest.next().expect("a held block");
             self.pass(first, out);
-            if long {
-                // Nothing was lost: the late blocks go through together, up
-                // to one that rises again, which is judged from the lowest
-                // offset they reached, not from a late block's.
-                let mut low = offs[0];
-                while let Some(h) =
-                    rest.next_if(|h| h.block().is_none_or(|b| b.0 - low < MIN_GAP_S))
-                {
-                    low = h.block().map_or(low, |b| b.0.min(low));
-                    self.pass(h, out);
-                }
-                if let Some(l) = &mut self.line {
-                    l.0 = l.0.min(low);
-                }
+            // Nothing was lost: the late blocks go through together, up
+            // to one that rises again, which is judged from the lowest
+            // offset they reached, not from a late block's.
+            let mut low = first_off;
+            while let Some(h) = rest.next_if(|h| h.block().is_none_or(|b| b.0 - low < MIN_GAP_S)) {
+                low = h.block().map_or(low, |b| b.0.min(low));
+                self.pass(h, out);
+            }
+            if let Some(l) = &mut self.line {
+                l.0 = l.0.min(low);
             }
         }
         for h in rest {
@@ -1359,6 +1392,50 @@ mod tests {
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].0, 45);
         assert!((f[0].1 - 0.6).abs() < 1e-6, "{f:?}");
+    }
+
+    /// A rise is told from the least late block of the clock log's last
+    /// line, as the recorder logs it, not from the block that line fell
+    /// due at (#3923), and only from that line's: 0.1 s blocks, the lines
+    /// at about 3, 13 and 23 s.
+    #[test]
+    fn a_rise_is_told_from_the_least_late_block_of_the_last_line() {
+        let t0 = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        let breaks = |late: &dyn Fn(usize) -> f64| -> Vec<(usize, f64)> {
+            let mut w = GapWatch::new(1_000);
+            let (mut n, mut found) = (0, Vec::new());
+            for k in 0..350 {
+                let at = 0.1 * (k + 1) as f64 + late(k);
+                for l in w.push(Block {
+                    samples: vec![0.0; 100],
+                    at: t0 + std::time::Duration::from_secs_f64(at),
+                }) {
+                    match l {
+                        Live::Block(_) => n += 1,
+                        Live::Break(g) => found.push((n, g)),
+                        l => panic!("{l:?}"),
+                    }
+                }
+            }
+            found
+        };
+        // Every block 0.3 s late from 10 to 15 s, the 13 s line's too, then
+        // 0.6 s lost: a break of all of it, though 0.3 s past that block.
+        let f = breaks(&|k| match k {
+            100..150 => 0.3,
+            150.. => 0.6,
+            _ => 0.0,
+        });
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!(f[0].0 == 150 && (f[0].1 - 0.6).abs() < 1e-6, "{f:?}");
+        // 0.3 s lost at 5 s and at 24 s, a whole line between: neither is
+        // a break, and they don't add up.
+        let f = breaks(&|k| match k {
+            50..240 => 0.3,
+            240.. => 0.6,
+            _ => 0.0,
+        });
+        assert!(f.is_empty(), "{f:?}");
     }
 
     #[test]

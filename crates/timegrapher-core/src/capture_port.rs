@@ -109,11 +109,17 @@ fn kept_input_by<'a>(
     kept: &str,
     key: impl Fn(&str) -> String,
 ) -> Option<&'a InputDevice> {
-    (devices.iter().find(|d| d.id == kept)).or_else(|| {
-        kept.starts_with(USB_PREFIX)
-            .then(|| devices.iter().find(|d| key(&d.id) == kept))
-            .flatten()
-    })
+    devices.iter().find(|d| is_kept_by(&d.id, kept, &key))
+}
+
+/// Whether the input `id` is the one kept as `kept` ([`kept_input`]).
+#[cfg_attr(not(feature = "capture"), allow(dead_code))]
+pub(super) fn is_kept(id: &str, kept: &str) -> bool {
+    is_kept_by(id, kept, kept_id)
+}
+
+fn is_kept_by(id: &str, kept: &str, key: impl Fn(&str) -> String) -> bool {
+    id == kept || (kept.starts_with(USB_PREFIX) && key(id) == kept)
 }
 
 /// Whether the microphone kept as `kept` is surely the one listed in

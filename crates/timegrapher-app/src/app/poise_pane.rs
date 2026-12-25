@@ -20,7 +20,7 @@ mod poise_compare;
 mod poise_dial;
 #[path = "poise_turn.rs"]
 mod poise_turn;
-pub(super) use poise_balance::TrialState;
+pub(super) use poise_balance::{stamp, Stamp, TrialState};
 use poise_balance::{BalanceAction, BalanceIn};
 pub(super) use poise_compare::CompareState;
 use poise_compare::Compared;

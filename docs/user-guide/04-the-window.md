@@ -135,6 +135,7 @@ Every other pane starts hidden.
 | A red icon and **Recording Stopped…** | The recording failed. Click for the whole message. |
 | A red icon and a message's first line, ending "…" | Something else went wrong. Click for the whole message. |
 | A warning icon and a caveat | An opened take's USB lines and its clock log measure its sound card differently. Click for both figures. |
+| A red icon and **Settings Not Saved…** | Your settings couldn't be saved, on a full disk for example, so changes to them may be missing at the next start. Click for why. It goes once they are saved. |
 | **Crashed Last Time…** | Part of the app crashed last time. Click to make a report. |
 | **Unsaved Take Found…** | Sound from an earlier session wasn't saved, or a Power Reserve Test with Analysis Only (chapter 21). Click to open, move or delete it. |
 | **Open Timegrapher 0.2.0 Available…** (with the version found) | A newer version is published. Click for its download page. |
@@ -153,7 +154,7 @@ On a Mac the menus are in the system's menu bar, with one more,
 | **About Open Timegrapher** | Shows the version. |
 | **Settings…** (Cmd+,) | Opens Settings. On a Mac it is here, not in Edit. |
 | **Hide Open Timegrapher**, **Hide Others**, **Show All** | The usual Mac window commands. |
-| **Quit Open Timegrapher** (Cmd+Q) | Closes the app, asking about unsaved sound as Quit does below. On a Mac it is here, not in File. |
+| **Quit Open Timegrapher** (Cmd+Q) | Closes the app, asking about unsaved sound and changes as Quit does below. On a Mac it is here, not in File. |
 
 The tables below are the menus on Windows and Linux. On a Mac, File has
 no Quit and Edit has only Remove All Masks….
@@ -169,7 +170,7 @@ no Quit and Edit has only Remove All Masks….
 | **Save As…** (Ctrl+Shift+S) | Saves the take as a new take in a folder you choose. Save Again then goes there. Dimmed until the take has been saved once. | To make a copy somewhere else. |
 | **Save Analysis Only…** | Keeps the take's readings without its sound, in a new folder. Stop listening first. | For a long take whose sound would fill the disk. |
 | **New Session** | Clears everything and starts again. Listening carries on into the new session. Unsaved sound is asked about first, except a Quick Listen take's. | For the next watch or position. |
-| **Quit** (Ctrl+Q) | Closes the app. Unsaved sound is asked about first, except a Quick Listen take's. | |
+| **Quit** (Ctrl+Q) | Closes the app. Unsaved sound, except a Quick Listen take's, and unsaved changes are asked about first on every tab, one tab at a time. | |
 
 ### Edit
 
