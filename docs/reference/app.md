@@ -1086,7 +1086,10 @@ were regular, but no run of them lasted the 10 s a reading needs)**
 locked on and the rate was only guessed, a scatter of 0.35% of a beat or
 more shows **No regular beat found (the beat rate was only guessed, and
 the beats found are too uneven to tell from noise)** (core's
-`NoWatchReason::RateGuessed`, #3894). When nothing in the take has
+`NoWatchReason::RateGuessed`, #3894). With no beat rate and beats found,
+the hover ends with what helps, whichever the reason: "If a watch is
+running, set its beat rate, or bring the microphone closer." (#4143).
+When nothing in the take has
 had a regular beat after its first few seconds, the strip shows the
 sounds that might be beats as faint dots, under the line **No regular
 beat found yet. The faint dots are sounds that might be beats.** Once

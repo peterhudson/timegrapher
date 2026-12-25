@@ -658,6 +658,11 @@ pub enum NoWatchReason {
     RateGuessed,
 }
 
+/// What helps where no watch is heard at a beat rate only guessed: a very
+/// quiet watch reads so too (#4143).
+pub const GUESSED_RATE_HELP: &str =
+    "If a watch is running, set its beat rate, or bring the microphone closer.";
+
 impl NoWatchReason {
     /// Whether the reason says the beats were regular: only
     /// [`NoWatchReason::TooShort`]. Words about beats that don't come at
@@ -701,8 +706,7 @@ impl NoWatchReason {
                 return Some(format!(
                     "Listening never settled on a beat rate in this sound, so Auto guessed one, \
                      and noise can pass for a watch at a guessed rate. A guessed rate counts \
-                     only where the timing scatter is under {:.2}% of a beat. If a watch is \
-                     running, set its beat rate, or bring the microphone closer.",
+                     only where the timing scatter is under {:.2}% of a beat. {GUESSED_RATE_HELP}",
                     crate::beats::GUESSED_RATE_JITTER_FRACTION * 100.0
                 ))
             }
