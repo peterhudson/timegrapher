@@ -1954,11 +1954,12 @@ mod tests {
     /// quiet side does, at the same height, off the set rate too.
     #[test]
     fn noise_between_the_beats_is_no_quiet_side() {
-        // The quiet side up to `off` seconds off its time, at random, the
-        // watch 300 s/d fast.
+        // The quiet side up to `off` seconds off its time, at random, with
+        // every third of its beats missed, the watch 300 s/d fast.
         let typical = |off: f64| {
             let mut rng = crate::synth::Rng::new(7);
-            let beats: Vec<Beat> = (0..24)
+            let beats: Vec<Beat> = (0..36)
+                .filter(|k| k % 6 != 5)
                 .map(|k| {
                     let quiet = k % 2 == 1;
                     let late = if quiet {
@@ -1972,7 +1973,7 @@ mod tests {
                         quality: if quiet { 1.0 } else { 3.0 + (k % 4) as f32 },
                     }
                 })
-                .chain([24, 26].map(|k| Beat {
+                .chain([36, 38].map(|k| Beat {
                     index: k,
                     time: k as f64 / 6.0 * (1.0 - 300.0 / 86_400.0),
                     quality: 4.0,
