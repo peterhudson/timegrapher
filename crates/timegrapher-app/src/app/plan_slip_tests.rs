@@ -1667,11 +1667,17 @@ fn a_change_that_cant_be_saved_to_another_take_stops_no_plan() {
     // Its session file can't be written: a folder is in its place.
     std::fs::remove_file(moved.join(MANIFEST)).unwrap();
     std::fs::create_dir(moved.join(MANIFEST)).unwrap();
+    // Seen before the plan looks again, as the next step's start clears it.
     let due = T0 + 24.5 * H;
-    b.until(due, "the save failed", |a| {
-        let m = a.message.as_ref();
-        m.is_some_and(|m| m.0.starts_with("Saving the recording failed"))
-    });
+    CLOCK.with(|c| c.set(Some(due)));
+    b.app.plan_tick_at(due);
+    assert!(
+        b.app.bench.keeping.saving.is_some(),
+        "the change being saved"
+    );
+    b.app.wait_for_save();
+    let said = message(&b);
+    assert!(said.starts_with("Saving the recording failed"), "{said}");
     b.until(due, "the second half began", |a| a.guided_running());
     assert!(b.run().stopped.is_none());
 }
