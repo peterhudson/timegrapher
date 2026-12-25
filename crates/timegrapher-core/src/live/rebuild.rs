@@ -70,6 +70,14 @@ const EARLIER_S: f64 = 120.0;
 /// ([`crate::amplitude::reads_fewer_sides`]).
 const KEPT_LOCK: &str = "the first chunk's template read both sides in fewer windows";
 
+/// The part of a lock's good beats the sound read again must hear too to
+/// take over (Norm on #4030).
+const LEAST_BEATS_KEPT: f64 = 0.95;
+
+/// Why the template was not built again when the sound read again with it
+/// heard fewer beats ([`LiveAnalyzer::loses_beats_to`]).
+const KEPT_BEATS: &str = "the sound read again gave fewer beats";
+
 impl LiveAnalyzer {
     /// When the template built again from a file's first chunk of sound,
     /// and that sound read again with it, took over (#1327), seconds; None
@@ -399,7 +407,27 @@ impl LiveAnalyzer {
             self.locks.keep_template();
             return;
         }
+        if self.loses_beats_to(&l, from_s) {
+            self.rebuild.given_up = Some(KEPT_BEATS);
+            return;
+        }
         self.take_over(l, from_s);
+    }
+
+    /// Whether `again`, the copy that read the sound from `from_s` seconds
+    /// on again, holds fewer than [`LEAST_BEATS_KEPT`] of the good beats
+    /// heard here since. On a quiet watch it can lose its lock part way, and
+    /// those beats would go. One locked on at another rate is not held to
+    /// the count: a lock at twice the rate can hold twice the beats.
+    fn loses_beats_to(&self, again: &LiveAnalyzer, from_s: f64) -> bool {
+        if again.template.is_some() && again.bph != self.numbered_bph() {
+            return false;
+        }
+        let good = |l: &LiveAnalyzer| {
+            let since = l.beats.iter().filter(|b| b.time >= from_s && b.is_good());
+            since.count() as f64
+        };
+        good(again) < LEAST_BEATS_KEPT * good(self)
     }
 
     /// The copy `l` that read the sound from `from_s` seconds on again goes
@@ -808,6 +836,101 @@ mod tests {
             let n = l.beats().iter().filter(heard).count();
             assert!(n > 110, "{n} of 120 beats from {from} s");
         }
+    }
+
+    /// A copy that has caught up holding `kept` of the 100 good beats heard
+    /// since the lock, locked on at `bph`, or on to nothing with `None`:
+    /// the listen just before it would take over, and just after.
+    fn caught_up_with(kept: usize, bph: Option<u32>) -> [LiveAnalyzer; 2] {
+        let cfg = SynthConfig {
+            duration_s: 60.0,
+            ..Default::default()
+        };
+        let mut l = LiveAnalyzer::new(cfg.sample_rate, LiveConfig::default());
+        for c in generate(&cfg, |_| 280.0, |_| 0.0).samples.chunks(4800) {
+            l.push(c);
+            if l.rebuild.shadow.is_some() {
+                break;
+            }
+        }
+        let sh = l.rebuild.shadow.as_mut().expect("a copy reads");
+        let since = sh.from_s;
+        l.beats.retain(|b| b.time >= since && b.is_good());
+        l.beats.truncate(100);
+        assert_eq!(l.beats.len(), 100);
+        sh.live.beats = l.beats[..kept].to_vec();
+        sh.live.bph = bph;
+        if bph.is_none() {
+            sh.live.template = None;
+        }
+        (sh.at, sh.pending) = (0, Vec::new());
+        let before = l.clone();
+        l.catch_up(0);
+        assert!(l.rebuild.shadow.is_none());
+        [before, l]
+    }
+
+    /// The sound read again takes over with 95 in 100 of the good beats,
+    /// not with 94, nor with those once it has lost its lock. At another
+    /// rate the count doesn't hold it back (Norm on #4030). Refused, it
+    /// leaves the listen as it was.
+    #[test]
+    fn a_second_read_needs_95_in_100_of_the_beats() {
+        let same = Some(28_800);
+        for (kept, bph, takes) in [
+            (95, same, true),
+            (94, same, false),
+            (94, None, false),
+            (50, Some(14_400), true),
+        ] {
+            let case = format!("{kept} at {bph:?}");
+            let [before, l] = caught_up_with(kept, bph);
+            assert_eq!(l.template_switch_s().is_some(), takes, "{case}");
+            assert_eq!(l.beats.len(), if takes { kept } else { 100 }, "{case}");
+            if !takes {
+                assert_eq!(l.template_rebuild_given_up(), Some(KEPT_BEATS));
+                assert!(l.template == before.template, "{case}");
+                let held = |l: &LiveAnalyzer| format!("{:?}", (&l.locks, &l.breaks, l.bph));
+                assert_eq!(held(&l), held(&before), "{case}");
+                assert!(!kept_caveat(&l), "{case}");
+            }
+        }
+    }
+
+    /// The most good beats that went in one push of `sound`, fed 0.1 s at a
+    /// time.
+    fn most_lost(sound: &[f32]) -> usize {
+        let mut l = LiveAnalyzer::new(48_000, LiveConfig::default());
+        let (mut held, mut lost) = (0, 0);
+        for c in sound.chunks(4800) {
+            l.push(c);
+            let n = l.beats.iter().filter(|b| b.is_good()).count();
+            lost = lost.max(held.max(n) - n);
+            held = n;
+        }
+        lost
+    }
+
+    /// The sound read again takes over only where it hears about as many
+    /// beats (#4030). At 10 dB the copy lost its lock part way, and 279
+    /// good beats went at once.
+    #[test]
+    fn a_second_read_that_hears_fewer_beats_never_takes_over() {
+        let cfg = SynthConfig {
+            bph: 21_600,
+            duration_s: 240.0,
+            snr_db: 10.0,
+            seed: 3,
+            rate_s_per_day: 5.0,
+            beat_error_ms: 0.4,
+            ..Default::default()
+        };
+        // At a quiet room's level on the card, 0.003 of full scale.
+        let level = 0.003 / (crate::synth::noise_rms(cfg.snr_db) * crate::synth::SCALE);
+        let sound = generate(&cfg, |_| 280.0, |_| 0.0).samples;
+        let sound: Vec<f32> = sound.iter().map(|x| x * level as f32).collect();
+        let lost = most_lost(&sound);
+        assert!(lost <= 20, "{lost} beats went at once");
     }
 
     /// A copy that takes over with its lock let go leaves the next lock to
