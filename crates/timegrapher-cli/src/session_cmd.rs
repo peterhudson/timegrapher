@@ -7,6 +7,7 @@ use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use timegrapher_core::calibre_store::{self, UserCalibres};
 use timegrapher_core::calibres;
+use timegrapher_core::complication::Stretch;
 use timegrapher_core::library::fixed_text;
 use timegrapher_core::longrun;
 use timegrapher_core::longterm::LongConfig;
@@ -928,8 +929,7 @@ fn read_one_inner(
             shape,
             reference: e.reference.clone(),
             run: None,
-            complication: (e.complication.as_deref())
-                .and_then(timegrapher_core::complication::Stretch::from_saved),
+            complication: Stretch::from_saved(e.complication.as_deref()),
         },
         context,
         (run, heard_s),
@@ -1092,21 +1092,7 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
     if ctx.tty {
         eprintln!();
     }
-    // Which positions a test was of is the take's own, never of the folder
-    // the command was run from.
-    let folder = take_folder(paths);
-    let tested = (folder.as_ref())
-        .map(|f| take::test_positions(f, &m))
-        .transpose()?;
-    let complication = timegrapher_core::complication::saved(&m);
-    let mut report = match (complication, tested.flatten()) {
-        (Some(test), _) => session::evaluate_complication(&readings, test),
-        (None, Some(list)) => session::evaluate_test(&readings, &list),
-        (None, None) => session::evaluate(&readings),
-    };
-    if complication.is_none() {
-        report.test_note = folder.and_then(|f| test_note(&f, &m)).map(String::from);
-    }
+    let report = report_of(&readings, &m, take_folder(paths))?;
     let bph = readings.first().and_then(Reading::rate);
     let files: Vec<PathBuf> = m.recordings.iter().map(|e| base.join(&e.file)).collect();
     let read_with = stream_config(&ctx)?.0;
@@ -1156,7 +1142,11 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
         csv_reports: Vec::new(),
     };
     let poise_trial = take_folder(paths).and_then(|folder| trial::of_take(&folder, &s.readings, o));
-    let (text_reports, csv_reports) = text_reports(&s, &base);
+    // A Complication Test's take is of neither test they are of (#3945).
+    let (text_reports, csv_reports) = match s.report.complication {
+        Some(_) => (Vec::new(), Vec::new()),
+        None => text_reports(&s, &base),
+    };
     let s = Session {
         text_reports,
         csv_reports,
@@ -1164,6 +1154,29 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
         ..s
     };
     write_out(&s, o, &base)
+}
+
+/// The report over `readings`, as the test that made the take `m` asks:
+/// a Complication Test's gives what it found and averages nothing (#3945).
+fn report_of(
+    readings: &[Reading],
+    m: &Manifest,
+    folder: Option<PathBuf>,
+) -> Result<SessionReport, String> {
+    if let Some(test) = timegrapher_core::complication::saved(m) {
+        return Ok(session::evaluate_complication(readings, test));
+    }
+    // Which positions a test was of is the take's own, never of the folder
+    // the command was run from.
+    let tested = (folder.as_ref())
+        .map(|f| take::test_positions(f, m))
+        .transpose()?;
+    let mut report = match tested.flatten() {
+        Some(list) => session::evaluate_test(readings, &list),
+        None => session::evaluate(readings),
+    };
+    report.test_note = folder.and_then(|f| test_note(&f, m)).map(String::from);
+    Ok(report)
 }
 
 /// Every entry of the session file read: an entry with nothing to read is
@@ -1426,15 +1439,11 @@ fn power_reserve_of(base: &Path) -> Result<Option<power_reserve::Results>, Strin
 /// #2851): the Positions Test's where a horizontal position was read or no
 /// 45° stop was, the Dynamic Poise test's where a 45° stop was. Each is of
 /// the least wound state's readings; the Positions Test's sets them
-/// against the fullest state's when there are two. None of a Complication
-/// Test's take, which is neither test (#3945).
+/// against the fullest state's when there are two.
 fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) {
     use timegrapher_core::csv_report;
     use timegrapher_core::session::Position;
     use timegrapher_core::text_report::{self, Earlier};
-    if s.report.complication.is_some() {
-        return (Vec::new(), Vec::new());
-    }
     // Core picks the state the report is of, and the one it is set
     // against: wind not given is never pooled with a given state (#1665).
     let (shown, against) = timegrapher_core::session::report_states(&s.readings);
@@ -1531,15 +1540,14 @@ fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) 
             text: csv_report::poise(&head, &readings, &Position::UPRIGHT, ','),
         });
     }
-    if let Some(n) = &s.report.test_note {
+    if let Some(n) = s.report.test_note.as_deref() {
         for r in &mut text {
             // Under its title.
             let note = format!("\n\n{}\n", text_report::wrap(n, ""));
             r.text = r.text.replacen("\n\n", &note, 1);
         }
         for r in &mut csv {
-            r.text
-                .insert_str(0, &csv_report::line(&[n.as_str().into()], ','));
+            r.text.insert_str(0, &csv_report::line(&[n.into()], ','));
         }
     }
     (text, csv)

@@ -2003,9 +2003,7 @@ fn take_lines(t: &serde_json::Value) -> Vec<String> {
         };
         let position = complication::named(
             position_label(&r["position"]),
-            r["complication"]
-                .as_str()
-                .and_then(complication::Stretch::from_saved),
+            complication::Stretch::from_saved(r["complication"].as_str()),
         );
         lines.push(format!("             {position} {over}: {said}"));
     }

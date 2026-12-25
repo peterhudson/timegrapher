@@ -61,11 +61,11 @@ impl Stretch {
     }
 
     /// The stretch a session file's or a reading's `complication` value
-    /// names ([`Stretch::saved_name`]); none for any other text.
-    pub fn from_saved(name: &str) -> Option<Self> {
+    /// names ([`Stretch::saved_name`]); none for any other text or none.
+    pub fn from_saved(name: Option<&str>) -> Option<Self> {
         [Stretch::Off, Stretch::On]
             .into_iter()
-            .find(|s| s.saved_name() == name)
+            .find(|s| Some(s.saved_name()) == name)
     }
 }
 
@@ -451,10 +451,7 @@ impl TakeResults {
                  again in one position of one recording."
             ),
         };
-        format!(
-            "Complication Test{said} No average is given for the take, as it holds \
-             readings with the complication off and on."
-        )
+        format!("Complication Test{said} No average is given over a Complication Test's readings.")
     }
 }
 

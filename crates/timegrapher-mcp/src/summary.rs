@@ -216,7 +216,7 @@ fn position_lines(list: &Value) -> Vec<String> {
                 name += &format!(" {run}");
             }
             use timegrapher_core::complication::{named, Stretch};
-            let stretch = r["complication"].as_str().and_then(Stretch::from_saved);
+            let stretch = Stretch::from_saved(r["complication"].as_str());
             let name = named(name, stretch);
             let said = timegrapher_core::reading_text::measurement(m);
             format!("- {name}: {said}")

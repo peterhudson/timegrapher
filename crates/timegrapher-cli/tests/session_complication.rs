@@ -158,7 +158,7 @@ fn a_whole_test_gives_on_less_off_and_names_each_reading() {
     let text = said(&root.0, &[]);
     assert!(text.find(note(&doc)) < text.find("Position  "), "{text}");
     let page = std::fs::read_to_string(out.join("report.html")).unwrap();
-    assert!(page.contains(note(&doc)), "{page}");
+    assert!(page.replace("&#39;", "'").contains(note(&doc)), "{page}");
     assert!(!page.contains("Characteristic values"), "{page}");
     for name in ["Dial Up (DU), Off", "Dial Up (DU), On"] {
         assert!(text.lines().any(|l| l.starts_with(name)), "{text}");
@@ -181,7 +181,7 @@ fn a_whole_test_gives_on_less_off_and_names_each_reading() {
     assert!(text.contains("Dial Up (DU), On from 90 to 210 s"), "{text}");
 }
 
-/// Stopped after On, three files each timed from 0, a stretch with nothing
+/// Stopped after On, or before it, three files each timed from 0, a stretch with nothing
 /// to read, and one beside another position: no average, and why there is
 /// no On less Off.
 #[test]
@@ -189,14 +189,18 @@ fn a_test_with_no_results_says_why_and_averages_nothing() {
     let root = take("part", 60.0);
     let [off, on, last] = [("off", 0.0, 15.0), ("on", 20.0, 35.0), ("off", 40.0, 55.0)];
     let whole = "no On less Off, which needs the complication off, on, then off again";
-    entries(&root, &[off, on], "");
-    let part = doc(&root);
-    assert!(note(&part).contains(whole), "{}", note(&part));
-    assert_eq!(
-        part["report"]["complication"],
-        json!({ "test": "part", "on_less_off": null })
-    );
-    averages_nothing(&root, &part);
+    for read in [&[off, on][..], &[off]] {
+        entries(&root, read, "");
+        let part = doc(&root);
+        assert!(note(&part).contains(whole), "{}", note(&part));
+        let averages = "No average is given over a Complication Test's readings.";
+        assert!(note(&part).ends_with(averages), "{}", note(&part));
+        assert_eq!(
+            part["report"]["complication"],
+            json!({ "test": "part", "on_less_off": null })
+        );
+        averages_nothing(&root, &part);
+    }
 
     let from_0 = [("off", 0.0, 15.0), ("on", 0.0, 15.0), ("off", 0.0, 15.0)];
     entries(&root, &from_0, "");
