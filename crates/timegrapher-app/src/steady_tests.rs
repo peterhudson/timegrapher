@@ -523,6 +523,9 @@ fn a_long_takes_periods_draw_what_the_plot_can_show() {
         other_harmonic_of: vec![],
     });
 
+    // Drawn first in a narrow pane, then widened: what was kept for the
+    // narrow plot is too coarse for the wide one.
+    drawn_plot(&s, View::Periods, (120.0, 900.0));
     let wide = 900.0;
     let drawn = drawn_plot(&s, View::Periods, (wide, 900.0));
     let colour = drawn.dots.first().expect("the period found").0;
