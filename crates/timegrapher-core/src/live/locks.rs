@@ -58,10 +58,10 @@ impl Locks {
         self.0.len()
     }
 
-    /// Where the latest lock's beats count from, seconds, and the rate they
-    /// are numbered at, though it has been let go since.
-    pub(super) fn held(&self) -> Option<(f64, u32)> {
-        self.0.last().map(|l| (l.from_s, l.bph))
+    /// The rate the latest lock's beats are numbered at, though it has been
+    /// let go since.
+    pub(super) fn held_bph(&self) -> Option<u32> {
+        self.0.last().map(|l| l.bph)
     }
 
     /// Forget the locks after the first `n`: a lock whose beats were not
@@ -790,6 +790,9 @@ mod tests {
             assert!(l.beats[a..].windows(2).all(on_count));
             assert!(l.breaks.contains(&from), "{from} {:?}", l.breaks);
             assert!(l.amp.iter().all(|w| w.end_s <= from || w.start_s >= from));
+            // Each window once, those from there on read again.
+            assert!(l.amp.iter().any(|w| w.start_s >= from));
+            assert!(l.amp.windows(2).all(|w| w[0].end_s <= w[1].start_s));
             assert!(!l.lock_off_standard(l.settled_to));
             let rate = l.reading_at(l.settled_to, 10.0).rate_s_per_day;
             assert!(rate.is_none_or(|r| r.abs() < 0.5), "{rate:?}");

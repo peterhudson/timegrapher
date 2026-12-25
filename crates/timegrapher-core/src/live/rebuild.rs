@@ -839,7 +839,7 @@ mod tests {
     }
 
     /// A copy that has caught up holding `kept` of the 100 good beats heard
-    /// since the lock, locked on at `bph`, or on to nothing with `None`:
+    /// since the lock, and 10 noisy ones, locked on at `bph`, or on to nothing with `None`:
     /// the listen just before it would take over, and just after.
     fn caught_up_with(kept: usize, bph: Option<u32>) -> [LiveAnalyzer; 2] {
         let cfg = SynthConfig {
@@ -859,6 +859,13 @@ mod tests {
         l.beats.truncate(100);
         assert_eq!(l.beats.len(), 100);
         sh.live.beats = l.beats[..kept].to_vec();
+        // And ten noisy ones, which count for nothing.
+        let last = l.beats[kept - 1];
+        sh.live.beats.extend((1..=10).map(|k| Beat {
+            index: last.index + k,
+            time: last.time + 0.125 * k as f64,
+            quality: 0.0,
+        }));
         sh.live.bph = bph;
         if bph.is_none() {
             sh.live.template = None;
@@ -886,7 +893,8 @@ mod tests {
             let case = format!("{kept} at {bph:?}");
             let [before, l] = caught_up_with(kept, bph);
             assert_eq!(l.template_switch_s().is_some(), takes, "{case}");
-            assert_eq!(l.beats.len(), if takes { kept } else { 100 }, "{case}");
+            let good = l.beats.iter().filter(|b| b.is_good()).count();
+            assert_eq!(good, if takes { kept } else { 100 }, "{case}");
             if !takes {
                 assert_eq!(l.template_rebuild_given_up(), Some(KEPT_BEATS));
                 assert!(l.template == before.template, "{case}");
