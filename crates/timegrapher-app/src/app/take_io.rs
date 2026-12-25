@@ -123,6 +123,7 @@ impl TimegrapherApp {
                 .with_figures_as_file()
                 .finding_whine(),
         );
+        self.take_gets_wind();
         self.bench.recording.take_no += 1;
         self.bench.recording.live_usb = Some(live_usb::LiveUsb::new(sample_rate));
         self.bench.recording.source_label = label;
@@ -172,6 +173,7 @@ impl TimegrapherApp {
     fn read_afresh(&mut self) {
         self.bench.session.analyse();
         (self.bench.recording.live, self.bench.recording.live_usb) = (None, None);
+        self.take_wind_goes();
         // A take opened has its own positions: a pick held for the next
         // take goes (Vernon 348 on #3263).
         self.bench.take.next_position = None;
@@ -532,6 +534,7 @@ impl TimegrapherApp {
         self.let_go_of_sound();
         self.bench.session.clear();
         self.bench.recording.live = None;
+        self.take_wind_goes();
         self.bench.recording.take_no += 1;
         // The position picked after Stop is the new take's.
         if let Some(p) = self.bench.take.next_position.take() {
