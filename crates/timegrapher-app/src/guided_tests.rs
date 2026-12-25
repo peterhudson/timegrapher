@@ -2202,10 +2202,15 @@ fn a_click_on_the_banner_never_scrolls_the_pane() {
 /// The banner is held above what scrolls: with the table wheeled to its
 /// end, and on a pane so narrow that the charts go over the table, what
 /// the test waits for and its next Start are in view, where they were
-/// before the wheel (#2153, #2180).
+/// before the wheel (#2153, #2180). A pane too short for the banner and
+/// some of the table scrolls it away, so the table can be read (Walter 297
+/// on #4122).
 #[test]
 fn the_banner_stays_in_view_however_far_the_pane_is_scrolled() {
-    for (w, h) in [(2560.0, 300.0), (1000.0, 300.0), (760.0, 470.0)] {
+    let sizes = [(2560.0, 400.0), (1000.0, 400.0), (760.0, 520.0)];
+    let short = [(1000.0, 230.0), (560.0, 220.0)];
+    let all = (sizes.map(|s| (s, true)).into_iter()).chain(short.map(|s| (s, false)));
+    for ((w, h), held) in all {
         let ctx = egui::Context::default();
         theme::install(&ctx);
         let mut test = Test::new().timed(2.0, 4.0);
@@ -2258,14 +2263,20 @@ fn the_banner_stays_in_view_however_far_the_pane_is_scrolled() {
             now += 0.1;
             before = frame(0.0, now);
         }
-        assert!(before.0.is_some() && before.1.is_some(), "{w}: {before:?}");
+        assert!(before.0.is_some(), "{w}: {before:?}");
+        assert!(!held || before.1.is_some(), "{w}: {before:?}");
         let mut after = before;
         for _ in 0..20 {
             now += 0.1;
             after = frame(-400.0, now);
         }
-        assert_ne!(after.2, before.2, "{w}: the pane scrolled");
-        assert_eq!((after.0, after.1), (before.0, before.1), "{w}");
+        let banner = (after.0, after.1);
+        if held {
+            assert_ne!(after.2, before.2, "{w}: the pane scrolled");
+            assert_eq!(banner, (before.0, before.1), "{w} by {h}");
+        } else {
+            assert_eq!(banner, (None, None), "{w} by {h}: still in view");
+        }
     }
 }
 

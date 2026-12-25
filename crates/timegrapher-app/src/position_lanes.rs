@@ -261,11 +261,13 @@ fn kept(ui: &egui::Ui, lines: &[PositionLine]) -> Vec<PositionLine> {
 /// The pane's `body` (its tables and notes) in the scroll `area`, with
 /// the charts of `lines` beside it, or above it where the pane is too
 /// narrow for both (#1729); the position hovered in either marked in
-/// both. Gives what the body gave.
+/// both. `head` is drawn over whichever comes first, scrolling with it.
+/// Gives what the body gave.
 pub fn beside<R>(
     ui: &mut egui::Ui,
     area: egui::ScrollArea,
     lines: &[PositionLine],
+    head: impl FnOnce(&mut egui::Ui),
     body: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
     let lines = kept(ui, lines);
@@ -279,7 +281,14 @@ pub fn beside<R>(
     let body_w = crate::guided::TABLE_W.max(widest) + ui.spacing().scroll.allocated_width();
     let gap = 2.0 * theme::GAP;
     let (out, at) = if refs.is_empty() {
-        (area.show(ui, body).inner, None)
+        (
+            area.show(ui, |ui| {
+                head(ui);
+                body(ui)
+            })
+            .inner,
+            None,
+        )
     } else if room.width() - body_w - gap >= crate::reserve::CHARTS_MIN_W {
         // The table at its own width, scrolling alone; the charts the
         // pane's height, or their least in a column that scrolls.
@@ -288,7 +297,11 @@ pub fn beside<R>(
         let column = egui::Rect::from_x_y_ranges(split + gap..=room.right(), room.y_range());
         let out = ui
             .scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
-                area.show(ui, body).inner
+                area.show(ui, |ui| {
+                    head(ui);
+                    body(ui)
+                })
+                .inner
             })
             .inner;
         let high = column.height().max(read_h(&refs));
@@ -315,6 +328,7 @@ pub fn beside<R>(
         (out, at)
     } else {
         area.show(ui, |ui| {
+            head(ui);
             let size = egui::vec2(ui.available_width(), read_h(&refs));
             let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
             let at = stack(ui, rect, &refs, hover);
@@ -875,6 +889,7 @@ mod tests {
                         theme::scroll(egui::ScrollArea::vertical()),
                         &lines,
                         |_| (),
+                        |_| (),
                     );
                 });
             });
@@ -931,6 +946,7 @@ mod tests {
                             ui,
                             theme::scroll(egui::ScrollArea::vertical()),
                             &lines,
+                            |_| (),
                             |_| (),
                         );
                     });

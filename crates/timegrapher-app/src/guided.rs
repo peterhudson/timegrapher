@@ -2697,12 +2697,30 @@ fn earlier_line(full: &FullWind) -> String {
     parts.join(" · ")
 }
 
+/// The least height left under a held banner: the table's headings and a
+/// few of its rows.
+const UNDER_BANNER_H: f32 = 160.0;
+
+/// Whether the pane is tall enough to hold the banner over what scrolls,
+/// by the banner's height as last drawn, kept at `id`. A little less will
+/// do for one held already: its height can change as it goes in and out of
+/// what scrolls, and must not send it back.
+fn banner_held(ui: &egui::Ui, id: egui::Id) -> bool {
+    let was = id.with("held");
+    let (h, held) = ui.data(|d| (d.get_temp::<f32>(id), d.get_temp(was)));
+    let least = UNDER_BANNER_H - if held.unwrap_or(false) { 40.0 } else { 0.0 };
+    let held = ui.available_height() - h.unwrap_or(0.0) >= least;
+    ui.data_mut(|d| d.insert_temp(was, held));
+    held
+}
+
 /// The pane's body under its toolbar: the banner while the test runs,
 /// held above what scrolls, as `test_body` holds the other tests', so the
-/// next Start is in view however far the pane is scrolled and at every
-/// width (#2153, #2180); the table filling in as each position is measured, and with earlier
-/// results loaded, those results and both tests side by side. Returns
-/// what a button asked for.
+/// next Start is in view however far the pane is scrolled (#2153, #2180),
+/// or at the top of what scrolls where the pane is too short to show the
+/// table under it ([`banner_held`]); the table filling in as each position
+/// is measured, and with earlier results loaded, those results and both
+/// tests side by side. Returns what a button asked for.
 #[allow(clippy::too_many_arguments)]
 pub fn pane(
     ui: &mut egui::Ui,
@@ -2723,6 +2741,7 @@ pub fn pane(
     let id = ui.id().with("guided banner on");
     let changed = ui.data(|d| d.get_temp::<bool>(id)) != Some(on.is_some());
     ui.data_mut(|d| d.insert_temp(id, on.is_some()));
+    let banner_h = ui.id().with("guided banner height");
     // Wheel and scroll bar only, as every scroll area (#2113).
     let mut area = theme::scroll(egui::ScrollArea::both()).auto_shrink([false, false]);
     if changed {
@@ -2759,16 +2778,28 @@ pub fn pane(
         if test.is_none() && free.is_some_and(|f| f.0.none_measured()) {
             none_measured_line(ui);
         }
-        let pressed = on.and_then(|(t, ph)| {
-            let shown = |ui: &mut egui::Ui| {
+        let mut pressed = None;
+        let mut head = |ui: &mut egui::Ui| {
+            let Some((t, ph)) = on else { return };
+            let top = ui.cursor().top();
+            ui.scope(|ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
-                let pressed = banner(ui, t, ph, None);
+                pressed = banner(ui, t, ph, None);
                 ui.add_space(6.0);
-                pressed
-            };
-            ui.scope(shown).inner
-        });
-        let asked = crate::position_lanes::beside(ui, area, &lines, |ui| body.show(ui));
+            });
+            let h = ui.cursor().top() - top;
+            ui.data_mut(|d| d.insert_temp(banner_h, h));
+        };
+        let held = on.is_some() && banner_held(ui, banner_h);
+        if held {
+            head(ui);
+        }
+        let scrolled = |ui: &mut egui::Ui| {
+            if !held {
+                head(ui);
+            }
+        };
+        let asked = crate::position_lanes::beside(ui, area, &lines, scrolled, |ui| body.show(ui));
         action = pressed.or(asked);
     });
     action

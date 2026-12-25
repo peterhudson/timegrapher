@@ -1354,7 +1354,8 @@ Start Test starts listening and brings the pane to the front. While it
 runs the status bar reads, for instance, "Positions Test · Dial Down
 (DD), 2 of 6".
 A banner at the top of the pane, held there while the charts and the table
-scroll under it (#2153, #2180), names the position and shows a progress
+scroll under it (#2153, #2180) unless the window is too short to show some
+of them below it, names the position and shows a progress
 bar while the watch settles and is measured. A small drawing at its left
 shows the watch as it should be seen: the dial or, for Dial Down, the case
 back, the hour at the top written over it, and the crown on its side. While
