@@ -1852,3 +1852,294 @@ fn a_report_takes_out_the_name_an_outside_takes_own_file_gives() {
     );
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A take opened from the Watches folder, whose lift angle wasn't known,
+/// keeps the one picked on the Calibre card: its row and the take opened
+/// again read with it (#4190), in a watch that has that lift already, and
+/// in Unsorted Takes. One outside the folder stays as it was measured.
+#[test]
+fn a_lift_picked_on_an_opened_take_is_the_takes() {
+    for folder in [
+        "Timegrapher Data/Pepsi/takes",
+        "Timegrapher Data/Unsorted/takes",
+        "elsewhere",
+    ] {
+        let (mut app, base) = two("picked-lift");
+        let take = base.join(folder).join("old one");
+        drop(super::tests::opened_recording(
+            &take,
+            "take_part01-001.wav",
+            10.0,
+        ));
+        let entry = "[[recording]]\nfile = \"take_part01-001.wav\"\nposition = \"DU\"\n";
+        let file = format!("lift = 52.0\nlift_known = false\n\n{entry}");
+        std::fs::write(take.join("session.toml"), file).unwrap();
+        app.scan_library();
+        app.list_pick(watch_id(&app, "Pepsi"));
+        app.set_lift(55.0);
+        app.save_card_to_watch();
+        let open = |app: &mut TimegrapherApp| {
+            app.open_recording(&take, false);
+            while app.bench.recording.batch.is_some() {
+                app.poll();
+            }
+            (app.bench.take.lift_deg, app.lift_known())
+        };
+        let row = || library::reading(&take).unwrap().amplitude_deg.unwrap();
+        assert_eq!(open(&mut app), (52.0, false), "{folder}");
+        let was = row();
+        app.pick_lift(55.0);
+        let card = app.whole_take().expect("read whole").m.amplitude_deg;
+        let kept = folder != "elsewhere";
+        let want = if kept { card.unwrap() } else { was };
+        assert!(
+            (row() - want).abs() < 0.05,
+            "{folder}: {} not {want}",
+            row()
+        );
+        app.new_session();
+        let now = if kept { (55.0, true) } else { (52.0, false) };
+        assert_eq!(open(&mut app), now, "{folder}");
+        // The default picked again is the default, assumed, as before.
+        app.pick_lift(DEFAULT_LIFT_DEG);
+        app.new_session();
+        assert_eq!(open(&mut app), (52.0, false), "{folder}");
+        assert!((row() - was).abs() < 0.05, "{folder}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// A Quick Listen stopped and then saved into a watch with another lift
+/// angle: its Positions table, drawn in the same frame, and the figures
+/// written with it are at the watch's lift, as its saved copy reads
+/// (#4195). So are they once a lift is picked.
+#[test]
+fn a_stopped_quick_listen_kept_in_a_watch_reads_at_the_watchs_lift() {
+    let (mut app, base) = two("kept-lift");
+    let pepsi = watch_id(&app, "Pepsi");
+    app.list_pick(pepsi.clone());
+    app.set_lift(48.0);
+    app.save_card_to_watch();
+    app.pick_unsorted();
+    app.watches_view.view = View::Bench;
+    assert!(app.quick_listen_ready(true));
+    heard_and_stopped(&mut app, &base, 20.0);
+    let read_whole = |app: &mut TimegrapherApp| {
+        while app.stop_read_waits().is_some() {
+            app.poll_stop_read();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        app.poll_stop_read();
+        assert!(app.stopped_take().is_some(), "read whole");
+    };
+    read_whole(&mut app);
+    // The table's average amplitude: of the one position heard.
+    let table = |app: &TimegrapherApp| {
+        let t = app.free_table(&egui::Context::default()).expect("a table");
+        t.mean[1].expect("an amplitude")
+    };
+    let at_52 = table(&app);
+    app.keep_in_watch(&pepsi);
+    assert_eq!(app.bench.take.lift_deg, 48.0);
+    let at_48 = table(&app);
+    assert!(
+        (at_48 - at_52 * 48.0 / 52.0).abs() < 0.5,
+        "{at_52}, then {at_48}"
+    );
+    while app.bench.keeping.saving.is_some() || !app.bench.keeping.after_save.is_empty() {
+        app.wait_for_save();
+        app.run_after_save();
+    }
+    let take = app.bench.session.saved_to().expect("saved").to_path_buf();
+    let text = std::fs::read_to_string(take.join("session.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let written = json["result"]["amplitude_deg"].as_f64().expect("a figure");
+    assert!((written - at_48).abs() < 0.5, "{written}, not {at_48}");
+    read_whole(&mut app);
+    app.pick_lift(44.0);
+    let at_44 = table(&app);
+    assert!(
+        (at_44 - at_52 * 44.0 / 52.0).abs() < 0.5,
+        "{at_52}, then {at_44}"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// On an older take of a watch with no calibre, a beat rate picked on the
+/// card is all that changes in the watch, never its lift angle, and a lift
+/// picked never its beat rate (#4200).
+#[test]
+fn the_card_saves_to_the_watch_only_what_is_picked() {
+    let (mut app, base) = two("one-figure");
+    let pepsi = watch_id(&app, "Pepsi");
+    app.list_pick(pepsi.clone());
+    app.save_to_watch(|w| (w.lift, w.bph) = (Some(44.0), Some(18_000)));
+    let watch = |app: &TimegrapherApp| {
+        let w = &app.open_watch().expect("Pepsi").watch;
+        (w.lift, w.bph)
+    };
+    assert_eq!(watch(&app), (Some(44.0), Some(18_000)));
+    let take = base.join("Timegrapher Data/Pepsi/takes/old one");
+    drop(super::tests::opened_recording(
+        &take,
+        "take_part01-001.wav",
+        10.0,
+    ));
+    app.scan_library();
+    app.open_recording(&take, false);
+    let read = |app: &mut TimegrapherApp| {
+        while app.bench.recording.batch.is_some() {
+            app.poll();
+        }
+    };
+    read(&mut app);
+    assert_eq!(app.bench.take.lift_deg, DEFAULT_LIFT_DEG);
+    app.pick_bph(Some(21_600));
+    read(&mut app);
+    assert_eq!(watch(&app), (Some(44.0), Some(21_600)));
+    app.pick_bph(None);
+    read(&mut app);
+    app.save_to_watch(|w| w.bph = Some(18_000));
+    app.pick_lift(48.0);
+    assert_eq!(watch(&app), (Some(48.0), Some(18_000)));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A lift angle picked on an opened take isn't written to it while its
+/// sound is being removed, the Watches folder is moved, or this copy can
+/// only read that: the status bar says why.
+#[test]
+fn a_lift_picked_is_not_written_to_a_take_that_cant_be_saved_into() {
+    let (mut app, base) = two("lift-refused");
+    let take = base.join("Timegrapher Data/Pepsi/takes/old one");
+    drop(super::tests::opened_recording(
+        &take,
+        "take_part01-001.wav",
+        10.0,
+    ));
+    let entry = "[[recording]]\nfile = \"take_part01-001.wav\"\nposition = \"DU\"\n";
+    std::fs::write(take.join("session.toml"), entry).unwrap();
+    app.scan_library();
+    app.open_recording(&take, false);
+    while app.bench.recording.batch.is_some() {
+        app.poll();
+    }
+    let file = || std::fs::read_to_string(take.join("session.toml")).unwrap();
+    let was = file();
+    let refused = |app: &mut TimegrapherApp, lift: f64, why: &str| {
+        app.pick_lift(lift);
+        assert_eq!(file(), was, "{why}");
+        let said = app.message.as_ref().map(|(m, _)| m.clone());
+        assert!(said.is_some_and(|m| m.contains(why)), "{why}");
+    };
+    app.bench.keeping.take_keep = Some((
+        take.clone(),
+        String::new(),
+        AnalysisSave {
+            rx: std::sync::mpsc::channel().1,
+            progress: Default::default(),
+            cancel: Default::default(),
+            total_s: 1.0,
+        },
+    ));
+    refused(&mut app, 44.0, "being removed");
+    app.bench.keeping.take_keep = None;
+    let (_tx, rx) = std::sync::mpsc::channel();
+    app.library_moving = Some((base.clone(), rx));
+    refused(&mut app, 45.0, super::library_folder::MOVING_NOW);
+    app.library_moving = None;
+    // The card keeps its lift, so the same one can be picked again.
+    assert_eq!(app.bench.take.lift_deg, DEFAULT_LIFT_DEG);
+    let read_only = |app: &mut TimegrapherApp, why: Option<&str>| match &mut app.library {
+        Ok(Some(l)) => l.read_only = why.map(String::from),
+        _ => panic!("a library"),
+    };
+    read_only(&mut app, Some("Another copy has it open"));
+    refused(&mut app, 46.0, "Another copy has it open");
+    read_only(&mut app, None);
+    // Written, and the Watches list read again: the take's file grew.
+    let bytes = |app: &TimegrapherApp| {
+        app.library.as_ref().unwrap().as_ref().unwrap().watches[0].takes[0].bytes
+    };
+    let before = bytes(&app);
+    app.pick_lift(47.0);
+    assert!(file().contains("lift = 47.0"), "{}", file());
+    let grew = (file().len() - was.len()) as u64;
+    assert_eq!(bytes(&app), before + grew);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A test waiting for Start Test follows its watch when another tab
+/// changes it, in Edit Watch or on an older take's card, so it starts and
+/// is saved with the watch's details as they are then; a take opened on a
+/// tab keeps its own (#4201).
+#[test]
+fn a_test_set_up_follows_its_watch_changed_on_another_tab() {
+    let (mut app, base) = two("set-up-follows");
+    let pepsi = watch_id(&app, "Pepsi");
+    let edit = |app: &mut TimegrapherApp, lift: f64, bph: u32| {
+        let Ok(Some(l)) = &app.library else { panic!() };
+        let mut watch = l
+            .watches
+            .iter()
+            .find(|e| e.watch.id == pepsi)
+            .unwrap()
+            .watch
+            .clone();
+        (watch.lift, watch.bph) = (Some(lift), Some(bph));
+        app.watches_view.watch_form = Some(watches::Form {
+            watch,
+            new: false,
+            error: None,
+        });
+        app.save_watch_form();
+        assert!(app.watches_view.watch_form.is_none());
+    };
+    let has = |app: &TimegrapherApp| (app.bench.take.lift_deg, app.bench.take.bph);
+    edit(&mut app, 52.0, 28_800);
+    app.list_pick(pepsi.clone());
+    app.new_take(NewTake::Positions, false);
+    assert_eq!(has(&app), (52.0, Some(28_800)));
+
+    // The other tab shows an older take of the watch.
+    app.add_station();
+    app.add_bench(1);
+    app.show_bench(1);
+    let take = base.join("Timegrapher Data/Pepsi/takes/old one");
+    drop(super::tests::opened_recording(
+        &take,
+        "take_part01-001.wav",
+        10.0,
+    ));
+    app.scan_library();
+    app.bench.recording.input = Input::File;
+    app.open_recording(&take, true);
+    while app.bench.recording.batch.is_some() {
+        app.poll();
+    }
+    let old = has(&app);
+    edit(&mut app, 44.0, 21_600);
+    assert_eq!(has(&app), old, "a take opened keeps its own");
+    app.show_bench(0);
+    assert_eq!(app.ready_test(), Some(NewTake::Positions));
+    assert_eq!(has(&app), (44.0, Some(21_600)));
+
+    // A beat rate picked on the older take's card is the watch's too.
+    app.show_bench(1);
+    app.pick_bph(Some(18_000));
+    app.show_bench(0);
+    assert_eq!(app.bench.take.bph, Some(18_000));
+
+    // The test begun is saved with them.
+    edit(&mut app, 44.0, 21_600);
+    app.start_ready_test();
+    app.reset_session(48000, "test".into());
+    app.bench.session.listen();
+    app.begin_guided_test(guided::Kind::Positions, None, true);
+    let m = app.take_manifest();
+    assert_eq!(
+        (m.lift, m.bph, m.lift_known),
+        (Some(44.0), Some(21_600), Some(true))
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}

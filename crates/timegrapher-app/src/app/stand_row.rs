@@ -345,11 +345,12 @@ impl TimegrapherApp {
     }
 
     /// Why station `i`'s Stand menu can't be changed now, if it can't: the
-    /// E-STOP holds a stand, or a test, plan or turn has this one (#3416).
+    /// E-STOP holds a stand, or a test, plan or turn has this one (#3416),
+    /// a plan between its steps too (#4219).
     pub(super) fn stand_pick_refused(&mut self, i: usize) -> Refusal {
         let in_use = |a: &mut Self| {
             let b = a.bench_index_of(i)?;
-            a.with_bench(b, |a| !a.bench_stands().is_empty())
+            a.with_bench(b, |a| a.plan_running() || !a.bench_stands().is_empty())
         };
         if self.e_stop.is_some() {
             Some(HELD_FIRST.into())

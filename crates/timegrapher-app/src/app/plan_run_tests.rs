@@ -772,6 +772,23 @@ fn held_full_kept(tag: &str, full_began: f64) -> Bench {
     b
 }
 
+/// A plan waiting for its next step has nothing open, and its station's
+/// Stand menu stays greyed, saying why, until the plan is stopped (#4219).
+#[test]
+fn the_stand_menu_stays_greyed_while_a_plan_waits() {
+    let mut b = held_full_kept("stand-menu", T0 + 12.0 * H);
+    b.app.plan_tick_at(T0 + 13.0 * H);
+    CLOCK.with(|c| c.set(Some(T0 + 13.0 * H)));
+    assert!(
+        b.app.bench_stands().is_empty(),
+        "nothing has the stand open"
+    );
+    let why = b.app.stand_pick_refused(0).expect("greyed");
+    assert!(why.contains("stop the test or plan"), "{why}");
+    b.app.stop_plan_at(T0 + 14.0 * H);
+    assert_eq!(b.app.stand_pick_refused(0), None);
+}
+
 /// The 24 h step records 24.0 h since the run's wind, not the 12 since
 /// its pair began (Norm 175 Q5, Norm 190 on #3095).
 #[test]

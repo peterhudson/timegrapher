@@ -768,7 +768,11 @@ impl TimegrapherApp {
                 false => "this take couldn't be read again, so it isn't on show. Open it again.",
             }
         });
-        if let Some(why) = reading.or_else(|| self.any_bench(|a| a.copying(&path))) {
+        let why = reading.map(String::from).or_else(|| {
+            let why = self.any_bench(|a| a.copying(&path))?;
+            Some(format!("{why}. Save again once that is done."))
+        });
+        if let Some(why) = why {
             return self.error(format!("The changes are not saved yet: {why}"));
         }
         let theirs = match self.only_reads(&path) {
@@ -845,6 +849,53 @@ impl TimegrapherApp {
         }
     }
 
+    /// The take on show, opened from the Watches folder: it keeps a lift
+    /// angle picked for it. A recording from outside stays as it was
+    /// measured until it is kept in a watch (#1966).
+    fn keeps_lift(&self) -> Option<PathBuf> {
+        let (take, root) = (self.take_on_show()?, self.watches_root()?);
+        library::not_already_in(&take, &root)
+            .is_err()
+            .then_some(take)
+    }
+
+    /// Whether no lift angle can be picked for the moment, which is said:
+    /// the take that keeps it is moving, or being copied. The card keeps
+    /// its own, so the same one can be picked again (Felix 88 on #4210).
+    pub(super) fn lift_waits(&mut self) -> bool {
+        let Some(take) = self.keeps_lift() else {
+            return false;
+        };
+        if self.moving_refuses(&take) {
+            return true;
+        }
+        let why = self.any_bench(|a| a.copying(&take));
+        if let Some(why) = why {
+            self.error(format!(
+                "The lift angle can't change yet: {why}. Pick it again once that is done."
+            ));
+        }
+        why.is_some()
+    }
+
+    /// The lift angle on show, written to the take that keeps it, so it
+    /// reopens and its row reads with it.
+    pub(super) fn keep_lift_in_take(&mut self) {
+        let Some(take) = self.keeps_lift() else {
+            return;
+        };
+        let (lift, known) = (self.bench.take.lift_deg, self.lift_known());
+        let kept = match (self.only_reads(&take), take_dir(&take)) {
+            (Some(why), _) => Err(why),
+            (None, Some(dir)) => library::keep_take_lift(dir, lift, known),
+            (None, None) => return,
+        };
+        match kept {
+            Ok(()) => self.scan_library(),
+            Err(e) => self.error(format!("Couldn't save the lift angle to the take: {e}")),
+        }
+    }
+
     /// Why nothing can be saved into the take at `path` for the moment: the
     /// bench is copying it into a watch or keeping its analysis only, from
     /// its session file as it was at the start, and may then delete it
@@ -853,11 +904,11 @@ impl TimegrapherApp {
         use timegrapher_core::take_path::shares_marks;
         let k = &self.bench.keeping;
         if (k.take_add.as_ref()).is_some_and(|a| shares_marks(a.from(), path)) {
-            return Some("this take is being copied into a watch. Save again once that is done.");
+            return Some("this take is being copied into a watch");
         }
         let kept = k.take_keep.as_ref();
         kept.is_some_and(|(t, ..)| shares_marks(t, path))
-            .then_some("this take's sound is being removed. Save again once that is done.")
+            .then_some("this take's sound is being removed")
     }
 
     /// The marks of the take opened from `path`, as its session file held
