@@ -539,6 +539,7 @@ pub(super) fn without_figures(own: LiveReading) -> LiveReading {
         beat_error_unlock_error_ms: None,
         amplitude_over_s: None,
         unlock_over_s: None,
+        amplitude_not_found: None,
         caveats,
         whole_take: false,
         watch_heard: false,

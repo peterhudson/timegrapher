@@ -3720,7 +3720,8 @@ fn a_stopped_take_just_after_a_mask_is_finding_the_beat() {
 
 /// An amplitude and a beat error found in too few of the last 10 s's
 /// windows are the last minute's, and their hovers say so in core's words;
-/// found in them all, they say nothing of it (#3977).
+/// found in them all, they say nothing of it (#3977). Found in none of the
+/// minute's, the blank Amplitude card's hover says so (#4161).
 #[test]
 fn a_figure_read_over_the_last_minute_says_so_in_its_hover() {
     use timegrapher_core::live::{LiveAnalyzer, LiveConfig};
@@ -3731,9 +3732,9 @@ fn a_figure_read_over_the_last_minute_says_so_in_its_hover() {
     let sound = generate(&cfg, |_| 270.0, |_| 0.0);
     let stream = timegrapher_core::stream::StreamConfig::default();
     let log = timegrapher_core::stream::analyze_samples(&sound.samples, 48_000, &stream);
-    let hovers = |few: bool| {
+    let hovers = |lost_after_s: f64| {
         let mut log = log.clone();
-        for w in (log.amplitude_windows.iter_mut()).filter(|w| few && w.start_s > 81.0) {
+        for w in (log.amplitude_windows.iter_mut()).filter(|w| w.start_s > lost_after_s) {
             (w.even_deg, w.odd_deg, w.beat_error_unlock_ms) = (None, None, None);
         }
         let mut app = synthetic(12.0, 0.0);
@@ -3756,7 +3757,7 @@ fn a_figure_read_over_the_last_minute_says_so_in_its_hover() {
         };
         let out = drawn(None);
         [
-            readouts::amplitude_figure(&r).expect("an amplitude"),
+            readouts::amplitude_figure(&r).unwrap_or("—".into()),
             readouts::beat_error_figure(&r).expect("a beat error"),
         ]
         .map(|f| {
@@ -3771,10 +3772,15 @@ fn a_figure_read_over_the_last_minute_says_so_in_its_hover() {
         })
     };
     let note = "Over the last 60 s, not 10 s: too few of the 2 s readings";
-    for words in hovers(true) {
+    for words in hovers(81.0) {
         assert!(words.contains(note), "{words}");
     }
-    for words in hovers(false) {
+    let why =
+        "No amplitude: none of the 30 readings of 2 s in the last 60 s found it, and it needs 3.";
+    for words in hovers(90.0) {
         assert!(!words.contains("Over the last"), "{words}");
+        assert!(!words.contains("No amplitude"), "{words}");
     }
+    let [blank, _] = hovers(0.0);
+    assert!(blank.contains(why), "{blank}");
 }

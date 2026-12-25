@@ -425,6 +425,7 @@ impl LiveAnalyzer {
                 .min(crate::confidence::MIN_NOISE_VALUES),
             beat_error_unlock_error_ms: beat_error_unlock_ms.and(unlock_se.ok()),
             amplitude_over_s: figures.amplitude_deg.and(read_from.amplitude_over_s(end_s)),
+            amplitude_not_found: read_from.amplitude_not_found(end_s).filter(|_| read),
             unlock_over_s: beat_error_unlock_ms.and(read_from.unlock_over_s(end_s)),
             caveats,
             listening,

@@ -146,6 +146,30 @@ fn two_minutes(found: impl Fn(usize) -> Option<(f64, f64)>) -> LiveAnalyzer {
     LiveAnalyzer::from_log(log, LiveConfig::default())
 }
 
+/// A reading with no amplitude says how many windows found it, over what
+/// time, and how many it needs; one that has it says nothing (#4161).
+#[test]
+fn no_amplitude_says_how_few_windows_found_it() {
+    let last =
+        |of: usize, found: usize| move |k: usize| (of - found..of).contains(&k).then_some(TRUE);
+    let said = |r: LiveReading| r.amplitude_not_found.map(|n| n.text());
+    let of = |found, cells, over, needs| {
+        Some(format!(
+            "No amplitude: {found} of the {cells} readings of 2 s in the last {over} s \
+             found it, and it needs {needs}."
+        ))
+    };
+    let at_10 = |found| said(minute(last(30, found)).reading_at(END_S, 10.0));
+    assert_eq!(at_10(0), of("none", 30, 60, 3));
+    assert_eq!(at_10(2), of("2", 30, 60, 3));
+    assert_eq!(at_10(3), None);
+    let short = said(minute(last(10, 2)).reading_at(20.0, 10.0));
+    assert_eq!(short, of("2", 10, 20, 3));
+    let long = |found| said(two_minutes(last(60, found)).reading_at(119.9, 120.0));
+    assert_eq!(long(5), of("5", 60, 120, 6));
+    assert_eq!(long(6), None);
+}
+
 /// An average that holds more windows than the minute is read from its
 /// own, under the same two floors (#3817): 5 of its 60 are too few.
 #[test]

@@ -996,7 +996,8 @@ Amplitude and Beat Error hovers say so (#1951). Where fewer than 60% of
 those 2 s windows found the amplitude or the unlock, that figure is read
 over the last minute instead, or since the latest break or mask, its hover
 saying how far back; where fewer than 3 of those found it, it isn't shown,
-and the beat error is the drop's (#3977). The big amplitude is the average of the two
+and the beat error is the drop's (#3977). The Amplitude hover then says how
+many of them found it and how many it needs (#4161). The big amplitude is the average of the two
 swings, in whole degrees, with a ± figure: the standard error of the
 median of its 2 s windows, estimated from successive window differences
 and widened for the windows' lag-one correlation.
