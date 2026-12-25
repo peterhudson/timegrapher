@@ -2235,6 +2235,11 @@ impl TimegrapherApp {
                     pal.text_secondary,
                     QUICK_GOES.to_string(),
                 ),
+                None if self.kept_hover().is_some() => (
+                    "Not saved".to_string(),
+                    pal.text_secondary,
+                    self.kept_hover().unwrap_or_default().to_string(),
+                ),
                 None => (
                     "Not saved".to_string(),
                     pal.text_secondary,

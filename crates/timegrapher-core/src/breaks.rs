@@ -154,10 +154,10 @@ pub fn offset_s(at: SystemTime, end_s: f64) -> f64 {
 /// come and the offset is back down by then.
 pub const HOLD_S: f64 = 5.0;
 
-/// After a rise of more than [`HOLD_S`], the late sound is still coming
-/// while the offset fell by more than [`CATCH_UP_S`] over the last this
-/// many seconds of held sound: long enough that input coming in lumps
-/// doesn't look settled between two of them (#3839).
+/// After a rise, the late sound is still coming while the offset fell by
+/// more than [`CATCH_UP_S`] over the last this many seconds of held sound:
+/// long enough that input coming in lumps doesn't look settled between two
+/// of them (#3839).
 pub const CATCH_UP_SPAN_S: f64 = 1.0;
 
 /// See [`CATCH_UP_SPAN_S`], seconds: above a block's ordinary jitter.
@@ -180,7 +180,10 @@ pub const CATCH_UP_S: f64 = 0.1;
 /// slept) an input can have kept more sound than that, so the hold goes on
 /// while the late sound is still coming ([`CATCH_UP_SPAN_S`]). What the
 /// last blocks keep is then the time lost, a break from [`MIN_GAP_S`] up,
-/// however much sound came late before them (#3839).
+/// however much sound came late before them (#3839). A shorter rise is
+/// held on in the same way only while the blocks keep [`MIN_GAP_S`] or
+/// more of it but under half: part of its sound is late and part may be
+/// lost (#3841).
 ///
 /// When the first late block rose more than the gap, the blocks that cover
 /// the excess are a backlog of sound from before the gap that came late
@@ -234,6 +237,23 @@ impl Held {
             Held::Told(..) => None,
         }
     }
+}
+
+/// Whether late sound is still coming at the last block held
+/// ([`CATCH_UP_SPAN_S`]).
+fn catching_up(held: &[Held]) -> bool {
+    let mut back = held.iter().rev().filter_map(Held::block);
+    back.next().is_some_and(|(off, end_s)| {
+        back.find(|(_, e)| end_s - e >= CATCH_UP_SPAN_S - 1e-9)
+            .is_some_and(|(o, _)| o - off > CATCH_UP_S)
+    })
+}
+
+/// What the last [`HELD_ENTRIES`] blocks held keep over the offset `line`.
+fn held_kept(held: &[Held], line: f64) -> f64 {
+    let last = held.iter().rev().filter_map(Held::block);
+    let offs: Vec<f64> = last.take(HELD_ENTRIES).map(|b| b.0).collect();
+    held_step(line, &offs)
 }
 
 impl GapWatch {
@@ -348,12 +368,11 @@ impl GapWatch {
         let start_s = self.held[0].start_s(self.rate);
         let covered = blocks.any(|(_, e)| e - start_s >= rise.min(HOLD_S) - 1e-9)
             && blocks.nth(HELD_ENTRIES - 1).is_some();
-        let catching_up = || {
-            let mut back = self.held.iter().rev().filter_map(Held::block);
-            back.find(|(_, e)| end_s - e >= CATCH_UP_SPAN_S - 1e-9)
-                .is_some_and(|(o, _)| o - off > CATCH_UP_S)
+        let part_lost = || {
+            let kept = held_kept(&self.held, line.unwrap_or(off));
+            kept >= MIN_GAP_S && kept_gap(rise, kept).is_none()
         };
-        if covered && !(rise > HOLD_S && catching_up()) {
+        if covered && !(catching_up(&self.held) && (rise > HOLD_S || part_lost())) {
             self.settle(out);
         }
     }
@@ -364,13 +383,15 @@ impl GapWatch {
     /// is held.
     fn settle(&mut self, out: &mut Vec<Live>) {
         let held = std::mem::take(&mut self.held);
-        let offs: Vec<f64> = held.iter().filter_map(|h| h.block().map(|b| b.0)).collect();
-        let line = self.line.map_or(offs[0], |l| l.0);
-        let step = offs[0] - line;
-        let kept = held_step(line, &offs[offs.len().saturating_sub(HELD_ENTRIES)..]);
+        let first_off = held[0].block().expect("a held block").0;
+        let line = self.line.map_or(first_off, |l| l.0);
+        let step = first_off - line;
+        let kept = held_kept(&held, line);
         let long = step > HOLD_S;
-        let gap = if long {
-            (kept >= MIN_GAP_S).then(|| kept.min(step))
+        // An input that ends while a short rise's late sound still comes
+        // says nothing yet of what was lost: only the half rule judges it.
+        let gap = if long || !catching_up(&held) {
+            (kept >= MIN_GAP_S.min(0.5 * step)).then(|| kept.min(step))
         } else {
             kept_gap(step, kept)
         };
@@ -404,7 +425,7 @@ impl GapWatch {
                 // Nothing was lost: the late blocks go through together, up
                 // to one that rises again, which is judged from the lowest
                 // offset they reached, not from a late block's.
-                let mut low = offs[0];
+                let mut low = first_off;
                 while let Some(h) =
                     rest.next_if(|h| h.block().is_none_or(|b| b.0 - low < MIN_GAP_S))
                 {

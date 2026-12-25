@@ -73,7 +73,7 @@ mod keeping;
 mod kept_analysis;
 mod unsaved;
 mod watches_view;
-use unsaved::{kept_sounds, move_kept, KeptSound};
+use unsaved::{kept_sounds, move_kept, take_name, KeptSound};
 mod library_folder;
 mod listen_card;
 mod revision;
