@@ -183,7 +183,7 @@ The timing's first and last 5% are faded before its spectrum, and its steps
 are whole beats, so the cycles named don't turn on the second the reading
 starts on (#3901). Its rows of the table on 0.25 s and 4 s steps are drawn
 with the fade. On fresh takes (300 a cell) their maxima fall under p 0.01 in
-801 of 170,700 (1,707 expected) and under 0.001 in 75 (171). The rows on
+848 of 177,300 (1,773 expected) and under 0.001 in 76 (177). The rows on
 0.5 s steps are the ones drawn before it, kept because they hold on fresh
 takes with the fade: 123 and 9 of 23,100 (231 and 23).
 
