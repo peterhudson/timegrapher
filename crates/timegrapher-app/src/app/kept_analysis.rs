@@ -275,6 +275,8 @@ impl TimegrapherApp {
             let at = u.recording.clone();
             self.write_kept(at, Box::new(move || Ok(u)));
         } else if self.kept_running() {
+            // Under the ask where it goes, Save answers it.
+            self.bench.test.test_keep = None;
             self.save_reserve();
         } else {
             self.kept_writing_busy();
