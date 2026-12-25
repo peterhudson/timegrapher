@@ -1663,26 +1663,26 @@ pub(crate) fn measure_reading_joined(
         crate::measure::add(&mut m.caveats, caveat);
     }
     let read = m.heard_as_watch();
-    say_out_of_range_floored(&mut m.caveats, &amp, &figures, cells, read);
+    say_no_amplitude_why_floored(&mut m.caveats, &amp, &figures, cells, read);
     m.name_other_rates(&others);
     m
 }
 
-/// Why a floored reading's amplitude is withheld, where its sides read
-/// out of range: [`crate::measure::out_of_range`] by the reading's own
+/// Why a floored reading's amplitude is withheld:
+/// [`crate::measure::no_amplitude_why`] by the reading's own
 /// figure after [`floor_figures`] of `cells` nominal windows, and only on
 /// a reading with figures (`read`: a watch heard, no verdict awaited),
 /// in place of the assessment's (Norm 60, Vernon 123 on #2625). The one
 /// call a live reading, a saved take's and `analyze` share.
-pub fn say_out_of_range_floored(
+pub fn say_no_amplitude_why_floored(
     caveats: &mut Vec<crate::measure::Caveat>,
     wins: &[&AmplitudeWindow],
     figures: &WindowFigures,
     cells: usize,
     read: bool,
 ) {
-    let out = crate::measure::out_of_range(wins, figures.amplitude_deg.is_some(), cells);
-    crate::measure::say_out_of_range(caveats, out.filter(|_| read));
+    let why = crate::measure::no_amplitude_why(wins, figures.amplitude_deg.is_some(), cells);
+    crate::measure::say_no_amplitude_why(caveats, why.filter(|_| read));
 }
 
 /// A clock fit for a sound card known to be `ppm` fast (negative: slow),

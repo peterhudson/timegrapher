@@ -269,10 +269,18 @@ amplitude, read with the Swiss lever's formula, carries the
 `why` when it has no beat error. A reading where too few windows read
 both its sides inside 100° × lift / 70 (what the unlock search reaches
 at its lift angle) to 380° for an amplitude
-(none, or under the 10% share a window figure needs), and some sides read
-outside it, as a co-axial read at the default 52° may, gives no amplitude
+(none, or under the 10% share a window figure needs), and some sides were
+outside it, as on a co-axial read at the default 52°, gives no amplitude
 and carries `amplitude_out_of_range` (`sides`, `windows`, `two_sided`,
-`windows_in_span`) to say why, for either escapement (#2578). Where
+`windows_in_span`) to say why, for either escapement (#2578). A side is
+outside it where it read there, or where it has no unlock of its own and
+the averaged sound of its stretch (47 s) puts the swing under the range. Where at
+least as many sides had no unlock the sound could give, too faint to tell
+from noise, it carries `unlock_too_faint` instead (`windows`,
+`two_sided`, `windows_in_span`, #2822). A take kept as its analysis alone
+before #2822 doesn't say why its sides have no unlock, so it carries
+`amplitude_out_of_range` for any side read outside, and never
+`unlock_too_faint`. Where
 most of one side's windows have a drop that can't be told apart from a
 louder sound before it (the envelope stays above half the drop's height
 between them, the same test beat timing uses, and the sound past the dip
@@ -523,6 +531,7 @@ adds a **Sound** row saying none was kept and what measured it.
 | `profiles.bin.gz` | The Tick Tock profiles of each 2 seconds, gzipped binary, below |
 | `culled.csv.gz` | The window sides the amplitude gate (100° × lift / 70 to 380°) left out at the kept lift, gzipped CSV with the header line `window,even_unlock_ms,even_drop_ms,odd_unlock_ms,odd_drop_ms`: the window's row in `windows.csv.gz` from 0, and each culled side's unlock and drop, ms from the beat time (empty for a side not culled). Only windows with a culled side have a row. When the take is read at another lift, these sides are read again and gated at it (#1333). Optional: a take kept before it has none, and is read without it |
 | `not_apart.csv.gz` | The window sides and Tick Tock profiles whose drop could not be told apart from the sound before it (#2641), gzipped CSV with the header line `kind,index,side,unlock_ms,drop_ms`: `window` rows give the window's row in `windows.csv.gz` from 0, the side (0 Tick, 1 Tock) and its unlock and drop, ms from the beat time; `profile` rows give the stretch's profile from 0 and the side, with no edges. Such a side gives no amplitude at any lift; its edges still count for the unlock beat error. Optional: a take kept before it has none, and is read without it |
+| `no_unlock.csv.gz` | Why the sides of a window have no unlock, where the sound wasn't too faint for one (#2822), gzipped CSV with the header line `window,why`: the window's row in `windows.csv.gz` from 0, and `under_reach` (its stretch's averaged sound puts the swing under what the unlock search reaches), `misread` (one side read the wrong sound) or `not_kept` (this take was first kept without the reason). Only windows with a reason have a row. Optional: a take kept before it has none, and its windows with a side with no unlock are read as `not_kept` |
 | `sound.bin.gz` | The beats' sound the watch verdict reads where the timing can't say (under 10 s of sound since the start or a break, or a scatter in doubt), gzipped binary, below (#2069). Optional: a take kept before it has none, and one that can't be read is read as none, so its stretches under 10 s give no figures |
 | `sound_answers.txt.gz` | Whether the beats' sound was a watch's at each half second of the take, from 0 s, over the 15 to 20 s before it: gzipped text, one letter each and nothing else, `y` a watch's, `n` not, `?` not known (#3528). The watch verdict reads these first, and `sound.bin.gz` where none can be used. Optional: a take kept before it has none, and one that can't be read is read as none |
 
@@ -603,7 +612,7 @@ watch is heard, and only up to the start of the chunk read last, to a
 jump whose sides are still to be told apart, and to where every
 amplitude window and profile is in. A part is never rewritten.
 
-Part `n` (from `0001`) is four files, each in the layout of the file
+Part `n` (from `0001`) is six files, each in the layout of the file
 of the same name in `analysis/`, for its 10 minutes alone:
 `n-beats.csv.gz` (its first row's step and residual counted from 0, so
 the row reads as the beat's number and time), `n-windows.csv.gz` (the
@@ -611,7 +620,9 @@ windows starting in it, as found: the outlier check runs when the parts
 are read, over them all), `n-culled.csv.gz` (those windows' sides the
 amplitude gate left out, by their row in the part), `n-not_apart.csv.gz`
 (its windows' and profiles' sides whose drop was not apart, by their row in
-the part; listed as `not_apart`, absent from parts written before #2641) and
+the part; listed as `not_apart`, absent from parts written before #2641),
+`n-no_unlock.csv.gz` (why its windows' sides have no unlock, by their row
+in the part; listed as `no_unlock`, absent from parts written before #2822) and
 `n-profiles.bin.gz` (the stretches ending in it). Each file is written beside its name, put on
 the disk and moved into place, and the folder put on the disk, before
 `partial.json` lists it.

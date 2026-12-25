@@ -1473,11 +1473,12 @@ impl TimegrapherApp {
         let whole = c.whole;
         let compact = c.compact;
         let empty = r.and_then(|r| r.amplitude_deg).is_none();
-        // Out of range is said in the figure's place, so not in a chip too.
+        // Why there is none is said in the figure's place, so not in a chip
+        // too.
         let out = amplitude_out_words(caveats, empty, lift_now);
         let chips: Vec<Caveat> = caveats
             .iter()
-            .filter(|c| out.is_none() || !matches!(c, Caveat::AmplitudeOutOfRange { .. }))
+            .filter(|c| out.is_none() || no_amplitude(c).is_none())
             .copied()
             .collect();
         let facts = reading_limits(
@@ -3073,37 +3074,43 @@ pub(super) fn take_limits(
 
 /// Whether a caveat on the Amplitude card already says why it has no
 /// figure, so it waits for nothing ([`card_wait`]): sides too faint to
-/// read ([`empties`]), or every side read out of range at the lift
-/// angle in use (core's [`Caveat::AmplitudeOutOfRange`], #2578).
+/// read ([`empties`]), or core's own reason for none ([`no_amplitude`]).
 pub(super) fn amplitude_said(caveats: &[Caveat]) -> bool {
-    caveats.iter().any(|c| {
-        empties(c) == Some(Scope::Amplitude) || matches!(c, Caveat::AmplitudeOutOfRange { .. })
-    })
+    (caveats.iter()).any(|c| empties(c) == Some(Scope::Amplitude) || no_amplitude(c).is_some())
+}
+
+/// What the Amplitude card says in its figure's place for a caveat that
+/// is why there is none: its sides read out of range at the lift angle in
+/// use (#2578), or its unlock too faint to read (#2822).
+fn no_amplitude(c: &Caveat) -> Option<measure::Wait> {
+    match c {
+        Caveat::AmplitudeOutOfRange(_) => Some(measure::Wait::OutOfRange),
+        Caveat::UnlockTooFaint(_) => Some(measure::Wait::UnlockTooFaint),
+        _ => None,
+    }
 }
 
 /// What the Amplitude card says in its figure's place where it is
-/// `empty` because every side read out of range at the lift angle
-/// `lift_deg`: core's "Out of Range", with the caveat's sentence, which
-/// names the lift and the range, as its hover (#2578).
+/// `empty` for a reason core gives ([`no_amplitude`]): "Out of Range" at
+/// the lift angle `lift_deg`, or "Unlock Too Faint", with the caveat's
+/// sentence as its hover.
 pub(super) fn amplitude_out_words(
     caveats: &[Caveat],
     empty: bool,
     lift_deg: f64,
 ) -> Option<(String, String)> {
-    let c = caveats
-        .iter()
-        .find(|c| matches!(c, Caveat::AmplitudeOutOfRange { .. }))
+    let (c, w) = (caveats.iter())
+        .find_map(|c| Some((c, no_amplitude(c)?)))
         .filter(|_| empty)?;
-    let w = measure::Wait::OutOfRange;
     Some((
         w.title(),
         c.long(Some(lift_deg)).unwrap_or_else(|| w.text()),
     ))
 }
 
-/// The Amplitude hover's paragraph for a whole take with no amplitude
-/// because its sides read out of range at the lift angle `lift_deg`, in
-/// core's sentence, where the stretch shown doesn't say so itself (#2875).
+/// The Amplitude hover's paragraph for a whole take with no amplitude, at
+/// the lift angle `lift_deg`, and why, in core's sentence, where the
+/// stretch shown doesn't say so itself (#2875).
 /// Empty for any other whole take.
 pub(super) fn whole_out_text(w: &WholeTake, lift_deg: f64) -> String {
     amplitude_out_words(&w.m.caveats, w.m.amplitude_deg.is_none(), lift_deg).map_or_else(
