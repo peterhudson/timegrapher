@@ -287,7 +287,10 @@ take with `long`, `series` or `session`.
    strong line just below the shortest period searched (a 3.75 s escape
    wheel under the 4 s floor of a run over 12 hours, whose timing is
    gridded every half second) would otherwise lift every period it divides,
-   7.5, 15 and 30 s. With default settings, a component must pass the
+   7.5, 15 and 30 s. A clean, sharp event in the timing can score best at
+   a half or a third of its period, so 2 or 3 times the period is taken
+   where that passes too and its fold explains at least three times the
+   variation (#3901). With default settings, a component must pass the
    model-based 1% whole-search threshold and, on the amplitude and beat
    error, explain at least 0.5% of the detrended variation; on the timing,
    whose walk puts most of its power at the longest periods, it must swing

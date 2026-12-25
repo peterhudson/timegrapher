@@ -650,6 +650,15 @@ impl Search {
         (k < self.score.len()).then_some(k)
     }
 
+    /// The strongest trial period within two bins of `m` times trial
+    /// `i`'s.
+    fn part(&self, i: usize, m: usize) -> Option<usize> {
+        let j = (self.first_j + i + m / 2) / m;
+        let at = j.checked_sub(self.first_j)?;
+        (at.saturating_sub(2)..=(at + 2).min(self.score.len() - 1))
+            .max_by(|&a, &b| self.score[a].total_cmp(&self.score[b]))
+    }
+
     /// The strongest period, and its submultiples that also pass the
     /// threshold, shortest first.
     fn best(&self) -> Option<(usize, Vec<usize>)> {
@@ -1327,7 +1336,7 @@ fn analyse_as(
             let threshold = s.threshold;
             let s_tail = s.tail;
             let calibrated = s.null.calibrated;
-            let pick = pick_period(&s, &work, g.step);
+            let pick = pick_period(&s, &work, g.step, model);
             if first.is_none() {
                 if given.is_none() && s.null.calibrated {
                     kept = null::levelling(model, span, g.step, s.null.mix, s.null.flicker);
@@ -1691,7 +1700,7 @@ pub fn sines_fit(g: &Grid, periods: &[f64]) -> Option<Vec<f64>> {
 /// adds power at one of them. Take the shortest submultiple whose
 /// fold explains nearly as much as the strongest period's.
 /// Gives that period, its score and its harmonics; none without a best one.
-fn pick_period(s: &Search, work: &Grid, step: f64) -> Option<(f64, f64, u8)> {
+fn pick_period(s: &Search, work: &Grid, step: f64, model: NullModel) -> Option<(f64, f64, u8)> {
     s.best().map(|(i, subs)| {
         let var = |p: f64| explained_at(work, p, fold_bins(p, step));
         let top = var(s.period_s[i]);
@@ -1699,8 +1708,39 @@ fn pick_period(s: &Search, work: &Grid, step: f64) -> Option<(f64, f64, u8)> {
             .into_iter()
             .find(|&k| var(s.period_s[k]) >= 0.9 * top)
             .unwrap_or(i);
+        let k = match model {
+            NullModel::Timing => whole_cycle(s, work, step, k),
+            NullModel::Readings => k,
+        };
         (s.period_s[k], s.score[k], s.harmonics[k])
     })
+}
+
+/// How many times the variance the fold at 2 or 3 times a period must
+/// explain for that longer period to be taken instead ([`whole_cycle`]).
+/// At 3 the longer period is the larger cycle in its own right. A short
+/// fault in the rate gives 4 or more at half its period, so 4 would leave
+/// it to the noise (Norm 263 on #3901).
+const WHOLE_CYCLE_SHARE: f64 = 3.0;
+
+/// The trial period, `k` or 2 or 3 times it, whose fold holds the whole
+/// cycle. The score sums 8 harmonics at most, so a sharp pulse on a clean
+/// take can score best at a half or a third of its period, where 8 reach
+/// further up its spectrum: a 60 s pulse was named 30 s first (#3901).
+fn whole_cycle(s: &Search, work: &Grid, step: f64, k: usize) -> usize {
+    let var = |k: usize| {
+        let p = s.period_s[k];
+        explained_at(work, p, fold_bins(p, step))
+    };
+    let least = WHOLE_CYCLE_SHARE * var(k);
+    [2, 3]
+        .into_iter()
+        .filter_map(|m| s.part(k, m))
+        .filter(|&l| s.score[l] >= s.threshold)
+        .map(|l| (l, var(l)))
+        .filter(|&(_, v)| v >= least)
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map_or(k, |(l, _)| l)
 }
 
 /// The period near `period` that fits `work` best. For a reading, whose
@@ -1746,16 +1786,19 @@ fn strongest_near(work: &Grid, period: f64, harmonics: u8, band: &Band) -> f64 {
             .map(|(&h, w)| w * power_at(&y, h as f64 * work.step / p))
             .sum()
     };
-    // Two passes: 21 trial periods across +-1/2 resolution, then across
-    // +-1/20 of it.
+    // Three passes of 21 trial periods each, across +-1/2, +-1/20 and
+    // +-1/200 of the resolution: a strong pulse taken out at a period
+    // 0.01 s off left traces that were named as cycles (#3901).
     let res = period_resolution_s(period, work.span());
-    [res / 2.0, res / 20.0].iter().fold(period, |at, width| {
-        (-10..=10)
-            .map(|k| at + width * f64::from(k) / 10.0)
-            .map(|p| (p, sum(p)))
-            .max_by(|a, b| a.1.total_cmp(&b.1))
-            .map_or(at, |b| b.0)
-    })
+    [res / 2.0, res / 20.0, res / 200.0]
+        .iter()
+        .fold(period, |at, width| {
+            (-10..=10)
+                .map(|k| at + width * f64::from(k) / 10.0)
+                .map(|p| (p, sum(p)))
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+                .map_or(at, |b| b.0)
+        })
 }
 
 /// The power of `y` at `cycles` a step, as the spectrum gives it at its
@@ -2937,6 +2980,55 @@ mod slow_tests {
         assert!(analyse_timing(&drifting(0.0), &LongConfig::default())
             .components
             .is_empty());
+    }
+
+    /// The first cycle named in the beats' timing of a take of `span_s`
+    /// whose rate is 60 s/d off for `lasts_s` in every `every_s`, with
+    /// `sine` seconds of a 60 s sine and `noise` seconds of jitter.
+    fn first_with_a_fault(span_s: f64, every_s: f64, lasts_s: f64, sine: f64, noise: f64) -> f64 {
+        let step = 0.25;
+        let mut z = crate::synth::Rng::new(3901);
+        let mut off = 0.0;
+        let y = (0..(span_s / step) as usize)
+            .map(|i| {
+                let t = i as f64 * step;
+                if t.rem_euclid(every_s) < lasts_s {
+                    off += 60.0 / 86_400.0 * step;
+                }
+                off + sine * (std::f64::consts::TAU * t / 60.0).sin() + noise * z.normal()
+            })
+            .collect();
+        let g = Grid { t0: 0.0, step, y };
+        let r = analyse_timing(&g, &LongConfig::default());
+        r.components.first().expect("a cycle named").period_s
+    }
+
+    /// A clean fault is named at its own period first, not at a half or a
+    /// third of it, where 8 harmonics reach further up its spectrum
+    /// (#3901): the 60 s ones were named 30 s and the 75 s one 25 s.
+    #[test]
+    fn a_clean_fault_is_named_at_its_whole_period() {
+        for (span_s, every_s, lasts_s) in [
+            (1100.0, 60.0, 4.0),
+            (1500.0, 60.0, 4.0),
+            (900.0, 75.0, 4.0),
+            (1500.0, 60.0, 1.0),
+        ] {
+            let got = first_with_a_fault(span_s, every_s, lasts_s, 0.0, 1e-6);
+            assert!(
+                (got - every_s).abs() < 0.1,
+                "{lasts_s} s every {every_s} s on {span_s} s: {got}"
+            );
+        }
+    }
+
+    /// A 30 s fault that leads keeps its 30 s with a 60 s cycle of the
+    /// same size beside it: the 60 s fold explains twice as much there,
+    /// not three times ([`WHOLE_CYCLE_SHARE`]).
+    #[test]
+    fn an_equal_cycle_at_twice_the_period_changes_nothing() {
+        let got = first_with_a_fault(1500.0, 30.0, 1.0, 3.5e-4, 1e-6);
+        assert!((got - 30.0).abs() < 0.1, "{got}");
     }
 
     /// Each piece is detrended on its own: the timing's jump where a piece
