@@ -263,7 +263,7 @@ pub fn read_take(
 /// with its `breaks` ([`crate::session::measure_with_breaks`]): the
 /// reading whose verdicts the long-run report takes, so it says what
 /// `session` and `analyze` say of the same sound (#2355).
-fn whole_reading(
+pub fn whole_reading(
     log: &BeatLog,
     map: Option<&ClockFit>,
     breaks: &[Break],

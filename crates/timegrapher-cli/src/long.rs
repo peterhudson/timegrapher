@@ -654,7 +654,9 @@ fn read_with(
     });
     let whole = [(0.0, log.duration_s)];
     let (log, breaks, masked, time_out, unread_s) =
-        match heard_of(trend.as_ref(), &whole, log.duration_s) {
+        match heard_of(trend.as_ref(), &whole, log.duration_s, || {
+            longrun::whole_reading(&log, fit, &breaks).watch_heard
+        }) {
             Some(heard) => {
                 let r = timegrapher_core::heard_read::heard_read::<()>(
                     log,
@@ -694,14 +696,22 @@ fn read_with(
     })
 }
 
+/// How many readings together must hear a watch before the rest of a take
+/// is left out as holding none, where the take's own whole reading finds no
+/// watch: among a long take's many readings of noise, one can pass by
+/// chance (Norm on #4248).
+const HEARD_LOOKS: f64 = 3.0;
+
 /// What tells which stretches a watch is heard in, from `trend`, the
 /// readings and what they were read at, for a take ending at `end_s` read
-/// in `spans`; none where they are to be read whole
-/// ([`HeardAt::whole_if_none`]).
+/// in `spans`; none where they are to be read whole: nothing heard
+/// ([`HeardAt::whole_if_none`]), or under [`HEARD_LOOKS`] readings together
+/// in a take that reads as no watch (`watch_in_whole`).
 fn heard_of<'a>(
     trend: Option<&'a (HeardAt, Vec<timegrapher_core::live::TrendReading>)>,
     spans: &[(f64, f64)],
     end_s: f64,
+    watch_in_whole: impl FnOnce() -> bool,
 ) -> Option<timegrapher_core::heard_read::Heard<'a>> {
     let (at, trend) = trend?;
     let heard = timegrapher_core::heard_read::Heard {
@@ -709,8 +719,13 @@ fn heard_of<'a>(
         average_s: at.average_s,
         end_s,
     };
-    let none = || heard.within(spans).is_empty();
-    (!(at.whole_if_none && none())).then_some(heard)
+    let within = heard.within(spans);
+    let by_chance = |&(a, b): &(f64, f64)| b - a < HEARD_LOOKS * at.average_s;
+    let whole = match within.is_empty() {
+        true => at.whole_if_none,
+        false => within.iter().all(by_chance) && !watch_in_whole(),
+    };
+    (!whole).then_some(heard)
 }
 
 /// The wheels the session file `m` names, to name components after.
@@ -817,7 +832,9 @@ fn read_take(
     // joined end to end on the clock.
     let whole = [(0.0, log.duration_s)];
     let spans = stretches.as_ref().map_or(&whole[..], |s| &s.read);
-    let heard = heard_of(trend.as_ref(), spans, log.duration_s);
+    let heard = heard_of(trend.as_ref(), spans, log.duration_s, || {
+        longrun::whole_reading(&log, fit, &ctx.breaks).watch_heard
+    });
     let length_s = log.duration_s;
     let read = timegrapher_core::heard_read::heard_read(
         log,
