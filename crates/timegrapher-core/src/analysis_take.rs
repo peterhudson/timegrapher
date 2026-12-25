@@ -246,6 +246,9 @@ pub fn sound_kept_by_name(m: &Manifest) -> Option<String> {
 /// sound ([`plan_keep`]).
 #[derive(Debug)]
 pub struct KeepPlan {
+    /// The take as it was before any of it was read
+    /// ([`crate::library::take_stamp`]).
+    pub stamp: String,
     /// The sound files, in the order they are read.
     pub files: Vec<PathBuf>,
     /// Their length together, seconds.
@@ -272,6 +275,7 @@ pub fn plan_keep(
     user: &crate::calibre_store::UserCalibres,
 ) -> Result<KeepPlan, String> {
     use crate::take::{self, MANIFEST};
+    let stamp = crate::library::take_stamp(take);
     let file = take.join(MANIFEST);
     let text =
         crate::recorder::read_settled(&file).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -305,6 +309,7 @@ pub fn plan_keep(
     crate::set_rate::read_as_recorded(take, &mut cfg.analysis);
     let shapes = shape_stretches(&m, total_s);
     Ok(KeepPlan {
+        stamp,
         files,
         total_s,
         companions,

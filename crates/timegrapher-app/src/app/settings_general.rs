@@ -121,7 +121,8 @@ impl TimegrapherApp {
         self.listening_group(ui);
         self.hearing_group(ui);
         let root = self.library_root();
-        let refused = self.move_refusal();
+        let failed = self.library_move_failed.clone();
+        let refused = self.move_refusal().map(str::to_string).or(failed);
         let act = settings_window::library_section(
             ui,
             root.as_deref(),
@@ -129,7 +130,7 @@ impl TimegrapherApp {
             self.library_moving.as_ref().map(|(to, _)| to.as_path()),
             self.library_dir.is_some(),
             &self.takes_writing(),
-            refused,
+            refused.as_deref(),
         );
         if let Some(act) = act {
             self.library_action(act);
