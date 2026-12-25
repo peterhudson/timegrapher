@@ -5,7 +5,7 @@ name: Gates
 # .github/ci/gates.py and test_gates.py.
 #
 # Safety, since the repository is public:
-# - It runs on GitHub's own machines, never the self-hosted runners.
+# - It runs on GitHub's own machines, never a self-hosted runner.
 # - It checks out only main's copy of gates.py, and never checks out,
 #   builds or runs a pull request's code.
 # - No pull_request_target trigger: every such run ended in

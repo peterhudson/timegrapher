@@ -3,10 +3,10 @@ this on each push to main and each full run of a pull request, and they skip
 when the answer is a commit.
 
 On a push to main the answer is the merged pull request's head when it was
-tested in full (below), or else main's commit where both of macOS's test
-halves last ran, when they started under MACOS_HOURS ago and passed. GitHub gives this account
+tested in full (below), or else main's commit where macOS's three test
+jobs last ran, when they started under MACOS_HOURS ago and passed. GitHub gives this account
 five Macs at once, and every pull request runs its own macOS tests before it
-merges. A half that failed or was cancelled on main is run again at the next
+merges. A job that failed or was cancelled on main is run again at the next
 push.
 
 A push to main from merging a pull request was tested in full when:
@@ -16,7 +16,7 @@ A push to main from merging a pull request was tested in full when:
     the head, and what they tested is the head's own tree;
   - this commit's tree is the head's tree; and
   - the head passed in full: every one of the eight required checks
-    (release_ci_gate.REQUIRED_JOBS) and both of macOS's test halves has a
+    (release_ci_gate.REQUIRED_JOBS) and both of macOS's test jobs has a
     completed run with conclusion success on it, as its newest run of that
     name. "skipped" is not success.
 
@@ -26,7 +26,7 @@ the two without a conflict, and every other job runs again on the result.
 From 1 to 23 Dec, 199 full runs followed such merges made by hand: four
 failed on macOS alone, and none of those was fixed by fitting the pull
 request to what main had brought.
-A second merge on top runs macOS's tests again, as their halves skipped at
+A second merge on top runs macOS's tests again, as their jobs skipped at
 the head before.
 
 Prints `macos_tested_at=<sha>`, or `macos_tested_at=` when neither pass
@@ -46,9 +46,12 @@ import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 from gates import GATES_ACCOUNT  # noqa: E402
-from release_ci_gate import MACOS_HALVES, REQUIRED_JOBS  # noqa: E402
+from release_ci_gate import MACOS_JOBS, REQUIRED_JOBS  # noqa: E402
 
-# How long a pass of macOS's test halves on main stands for later pushes.
+# macOS's test jobs on a pull request; main has three (MACOS_JOBS).
+PULL_REQUEST_MACOS_JOBS = ("test (macos-latest 1/2)", "test (macos-latest 2/2)")
+
+# How long a pass of macOS's test jobs on main stands for later pushes.
 MACOS_HOURS = 4
 
 
@@ -80,8 +83,8 @@ def check_runs(api, sha):
 
 
 def passed_in_full(api, head, log=print):
-    """Whether every required check, and both macOS halves, passed at head."""
-    names = REQUIRED_JOBS + MACOS_HALVES
+    """Whether every required check, and both macOS jobs, passed at head."""
+    names = REQUIRED_JOBS + PULL_REQUEST_MACOS_JOBS
     newest = {}
     for run in check_runs(api, head):
         name = run.get("name")
@@ -142,7 +145,7 @@ def tested_at(api, sha, log=print):
 
 
 def macos_passed_at(api, now, log=print):
-    """The main commit where macOS's test halves last ran, when both started
+    """The main commit where macOS's test jobs last ran, when all three started
     under MACOS_HOURS before `now` and passed; else None, with the reason
     logged."""
     since = now - datetime.timedelta(hours=MACOS_HOURS)
@@ -155,20 +158,20 @@ def macos_passed_at(api, now, log=print):
         if run["event"] not in ("push", "workflow_dispatch"):
             continue
         jobs = api.get(f"/actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
-        halves = [j for j in jobs if j["name"] in MACOS_HALVES and j["conclusion"] != "skipped"]
-        if not halves:
+        macos = [j for j in jobs if j["name"] in MACOS_JOBS and j["conclusion"] != "skipped"]
+        if not macos:
             continue
-        passed = sorted(j["name"] for j in halves if j["conclusion"] == "success")
-        if passed != sorted(MACOS_HALVES):
-            log(f"macOS's halves did not both pass in main's run {run['id']}")
+        passed = sorted(j["name"] for j in macos if j["conclusion"] == "success")
+        if passed != sorted(MACOS_JOBS):
+            log(f"macOS's jobs did not all pass in main's run {run['id']}")
             return None
         started = min(datetime.datetime.fromisoformat(j["started_at"].replace("Z", "+00:00"))
-                      for j in halves)
+                      for j in macos)
         if started <= since:
             break
-        log(f"macOS's halves passed on main at {run['head_sha']}, started {started}")
+        log(f"macOS's jobs passed on main at {run['head_sha']}, started {started}")
         return run["head_sha"]
-    log(f"macOS's halves have not run on main in the last {MACOS_HOURS} hours")
+    log(f"macOS's jobs have not run on main in the last {MACOS_HOURS} hours")
     return None
 
 
