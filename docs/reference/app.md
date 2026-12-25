@@ -2953,6 +2953,9 @@ position start fresh, since the next watch on the pickup may differ.
 Going back to v1.2 keeps the settings v1.2 knows, on its starting panes,
 and coming up again brings back the rest, with what was changed in v1.2
 (#3800).
+The settings are written at Quit, about every 30 s while the window is
+drawn, and at once when the Watches folder or the stations change or
+Settings closes (#4036).
 
 **Log and crash records.** The app writes a log, `logs/timegrapher.log`, in
 the timegrapher settings folder (`~/.config/timegrapher` on Linux,
@@ -3699,8 +3702,10 @@ says why as Listen starts, and so does the hover on "Not saved" (#3844). The Wat
     Repair or move the file, then restart before making changes to keep; the
     app does not silently reload it or merge temporary edits. An ordinary save
     error also leaves edits in memory and preserves pending legacy settings
-    until a later save succeeds. These protections do not add numerical
-    validation or concurrent-edit/crash-recovery guarantees to the catalogue.
+    until a later save succeeds. With the app open twice, each save reads the
+    file again and changes only what was changed in that copy, so a calibre
+    added in the other stays (#4027). These protections do not add numerical
+    validation to the catalogue.
   - **Share with the Project….** It opens a GitHub issue in the browser,
     filled in with what you added to the calibre (periods and tooth and
     leaf counts), to look over and send.

@@ -1634,6 +1634,9 @@ pub struct TimegrapherApp {
     updates: crate::update::Updates,
     /// What an earlier run left unsaved, and its crash (#3685).
     last_run: unsaved::LastRun,
+    /// The Watches folder and the count of stations at the last frame,
+    /// and whether Settings was open.
+    settings_were: Option<(Option<PathBuf>, usize, bool)>,
     update_dialog: Option<dialogs::UpdateDialog>,
     /// Look for a newer release each time the app starts.
     check_at_start: bool,
@@ -1951,6 +1954,7 @@ impl TimegrapherApp {
             report: ReportDialog::default(),
             updates: Default::default(),
             last_run: Default::default(),
+            settings_were: None,
             update_dialog: None,
             check_at_start: true,
             keep_awake: true,
@@ -3220,7 +3224,7 @@ impl eframe::App for TimegrapherApp {
         self.catch_esc(raw_input);
     }
 
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         crate::frame_built();
         let esc = self.e_stop_if_pressed();
         let was_working = self.repaint_every().is_some();
@@ -3287,6 +3291,7 @@ impl eframe::App for TimegrapherApp {
         self.take_over_library(ctx);
         self.report_ui(ctx);
         self.report_save_asked();
+        self.save_settings_that_cannot_wait(frame.storage_mut());
         self.e_stop_over_the_frame(esc);
         theme::popups_above_dialogs(ctx);
         self.draw_again(ctx, was_working);

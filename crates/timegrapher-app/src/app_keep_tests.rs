@@ -196,7 +196,7 @@ fn daytona_and_reverso(base: &Path) -> (PathBuf, PathBuf, [String; 2]) {
 }
 
 /// One frame of the whole window, through the app's own update.
-fn one_window_frame(app: &mut TimegrapherApp) {
+pub(super) fn one_window_frame(app: &mut TimegrapherApp) {
     let ctx = super::tests::themed();
     let mut frame = eframe::Frame::_new_kittest();
     let _ = ctx.run(
