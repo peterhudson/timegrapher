@@ -1789,6 +1789,10 @@ pub struct Reading {
     /// where it is one ([`crate::take::cycled_run`]); `wind_h` is then
     /// `None`, as the reading is of no one state of wind.
     pub run: Option<crate::take::RunRead>,
+    /// The stretch of a Complication Test it is, as its entry says
+    /// ([`RecordingEntry::complication`]); left out of the JSON for any
+    /// other reading (#3945).
+    pub complication: Option<crate::complication::Stretch>,
 }
 
 impl Reading {
@@ -1796,6 +1800,12 @@ impl Reading {
     /// its `bph` (#2223); none when the measurement has no rate.
     pub fn measured(&self) -> Option<crate::timing::MeasuredRate> {
         self.measurement.measured(self.bph)
+    }
+
+    /// Its position as `names` gives it, with its stretch of a
+    /// Complication Test ([`crate::complication::named`]).
+    pub fn name_in(&self, names: crate::position_names::PositionNames) -> String {
+        crate::complication::named(self.position.label_in(names), self.complication)
     }
 }
 
@@ -1927,11 +1937,17 @@ pub struct SessionReport {
     /// a test of other positions (#3153, #2998).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub six_note: Option<&'static str>,
-    /// For the take of a test stopped before any position was measured,
-    /// that its figures are not a test's
-    /// ([`crate::test_marks::TEST_NOTE`]); left out for any other.
+    /// What to say of the take's test before its figures: for one stopped
+    /// before any position was measured, that they are not a test's
+    /// ([`crate::test_marks::TEST_NOTE`]); for a Complication Test, its
+    /// results ([`crate::complication::TakeResults::note`]). Left out for
+    /// any other.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub test_note: Option<&'static str>,
+    pub test_note: Option<String>,
+    /// A Complication Test's results ([`evaluate_complication`]); left out
+    /// for any other take.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub complication: Option<crate::complication::TakeResults>,
     /// The positions the test was of, read or not, where they are not the
     /// six: each state's values are over these ([`evaluate_test`]). Left
     /// out for the six and for recordings not of a test.
@@ -2074,6 +2090,22 @@ pub fn evaluate(readings: &[Reading]) -> SessionReport {
 /// given only where all six are in it (#3727).
 pub fn evaluate_test(readings: &[Reading], list: &[Position]) -> SessionReport {
     evaluate_over(readings, Some(list))
+}
+
+/// [`evaluate`] for the readings of a Complication Test's take: what the
+/// complication changes, and none of what `evaluate` makes over several
+/// readings, as it would average Off with On, or set one against the
+/// other as if the wind had made the change (#3945).
+pub fn evaluate_complication(
+    readings: &[Reading],
+    test: crate::complication::Saved,
+) -> SessionReport {
+    let results = crate::complication::TakeResults::of(test, readings);
+    SessionReport {
+        test_note: Some(results.note()),
+        complication: Some(results),
+        ..evaluate_states(Vec::new(), findings(readings))
+    }
 }
 
 fn evaluate_over(readings: &[Reading], list: Option<&[Position]>) -> SessionReport {
@@ -2227,6 +2259,7 @@ pub fn evaluate_states(states: Vec<StateIndices>, findings: Vec<Finding>) -> Ses
         run_note: None,
         six_note: None,
         test_note: None,
+        complication: None,
         test_positions: None,
     }
 }

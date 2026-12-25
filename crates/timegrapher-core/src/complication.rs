@@ -35,7 +35,8 @@ use crate::steadiness::{unit_after, SeriesKind};
 use serde::{Deserialize, Serialize};
 
 /// One stretch of the test: the complication off or on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Stretch {
     Off,
     On,
@@ -58,6 +59,23 @@ impl Stretch {
             Stretch::On => "on",
         }
     }
+
+    /// The stretch a session file's or a reading's `complication` value
+    /// names ([`Stretch::saved_name`]); none for any other text or none.
+    pub fn from_saved(name: Option<&str>) -> Option<Self> {
+        [Stretch::Off, Stretch::On]
+            .into_iter()
+            .find(|s| Some(s.saved_name()) == name)
+    }
+}
+
+/// A reading's `position`, in a surface's words, with the stretch of a
+/// Complication Test it is of: "Dial Up (DU), On" (#3945).
+pub fn named(position: String, of: Option<Stretch>) -> String {
+    match of {
+        Some(s) => format!("{position}, {}", s.name()),
+        None => position,
+    }
 }
 
 /// The test's order: Off, On, Off (Peter, 13 Nov 2026).
@@ -66,8 +84,11 @@ pub const ORDER: [Stretch; 3] = [Stretch::Off, Stretch::On, Stretch::Off];
 /// A saved take's Complication Test, from its session file `m`: the
 /// position and the start and end (s) of the stretches it lists with a
 /// `complication` value, when they are [`ORDER`]'s, in that order, all at
-/// one position and each with its start and end (#1620). None for any
-/// other take, so a take is never read as a test it was not.
+/// one position and each with its start and end (#1620), all of one
+/// `file` and none starting before the one before it ends: in files each
+/// timed from 0, the middles [`change`] weighs the Offs by would say
+/// nothing (Norm 263 on #3945). None for any other take, so a take is
+/// never read as a test it was not.
 pub fn saved_stretches(m: &Manifest) -> Option<(Position, Vec<(f64, f64)>)> {
     let entries: Vec<_> = m
         .recordings
@@ -86,6 +107,10 @@ pub fn saved_stretches(m: &Manifest) -> Option<(Position, Vec<(f64, f64)>)> {
         .iter()
         .map(|e| Some((e.start_s?, e.end_s?)))
         .collect::<Option<Vec<_>>>()?;
+    let one_file = entries.iter().all(|e| e.file == entries[0].file);
+    if !one_file || spans.windows(2).any(|w| w[0].1 > w[1].0) {
+        return None;
+    }
     Some((Position::parse(code)?, spans))
 }
 
@@ -95,8 +120,9 @@ pub fn saved_stretches(m: &Manifest) -> Option<(Position, Vec<(f64, f64)>)> {
 pub enum Saved {
     /// All of [`ORDER`]'s stretches ([`saved_stretches`]): it has results.
     Whole,
-    /// Only some of them, the test stopped early: it has none, and its Off
-    /// and On are still never one reading (#3652).
+    /// Not all of them as [`saved_stretches`] asks, most often the test
+    /// stopped early: it has none, and its Off and On are still never one
+    /// reading (#3652).
     Part,
 }
 
@@ -344,6 +370,91 @@ pub fn finding_text(q: SeriesKind, d: Term) -> String {
     format!("{size}{unit} {way} with the complication on")
 }
 
+/// [`DIFFERENCE_NAME`] for one figure, as `session` gives it: the
+/// difference, its ± as a standard error where it has one, and
+/// [`finding_text`].
+#[derive(Debug, Clone, Serialize)]
+pub struct Found {
+    pub value: f64,
+    pub se: Option<f64>,
+    pub text: String,
+}
+
+/// [`DIFFERENCE_NAME`] for each figure of [`SHOWN`]; null where a stretch
+/// lacks the figure.
+#[derive(Debug, Clone, Serialize)]
+pub struct OnLessOff {
+    pub amplitude_deg: Option<Found>,
+    pub rate_s_per_day: Option<Found>,
+    pub beat_error_ms: Option<Found>,
+}
+
+/// What `session` gives of a Complication Test's take, in place of any
+/// average (#3945).
+#[derive(Debug, Clone, Serialize)]
+pub struct TakeResults {
+    /// What the session file lists of the test.
+    pub test: Saved,
+    /// Null for a test in part, or with a stretch left out of the readings.
+    pub on_less_off: Option<OnLessOff>,
+}
+
+impl TakeResults {
+    /// From the take's `readings`, those of the test naming their stretch.
+    pub(crate) fn of(test: Saved, readings: &[crate::session::Reading]) -> Self {
+        let stretches: Vec<Measurement> = readings
+            .iter()
+            .filter(|r| r.complication.is_some())
+            .map(|r| r.measurement.clone())
+            .collect();
+        let found = |q| {
+            let d = change(q, &stretches)?.on_less_off;
+            Some(Found {
+                value: d.value,
+                se: d.se,
+                text: finding_text(q, d),
+            })
+        };
+        // All three or none (Norm).
+        let whole = test == Saved::Whole && stretches.len() == ORDER.len();
+        TakeResults {
+            test,
+            on_less_off: whole.then(|| OnLessOff {
+                amplitude_deg: found(SeriesKind::Amplitude),
+                rate_s_per_day: found(SeriesKind::Rate),
+                beat_error_ms: found(SeriesKind::BeatError),
+            }),
+        }
+    }
+
+    /// The results in words, or why there are none, and that nothing is
+    /// averaged: what every surface says before the readings.
+    pub fn note(&self) -> String {
+        let said = match (&self.on_less_off, self.test) {
+            (Some(d), _) => {
+                let of = |name: &str, f: &Option<Found>| match f {
+                    Some(f) => format!("{name} {}", f.text),
+                    None => format!("{name} not read in every stretch"),
+                };
+                format!(
+                    ", {DIFFERENCE_NAME}: {}; {}; {}.",
+                    of("amplitude", &d.amplitude_deg),
+                    of("rate", &d.rate_s_per_day),
+                    of("beat error", &d.beat_error_ms)
+                )
+            }
+            (None, Saved::Whole) => {
+                format!(": no {DIFFERENCE_NAME}, as a stretch was left out.")
+            }
+            (None, Saved::Part) => format!(
+                ": no {DIFFERENCE_NAME}, which needs the complication off, on, then off \
+                 again in one position of one recording."
+            ),
+        };
+        format!("Complication Test{said} No average is given over a Complication Test's readings.")
+    }
+}
+
 /// Why a difference with no ± gets no verdict, in Hugh's words: a ± needs
 /// [`crate::confidence::MIN_NOISE_VALUES`] values near the stretch, which
 /// a short take (the rate's, under about five minutes) doesn't yet hold.
@@ -437,6 +548,28 @@ mod tests {
             assert_eq!(saved_stretches(&manifest(&entries)), None, "{why}");
         }
         assert_eq!(saved_stretches(&Manifest::default()), None, "no test");
+    }
+
+    /// Stretches in files each timed from 0, or that overlap, have no
+    /// middles to weigh the Offs by: a test in part, never one with
+    /// results (Norm 263 on #3945).
+    #[test]
+    fn stretches_not_one_after_another_in_one_file_are_a_test_in_part() {
+        let at = |spans: [(f64, f64); 3]| {
+            let [a, b, c] = spans.map(|(s, e)| (Some(s), Some(e)));
+            manifest(&[
+                ("off", "DU", a.0, a.1),
+                ("on", "DU", b.0, b.1),
+                ("off", "DU", c.0, c.1),
+            ])
+        };
+        let touching = at([(0.0, 60.0), (60.0, 120.0), (120.0, 180.0)]);
+        assert_eq!(saved(&touching), Some(Saved::Whole));
+        let overlap = at([(0.0, 61.0), (60.0, 120.0), (120.0, 180.0)]);
+        assert_eq!(saved(&overlap), Some(Saved::Part));
+        let mut files = touching;
+        files.recordings[1].file = "on.wav".into();
+        assert_eq!(saved(&files), Some(Saved::Part));
     }
 
     use super::*;

@@ -317,7 +317,8 @@ impl TimegrapherApp {
         self.bench.keeping.test_kept = Some((Instant::now(), done, text));
     }
 
-    /// That session file goes: its positions went, or a save writes its own.
+    /// That session file goes: its positions went, or a save writes its own,
+    /// which the recorder refuses while one is there.
     pub(super) fn drop_test_so_far(&mut self) {
         if self.bench.keeping.test_kept.take().is_none() {
             return;

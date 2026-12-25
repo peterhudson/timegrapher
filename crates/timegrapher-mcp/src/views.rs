@@ -357,7 +357,8 @@ fn pm_of(se: &Value, digits: usize) -> Value {
 /// `analyze`, the whole file's rate, amplitude and beat error and each take
 /// reading's, in the take's order; for a live reading, its amplitude's;
 /// for `session`, under `states`, each state's largest beat error's
-/// (`beat_error_max_se_ms`, #2893), in the states' order. A null ±
+/// (`beat_error_max_se_ms`, #2893), in the states' order, and for a
+/// Complication Test's take each reading's as `analyze`'s. A null ±
 /// where there is no standard error; `None` for other results.
 pub fn pm_texts(doc: &Value) -> Option<Value> {
     use timegrapher_core::library::{base_digits as base, figure_digits};
@@ -374,22 +375,19 @@ pub fn pm_texts(doc: &Value) -> Option<Value> {
             },
         })
     };
+    let of_readings = |list: &Value| -> Vec<Value> {
+        let of = |r: &Value| {
+            let c = &r["measurement"]["confidence"];
+            tiles(
+                &c["rate"]["se"],
+                &c["amplitude"]["se"],
+                &c["beat_error"]["se"],
+            )
+        };
+        list.as_array().into_iter().flatten().map(of).collect()
+    };
     if schema.starts_with("timegrapher.analyze/") {
-        let readings: Vec<Value> = doc["take"]["readings"]
-            .as_array()
-            .map(|rs| {
-                rs.iter()
-                    .map(|r| {
-                        let c = &r["measurement"]["confidence"];
-                        tiles(
-                            &c["rate"]["se"],
-                            &c["amplitude"]["se"],
-                            &c["beat_error"]["se"],
-                        )
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let readings = of_readings(&doc["take"]["readings"]);
         let c = &doc["confidence"];
         let mut pm = tiles(
             &c["rate"]["se"],
@@ -405,7 +403,11 @@ pub fn pm_texts(doc: &Value) -> Option<Value> {
             .iter()
             .map(|s| json!({ "beat_error_max": pm_of(&s["beat_error_max_se_ms"], base::BEAT_ERROR) }))
             .collect();
-        return Some(json!({ "states": states }));
+        let mut pm = json!({ "states": states });
+        if doc["report"]["complication"].is_object() {
+            pm["readings"] = json!(of_readings(&doc["readings"]));
+        }
+        return Some(pm);
     }
     if schema.starts_with("timegrapher.live/") {
         // A live rate and beat error have no ±; its amplitude has.
@@ -1392,6 +1394,17 @@ mod tests {
             pm_texts(&session),
             Some(json!({ "states": [
                 { "beat_error_max": "0.04" }, { "beat_error_max": null }, { "beat_error_max": null },
+            ] }))
+        );
+        // A Complication Test's take also gives each reading's ±, as
+        // `analyze` does (#3945).
+        let test = json!({ "schema": "timegrapher.session/6",
+            "readings": [{ "measurement": { "confidence": { "rate": { "se": 1.24 } } } }],
+            "report": { "states": [], "complication": { "test": "whole" } } });
+        assert_eq!(
+            pm_texts(&test),
+            Some(json!({ "states": [], "readings": [
+                { "rate": "1.3", "amplitude": null, "beat_error": null, "digits": digits(1, 0, 2) },
             ] }))
         );
     }

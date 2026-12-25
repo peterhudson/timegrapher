@@ -1042,3 +1042,36 @@ fn quit_asks_about_a_position_painted_on_another_tab() {
     assert!(!closes(&mut app));
     assert_eq!(app.shown_at, 1);
 }
+
+/// A take whose read failed, opened in another tab since, is that tab's: a
+/// beat rate set in the first reads it in no second one (#4152), nor do
+/// positions another copy of the app saved (Felix 88 on #4159).
+#[test]
+fn a_take_not_read_is_left_to_the_tab_that_has_it_since() {
+    let mut app = two();
+    let take = a_take("since", "Since");
+    app.open_take_tab(take.clone());
+    read_whole(&mut app);
+    app.take_tab_settled();
+    app.change_bph(Some(21_600));
+    app.bench.recording.batch.as_mut().expect("a read").rx = std::sync::mpsc::channel().1;
+    app.poll();
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    app.open_take_tab(take.clone());
+    read_whole(&mut app);
+    assert_eq!((app.bench_count(), app.shown_at), (3, 2));
+    app.tab_pressed(tabs::TabPress::Bench(1));
+    app.change_bph(Some(28_800));
+    assert!(app.bench.recording.batch.is_none(), "not read here");
+    assert_eq!(app.take_on_show(), None);
+    assert_eq!(app.bench_at(2).take_on_show(), Some(take.clone()));
+    let file = take.join(MANIFEST);
+    let turned = std::fs::read_to_string(&file).unwrap().replace("DU", "DD");
+    std::fs::write(&file, turned).unwrap();
+    app.show_marks_saved_elsewhere();
+    assert!(app.bench.recording.batch.is_none(), "not read here");
+    app.with_bench(2, |app| {
+        app.show_marks_saved_elsewhere();
+        assert!(app.bench.recording.batch.is_some(), "read where it shows");
+    });
+}

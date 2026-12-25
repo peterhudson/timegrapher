@@ -368,9 +368,13 @@ fn a_test_cut_short_opens_with_its_positions_as_measured() {
             app.poll();
             assert!(!kept.join(MANIFEST).exists());
             app.bench.test.guided = test;
-            // A save writes its own in its place, and the test goes on.
+            app.poll();
+            assert!(kept.join(MANIFEST).is_file());
+            // A save writes its own in its place, which the recorder
+            // refuses while this one is there, and the test goes on.
             app.save_into(&saved);
             app.wait_for_save();
+            assert_eq!(std::fs::read_dir(&saved).unwrap().count(), 1);
             assert!(!kept.join(MANIFEST).exists());
             app.poll();
             std::mem::forget(app.bench.session.recorder.take());
