@@ -181,6 +181,8 @@ pub(super) fn table_of_take(
         |_, _| {},
     )?;
     let (changes, settles) = o.positions(m);
+    let recordings =
+        timegrapher_core::take_context::recordings(base, &m.recordings, &o.files, &o.entries);
     let stretches: Vec<(f64, Position)> = changes
         .iter()
         .filter_map(|&(a, p)| Some((a, Position::of_core(p)?)))
@@ -244,10 +246,8 @@ pub(super) fn table_of_take(
     let clock = reading_clock(o.clock.as_ref(), true, None, log.duration_s);
     let breaks = steady::reading_breaks(o.breaks, &log);
     Ok(take_reads::read_table(
-        &log,
-        clock.as_ref(),
-        &breaks,
-        &masked,
+        (&log, clock.as_ref(), &breaks, &masked),
+        &recordings,
         &spans,
         live.config().analysis.bph,
     ))

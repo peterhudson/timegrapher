@@ -851,3 +851,88 @@ fn entries_measured_at_once_are_each_as_measured_alone() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A reading rests on its own recording alone (#4139): entries naming one
+/// file, however spelt, are of one recording, laid at its place; the other
+/// recordings are masked, and only the stops in its own are borrowed from. A
+/// stretch that ends where the next recording begins, but for a rounding, is
+/// not in it.
+#[test]
+fn a_reading_rests_on_its_own_recording() {
+    use timegrapher_core::session::in_own_recordings;
+    let m: Manifest = toml::from_str(
+        "[[recording]]\nfile = 'a.wav'\n[[recording]]\nfile = './a.wav'\n\
+         [[recording]]\nfile = 'b.wav'\n",
+    )
+    .unwrap();
+    let file = |name: &str, offset_s| FilePart {
+        path: name.into(),
+        offset_s,
+        duration_s: 80.0,
+    };
+    let window = |part: usize| EntryWindow {
+        entry: 0,
+        position: None,
+        parts: part..part + 1,
+        offset_s: part as f64 * 80.0,
+        window: Err(NoReading::Nothing),
+    };
+    let laid = |windows: &[EntryWindow]| {
+        let files = [file("a.wav", 0.0), file("b.wav", 80.0)];
+        timegrapher_core::take_context::recordings(
+            Path::new("take"),
+            &m.recordings,
+            &files,
+            windows,
+        )
+    };
+    let two = laid(&[window(0), window(0), window(1)]);
+    let at: Vec<_> = two
+        .iter()
+        .map(|r| (r.file.to_str().unwrap(), r.start_s, r.end_s))
+        .collect();
+    assert_eq!(at, [("take/a.wav", 0.0, 80.0), ("take/b.wav", 80.0, 160.0)]);
+
+    let stops = [(20.0, 40.0), (50.0, 80.0 + 1e-10), (100.0, 160.0)];
+    // The end of the settling its recording starts with is no cut; one after
+    // another stop there is, and so is a pause.
+    let at = |audio_s, gap_s| timegrapher_core::breaks::Break { audio_s, gap_s };
+    let breaks = [at(30.0, 1.0), at(50.0, 0.0), at(100.0, 0.0)];
+    let own = |span: (f64, f64)| {
+        let o = in_own_recordings(&two, &[span], &breaks, &[(30.0, 31.0)], &stops);
+        let cuts: Vec<f64> = o.breaks.iter().map(|b| b.audio_s).collect();
+        let kept = if span.0 == 100.0 { 2 } else { 3 };
+        assert_eq!(cuts, [30.0, 50.0, 100.0][..kept]);
+        (o.files, o.masked, o.read)
+    };
+    let (a, b) = (PathBuf::from("take/a.wav"), PathBuf::from("take/b.wav"));
+    assert_eq!(
+        own(stops[1]),
+        (
+            vec![a.clone()],
+            vec![(30.0, 31.0), (80.0, 160.0)],
+            stops[..2].to_vec()
+        )
+    );
+    assert_eq!(
+        own(stops[2]),
+        (vec![b.clone()], vec![(0.0, 80.0)], stops[2..].to_vec())
+    );
+    // Over both, both are its own.
+    assert_eq!(
+        own((50.0, 160.0)),
+        (vec![a, b], vec![(30.0, 31.0)], stops.to_vec())
+    );
+    // A take that is one recording: as it was.
+    let one = in_own_recordings(&[], &stops[2..], &breaks, &[], &stops[2..]);
+    assert_eq!((one.breaks.len(), &one.read[..]), (3, &stops[2..]));
+    let paused = [at(100.0, 1.0)];
+    let own = in_own_recordings(&two, &stops[2..], &paused, &[], &stops);
+    assert_eq!(own.breaks.len(), 1);
+    // Kept as its analysis alone, it has no sound files: one, all of it.
+    let kept = EntryWindow {
+        parts: 0..0,
+        ..window(0)
+    };
+    assert_eq!(laid(&[kept])[0].end_s, f64::INFINITY);
+}

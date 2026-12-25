@@ -8,7 +8,7 @@
 //!
 //! The layout is documented in `docs/reference/sessions.md`.
 
-use crate::amplitude::AmplitudeWindow;
+use crate::amplitude::{AmplitudeWindow, Extra};
 use crate::audio::{self, AudioError};
 use crate::beats::{self, Beat};
 use crate::dsp::envelope;
@@ -42,6 +42,12 @@ pub const CULLED: &str = "culled.csv.gz";
 /// screened on the same edges. Optional: a take kept before it has none,
 /// and an older version ignores it.
 pub const NOT_APART: &str = "not_apart.csv.gz";
+/// Why a window's sides have no unlock, where the sound isn't too faint for
+/// one (#2822): its chunk puts the swing under the search's reach, or a
+/// side read the wrong sound. Optional: an older version ignores it, and a
+/// take kept before it has none, so what its sides with no unlock were
+/// isn't known ([`crate::amplitude::Extra::no_unlock_unkept`]).
+pub const NO_UNLOCK: &str = "no_unlock.csv.gz";
 /// The beats' sound the watch verdict reads under
 /// [`crate::measure::SHORT_SPAN_S`] (the beat log's `snippets`, a
 /// [`crate::sound_sample`] of at most
@@ -98,6 +104,16 @@ const CULLED_COLUMNS: &str = "window,even_unlock_ms,even_drop_ms,odd_unlock_ms,o
 /// The columns of [`NOT_APART`]: a row per side, a window's (`window`,
 /// with its edges) or a stretch's profile (`profile`, none); side 0 even.
 const NOT_APART_COLUMNS: &str = "kind,index,side,unlock_ms,drop_ms";
+const NO_UNLOCK_COLUMNS: &str = "window,why";
+/// Where a window keeps one of [`NO_UNLOCK_WHY`].
+type NoUnlockFlag = fn(&mut Extra) -> &mut bool;
+/// The reasons of [`NO_UNLOCK`], and where each is kept in a window. A take
+/// kept before the file, kept again, still says it isn't known.
+const NO_UNLOCK_WHY: [(&str, NoUnlockFlag); 3] = [
+    ("under_reach", |x| &mut x.under_reach),
+    ("misread", |x| &mut x.side_misread),
+    ("not_kept", |x| &mut x.no_unlock_unkept),
+];
 
 /// What `analysis/analysis.json` holds.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -593,6 +609,10 @@ pub fn files(s: &Stored) -> io::Result<Vec<(&'static str, Vec<u8>)>> {
             NOT_APART,
             gzip(not_apart_csv(&s.log.amplitude_windows, &s.profiles).as_bytes())?,
         ),
+        (
+            NO_UNLOCK,
+            gzip(no_unlock_csv(&s.log.amplitude_windows).as_bytes())?,
+        ),
         (SOUND, gzip(&sound_bin(&s.log))?),
         (
             SOUND_ANSWERS,
@@ -905,6 +925,12 @@ fn read_with_limit(take: &Path, limit: u64) -> io::Result<Stored> {
             .map_err(|e| invalid(format!("{DIR}/{NOT_APART}: {e}")))?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(invalid(format!("{DIR}/{NOT_APART}: {e}"))),
+    }
+    match std::fs::metadata(dir.join(NO_UNLOCK)) {
+        Ok(_) => parse_no_unlock(&text(NO_UNLOCK)?, &mut windows)
+            .map_err(|e| invalid(format!("{DIR}/{NO_UNLOCK}: {e}")))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => no_unlock_unkept(&mut windows),
+        Err(e) => return Err(invalid(format!("{DIR}/{NO_UNLOCK}: {e}"))),
     }
     // Optional, and never a guessed verdict: a file that is missing or
     // can't be read is no beat sound at all.
@@ -1332,6 +1358,51 @@ pub(crate) fn parse_not_apart(
         }
     }
     Ok(())
+}
+
+/// One row per window and reason its sides have no unlock ([`NO_UNLOCK`]).
+pub(crate) fn no_unlock_csv(windows: &[AmplitudeWindow]) -> String {
+    let mut out = format!("{NO_UNLOCK_COLUMNS}\n");
+    for (i, w) in windows.iter().enumerate() {
+        let mut x = w.extra();
+        for (why, _) in NO_UNLOCK_WHY.iter().filter(|(_, at)| *at(&mut x)) {
+            out.push_str(&format!("{i},{why}\n"));
+        }
+    }
+    out
+}
+
+/// Reads [`no_unlock_csv`] onto `windows`.
+pub(crate) fn parse_no_unlock(text: &str, windows: &mut [AmplitudeWindow]) -> Result<(), String> {
+    let mut lines = text.lines();
+    if lines.next() != Some(NO_UNLOCK_COLUMNS) {
+        return Err(format!("the first line isn't {NO_UNLOCK_COLUMNS}"));
+    }
+    for (n, line) in lines.enumerate() {
+        let mut row = || {
+            let (i, why) = line.split_once(',')?;
+            let w = windows.get_mut(i.parse::<usize>().ok()?)?;
+            let (_, at) = NO_UNLOCK_WHY.iter().find(|(name, _)| *name == why)?;
+            let mut new = false;
+            w.edit_extra(|x| new = !std::mem::replace(at(x), true));
+            new.then_some(())
+        };
+        row().ok_or_else(|| {
+            format!(
+                "row {} isn't why a window has no unlock, once: {line}",
+                n + 1
+            )
+        })?;
+    }
+    Ok(())
+}
+
+/// Marks each of `windows` with a side with no unlock, from a take kept
+/// before [`NO_UNLOCK`], as one whose reason isn't known.
+pub(crate) fn no_unlock_unkept(windows: &mut [AmplitudeWindow]) {
+    for w in windows.iter_mut().filter(|w| w.no_unlock().contains(&true)) {
+        w.edit_extra(|x| x.no_unlock_unkept = true);
+    }
 }
 
 /// Reads [`culled_csv`] onto `windows`.
@@ -2656,6 +2727,89 @@ mod tests {
             .unwrap();
             let e = read(&dir).map(|_| ()).unwrap_err().to_string();
             assert!(e.contains(NOT_APART), "{row}: {e}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Why a window's sides have no unlock is kept and read back (#2822), so
+    /// a take gives the same reason for no amplitude with its sound and
+    /// without; a bad or doubled row is refused by the file's name. A take
+    /// kept before the file doesn't know, however often it is kept again:
+    /// it says Out of Range for any side read so, as before, and never that
+    /// the unlock was too faint.
+    #[test]
+    fn why_a_window_has_no_unlock_is_kept_and_read_back() {
+        use crate::measure::Caveat;
+        let dir = scratch("no_unlock");
+        let wav = dir.join("take-001.wav");
+        fs::create_dir_all(&dir).unwrap();
+        let why = |s: &Stored| {
+            let m = crate::session::measure(&s.log, None, 0.0, s.log.duration_s);
+            assert_eq!(m.amplitude_deg, None);
+            m.caveats.into_iter().find(|c| {
+                matches!(
+                    c,
+                    Caveat::AmplitudeOutOfRange(_) | Caveat::UnlockTooFaint(_)
+                )
+            })
+        };
+        let extras = |s: &Stored| -> Vec<Extra> {
+            (s.log.amplitude_windows.iter())
+                .map(|w| w.extra())
+                .collect()
+        };
+        for (amp, out) in [(65.0, true), (280.0, false)] {
+            let cfg = crate::synth::SynthConfig {
+                duration_s: 40.0,
+                snr_db: 16.0,
+                ..Default::default()
+            };
+            let sound = crate::synth::generate(&cfg, |_| amp, |_| 0.0);
+            crate::audio::write_wav(&wav, &sound).unwrap();
+            let mut s = measure(
+                &[wav.as_path()],
+                &StreamConfig::default(),
+                &[],
+                software(),
+                |_| {},
+            )
+            .unwrap();
+            let said = why(&s);
+            assert_eq!(matches!(said, Some(Caveat::AmplitudeOutOfRange(_))), out);
+            assert_eq!(matches!(said, Some(Caveat::UnlockTooFaint(_))), !out);
+            write(&dir, &s).unwrap();
+            assert_eq!(why(&read(&dir).unwrap()), said, "{amp}°");
+            // Kept before the file, and that kept again.
+            fs::remove_file(dir.join(DIR).join(NO_UNLOCK)).unwrap();
+            let old = read(&dir).unwrap();
+            let read_out = (s.log.amplitude_windows.iter()).any(AmplitudeWindow::has_culled);
+            let said = why(&old);
+            assert_eq!(
+                matches!(said, Some(Caveat::AmplitudeOutOfRange(_))),
+                read_out
+            );
+            assert!(!matches!(said, Some(Caveat::UnlockTooFaint(_))), "{said:?}");
+            write(&dir, &old).unwrap();
+            let again = read(&dir).unwrap();
+            assert_eq!(why(&again), said, "{amp}°, kept again");
+            s.log.amplitude_windows[1].edit_extra(|x| *x = Extra::default());
+            s.log.amplitude_windows[1].edit_extra(|x| x.side_misread = true);
+            write(&dir, &s).unwrap();
+            assert!(extras(&read(&dir).unwrap())[1].side_misread);
+        }
+        for row in [
+            "1",
+            "1,",
+            "1,faint",
+            "999,misread",
+            "x,misread",
+            "1,misread\n1,misread",
+        ] {
+            let text = format!("{NO_UNLOCK_COLUMNS}\n{row}\n");
+            let at = dir.join(DIR).join(NO_UNLOCK);
+            fs::write(at, gzip(text.as_bytes()).unwrap()).unwrap();
+            let e = read(&dir).map(|_| ()).unwrap_err().to_string();
+            assert!(e.contains(NO_UNLOCK), "{row}: {e}");
         }
         let _ = fs::remove_dir_all(&dir);
     }

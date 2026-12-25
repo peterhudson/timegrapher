@@ -20,9 +20,7 @@ const LIVE_LAG_MAX_S: f64 = 2.0;
 
 /// Live listening to the take until it builds its template again (#1327):
 /// the longest read live makes, of the most heard before the switch, is
-/// timed, and twice it is within [`LIVE_LAG_MAX_S`]. A runner other jobs
-/// share counts their queue for cores in the wall clock, so CI sets
-/// `OTG_SHARED_RUNNER` there and the check is skipped (#2609).
+/// timed, and twice it is within [`LIVE_LAG_MAX_S`].
 #[test]
 fn live_figures_trail_the_sound_by_two_reads_within_the_cap() {
     let Some(corpus) = std::env::var_os("TIMEGRAPHER_CORPUS").map(PathBuf::from) else {
@@ -52,10 +50,6 @@ fn live_figures_trail_the_sound_by_two_reads_within_the_cap() {
         heard_most as f64 / f64::from(fs),
         2.0 * read
     );
-    if std::env::var_os("OTG_SHARED_RUNNER").is_some_and(|v| !v.is_empty()) {
-        eprintln!("the lag check is skipped on a shared runner");
-        return;
-    }
     assert!(
         2.0 * read <= LIVE_LAG_MAX_S,
         "the figures trail by {} s",

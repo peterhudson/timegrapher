@@ -123,6 +123,7 @@ impl TimegrapherApp {
                 .with_figures_as_file()
                 .finding_whine(),
         );
+        self.take_gets_wind();
         self.bench.recording.take_no += 1;
         self.bench.recording.live_usb = Some(live_usb::LiveUsb::new(sample_rate));
         self.bench.recording.source_label = label;
@@ -172,6 +173,7 @@ impl TimegrapherApp {
     fn read_afresh(&mut self) {
         self.bench.session.analyse();
         (self.bench.recording.live, self.bench.recording.live_usb) = (None, None);
+        self.take_wind_goes();
         // A take opened has its own positions: a pick held for the next
         // take goes (Vernon 348 on #3263).
         self.bench.take.next_position = None;
@@ -532,6 +534,7 @@ impl TimegrapherApp {
         self.let_go_of_sound();
         self.bench.session.clear();
         self.bench.recording.live = None;
+        self.take_wind_goes();
         self.bench.recording.take_no += 1;
         // The position picked after Stop is the new take's.
         if let Some(p) = self.bench.take.next_position.take() {
@@ -1223,7 +1226,8 @@ impl TimegrapherApp {
     pub(super) fn results_files(&self) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
         let about = self.guided_about();
         let mut files = Vec::new();
-        if let Some(mut k) = self.bench.test.guided.as_ref().and_then(|t| t.kept(&about)) {
+        let guided = self.bench.test.guided.as_ref();
+        if let Some(mut k) = guided.and_then(|t| t.kept_so_far(&about)) {
             // A mask changed reads the test again, so its figures are on these.
             results_again::note_masks(&mut k, &self.take_manifest());
             let text = serde_json::to_string_pretty(&k)
@@ -1232,8 +1236,8 @@ impl TimegrapherApp {
         }
         // A Dynamic Poise Test's take is marked as one, so its row names the
         // test and never one stop's figures (#2002).
-        let poise = |t: &guided::Test| t.kind == guided::Kind::Poise && t.readings.is_some();
-        if self.bench.test.guided.as_ref().is_some_and(poise) {
+        let poise = |t: &guided::Test| t.kind == guided::Kind::Poise && t.has_results();
+        if guided.is_some_and(poise) {
             // With its Wind and the test it was set against (#2672).
             files.push((library::POISE_TEST_FILE, self.poise_mark().text().into()));
         }
@@ -2093,7 +2097,14 @@ impl TimegrapherApp {
                 self.put_masked(r.not_known(end));
                 self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
             }
-            return self.put_recorded(r, path);
+            let lost = r.unplaced() && timegrapher_core::recorder::gone_before_s(path).is_none();
+            self.put_recorded(r, path);
+            if lost {
+                self.add_open_note(
+                    "Some of its sound is gone from the middle, so its positions aren't known.",
+                );
+            }
+            return;
         }
         self.set_watch_setup(WatchSetup::default());
         let from_name =
@@ -2201,10 +2212,12 @@ impl TimegrapherApp {
         // angle, beat rate and positions, before the analysis uses them.
         // Nothing carries over from the take before.
         self.open_setup(manifest.is_some(), carried, path, &files);
+        let mut recordings = Vec::new();
         let (stretches, settles) = match manifest {
             Some((m, entries)) => {
                 let length = info.frames.map(|f| f as f64 / f64::from(info.sample_rate));
                 let layout = folder_layout(path, &m, &entries);
+                recordings = recordings_in_layout(path, &entries, &layout);
                 let length = length.filter(|_| files.len() == 1);
                 let windows = layout.as_ref().map(|l| l.1.as_slice());
                 let out = self.apply_take_manifest(path, &m, &entries, length, windows);
@@ -2248,6 +2261,7 @@ impl TimegrapherApp {
         self.reset_session(info.sample_rate, label.clone());
         self.load_reserve(path);
         self.read_afresh();
+        self.bench.take.recordings = recordings;
         self.bench.recording.batch = Some(Batch {
             rx,
             progress,
@@ -3297,6 +3311,18 @@ pub(super) fn folder_layout(
     let (files, windows) =
         timegrapher_core::take_context::entry_layout(path, &listed, None).ok()?;
     (files.len() > 1 && windows.len() == entries.len()).then_some((files, windows))
+}
+
+/// The recordings a take opened from the folder `path` is joined from, by
+/// core over its [`folder_layout`]; none for a take that is one.
+fn recordings_in_layout(
+    path: &Path,
+    entries: &[RecordingEntry],
+    layout: &Option<(Vec<FilePart>, Vec<EntryWindow>)>,
+) -> Vec<timegrapher_core::session::Recording> {
+    layout.as_ref().map_or_else(Vec::new, |(files, windows)| {
+        timegrapher_core::take_context::recordings(path, entries, files, windows)
+    })
 }
 
 /// The name an opened take shows with: a folder says how many files.

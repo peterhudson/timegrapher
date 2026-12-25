@@ -2080,6 +2080,85 @@ fn an_amplitude_out_of_range_is_said_not_waited_for() {
     assert!(super::readouts::reading_limits("Rate", &r.caveats, 52.0, 100, true).is_empty());
 }
 
+/// Where core says the unlock was too faint, the Amplitude card says so in
+/// its figure's place, with core's sentence, and in no chip (#2822).
+#[test]
+fn an_unlock_too_faint_is_said_in_the_amplitudes_place() {
+    use super::readouts::{amplitude_out_words as words, amplitude_said as said};
+    use timegrapher_core::measure::{UnlockTooFaint, Wait};
+    let faint = Caveat::UnlockTooFaint(UnlockTooFaint {
+        windows: 73,
+        two_sided: 0,
+        windows_in_span: 75,
+    });
+    assert!(said(&[faint]));
+    assert_eq!(
+        words(&[faint], true, 52.0),
+        Some((
+            Wait::UnlockTooFaint.title(),
+            faint.long(Some(52.0)).unwrap()
+        ))
+    );
+    // A watch at 280° so quiet that its unlock is lost in the noise.
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "syn".into());
+    let cfg = SynthConfig {
+        duration_s: 60.0,
+        snr_db: 14.0,
+        ..Default::default()
+    };
+    let live = app.bench.recording.live.as_mut().unwrap();
+    for b in generate(&cfg, |_| 280.0, |_| 0.0).samples.chunks(960) {
+        live.push(b);
+    }
+    app.poll();
+    // Over two lines where the card is narrow.
+    let text = cards_text(&app, &themed()).replace('\n', " ");
+    assert!(text.contains("Unlock Too Faint"), "{text}");
+    assert!(!text.contains("Out of Range"), "{text}");
+}
+
+/// A blank Amplitude card names the larger cause, drawn and hovered: one
+/// side out of range among windows that found none is "Unlock Too Faint",
+/// and more such sides than not are "Out of Range" (#4180, Ike 115's test
+/// to Norm 121's rule). It gives one reason, with no chip beside it.
+#[test]
+fn a_rare_window_out_of_range_is_not_why_the_card_is_blank() {
+    use timegrapher_core::live::{LiveAnalyzer, LiveConfig};
+    let cfg = SynthConfig {
+        duration_s: 90.0,
+        ..Default::default()
+    };
+    let sound = generate(&cfg, |_| 270.0, |_| 0.0);
+    let stream = timegrapher_core::stream::StreamConfig::default();
+    let log = timegrapher_core::stream::analyze_samples(&sound.samples, 48_000, &stream);
+    let faint = "of 30 windows the unlock sound was too faint to tell from noise";
+    let range = "No amplitude: at a lift angle of 52°";
+    // The last minute holds 30 windows of two sides each.
+    for (outside, title) in [(1, "Unlock"), (15, "Unlock"), (16, "Out of")] {
+        let mut log = log.clone();
+        let n = log.amplitude_windows.len();
+        for (k, w) in log.amplitude_windows.iter_mut().enumerate() {
+            (w.even_deg, w.odd_deg, w.beat_error_unlock_ms) = (None, None, None);
+            (w.even_unlock_ms, w.odd_unlock_ms) = (None, None);
+            (w.even_drop_ms, w.odd_drop_ms) = (None, None);
+            let side = Some([-20.0, 0.0]).filter(|_| k + outside >= n);
+            w.set_culled([side; 2]);
+        }
+        let mut app = synthetic(12.0, 0.0);
+        app.bench.recording.live = Some(LiveAnalyzer::from_log(log, LiveConfig::default()));
+        let drawn = cards_text(&app, &themed());
+        assert!(
+            !drawn.contains("Limit"),
+            "{outside}: a chip beside it: {drawn}"
+        );
+        let hover = super::tests::painted_over(title, |ctx| app.panels(ctx));
+        assert_eq!(hover.contains(faint), outside < 16, "{outside}: {hover}");
+        assert_eq!(hover.contains(range), outside == 16, "{outside}: {hover}");
+        assert!(!hover.contains("found it, and it needs"), "{hover}");
+    }
+}
+
 /// After New Session while stopped nothing is listened to: every reading
 /// card says "Not Listening", with why in its hover, never that it waits
 /// for beats. Once Listen runs on silence, they say "Waiting for Beats"
