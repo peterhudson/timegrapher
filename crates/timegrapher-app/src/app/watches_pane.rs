@@ -1957,6 +1957,14 @@ impl TimegrapherApp {
         // when the watch is saved, so the command line lists it too.
         w.archived = false;
         self.ensure_library();
+        // What the form doesn't show is as the watch has it now: a test may
+        // have wound it or let it down since the form opened (#4024).
+        let now = (self.library.as_ref().ok().and_then(Option::as_ref))
+            .and_then(|l| l.watches.iter().find(|e| e.watch.id == w.id));
+        if let Some(e) = now {
+            w.full_wind = e.watch.full_wind.clone();
+            w.balance_kept = e.watch.balance_kept.clone();
+        }
         let done = match &mut self.library {
             Ok(Some(lib)) if f.new => lib.add(&w).map(|_| ()),
             Ok(Some(lib)) => lib.update(&w),
