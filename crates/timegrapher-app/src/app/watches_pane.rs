@@ -1867,9 +1867,11 @@ impl TimegrapherApp {
 
     /// Ask for each of `e`'s takes' own reading, as `timegrapher watches`
     /// gives it; a test's figures are its own, and a take still being
-    /// recorded is read once it stops (#2027).
+    /// recorded is read once it stops (#2027). `e` is the watch on show, so
+    /// its takes are read ahead of any other's (#4271).
     pub(super) fn want_take_readings(&mut self, e: &library::WatchEntry, ctx: &egui::Context) {
         self.watches_view.take_readings.poll();
+        self.watches_view.take_readings.show(&e.dir);
         let writing = self.takes_writing();
         // Each is asked again when the library is read again or a setting
         // its reading reads changes, so an edit that keeps a take's size

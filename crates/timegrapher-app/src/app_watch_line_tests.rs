@@ -1780,6 +1780,92 @@ fn a_take_is_recording_only_while_its_microphone_runs() {
     let _ = std::fs::remove_dir_all(base);
 }
 
+/// The takes of the watch picked now are read ahead of those of one
+/// clicked before it, which wait, and go on once it has none waiting; a
+/// Dynamic Poise Test's row too (#4271).
+#[test]
+fn the_takes_of_the_watch_picked_now_are_read_first() {
+    let base = std::env::temp_dir().join(format!("tg-app-picked-first-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let take = |name: &str| library::Take {
+        name: name.into(),
+        bytes: 96_000,
+        audio: true,
+        incomplete: false,
+        started_utc: None,
+        named_start: None,
+        duration_s: Some(1.0),
+        positions: vec!["DU".into()],
+        by_position: false,
+        complication_test: None,
+        at_end: None,
+        power_reserve: None,
+        wind_h: None,
+        notes: None,
+        plan_run: None,
+        stand_notes: Vec::new(),
+    };
+    // The second's folder starts with the first's name.
+    let [first, picked] = ["Pepsi", "Pepsi 2"].map(|name| {
+        let e = library::WatchEntry {
+            dir: base.join(name),
+            watch: library::Watch::new(name),
+            takes: ["1", "2", "3", "poise 1", "poise 2"].map(take).to_vec(),
+            photos: Vec::new(),
+            plan_runs: Vec::new(),
+        };
+        for t in &e.takes[3..] {
+            let dir = e.take_dir(t);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join(library::POISE_TEST_FILE),
+                timegrapher_core::poise_test::Mark::new(None, None, Path::new("")).text(),
+            )
+            .unwrap();
+        }
+        e
+    });
+    let dir = |e: &library::WatchEntry, i: usize| e.take_dir(&e.takes[i]);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let ctx = egui::Context::default();
+    // Hold the reading thread at the start of the first take.
+    let now = app.watches_view.take_readings.now();
+    let held = now.lock().unwrap();
+    let settle = |app: &TimegrapherApp, done: &dyn Fn(&watches::TakeReadings) -> bool| {
+        let began = Instant::now();
+        while !done(&app.watches_view.take_readings) {
+            assert!(began.elapsed().as_secs() < 30, "never queued");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    app.want_take_readings(&first, &ctx);
+    settle(&app, &|r| {
+        r.waits(&dir(&first, 2)) && !r.waits(&dir(&first, 0))
+    });
+    app.want_take_readings(&picked, &ctx);
+    settle(&app, &|r| r.waits(&dir(&picked, 2)));
+    // Each call starts one Dynamic Poise read, refused here at once, as
+    // the takes have no session file.
+    let poise = |app: &TimegrapherApp, e, i| {
+        let row = app.watches_view.take_readings.poise().of(&dir(e, i));
+        row == Some(&watches::PoiseRow::Reading)
+    };
+    assert!(poise(&app, &first, 4), "waits");
+    assert!(!poise(&app, &picked, 3), "read first");
+    let next = |app: &TimegrapherApp| app.watches_view.take_readings.take_next();
+    assert_eq!(next(&app), Some(dir(&picked, 0)));
+    // Back to the first, then the other again.
+    app.want_take_readings(&first, &ctx);
+    assert!(!poise(&app, &first, 4), "read first");
+    assert_eq!(next(&app), Some(dir(&first, 1)));
+    app.want_take_readings(&picked, &ctx);
+    let rest: Vec<_> = (0..3).map(|_| next(&app).unwrap()).collect();
+    let want = [dir(&picked, 1), dir(&picked, 2), dir(&first, 2)];
+    assert_eq!(rest, want);
+    drop(held);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A take's session file edited at the same size while the window stays
 /// open (lift 55 to 52, as Astra's run on #2410 did): the Watches list
 /// is read again when the window comes back to the front, and the take's
