@@ -1218,7 +1218,7 @@ impl Test {
     }
 
     /// Whether it ended whole: every position measured, and read.
-    fn ended_whole(&self) -> bool {
+    pub(crate) fn ended_whole(&self) -> bool {
         let n = self.order().len();
         self.readings.is_some() && self.step >= n && self.spans.len() == n
     }

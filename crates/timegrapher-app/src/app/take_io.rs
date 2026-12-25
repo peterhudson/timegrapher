@@ -2418,8 +2418,8 @@ impl TimegrapherApp {
         self.bench.keeping.save_said = self.message.as_ref().map(|(m, _)| m.clone());
     }
 
-    /// Say that a stand's failure stopped what listened, and why, or that
-    /// the reading crashed as listening ended (#4097).
+    /// Say that a stand's or the input's failure stopped what listened,
+    /// and why, or that the reading crashed as listening ended (#4097).
     pub(super) fn stand_error(&mut self, m: String) {
         self.error(m);
         self.stand_said = self.message.as_ref().map(|(m, _)| m.clone());
@@ -2478,6 +2478,9 @@ impl TimegrapherApp {
         self.bench.session.recording_failed(now, reason);
         self.bench.keeping.stream_wait = None;
         self.reserve_failed();
+        if self.guided_running() {
+            self.stop_test();
+        }
         self.scan_library();
         if let Some(fault) = self.bench.session.recording_fault() {
             self.error(fault.description());
@@ -2909,6 +2912,11 @@ impl TimegrapherApp {
                 .as_ref()
                 .is_some_and(|c| c.is_file);
             if ended && !self.reserve_input_failed(was_file) {
+                // A guided test ends as at Stop Test: its banner can't go
+                // on over an input that is gone (#4138).
+                if !was_file && self.guided_running() {
+                    self.stop_test();
+                }
                 self.stop();
                 if was_file {
                     self.info_msg("End of the recording.".into());
@@ -2923,7 +2931,8 @@ impl TimegrapherApp {
                     Some(fault) => format!("{}\n{error}", fault.description()),
                     None => error,
                 };
-                self.error(message);
+                // A test it ended is saved, and that doesn't cover why.
+                self.stand_error(message);
             }
         }
     }
