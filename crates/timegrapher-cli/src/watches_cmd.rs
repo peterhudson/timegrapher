@@ -84,7 +84,7 @@ pub fn list(library: Option<&Path>, all: bool, json: bool) -> Result<(), String>
                     "archived": w.archived,
                     "takes": e.takes.len(),
                     "bytes": e.bytes(),
-                    "newest_started_utc": last_take(e),
+                    "newest_started_utc": last_start(e),
                 })
             }).collect::<Vec<_>>(),
             "unsorted": lib.unsorted.takes.len(),
@@ -112,7 +112,7 @@ pub fn list(library: Option<&Path>, all: bool, json: bool) -> Result<(), String>
             parts.push(c.to_string());
         }
         parts.push(count(e.takes.len(), "take", "takes"));
-        if let Some(t) = last_take(e) {
+        if let Some(t) = last_start(e) {
             parts.push(format!("newest started {t}"));
         }
         parts.push(library::size_text(e.bytes()));
@@ -191,12 +191,11 @@ fn count(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-/// When the watch's newest take started, UTC.
-fn last_take(e: &WatchEntry) -> Option<&str> {
-    e.takes
-        .iter()
-        .filter_map(|t| t.started_utc.as_deref())
-        .max()
+/// When the watch's newest take started, UTC, written as `session.json`
+/// has it.
+fn last_start(e: &WatchEntry) -> Option<String> {
+    let start = e.last_start()?;
+    Some(start.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true))
 }
 
 /// Whether the take in `dir` is of a test stopped before any position was

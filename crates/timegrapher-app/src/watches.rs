@@ -104,14 +104,6 @@ pub fn local_minute(utc: &str) -> Option<String> {
     )
 }
 
-/// When a watch's newest take started, in UTC as `session.json` has it.
-fn last_take(e: &WatchEntry) -> Option<&str> {
-    e.takes
-        .iter()
-        .filter_map(|t| t.started_utc.as_deref())
-        .max()
-}
-
 /// The watches to list: those matching `search` (in the name, the calibre,
 /// the notes or a field's value, ignoring case), in `sort`'s order. A
 /// watch an older version marked Archived is listed like any other.
@@ -133,7 +125,7 @@ pub fn shown<'a>(lib: &'a Library, search: &str, sort: Sort) -> Vec<&'a WatchEnt
     match sort {
         // The library keeps them by name.
         Sort::Name => {}
-        Sort::LastTake => v.sort_by(|a, b| last_take(b).cmp(&last_take(a))),
+        Sort::LastTake => v.sort_by_cached_key(|e| std::cmp::Reverse(e.last_start())),
         Sort::Size => v.sort_by_key(|e| std::cmp::Reverse(e.bytes())),
     }
     v
@@ -402,7 +394,8 @@ pub fn list(
             below.push(c);
         }
         below.push(count(e.takes.len(), "take", "takes"));
-        if let Some(t) = last_take(e).and_then(timegrapher_core::library::date_text) {
+        let last = e.last_start().map(|t| t.to_rfc3339());
+        if let Some(t) = last.and_then(|t| timegrapher_core::library::date_text(&t)) {
             below.push(format!("last {t}"));
         }
         let (size, hover) = crate::size_wait::size_or_wait(
@@ -3325,7 +3318,7 @@ mod tests {
                 .position(|e| e.watch.name == name)
                 .unwrap()
         };
-        let (ia, ib) = (at("Alpha"), at("Bravo"));
+        let (ia, ib, ic) = (at("Alpha"), at("Bravo"), at("Charlie"));
         lib.watches[ia].takes = vec![take(Some("2026-11-01T09:00:00Z"), 900)];
         lib.watches[ib].takes = vec![
             take(Some("2026-10-01T09:00:00Z"), 100),
@@ -3345,6 +3338,16 @@ mod tests {
         assert!(names("Omega", Sort::Name).is_empty());
         assert_eq!(names("", Sort::LastTake), ["Bravo", "Alpha", "Charlie"]);
         assert_eq!(names("", Sort::Size), ["Alpha", "Bravo", "Charlie"]);
+        // A take with no session.json counts by its folder's name (#4266).
+        lib.watches[ic].takes = vec![Take {
+            named_start: timegrapher_core::library::named_start("2026-11-03 09.00 Dial Up"),
+            ..take(None, 100)
+        }];
+        let order: Vec<&str> = shown(&lib, "", Sort::LastTake)
+            .iter()
+            .map(|e| e.watch.name.as_str())
+            .collect();
+        assert_eq!(order, ["Bravo", "Charlie", "Alpha"]);
         drop(lib);
         let _ = std::fs::remove_dir_all(&root);
     }
