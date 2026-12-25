@@ -3895,7 +3895,7 @@ the full sentence in the hover, saying what the figures need and, where
 it can, when reading starts: "Settling, 20 s" counting down while the watch settles
 after a move, or in a guided test's first position (no figure is shown
 in either); "Waiting for Beats" while listening with no beat heard at
-all; "Waiting for More Beats" on a card whose figure needs more beats
+all, or none since a Settle that ended 2 s ago or more (#4090); "Waiting for More Beats" on a card whose figure needs more beats
 than a short stretch holds yet ("More Beats" where those words don't
 fit at the card's size); "Waiting for Start" while a test is set up;
 "Analysing" while a recording is read; "Not Listening" when nothing is

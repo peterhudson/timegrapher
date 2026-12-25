@@ -288,6 +288,11 @@ fn a_watch_silent_since_its_settle_is_waited_for() {
         assert_eq!(said.last().unwrap(), "Settling, 1 s");
         let said = words(&mut app, None, 60);
         assert!(waits(&said), "{heard} s heard, {again}: {said:?}");
+        // Stopped, the settle is asked at the newest beat, as it was.
+        let capture = app.bench.recording.capture.take();
+        assert_eq!(app.settling_left(), app.settle_left_at(app.latest_s()));
+        assert_eq!(app.settling_left().is_some(), heard > 0);
+        app.bench.recording.capture = capture;
         let said = words(&mut app, Some(28_800), 5);
         assert!(!said.iter().any(|w| w.starts_with("Settling")), "{said:?}");
         drop(tx);
