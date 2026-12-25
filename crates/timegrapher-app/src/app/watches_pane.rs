@@ -1397,8 +1397,10 @@ impl TimegrapherApp {
         // outside the Watches folder stays, as it was measured, to be kept
         // in the watch picked (#1966). A take heard here and stopped is
         // the one its session saved into: it is on show as much as a
-        // take opened (#3104).
-        let shown = self.take_on_show().or_else(|| self.take_held());
+        // take opened (#3104). So is one whose read failed: the next beat
+        // rate brings it back (#4061).
+        let shown = (self.take_on_show().or_else(|| self.take_held()))
+            .or_else(|| self.bench.take_not_read());
         let elsewhere = shown.is_some_and(|t| {
             let of = match &self.library {
                 Ok(Some(l)) => l.owner_of(&t).map(|e| e.watch.id.clone()),
@@ -1480,6 +1482,16 @@ impl TimegrapherApp {
     pub(super) fn pick_unsorted(&mut self) {
         if self.pick_refused("Unsorted Takes") {
             return;
+        }
+        // A take whose read failed goes, asked about first where its marks
+        // aren't saved: the next beat rate would read it again with Quick
+        // Listen's settings (#4061).
+        if self.bench.take_not_read().is_some() {
+            if self.needs_save_confirmation() {
+                self.confirm = Some(Confirm::PickWatch(None));
+                return;
+            }
+            self.new_session();
         }
         // A watch's take on show, all of it saved, is put away: Unsorted
         // Takes starts again from Quick Listen's settings.
