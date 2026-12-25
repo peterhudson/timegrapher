@@ -1355,8 +1355,9 @@ impl TimegrapherApp {
             Ok(Some(lib)) => lib.update(&w),
             _ => Err("there is no Watches folder".into()),
         };
-        if let Err(e) = saved {
-            self.error(format!("Couldn't save to {}: {e}", w.name));
+        match saved {
+            Ok(()) => self.watch_changed(&w),
+            Err(e) => self.error(format!("Couldn't save to {}: {e}", w.name)),
         }
     }
 

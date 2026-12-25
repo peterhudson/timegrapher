@@ -13,10 +13,11 @@ use super::*;
 /// an hour its `session.json` lists that is not in the folder (kept in
 /// its take alone, #2040), so never a length short of the sound.
 pub fn sound_on_disk_s(dir: &Path) -> Option<f64> {
-    let listed = read_record(dir).map_or_else(Vec::new, |a| listed_segments(&a));
-    if listed.iter().any(|s| !segment_here(dir, s)) {
+    let about = read_record(dir).unwrap_or_default();
+    if hours_gone(dir, &about) {
         return None;
     }
+    let listed = listed_segments(&about);
     let files = crate::recording_order::recordings_in(dir, &listed).ok()?;
     crate::take_length::of_files(&files)
 }
@@ -184,6 +185,13 @@ fn listed_segments(about: &serde_json::Value) -> Vec<String> {
         .flatten()
         .filter_map(|s| s.as_str().map(str::to_string))
         .collect()
+}
+
+/// Whether an hour that the recording folder or take `dir` lists in its
+/// `session.json` (`about`, read) isn't in it: kept in a take alone
+/// (#2040), which has gone since.
+pub fn hours_gone(dir: &Path, about: &serde_json::Value) -> bool {
+    listed_segments(about).iter().any(|s| !segment_here(dir, s))
 }
 
 /// Whether the hour `name` is in `dir`, as itself or as the FLAC it was

@@ -150,7 +150,7 @@ folder with `record_position` and then reads the folder with `run_session`.
 Without a `folder`, `watch` names a watch in the app's library (as
 `show_watch` finds it): the first take makes a new test folder among that
 watch's takes, the watch's calibre, beat rate and lift angle fill in those
-not given, and the lead names the folder, which the next positions take as
+not given (the calibre's own as they are now where it has them), and the lead names the folder, which the next positions take as
 `folder`. Recording into the library, or into a folder that is one of its
 takes, is refused while the app has the library open.
 Before each take it tells you how to place the watch and waits for you; your

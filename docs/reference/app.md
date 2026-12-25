@@ -320,7 +320,9 @@ Stands, Find Pairs, each Stand menu and Remove Station (#3420) are
 greyed, saying why, and so is Start Test on a held station (#3458), as
 it is for a Complication Test, or a Power Reserve Test in one position,
 until the station's stand has finished turning to the position picked
-(#3629); a Stand menu is greyed too while a test, plan or turn has its stand. Each
+(#3629); a Stand menu is greyed too while a test, plan or turn has its stand, a
+plan's waits between its steps included (#4219), and the Microphone menu
+for as long as a plan runs on the station (#4241). Each
 held stand is read back. Takes keep recording; what is heard from the stop until All
 Clear is masked, and a Positions Test or Dynamic Poise measuring, or a
 cycled Power Reserve Test's visit, is held: its step says **Held by
@@ -418,7 +420,9 @@ it sets as text (Edit… on the watch changes them), the calibre in the
 figure's size. A watch with no calibre the table knows reads "No
 Calibre" there, its Lift and beat rate set on the card, and what is set
 there is saved to the watch, that figure alone (#4200), as Edit Watch
-would ("Saved to Seiko 6R15 Diver." in their hovers). Lines too long for the card end in "…", with
+would ("Saved to Seiko 6R15 Diver." in their hovers). A watch changed in either place
+changes for every tab where a take or a test of it hasn't started yet
+(#4201). Lines too long for the card end in "…", with
 the whole sentence on hover.
 
 **Narrower windows.** Current Position, Listen and Calibre keep their
@@ -1408,7 +1412,8 @@ as the take can carry on listening: listening carries on in the same
 take, the last position's measured stretch and the time since the test
 ended are marked Not Used, and that position settles and is measured
 again, the test then ending by itself as before. A new take, a take
-opened, or anything else that ends the session takes the banner away.
+opened, or anything else that ends the session takes the banner away,
+and so does a test plan for as long as it runs, its waits included (#4246).
 The Dynamic Poise Test does the same; the Complication Test does not.
 Each banner button keeps its own place, as wide as
 the widest it holds, so none moves as the test moves on. Only
@@ -1661,6 +1666,13 @@ differently.", and `positions-test.json` says `listened: true`. After Save
 Analysis Only it is read again the same way, from the analysis kept, and
 its results are written into that folder; a full save after that reads it
 from the sound (#2070).
+A lift angle, mask, beat rate or calibre with another escapement set
+after that has the table read from the saved take the same way, one
+reading at a time, with the same line meanwhile; the take's files keep
+what was saved until the next save (#4166). A beat rate or
+escapement set before the take is saved counts once it is (#4188). While the
+saved take is read, the pane's Save and Copy buttons are greyed, saying
+"Analysing the saved take: wait for its figures".
 A test stopped before any position was measured has nothing to read
 again: whatever comes of the read, that line says "The test was stopped
 before any position was measured." ("The test was stopped before

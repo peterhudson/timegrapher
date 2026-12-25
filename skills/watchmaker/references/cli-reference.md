@@ -174,7 +174,9 @@ newest take and size, and how many takes wait in Unsorted; archived
 watches only with `--all`. `show NAME` (`watch/1`) gives one watch's
 details and every take, newest first, found by its name ignoring case;
 `show Unsorted` gives the takes Quick Listen made. A field the user
-never set is `null`. Each take's `path` (the `Folder:` line under it in
+never set is `null`; the lift angle and beat rate are the calibre's as
+they are now, where it gives them, and one of the
+watch's own that is out of range is `null` too. Each take's `path` (the `Folder:` line under it in
 the text) is a take folder to pass to `session`, `long`, `series` or
 `watches move-take`; `audio` false means the take kept only
 its analysis, so it can't be measured again; `at_end` is the readings
@@ -207,7 +209,8 @@ is kept on its own, and `record` exits 1, naming the take's folder.
 Without a FOLDER, `--watch NAME` names a watch in the desktop app's
 library (see `watches`): the session folder is made among that watch's
 takes, named by the local time it started (`2026-10-22 09.15`), and the
-watch's calibre, bph and lift fill in those not given. Give that new
+watch's calibre, bph and lift fill in those not given (the calibre's own as
+they are now where it has them). Give that new
 folder (the one `session_file` is in) as FOLDER to record the next
 position into the same test. Recording into the library is refused
 (exit 1, before anything is made) while the app has the library open,
