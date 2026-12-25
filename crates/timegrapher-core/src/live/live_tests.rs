@@ -697,8 +697,12 @@ fn a_window_across_a_jump_in_a_read_recording_is_left_out() {
         extra: None,
         sound_1: [f32::NAN; 2],
     };
-    // The jump is at 60.03 s: the window from 60 s reaches across it.
-    log.amplitude_windows = vec![win(58.0, 280.0), win(60.0, 350.0), win(62.0, 280.0)];
+    // The jump is at 60.03 s: the window from 60 s reaches across it. The
+    // 10 s before it are found in three windows of five, enough for a figure
+    // of their own (#3977).
+    log.amplitude_windows = [54.0, 56.0, 58.0].map(|a| win(a, 280.0)).to_vec();
+    log.amplitude_windows
+        .extend([win(60.0, 350.0), win(62.0, 280.0)]);
     let a = LiveAnalyzer::from_log(log, LiveConfig::default());
     assert_eq!(a.reading_at(62.5, 2.0).amplitude_deg, None);
     assert_eq!(a.reading_at(64.0, 4.0).amplitude_deg, Some(280.0));

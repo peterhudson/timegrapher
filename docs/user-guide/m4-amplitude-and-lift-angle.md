@@ -63,7 +63,8 @@ except where said:
 | Both sides of a window | On a Swiss lever, the Tick's and Tock's unlock-to-drop times differ by more than 1.4 times; on a co-axial, their ratio is 1.4 times off the watch's own, the median over the take (judged only from 30 windows): one is on the wrong sound, and they can't say which. | None for the amplitude; the beat error says so (M5) |
 
 A figure from under 10% of its windows is not given; under 60% it is
-greyed, with the count. [What the App Does on Its
+greyed, with the count. On the cards, a figure over Average Over is read
+over the last minute instead, and not given from fewer than 3 windows. [What the App Does on Its
 Own](m0-what-the-app-does-on-its-own.md) lists every such step.
 
 ## Why This Way

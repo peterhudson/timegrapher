@@ -135,10 +135,14 @@ pub fn verdict_heard(
 ///   [`crate::beats::NO_WATCH_JITTER_FRACTION`] is no watch;
 /// - a scatter from [`crate::beats::NOISE_DOUBT_FRACTION`] up to it, where
 ///   noise can still fall (#675) and so can a weak watch about to stop, is
-///   a watch unless the sound shows none.
+///   a watch unless the sound shows none;
+/// - where the rate `bph` was only `guessed`
+///   ([`crate::stream::BeatLog::rate_guessed`]), a scatter not under
+///   [`crate::beats::GUESSED_RATE_JITTER_FRACTION`], or none at all, is no
+///   watch whatever the sound (Norm 262 on #3894).
 pub fn no_watch_reason(
     jitter_us: Option<f64>,
-    bph: u32,
+    (bph, guessed): (u32, bool),
     assessed: bool,
     beat_sound: Option<bool>,
 ) -> Option<NoWatchReason> {
@@ -146,9 +150,18 @@ pub fn no_watch_reason(
         Some(NoWatchReason::Scatter)
     } else if beat_sound_needed(jitter_us, bph, assessed) && beat_sound == Some(false) {
         Some(NoWatchReason::NoBeatSound)
+    } else if guessed && !heard_at_a_guess(jitter_us, bph) {
+        Some(NoWatchReason::RateGuessed)
     } else {
         None
     }
+}
+
+/// Whether a timing scatter is under
+/// [`crate::beats::GUESSED_RATE_JITTER_FRACTION`].
+pub(crate) fn heard_at_a_guess(jitter_us: Option<f64>, bph: u32) -> bool {
+    crate::beats::timing_scatter_fraction(jitter_us, bph)
+        .is_some_and(|f| f < crate::beats::GUESSED_RATE_JITTER_FRACTION)
 }
 
 /// [`beat_sound_found`] for a stretch whose beats run from `first_s` to
@@ -577,6 +590,11 @@ pub fn no_watch_text(
              beats, as a watch beating at another rate does)"
                 .into()
         }
+        NoWatchReason::RateGuessed => {
+            "No regular beat found (the beat rate was only guessed, and the beats found are \
+             too uneven to tell from noise)"
+                .into()
+        }
     }
 }
 
@@ -641,6 +659,10 @@ pub enum NoWatchReason {
     /// lifted off the stand, with no regular beat over the window (Norm 261
     /// on #3375). Live readings only.
     StopsEarly,
+    /// On Auto, where listening never locked on, the beats at the rate
+    /// guessed scatter too much to tell a watch from noise
+    /// ([`crate::beats::GUESSED_RATE_JITTER_FRACTION`], #3894).
+    RateGuessed,
 }
 
 impl NoWatchReason {
@@ -681,6 +703,15 @@ impl NoWatchReason {
                      watch's."
                         .into(),
                 )
+            }
+            NoWatchReason::RateGuessed => {
+                return Some(format!(
+                    "Listening never settled on a beat rate in this sound, so Auto guessed one, \
+                     and noise can pass for a watch at a guessed rate. A guessed rate counts \
+                     only where the timing scatter is under {:.2}% of a beat. If a watch is \
+                     running, set its beat rate, or bring the microphone closer.",
+                    crate::beats::GUESSED_RATE_JITTER_FRACTION * 100.0
+                ))
             }
         };
         Some(format!(
@@ -754,11 +785,11 @@ pub fn too_short(
 /// ([`skipped_places::skips_places`], #2656).
 pub fn no_watch_reason_of(
     jitter_us: Option<f64>,
-    bph: u32,
+    (bph, guessed): (u32, bool),
     (assessed, beat_sound): (bool, Option<bool>),
     (beats, from_s): (&[crate::beats::Beat], f64),
 ) -> Option<NoWatchReason> {
-    match no_watch_reason(jitter_us, bph, assessed, beat_sound) {
+    match no_watch_reason(jitter_us, (bph, guessed), assessed, beat_sound) {
         Some(NoWatchReason::Scatter) if too_short(jitter_us, beats, from_s, bph) => {
             Some(NoWatchReason::TooShort)
         }
@@ -801,7 +832,7 @@ pub enum DropWhy {
     /// The unlock's beat errors disagree in sign more than their spread
     /// allows ([`crate::confidence::unlock_inconsistent`], #1439).
     UnlockInconsistent,
-    /// No window gives an unlock beat error, and most windows that found
+    /// Too few windows give an unlock beat error, and most that found
     /// both sides' unlocks were withheld because the two sides'
     /// unlock-to-drop times disagree ([`crate::amplitude::sides_agree`],
     /// Norm's rulings on #1788 and #2486): one side's edge is on the wrong
@@ -884,15 +915,26 @@ fn out_of_range_text(c: OutOfRange, lift_deg: Option<f64>) -> String {
         |l| format!("a lift angle of {}°", crate::figure_text::plain_text(l)),
     );
     // Hugh 67's two forms (#2625): none read both sides, or some did,
-    // under the window-share floor (`confidence::too_few_windows`).
+    // under the window-share floor (`confidence::too_few_windows`) or, live,
+    // under three.
     let both = match c.two_sided {
         0 => "no window read both sides inside it".to_string(),
-        k => format!(
-            "only {k} of {} windows read both sides inside it, under the {:.0}% an \
-             amplitude needs",
-            c.windows_in_span,
-            crate::confidence::MIN_WINDOW_SHARE * 100.0
-        ),
+        k => {
+            let few = crate::confidence::too_few_windows(k, c.windows_in_span);
+            let needs = if few {
+                format!(
+                    "under the {:.0}%",
+                    crate::confidence::MIN_WINDOW_SHARE * 100.0
+                )
+            } else {
+                // A live reading's few (`live::figures`).
+                format!("under the {}", crate::confidence::MIN_VALUES)
+            };
+            format!(
+                "only {k} of {} windows read both sides inside it, {needs} an amplitude needs",
+                c.windows_in_span
+            )
+        }
     };
     format!(
         "No amplitude: at {at}, {sides} side{} in {windows} window{} read outside {}, and \
@@ -916,8 +958,7 @@ pub struct OutOfRange {
     /// Windows that read both sides inside it.
     pub two_sided: usize,
     /// The nominal windows of the reading's span, the share floor's own
-    /// denominator ([`crate::confidence::too_few_windows`]); the windows
-    /// read where a reading has no floor (live).
+    /// denominator ([`crate::confidence::too_few_windows`]).
     pub windows_in_span: usize,
 }
 
@@ -926,8 +967,7 @@ pub struct OutOfRange {
 /// range: the one rule. `given` is the reading's own figure, after its
 /// window-share floor ([`crate::session::floor_figures`]) of
 /// `windows_in_span` nominal windows, so a few windows read on both
-/// sides, under that floor, still say why (Norm 60 on #2625). An
-/// assessment with no floor (live) takes any window's mean.
+/// sides, under that floor, still say why (Norm 60 on #2625).
 pub fn out_of_range(
     amplitude_windows: &[&crate::amplitude::AmplitudeWindow],
     given: bool,
@@ -1330,6 +1370,38 @@ fn span_note(what: &str, average_s: f64) -> Option<String> {
              {span} s of beats."
         )
     })
+}
+
+/// How far back a live reading's amplitude or unlock beat error is read
+/// where too few of the reading's own 2 s windows gave it, seconds: the
+/// latest [`confidence::MIN_NOISE_VALUES`] windows, a minute (Norm, #3977).
+pub const FEW_WINDOWS_SPAN_S: f64 =
+    confidence::MIN_NOISE_VALUES as f64 * crate::distribution::STRETCH_S;
+
+/// The figure's hover where it was read over `over_s` seconds, longer than
+/// Average Over, `average_s`, asks for ([`FEW_WINDOWS_SPAN_S`]).
+fn few_windows_note(over_s: f64, average_s: f64) -> String {
+    let own = amplitude_span_s(average_s).unwrap_or(average_s);
+    format!(
+        "Over the last {over_s:.0} s, not {average_s} s: too few of the 2 s \
+         readings in the last {own} s found it."
+    )
+}
+
+/// What an amplitude's hover says of the time it is read over, where that
+/// is not Average Over: `over_s` is
+/// [`crate::live::LiveReading::amplitude_over_s`].
+pub fn amplitude_over_note(over_s: Option<f64>, average_s: f64) -> Option<String> {
+    over_s
+        .map(|s| few_windows_note(s, average_s))
+        .or_else(|| amplitude_span_note(average_s))
+}
+
+/// [`amplitude_over_note`] for the unlock beat error.
+pub fn unlock_over_note(over_s: Option<f64>, average_s: f64) -> Option<String> {
+    over_s
+        .map(|s| few_windows_note(s, average_s))
+        .or_else(|| unlock_span_note(average_s))
 }
 
 /// The span the amplitude and the unlock beat error are read over where
@@ -2799,7 +2871,8 @@ mod tests {
     fn in_the_doubt_zone_only_a_silent_beat_sound_is_no_watch() {
         // 1.5% of a beat at 28,800 bph.
         let doubt = Some(0.015 * 125_000.0);
-        let reason = |s, sound| no_watch_reason(doubt, 28_800, regularity_assessed(s, true), sound);
+        let reason =
+            |s, sound| no_watch_reason(doubt, (28_800, false), regularity_assessed(s, true), sound);
         for s in [5.0, 30.0] {
             assert_eq!(reason(s, Some(true)), None);
             assert_eq!(reason(s, None), None);
@@ -2807,9 +2880,30 @@ mod tests {
         }
         // Below the zone the timing alone says a watch, and at the limit
         // no watch, whatever the sound.
-        let at = |f: f64, sound| no_watch_reason(Some(f * 125_000.0), 28_800, true, sound);
+        let at = |f: f64, sound| no_watch_reason(Some(f * 125_000.0), (28_800, false), true, sound);
         assert_eq!(at(0.005, Some(false)), None);
         assert_eq!(at(0.02, Some(true)), Some(NoWatchReason::Scatter));
+    }
+
+    /// At a rate only guessed, a scatter of 0.35% of a beat or more, or
+    /// none at all, is no watch even where the sound shows one; under it
+    /// a watch is heard, and a rate not guessed is judged as before
+    /// (Norm 262 on #3894).
+    #[test]
+    fn a_guessed_rate_hears_a_watch_only_on_steady_beats() {
+        let at = |f: Option<f64>, guessed, assessed| {
+            let jitter_us = f.map(|f| f * 125_000.0);
+            no_watch_reason(jitter_us, (28_800, guessed), assessed, Some(true))
+        };
+        let guess = Some(NoWatchReason::RateGuessed);
+        assert_eq!(at(Some(0.0034), true, true), None);
+        assert_eq!(at(Some(0.0036), true, true), guess);
+        assert_eq!(at(Some(0.0036), false, true), None);
+        // The sound alone doesn't speak for a guess.
+        assert_eq!(at(None, true, false), guess);
+        assert_eq!(at(None, false, false), None);
+        // What says more is still said first.
+        assert_eq!(at(Some(0.03), true, true), Some(NoWatchReason::Scatter));
     }
 
     /// Beats too scattered to make 10 s of a run, in a minute of sound, as

@@ -355,6 +355,15 @@ fn analyse_figures(
         .iter()
         .filter_map(|w| Some((map((w.start_s + w.end_s) / 2.0), w.beat_error_unlock_ms?)))
         .unzip();
+    // The 2 s cells the windows are counted against, by their middles, as
+    // every reading counts them ([`crate::session::window_cells`]): too few
+    // windows give no figure, over the run or in a slice (#3817).
+    let cells: Vec<f64> = crate::clean::nominal_windows(0.0, log.duration_s, amp_w, amp_w)
+        .filter(|&(a, b)| holes.clear(map(a), map(b)))
+        .map(|(a, b)| map((a + b) / 2.0))
+        .collect();
+    let enough = |windows: usize, cells: usize| !crate::confidence::too_few_windows(windows, cells);
+    let amplitude_given = !av.is_empty() && enough(av.len(), cells.len());
     let aw: Vec<f64> = at.iter().map(|&t| to_watch(t)).collect();
     let amp_grid = grid_median(&aw, &av, 0.0, astep, (duration / astep).floor() as usize);
 
@@ -382,7 +391,7 @@ fn analyse_figures(
     let slice_s = timing::slice_s(duration);
     let mut slices = Vec::new();
     let mut s = 0.0;
-    let (mut bi, mut ai, mut ui) = (0, 0, 0);
+    let (mut bi, mut ai, mut ui, mut ci) = (0, 0, 0, 0);
     while s + slice_s <= duration + 1e-9 {
         let e = s + slice_s;
         let b0 = bi;
@@ -408,6 +417,12 @@ fn analyse_figures(
             }
             ui += 1;
         }
+        let c0 = ci;
+        while ci < cells.len() && cells[ci] < e {
+            ci += 1;
+        }
+        let own = ci - c0;
+        let unlock_given = enough(unlocks.len(), own);
         slices.push(Slice {
             start_s: s,
             end_s: e,
@@ -415,8 +430,9 @@ fn analyse_figures(
             beat_error_ms: log
                 .escapement
                 .drop_beat_error(w.map(|f| size(f.beat_error_ms))),
-            beat_error_unlock_ms: timing::median_signed(unlocks.into_iter(), turned),
-            amplitude_deg: (!amps.is_empty()).then(|| median(&mut amps)),
+            beat_error_unlock_ms: timing::median_signed(unlocks.into_iter(), turned)
+                .filter(|_| unlock_given),
+            amplitude_deg: (!amps.is_empty() && enough(amps.len(), own)).then(|| median(&mut amps)),
         });
         s = e;
     }
@@ -434,7 +450,9 @@ fn analyse_figures(
     let amps: Vec<f64> = slices.iter().filter_map(|s| s.amplitude_deg).collect();
     let listened = duration - holes.breaks().iter().map(|b| b.gap_s).sum::<f64>() - cfg.unread_s;
     let expected = crate::beats::expected_beats(listened, log.bph);
-    let beat_error_unlock_ms = timing::median_signed(uv.into_iter(), turned);
+    let unlock_given = enough(uv.len(), cells.len());
+    let beat_error_unlock_ms =
+        timing::median_signed(uv.into_iter(), turned).filter(|_| unlock_given);
     // A co-axial's beat error is the unlock's alone, or none, said (#2313).
     let unlock = beat_error_unlock_ms.map(|_| crate::session::BeatErrorSource::Unlock);
     let coaxial = log.escapement.beat_error_caveat(
@@ -459,7 +477,7 @@ fn analyse_figures(
             .chain((turned && overall.is_some()).then_some(crate::measure::Caveat::BeatErrorAsSize))
             .chain(read_on.and_then(ClockFit::sources_disagree).map(Into::into))
             .chain((unseen > 0).then_some(crate::measure::Caveat::PausesUnseen { count: unseen }))
-            .chain(log.escapement.amplitude_caveat(!av.is_empty()))
+            .chain(log.escapement.amplitude_caveat(amplitude_given))
             .chain(coaxial)
             .collect(),
         overall,
@@ -469,10 +487,10 @@ fn analyse_figures(
         rate_p95: percentile(&rates, 0.95),
         amplitude_deg: {
             let mut a = av.clone();
-            (!a.is_empty()).then(|| median(&mut a))
+            amplitude_given.then(|| median(&mut a))
         },
-        amplitude_p05: percentile(&amps, 0.05),
-        amplitude_p95: percentile(&amps, 0.95),
+        amplitude_p05: percentile(&amps, 0.05).filter(|_| amplitude_given),
+        amplitude_p95: percentile(&amps, 0.95).filter(|_| amplitude_given),
         slice_s,
         slices,
         timing,
@@ -1284,6 +1302,132 @@ mod tests {
         let single = timing::fit_pieces(&beats, 18000, &[100.0 - 1e-6]).unwrap();
         assert!((ours.rate_s_per_day - single.rate_s_per_day).abs() < 1e-9);
         assert!((ours.rate_s_per_day + 0.864).abs() < 0.01, "{ours:?}");
+    }
+
+    /// 9600 s of sound with `beats` and 4800 windows of 2 s, the k-th with
+    /// an amplitude and an unlock beat error where these say so.
+    fn run_of_windows(
+        beats: Vec<Beat>,
+        amplitude: impl Fn(usize) -> bool,
+        unlock: impl Fn(usize) -> bool,
+    ) -> BeatLog {
+        BeatLog {
+            lock_template_kept: false,
+            rate_guessed: false,
+            other_rates: Vec::new(),
+            sample_rate: 48000,
+            duration_s: 9600.0,
+            bph: 18000,
+            lift_deg: 52.0,
+            escapement: Default::default(),
+            beats,
+            amplitude_windows: (0..4800)
+                .map(|k| {
+                    let start_s = k as f64 * 2.0;
+                    crate::amplitude::AmplitudeWindow {
+                        start_s,
+                        end_s: start_s + 2.0,
+                        even_deg: amplitude(k).then_some(250.0),
+                        odd_deg: amplitude(k).then_some(250.0),
+                        beat_error_ms: None,
+                        beat_error_unlock_ms: unlock(k).then_some(0.3),
+                        even_unlock_ms: None,
+                        odd_unlock_ms: None,
+                        even_drop_ms: None,
+                        odd_drop_ms: None,
+                        extra: None,
+                        sound_1: [f32::NAN; 2],
+                    }
+                })
+                .collect(),
+            clipped_beats: vec![],
+            clipped_samples: 0,
+            jumps: vec![],
+            sided: vec![],
+            by_count: vec![],
+            snippets: Vec::new(),
+            sound_answers: Vec::new(),
+        }
+    }
+
+    /// A run's amplitude and unlock beat error need a tenth of its 2 s
+    /// windows, as every reading's do, and its slices' a tenth of their own
+    /// (#3817): given and withheld as `analyze`'s and `session`'s are, on
+    /// the same count, whatever is withheld beside them.
+    #[test]
+    fn too_few_windows_give_no_figure_over_a_run_or_in_a_slice() {
+        // 4800 windows, so 480 are a tenth; slices of 24 s hold 12 each.
+        let duration_s = 9600.0;
+        let beats: Vec<Beat> = (0..48_000)
+            .map(|i| Beat {
+                time: i as f64 * 0.2 + 0.05,
+                index: i,
+                quality: 1.0,
+            })
+            .collect();
+        for (amplitudes, unlocks) in [(480, 479), (479, 480), (13, 14), (14, 13)] {
+            let log = run_of_windows(beats.clone(), |k| k < amplitudes, |k| k < unlocks);
+            let r = analyse_with_breaks(&log, None, &[], &LongConfig::default());
+            let m = crate::session::measure(&log, None, 0.0, duration_s);
+            let given = (amplitudes >= 480, unlocks >= 480);
+            let long = (r.amplitude_deg, r.beat_error_unlock_ms);
+            assert_eq!((long.0.is_some(), long.1.is_some()), given, "{long:?}");
+            assert_eq!(long, (m.amplitude_deg, m.beat_error_unlock_ms));
+            assert_eq!(r.amplitude_p05.is_some(), given.0);
+            assert_eq!(r.amplitude_p95.is_some(), given.0);
+            // A co-axial's note on its amplitude comes with the amplitude.
+            let co_axial = BeatLog {
+                escapement: crate::escapement::Escapement::CoAxial,
+                ..log.clone()
+            };
+            let c = analyse_with_breaks(&co_axial, None, &[], &LongConfig::default());
+            let said = c.caveats.contains(&crate::measure::Caveat::CoaxialEstimate);
+            assert_eq!(said, given.0);
+            // A slice by its own windows: its last holds none, one or two
+            // of its twelve, and it needs two.
+            for (k, s) in r.slices.iter().enumerate() {
+                let held = |n: usize| n.saturating_sub(12 * k).min(12);
+                let slice = (s.amplitude_deg.is_some(), s.beat_error_unlock_ms.is_some());
+                assert_eq!(slice, (held(amplitudes) >= 2, held(unlocks) >= 2), "{k}");
+            }
+        }
+    }
+
+    /// With breaks, the cells are counted as the windows are: none across a
+    /// break, and each in the slice it lies in on true time, the gaps in.
+    #[test]
+    fn a_runs_cells_are_counted_clear_of_its_breaks_on_true_time() {
+        // Ten breaks of 120 s, each in the middle of a cell: 4790 cells are
+        // left, of which 479 are a tenth, and the window across the first
+        // break isn't used. The last slice holds one of its twelve.
+        let breaks: Vec<Break> = (1..=10)
+            .map(|k| Break {
+                audio_s: 800.0 * f64::from(k) + 1.0,
+                gap_s: 120.0,
+            })
+            .collect();
+        let before = |t: f64| breaks.iter().filter(|b| b.audio_s <= t).count() as i64;
+        let beats = (0..48_000)
+            .map(|i| {
+                let time = i as f64 * 0.2 + 0.05;
+                Beat {
+                    time,
+                    index: i + 600 * before(time),
+                    quality: 1.0,
+                }
+            })
+            .collect();
+        let found = |k: usize| k == 4799 || k < 479;
+        let log = run_of_windows(beats, found, found);
+        let r = analyse_with_breaks(&log, None, &breaks, &LongConfig::default());
+        assert_eq!(r.amplitude_deg, Some(250.0));
+        assert_eq!(r.beat_error_unlock_ms, Some(0.3));
+        let last = r.slices.iter().rfind(|s| s.start_s < 10_799.0).unwrap();
+        assert!(last.end_s > 10_799.0 - 1e-6, "{last:?}");
+        assert_eq!(
+            (last.amplitude_deg, last.beat_error_unlock_ms),
+            (None, None)
+        );
     }
 
     /// A window that reaches across a break is culled from the long run's

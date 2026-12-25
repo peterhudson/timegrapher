@@ -1367,7 +1367,7 @@ fn watch_heard_in(
     let sound = crate::measure::beat_sound_needed(jitter_us, bph, true)
         .then(sound)
         .flatten();
-    crate::measure::no_watch_reason(jitter_us, bph, true, sound).is_none()
+    crate::measure::no_watch_reason(jitter_us, (bph, false), true, sound).is_none()
 }
 
 /// The template live locks on with, from the envelope `env` of the chunk

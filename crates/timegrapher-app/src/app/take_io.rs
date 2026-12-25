@@ -132,7 +132,8 @@ impl TimegrapherApp {
         self.bench.panes_view.strip_end = None;
         self.bench.recording.meter.level = Level::of(&[]);
         self.bench.recording.meter.clipped_at = None;
-        self.message = None;
+        // What a plan's last wait couldn't save is still to be read.
+        self.message = (self.bench.test.plan_run.as_mut()).and_then(|r| r.not_kept.take());
         self.bench.take.not_known = None;
         self.let_sound_and_test_go();
         self.bench.test.guided_unused.clear();
