@@ -92,6 +92,8 @@ pub struct Test {
     pub read_on: Option<ReadOn>,
     /// Read again and not yet in its take.
     pub owed: bool,
+    /// So read at another beat rate: a run its take doesn't have.
+    pub new_run: bool,
     /// While it runs, its hours so far, the newest still filling.
     pub so_far: Vec<power_reserve::Hour>,
     /// How many of those hours no later round can change, for a run
@@ -150,6 +152,7 @@ impl Test {
             results: None,
             read_on: None,
             owed: false,
+            new_run: false,
             so_far: Vec::new(),
             settled: None,
             saved: None,
