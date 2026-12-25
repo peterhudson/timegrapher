@@ -446,7 +446,7 @@ impl TimegrapherApp {
             _ => (Vec::new(), false),
         };
         self.want_take_readings(e, ui.ctx());
-        let keeping = self.bench.keeping.take_keep.as_ref().map(|(t, job)| {
+        let keeping = self.bench.keeping.take_keep.as_ref().map(|(t, _, job)| {
             let read = f64::from_bits(job.progress.load(std::sync::atomic::Ordering::Relaxed));
             (
                 t.as_path(),
@@ -956,7 +956,7 @@ impl TimegrapherApp {
             .keeping
             .take_keep
             .as_ref()
-            .is_some_and(|(t, _)| t == take)
+            .is_some_and(|(t, ..)| t == take)
         {
             return person(
                 "This take's sound is already being removed. Wait for it to finish, or press \
@@ -1285,7 +1285,7 @@ impl TimegrapherApp {
                 ))
             }
         };
-        let total_s = plan.total_s;
+        let (total_s, stamp) = (plan.total_s, plan.stamp.clone());
         let software = report::software();
         let (tx, rx) = std::sync::mpsc::channel();
         let progress = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
@@ -1313,6 +1313,7 @@ impl TimegrapherApp {
         });
         self.bench.keeping.take_keep = Some((
             take,
+            stamp,
             AnalysisSave {
                 rx,
                 progress,
@@ -1345,7 +1346,7 @@ impl TimegrapherApp {
 
     /// The kept analysis, once written, put in its take's place.
     pub(super) fn poll_take_keep(&mut self) {
-        let Some((_, job)) = &self.bench.keeping.take_keep else {
+        let Some((.., job)) = &self.bench.keeping.take_keep else {
             return;
         };
         let done = match job.rx.try_recv() {
@@ -1354,12 +1355,12 @@ impl TimegrapherApp {
             Err(TryRecvError::Disconnected) => Err("it stopped part way".into()),
         };
         // Its outcome taken, the job has nothing left to clean up.
-        let Some((take, _)) = self.bench.keeping.take_keep.take() else {
+        let Some((take, stamp, _)) = self.bench.keeping.take_keep.take() else {
             return;
         };
         let before = folder_size(&take);
         let placed = match (done, &mut self.library) {
-            (Ok(kept), Ok(Some(l))) => l.put_kept(&take, &kept),
+            (Ok(kept), Ok(Some(l))) => l.put_kept(&take, &kept, &stamp),
             (Ok(kept), _) => {
                 let _ = std::fs::remove_dir_all(&kept);
                 Err("the Watches folder is no longer open".into())

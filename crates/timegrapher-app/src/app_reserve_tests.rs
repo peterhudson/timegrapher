@@ -1203,6 +1203,7 @@ fn the_window_draws_again_only_while_work_is_under_way() {
         cancel: Default::default(),
         total_s: 1.0,
     };
+    let kept = move || (PathBuf::new(), String::new(), analysis());
     type Set = Box<dyn Fn(&mut TimegrapherApp)>;
     let at = SoundKey::now(0.0, Revision::default());
     let slow: [(&str, Set); 6] = [
@@ -1234,7 +1235,7 @@ fn the_window_draws_again_only_while_work_is_under_way() {
         ),
         (
             "keep",
-            Box::new(move |a| a.bench.keeping.take_keep = Some((PathBuf::new(), analysis()))),
+            Box::new(move |a| a.bench.keeping.take_keep = Some(kept())),
         ),
         (
             "analysis",

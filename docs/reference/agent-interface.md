@@ -747,7 +747,7 @@ spaces, the note is removed. A note changes nothing the take is read
 from. `keep-analysis-only` reads the
 take's sound once more, keeps its analysis, checks it reads back and opens, and only
 then deletes the sound, as Keep Analysis Only does (it takes as long as
-reading the take twice; a take whose `session.toml` lists its sound files
+reading the take twice; one that changed meanwhile keeps its sound; a take whose `session.toml` lists its sound files
 by name, or holds a lift, beat rate, escape teeth or card correction out of
 range, is refused and left as it was). `delete-take` and `delete-photo` can't be undone and
 need `--yes`.

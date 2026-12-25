@@ -753,7 +753,9 @@ first, with its size; it can't be undone; deleting the take on show
 leaves the window empty, as at the start). Keep Analysis Only… first saves
 into the take what its station changed since its last save, a lift angle
 say, the window carrying on meanwhile; where that fails, the take keeps
-its sound (#3983). While it
+its sound (#3983). A take that changed while it was read, or another put in
+its place in a file manager, is left as it is, and the status bar says so
+(#4094). While it
 works, and while a take is copied into a watch, Save refuses that take's
 masks and positions, says why and keeps them unsaved until it is done
 (#3998, #4022). Keep Analysis Only…, Move To
