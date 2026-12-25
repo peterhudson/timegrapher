@@ -152,6 +152,7 @@ fn reads(m: &Measurement, of: (f64, f64), bph: u32, (from, to): (f64, f64)) {
     };
     assert_eq!(heard, bph);
     assert!((a - from).abs() < 2.0 && (b - to).abs() < 2.0, "{a} to {b}");
+    assert!(m.start_s <= a || m.start_s >= b, "{}", m.start_s);
     // Left out as a mask is, what the reading's span holds of it, but not
     // said to be masked by hand.
     let held_s = (b.min(m.end_s) - a.max(m.start_s)).max(0.0);
@@ -193,6 +194,8 @@ fn each_named_in_the_others_reading((a, b): (u32, u32)) {
     let (log, second) = read(&name, sound, Some(b), &[]);
     assert_eq!(log.bph, b);
     reads(&second, B, a, (0.0, A_TO));
+    let start = second.start_s;
+    assert!((start - B_FROM).abs() < 2.0, "{start}");
 }
 
 #[test]
