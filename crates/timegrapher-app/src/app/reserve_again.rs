@@ -35,6 +35,17 @@ impl TimegrapherApp {
             && live.is_some_and(|l| !l.beats().is_empty())
     }
 
+    /// Whether a saved take's run waits for the take to be read again at the
+    /// beat rate set after Stop, and isn't in the take until then (#4087).
+    pub(super) fn run_waits(&self) -> bool {
+        let read_on = (self.bench.test.reserve.as_ref())
+            .filter(|t| !t.running() && self.bench.session.recorder.is_some())
+            .and_then(|t| t.read_on.as_ref());
+        read_on.is_some_and(|on| on.bph != self.bench.take.bph)
+            && self.bench.session.saved_to().is_some()
+            && (self.stop_read_to_come() || self.reserve_outdated())
+    }
+
     /// Before the ended run is read again: an opened one is taken to be read
     /// on the settings its take opened with, and one heard here at another
     /// beat rate is another run, its first and last beat found again.

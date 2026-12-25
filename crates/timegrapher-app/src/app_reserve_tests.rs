@@ -3532,3 +3532,50 @@ fn an_ended_runs_other_copies_follow_the_settings_too() {
     frames_until(&mut app, |a| run_shown(a) != low);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// #4087: a beat rate put right after Stop and saved at once: nothing lets
+/// the take go before its run is in it. The question waits for the read,
+/// then carries on by itself; Don't Wait goes on at once, and Save Analysis
+/// Only is put off.
+#[test]
+fn letting_a_take_go_waits_for_its_run_to_be_read_again() {
+    let (mut app, base, take) = reserve_kept("quit", |a| a.put_bph(Some(21_600)));
+    assert!(!app.needs_save_confirmation(), "all saved");
+    app.change_bph(Some(28_800));
+    app.save_again();
+    app.wait_for_save();
+    assert!(app.needs_save_confirmation() && !app.changes_unsaved());
+    app.start_analysis_save(&base.join("analysis"));
+    assert!(app.bench.keeping.analysis_save.is_none());
+
+    let ctx = super::tests::themed();
+    let ask = |app: &mut TimegrapherApp| {
+        let out = ctx.run(screen(), |ctx| app.confirm_dialog(ctx));
+        painted_text(&out)
+    };
+    app.confirm = Some(Confirm::Quit);
+    ask(&mut app);
+    let text = ask(&mut app);
+    assert!(text.contains("read again at its new beat rate"), "{text}");
+    assert!(!app.may_close && app.confirm.is_some());
+    frames_until(&mut app, |a| !a.needs_save_confirmation());
+    ask(&mut app);
+    assert!(app.may_close && app.confirm.is_none());
+    assert!(run_kept(&take).run_s > 55.0);
+    // A rate that hears no watch leaves nothing to wait for.
+    app.may_close = false;
+    app.change_bph(Some(18_000));
+    app.save_again();
+    app.wait_for_save();
+    assert!(app.needs_save_confirmation());
+    frames_until(&mut app, |a| !a.needs_save_confirmation());
+    // Don't Wait goes on at once.
+    app.change_bph(Some(28_800));
+    app.save_again();
+    app.wait_for_save();
+    app.confirm = Some(Confirm::Quit);
+    ask(&mut app);
+    press_in(&mut app, "Don't Wait", |app, ctx| app.confirm_dialog(ctx));
+    assert!(app.may_close && app.confirm.is_none());
+    let _ = std::fs::remove_dir_all(&base);
+}

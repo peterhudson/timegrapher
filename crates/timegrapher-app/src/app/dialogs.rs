@@ -8,6 +8,9 @@ pub(super) enum UpdateDialog {
     Available,
 }
 
+/// Why a take just stopped has no run to save yet.
+pub(super) const RUN_WAITS: &str = "The take is being read again at its new beat rate.";
+
 impl TimegrapherApp {
     /// The question before throwing away unsaved sound.
     pub(super) fn confirm_dialog(&mut self, ctx: &egui::Context) {
@@ -20,6 +23,10 @@ impl TimegrapherApp {
         // ask as before.
         if self.bench.keeping.saving.is_some() {
             return self.confirm_saving_dialog(ctx);
+        }
+        // All saved but a run still being read again: wait for it (#4087).
+        if self.run_waits() && !self.changes_unsaved() {
+            return self.confirm_run_dialog(what, ctx);
         }
         if !self.confirm_asks(&what) {
             self.confirm = None;
@@ -362,6 +369,45 @@ impl TimegrapherApp {
             self.confirm = None;
             self.station_removing = None;
             self.bench.test.guided_after_ask = None;
+        }
+    }
+
+    /// The same, while a saved take's run is read again at the beat rate
+    /// set after Stop ([`Self::run_waits`]).
+    fn confirm_run_dialog(&mut self, what: Confirm, ctx: &egui::Context) {
+        let mut choice = None;
+        theme::sheet(egui::Id::new("confirm")).show(ctx, |ui| {
+            ui.set_width(360.0);
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new().size(14.0));
+                ui.label(RichText::new("Reading the Run…").font(theme::semibold(15.0)));
+            });
+            ui.add_space(4.0);
+            ui.label(format!(
+                "{RUN_WAITS} This carries on once its run is saved."
+            ));
+            ui.add_space(8.0);
+            let buttons = [
+                DialogButton::new(
+                    Role::Destructive,
+                    "Don't Wait",
+                    "Go on without this run in its take",
+                ),
+                DialogButton::new(Role::Cancel, "Cancel", "Stay here; the read carries on"),
+            ];
+            choice = theme::dialog_buttons(ui, &buttons);
+        });
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        if choice.is_some() {
+            self.confirm = None;
+        }
+        match choice {
+            Some(0) => self.confirmed(what, ctx),
+            Some(_) => {
+                self.station_removing = None;
+                self.bench.test.guided_after_ask = None;
+            }
+            None => {}
         }
     }
 
