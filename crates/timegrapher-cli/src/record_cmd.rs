@@ -527,7 +527,7 @@ fn session_file(o: &Options) -> Result<(Option<Manifest>, UserCalibres), String>
 }
 
 /// The user's calibres, read only when a calibre is `named`.
-fn calibres_for(named: Option<&str>) -> Result<UserCalibres, String> {
+pub(crate) fn calibres_for(named: Option<&str>) -> Result<UserCalibres, String> {
     match calibre_store::default_path().filter(|_| named.is_some()) {
         Some(path) => UserCalibres::load(&path),
         None => Ok(UserCalibres::default()),
