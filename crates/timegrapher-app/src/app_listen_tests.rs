@@ -1583,7 +1583,10 @@ fn a_failed_saves_message_goes_once_a_save_works() {
         app.stream_tick();
         app.wait_for_save();
         let said = app.message.clone().expect("said");
-        assert!(said.1 && said.0.contains("failed"), "{said:?}");
+        assert!(
+            said.1 && said.0.contains("Couldn't add the sound"),
+            "{said:?}"
+        );
         assert_eq!(status_now(&app).0, "Not saved");
         if let Some(m) = other {
             app.info_msg(m.into());

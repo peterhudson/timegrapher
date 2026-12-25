@@ -479,6 +479,9 @@ impl TimegrapherApp {
         } else if !answered {
             self.save_last_seconds();
         }
+        if !answered {
+            self.wait_for_run();
+        }
         // A plan stopped by this notes its take while it is still held.
         self.finish_stop();
         self.write_stop_again();

@@ -35,15 +35,30 @@ impl TimegrapherApp {
             && live.is_some_and(|l| !l.beats().is_empty())
     }
 
-    /// Whether a saved take's run waits for the take to be read again at the
-    /// beat rate set after Stop, and isn't in the take until then (#4087).
+    /// Whether the run waits for the take just stopped to be read again at
+    /// the beat rate set since (#4087).
     pub(super) fn run_waits(&self) -> bool {
         let read_on = (self.bench.test.reserve.as_ref())
             .filter(|t| !t.running() && self.bench.session.recorder.is_some())
             .and_then(|t| t.read_on.as_ref());
         read_on.is_some_and(|on| on.bph != self.bench.take.bph)
-            && self.bench.session.saved_to().is_some()
             && (self.stop_read_to_come() || self.reserve_outdated())
+    }
+
+    /// Whether the saved take on show lacks its run until then.
+    pub(super) fn saved_run_waits(&self) -> bool {
+        self.bench.session.saved_to().is_some() && self.run_waits()
+    }
+
+    /// A quit that can't ask (on macOS, Cmd+Q) waits for that run here. One
+    /// whose folder is being moved isn't waited for, nor one at a beat rate
+    /// the take wasn't saved with.
+    pub(super) fn wait_for_run(&mut self) {
+        while self.saved_run_waits() && !self.metadata_unsaved() && !self.stop_read_held() {
+            std::thread::sleep(Duration::from_millis(20));
+            self.poll_stop_read();
+            self.reserve_follows();
+        }
     }
 
     /// Before the ended run is read again: an opened one is taken to be read

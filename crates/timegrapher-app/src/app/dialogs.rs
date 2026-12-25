@@ -349,7 +349,7 @@ impl TimegrapherApp {
     fn confirm_waits(&mut self, what: &Confirm, ctx: &egui::Context) -> bool {
         if self.bench.keeping.saving.is_some() {
             self.confirm_saving_dialog(ctx);
-        } else if self.run_waits() && !self.changes_unsaved() {
+        } else if self.saved_run_waits() && !self.changes_unsaved() {
             self.confirm_run_dialog(what.clone(), ctx);
         } else {
             return false;
@@ -391,7 +391,7 @@ impl TimegrapherApp {
     }
 
     /// The same, while a saved take's run is read again at the beat rate
-    /// set after Stop ([`Self::run_waits`]).
+    /// set after Stop ([`Self::saved_run_waits`]).
     fn confirm_run_dialog(&mut self, what: Confirm, ctx: &egui::Context) {
         let mut choice = None;
         theme::sheet(egui::Id::new("confirm")).show(ctx, |ui| {

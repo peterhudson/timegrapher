@@ -3669,6 +3669,20 @@ fn a_test_begun_with_knocks_reads_its_hours_at_the_watchs_rate() {
 /// heard, its sound kept, set up by `prep` and stopped: the app, its folder
 /// and its take, the stopped take read whole.
 fn reserve_kept(name: &str, prep: fn(&mut TimegrapherApp)) -> (TimegrapherApp, PathBuf, PathBuf) {
+    let (mut app, base, _tx) = reserve_listening(name, prep);
+    app.stop_listening();
+    app.wait_for_save();
+    app.reserve_saved();
+    let take = app.bench.session.saved_to().expect("kept").to_path_buf();
+    frames_until(&mut app, |a| a.stop_read_waits().is_none());
+    (app, base, take)
+}
+
+/// The same, still listening.
+fn reserve_listening(
+    name: &str,
+    prep: fn(&mut TimegrapherApp),
+) -> (TimegrapherApp, PathBuf, std::sync::mpsc::Sender<Event>) {
     let base = std::env::temp_dir().join(format!("tg-app-reserve-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).unwrap();
@@ -3695,12 +3709,7 @@ fn reserve_kept(name: &str, prep: fn(&mut TimegrapherApp)) -> (TimegrapherApp, P
     };
     let ticks = generate(&cfg, |_| 280.0, |_| 0.0).samples;
     hear(&mut app, &tx, &ticks, None);
-    app.stop_listening();
-    app.wait_for_save();
-    app.reserve_saved();
-    let take = app.bench.session.saved_to().expect("kept").to_path_buf();
-    frames_until(&mut app, |a| a.stop_read_waits().is_none());
-    (app, base, take)
+    (app, base, tx)
 }
 
 /// The window's frames, as they read the pane's run again, until `done`.
@@ -3931,22 +3940,36 @@ fn letting_a_take_go_waits_for_its_run_to_be_read_again() {
     let (mut app, base, take) = reserve_kept("quit", |a| a.put_bph(Some(21_600)));
     assert!(!app.needs_save_confirmation(), "all saved");
     app.change_bph(Some(28_800));
+    assert!(app.changes_unsaved());
+    app.confirm = Some(Confirm::Quit);
+    let ctx = super::tests::themed();
+    let ask = |app: &mut TimegrapherApp| {
+        let out = ctx.run(screen(), |ctx| app.confirm_dialog(ctx));
+        painted_text(&out)
+    };
+    ask(&mut app);
+    let text = ask(&mut app);
+    assert!(!text.contains("read again"), "a change to save: {text}");
+    app.confirm = None;
     app.save_again();
     app.wait_for_save();
     assert!(app.needs_save_confirmation() && !app.changes_unsaved());
     app.start_analysis_save(&base.join("analysis"));
     assert!(app.bench.keeping.analysis_save.is_none());
 
-    let ctx = super::tests::themed();
-    let ask = |app: &mut TimegrapherApp| {
-        let out = ctx.run(screen(), |ctx| app.confirm_dialog(ctx));
-        painted_text(&out)
-    };
     app.confirm = Some(Confirm::Quit);
     ask(&mut app);
     let text = ask(&mut app);
     assert!(text.contains("read again at its new beat rate"), "{text}");
     assert!(!app.may_close && app.confirm.is_some());
+    // Its beats are in before its run is read from them.
+    let t = Instant::now();
+    while app.stop_read_to_come() {
+        assert!(t.elapsed().as_secs() < 120, "never read");
+        app.poll_stop_read();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(app.needs_save_confirmation());
     frames_until(&mut app, |a| !a.needs_save_confirmation());
     ask(&mut app);
     assert!(app.may_close && app.confirm.is_none());
@@ -3966,5 +3989,48 @@ fn letting_a_take_go_waits_for_its_run_to_be_read_again() {
     ask(&mut app);
     press_in(&mut app, "Don't Wait", |app, ctx| app.confirm_dialog(ctx));
     assert!(app.may_close && app.confirm.is_none());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// #4087: a quit that can't ask, as Cmd+Q on a Mac, waits for that run too;
+/// not at a beat rate that isn't saved, nor once Don't Wait was pressed.
+#[test]
+fn a_quit_that_cant_ask_waits_for_the_run_too() {
+    for (saved, answered) in [(true, false), (false, false), (true, true)] {
+        let name = format!("exit-{saved}-{answered}");
+        let (mut app, base, take) = reserve_kept(&name, |a| a.put_bph(Some(21_600)));
+        app.change_bph(Some(28_800));
+        if saved {
+            app.save_again();
+            app.wait_for_save();
+        }
+        app.bench_exit(answered);
+        let run = power_reserve::read_in(&take).unwrap();
+        let right = run.is_some_and(|r| r.run_s > 55.0);
+        assert_eq!(right, saved && !answered, "{name}");
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// #4087: Save Analysis Only waits for the run of a take never saved too,
+/// here a test with no watch picked.
+#[test]
+fn an_analysis_of_a_take_never_saved_waits_for_its_run() {
+    let (mut app, base, _tx) = reserve_listening("never-saved", |a| {
+        a.put_bph(Some(21_600));
+        a.watches_view.watch_open = None;
+    });
+    app.stop_listening();
+    frames_until(&mut app, |a| a.stop_read_waits().is_none());
+    app.change_bph(Some(28_800));
+    assert_eq!(app.bench.session.saved_to(), None);
+    app.start_analysis_save(&base.join("analysis"));
+    assert!(app.bench.keeping.analysis_save.is_none());
+    frames_until(&mut app, |a| !a.run_waits());
+    app.start_analysis_save(&base.join("analysis"));
+    assert!(app.bench.keeping.analysis_save.is_some());
+    assert!(run_shown(&app).run_s > 55.0);
+    drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }

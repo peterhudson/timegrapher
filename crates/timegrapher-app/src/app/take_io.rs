@@ -619,7 +619,7 @@ impl TimegrapherApp {
     /// A saved take whose run is still to be read again asks too: letting it
     /// go would leave the take without it (#4087).
     pub(super) fn needs_save_confirmation(&self) -> bool {
-        self.changes_unsaved() || self.run_waits()
+        self.changes_unsaved() || self.saved_run_waits()
     }
 
     /// Whether anything of the session on show isn't in its take.
