@@ -21,12 +21,8 @@ impl TimegrapherApp {
         // wait for it. Once nothing is left unsaved, carry on; otherwise
         // (it failed, and the status bar says why, or there is sound since)
         // ask as before.
-        if self.bench.keeping.saving.is_some() {
-            return self.confirm_saving_dialog(ctx);
-        }
-        // All saved but a run still being read again: wait for it (#4087).
-        if self.run_waits() && !self.changes_unsaved() {
-            return self.confirm_run_dialog(what, ctx);
+        if self.confirm_waits(&what, ctx) {
+            return;
         }
         if !self.confirm_asks(&what) {
             self.confirm = None;
@@ -337,6 +333,20 @@ impl TimegrapherApp {
             None => "a Quick Listen".into(),
         };
         format!("“{name}” closes unchanged, and {next} starts on the microphone.")
+    }
+
+    /// Whether the question before `what` waits instead of asking, drawn so:
+    /// for a save being written, or, with all else saved, for a run still
+    /// being read again (#4087).
+    fn confirm_waits(&mut self, what: &Confirm, ctx: &egui::Context) -> bool {
+        if self.bench.keeping.saving.is_some() {
+            self.confirm_saving_dialog(ctx);
+        } else if self.run_waits() && !self.changes_unsaved() {
+            self.confirm_run_dialog(what.clone(), ctx);
+        } else {
+            return false;
+        }
+        true
     }
 
     /// The question before throwing away unsaved sound, while a save is
