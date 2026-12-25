@@ -3518,3 +3518,37 @@ fn an_analysis_only_tests_take_opens_at_the_rate_the_bench_showed() {
         }
     });
 }
+
+/// #4074: the hours of a test on Auto are read at the watch's own rate
+/// though knocks came before it. Held at the rate guessed from them, each
+/// of these was thousands of s/d off, in the pane and in the take.
+#[test]
+fn a_test_begun_with_knocks_reads_its_hours_at_the_watchs_rate() {
+    let heard = [(28_800, 18.0, 1), (28_800, 30.0, 3), (18_000, 30.0, 2)];
+    let one = |watch: (u32, f64, u64)| {
+        let case = format!("{}-{}", watch.0, watch.2);
+        let (mut app, base, _, tx) = analysis_only_ready(&format!("knocks-{case}"), |_| {});
+        hear(&mut app, &tx, &watch_after(20.0, 80, watch), None);
+        app.stop_listening();
+        let take = kept_take(&mut app);
+        let test = app.bench.test.reserve.as_ref().unwrap();
+        assert_eq!(test.bph, Some(watch.0), "{case}");
+        let saved = power_reserve::read_whole(&take).unwrap().unwrap();
+        for hours in [&test.results.as_ref().unwrap().hours, &saved.hours] {
+            assert_eq!(hours.len(), 1, "{case}");
+            assert_eq!(hours[0].bph, Some(watch.0), "{case}");
+            let rate = hours[0].rate_s_per_day.unwrap();
+            let card = app.card_reading().unwrap().rate_s_per_day.unwrap();
+            for right in [5.0, card] {
+                assert!((rate - right).abs() < 0.5, "{case}: {rate}, not {right}");
+            }
+        }
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    };
+    std::thread::scope(|s| {
+        for h in heard {
+            s.spawn(move || one(h));
+        }
+    });
+}
