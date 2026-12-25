@@ -98,10 +98,15 @@ impl Opened {
     }
 }
 
-/// Whether `s` is what the app's own file holds, `whole`.
+/// Whether `s` is what the app's own file holds, `whole`, but for the cards
+/// remembered: eframe's copy has only those of the microphones in use.
 fn same(s: &Option<Settings>, whole: &settings::Whole) -> bool {
-    let kept = settings::load_over(None, whole.clone());
-    serde_json::to_value(s).ok() == serde_json::to_value(kept).ok()
+    let value = |s: Option<Settings>| {
+        let mut s = s?;
+        s.mic_cards.clear();
+        serde_json::to_value(s).ok()
+    };
+    value(s.clone()) == value(settings::load_over(None, whole.clone()))
 }
 
 /// Where the unread `file` now is, moved aside or not.
@@ -358,11 +363,38 @@ pub(crate) mod tests {
         recorder::rename_settled(&kept[0], &file).unwrap();
         let o = open(Some(&eframes), Some(file.clone()), None);
         assert_eq!((second(&o), &o.said), (Some("Bench Right"), &None));
-        // Nothing is said where that run kept the same settings.
-        save(&mut eframes, None, &named("Bench Right")).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// With eframe's copy whole and nothing changed in the run that
+    /// couldn't open the app's own, nothing is moved or said. The hidden
+    /// panes are a set, in another order at each start, and only the app's
+    /// own file has the card of a port no longer used (Felix 96 on #4313).
+    #[test]
+    fn a_run_that_changed_nothing_moves_nothing_aside() {
+        let dir = folder("unchanged");
+        let file = dir.join("settings.json");
+        let s = crate::app::TimegrapherApp::with_devices(Vec::new(), None).settings();
+        let mut whole = serde_json::to_value(&s).unwrap();
+        let hidden = whole.pointer_mut("/panes/tiles/invisible").unwrap();
+        let hidden = hidden.as_array_mut().unwrap();
+        assert!(hidden.len() > 1 && hidden.is_sorted_by_key(|t| t.as_u64()));
+        hidden.reverse();
+        whole["mic_cards"] = serde_json::json!({"alsa:usb:1-1": "Unused"});
+        std::fs::write(&file, whole.to_string()).unwrap();
+        let mut eframes = Entries::default();
+        save(&mut eframes, None, &s).unwrap();
         let o = open(Some(&eframes), Some(file.clone()), None);
-        assert_eq!((second(&o), &o.said), (Some("Bench Right"), &None));
+        assert_eq!((&o.said, &o.file), (&None, &Some(file.clone())));
         assert!(file.exists() && asides(&dir).is_empty());
+        // One pane hidden or shown is a change.
+        whole["panes"]["tiles"]["invisible"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+        std::fs::write(&file, whole.to_string()).unwrap();
+        let o = open(Some(&eframes), Some(file.clone()), None);
+        assert!(o.said.is_some() && asides(&dir).len() == 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
