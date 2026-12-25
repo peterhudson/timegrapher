@@ -264,13 +264,8 @@ fn place(o: &mut Options) -> Result<Placed, String> {
         ));
     }
     let lib = hold(&root)?;
-    let e = lib.find(&name).ok_or_else(|| {
-        format!(
-            "there is no watch called \"{}\" in {}: add it in the app, or give the session \
-             FOLDER",
-            name.trim(),
-            root.display()
-        )
+    let e = lib.named(&name).map_err(|e| {
+        format!("give the name of a watch in the app's Watches, or the session FOLDER: {e}")
     })?;
     let w = &e.watch;
     o.watch = Some(w.name.clone());
