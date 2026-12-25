@@ -1668,7 +1668,7 @@ fn a_stop_read_keeps_the_hours_it_reads_until_it_is_done() {
 /// What each reading card's figure says on hover, Rate, Amplitude and
 /// Beat Error, in `app` drawn whole: the tooltip that names the whole
 /// take, or "" where none does.
-fn whole_hovers(app: &mut TimegrapherApp) -> Vec<String> {
+pub(super) fn whole_hovers(app: &mut TimegrapherApp) -> Vec<String> {
     let r = app.shown_on_cards().expect("a reading on the cards");
     let figures = [
         readouts::rate_figure(&r),

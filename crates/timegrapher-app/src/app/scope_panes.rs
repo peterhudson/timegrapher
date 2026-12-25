@@ -150,7 +150,7 @@ impl TimegrapherApp {
     }
 
     pub(super) fn sound_pane(&mut self, ui: &mut egui::Ui) {
-        let end = self.strip_end_s();
+        let end = self.sound_end_s();
         let shown = self.profiles_at(end);
         if let Some(line) = &shown.line {
             return no_sound_line(ui, line);
@@ -422,7 +422,7 @@ impl TimegrapherApp {
     pub(super) fn scope_pane(&mut self, ui: &mut egui::Ui) {
         let pal = theme::pal(ui);
         let view = self.bench.panes_view.scope_view;
-        let end = self.strip_end_s();
+        let end = self.sound_end_s();
         let shown = self.profiles_at(end);
         // Masked out where the profile says so, by the same rule.
         if let (true, Some(line)) = (shown.masked, &shown.line) {
