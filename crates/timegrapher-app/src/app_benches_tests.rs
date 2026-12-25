@@ -1708,6 +1708,54 @@ fn a_move_keeps_the_masks_painted_on_an_opened_take() {
     let _ = std::fs::remove_dir_all(&b);
 }
 
+/// A take open by its sound file is read again on a move, as one open by
+/// its folder is: with nothing unsaved, and with masks it keeps (#4096).
+/// Moved back to Unsorted Takes, the next Listen is a Quick Listen.
+#[test]
+fn a_take_open_by_its_sound_file_is_read_again_on_a_move() {
+    let b = base("by-file");
+    let (root, reverso) = daytona_and_reverso(&b);
+    let mut app = two_benches();
+    app.use_library(Some(root.clone()));
+    let read = |app: &mut TimegrapherApp| {
+        let began = Instant::now();
+        while app.bench.recording.batch.is_some() && began.elapsed().as_secs() < 120 {
+            app.poll();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    for (name, mask) in [("plain", vec![]), ("painted", vec![(2.0, 4.0)])] {
+        let take = root.join("Daytona").join(library::TAKES).join(name);
+        drop(super::tests::opened_recording(&take, "du.wav", 12.0));
+        std::fs::write(
+            take.join(MANIFEST),
+            "watch = \"Daytona\"\nlift = 52.0\n\n[[recording]]\nfile = \"du.wav\"\nposition = \"DU\"\n",
+        )
+        .unwrap();
+        app.open_recording(&take.join("du.wav"), false);
+        read(&mut app);
+        assert_eq!(app.bench.take.lift_deg, 52.0);
+        if !mask.is_empty() {
+            app.set_masked(mask.clone());
+            assert!(app.marks_unsaved(), "{:?}", app.message);
+        }
+        app.move_take(&take, &reverso);
+        let to = root.join("Reverso").join(library::TAKES).join(name);
+        assert_eq!(filed(&to), as_reverso(44.0), "{:?}", app.message);
+        assert!(app.bench.recording.batch.is_some(), "{name}: read again");
+        read(&mut app);
+        assert_eq!(app.take_on_show(), Some(to.join("du.wav")));
+        assert_eq!(app.bench.take.lift_deg, 44.0, "{name}");
+        assert_eq!(app.bench.take.masked, mask);
+        assert_eq!(app.marks_unsaved(), !mask.is_empty(), "{name}");
+    }
+    let to = root.join("Reverso").join(library::TAKES).join("painted");
+    app.watches_view.quick_defaults = false;
+    app.move_take(&to, "");
+    assert!(app.watches_view.quick_defaults, "{:?}", app.message);
+    let _ = std::fs::remove_dir_all(&b);
+}
+
 /// Two stations listening, a watch on each, and `crashes` blocks in a row
 /// that crash the reading of the one not on show; the app after, with each
 /// one's seconds recorded.

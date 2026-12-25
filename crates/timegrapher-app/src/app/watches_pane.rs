@@ -702,22 +702,23 @@ impl TimegrapherApp {
     }
 
     /// The bench's take, moved to `to` in the watch `w`, read again with
-    /// that watch's settings where the bench shows it: opened, or the
-    /// session's own, stopped (#1978). On every bench, as each names the
-    /// new watch (#3663). One holding what the take lacks, its new settings
-    /// too where they couldn't be `filed` in it, keeps that and takes the
-    /// settings itself, so every later save writes them (#3669).
+    /// that watch's settings where the bench shows it: opened, by its folder
+    /// or a sound file in it (#4096), or the session's own, stopped (#1978).
+    /// On every bench, as each names the new watch (#3663). One holding what
+    /// the take lacks, its new settings too where they couldn't be `filed`
+    /// in it, keeps that and takes the settings itself, so every later save
+    /// writes them (#3669).
     pub(super) fn read_moved_again(&mut self, to: &Path, w: &library::Watch, filed: bool) {
-        let opened = self.take_on_show().as_deref() == Some(to);
+        let opened = self.take_on_show().filter(|t| t.starts_with(to));
         let session = !self.running() && self.bench.session.saved_to() == Some(to);
-        if opened && filed && self.marks_unsaved() {
+        if let Some(t) = opened.as_deref().filter(|_| filed && self.marks_unsaved()) {
             self.put_watch_settings(w);
-            self.read_on_show_again(to);
+            self.read_on_show_again(t);
         } else if session && (!filed || self.unsaved_s() > 0.0 || self.metadata_unsaved()) {
             self.put_watch_settings(w);
             self.start_stop_read();
-        } else if filed && (opened || session) {
-            self.open_recording(to, false);
+        } else if filed && (opened.is_some() || session) {
+            self.open_recording(opened.as_deref().unwrap_or(to), false);
         }
     }
 
@@ -743,7 +744,8 @@ impl TimegrapherApp {
     /// The take now at `to`, moved back to Unsorted Takes (#3506): it
     /// names no watch any more, and the next Listen is a Quick Listen.
     pub(super) fn unfiled(&mut self, to: &Path) {
-        if self.take_on_show().or_else(|| self.take_held()).as_deref() == Some(to) {
+        let shown = self.take_on_show().or_else(|| self.take_held());
+        if shown.is_some_and(|t| t.starts_with(to)) {
             self.watches_view.quick_defaults = true;
         }
         let name = file_name(to);
