@@ -283,6 +283,44 @@ impl TimegrapherApp {
         }
     }
 
+    /// The take a session with no sound of its own was kept in.
+    pub(super) fn kept_without_sound(&self) -> Option<PathBuf> {
+        let s = &self.bench.session;
+        let none = (s.recorder.as_ref()).is_some_and(|r| !r.keeps_sound());
+        s.saved_to().filter(|_| none).map(Path::to_path_buf)
+    }
+
+    /// Save Again on a session kept in `take` as its analysis alone: what
+    /// was changed since goes into its files, its analysis left as it is
+    /// (#4047). There is no sound to copy.
+    pub(super) fn save_kept_changes(&mut self, take: &Path) {
+        if self.moving_refuses(take) {
+            return;
+        }
+        let metadata = self.bench.session.metadata_snapshot(self.save_metadata());
+        self.note_settings();
+        self.keep_stand_notes();
+        let saved = (self.only_reads(take))
+            .map_or_else(|| self.kept_companions(), Err)
+            .and_then(|files| {
+                files.iter().try_for_each(|(name, bytes)| {
+                    let file = take.join(name);
+                    match std::fs::read(&file).is_ok_and(|b| b == *bytes) {
+                        true => Ok(()),
+                        false => library::write_atomic(&file, bytes),
+                    }
+                })
+            });
+        if let Err(e) = saved {
+            return self.error(format!("Saving the changes failed: {e}"));
+        }
+        let secs = (self.bench.session.recorder.as_ref()).map_or(0.0, |r| r.duration_s());
+        self.done_msg(format!("Saved the changes in {}", take.display()));
+        self.run_after_save_command(take);
+        (self.bench.session).mark_saved(secs, take.to_path_buf(), metadata);
+        self.scan_library();
+    }
+
     /// Write the take `from` gives, on a thread of its own.
     fn write_kept(
         &mut self,

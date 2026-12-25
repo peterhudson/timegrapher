@@ -3280,3 +3280,37 @@ fn an_analysis_only_test_keeps_the_beat_rate_it_started_with() {
     drop((app, again));
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// #4047: what is changed once an Analysis Only test is stopped goes into
+/// its take at Save Again, as a take's own sound isn't needed for it, and
+/// nothing asks for a save after. Its analysis stays as it was kept.
+#[test]
+fn an_analysis_only_tests_take_keeps_a_change_made_after_stop() {
+    let (mut app, base, _, _tx) = analysis_only_heard("ao-after");
+    app.stop_listening();
+    let take = kept_take(&mut app);
+    let analysis = |f| std::fs::read(take.join("analysis").join(f)).unwrap();
+    let before = ["analysis.json", "beats.csv.gz"].map(analysis);
+    assert!(!app.needs_save_confirmation());
+    app.mask(10.0, 14.0);
+    assert!(app.needs_save_confirmation(), "the mask isn't saved");
+    app.save_again();
+    assert!(!app.needs_save_confirmation(), "{:?}", app.message);
+    let said = app.message.take().unwrap();
+    assert!(
+        !said.1 && said.0.starts_with("Saved the changes in"),
+        "{said:?}"
+    );
+    let again = super::tests::reopened(&take);
+    assert_eq!(again.bench.take.masked, [(10.0, 14.0)]);
+    assert!(again.card_reading().unwrap().watch_heard);
+    app.change_bph(Some(21_600));
+    assert!(app.needs_save_confirmation(), "nor the rate");
+    app.save_again();
+    assert!(!app.needs_save_confirmation(), "{:?}", app.message);
+    let again = super::tests::reopened(&take);
+    assert_eq!(again.bench.take.bph, Some(21_600));
+    assert_eq!(["analysis.json", "beats.csv.gz"].map(analysis), before);
+    drop((app, again));
+    let _ = std::fs::remove_dir_all(&base);
+}

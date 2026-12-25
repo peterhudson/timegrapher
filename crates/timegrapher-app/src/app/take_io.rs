@@ -912,6 +912,9 @@ impl TimegrapherApp {
         if self.kept_waits() {
             return self.write_kept_again();
         }
+        if let Some(take) = self.kept_without_sound() {
+            return self.save_kept_changes(&take);
+        }
         match self.bench.session.saved_to().and_then(|p| p.parent()) {
             Some(parent) => {
                 let parent = parent.to_path_buf();
@@ -1208,7 +1211,7 @@ impl TimegrapherApp {
     /// `dir`. Only a command that can't be started at all (no shell) says
     /// so here; one that fails, a mistyped one included, shows only in the
     /// app's log.
-    fn run_after_save_command(&mut self, dir: &Path) {
+    pub(super) fn run_after_save_command(&mut self, dir: &Path) {
         if let Err(e) = crate::after_save::run(&self.after_save_command, dir) {
             self.error(format!(
                 "The command set to run after saving couldn't be started: {e}"
