@@ -349,20 +349,7 @@ impl LiveAnalyzer {
             (end_s, average_s, rate),
         );
         let mut caveats = assessment.caveats;
-        if stops_early(watch_heard, finding_beat, fit_waiting) {
-            let reason = NoWatchReason::StopsEarly;
-            measure::add(&mut caveats, Caveat::NoWatch { reason });
-        }
-        // Finding the beat is a wait, never beside a verdict of no watch
-        // on the same sound (Norm 261, #3380). Beats that came regularly in
-        // a run too short to read are no such verdict, and are said (Norm
-        // 261 on #3371).
-        if finding_beat {
-            caveats.retain(|c| match c {
-                Caveat::NoWatch { reason } => reason.beats_were_regular(),
-                _ => true,
-            });
-        }
+        say_why_withheld(&mut caveats, watch_heard, finding_beat, fit_waiting);
         let beat_error_ms = sided(self.drop_for(fit, heard(figures.amplitude_deg), &mut caveats));
         let beat_error_unlock_ms = sided(figures.beat_error_unlock_ms);
         let beat_error_source =
@@ -894,11 +881,29 @@ impl LiveAnalyzer {
     }
 }
 
-/// Whether a reading withheld by the fit-span rule is a watch lost early
-/// in its window, not a beat being found: no watch heard over it, with
+/// Puts right why a reading with no watch heard gives no figures.
+///
+/// Finding the beat is a wait, never beside a verdict of no watch on the
+/// same sound (Norm 261, #3380). Beats that came regularly in a run too
+/// short to read are no such verdict, and are said (Norm 261 on #3371).
+/// Withheld by the fit-span rule with no beat being found, its watch was
+/// lost early in its window: no watch heard over it, with
 /// [`NoWatchReason::StopsEarly`] (Norm 261 on #3375).
-fn stops_early(watch_heard: bool, finding_beat: bool, fit_waiting: bool) -> bool {
-    fit_waiting && !watch_heard && !finding_beat
+fn say_why_withheld(
+    caveats: &mut Vec<Caveat>,
+    watch_heard: bool,
+    finding_beat: bool,
+    fit_waiting: bool,
+) {
+    if finding_beat {
+        caveats.retain(|c| match c {
+            Caveat::NoWatch { reason } => reason.beats_were_regular(),
+            _ => true,
+        });
+    } else if fit_waiting && !watch_heard {
+        let reason = NoWatchReason::StopsEarly;
+        measure::add(caveats, Caveat::NoWatch { reason });
+    }
 }
 
 /// `r`, a stopped card's reading at a return shorter than a piece the fit
