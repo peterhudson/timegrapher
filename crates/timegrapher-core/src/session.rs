@@ -3406,7 +3406,7 @@ mod reading_coverage_tests {
     }
 
     /// One window read of eleven gives no amplitude and no unlock beat
-    /// error, whichever way the sound card is off (#3938): at -20 ppm it
+    /// error, whichever way the sound card is off (#3938): at 20 ppm slow it
     /// was counted as one of ten and shown.
     #[test]
     fn the_floor_on_the_windows_read_does_not_move_with_the_clock() {
