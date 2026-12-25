@@ -415,8 +415,12 @@ impl Calibres {
     /// Take in what another copy of the app has saved since, before a name
     /// is looked for: it may have taken it (#4027). Only this copy's own
     /// changes then differ from `kept`. A file that can't be read is said by
-    /// the save that follows.
+    /// the save that follows; one that couldn't be as the app opened is left
+    /// alone until it starts again, even repaired.
     fn take_in_other_copies(&mut self) {
+        if self.blocked_load.is_some() {
+            return;
+        }
         let path = self.path.as_deref().filter(|p| p.exists());
         if let Some(Ok(now)) = path.map(UserCalibres::load) {
             self.user = self.user.over(&self.kept, now.clone());

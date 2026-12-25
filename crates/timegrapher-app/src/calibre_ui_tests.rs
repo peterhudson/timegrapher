@@ -115,6 +115,8 @@ fn unreadable_catalogue_is_never_replaced_by_fallback_edits() {
         repaired.save(&path).unwrap();
         let repaired_bytes = std::fs::read(&path).unwrap();
         c.new_custom("Still Temporary");
+        // Nor does it take that in, to show a list the file never held.
+        assert!(c.find("Repaired Original").is_none());
         assert_eq!(std::fs::read(&path).unwrap(), repaired_bytes);
         let reopened = Calibres::open(Some(path));
         assert!(reopened.problem.is_none());
