@@ -1192,6 +1192,11 @@ fn an_analysis_only_run_cut_off_before_its_stand_arrives_leaves_no_position() {
         crate::app::kept_analysis::EVERY_S.with(|e| e.set(None));
         hear_run(&mut b, 130, 0, T0);
         assert!(b.app.kept_running(), "no sound written");
+        // The mask on the disk runs ahead of what is heard.
+        let rec = b.app.bench.session.recorder.as_ref().unwrap();
+        let (m, _) = read_manifest(rec.dir()).unwrap().unwrap();
+        let (to, heard) = (m.recordings[0].masked[0][1], b.app.heard_now().unwrap());
+        assert!(to >= heard, "masked to {to} of {heard}");
         nowhere(&crashed_analysis(&mut b, "before", 40.0), "before");
         if asks {
             continue;

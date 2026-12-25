@@ -149,9 +149,10 @@ pub fn offset_s(at: SystemTime, end_s: f64) -> f64 {
 /// come and the offset is back down by then.
 pub const HOLD_S: f64 = 5.0;
 
-/// After a rise, the late sound is still coming while the offset fell by more than [`CATCH_UP_S`] over the last this
-/// many seconds of held sound: long enough that input coming in lumps
-/// doesn't look settled between two of them (#3839).
+/// After a rise, the late sound is still coming while the offset fell by
+/// more than [`CATCH_UP_S`] over the last this many seconds of held sound:
+/// long enough that input coming in lumps doesn't look settled between two
+/// of them (#3839).
 pub const CATCH_UP_SPAN_S: f64 = 1.0;
 
 /// See [`CATCH_UP_SPAN_S`], seconds: above a block's ordinary jitter.
