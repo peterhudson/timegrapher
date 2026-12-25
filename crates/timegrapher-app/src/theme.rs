@@ -132,24 +132,18 @@ impl Sheet {
         ctx: &egui::Context,
         content: impl FnOnce(&mut Ui) -> T,
     ) -> egui::ModalResponse<T> {
-        let (layer, pass) = (self.0.area.layer(), ctx.cumulative_pass_nr());
-        let opens = ctx.data_mut(|d| {
+        let modal = self.0.show(ctx, content);
+        let (layer, pass) = (modal.response.layer_id, ctx.cumulative_pass_nr());
+        ctx.data_mut(|d| {
             let open: &mut Vec<(egui::LayerId, u64)> =
                 d.get_temp_mut_or_default(egui::Id::new(SHEETS_OPEN));
             open.retain(|(_, last)| last + 1 >= pass);
-            let known = open.iter_mut().find(|(l, _)| *l == layer);
-            let opens = known.is_none();
-            match known {
+            match open.iter_mut().find(|(l, _)| *l == layer) {
                 Some((_, last)) => *last = pass,
                 None => open.push((layer, pass)),
             }
-            opens
         });
-        // A field behind it takes no more typing (#4230).
-        if opens {
-            ctx.memory_mut(|m| m.stop_text_input());
-        }
-        self.0.show(ctx, content)
+        modal
     }
 }
 

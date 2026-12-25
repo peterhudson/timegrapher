@@ -2251,8 +2251,7 @@ fn a_moved_watches_folder_or_a_new_station_is_saved_at_once() {
 
 /// A key goes to the window on top and to nothing behind it (#4230):
 /// Return in Settings, opened over Edit Watch, neither saves nor closes
-/// the form, and a menu's shortcut runs nothing behind a sheet. A sheet
-/// that opens by itself takes the keyboard from the field behind.
+/// the form, and a menu's shortcut runs nothing behind a sheet.
 #[test]
 fn a_key_never_reaches_the_window_behind_the_one_on_top() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
@@ -2316,12 +2315,31 @@ fn a_key_never_reaches_the_window_behind_the_one_on_top() {
     run(&mut app, None);
     run(&mut app, watches);
     assert!(app.watches_view.view == View::Watches, "nothing on top");
+}
 
-    app.watches_view.watch_search_focus = true;
-    run(&mut app, None);
-    run(&mut app, None);
-    assert!(ctx.wants_keyboard_input(), "the search has the keyboard");
+/// A beat rate typed on the Calibre card and not entered is kept when a
+/// sheet opens over it, as when anywhere else is clicked (Felix 91 on
+/// #4251).
+#[test]
+fn a_beat_rate_typed_is_kept_when_a_sheet_opens_over_it() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    (app.setup_sheet, app.setup_tried) = (false, true);
+    let ctx = themed();
+    let run = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
+        let input = egui::RawInput { events, ..screen() };
+        let mut frame = eframe::Frame::_new_kittest();
+        let _ = ctx.run(input, |ctx| eframe::App::update(app, ctx, &mut frame));
+    };
+    run(&mut app, vec![]);
+    ctx.memory_mut(|m| m.request_focus(crate::fields::bph_field_id("bph")));
+    run(&mut app, vec![]);
+    run(&mut app, vec![]);
+    run(&mut app, vec![egui::Event::Text("21600".into())]);
+    assert_eq!(app.bench.take.bph, None, "not entered yet");
     app.setup_sheet = true;
-    run(&mut app, None);
+    for _ in 0..3 {
+        run(&mut app, vec![]);
+    }
+    assert_eq!(app.bench.take.bph, Some(21_600));
     assert!(!ctx.wants_keyboard_input(), "typing goes on behind");
 }
