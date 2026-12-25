@@ -29,7 +29,7 @@
 //! position), and through the watch's isochronism that moves the rate in
 //! the same once-round pattern. With a measured isochronism slope it is
 //! taken off before the heavy spot is fitted; with none, a once-round
-//! amplitude wave clear of zero by 2 SE is named as a caveat.
+//! amplitude wave clear of zero ([`clear`]) is named as a caveat.
 
 use crate::dsp;
 use crate::figure_text::{base_digits, figure_with_pm, fixed_text};
@@ -186,17 +186,21 @@ pub fn unfitted_text(measured: usize, done: bool) -> String {
 /// 2026-11-12; a later change may drop it for a measured lift.
 pub const NULL_BAND_SHARE: f64 = 0.08;
 
-/// How many standard errors clear of zero a once-round amplitude wave must
-/// be to be named, and how far either side of an amplitude the null band
-/// reaches: the guide's 2 SE ([`crate::confidence::CLEAR_SE`]).
+/// How far either side of an amplitude the null band reaches, in standard
+/// errors: the guide's 2 SE ([`crate::confidence::CLEAR_SE`]).
 pub use crate::confidence::CLEAR_SE;
+use crate::confidence::CLEAR_SIZE_SE;
 /// The two-sided 95% normal quantile, for the angle's interval.
 const Z95: f64 = 1.96;
 
-/// Whether a size stands clear of zero by [`CLEAR_SE`] of its ±: the
-/// gate before any direction is named. A size with no ± never does.
+/// Whether a wave's size stands clear of zero by [`CLEAR_SIZE_SE`] of its
+/// ±: the gate before any direction is named. A size with no ±, or a ± that
+/// isn't finite, never does.
 pub fn clear(size: &Term) -> bool {
-    size.value > 0.0 && crate::confidence::clear_of_zero(size.value, size.se)
+    size.value > 0.0
+        && size
+            .se
+            .is_some_and(|se| se.is_finite() && size.value > CLEAR_SIZE_SE * se)
 }
 
 /// One upright position's figures for the fits.
@@ -259,7 +263,7 @@ pub enum Withheld {
     NoFit,
     /// The positions have no ±, so the size cannot be told from noise.
     NoSe,
-    /// The poise error's size is within [`CLEAR_SE`] of zero.
+    /// The poise error's size is within [`CLEAR_SIZE_SE`] of zero.
     WithinNoise,
 }
 
@@ -268,7 +272,7 @@ pub enum Withheld {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Caveat {
     /// The amplitude itself varies once round the dial, clear of zero by
-    /// [`CLEAR_SE`]: through isochronism part of the rate wave may come
+    /// [`CLEAR_SIZE_SE`]: through isochronism part of the rate wave may come
     /// from that. Its size each way, degrees.
     AmplitudeWave { size_deg: f64, se_deg: f64 },
     /// This isochronism was taken off the rates before the heavy spot was
@@ -284,7 +288,7 @@ pub struct PoiseFit {
     /// The measured rate wave, s/d and degrees: a fact. Its peak is named
     /// in words only when its size is [`clear`] of the noise.
     pub wave: Wave,
-    /// Whether the wave's size is [`clear`] of zero by 2 SE, so its
+    /// Whether the wave's size is [`clear`] of zero, so its
     /// fastest hour is named: for agents reading `wave.peak_deg`.
     pub wave_clear: bool,
     /// The twice-round terms beside it, s/d, where the positions leave

@@ -334,9 +334,11 @@ fn the_heavy_spot_is_recovered_either_side_of_the_null_and_withheld_in_it() {
 /// with none, on four and eight positions and with one of four missing:
 /// the size and angle ± (or with no wave, the cos and sin components', as
 /// a size is never below zero) hold the truth in about 95 of 100 tests.
-/// With no wave the 2 SE gate names a direction in about e⁻² (13.5%) of
-/// tests, the share of a two-dimensional normal beyond 2 SE; with a wave
-/// 4 SE clear, in nearly all.
+/// With no wave the gate names a direction in about 4.55% of tests, the
+/// share of a two-dimensional normal beyond [`CLEAR_SIZE_SE`]; with a wave
+/// 4 SE clear, in nearly all. With one of four stops missing that wave is
+/// less than 4 of its own ±, and 0.787 of tests name it (60,000 of them,
+/// worked apart from this code), less 3 SE of a share over 900 tests.
 #[test]
 fn the_measured_waves_se_covers_the_true_wave() {
     for (angles, k) in [
@@ -380,11 +382,37 @@ fn the_measured_waves_se_covers_the_true_wave() {
             assert!((0.92..=0.975).contains(&c), "{angles:?} {k} SE: {c}");
         }
         if k > 0.0 {
-            assert!(named >= 0.9, "{angles:?}: named {named}");
+            let least = if angles.len() == 3 { 0.73 } else { 0.9 };
+            assert!(named >= least, "{angles:?}: named {named}");
         } else {
-            assert!((0.09..=0.18).contains(&named), "{angles:?}: named {named}");
+            assert!((0.02..=0.07).contains(&named), "{angles:?}: named {named}");
         }
     }
+}
+
+/// Noise alone, eight stops of a watch with nothing to find: a heavy spot,
+/// a fastest hour and the amplitude's own wave are each named in about 1
+/// test in 22, as anything else is past 2 of its ±, and not in 1 in 8, as
+/// a size past 2 of its ± would be (#4302).
+#[test]
+fn noise_alone_names_a_heavy_spot_in_about_one_test_in_22() {
+    const TESTS: usize = 20_000;
+    let mut rng = Rng::new(4302);
+    let mut named = [0usize; 3];
+    for _ in 0..TESTS {
+        let f = fit(&synthetic(&mut rng, &eight(), &TRUTH), None).unwrap();
+        named[0] += usize::from(f.heavy_spot.is_some());
+        named[1] += usize::from(f.wave_clear);
+        named[2] += usize::from(!f.caveats.is_empty());
+    }
+    let named = named.map(|n| share(n, TESTS));
+    println!("noise alone: heavy spot, fastest hour, amplitude wave {named:.4?}");
+    for n in named {
+        assert!((0.04..=0.05).contains(&n), "{named:?}");
+    }
+    // The same 1 in 22 as the comparison's own bar for two figures.
+    let bar = crate::poise_compare::agree_chi2().sqrt();
+    assert!(close(CLEAR_SIZE_SE, bar, 0.005), "{bar}");
 }
 
 /// The SEs of the cos and sin coefficients of the weighted fit, worked
@@ -450,13 +478,15 @@ fn an_amplitude_wave_through_isochronism_is_named_or_taken_off() {
 /// heavy spot's ± holds the true angle in about 95 of 100 tests where it
 /// is stated, with the wave 4 and 3 SE clear on the full ±. The shares
 /// stated were set before the run from a wave k SE clear in two normal
-/// components, P(|Û| > 2 SE): 0.985 at 4 and 0.887 at 3, less 3 SE of a
-/// share over 900 tests (0.973 and 0.855), rounded down to 0.96 and 0.85
-/// for the ± itself being estimated.
+/// components, P(|Û| > 2.49 SE): 0.953 at 4 and 0.757 at 3, less 3 SE of a
+/// share over 900 tests (0.932 and 0.714), rounded down to 0.92 and 0.70
+/// for the ± itself being estimated. Naming only the larger sizes, whose
+/// angle ± is the narrower, costs a little: the ± holds 0.936 at 3 (0.944
+/// past 2 SE), less 3 SE of a share over 680 tests, 0.908, rounded down.
 #[test]
 fn a_slopes_common_error_is_carried_into_the_heavy_spot() {
     let sigma = 0.15;
-    for (k, least_stated) in [(4.0, 0.96), (3.0, 0.85)] {
+    for (k, least_stated, least_held) in [(4.0, 0.92, 0.92), (3.0, 0.70, 0.90)] {
         let base = Truth {
             amp_wave: 12.0,
             iso: 0.8,
@@ -484,14 +514,14 @@ fn a_slopes_common_error_is_carried_into_the_heavy_spot() {
         let (stated, cover) = (share(named, trials), share(covered, named));
         println!("slope ± common, {k} SE full: stated {stated:.3}, covered {cover:.3}");
         assert!(stated >= least_stated, "{k} SE: stated {stated}");
-        assert!((0.92..=0.975).contains(&cover), "{k} SE: {cover}");
+        assert!((least_held..=0.975).contains(&cover), "{k} SE: {cover}");
     }
 }
 
 /// The poise error whose heavy-spot wave is `k` of its full ± (rate,
 /// slope times amplitude ±, the slope's common ±, and f′ times amplitude
 /// ±), read off a noise-free fit at the truth and solved by iteration,
-/// since the f′ term grows with the wave. It starts well clear of the 2 SE
+/// since the f′ term grows with the wave. It starts well clear of the naming
 /// gate so the noise-free fit states the heavy spot.
 fn u_full(k: f64, sigma: f64, t: &Truth) -> f64 {
     let mut u = u_at(3.0 * k, t.amp, 8);
@@ -522,7 +552,7 @@ fn u_full(k: f64, sigma: f64, t: &Truth) -> f64 {
     u
 }
 
-/// The 2 SE gate: a wave within its noise names no fastest hour, and one
+/// The gate: a wave within its noise names no fastest hour, and one
 /// with no ± names none either.
 #[test]
 fn no_direction_is_named_within_the_noise_or_without_a_pm() {
