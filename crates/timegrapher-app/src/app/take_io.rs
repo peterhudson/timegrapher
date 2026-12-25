@@ -845,6 +845,27 @@ impl TimegrapherApp {
         }
     }
 
+    /// The lift angle on show, written to the take opened from the Watches
+    /// folder, so it reopens and its row reads with it. A recording from
+    /// outside stays as it was measured until it is kept in a watch (#1966).
+    pub(super) fn keep_lift_in_take(&mut self) {
+        let (Some(path), Some(root)) = (self.take_on_show(), self.watches_root()) else {
+            return;
+        };
+        if library::not_already_in(&path, &root).is_ok() || self.moving_refuses(&path) {
+            return;
+        }
+        let Some(dir) = take_dir(&path) else { return };
+        let (lift, known) = (self.bench.take.lift_deg, self.lift_known());
+        let refused = (self.only_reads(&path))
+            .or_else(|| self.any_bench(|a| a.copying(&path)).map(String::from));
+        let kept = refused.map_or_else(|| library::keep_take_lift(dir, lift, known), Err);
+        match kept {
+            Ok(()) => self.scan_library(),
+            Err(e) => self.error(format!("Couldn't save the lift angle to the take: {e}")),
+        }
+    }
+
     /// Why nothing can be saved into the take at `path` for the moment: the
     /// bench is copying it into a watch or keeping its analysis only, from
     /// its session file as it was at the start, and may then delete it

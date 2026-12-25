@@ -1852,3 +1852,155 @@ fn a_report_takes_out_the_name_an_outside_takes_own_file_gives() {
     );
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A take opened from the Watches folder, whose lift angle wasn't known,
+/// keeps the one picked on the Calibre card: its row and the take opened
+/// again read with it (#4190), in a watch that has that lift already, and
+/// in Unsorted Takes. One outside the folder stays as it was measured.
+#[test]
+fn a_lift_picked_on_an_opened_take_is_the_takes() {
+    for folder in [
+        "Timegrapher Data/Pepsi/takes",
+        "Timegrapher Data/Unsorted/takes",
+        "elsewhere",
+    ] {
+        let (mut app, base) = two("picked-lift");
+        let take = base.join(folder).join("old one");
+        drop(super::tests::opened_recording(
+            &take,
+            "take_part01-001.wav",
+            10.0,
+        ));
+        let entry = "[[recording]]\nfile = \"take_part01-001.wav\"\nposition = \"DU\"\n";
+        let file = format!("lift = 52.0\nlift_known = false\n\n{entry}");
+        std::fs::write(take.join("session.toml"), file).unwrap();
+        app.scan_library();
+        app.list_pick(watch_id(&app, "Pepsi"));
+        app.set_lift(55.0);
+        app.save_card_to_watch();
+        let open = |app: &mut TimegrapherApp| {
+            app.open_recording(&take, false);
+            while app.bench.recording.batch.is_some() {
+                app.poll();
+            }
+            (app.bench.take.lift_deg, app.lift_known())
+        };
+        let row = || library::reading(&take).unwrap().amplitude_deg.unwrap();
+        assert_eq!(open(&mut app), (52.0, false), "{folder}");
+        let was = row();
+        app.pick_lift(55.0);
+        let card = app.whole_take().expect("read whole").m.amplitude_deg;
+        let kept = folder != "elsewhere";
+        let want = if kept { card.unwrap() } else { was };
+        assert!(
+            (row() - want).abs() < 0.05,
+            "{folder}: {} not {want}",
+            row()
+        );
+        app.new_session();
+        let now = if kept { (55.0, true) } else { (52.0, false) };
+        assert_eq!(open(&mut app), now, "{folder}");
+        // The default picked again is the default, assumed, as before.
+        app.pick_lift(DEFAULT_LIFT_DEG);
+        app.new_session();
+        assert_eq!(open(&mut app), (52.0, false), "{folder}");
+        assert!((row() - was).abs() < 0.05, "{folder}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// A Quick Listen stopped and then saved into a watch with another lift
+/// angle: its Positions table, drawn in the same frame, and the figures
+/// written with it are at the watch's lift, as its saved copy reads
+/// (#4195). So are they once a lift is picked.
+#[test]
+fn a_stopped_quick_listen_kept_in_a_watch_reads_at_the_watchs_lift() {
+    let (mut app, base) = two("kept-lift");
+    let pepsi = watch_id(&app, "Pepsi");
+    app.list_pick(pepsi.clone());
+    app.set_lift(48.0);
+    app.save_card_to_watch();
+    app.pick_unsorted();
+    app.watches_view.view = View::Bench;
+    assert!(app.quick_listen_ready(true));
+    heard_and_stopped(&mut app, &base, 20.0);
+    let read_whole = |app: &mut TimegrapherApp| {
+        while app.stop_read_waits().is_some() {
+            app.poll_stop_read();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        app.poll_stop_read();
+        assert!(app.stopped_take().is_some(), "read whole");
+    };
+    read_whole(&mut app);
+    // The table's average amplitude: of the one position heard.
+    let table = |app: &TimegrapherApp| {
+        let t = app.free_table(&egui::Context::default()).expect("a table");
+        t.mean[1].expect("an amplitude")
+    };
+    let at_52 = table(&app);
+    app.keep_in_watch(&pepsi);
+    assert_eq!(app.bench.take.lift_deg, 48.0);
+    let at_48 = table(&app);
+    assert!(
+        (at_48 - at_52 * 48.0 / 52.0).abs() < 0.5,
+        "{at_52}, then {at_48}"
+    );
+    while app.bench.keeping.saving.is_some() || !app.bench.keeping.after_save.is_empty() {
+        app.wait_for_save();
+        app.run_after_save();
+    }
+    let take = app.bench.session.saved_to().expect("saved").to_path_buf();
+    let text = std::fs::read_to_string(take.join("session.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let written = json["result"]["amplitude_deg"].as_f64().expect("a figure");
+    assert!((written - at_48).abs() < 0.5, "{written}, not {at_48}");
+    read_whole(&mut app);
+    app.pick_lift(44.0);
+    let at_44 = table(&app);
+    assert!(
+        (at_44 - at_52 * 44.0 / 52.0).abs() < 0.5,
+        "{at_52}, then {at_44}"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// On an older take of a watch with no calibre, a beat rate picked on the
+/// card is all that changes in the watch, never its lift angle, and a lift
+/// picked never its beat rate (#4200).
+#[test]
+fn the_card_saves_to_the_watch_only_what_is_picked() {
+    let (mut app, base) = two("one-figure");
+    let pepsi = watch_id(&app, "Pepsi");
+    app.list_pick(pepsi.clone());
+    app.save_to_watch(|w| (w.lift, w.bph) = (Some(44.0), Some(18_000)));
+    let watch = |app: &TimegrapherApp| {
+        let w = &app.open_watch().expect("Pepsi").watch;
+        (w.lift, w.bph)
+    };
+    assert_eq!(watch(&app), (Some(44.0), Some(18_000)));
+    let take = base.join("Timegrapher Data/Pepsi/takes/old one");
+    drop(super::tests::opened_recording(
+        &take,
+        "take_part01-001.wav",
+        10.0,
+    ));
+    app.scan_library();
+    app.open_recording(&take, false);
+    let read = |app: &mut TimegrapherApp| {
+        while app.bench.recording.batch.is_some() {
+            app.poll();
+        }
+    };
+    read(&mut app);
+    assert_eq!(app.bench.take.lift_deg, DEFAULT_LIFT_DEG);
+    app.pick_bph(Some(21_600));
+    read(&mut app);
+    assert_eq!(watch(&app), (Some(44.0), Some(21_600)));
+    app.pick_bph(None);
+    read(&mut app);
+    app.save_to_watch(|w| w.bph = Some(18_000));
+    app.pick_lift(48.0);
+    assert_eq!(watch(&app), (Some(48.0), Some(18_000)));
+    let _ = std::fs::remove_dir_all(&base);
+}

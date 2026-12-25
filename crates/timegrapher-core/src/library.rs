@@ -2732,6 +2732,18 @@ pub fn unname_take(take: &Path) -> Result<(), String> {
     }
 }
 
+/// The lift angle picked for the take in `take`, opened, and whether it is
+/// `known`, put into its session file: the take reopens and lists with it
+/// (#4190).
+pub fn keep_take_lift(take: &Path, lift: f64, known: bool) -> Result<(), String> {
+    let file = take.join(take::MANIFEST);
+    let Some((_, mut doc)) = session_doc(&file)? else {
+        return Ok(());
+    };
+    set_lift(&mut doc, lift, known);
+    write_atomic(&file, doc.to_string().as_bytes())
+}
+
 /// A take's session file, as written and to edit; none where it has none.
 fn session_doc(file: &Path) -> Result<Option<(String, toml_edit::DocumentMut)>, String> {
     let text = match crate::recorder::read_settled(file) {
