@@ -91,7 +91,7 @@ pub(super) struct TakeSettings {
     /// kept for the input.
     pub(super) take_breaks: Option<Vec<timegrapher_core::breaks::Break>>,
     /// The recordings the take on show is joined from; none where it is
-    /// one (core's `TakeContext::recordings`). Cleared with its breaks.
+    /// one (core's `take_context::recordings`). Cleared with its breaks.
     pub(super) recordings: Vec<timegrapher_core::session::Recording>,
     /// Why those breaks are not all the take's own list's, where they
     /// aren't (core's `breaks::Unlisted`), for the caveat that says so.

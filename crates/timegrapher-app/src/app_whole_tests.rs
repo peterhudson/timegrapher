@@ -701,7 +701,7 @@ fn upright_stops(name: &str, stop_s: f64, whole: bool) -> std::path::PathBuf {
 /// The upright stops of the take in `dir` and the words on their wave, as
 /// the app opens it and as `session` reads its entries.
 fn upright_both_ways(dir: &Path) -> [(Vec<timegrapher_core::confidence::Confidence>, String); 2] {
-    let app = opened_take(dir);
+    let mut app = opened_take(dir);
     let t = app
         .free_table(&egui::Context::default())
         .expect("the take's table");
@@ -732,6 +732,9 @@ fn upright_both_ways(dir: &Path) -> [(Vec<timegrapher_core::confidence::Confiden
     .map(|r| r.expect("read").measurement)
     .collect();
     let _ = std::fs::remove_dir_all(dir);
+    // The next take is not joined from them.
+    app.no_marks_yet();
+    assert!(app.bench.take.recordings.is_empty());
     let ups = timegrapher_core::session::Position::UPRIGHT;
     let of = |v: Vec<(_, &timegrapher_core::session::Measurement)>| {
         let rates = v.iter().map(|r| r.1.confidence.expect("heard"));
