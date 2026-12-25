@@ -155,7 +155,9 @@ is room, so you can set up any station whichever tab is on show.
 
 ## Which Input to Choose
 
-- **macOS and Windows:** pick the microphone by its name.
+- **macOS and Windows:** pick the microphone by its name. Two alike on a
+  Mac have a number after the name, such as **(14200000)**: it tells them
+  apart. To see which is which, tap one and watch its level.
 - **Linux:**
   - **System default (via PipeWire)** (or **via PulseAudio**) uses
     whatever input the desktop's sound settings choose. It works alongside

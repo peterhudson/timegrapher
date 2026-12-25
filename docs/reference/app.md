@@ -3580,7 +3580,10 @@ says why as Listen starts, and so does the hover on "Not saved" (#3844). The Wat
   each card's direct device, marked "(direct)", which goes straight to
   the card but can't open while the desktop sound server holds it. With a
   USB timegrapher microphone set as the desktop's input, choose the system
-  default. **Show every input** lists everything the system offers, with
+  default. Two microphones alike have the same name: each line then adds
+  the card's name on Linux and, on macOS and Windows, the part of its id
+  that is its own, such as "(14200000)", on a Mac the USB port it is in or
+  its serial number (#4176). **Show every input** lists everything the system offers, with
   ids, as `timegrapher devices` does (the switch is in Settings under
   Microphone). With more than one station a microphone menu that offers
   the system default says it may be one of these microphones. If the input can't be opened, stops,
