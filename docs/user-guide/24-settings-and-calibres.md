@@ -171,7 +171,11 @@ co-axial calibres, such as the 2500, 3861, 8500 and 8900, and a custom
 calibre can be set to Co-axial. Pick one while listening, or open a take
 of one, and every reading is read for a co-axial; every other calibre is
 read as a Swiss lever. Pick another
-calibre while listening and the readings follow it.
+calibre while listening and the readings follow it. A take kept without
+its sound can't be timed again for another escapement: its beats stay
+where the first one put them, so its beat error can be a few tenths of a
+ms off, and its amplitude some degrees. The same goes for a co-axial take that v1.2 or earlier kept
+without its sound.
 
 - **The Calibre menu** tags it **Co-axial (beta)**. The hover on its
   name on the Calibre card, and on its row in Manage Calibres, says:

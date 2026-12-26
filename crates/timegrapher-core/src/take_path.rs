@@ -38,6 +38,7 @@ pub fn take_of(path: &Path) -> Result<Option<(Manifest, Vec<RecordingEntry>)>, S
     let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
     let mut m: Manifest =
         toml::from_str(&text).map_err(|e| format!("Can't read {}: {e}", file.display()))?;
+    crate::recorder::keep_placed(dir, &text, &mut m);
     let entries: Vec<RecordingEntry> = m
         .recordings
         .iter()

@@ -65,7 +65,9 @@ pub enum Change {
     /// Move a take of the library (its folder, as `watches show` gives it)
     /// to another watch; a take in Unsorted is filed under the watch so.
     /// The take is read from then on with the watch's name, calibre, lift
-    /// angle and beat rate, as the app's move gives it.
+    /// angle and beat rate, as the app's move gives it. One begun with no
+    /// watch, and no wind of its own, takes its hours since the watch's
+    /// full wind.
     MoveTake {
         /// The take's folder, as `watches show` gives it.
         take: PathBuf,

@@ -55,8 +55,8 @@ pub(super) fn read_entries(
     )
 }
 
-/// [`read_entries`] for a finished test: one `session` leaves out, as too
-/// short with its masks, says so in its place, and the others are read all
+/// [`read_entries`] for a finished test: one with no reading, as one too
+/// short with its masks, says why in its place, and the others are read all
 /// the same (#4209).
 pub(super) fn read_test(dir: &Path, m: &Manifest, settings: &take::EntrySettings) -> Saved {
     let read = read_entries(dir, m, settings).into_iter();

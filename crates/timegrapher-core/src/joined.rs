@@ -47,7 +47,7 @@ pub fn positions_caveat(m: &Manifest) -> Option<Caveat> {
     for p in m
         .recordings
         .iter()
-        .filter(|e| !take::reads_nothing(e))
+        .filter(|e| !take::reads_nothing(e) && !m.sound_gone(e))
         .filter_map(|e| e.position.as_deref())
     {
         if !seen.contains(&p) {

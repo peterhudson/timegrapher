@@ -1742,8 +1742,14 @@ impl Library {
         stays_readable(take, "move it again")?;
         make_dir_in_place(&takes).map_err(|e| format!("{}: {e}", takes.display()))?;
         let to = unused_dir(&takes, &file_name(take));
+        let left = self.watch_of(take).map(|e| e.watch.full_wind.clone());
         crate::recorder::rename_settled(take, &to)
             .map_err(|e| format!("Moving {}: {e}", take.display()))?;
+        if let Some(full_wind) = left {
+            // The take is moved: a session file that can't be written is
+            // said by what writes its new watch, or none, into it next.
+            let _ = left_watch(&to, full_wind.as_deref());
+        }
         self.scan();
         Ok(to)
     }
@@ -2793,6 +2799,10 @@ fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool)
 /// recorded at a set rate, or whose session.json can't be read, keeps
 /// that file as it is.
 ///
+/// A take begun with no watch, with no wind given, takes its hours since
+/// this watch's full wind, as one given its watch on the Bench does
+/// (#4236). No reading rests on it.
+///
 /// Whether what the take is read with changed, so it is read again. The
 /// one rule for every move of a take into a watch: the app's and
 /// `timegrapher watches move-take` (#2453).
@@ -2803,6 +2813,21 @@ pub fn file_take_under(
     user: &crate::calibre_store::UserCalibres,
 ) -> Result<bool, String> {
     refile(take, from.filter(|f| f.id != w.id), Some(w), user)
+}
+
+/// The session file of the take in `take`, moved out of a watch last wound
+/// at `full_wind`, without that watch's wind
+/// ([`crate::full_wind::left_watch`]).
+fn left_watch(take: &Path, full_wind: Option<&str>) -> Result<(), String> {
+    let file = take.join(take::MANIFEST);
+    let Some((text, mut doc)) = session_doc(&file)? else {
+        return Ok(());
+    };
+    crate::full_wind::left_watch(take, &mut doc, full_wind);
+    match doc.to_string() {
+        same if same == text => Ok(()),
+        new => write_atomic(&file, new.as_bytes()),
+    }
 }
 
 /// The take in `take`, moved to Unsorted Takes, names no watch in its
@@ -2837,6 +2862,9 @@ fn refile(
         let Some((text, mut doc)) = session_doc(&file)? else {
             continue;
         };
+        if let Some(w) = to {
+            crate::full_wind::given_watch(dir, &mut doc, w.full_wind.as_deref());
+        }
         match to {
             Some(w) if !w.name.is_empty() => doc["watch"] = toml_edit::value(w.name.as_str()),
             Some(_) => {}

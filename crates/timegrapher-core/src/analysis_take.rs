@@ -12,6 +12,7 @@ use crate::amplitude::{AmplitudeWindow, Extra};
 use crate::audio::{self, AudioError};
 use crate::beats::{self, Beat};
 use crate::dsp::envelope;
+use crate::escapement::Escapement;
 use crate::profile::{Side, TickProfile};
 use crate::session::{self, Manifest, ShapeSummary};
 use crate::shape;
@@ -302,6 +303,14 @@ pub fn plan_keep(
     if let Some(why) = sound_kept_by_name(&m) {
         return Err(why);
     }
+    // Kept so, its positions would be read on the wrong beats (#4254).
+    let run_lost = || {
+        crate::recorder::middle_gone_at_s(take).is_some()
+            && crate::power_reserve::read_in(take).is_err()
+    };
+    if crate::recorder::placed_to_s(take, &text, &m).is_some() || run_lost() {
+        return Err(crate::recorder::MIDDLE_GONE.into());
+    }
     m.validate_analysis_inputs()
         .map_err(|e| format!("its {MANIFEST} can't be read: {e}"))?;
     let files = take::sound_files(&[take.to_path_buf()])?;
@@ -538,6 +547,7 @@ pub fn measure_shape(
     beats: &[Beat],
     bph: u32,
     from_s: f64,
+    escapement: Escapement,
 ) -> Option<ShapeSummary> {
     if x.is_empty() {
         return None;
@@ -554,7 +564,7 @@ pub fn measure_shape(
     // `session` measures the shape on the default envelope, whatever the
     // beats were found with.
     let env = envelope(x, fs, &crate::dsp::EnvelopeConfig::default());
-    let r = shape::of_beats(&env, fs, &local, bph);
+    let r = shape::of_beats(&env, fs, &local, bph, escapement);
     Some(session::shape_summary(&r, from_s, x.len() as f64 / fs))
 }
 
@@ -1866,10 +1876,31 @@ mod tests {
                     let env = envelope(x, fs, &crate::dsp::EnvelopeConfig::default());
                     beats::detect(&env, fs, 28_800).0
                 };
-                let quiet = measure_shape(&silence, fs, &found(&silence), 28_800, 0.0);
+                let quiet = measure_shape(
+                    &silence,
+                    fs,
+                    &found(&silence),
+                    28_800,
+                    0.0,
+                    Escapement::SwissLever,
+                );
                 assert!(quiet.as_ref().is_some_and(no_figure), "{fs} Hz, {s} s");
-                let _ = measure_shape(&hiss, fs, &found(&hiss), 28_800, 0.0);
-                let one = measure_shape(&click, fs, &found(&click), 28_800, 0.0);
+                let _ = measure_shape(
+                    &hiss,
+                    fs,
+                    &found(&hiss),
+                    28_800,
+                    0.0,
+                    Escapement::SwissLever,
+                );
+                let one = measure_shape(
+                    &click,
+                    fs,
+                    &found(&click),
+                    28_800,
+                    0.0,
+                    Escapement::SwissLever,
+                );
                 if n == 1 {
                     assert!(one.as_ref().is_some_and(no_figure), "{fs} Hz, one sample");
                 }
@@ -1906,7 +1937,7 @@ mod tests {
         let whole = crate::analysis::shape_report(&audio, &cfg, &a);
         let shape_from = |from_s: f64| {
             let x = &audio.samples[(from_s * fs) as usize..((from_s + 30.0) * fs) as usize];
-            measure_shape(x, fs, &a.beats, 28_800, from_s).expect("a shape")
+            measure_shape(x, fs, &a.beats, 28_800, from_s, Escapement::SwissLever).expect("a shape")
         };
         let first = |even: bool| {
             a.beats

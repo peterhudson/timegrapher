@@ -94,12 +94,13 @@ fn saved_stretches(m: &Manifest) -> Option<(Position, Vec<(f64, f64)>)> {
 }
 
 /// [`saved_stretches`], those of a test stopped early too: [`ORDER`]'s
-/// first one or two (#4181).
+/// first one or two (#4181), or those whose sound is known
+/// ([`Manifest::sound_gone`]).
 pub fn measured_stretches(m: &Manifest) -> Option<(Position, Vec<(f64, f64)>)> {
     let entries: Vec<_> = m
         .recordings
         .iter()
-        .filter(|e| e.complication.is_some())
+        .filter(|e| e.complication.is_some() && !m.sound_gone(e))
         .collect();
     let named = entries.iter().map(|e| e.complication.as_deref());
     let order = ORDER.iter().take(entries.len());

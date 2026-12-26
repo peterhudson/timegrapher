@@ -799,7 +799,9 @@ calibre's own where the table gives them, as a new take of the watch
 starts with), and the take on show, on any station, is read again with
 them. Sound, marks and positions not saved yet stay, and the station takes
 the watch's settings itself, so they are saved with them (#3669); what the watch leaves unset goes back to what the take was recorded with, where the take has it as the watch it leaves sets it (#4268); any other value stays, picked for the take or set by that watch before it was edited. A take kept as its analysis
-alone keeps what it was measured with. Keep
+alone keeps what it was measured with. A Quick Listen's take with no
+wind also takes its hours since the watch's full wind, where that came
+before the take, and lets go of them when it leaves that watch (#4236). Keep
 Analysis Only… asks
 first, saying the take's size and its sound's and what is lost: the take
 can't be measured again without its sound, and the Scope doesn't
@@ -1679,7 +1681,8 @@ Analysis Only it is read again the same way, from the analysis kept, and
 its results are written into that folder; a full save after that reads it
 from the sound (#2070).
 A position masked down to under 10 s has no figures there, as `session`
-leaves it out; the others have the saved take's (#4209).
+leaves it out; the others have the saved take's (#4209). A line under
+the table says why, also once the take is opened again (#4235).
 A lift angle, mask, beat rate or calibre with another escapement set
 after that has the table read from the saved take the same way, one
 reading at a time, with the same line meanwhile; the take's files keep
@@ -2284,7 +2287,13 @@ the silences of 30 s or more inside the run), `times` (below) and
 1, 2, ...), `span_s` (true seconds, 3,600 but for the last),
 `rate_s_per_day`, `amplitude_deg`, `beat_error_ms` (signed, from the
 unlock) and `read_s` (seconds of whole 10 s readings), each value null
-when not read. An hour's `no_watch` caveat at a rate only guessed is kept
+when not read. `read_at` is the `lift_deg` and
+`escapement` the hours were read at: a take moved to a watch with another
+opens without them, then has them read again at its own, and nothing written
+into it; moved back, its file's stand (#4289). For a file kept before it said,
+it is what the take's `session.json` gives, the lift angle last set on the
+test: hours whose lift angle was changed after the test in v1.2.1 or before
+can still be at the first one. An hour's `no_watch` caveat at a rate only guessed is kept
 as `"rate_guessed": true` with no `reason`, so that v1.2.1 can read the
 file (#4115). A cycled run's also holds `hours_read`, `whole_rounds`: each
 hour is the mean of its positions over whole rounds (above).
@@ -4061,7 +4070,13 @@ the take it was recording into held the rest, and has since been moved
 or deleted", Delete… says that last part can't be got back, and Open
 reads the part that is there. Its positions and masks are counted from the
 start of that part. Where an hour is gone from the middle, they can't be,
-so it opens in no position, all of it masked, and the status bar says why (#4167). A Power Reserve Test with Analysis Only
+so it opens in no position, all of it masked, and the status bar says why (#4167).
+A saved take of several positions with an hour's file gone from the middle
+opens with its positions up to there, and the status bar says "Some of its sound is
+gone from the middle, so its positions after that aren't known." Its masks and
+positions can't be saved, nor its analysis alone kept, until the file is put
+back; a Power Reserve Test turned through several positions shows no results
+(#4254). A Power Reserve Test with Analysis Only
 that stopped before its take was written leaves no sound but its
 analysis kept in parts: the next start offers it the same way, "An
 unsaved Power Reserve Test was found (Analysis Only): started …,

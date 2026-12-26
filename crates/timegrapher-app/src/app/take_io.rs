@@ -1032,7 +1032,10 @@ impl TimegrapherApp {
             .collect();
         m.recorded = self.opened_recorded();
         let text = toml::to_string_pretty(&m).map_err(|e| e.to_string())?;
-        write_replacing(&target, &text)?;
+        write_replacing(
+            &target,
+            &timegrapher_core::recorder::of_sound_left(&dir, text),
+        )?;
         Ok(target)
     }
 
@@ -1700,7 +1703,7 @@ impl TimegrapherApp {
         if self.bench.test.positions_take {
             self.reveal_pane(Pane::PositionsTest);
         }
-        let r = match power_reserve::read_in(dir) {
+        let mut r = match power_reserve::read_in(dir) {
             Ok(Some(r)) => r,
             Ok(None) => return,
             Err(e) => {
@@ -1713,9 +1716,17 @@ impl TimegrapherApp {
         let first = (r.cycle.as_ref()).and_then(|c| c.visits.first());
         let named = first.map_or(r.position.as_str(), |v| v.position.as_str());
         let position = Position::from_name(named).unwrap_or(self.bench.take.position);
+        // Moved to a watch with another lift angle or escapement: its hours
+        // are read again once the take's beats are in ([`reserve_again`],
+        // #4289).
+        let hours_due = r.leave_out_unless(power_reserve::ReadAt {
+            lift_deg: self.bench.take.lift_deg,
+            escapement: self.escapement(),
+        });
         let mut t = reserve::Test::new(position, r.sound_kept, r.started_utc.clone(), 0.0);
         t.ending = Some(r.ending);
         t.saved = Some(dir.to_path_buf());
+        t.hours_due = hours_due;
         let h = reserve::run_h(&r.hours, false, self.bench.panes_view.reserve_series);
         t.results = Some(r);
         self.bench.test.reserve = Some(t);
@@ -2251,6 +2262,15 @@ impl TimegrapherApp {
                 let windows = layout.as_ref().map(|l| l.1.as_slice());
                 let out = self.apply_take_manifest(path, &m, &entries, length, windows);
                 self.watch_fills_in(path, &m);
+                if m.placed_to_s.is_some() {
+                    self.add_open_note(timegrapher_core::recorder::MIDDLE_GONE);
+                    // Not one of its positions known, it is in none.
+                    let end = timegrapher_core::take_length::of_files(&files);
+                    if let Some(end) = end.filter(|_| out.0.is_empty()) {
+                        self.put_masked(vec![(0.0, end)]);
+                        self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
+                    }
+                }
                 out
             }
             None => {
