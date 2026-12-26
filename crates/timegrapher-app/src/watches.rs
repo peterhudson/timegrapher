@@ -2788,7 +2788,6 @@ mod tests {
                 rate_s_per_day: Some(1.0),
                 amplitude_deg: Some(250.0),
                 beat_error_ms: Some(0.9),
-                rate_corrected_s_per_day: None,
             }),
             power_reserve: None,
             wind_h: None,

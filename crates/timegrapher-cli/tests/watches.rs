@@ -172,7 +172,7 @@ fn watches_lists_and_shows_the_library_as_json() {
         String::from_utf8_lossy(&out.stderr)
     );
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(doc["schema"], "timegrapher.watch/1");
+    assert_eq!(doc["schema"], "timegrapher.watch/2");
     assert_eq!(doc["name"], "Pepsi");
     assert_eq!(doc["unsorted"], false);
     assert_eq!(doc["photos"], 0);
