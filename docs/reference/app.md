@@ -4178,7 +4178,8 @@ watch at the rate set and names another in the status bar: its first 60 s are li
 which takes some seconds, "Analysing" meanwhile, and not where it keeps no
 sound (#3566); and "Masked" where
 the moment shown is in a masked stretch, the E-STOP's hold or a turn
-included, as the Tick Tock Profile says it; while listening at the newest
+included, as the Tick Tock Profile says it, or, once the sound is over, a
+mask leaves less than six beats' time before it (#4420); while listening at the newest
 moment too, the settle's count showing once the stand is there or let go
 (#3821); "Position Not
 Known" where it was heard before the station's stand had turned the watch

@@ -1338,3 +1338,58 @@ fn the_offs_line_ends_at_the_ring(app: &mut TimegrapherApp) {
         assert!(nearest < 5.0, "{nearest} from the ring at {ring:?}");
     }
 }
+
+/// A Complication Test's take in `base`, kept as a finished one is: three
+/// stretches of 20 s on 5 s settles, and 0.4 s of sound after the last.
+fn kept_test(base: &std::path::Path) {
+    let _ = std::fs::remove_dir_all(base);
+    std::fs::create_dir_all(base).unwrap();
+    let cfg = SynthConfig {
+        duration_s: 75.4,
+        ..Default::default()
+    };
+    let sound = generate(&cfg, |_| 280.0, |_| 0.0);
+    timegrapher_core::audio::write_wav(&base.join("audio-001.wav"), &sound).unwrap();
+    let mut text = "bph = 28800\nlift = 52\n".to_string();
+    for (of, from) in [("off", 5), ("on", 30), ("off", 55)] {
+        text += &format!(
+            "[[recording]]\nfile = \".\"\nposition = \"DU\"\nsettle_s = 0.0\n\
+             start_s = {from}.0\nend_s = {}.0\ncomplication = \"{of}\"\n",
+            from + 20
+        );
+    }
+    std::fs::write(base.join(MANIFEST), text).unwrap();
+}
+
+/// The last stretch masked but for a sliver, up to its end and into the
+/// 0.4 s after it: the cards and the status bar's chip never say no beats
+/// were heard, however few are left; with enough left to read, they do
+/// not say Masked (#4420).
+#[test]
+fn a_last_stretch_masked_to_a_sliver_says_masked() {
+    let base = std::env::temp_dir().join(format!("tg-app-4420-{}", std::process::id()));
+    kept_test(&base);
+    let mut app = super::tests::reopened(&base);
+    let masked = timegrapher_core::measure::Wait::Masked.title();
+    for average in [10.0, 30.0] {
+        app.bench.take.average_s = average;
+        for to in [74.4, 74.6, 74.8, 74.95, 75.0, 75.2, 75.39] {
+            app.set_masked(vec![(54.0, to)]);
+            assert!(app.whole_take().is_some());
+            let says = app.cards_unheard().map(|w| w.0);
+            assert_eq!(says.as_ref(), Some(&masked), "{to} over {average} s");
+            let chip = app.status_limits();
+            assert!(chip.iter().all(|l| !l.0.contains("0 s of")), "{chip:?}");
+        }
+        // From the first beats left enough to read, back to 2 s of them.
+        for tenths in 730..=742 {
+            app.set_masked(vec![(54.0, f64::from(tenths) / 10.0)]);
+            assert!(app.whole_take().is_some());
+            let says = app.cards_unheard().map(|w| w.0);
+            let heard = timegrapher_core::measure::Wait::NoBeatsHeard.title();
+            assert!(says.is_some() && says != Some(heard), "{tenths}");
+            assert!(says.as_ref() != Some(&masked), "{tenths}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}

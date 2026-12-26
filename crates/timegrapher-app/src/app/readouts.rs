@@ -740,6 +740,8 @@ impl TimegrapherApp {
                 Wait::NoRun
             } else if at_end && self.stopped_in_settle().is_some() {
                 Wait::EndedInSettle
+            } else if r.is_some_and(|r| self.masked_to_a_sliver(r)) {
+                Wait::Masked
             } else {
                 Wait::NoBeatsHeard
             };
@@ -835,6 +837,23 @@ impl TimegrapherApp {
     /// Tick Tock Profile does, not that no beats were heard (#3300).
     fn cards_masked(&self) -> bool {
         timegrapher_core::session::in_mask(&self.masked_drawn(), self.strip_end_s())
+    }
+
+    /// Whether the reading `r` of a sound that is over has no beat because a
+    /// mask leaves too little before the moment it is read at for any fit
+    /// ([`timegrapher_core::timing::fit_min_s`]), so "Masked", never that
+    /// no beats were heard over beats drawn there (#4420).
+    fn masked_to_a_sliver(&self, r: &LiveReading) -> bool {
+        let live = self.bench.recording.live.as_ref();
+        let bph = r.bph.or_else(|| live?.bph());
+        let end = self.sound_end_s();
+        self.sound_over()
+            && no_beat(r)
+            && !r.no_run
+            && bph.is_some_and(|bph| {
+                let from = end - timegrapher_core::timing::fit_min_s(bph);
+                timegrapher_core::session::masked_within(&self.masked_drawn(), from, end) > 0.0
+            })
     }
 
     /// That the Rate figure `rate` is on the sound card's clock until the
@@ -1969,7 +1988,9 @@ impl TimegrapherApp {
     pub(super) fn status_limits(&self) -> Vec<(String, String)> {
         // A masked moment has no readings to limit: the cards say Masked,
         // not that its beats span too little (#3303).
-        let shown = self.shown_on_cards().filter(|_| !self.cards_masked());
+        let shown = self
+            .shown_on_cards()
+            .filter(|r| !self.cards_masked() && !self.masked_to_a_sliver(r));
         // Nor has one with no watch heard, its beat rate known or not
         // ([`heard`] passes one with none): no share of a watch's beats is
         // found in noise (#2968).
