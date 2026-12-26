@@ -249,6 +249,37 @@ fn watches_lists_and_shows_the_library_as_json() {
     let _ = std::fs::remove_dir_all(config_dir());
 }
 
+/// `show --json` gives a take's end rate corrected by its clock, which no
+/// scan reads (#4431), though the app's cache lists the clock as unread.
+#[test]
+fn show_reads_the_clocks_of_the_watchs_takes() {
+    let root = library("clocks");
+    let dir = (root.join("Pepsi").join(TAKES)).join("2026-10-20 14.32 Dial Up");
+    // A log over the take's 40 s, from a card 50 ppm slow.
+    let mut log = String::from("unix_s,frames\n");
+    for k in 0..14 {
+        let audio_s = 3.0 * f64::from(k);
+        let at = 1_700_000_000.0 + audio_s * (1.0 + 50e-6);
+        log += &format!("{at:.6},{}\n", (audio_s * 48_000.0) as u64);
+    }
+    std::fs::write(dir.join("clock.csv"), log).unwrap();
+    let toml = std::fs::read_to_string(dir.join("session.toml")).unwrap();
+    std::fs::write(dir.join("session.toml"), toml + "clock = \"clock.csv\"\n").unwrap();
+    let app = Library::open(&root).unwrap();
+    assert!(app.clocks_unread().contains(&dir));
+    let lib = root.to_string_lossy().into_owned();
+    let out = run(&["watches", "show", "pepsi", "--library", &lib, "--json"]);
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let at_end = &doc["takes"][0]["at_end"];
+    assert_eq!(at_end["rate_s_per_day"], 4.2);
+    let corrected = at_end["rate_corrected_s_per_day"].as_f64().unwrap();
+    let want = timegrapher_core::clockstore::correct_rate(4.2, -50.0);
+    assert!((corrected - want).abs() < 0.05, "{corrected} {want}");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(config_dir());
+}
+
 #[test]
 fn watches_prints_text_and_says_when_there_is_nothing_to_list() {
     let root = library("text");

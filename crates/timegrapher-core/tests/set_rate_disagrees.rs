@@ -9,7 +9,7 @@
 use timegrapher_core::analysis::{analyze, AnalysisConfig, Summary};
 use timegrapher_core::audio::Audio;
 use timegrapher_core::live::{LiveAnalyzer, LiveConfig};
-use timegrapher_core::measure::Caveat;
+use timegrapher_core::measure::{no_watch_reason_in, Caveat, NoWatchReason};
 use timegrapher_core::set_rate::{disagrees_with, neighbours};
 use timegrapher_core::synth::{generate, SynthConfig};
 
@@ -375,9 +375,12 @@ fn a_wrong_guess_at_the_lock_is_not_named() {
 /// beside them, fill every place of it, through `analyze`: 21,600 beats 3
 /// times to each oscillation of 14,400 (Norm 262 on #3464), and 18,000 once
 /// to each of 36,000, noise filling the side it leaves empty (Vernon 415).
+/// The first comes a third of a beat early and late in turn, so no watch is
+/// heard at 14,400 (Norm 263 on #4345).
 #[test]
 fn a_rate_set_wrong_is_named_though_every_place_is_filled() {
-    for (bph, set, snr_db) in [(21_600, 14_400, 30.0), (18_000, 36_000, 13.0)] {
+    let sets = [(21_600, 14_400, 30.0, false), (18_000, 36_000, 13.0, true)];
+    for (bph, set, snr_db, heard) in sets {
         let cfg = SynthConfig {
             bph,
             snr_db,
@@ -386,7 +389,12 @@ fn a_rate_set_wrong_is_named_though_every_place_is_filled() {
             ..Default::default()
         };
         let s = at(&generate(&cfg, |_| 280.0, |_| 0.0), set);
-        assert!(s.watch_heard, "{bph} set {set}: {:?}", s.caveats);
+        assert_eq!(s.watch_heard, heard, "{bph} set {set}: {:?}", s.caveats);
+        let why = (!heard).then_some(NoWatchReason::SkipsPlaces);
+        assert_eq!(no_watch_reason_in(&s.caveats), why, "{bph} set {set}");
+        if !heard {
+            assert_eq!(s.rate_s_per_day, None, "{bph} set {set}");
+        }
         assert_eq!(s.bph_heard, Some(bph), "{bph} set {set}: {:?}", s.caveats);
     }
 }

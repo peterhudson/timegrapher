@@ -103,7 +103,7 @@ mod tests {
             );
         }
         app.rescan();
-        assert!(app.bench.recording.devices.is_empty());
+        assert!(app.devices.is_empty());
         #[cfg(target_os = "linux")]
         {
             let maps = std::fs::read_to_string("/proc/self/maps").unwrap();

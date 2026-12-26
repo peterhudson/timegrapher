@@ -570,7 +570,7 @@ impl Session {
     /// stays as the test read it: its table is fixed (#1956).
     pub fn resettle(&mut self, s: f64) {
         self.set_settle_s(s);
-        self.opened_settle_s = None;
+        self.keep_settle_reset();
         let turns = &self.turns;
         let under_way = self.settle_to.is_some();
         let tests = self.tests.clone();
@@ -606,6 +606,12 @@ impl Session {
         (set && !self.settles().is_empty()).then(|| self.settle_len())
     }
 
+    /// An opened take's Settle is the one set since it opened
+    /// ([`Session::settle_reset`]), not the one it came with.
+    pub fn keep_settle_reset(&mut self) {
+        self.opened_settle_s = None;
+    }
+
     /// While listening at `now`: `Some(true)` while settling (read
     /// nothing), `Some(false)` once, as it ends (start the readings
     /// afresh), `None` otherwise.
@@ -636,7 +642,7 @@ impl Session {
         let settles = self.settles();
         let &(from, to) = settles.iter().find(|s| t >= s.0 && t < s.1)?;
         let in_test = self.tests.iter().any(|&(a, b)| from >= a && from < b);
-        let end = if !in_test && self.cut_short(to, &settles) {
+        let end = if !in_test && self.cut_short(to, &self.stretches(), &settles) {
             to.max(settled_after(from, &self.turns) + self.settle_read())
         } else {
             to
@@ -645,9 +651,10 @@ impl Session {
     }
 
     /// Whether the one of `settles` that ends at `to` ended there because
-    /// the watch was moved, by hand or by a stand, or the take stopped.
-    fn cut_short(&self, to: f64, settles: &[(f64, f64)]) -> bool {
-        self.stretches().iter().any(|c| same_time(c.0, to))
+    /// the watch was moved, by hand or by a stand (`changes`), or the take
+    /// stopped.
+    fn cut_short(&self, to: f64, changes: &[(f64, Position)], settles: &[(f64, f64)]) -> bool {
+        changes.iter().any(|c| same_time(c.0, to))
             || settles.iter().any(|s| same_time(s.0, to))
             || self
                 .opened_s
@@ -1008,13 +1015,16 @@ impl Session {
     /// turns with it: the watch settled from where each ends, not from
     /// where it began. Its Settle is the middle length of the settlings
     /// not cut short; where each was, the one it was taken with (`kept`),
-    /// else, in a take that keeps none, the middle one all the same.
+    /// else, in a take that keeps none, the middle one all the same. What
+    /// is kept under those shown says it before them: a change dragged into
+    /// a settling and not saved cuts only the one shown (#4438).
     pub fn load_turns(&mut self, masked: &[(f64, f64)], kept: Option<f64>, length_s: f64) {
         self.turns = masked.to_vec();
         self.opened_s = Some(length_s);
-        let settles = self.settles();
+        let shown = || (self.stretches(), self.settles());
+        let (changes, settles) = self.under().unwrap_or_else(shown);
         let whole: Vec<(f64, f64)> = (settles.iter().copied())
-            .filter(|s| !self.cut_short(s.1, &settles))
+            .filter(|s| !self.cut_short(s.1, &changes, &settles))
             .collect();
         let kept = kept.filter(|_| whole.is_empty() && !settles.is_empty());
         let of = if whole.is_empty() { settles } else { whole };
@@ -2714,6 +2724,33 @@ mod tests {
         s.analyse();
         s.stop(5.0).unwrap().unwrap();
         assert_eq!(s.state(), State::Idle);
+    }
+
+    /// The Settle of a take opened with other positions over those recorded
+    /// is that of the settling recorded, before the one kept, and stays so
+    /// once they are taken off (#4438).
+    #[test]
+    fn an_opened_takes_settle_is_read_from_under_a_cut_one() {
+        use Position::*;
+        let recorded = [(0.0, DialUp), (30.0, DialDown), (90.0, DialUp)];
+        for kept in [None, Some(45.0)] {
+            let mut s = Session::default();
+            let shown = [(0.0, DialUp), (30.0, DialDown), (34.0, DialUp)];
+            s.load(&shown, &[(30.0, 34.0)]);
+            s.load_recorded(&recorded, &[(30.0, 50.0)], DialUp);
+            s.load_turns(&[], kept, 95.0);
+            assert_eq!(s.settle_read(), 20.0, "{kept:?}");
+            s.remove_painting(60.0, DialUp, 95.0);
+            assert_eq!(s.settles(), [(30.0, 50.0)]);
+            assert_eq!(s.settle_read(), 20.0, "{kept:?}");
+        }
+        // One a move recorded cut short, painted over since, is still that.
+        let mut s = Session::default();
+        s.load(&recorded, &[(30.0, 40.0)]);
+        let moved = [recorded[0], recorded[1], (40.0, CrownUp), recorded[2]];
+        s.load_recorded(&moved, &[(30.0, 40.0)], DialUp);
+        s.load_turns(&[], Some(45.0), 95.0);
+        assert_eq!(s.settle_read(), 45.0);
     }
 
     /// An opened take's Settle: the settlings no move, arrival or Stop cut

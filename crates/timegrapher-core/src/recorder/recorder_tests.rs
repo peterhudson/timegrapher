@@ -70,6 +70,24 @@ fn a_recording_folder_is_unlocked_before_its_lock_is_closed() {
     let _ = fs::remove_dir_all(&parent);
 }
 
+/// A file of the user's own that has the lock's name keeps its words
+/// through a recording (Vernon 425 on #4440); a lock left empty goes.
+#[test]
+fn holding_a_folder_keeps_a_file_of_the_locks_name() {
+    let root = std::env::temp_dir().join(format!("tg-rec-hold-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let dir = root.join("One");
+    fs::write(lock_path(&dir), "my note").unwrap();
+    let held = hold(&dir).unwrap();
+    assert!(in_use(&dir));
+    let_go(&dir, Some(held));
+    assert_eq!(fs::read_to_string(lock_path(&dir)).unwrap(), "my note");
+    fs::write(lock_path(&dir), "").unwrap();
+    let_go(&dir, hold(&dir));
+    assert!(!lock_path(&dir).exists());
+    let _ = fs::remove_dir_all(&root);
+}
+
 #[test]
 fn two_takes_started_in_one_second_keep_their_own_folders() {
     // A Quick Listen stopped and started again within the second: the

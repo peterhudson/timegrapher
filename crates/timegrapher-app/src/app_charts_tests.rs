@@ -1419,9 +1419,7 @@ fn the_values_under_the_pointer_are_every_readings() {
     // A stretch with no reading.
     trend.retain(|p| !(3000.0..3060.0).contains(&p.t));
     for l in charts::chart_lines(SeriesKind::Amplitude, 10.0, &theme::DARK).0 {
-        let whole: Vec<_> = (trend.iter())
-            .filter_map(|p| (l.of)(p).map(|v| [p.t, v]))
-            .collect();
+        let whole = charts::line_points(&trend, l.of);
         for i in 0..14_500 {
             let x = f64::from(i) * 0.51 - 3.0;
             let near = charts::around(&trend, x, l.of);
