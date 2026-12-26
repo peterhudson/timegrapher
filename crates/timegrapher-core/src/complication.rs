@@ -29,8 +29,8 @@
 //! another, so the three ±s are independent (Norm, 13 Nov 2026).
 //!
 //! A difference is named (lower, slower, larger) only when it stands clear
-//! of zero by [`CLEAR_SE`] of its ±, the guide's 2 SE; otherwise it reads
-//! as no clear change, with the figure and ± still given. The difference is
+//! of zero by [`CLEAR_SE`] of its ±, the guide's 2 SE, and doesn't round to
+//! 0; otherwise it reads as no clear change, with the figure and ± still given. The difference is
 //! written at its inputs' place ([`base_digits`](crate::figure_text::base_digits)): a derived value keeps
 //! the significant figures of its inputs (Peter, 13 Nov 2026).
 
@@ -395,6 +395,8 @@ pub fn differs(d: Term) -> bool {
 /// A plot's finding in words, after its name: "5 ± 1° lower with the
 /// complication on" when the difference stands clear of zero, else "no
 /// clear change, +0.01 ± 0.02 ms" (Norm: "no change" would overclaim).
+/// One that rounds to zero is no clear change either, however sure: there
+/// is no direction to see in "0 ± 1°" (Norm on #4436).
 /// With no ± to weigh it by, the figure and why there is no verdict:
 /// "-10.0 s/d, no ± yet (too few readings)", or where the readings
 /// repeat exactly, "-10.0 s/d, no ± (readings repeat exactly)" (Hugh,
@@ -408,7 +410,8 @@ pub fn finding_text(q: SeriesKind, d: Term) -> String {
         };
         return format!("{}{unit}, {why}", difference_text(q, d));
     }
-    if !differs(d) {
+    let reads_zero = crate::figure_text::significant_figures(d.value, q.digits()) == 0;
+    if !differs(d) || reads_zero {
         return format!("no clear change, {}{unit}", difference_text(q, d));
     }
     let (less, more) = ways(q);
@@ -529,8 +532,8 @@ pub fn method_note() -> String {
          drops out. A pause counts as time passed, so the line drawn may bend at On.\n\n\
          Its ± adds the stretches' own ±s as independent errors: \
          √(SE On² + (SE Off₁² + SE Off₂²)/4) when evenly spaced.\n\n\
-         A change is named only when it is more than {CLEAR_SE:.0} times its ± from zero; \
-         otherwise it reads as no clear change. With no ± yet, the figure is given without \
+         A change is named only when it is more than {CLEAR_SE:.0} times its ± from zero \
+         and doesn't round to 0; otherwise it reads as no clear change. With no ± yet, the figure is given without \
          a verdict."
     )
 }
@@ -770,6 +773,39 @@ mod tests {
             "0.30 ± 0.10 ms larger with the complication on"
         );
         assert_eq!(difference_text(SeriesKind::Amplitude, amp), "-5 ± 1");
+    }
+
+    /// A direction is named only for a figure that doesn't read as zero
+    /// (Norm on #4436).
+    #[test]
+    fn a_clear_difference_that_rounds_to_zero_reads_as_no_change() {
+        use SeriesKind::{Amplitude, BeatError, Rate};
+        for (q, value, se, text) in [
+            (Amplitude, 0.32, 0.11, "no clear change, 0 ± 1°"),
+            (Amplitude, -0.32, 0.11, "no clear change, 0 ± 1°"),
+            (Rate, -0.04, 0.01, "no clear change, 0.0 ± 0.1 s/d"),
+            (BeatError, 0.004, 0.001, "no clear change, 0.00 ± 0.01 ms"),
+            (
+                Amplitude,
+                -1.2,
+                0.3,
+                "1 ± 1° lower with the complication on",
+            ),
+            (
+                BeatError,
+                0.0051,
+                0.001,
+                "0.01 ± 0.01 ms larger with the complication on",
+            ),
+        ] {
+            let d = Term {
+                value,
+                se: Some(se),
+                no_pm: None,
+            };
+            assert!(differs(d), "{value} ± {se} is clear of zero");
+            assert_eq!(finding_text(q, d), text);
+        }
     }
 
     /// With no ± the finding gives the figure and why there is no

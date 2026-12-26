@@ -381,8 +381,21 @@ fn add_take(
     move_it: bool,
 ) -> Result<Done, String> {
     let mut lib = open(library, true)?;
-    let id = lib.named(name)?.watch.id.clone();
-    let (to, left) = lib.add_take(&absolute(from), &id, !move_it)?;
+    let w = lib.named(name)?.watch.clone();
+    let id = w.id.clone();
+    // Read before the take goes in, so a calibre file that can't be read
+    // refuses it.
+    let user = user_calibres()?;
+    let (to, mut left) = lib.add_take(&absolute(from), &id, !move_it)?;
+    // One never saved takes the watch's settings, as in the app (#4398).
+    if library::never_saved(&to) {
+        if let Err(e) = library::file_take_under(&to, None, &w, &user) {
+            left.get_or_insert(format!(
+                "{} is in {name} now, but its session file couldn't be written: {e}",
+                to.display()
+            ));
+        }
+    }
     let how = if move_it { "moved" } else { "copied" };
     Ok(Done {
         watch: watch_now(&lib, &id),

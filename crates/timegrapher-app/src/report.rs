@@ -1294,7 +1294,7 @@ mod tests {
             watch_heard: fitted,
             overall: fitted.then_some(TimingFit {
                 rate_s_per_day: 12.0,
-                beat_error_ms: 0.2,
+                beat_error_ms: Some(0.2),
                 period_s: 0.125,
                 jitter_us: 10.0,
                 beats_used: 480,

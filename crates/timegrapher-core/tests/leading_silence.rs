@@ -82,8 +82,8 @@ fn reads_as_alone(alone: &Audio, led: &Audio, bph: Option<u32>, what: &str) {
     near(got.rate_s_per_day, want.rate_s_per_day, 0.05, "rate");
     near(got.amplitude_deg, want.amplitude_deg, 0.5, "amplitude");
     near(
-        got.overall.as_ref().map(|f| f.beat_error_ms),
-        want.overall.as_ref().map(|f| f.beat_error_ms),
+        got.overall.as_ref().and_then(|f| f.beat_error_ms),
+        want.overall.as_ref().and_then(|f| f.beat_error_ms),
         0.02,
         "beat error",
     );
@@ -160,11 +160,10 @@ fn stretch_reads_as_alone(alone: &Audio, led: &Audio, lead_s: f64, bph: Option<u
         g.rate_s_per_day,
         w.rate_s_per_day
     );
+    let (wb, gb) = (w.beat_error_ms.unwrap(), g.beat_error_ms.unwrap());
     assert!(
-        (w.beat_error_ms - g.beat_error_ms).abs() <= 0.02,
-        "{what}: beat error {} against {}",
-        g.beat_error_ms,
-        w.beat_error_ms
+        (wb - gb).abs() <= 0.02,
+        "{what}: beat error {gb} against {wb}"
     );
     let (wa, ga) = (amplitude(&want, 0.0), amplitude(&got, lead_s));
     assert!(

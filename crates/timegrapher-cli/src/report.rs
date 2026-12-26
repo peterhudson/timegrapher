@@ -685,7 +685,7 @@ fn facts(
         r.overall
             .map_or("-".into(), |f| esc(&crate::beat_error_text(
                 r.beat_error_unlock_ms,
-                r.escapement.drop_beat_error(Some(f.beat_error_ms)),
+                r.escapement.drop_beat_error(f.beat_error_ms),
                 &r.caveats
             ))),
         esc(&crate::long::amplitude_text(r)),

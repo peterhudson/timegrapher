@@ -174,7 +174,8 @@ impl View {
                  turn of the longest wheel that fits, as the note says: every cycle's readings as \
                  dots, coloured by when the cycle came (purple first, yellow-green last), a box \
                  round the middle half of each phase's readings, and their median shape as \
-                 the line; the note gives the line's swing beside a box's median height"
+                 the line; the note gives the cycle's size, free of the line's noise, beside a \
+                 box's median height"
             }
             View::Autocorrelation => {
                 "How much each reading resembles the one a lag later: independent readings \

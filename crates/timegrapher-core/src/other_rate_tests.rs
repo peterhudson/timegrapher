@@ -910,7 +910,7 @@ fn the_second_watch_is_read_on_its_own_sound() {
     };
     let of_take = |m: &Measurement| [m.rate_s_per_day, m.beat_error_ms, m.amplitude_deg];
     let of_file = |s: &crate::analysis::Summary| {
-        let fit = s.overall.map(|f| f.beat_error_ms);
+        let fit = s.overall.and_then(|f| f.beat_error_ms);
         [s.rate_s_per_day, fit, s.amplitude_deg]
     };
     let file_alone = summary(own.clone());

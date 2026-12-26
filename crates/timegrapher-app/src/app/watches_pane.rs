@@ -699,7 +699,7 @@ impl TimegrapherApp {
     /// [`Self::read_moved_again`] on every bench, where the take, moved out
     /// of `from`, is read with something else now: by its file (`written`,
     /// as core's `file_take_under` gives it), or by what the bench holds.
-    fn read_moved_everywhere(
+    pub(super) fn read_moved_everywhere(
         &mut self,
         to: &Path,
         from: Option<&library::Watch>,
@@ -1724,6 +1724,7 @@ impl TimegrapherApp {
             self.bench.take.carried_positions = Some((
                 self.positions_now(),
                 self.bench.take.opened_positions.clone(),
+                self.settle_reset_now(),
             ));
         }
         self.bench.take.reread_with = Some(self.watch_setup());

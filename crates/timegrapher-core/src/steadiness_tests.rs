@@ -67,6 +67,7 @@ fn a_cycle_of_a_non_whole_number_of_readings_reads_its_full_size() {
                 .collect(),
         };
         let c = cycle_at(&d, 45.0, CycleSource::PeriodSearch, &[]);
+        let c = size_again(c, &d, &d, None, &[]).unwrap();
         assert!(
             (c.peak_to_peak - 1.0).abs() < 0.03,
             "{k}: {}",
@@ -82,7 +83,86 @@ fn a_cycle_of_a_non_whole_number_of_readings_reads_its_full_size() {
             .map(|i| 0.5 * (std::f64::consts::TAU * i as f64 / 6.0).sin())
             .collect(),
     };
-    assert_eq!(sized(&d, 60.0), fold(&d, 60.0));
+    assert_eq!(share_at(&d, 60.0), fold(&d, 60.0));
+}
+
+#[test]
+fn a_cycle_with_few_readings_keeps_its_size() {
+    // 30 readings of 160, here and there, where the eight harmonics of a
+    // 200 s cycle need 34 to be fitted.
+    let mut order: Vec<usize> = (0..160).collect();
+    let mut rng = crate::synth::Rng::new(3);
+    order.sort_by_cached_key(|_| (rng.next_f64() * 1e9) as u64);
+    let mut d = Grid {
+        t0: 0.0,
+        step: 10.0,
+        y: vec![f64::NAN; 160],
+    };
+    for &i in &order[..30] {
+        d.y[i] = 0.5 * (std::f64::consts::TAU * i as f64 / 20.0 + 0.7).sin();
+    }
+    let c = cycle_at(&d, 200.0, CycleSource::Autocorrelation, &[]);
+    let size = size_again(c, &d, &d, None, &[]).map(|c| c.peak_to_peak);
+    assert!(size.is_some_and(|s| (s - 1.0).abs() < 0.1), "{size:?}");
+}
+
+#[test]
+fn a_cycles_size_leaves_out_a_wheels_harmonic() {
+    // An hour of a 240 s cycle, 2.0 highest to lowest, whose 4th harmonic,
+    // the larger, turns with the fourth wheel: with it in, it reads 4.85.
+    let turn = std::f64::consts::TAU / 24.0;
+    let d = Grid {
+        t0: 0.0,
+        step: 10.0,
+        y: (0..360)
+            .map(|i| (turn * i as f64).sin() + 1.5 * (4.0 * turn * i as f64).sin())
+            .collect(),
+    };
+    let fourth = [Wheel {
+        name: "fourth wheel".into(),
+        period_s: 60.0,
+    }];
+    let size = |wheels: &[Wheel]| {
+        let c = cycle_at(&d, 240.0, CycleSource::Autocorrelation, wheels);
+        size_again(c, &d, &d, None, wheels).unwrap().peak_to_peak
+    };
+    assert!((size(&fourth) - 2.0).abs() < 0.05, "{}", size(&fourth));
+    assert!(size(&[]) > 4.0, "{}", size(&[]));
+}
+
+#[test]
+fn a_cycle_of_a_strong_fourth_harmonic_is_sized_at_its_own_period() {
+    // An hour of 10 s readings of a 240 s cycle whose 4th harmonic is three
+    // times its first, in noise. A third of a resolution off, the first is
+    // there still and the 4th is not.
+    let turn = |t: f64| std::f64::consts::TAU * t / 240.0;
+    let curve = |t: f64| 0.5 * turn(t).sin() + 1.5 * (4.0 * turn(t) + 0.8).sin();
+    let truth = longterm::cycle_size::peak_to_peak(
+        &(0..2400)
+            .map(|i| curve(i as f64 / 10.0))
+            .collect::<Vec<_>>(),
+    );
+    for seed in 0..8 {
+        let mut rng = crate::synth::Rng::new(700 + seed);
+        let d = Grid {
+            t0: 0.0,
+            step: 10.0,
+            y: (0..360)
+                .map(|i| curve(i as f64 * 10.0) + rng.normal())
+                .collect(),
+        };
+        let c = cycle_at(
+            &d,
+            refine(&d, 241.0, 0.03),
+            CycleSource::Autocorrelation,
+            &[],
+        );
+        let size = size_again(c, &d, &d, None, &[]).unwrap().peak_to_peak;
+        assert!(
+            (size / truth - 1.0).abs() < 0.15,
+            "{seed}: {size} for {truth}"
+        );
+    }
 }
 
 #[test]
@@ -338,6 +418,7 @@ fn search_line(period_s: f64, size: f64, size_unit: &'static str, wheel: Option<
         other_periods_s: vec![],
         harmonic_of: None,
         other_harmonic_of: vec![],
+        rate_s_per_day: 0.0,
     }
 }
 
@@ -1022,7 +1103,7 @@ fn a_long_take_names_the_cycle_inside_a_slower_one() {
     );
     assert_eq!(
         s.summary,
-        "repeats every 4 min, 5 turns of 48 s, 9.74 s/d peak to peak"
+        "repeats every 4 min, 5 turns of 48 s, 10.06 s/d peak to peak"
     );
 }
 
@@ -1305,7 +1386,8 @@ fn from_90(d: &Grid, search: Option<&Period>) -> Option<Cycle> {
 
 fn from_at(d: &Grid, p: f64, search: Option<&Period>) -> Option<Cycle> {
     let c = cycle_at(d, refine(d, p, 0.01), CycleSource::Autocorrelation, &[]);
-    half_cycle(&c, d, search, &[], &Config::default())
+    let half = half_cycle(&c, d, search, &[], &Config::default())?;
+    size_again(half, d, d, search, &[])
 }
 
 #[test]
@@ -2138,7 +2220,8 @@ fn candidates_on_the_same_peak_are_tested_once_with_the_same_answer() {
         once.len()
     );
     let every: Vec<(f64, CycleSource)> = refined.iter().map(|&(p, src, _)| (p, src)).collect();
-    let all = strongest_cycle(&s, &fine, &d, &every, &[], &cfg);
+    let all = strongest_cycle(&s, &fine, &d, &every, &[], &cfg)
+        .and_then(|c| size_again(c, &fine, &d, s.period.as_ref(), &[]));
     let kept = s.cycle.clone();
     assert_eq!(format!("{kept:?}"), format!("{all:?}"));
     let c = kept.unwrap();
@@ -3174,4 +3257,75 @@ fn lag_one_is_the_next_reading_on_a_long_take_and_left_out_with_no_spread() {
         !same.contains("NaN") && !same.contains("lag-1") && !same.contains("Ljung"),
         "{same}"
     );
+}
+
+/// The rate's headline says that its cycle may be the amplitude's straight
+/// after the cycle's own sentence, before any other, where a period the
+/// amplitude has lies under one resolution from it, 1 over the readings'
+/// span; the amplitude's headline never says it (Norm on #4425).
+#[test]
+fn a_rate_cycle_at_the_amplitudes_period_says_it_may_not_be_the_rate() {
+    let note = "The amplitude swings at the same period, and that moves the beats, so some or all of this may not be the rate.";
+    // A 40 s cycle over 20 minutes, and a slide named after it.
+    let rate = cycle_over(120, |x| 6.4 + 4.0 * x);
+    let own = rate.cycle.clone().unwrap();
+    let p = own.period_s;
+    let said = |mut rate: SeriesCheck, cycle: Option<Cycle>, period: Option<Period>| {
+        let sentence = cycle_sentence(&rate).unwrap();
+        if rate.lead != Lead::Periodic {
+            rate.headline = format!("Rate moves. {sentence} Rate moves.");
+        }
+        let before = rate.headline.clone();
+        let amplitude = SeriesCheck {
+            series: SeriesKind::Amplitude,
+            cycle,
+            period,
+            ..rate.clone()
+        };
+        let mut both = [rate, amplitude];
+        say_amplitude_swings_too(&mut both, 1200.0);
+        assert_eq!(both[1].headline, before, "the amplitude's own is as it was");
+        let (head, tail) = before.split_once(&sentence).unwrap();
+        assert!(!tail.is_empty(), "another sentence follows: {before}");
+        let with = format!("{head}{sentence} {note}{tail}");
+        assert!([&before, &with].contains(&&both[0].headline));
+        both[0].headline == with
+    };
+    let named = |period_s| {
+        Some(Cycle {
+            period_s,
+            ..own.clone()
+        })
+    };
+    for (share, says) in [(-1.01, false), (-0.99, true), (0.99, true), (1.01, false)] {
+        let at = 1.0 / (1.0 / p + share / 1200.0);
+        assert_eq!(said(rate.clone(), named(at), None), says, "{share}");
+        // Behind a slower cycle the amplitude names: the cycle inside it, and
+        // a line of its period search.
+        let slow = named(5.0 * p).map(|c| Cycle {
+            inner_period_s: Some(at),
+            ..c
+        });
+        assert_eq!(said(rate.clone(), slow, None), says, "inside, {share}");
+        for (first, other) in [(at, 5.0 * p), (5.0 * p, at)] {
+            let mut line = search_line(first, 5.0, "deg", None);
+            line.other_periods_s = vec![other];
+            let listed = said(rate.clone(), named(5.0 * p), Some(line));
+            assert_eq!(listed, says, "listed, {share}");
+        }
+    }
+    assert!(!said(rate.clone(), None, None), "the amplitude has none");
+    // Over 65 h of a watch 81 s/d slow, the search's line for the cycle is
+    // five resolutions from it on the watch's own clock.
+    let mut slow = [rate.clone(), rate.clone()];
+    slow[1].cycle = None;
+    slow[1].period = Some(Period {
+        rate_s_per_day: -81.0,
+        ..search_line(p / (1.0 + 81.0 / 86400.0), 5.0, "deg", None)
+    });
+    say_amplitude_swings_too(&mut slow, 65.0 * 3600.0);
+    assert!(slow[0].headline.contains(note), "{}", slow[0].headline);
+    let mut second = rate;
+    second.lead = Lead::TwoStates;
+    assert!(said(second, named(p), None), "named after another lead");
 }

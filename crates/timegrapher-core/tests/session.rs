@@ -1236,6 +1236,7 @@ fn cycle(period_s: f64, wheel: Option<&str>) -> Cycle {
         nearest_wheel: None,
         fraction_of: None,
         harmonic_of: None,
+        note: None,
     }
 }
 
