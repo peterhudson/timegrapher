@@ -1725,6 +1725,81 @@ fn a_moved_take_takes_its_new_watchs_settings() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A take on show moved to a wrong watch and back, or on to Unsorted
+/// Takes, is read again as it was recorded, not with the wrong watch's
+/// calibre, lift angle and beat rate (#4268); so is one with a mask not
+/// saved yet, which stays.
+#[test]
+fn a_take_moved_by_mistake_and_back_is_read_as_recorded() {
+    let base = std::env::temp_dir().join(format!("tg-app-move-back-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("Timegrapher Data");
+    let mut lib = library::Library::create(&root).unwrap();
+    let tank = lib.add(&library::Watch::new("Tank")).unwrap();
+    let mut wrong = library::Watch::new("Wrong");
+    wrong.calibre = Some("Rolex 3235".into());
+    lib.add(&wrong).unwrap();
+    let mut slim = library::Watch::new("Slim");
+    slim.lift = Some(41.0);
+    lib.add(&slim).unwrap();
+    let id = |name: &str| lib.find(name).unwrap().watch.id.clone();
+    let (tank_id, wrong_id, slim_id) = (id("Tank"), id("Wrong"), id("Slim"));
+    drop(lib);
+    let take = tank.join(library::TAKES).join("a take");
+    let mut app = super::tests::opened_recording(&take, "take_part01-001.wav", 20.0);
+    std::fs::write(
+        take.join(MANIFEST),
+        "watch = \"Tank\"\nlift = 52.0\nlift_known = false\n\n[[recording]]\nfile = \".\"\n\
+         position = \"DU\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        take.join(timegrapher_core::take::RECORD),
+        r#"{"watch": "Tank", "lift_deg": 52.0, "bph": null, "first_position": "DU"}"#,
+    )
+    .unwrap();
+    app.use_library(Some(root.clone()));
+    let read = |app: &mut TimegrapherApp| {
+        let t = Instant::now();
+        while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 60 {
+            app.poll();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        app.watches_view.take_readings.wait();
+        let take = &app.bench.take;
+        let known = app.lift_known();
+        (take.calibre.clone(), take.lift_deg, known, take.bph)
+    };
+    app.take_action(Some(watches::TakeAction::Open(take.clone())));
+    let first = read(&mut app);
+    assert_eq!(first, (String::new(), 52.0, false, None));
+    let wrongs = ("Rolex 3235".to_string(), 55.0, true, Some(28_800));
+    for (back, mask) in [(&tank_id[..], false), ("", false), (&tank_id[..], true)] {
+        let on_show = app.take_on_show().unwrap();
+        app.move_take(&on_show, &wrong_id);
+        assert_eq!(read(&mut app), wrongs, "{back}");
+        if mask {
+            app.set_masked(vec![(5.0, 6.0)]);
+            assert!(app.marks_unsaved());
+        }
+        let on_show = app.take_on_show().unwrap();
+        app.move_take(&on_show, back);
+        assert_eq!(read(&mut app), first, "{back} {mask}");
+        assert_eq!(app.marks_unsaved(), mask);
+    }
+    // With Auto's guess for its file's beat rate: on Auto still, in a watch
+    // with a lift angle alone.
+    let on_show = app.take_on_show().unwrap();
+    let file = on_show.join(MANIFEST);
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, format!("bph = 28800\n{text}")).unwrap();
+    app.move_take(&on_show, &slim_id);
+    assert_eq!(read(&mut app), (String::new(), 41.0, true, None));
+    assert!(app.marks_unsaved());
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A take whose lift its session file says wasn't known, moved to a
 /// watch of that same lift: the lift is the watch's now, so known, and
 /// the take is read again (#1283).

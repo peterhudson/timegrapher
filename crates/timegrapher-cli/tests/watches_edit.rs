@@ -747,3 +747,42 @@ fn a_take_being_recorded_is_not_given_a_note() {
     drop(r);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A take `record --watch` filed, moved by `move-take` to a wrong watch and
+/// back: its session folder's file and its own say the new watch and its
+/// settings (#4309), then what they were recorded with (#4268).
+#[test]
+fn a_take_recorded_for_a_watch_and_moved_twice_reads_as_recorded() {
+    let base = scratch("move-back");
+    ok(&base, &["watches", "new", "Tank"]);
+    let args = ["watches", "new", "Wrong", "--calibre", "Rolex 3235"];
+    ok(&base, &args);
+    let folder = PathBuf::from(show(&base, "Tank")["folder"].as_str().unwrap());
+    let session = folder.join(TAKES).join("2026-12-25 10.00");
+    let inner = session.join("a_DU");
+    take(&inner);
+    let head = "watch = \"Tank\"\nlift = 52.0\nlift_known = false\n\n[[recording]]\n";
+    let list = |file: &str| format!("{head}file = \"{file}\"\nposition = \"DU\"\n");
+    std::fs::write(session.join("session.toml"), list("a_DU")).unwrap();
+    std::fs::write(inner.join("session.toml"), list(".")).unwrap();
+    let json = r#"{"watch": "Tank", "lift_deg": 52.0, "bph": null, "first_position": "DU"}"#;
+    std::fs::write(inner.join("session.json"), json).unwrap();
+    let mut at = session;
+    for (to, calibre, lift, bph) in [
+        ("Wrong", Some("Rolex 3235"), 55.0, Some(28_800)),
+        ("Tank", None, 52.0, None),
+    ] {
+        let args = ["watches", "move-take", at.to_str().unwrap(), "--to", to];
+        let doc = ok(&base, &args);
+        assert_eq!(doc["settings_changed"], true, "{to}");
+        at = PathBuf::from(doc["take"].as_str().unwrap());
+        for dir in [at.clone(), at.join("a_DU")] {
+            let text = std::fs::read_to_string(dir.join("session.toml")).unwrap();
+            let m: timegrapher_core::session::Manifest = toml::from_str(&text).unwrap();
+            assert_eq!(m.watch.as_deref(), Some(to), "{text}");
+            assert_eq!(m.calibre.as_deref(), calibre, "{text}");
+            assert_eq!((m.lift, m.bph), (Some(lift), bph), "{text}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
