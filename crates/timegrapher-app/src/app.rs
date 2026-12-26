@@ -2646,7 +2646,6 @@ impl TimegrapherApp {
     }
 }
 
-/// The usual spacing of points sorted by x: the median gap.
 /// Points sorted by x in runs, split wherever one is missing: a gap in
 /// them ([`strip::gap_before`]), not a change in their spacing.
 fn segments(points: &[[f64; 2]]) -> Vec<Vec<[f64; 2]>> {
@@ -2659,6 +2658,8 @@ fn segments(points: &[[f64; 2]]) -> Vec<Vec<[f64; 2]>> {
             seg.push(p);
         }
     }
+    // One with no value is a run of its own.
+    out.retain(|seg| seg[0][1].is_finite());
     out
 }
 
@@ -2684,7 +2685,7 @@ pub(crate) fn nearest_at(points: &[[f64; 2]], x: f64) -> Option<usize> {
         _ if x - points[i - 1][0] < points[i][0] - x => i - 1,
         _ => i,
     };
-    Some(near)
+    Some(near).filter(|&i| points[i][1].is_finite())
 }
 
 /// The position a recording's file or folder name carries, as a word of

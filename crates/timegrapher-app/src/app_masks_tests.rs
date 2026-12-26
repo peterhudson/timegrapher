@@ -971,6 +971,46 @@ fn a_long_take_keeps_its_first_hours() {
     assert_eq!(app.bench.panes_view.strip.span_s, power_reserve::LIMIT_S);
 }
 
+/// Masks that leave one or two readings: no line crosses one, on the
+/// charts or over the strip, and the pointer in one reads no figure, while
+/// at a reading left it reads that one (#4388).
+#[test]
+fn no_line_or_figure_crosses_a_mask_that_leaves_two_readings() {
+    let mut app = synthetic(180.0, 12.0);
+    app.set_average(30.0);
+    let pal = &theme::DARK;
+    for (masks, left) in [
+        (vec![(28.5, 180.0)], 1),
+        (vec![(28.5, 75.0), (105.0, 180.0)], 2),
+    ] {
+        app.set_masked(masks);
+        app.refresh_trend();
+        let trend = app.bench.results.trend.clone();
+        for reading in steady::SERIES {
+            let (lines, ..) = charts::chart_lines(reading, 30.0, pal);
+            let drawn = app.chart_drawn(reading, &lines, Some((0.0, 180.0)), 900.0);
+            for (l, runs) in lines.iter().zip(&drawn.runs) {
+                // One of beat error's two lines has none.
+                assert!(runs.iter().all(|r| r.len() == 1), "{}: {runs:?}", l.name);
+                assert!([0, left].contains(&runs.len()), "{}: {runs:?}", l.name);
+                let at = |x| value_at(&charts::around(&trend, x, l.of), x);
+                assert_eq!(at(60.0), None, "{}", l.name);
+                for r in runs {
+                    assert_eq!(at(r[0][0]), Some(r[0][1]), "{}", l.name);
+                }
+            }
+            assert!(drawn.runs.iter().any(|r| r.len() == left), "{reading:?}");
+        }
+        app.bench.panes_view.overlays = [true; 3];
+        let (lines, thinned) = app.strip_lines((0.0, 180.0), 900.0, pal);
+        assert!(!thinned && lines.len() >= 3);
+        for l in lines.iter() {
+            let runs = strip::lines::runs(&l.points, 0.0, 180.0);
+            assert!(runs.is_empty(), "{}: {runs:?}", l.name);
+        }
+    }
+}
+
 /// A long take's charts worked out again keep a reading every 20 s or
 /// so, and those read live since come every half second: the line runs
 /// on through both, and the value under the pointer is found in both,
