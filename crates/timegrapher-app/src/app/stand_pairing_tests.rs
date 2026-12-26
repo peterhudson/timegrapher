@@ -242,7 +242,7 @@ fn a_check_left_without_its_microphone_takes_none_from_a_new_stand() {
         Ok(a)
     }
     let mut app = app_with(Some(&on(1)), Some(sim_stand(1)), unsure, |_| Ok(None));
-    app.bench.recording.devices = vec![usb(1)];
+    app.devices = vec![usb(1)];
     app.stands.find = Finds::with(finder);
     tick(&mut app);
     app.stands_found(found(2));
@@ -358,7 +358,7 @@ fn a_station_listening_is_not_moved() {
 #[test]
 fn a_microphone_no_station_has_gets_a_new_station() {
     let mut app = app_with(Some("mic-a"), None, |_| Listed::default(), |_| Ok(None));
-    app.bench.recording.devices = vec![usb(1), usb(2)];
+    app.devices = vec![usb(1), usb(2)];
     // The microphones heard_on pairs each stand with: none is a station's.
     let ids: Vec<String> = app
         .find_mics(&[], false)
@@ -738,7 +738,7 @@ fn first(_: &StandId, _: &[String], _: &Peaks) -> Result<Answer, FindFault> {
 #[test]
 fn wiggle_again_leaves_out_a_microphone_another_tile_heard() {
     let mut app = app_with(None, None, |_| Listed::default(), |_| Ok(None));
-    app.bench.recording.devices = vec![usb(1), usb(2)];
+    app.devices = vec![usb(1), usb(2)];
     app.stands.find = Finds::with(first);
     app.stands.pairing.open = true;
     app.stands_found(found(2));
@@ -796,7 +796,7 @@ fn a_sure_stand_with_an_unsure_microphone_is_a_check() {
         sure,
         rekey,
     );
-    app.bench.recording.devices = vec![card(1), card(2)];
+    app.devices = vec![card(1), card(2)];
     app.add_station_on(Some("alsa:hw:CARD=2,DEV=0".into()));
     app.stands
         .pairing
@@ -1019,7 +1019,7 @@ fn wiggle_again_is_greyed_with_no_free_microphone() {
     assert!(app.pairing_mics().is_empty());
     let greyed = drawn_alpha(&mut app, "Wiggle Again");
     // A free microphone plugged in: the same button drawn plainly.
-    app.bench.recording.devices = vec![usb(1)];
+    app.devices = vec![usb(1)];
     assert!(!app.pairing_mics().is_empty());
     let shown = drawn_alpha(&mut app, "Wiggle Again");
     assert!(greyed < shown, "greyed {greyed}, shown {shown}");

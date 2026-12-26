@@ -383,11 +383,10 @@ impl TimegrapherApp {
                 let crowded = count as f64 > strip::lines::most_whole(px);
                 let mut reach = Vec::new();
                 let runs = lines.iter().map(|l| {
-                    let point = |p: &TrendPoint| (l.of)(p).map(|v| [p.t, v]);
-                    let points: Vec<[f64; 2]> = trend.iter().filter_map(point).collect();
-                    let v = |p: &&[f64; 2]| p[1];
-                    reach.extend(points.iter().min_by(|a, b| v(a).total_cmp(&v(b))));
-                    reach.extend(points.iter().max_by(|a, b| v(a).total_cmp(&v(b))));
+                    let points = line_points(trend, l.of);
+                    let read = || points.iter().filter(|p| p[1].is_finite());
+                    reach.extend(read().min_by(|a, b| a[1].total_cmp(&b[1])));
+                    reach.extend(read().max_by(|a, b| a[1].total_cmp(&b[1])));
                     // Three points past either end, which a gap there is told
                     // by, so a line leaves the chart as the whole one does.
                     let from = points.partition_point(|p| p[0] < over.0).saturating_sub(3);
@@ -748,19 +747,25 @@ pub(super) fn line_value(
     Some(true_minus(&figure(v, se, base, signed)))
 }
 
-/// The points of `of` in `trend` about `x`, three either side: as many as
+/// The points of `of` in `trend`, one with no reading as one with no value
+/// (NaN) in its place: left out, how far apart those left are had to tell
+/// where the line breaks, which one or two of them can't (#4388).
+pub(super) fn line_points(
+    trend: &[TrendPoint],
+    of: fn(&TrendPoint) -> Option<f64>,
+) -> Vec<[f64; 2]> {
+    (trend.iter().map(|p| [p.t, of(p).unwrap_or(f64::NAN)])).collect()
+}
+
+/// The [`line_points`] about `x`, three either side: as many as
 /// [`nearest_at`] goes by, without going through a long take's.
 pub(super) fn around(
     trend: &[TrendPoint],
     x: f64,
     of: fn(&TrendPoint) -> Option<f64>,
 ) -> Vec<[f64; 2]> {
-    let (before, after) = trend.split_at(trend.partition_point(|p| p.t < x));
-    let point = |p: &TrendPoint| of(p).map(|v| [p.t, v]);
-    let mut pts: Vec<_> = before.iter().rev().filter_map(point).take(3).collect();
-    pts.reverse();
-    pts.extend(after.iter().filter_map(point).take(3));
-    pts
+    let at = trend.partition_point(|p| p.t < x);
+    line_points(&trend[at.saturating_sub(3)..(at + 3).min(trend.len())], of)
 }
 
 /// Each of `lines`' values at `x` for a chart's lane, written as its
