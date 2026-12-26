@@ -400,11 +400,15 @@ fn track_slides(
     };
     // With one side silent that span can hold noise alone, and a track
     // started on it follows the noise for seconds (#4228): where the beat
-    // after it stands twice as high, the track starts where that beat has
-    // the first one.
-    let next = argmax(x, start_span, (beat * fs * 2.5) as usize);
-    if let Some((at, _)) = next.filter(|&(_, w)| w > 2.0 * v) {
-        first = (at as f64 % (beat * fs)) as usize;
+    // after it stands twice as high, and so does the same side's next one,
+    // as no knock would, the track starts where that beat has the first.
+    let per = beat * fs;
+    let high = |a: f64, b: f64| argmax(x, a as usize, b as usize).filter(|&(_, w)| w > 2.0 * v);
+    if let Some((at, _)) = high(1.5 * per, 2.5 * per) {
+        let again = at as f64 + 2.0 * per;
+        if high(again - 0.05 * per, again + 0.05 * per).is_some() {
+            first = (at as f64 % per) as usize;
+        }
     }
     // Found peaks with the number of the beat each one is, and whether
     // later beats may be predicted from it (not from one found by the beat
@@ -3352,6 +3356,33 @@ mod tests {
         (120..3_900).step_by(100).for_each(|at| peak(at, 0.3));
         let (found, _) = track_peaks(&x, 1_000.0, 0.1, None, None);
         for at in ticks {
+            assert!(
+                found
+                    .iter()
+                    .any(|f| (1_000.0 * f.0 - at as f64).abs() < 2.0),
+                "no beat found at {at}: {found:?}"
+            );
+        }
+    }
+
+    /// A knock in the beat after the first beat and a half doesn't move the
+    /// start of a healthy watch's track: it doesn't come again two beats on
+    /// (Vernon 418 on #4314).
+    #[test]
+    fn a_knock_near_a_reads_start_does_not_start_the_track() {
+        let mut x = vec![0.0f32; 4_000];
+        let mut peak = |at: usize, height: f32| {
+            for (d, part) in [(-2, 0.3), (-1, 0.7), (0, 1.0), (1, 0.7), (2, 0.3)] {
+                x[at.checked_add_signed(d).unwrap()] = height * part;
+            }
+        };
+        let beats: Vec<usize> = (70..3_900).step_by(100).collect();
+        beats.iter().for_each(|&at| peak(at, 1.0));
+        // Faint noise halfway between the beats, and the knock there too.
+        (20..3_900).step_by(100).for_each(|at| peak(at, 0.3));
+        peak(220, 20.0);
+        let (found, _) = track_peaks(&x, 1_000.0, 0.1, None, None);
+        for at in beats {
             assert!(
                 found
                     .iter()
