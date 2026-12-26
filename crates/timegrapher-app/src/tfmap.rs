@@ -4,12 +4,14 @@
 //! was read for (a gap, a window with a missing reading, the wavelet's
 //! cone at a stretch's ends) is left empty: the card shows through.
 
+use crate::export;
 use crate::marks::{self, Rank};
 use crate::steady::{wheel_lines, Marks, Turn, WheelLine};
 use crate::strength;
 use crate::theme;
 use eframe::egui::{self, Color32, RichText, Vec2};
 use egui_plot::{LineStyle, Plot};
+use std::sync::Arc;
 use timegrapher_core::library::length_text;
 use timegrapher_core::steadiness::unit_after;
 use timegrapher_core::timefreq::{size_number, TimeFrequency};
@@ -160,7 +162,8 @@ pub fn draw(
     let Some(half) = row_half(m) else {
         return;
     };
-    // The picture, made again only when the map or its scale changes.
+    // The picture, made again only when the map or its scale changes, its
+    // cells kept for an SVG of the pane ([`export::with_cells`]).
     let key = egui::Id::new((id, "tf texture"));
     let stamp = (
         m.t_s.len(),
@@ -172,14 +175,22 @@ pub fn draw(
     let cached = ui.data(|d| d.get_temp::<(String, egui::TextureHandle)>(key));
     let tex = match cached {
         Some((s, t)) if s == format!("{stamp:?}") => t,
-        _ => {
-            let Some(img) = image(m, scale) else {
+        replaced => {
+            let Some(img) = image(m, scale).map(Arc::new) else {
                 return;
             };
-            let t = ui
-                .ctx()
-                .load_texture(format!("{key:?}"), img, egui::TextureOptions::NEAREST);
-            ui.data_mut(|d| d.insert_temp(key, (format!("{stamp:?}"), t.clone())));
+            let t = ui.ctx().load_texture(
+                format!("{key:?}"),
+                img.clone(),
+                egui::TextureOptions::NEAREST,
+            );
+            ui.data_mut(|d| {
+                if let Some((_, old)) = replaced {
+                    d.remove::<Arc<egui::ColorImage>>(export::picture_id(old.id()));
+                }
+                d.insert_temp(export::picture_id(t.id()), img);
+                d.insert_temp(key, (format!("{stamp:?}"), t.clone()));
+            });
             t
         }
     };
