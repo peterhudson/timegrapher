@@ -37,6 +37,9 @@ pub struct Calibres {
     /// The file as last read or saved here: a save writes only what has
     /// changed since (#4027).
     kept: UserCalibres,
+    /// The calibres as they were before another copy's changes were taken
+    /// in, until the takes open here have followed them (#4592).
+    pub before_others: Option<UserCalibres>,
     /// Where the user's additions are kept; `None` keeps them in memory
     /// (tests, or no settings folder).
     path: Option<PathBuf>,
@@ -389,6 +392,7 @@ impl Calibres {
         Calibres {
             user: UserCalibres::default(),
             kept: UserCalibres::default(),
+            before_others: None,
             path: None,
             blocked_load: None,
             pending_legacy: Vec::new(),
@@ -428,8 +432,17 @@ impl Calibres {
         }
         let path = self.path.as_deref().filter(|p| p.exists());
         if let Some(Ok(now)) = path.map(UserCalibres::load) {
-            self.user = self.user.over(&self.kept, now.clone());
+            self.now_with_others(self.user.over(&self.kept, now.clone()));
             self.kept = now;
+        }
+    }
+
+    /// The calibres are `all` now, another copy's changes among them: what
+    /// they were before is kept for the takes open here to follow.
+    fn now_with_others(&mut self, all: UserCalibres) {
+        let was = std::mem::replace(&mut self.user, all);
+        if was != self.user {
+            self.before_others.get_or_insert(was);
         }
     }
 
@@ -458,7 +471,8 @@ impl Calibres {
         let Some(p) = &self.path else { return false };
         match self.user.save_over(&self.kept, p) {
             Ok(all) => {
-                (self.kept, self.user) = (all.clone(), all);
+                self.kept = all.clone();
+                self.now_with_others(all);
                 self.pending_legacy.clear();
                 self.problem = None;
                 true

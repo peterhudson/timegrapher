@@ -823,6 +823,56 @@ impl TimegrapherApp {
         }
     }
 
+    /// Calibres changed in another copy of the app were taken in, on coming
+    /// back to the window or by a change made here: every bench read at the
+    /// old lift angle of its calibre follows it to the new one (#4592).
+    pub(super) fn follow_other_copies_lifts(&mut self) {
+        let Some(was) = self.cal.before_others.take() else {
+            return;
+        };
+        self.any_bench(|a| {
+            a.follow_calibre_lift(&was);
+            None::<()>
+        });
+    }
+
+    /// The calibre's lift angle now, put on this bench where it was read at
+    /// the one the calibre gave in `was`, or at an assumed one. A lift
+    /// picked by hand stays, and so does the session file's own, as it
+    /// would with the take opened again.
+    fn follow_calibre_lift(&mut self, was: &timegrapher_core::calibre_store::UserCalibres) {
+        let name = &self.bench.take.calibre;
+        let before = timegrapher_core::calibre_store::Catalog::new(was)
+            .find(name)
+            .and_then(|e| e.lift_angle_deg());
+        let Some(lift) = self.cal.lift(name).filter(|&l| Some(l) != before) else {
+            return;
+        };
+        let from_it = before.map_or(!self.lift_known(), |b| b == self.bench.take.lift_deg);
+        if from_it && !self.file_gives_lift() {
+            self.set_lift(lift);
+            self.bench.take.lift_context = (lift, true);
+        }
+    }
+
+    /// Whether the session file of this bench's take, opened or saved into,
+    /// gives a lift angle of its own that outranks its calibre's (core
+    /// `take::lift_setting`). One that names another calibre, or none, was
+    /// read at the calibre's.
+    fn file_gives_lift(&self) -> bool {
+        use timegrapher_core::take;
+        let path = (self.take_on_show())
+            .or_else(|| self.bench.take_not_read())
+            .or_else(|| self.take_held());
+        let file = path.and_then(|p| timegrapher_core::take_path::take_of(&p).ok()?);
+        file.is_some_and(|(m, _)| {
+            let named = m.calibre.as_deref().unwrap_or_default();
+            let cal = take::calibre_named(named, &self.cal.user);
+            self.cal.current_name(named) == self.bench.take.calibre
+                && take::lift_setting(None, Some(&m), cal.as_ref()).from == take::SettingFrom::Take
+        })
+    }
+
     /// How core reads a take opened with session file `m`: at the beat
     /// rate and lift angle on show (the session file's, or what Read Again
     /// was asked for, Auto too), whether that lift is known, and the escape teeth
