@@ -1045,7 +1045,8 @@ pub fn read_in(dir: &std::path::Path) -> Result<Option<Results>, String> {
 /// [`read_in`], its hours read again from the take's beats where the file
 /// keeps them from before #3430 ([`Results::hours_left_out`]), or where the
 /// take is read at another lift angle, for another escapement or with other
-/// masks now ([`Results::to_read_again`]), nothing written into the take. A take
+/// masks now ([`Results::to_read_again`]), or where its clock is known only
+/// since ([`Results::clock_since`]), nothing written into the take. A take
 /// that can't be opened leaves them out, and so does one with sound gone
 /// from before its last hour ([`Results::to_read_again`]).
 pub fn read_whole(dir: &std::path::Path) -> Result<Option<Results>, String> {
@@ -1065,9 +1066,12 @@ pub fn read_whole(dir: &std::path::Path) -> Result<Option<Results>, String> {
             .map(|e| dir.join(&e.file));
         let off = |d: &std::path::Path| crate::recorder::off_its_sound(d);
         let off = off(dir) || takes.any(|d| off(&d));
-        if r.to_read_again(own.as_ref(), off) {
+        let due = r.to_read_again(own.as_ref(), off);
+        if due || (r.on_card_clock() && !off) {
             if let Ok((_, ctx, log)) = crate::plan::run_down::whole_run(dir, &r.started_utc) {
-                r.read_hours_in(&ctx, &log);
+                if due || r.clock_since(ctx.clock.as_ref()) {
+                    r.read_hours_in(&ctx, &log);
+                }
             }
         }
     }
@@ -1342,6 +1346,20 @@ impl Results {
             self.read_at = self.read_at.take().filter(|_| off);
         }
         (other || self.hours_left_out()) && !off
+    }
+
+    /// Whether its hours were read on the sound card's own clock, no other
+    /// being known then: a short test's, saved before its take's clock log
+    /// was read (#4534).
+    pub fn on_card_clock(&self) -> bool {
+        let unknown = |h: &Hour| h.caveats.contains(&crate::measure::Caveat::ClockUnknown);
+        self.hours.iter().any(unknown)
+    }
+
+    /// Whether they were, and its take's `clock` corrects rates now: they are
+    /// to be read again, to be on the clock the take's readings are.
+    pub(crate) fn clock_since(&self, clock: Option<&crate::clock::ClockFit>) -> bool {
+        self.on_card_clock() && clock.is_some_and(crate::clock::ClockFit::corrects)
     }
 
     /// Leave its hours, read at `was`, out for good.

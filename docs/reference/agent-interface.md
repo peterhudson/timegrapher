@@ -559,8 +559,12 @@ the take's own, whatever `--lift` or `--calibre` gives. Where the file's were
 read at another, as after a move to another watch or a mask saved since, they
 are read again from the take, never written into it; where they can't be,
 `hours` is empty and `read_at` left out.
-With a sound file gone from the take's start or middle, its hours can't be read
-again: `hours` is empty, `read_at` still says what the file's were read at, and
+Hours the file keeps with the `clock_unknown` caveat are read again too, where
+the take has a clock its rates are corrected by, so they are on the clock its
+readings are on; where it has none, or with a sound file gone, they stay as the
+file has them.
+Hours read at another lift angle, escapement or masks can't be read again with a
+sound file gone from the take's start or middle: `hours` is empty, `read_at` still says what the file's were read at, and
 the text says so.
 A run turned through several positions (its `cycle`) has `hours_read`
 `whole_rounds`: each of its `hours[]` is the mean of its positions over

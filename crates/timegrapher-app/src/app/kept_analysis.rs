@@ -546,6 +546,21 @@ impl TimegrapherApp {
             t.saving = false;
             t.saved = Some(dir);
         }
+        // Read again while it was written: on its take's own clock (#4534).
+        self.reserve_write_owed();
+    }
+
+    /// The take being written, not said to be until `go` is let go.
+    #[cfg(test)]
+    pub(super) fn hold_kept_write(&mut self, go: std::sync::mpsc::Receiver<()>) {
+        let writing = self.bench.recording.kept_live.writing.as_mut();
+        let rx = &mut writing.expect("a take being written").0;
+        let (tx, held) = std::sync::mpsc::channel();
+        let written = std::mem::replace(rx, held);
+        std::thread::spawn(move || {
+            let _ = go.recv();
+            let _ = tx.send(written.recv().unwrap());
+        });
     }
 
     /// A failed write tried again at the next follow, as a minute on.
