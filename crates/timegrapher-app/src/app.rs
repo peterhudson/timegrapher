@@ -3783,3 +3783,7 @@ mod settings_tests;
 #[cfg(test)]
 #[path = "app_fit_tests.rs"]
 mod fit_tests;
+
+#[cfg(test)]
+#[path = "app_keyboard_tests.rs"]
+mod keyboard_tests;
