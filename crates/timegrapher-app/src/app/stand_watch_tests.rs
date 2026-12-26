@@ -165,13 +165,8 @@ fn a_stand_picked_while_listening_masks_nothing_heard_before() {
 /// so), though its stand is held and known.
 #[test]
 fn a_test_in_one_position_reads_no_stand() {
-    // The Power Reserve Test keeps its take in the Watches folder: one of
-    // its own, never the one in the home folder (#4533).
-    let watches = std::env::temp_dir().join(format!("otg-one-position-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&watches);
     for kind in [NewTake::Complication, NewTake::PowerReserve] {
         let (mut app, _log) = ready(kind, open_fakes);
-        app.use_library(Some(watches.clone()));
         app.bench.test.reserve_positions = RunDownPositions::Current;
         app.stands.lister = |ids| ids.iter().map(found).collect();
         app.list_stands();
@@ -181,7 +176,6 @@ fn a_test_in_one_position_reads_no_stand() {
         later(&mut app);
         assert_eq!(ASKED.with(|a| a.borrow().len()), 0, "{kind:?}");
     }
-    let _ = std::fs::remove_dir_all(&watches);
 }
 
 /// Norm 262 on #3658: a knock while nothing reads the stand, Set Up open on
