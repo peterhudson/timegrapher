@@ -152,7 +152,14 @@ test("hours off the scale have a bar and an arrow at the plot's edge, their coun
   assert.deepEqual(arrows, [[153, 163], [153, 163], [43, 33]], "one a stretch, pointing out");
   assert.ok(/<g clip-path="url\(#r-rate-clip\)">.*<path d="/.test(chart), "the line is cut at the plot's edge");
   const plain = context.stepChart(reserve.series[0], reserve.hours, "r-rate");
-  assert.ok(!plain.includes("clip-path") && !plain.includes('class="off"') && !plain.includes("pl-end"), plain);
+  assert.ok(!plain.includes('class="off"') && !plain.includes("pl-end"), plain);
+});
+
+test("a band wider than the scale is cut at the plot, with no hour off it", () => {
+  const steps = [{ ...step(3, "+3.0 s/d"), band: [-6, 12] }];
+  const chart = context.stepChart({ ...reserve.series[0], axis: [2, 8, 2], steps }, [{ hour: 0, span_h: 1, read: "90" }], "r-rate");
+  assert.match(chart, /<clipPath id="r-rate-clip"><rect x="52" y="27" width="[\d.]+" height="142"\/><\/clipPath>/);
+  assert.match(chart, /<g clip-path="url\(#r-rate-clip\)"><path class="band" [^>]*\/><path d="[^"]*"[^>]*\/><\/g>/);
 });
 
 test("a run through several positions says what its hours are the mean of", () => {

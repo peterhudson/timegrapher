@@ -1277,10 +1277,10 @@ function stepChart(s, hours, id) {
     const mid = (x0 + x1) / 2;
     hits += `<g class="lane" data-pos="h${i}" data-label="${esc(`${h.hour} h`)}" data-val="${esc(s.steps[i].text || "–")}"><rect class="hit" x="${x0}" y="${T}" width="${Math.max(1, x1 - x0)}" height="${plotH}"/><line class="ring" x1="${mid}" x2="${mid}" y1="${T}" y2="${T + plotH}"/></g>`;
   });
-  const inside = s.off_words ? ` clip-path="url(#${esc(id)}-clip)"` : "";
-  if (inside) g += `<defs><clipPath id="${esc(id)}-clip"><rect x="${L}" y="${T}" width="${plotW}" height="${plotH}"/></clipPath></defs>`;
+  // The line and the bands are cut at the plot, a line along its edge whole.
+  g += `<defs><clipPath id="${esc(id)}-clip"><rect x="${L}" y="${T - 1}" width="${plotW}" height="${plotH + 2}"/></clipPath></defs>`;
   const wash = (k, ink) => (bands[k] ? `<path class="band" d="${bands[k]}" fill="${ink}" fill-opacity="${BAND_FILL}"/>` : "");
-  g += `<g${inside}>${wash("line", color)}${wash("grey", "var(--text3)")}<path d="${d.trim()}" fill="none" stroke="${color}" stroke-width="2"/>${thin}</g>${offMarks(s, hours, sx, T, plotH, color)}${hits}`;
+  g += `<g clip-path="url(#${esc(id)}-clip)">${wash("line", color)}${wash("grey", "var(--text3)")}<path d="${d.trim()}" fill="none" stroke="${color}" stroke-width="2"/>${thin}</g>${offMarks(s, hours, sx, T, plotH, color)}${hits}`;
   return `<div class="chart pl" data-pl="${esc(id)}">${plHead(s.title, color, s.off_words)}<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(s.title)}">${g}</svg></div>`;
 }
 
