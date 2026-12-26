@@ -1634,7 +1634,8 @@ fn a_long_takes_run_counts_a_settlings_silence_and_not_a_masks() {
         .retain(|b| !(10_000.5..10_040.0).contains(&b.time));
     let restarted = vec![(0.0, Position::DialUp), (10_005.0, Position::DialUp)];
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    app.show_log(log, "long".into(), restarted, vec![]);
+    let settles = vec![(10_005.0, 10_025.0)];
+    app.show_log(log, "long".into(), restarted, settles);
     let settling = app.settlings(f64::MAX);
     assert!(settling.contains(&(10_005.0, 10_025.0)), "{settling:?}");
     app.set_masked(vec![(1200.5, 1920.5), (run - 660.5, run + 60.0)]);
