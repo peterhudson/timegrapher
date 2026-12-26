@@ -273,6 +273,28 @@ fn a_field_on_the_bench_and_in_the_watch_form_keeps_what_was_typed() {
     }
 }
 
+/// The Bench's Lift and Beat Rate while it listens.
+#[test]
+fn a_field_on_a_listening_bench_keeps_what_was_typed() {
+    let dir = std::env::temp_dir().join(format!("otg-typed-live-{}", std::process::id()));
+    let kept = std::cell::RefCell::new(Vec::new());
+    let live = || {
+        let mut app = super::tests::synthetic(20.0, 0.0);
+        app.bench.session.listen();
+        kept.borrow_mut()
+            .push(super::tests::queued_capture(&mut app, &dir));
+        let w = Window::new(app);
+        assert!(w.app.bench.recording.capture.is_some());
+        w
+    };
+    for (i, typed) in [(0, "44"), (1, "20000")] {
+        kept_as_by_return(&live, (i, typed), "a click in the next field", |w| {
+            w.click_field(i + 1);
+        });
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Typed on one station, then another station's tab clicked: it is the
 /// first station's, and the other keeps its own.
 #[test]
