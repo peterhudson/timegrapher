@@ -424,10 +424,10 @@ fn sides_that_straddle_the_short_reach_are_both_read() {
 }
 
 /// A beat that unlocks 10 ms before the drop and has a louder impulse at 7,
-/// and on side `on` a faint sound `level` high from 12.6 ms up to its
-/// unlock (#4527).
+/// with a dip to 0.55 of the unlock between them, and on side `on` a faint
+/// sound `level` high from 12.6 ms up to its unlock (#4527).
 fn faint_first(side: usize, on: usize, level: f32) -> Vec<Sound> {
-    let mut s = vec![sound(10.0, 0.28), sound(7.0, 0.5)];
+    let mut s = vec![sound(10.0, 0.28), (0.0097, 0.007, 0.16), sound(7.0, 0.5)];
     if side == on {
         s.insert(0, (0.0126, 0.01, level));
     }
@@ -435,9 +435,10 @@ fn faint_first(side: usize, on: usize, level: f32) -> Vec<Sound> {
 }
 
 /// #4527: a faint sound 2.6 ms before one side's unlock, a ninth to a
-/// fifth as loud, was read as that unlock, so nearly every window was withheld and the
-/// Tick Tock Profile marked it. Both sides show an unlock 10 ms before the
-/// drop and a louder impulse after it, so the unlock is read.
+/// fifth as loud, was read as that unlock, so nearly every window was
+/// withheld and the Tick Tock Profile marked it. Both sides show an unlock
+/// 10 ms before the drop and a louder impulse after it, so the unlock is
+/// read.
 #[test]
 fn a_faint_sound_before_an_unlock_with_its_impulse_is_read_past() {
     for (on, level) in [0, 1]
@@ -476,7 +477,7 @@ fn a_faint_sound_before_an_unlock_with_its_impulse_is_read_past() {
 }
 
 /// Where the evidence for that is short, neither side is given, as before:
-/// the other side has no louder impulse after what it read; what is read
+/// one side, either one, has no louder impulse after its unlock; what is read
 /// next on the longer side is not where the other side unlocks.
 #[test]
 fn a_faint_sound_is_not_read_past_without_the_evidence() {
@@ -487,6 +488,10 @@ fn a_faint_sound_is_not_read_past_without_the_evidence() {
     ];
     for (long, short) in [
         (faint_first(0, 0, 0.045), vec![sound(10.0, 0.28)]),
+        (
+            vec![(0.0126, 0.01, 0.045), sound(10.0, 0.28)],
+            faint_first(1, 0, 0.045),
+        ),
         (
             vec![
                 (0.014, 0.0134, 0.045),
@@ -501,8 +506,19 @@ fn a_faint_sound_is_not_read_past_without_the_evidence() {
         // is the impulse (Norm 262's ruling, which holds the 0.75).
         ([vec![sound(10.0, 0.05)], impulse.clone()].concat(), impulse),
     ] {
-        let w = windows(4528, |side, _| [&long, &short][side].clone());
-        w.iter().for_each(both_withheld);
+        let sounds = |side: usize, _| [&long, &short][side].clone();
+        windows(4528, sounds).iter().for_each(both_withheld);
+        let (env, beats) = watch(4528, sounds);
+        let (cfg, w) = (AmplitudeConfig::default(), UnlockWindow::long(OSC_S));
+        let side = |even| trimmed_template_from(&env, FS, &good_side_times(&beats, even), w.pre_s);
+        let sides = [side(true), side(false)];
+        let shares = onset_shares(
+            sides.each_ref().map(Option::as_deref),
+            FS,
+            w.origin(FS),
+            &cfg,
+        );
+        assert_eq!(shares, [cfg.onset_fraction; 2]);
     }
 }
 
@@ -514,7 +530,7 @@ fn a_window_without_an_unlock_gives_neither_side_in_a_chunk_read_past_one() {
     let w = windows(4530, |side, window| {
         let mut s = faint_first(side, 0, 0.045);
         if side == 1 && window == 5 {
-            s.remove(0);
+            s.drain(..2);
         }
         s
     });
