@@ -1017,6 +1017,8 @@ fn a_short_stop_over_every_second_beat_says_under_10_s() {
             let note = app.strip_note_shown(false, &[], false, app.strip_end_s());
             let none = (what == "silence").then(|| "No Beats Heard.".to_string());
             assert_eq!(note, none, "{bph}: {what}");
+            let behind = app.rate_beats_behind(app.card_reading().as_ref());
+            assert_eq!(behind, "", "{bph}: {what}");
             audio.samples.fill(0.0);
         }
     }
