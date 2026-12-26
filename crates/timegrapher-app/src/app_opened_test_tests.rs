@@ -759,6 +759,61 @@ fn a_test_stopped_in_its_first_settle_says_so_on_the_cards() {
     }
 }
 
+/// Listen after a test stopped in its first settle carries the same take
+/// on: opened, only the test's own settling is one, and what was heard
+/// since is read as after Stop (Norm 262 on #4415).
+#[test]
+fn a_take_carried_on_after_its_test_reads_what_came_since() {
+    let base = std::env::temp_dir().join(format!("otg-carried-on-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.take.bph = Some(28800);
+    app.reset_session(48000, "test".into());
+    app.change_position(Position::DialUp);
+    app.bench.session.set_settle_s(20.0);
+    app.bench.session.listen();
+    let info = app.info("test", 48000, 16);
+    app.bench.session.recorder = Some(Recorder::start(&base.join("kept"), info).unwrap());
+    let mut test = guided::Test::new().timed(20.0, 60.0);
+    test.tick(0.0);
+    app.bench.test.guided = Some(test);
+    let cfg = SynthConfig {
+        duration_s: 74.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 5.0);
+    let began = std::time::SystemTime::now();
+    for (s, samples) in (1..).zip(audio.samples.chunks(48000)) {
+        let block = timegrapher_core::capture::Block {
+            samples: samples.to_vec(),
+            at: began + std::time::Duration::from_secs(s),
+        };
+        let recorder = app.bench.session.recorder.as_mut().unwrap();
+        recorder.write(&block).unwrap();
+        app.bench.recording.live.as_mut().unwrap().push(samples);
+        if s < 14 {
+            app.bench.test.guided.as_mut().unwrap().tick(s as f64);
+        } else if s == 14 {
+            app.stop_test();
+            app.bench.session.listen();
+        }
+    }
+    app.stop();
+    app.save_into(&base.join("saved"));
+    app.wait_for_save();
+    let saved = app.bench.session.saved_to().expect("saved").to_path_buf();
+    let opened = reopened(&saved);
+    let _ = std::fs::remove_dir_all(&base);
+    for (when, app) in [("after Stop", app), ("opened", opened)] {
+        let settling = (app.bench.test.guided_unused.iter()).map(|u| (u.0, u.1));
+        assert_eq!(settling.collect::<Vec<_>>(), [(0.0, 14.0)], "{when}");
+        let r = app.card_reading().expect(when);
+        let rate = r.rate_s_per_day.map(f64::round);
+        assert_eq!(rate, Some(5.0), "{when}");
+        assert_eq!(app.waiting(Some(&r)).map(|w| w.0), None, "{when}");
+    }
+}
+
 /// An opened test's files are named by its take, whose name starts with
 /// when it began, not by when they are saved (#3908).
 #[test]

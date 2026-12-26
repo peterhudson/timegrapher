@@ -37,6 +37,11 @@ pub const FORMAT: &str = "timegrapher.test-marks/1";
 /// away and back can differ in its last bits, far under a sample.
 const SAME_TIME_S: f64 = 1e-6;
 
+/// Seconds of sound a take can hold past what its test had heard at Stop.
+/// Under this it gives no reading of its own; more is sound heard since, as
+/// Listen carries the same take on (Norm 262 on #4415).
+const UNHEARD_AT_STOP_S: f64 = 1.0;
+
 /// Whether `now` is another time than `was` ([`SAME_TIME_S`]).
 fn moved(was: f64, now: f64) -> bool {
     (was - now).abs() > SAME_TIME_S
@@ -185,11 +190,16 @@ impl TestMarks {
     /// What the test marked last, run to the end of the take's sound,
     /// `end_s`: the test ends with its sound, but the file can hold a last
     /// moment of it the test hadn't heard yet at Stop (#4406). A test that
-    /// ended measuring marks nothing after it, so nothing is run on.
+    /// ended measuring marks nothing after it, so nothing is run on, nor
+    /// over sound heard after the test ([`UNHEARD_AT_STOP_S`]).
     pub fn run_to(&mut self, end_s: f64) {
         let ends = self.marks.iter().map(|m| m.end_s);
         let last = ends.fold(f64::NEG_INFINITY, f64::max);
-        if last >= end_s || self.measured.iter().any(|m| m.1 >= last) {
+        let unheard = end_s - last;
+        if unheard <= 0.0
+            || unheard > UNHEARD_AT_STOP_S
+            || self.measured.iter().any(|m| m.1 >= last)
+        {
             return;
         }
         // A pause in a settling ends with it: both run on.
@@ -351,8 +361,8 @@ mod tests {
     }
 
     /// Only what the test marked last runs on to the sound's end, a pause
-    /// in it too; not past a position measured last, nor back to a shorter
-    /// sound (#4406).
+    /// in it too; not past a position measured last, back to a shorter sound,
+    /// or over a take carried on since (#4406).
     #[test]
     fn the_last_mark_runs_to_the_sounds_end() {
         use Mark::{NotUsed, Settling};
@@ -369,7 +379,10 @@ mod tests {
         let first = (0.0, 5.0, Settling);
         let stopped = [first, (30.0, 33.0, Settling), (32.0, 33.0, NotUsed)];
         assert_eq!(ran(&stopped, 33.067), [5.0, 33.067, 33.067]);
-        assert_eq!(ran(&stopped, 32.5), [5.0, 33.0, 33.0]);
+        assert_eq!(ran(&stopped, 33.9), [5.0, 33.9, 33.9]);
+        for end in [32.5, 34.1, 93.0] {
+            assert_eq!(ran(&stopped, end), [5.0, 33.0, 33.0], "{end}");
+        }
         assert_eq!(ran(&[first], 25.067), [5.0]);
     }
 
