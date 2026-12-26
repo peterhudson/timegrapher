@@ -687,7 +687,8 @@ under it its calibre, beat rate, lift angle and added fields, with
   "the mean of 5 of the 6 positions measured" where one gave no reading),
   worked out again from the take, blank meanwhile, where the take is read
   at another lift angle, beat rate or escapement now than the test's results
-  were, with other masks (#4223), or with a change of position dragged since (#4273), as
+  were, with other masks (#4223), or with a change of position dragged since (#4273), or where they
+  say `listened: true` (#4490), as
   after a move to another watch (`positions-test.json` stays as it was),
   and a Power Reserve Test's shows its run time as its Length and a dim
   "—" for the figures, which are hour by hour in the take ("open it", the
@@ -1651,8 +1652,9 @@ test's results as `positions-test.json` too, with `wind_h` and `against`
 (below), so the take opens on This Test, N h After Full Wind, the
 Full Wind Against N Hours table and the Full Wind table again (with no
 Remove, as nothing is loaded), built from the saved figures alone, and Watches lists it as a Positions Test (#1347). Moved to a watch
-with another lift angle or beat rate, or saved with other masks (#4223) or
-a change of position dragged (#4273), its own figures are worked out again
+with another lift angle, beat rate or escapement, or saved with other masks (#4223) or
+a change of position dragged (#4273), or closed before its saved take was
+analysed again (`listened: true`, #4490), its own figures are worked out again
 from the take first, the pane saying "Reading the take…" (#3696), a
 position with under 10 s left having none; the
 full-wind test's stay as they were. Compare With
@@ -1683,7 +1685,10 @@ A 24 hours after test's file adds `wind_h` (the hours since the
 full-wind test began, to a tenth) and `against` (the full-wind test's
 results it was set against, in this same form); a full-wind test's file
 has neither. `listened: true` is there only when the figures are the ones
-heard while listening, not the saved take's (below).
+heard while listening, not the saved take's (below): they can be from
+before the settings saved beside them, so the app reads the test again
+from the take when it is opened, listed in Watches or picked in Compare
+With (#4490).
 
 **A test's saved take.** When a finished guided test's take is saved
 (not a take recording into its folder as it goes), the app analyses the
