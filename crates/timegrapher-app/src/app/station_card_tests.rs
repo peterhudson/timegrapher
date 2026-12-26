@@ -2167,6 +2167,19 @@ mod alike {
                 assert!(with.contains(other), "{with}");
             }
         }
+        // The first one's card gone, and it back in its port as another.
+        app.inputs_listed(plugged(&[1, 2]));
+        let id = Some("alsa:hw:CARD=3,DEV=0".to_string());
+        PLUGGED_IN.set(plugged(&[4, 2, 3, 1]).split_off(1));
+        PORTS.with_borrow_mut(|p| drop(p.remove(0)));
+        app.resume_microphone();
+        let (mut capture, _tx) = quiet_input(&dir.join("back"));
+        capture.device_id.clone_from(&id);
+        capture.label = first.into();
+        app.opened_with(capture);
+        assert!(app.running(), "{:?}", app.message);
+        assert_eq!(app.bench.recording.device, id);
+        assert_eq!(app.station_kept(0).unwrap().map(|c| c.ppm), Some(60.0));
         crate::app::recording::opening::HOLD_OPEN.with(|h| h.set(false));
         app.stop();
         let _ = std::fs::remove_dir_all(dir);

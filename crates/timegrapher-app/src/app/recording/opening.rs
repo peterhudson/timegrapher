@@ -348,13 +348,21 @@ impl TimegrapherApp {
 
     /// The paused session carried on with `c`, just opened as `device`.
     fn resumed(&mut self, c: Capture, device: Option<&str>) {
-        let shown = self.device_label(&c, device);
+        let mut shown = self.device_label(&c, device);
         let input = clockstore::InputId {
             id: c.device_id.clone(),
             port: None,
             name: c.label.clone(),
         };
-        if let Some(why) = self.resume_refusal(&input, &shown, c.sample_rate) {
+        let mut refused = self.resume_refusal(&input, &shown, c.sample_rate);
+        // Swapped or moved since the inputs were listed, perhaps: listed
+        // again, each is known by the name it has now (#4500).
+        if let Some(devices) = refused.as_ref().and_then(|_| inputs::list().ok()) {
+            self.follow_inputs(devices);
+            shown = self.device_label(&c, self.bench.recording.device.as_deref());
+            refused = self.resume_refusal(&input, &shown, c.sample_rate);
+        }
+        if let Some(why) = refused {
             return self.error(why);
         }
         let paused = match self.bench.session.resume(&c.label) {
