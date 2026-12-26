@@ -1527,7 +1527,8 @@ fn a_pick_on_one_take_of_a_session_shows_on_its_other_tabs() {
                 .map(|a| (a * 1e6).round()),
         )
     };
-    let picks: [(&str, fn(&mut TimegrapherApp)); 5] = [
+    type Pick = (&'static str, fn(&mut TimegrapherApp));
+    let picks: [Pick; 5] = [
         ("lift", |a| a.pick_lift(44.0)),
         ("beat rate", |a| a.pick_bph(Some(21_600))),
         ("Auto", |a| a.pick_bph(None)),
