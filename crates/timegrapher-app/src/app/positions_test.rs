@@ -407,7 +407,11 @@ impl TimegrapherApp {
         self.bench.results.bg.results_on_auto = false;
         if self.bench.test.guided_saved.is_some() && results_again::outdated(dir) {
             self.bench.test.guided_saved = None;
-            self.read_results_again(dir, None);
+            // At what is on show for an opened take: a beat rate or Auto
+            // just picked is written to the take only after this starts.
+            let opened = !self.bench.keeping.opened_path.is_empty();
+            let at = opened.then(|| self.at_on_show());
+            self.read_results_again(dir, at);
         }
     }
 
