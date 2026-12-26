@@ -775,7 +775,8 @@ that sets a beat rate is read at that rate from then on, and a take kept
 as its analysis alone keeps what it was measured with. A take begun with
 no watch, and with no `wind_h`, gets its hours since the watch's full wind,
 where that came before the take, and lets go of them when it is moved
-out of that watch. `note` writes
+out of that watch; if that watch was wound again in between, they no
+longer match and stay. `note` writes
 TEXT as the take's note (its `path` from `show`), the top-level `notes`
 of its `session.toml`, the rest of the file kept, as the app's Note…
 does (core `take_note::set_take_notes`); with no TEXT, or one of only

@@ -1558,3 +1558,55 @@ fn a_take_moved_to_the_right_watch_has_that_ones_wind() {
         let _ = std::fs::remove_dir_all(&base);
     }
 }
+
+/// A take begun on a watch, or given its wind by hand, keeps that wind on the
+/// Bench and in its file when it moves on (Vernon 412 on #4321).
+#[test]
+fn a_take_moved_keeps_a_wind_that_isnt_the_watchs() {
+    for own_watch in [true, false] {
+        let (mut app, base) = with_watch(&format!("4321-own-{own_watch}"), "Pepsi");
+        app.set_wound(Some(guided::unix_now() - 5.0 * 3600.0));
+        let first = app.open_watch().unwrap().watch.id.clone();
+        let Ok(Some(lib)) = &mut app.library else {
+            panic!("no library")
+        };
+        lib.add(&library::Watch::new("Diver")).unwrap();
+        let next = lib.find("Diver").unwrap().watch.id.clone();
+        wind_watch(&mut app, &next, guided::unix_now() - 3.0 * 3600.0);
+        if own_watch {
+            app.pick_with_wind(&first);
+        } else {
+            app.pick_unsorted();
+            app.set_wound(Some(guided::unix_now() - 2.0 * 3600.0));
+        }
+        let want = Some(if own_watch { 5.0 } else { 2.0 });
+        begin_take(&mut app, &base.join("live"));
+        let _tx = queued_capture(&mut app, &base);
+        app.stop_listening();
+        app.save_again();
+        app.wait_for_save();
+        let ways: &[&str] = if own_watch {
+            &[&next]
+        } else {
+            &[&first, &next]
+        };
+        for id in ways {
+            let from = app.bench.session.saved_to().expect("saved").to_path_buf();
+            app.move_take(&from, id);
+            // It moves once it is saved and its figures are read.
+            let began = Instant::now();
+            while app.bench.session.saved_to() == Some(&from) {
+                assert!(began.elapsed().as_secs() < 60, "{:?}", app.message);
+                app.poll();
+                app.move_when_read();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(app.take_wind_h(), want, "{own_watch}: {:?}", app.message);
+            let now = app.bench.session.saved_to().expect("moved").to_path_buf();
+            let (m, _) = read_manifest(&now).unwrap().unwrap();
+            assert_eq!(full_wind::take_wind_h(&m), want, "{own_watch}");
+        }
+        app.bench.session.discard_recording();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
