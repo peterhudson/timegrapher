@@ -39,6 +39,15 @@ detect, and adds a sentence for the others:
 | a period search line faster than the readings | the period, the wheel whose turn it matches, the size, a sine's peak to peak, and that the readings are too coarse to show it, e.g. "the beat timing repeats every 5.0 s, the escape wheel's period, 0.240 ms sine peak to peak; 10 s readings are too coarse to show it". The "none of these" and correlation headlines carry it in place of "no cycle"; the cycle, two levels, level change and trend headlines add it as a sentence of its own ("The beat timing also repeats every 5.0 s, …" beside a slower cycle). For the rate a line under 30 s is the beat timing's swing in ms, and a slower one (with `--reading 20` or longer) the rate's swing in s/d; "faster than the readings" means under three of the readings cycles are looked for in: the 2 s windows for the amplitude and beat error, the readings for the rate |
 | too few readings | N readings over N s, then only what is still missing: at least 30 readings, or readings covering at least 2 min (gaps counted; it binds only for readings under 4 s), or both |
 
+When the amplitude swings at the period of the rate's cycle, the cycle is
+followed by "The amplitude swings at the same period, and that moves the
+beats, so some or all of this may not be the rate." (#4425): a change of
+amplitude moves the drop, which the rate is read from. The periods the
+amplitude has are its own cycle's, the shorter cycle's inside that and its
+period search's lines; one is the same where the two frequencies are under
+1 / the readings' span apart. It is not said of a rate period that is only
+listed.
+
 After these, the headline names the period search's lines it has not
 named yet, as a last sentence: "The amplitude's period search also finds
 45 s (7.4° sine peak to peak)." Only the search's strongest line has a size,

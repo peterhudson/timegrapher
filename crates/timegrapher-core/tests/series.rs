@@ -7,6 +7,7 @@ use timegrapher_core::longrun::{self, LongReport};
 use timegrapher_core::longterm::LongConfig;
 use timegrapher_core::measure::Caveat;
 use timegrapher_core::periodicity::standard_wheels;
+use timegrapher_core::scenarios;
 use timegrapher_core::steadiness::{self, Config, Report, SeriesKind};
 use timegrapher_core::stream::{analyze_file, BeatLog, StreamConfig};
 use timegrapher_core::synth::{generate, SynthConfig};
@@ -358,4 +359,51 @@ fn a_take_over_several_positions_says_so_with_the_amplitude_slopes() {
     for (with, without) in heads(&r).iter().zip(heads(&plain)) {
         assert_eq!(*with, format!("{without} {said}"));
     }
+}
+
+/// Through the whole check, 40 minutes whose rate swings every 60 s: the
+/// amplitude's second cycle, behind a larger and slower one, brings the
+/// caution where it has the rate's period and not a little over one
+/// resolution away, and a steady amplitude brings it by chance on one noise
+/// seed of 20 at most (Norm on #4425).
+#[test]
+fn only_an_amplitude_that_swings_with_the_rate_brings_the_caution() {
+    const SPAN_S: f64 = 2400.0;
+    let sine = |size: f64, period_s: f64, t: f64| {
+        0.5 * size * (std::f64::consts::TAU * t / period_s).sin()
+    };
+    let checked = |swings: Vec<(f64, f64)>, seed: u64| {
+        let s = scenarios::Scenario {
+            name: "swings",
+            summary: "",
+            expect: "",
+            finds: &[],
+            duration_s: SPAN_S,
+            rate: Box::new(move |t| 5.0 + sine(4.0, 60.0, t)),
+            amplitude: Box::new(move |t| {
+                270.0 + swings.iter().map(|&(a, p)| sine(a, p, t)).sum::<f64>()
+            }),
+            beat_error: Box::new(|_| 0.4),
+        };
+        let log = scenarios::beat_log(&s, seed);
+        let lc = LongConfig::default();
+        let long = longrun::analyse(&log, None, &lc);
+        let mut series = steadiness::check(&log, None, &long, &lc, &Config::default()).series;
+        let amplitude = series.remove(1);
+        let rate = series.remove(0);
+        let own = rate.cycle.as_ref().unwrap().period_s;
+        assert!((own - 60.0).abs() < 1.0, "{}", rate.headline);
+        (rate.headline.contains("The amplitude swings"), amplitude)
+    };
+    // 1/60 and 1.3 resolutions more is 1/58.12.
+    for (second_s, says) in [(60.0, true), (58.12, false)] {
+        let (said, amplitude) = checked(vec![(12.0, 260.0), (5.0, second_s)], 1);
+        let named = amplitude.cycle.as_ref().unwrap().period_s;
+        assert!((named - 260.0).abs() < 10.0, "{}", amplitude.headline);
+        let second = amplitude.period.as_ref().unwrap().period_s;
+        assert!((second - second_s).abs() < 0.5, "{}", amplitude.headline);
+        assert_eq!(said, says, "{second_s} s: {}", amplitude.headline);
+    }
+    let by_chance = (0..20).filter(|&seed| checked(vec![], seed).0).count();
+    assert!(by_chance <= 1, "{by_chance} of 20");
 }

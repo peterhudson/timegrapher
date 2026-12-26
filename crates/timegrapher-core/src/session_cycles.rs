@@ -39,6 +39,9 @@ pub struct Cycle {
     /// ([`crate::longterm::Component::harmonic_of`]): this one is a
     /// harmonic of that cycle, not a cycle of its own.
     pub harmonic_of: Option<crate::longterm::Harmonic>,
+    /// [`amplitude_swings_too`], on a rate cycle it is said of.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<&'static str>,
 }
 
 impl Cycle {
@@ -141,21 +144,30 @@ pub fn long_timing_swing_note(r: &LongReport) -> Option<String> {
         .then(timing_swing_text)
 }
 
-/// Said of a rate cycle of `long`'s where the amplitude has a cycle of the
-/// same period, within one resolution of the search (1/span,
-/// [`crate::longterm::harmonic_offset`]): a swing of amplitude moves the drop, so the beats' timing swings with it though
-/// the watch's rate need not (Norm on #4396).
+/// Said of a rate cycle where the amplitude has a cycle of the same period,
+/// their frequencies under one resolution apart
+/// ([`crate::longterm::harmonic_offset`]): a swing of amplitude moves the
+/// drop, so the beats' timing swings with it though the watch's rate need
+/// not (Norm on #4396 and #4425).
+pub(crate) fn same_period_note(
+    rate_period_s: f64,
+    resolution_s: f64,
+    amplitude_periods_s: impl IntoIterator<Item = f64>,
+) -> Option<&'static str> {
+    amplitude_periods_s
+        .into_iter()
+        .any(|a| crate::longterm::harmonic_offset(rate_period_s, resolution_s, 1, a) < 1.0)
+        .then_some("The amplitude swings at the same period, and that moves the beats, so some or all of this may not be the rate.")
+}
+
+/// [`same_period_note`] of a rate cycle of `long`'s, against the amplitude's
+/// cycles there.
 pub fn amplitude_swings_too(
     r: &LongReport,
     rate: &crate::longterm::Component,
 ) -> Option<&'static str> {
-    r.amplitude
-        .components
-        .iter()
-        .any(|a| {
-            crate::longterm::harmonic_offset(rate.period_s, rate.resolution_s, 1, a.period_s) < 1.0
-        })
-        .then_some("The amplitude swings at the same period, and that moves the beats, so some or all of this may not be the rate.")
+    let amplitude = r.amplitude.components.iter().map(|a| a.period_s);
+    same_period_note(rate.period_s, rate.resolution_s, amplitude)
 }
 
 /// The cycle of `r` a cycle core marks as a harmonic of is reported with,
@@ -213,6 +225,7 @@ pub fn cycles(r: &LongReport, wheels: &[Wheel]) -> Vec<Cycle> {
         nearest_wheel: c.component.nearest_wheel.clone(),
         fraction_of: fraction(&c.component),
         harmonic_of: c.component.harmonic_of,
+        note: amplitude_swings_too(r, &c.component),
     });
     let amp = r.amplitude.components.iter().map(|c| Cycle {
         series: "amplitude",
@@ -226,6 +239,7 @@ pub fn cycles(r: &LongReport, wheels: &[Wheel]) -> Vec<Cycle> {
         nearest_wheel: c.nearest_wheel.clone(),
         fraction_of: fraction(c),
         harmonic_of: c.harmonic_of,
+        note: None,
     });
     rate.chain(amp).collect()
 }

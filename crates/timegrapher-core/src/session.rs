@@ -1727,6 +1727,7 @@ pub fn fixed_clock(ppm: f64, duration_s: f64) -> Option<ClockFit> {
 
 #[path = "session_cycles.rs"]
 mod session_cycles;
+pub(crate) use session_cycles::same_period_note;
 #[cfg(test)]
 pub(crate) use session_cycles::wheel_fraction;
 pub use session_cycles::{
@@ -2494,6 +2495,10 @@ fn findings(readings: &[Reading]) -> Vec<Finding> {
                     "; at 1/{} of the {:.2} s {} cycle, a {than} line",
                     h.n, w.period_s, w.series
                 );
+            }
+            // A sentence of its own, last in the evidence.
+            if let Some(note) = c.note {
+                harmonics += &format!(". {note}");
             }
             match &c.wheel {
                 Some(w) => push(

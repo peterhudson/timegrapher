@@ -1187,6 +1187,9 @@ struct SlimComponent {
     size_unit: &'static str,
     wheel: Option<String>,
     nearest_wheel: Option<(String, f64)>,
+    /// Rate only: [`session::amplitude_swings_too`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note: Option<&'static str>,
 }
 
 fn slim(
@@ -1208,6 +1211,7 @@ fn slim(
         size_unit,
         wheel: c.wheel.clone(),
         nearest_wheel: c.nearest_wheel.clone(),
+        note: None,
     }
 }
 
@@ -1234,8 +1238,9 @@ impl<'a> From<&'a LongReport> for Summary<'a> {
             rate_periods: r
                 .rate_components
                 .iter()
-                .map(|c| {
-                    slim(
+                .map(|c| SlimComponent {
+                    note: session::amplitude_swings_too(r, &c.component),
+                    ..slim(
                         &c.component,
                         c.rate_swing_s_per_day,
                         Some(c.timing_swing_ms),

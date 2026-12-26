@@ -1482,6 +1482,7 @@ mod tests {
             nearest_wheel: None,
             fraction_of: None,
             harmonic_of: None,
+            note: None,
         };
         let mut r = reading(None, Position::CH);
         r.cycles = vec![
@@ -1519,6 +1520,7 @@ mod tests {
             nearest_wheel: None,
             fraction_of: None,
             harmonic_of: None,
+            note: None,
         };
         let mut r = reading(None, Position::CH);
         r.cycles = vec![cycle("rate", "ms"), cycle("amplitude", "deg")];
@@ -1562,6 +1564,7 @@ mod tests {
             nearest_wheel: None,
             fraction_of: None,
             harmonic_of: None,
+            note: None,
         }];
         let html = render(vec![r]);
         assert!(html.contains(r#"<td class="num">30%</td>"#), "{html}");
