@@ -214,8 +214,8 @@ impl Library {
     /// Finish adding the take planned in `plan`, copied as `copied` says
     /// ([`copy_add`]): a move's original deleted, and the library read
     /// again. `Ok((folder, Some(why)))` when it is in the watch but some of
-    /// the original couldn't be deleted, or the original isn't as it was
-    /// copied, so it stays. Both are looked at just before (#4493): with the
+    /// the original couldn't be deleted, or the original isn't the
+    /// same as its copy, so it stays. Both are looked at just before (#4493): with the
     /// copy gone, that is the error and the original stays.
     pub fn finish_add(
         &mut self,
@@ -238,8 +238,8 @@ impl Library {
             ));
         } else if held(&plan.from) != held(&to) {
             Some(format!(
-                "The take is in the watch, but {} changed while it was copied, so it was left \
-                 where it is",
+                "The take is in the watch, but {} isn't the same as its copy there, so it was \
+                 left where it is",
                 plan.from.display()
             ))
         } else {

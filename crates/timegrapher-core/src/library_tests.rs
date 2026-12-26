@@ -3252,7 +3252,7 @@ fn a_moved_takes_original_goes_only_while_its_copy_holds_it() {
     let (at, left) = lib.finish_add(&plan, Ok(to.clone())).unwrap();
     assert_eq!(at, to);
     let left = left.expect("said");
-    assert!(left.contains("changed while it was copied"), "{left}");
+    assert!(left.contains("isn't the same as its copy"), "{left}");
     assert!(
         outside.join("take_part01-002.flac").is_file(),
         "never copied"
