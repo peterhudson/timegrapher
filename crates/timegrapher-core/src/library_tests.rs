@@ -1835,6 +1835,63 @@ fn a_copy_first_seen_with_its_original_leaves_it_the_id() {
     }
 }
 
+/// A watch's folder without its `watch.toml`, and a take's without its
+/// session files, are named with what can't be read, not left out without
+/// a word (#4432). A folder with nothing in it is passed over, and so are
+/// Unsorted, which has no `watch.toml`, and a session being recorded, whose
+/// `session.toml` is written as it ends.
+#[test]
+fn a_folder_without_its_file_is_listed_as_unreadable() {
+    let root = scratch("missing-files");
+    let mut lib = Library::create(&root).unwrap();
+    let wav = [("audio-001.wav", "DU")];
+    let add = |lib: &mut Library, name: &str| lib.add(&Watch::new(name)).unwrap();
+    let pepsi = add(&mut lib, "Pepsi");
+    let pictured = add(&mut lib, "Pictured");
+    let empty = add(&mut lib, "Empty");
+    let good = add(&mut lib, "Seiko").join(TAKES);
+    let at = "2026-10-20T17:00:00Z";
+    take(&pepsi.join(TAKES).join("one"), &wav, 1, at);
+    fs::write(pictured.join(PHOTOS).join("dial.jpg"), b"jpeg").unwrap();
+    for w in [&pepsi, &pictured, &empty] {
+        fs::remove_file(w.join(WATCH_FILE)).unwrap();
+    }
+    let bare = good.join("bare");
+    take(&bare, &wav, 1, at);
+    for f in [take::MANIFEST, take::RECORD] {
+        fs::remove_file(bare.join(f)).unwrap();
+    }
+    // As `timegrapher record` leaves a session it was stopped in.
+    let session = good.join("session");
+    take(&session.join("DU"), &wav, 1, at);
+    fs::create_dir_all(good.join("nothing")).unwrap();
+    take(&good.join("whole"), &wav, 1, at);
+    take(&root.join(UNSORTED).join(TAKES).join("t"), &wav, 1, at);
+    // One recorded now: the recorder holds the lock beside its folder.
+    take(&good.join("now").join("DU"), &wav, 1, at);
+    let lock = fs::File::create(good.join("now").join("DU.lock")).unwrap();
+    lock.try_lock().unwrap();
+    lib.scan();
+    let mut found: Vec<_> = lib.unreadable.iter().map(|u| (&*u.name, &*u.why)).collect();
+    found.sort_unstable();
+    let gone = |d: &Path, f: &str| format!("{}: the file is missing", d.join(f).display());
+    let want = [
+        ("Pepsi", &*gone(&pepsi, WATCH_FILE)),
+        ("Pictured", &*gone(&pictured, WATCH_FILE)),
+        ("Seiko, bare", &*gone(&bare, take::MANIFEST)),
+        ("Seiko, session", &*gone(&session, take::MANIFEST)),
+    ];
+    assert_eq!(found, want);
+    assert_eq!(lib.watches.len(), 1);
+    assert_eq!(lib.watches[0].takes.len(), 1);
+    assert_eq!(lib.unsorted.takes.len(), 1);
+    // Named by hand, it is not said to be missing.
+    let why = lib.named("pepsi").unwrap_err();
+    assert!(why.contains("is there but can't be read"), "{why}");
+    drop(lock);
+    let _ = fs::remove_dir_all(&root);
+}
+
 /// A watch or take the library can't read is listed as unreadable, with
 /// the file and what is wrong with it, not left out without a word; the
 /// rest are listed as before.

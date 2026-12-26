@@ -1104,8 +1104,9 @@ impl WatchEntry {
     }
 }
 
-/// A folder that looks like a watch or a take but couldn't be read: listed,
-/// never changed.
+/// A folder that looks like a watch or a take but couldn't be read, its
+/// `watch.toml` or `session.toml` gone among them (#4432): listed, never
+/// changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unread {
     pub dir: PathBuf,
@@ -1376,6 +1377,12 @@ impl Library {
         // name starting with a dot is listed all the same (#2403).
         for dir in folders(&self.root, true) {
             if !dir.join(WATCH_FILE).is_file() {
+                let unsorted = file_name(&dir).eq_ignore_ascii_case(UNSORTED);
+                let empty = subfolders(&dir.join(TAKES)).is_empty() && photos_in(&dir).is_empty();
+                if !unsorted && !empty {
+                    let (name, why) = (file_name(&dir), missing(&dir.join(WATCH_FILE)));
+                    self.unreadable.push(Unread { dir, name, why });
+                }
                 continue;
             }
             let watch = match Watch::read(&dir) {
@@ -1387,14 +1394,7 @@ impl Library {
                 }
             };
             let takes = self.scan_takes(&dir, &old, &mut cache);
-            let mut photos: Vec<PathBuf> = fs::read_dir(dir.join(PHOTOS))
-                .into_iter()
-                .flatten()
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| is_image(p))
-                .collect();
-            photos.sort();
+            let photos = photos_in(&dir);
             let plan_runs = crate::plan::store::load_runs(&dir);
             self.watches.push(WatchEntry {
                 dir,
@@ -1465,6 +1465,11 @@ impl Library {
         let mut takes = Vec::new();
         for t in subfolders(&dir.join(TAKES)) {
             if !is_take_folder(&t) {
+                if holds_sound(&t) {
+                    let name = format!("{folder}, {}", file_name(&t));
+                    let why = missing(&t.join(take::MANIFEST));
+                    self.unreadable.push(Unread { dir: t, name, why });
+                }
                 continue;
             }
             let key = format!("{folder}/{TAKES}/{}", file_name(&t));
@@ -2135,6 +2140,29 @@ pub fn not_already_in(from: &Path, root: &Path) -> Result<(), String> {
 /// for a watch's takes, Add to Watch and Keep in a Watch.
 pub fn is_take_folder(dir: &Path) -> bool {
     dir.join(take::MANIFEST).is_file() || dir.join(take::RECORD).is_file()
+}
+
+/// Whether the folder `dir`, which is no take folder, holds a take's sound
+/// all the same: its own, or a recording's in a folder of its own, as
+/// `timegrapher record` makes a session, unless that is being recorded now
+/// (its session.toml is written as it ends).
+fn holds_sound(dir: &Path) -> bool {
+    let recorded = |d: &PathBuf| is_take_folder(d) && !crate::recorder::in_use(d);
+    crate::recording_order::recordings_in(dir, &[]).is_ok() || subfolders(dir).iter().any(recorded)
+}
+
+/// Why a folder whose file `p` isn't there can't be read (#4432).
+fn missing(p: &Path) -> String {
+    format!("{}: the file is missing", p.display())
+}
+
+/// The photos of the watch in the folder `dir`, by name.
+fn photos_in(dir: &Path) -> Vec<PathBuf> {
+    let files = fs::read_dir(dir.join(PHOTOS)).into_iter().flatten();
+    let mut photos: Vec<PathBuf> = files.flatten().map(|e| e.path()).collect();
+    photos.retain(|p| is_image(p));
+    photos.sort();
+    photos
 }
 
 /// Whether `p` names a folder plainly: no `.` or `..` in it, and a name

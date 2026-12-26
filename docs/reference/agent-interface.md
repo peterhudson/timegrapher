@@ -733,7 +733,11 @@ without them. The app's figures are on the sound card's clock, so
 take's clock log as `session` reads it, when the take has a clock log
 that can be read; the text output and the app's Watches view show it in
 place of the rate as heard. A take is `incomplete` when a file its session file lists
-is not there, or a folder it lists holds no sound. A NAME that matches no
+is not there, or a folder it lists holds no sound. A watch or take whose
+folder can't be read is not listed: `unreadable[]` gives its file and what is
+wrong with it, a `watch.toml` or `session.toml` that is missing among them
+(said on stderr too, in the text form); a folder with nothing in it is passed
+over (#4432). A NAME that matches no
 watch, or a folder with no library in it, exits 1 with one line on
 stderr naming it, except that `list` with no `--library`, before the app
 has made its library in the home folder, gives no watches and exits 0
