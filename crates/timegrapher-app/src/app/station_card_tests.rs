@@ -2143,8 +2143,8 @@ mod alike {
         for (n, card, name) in [(0, 0, first), (1, 0, other), (2, 1, first)] {
             let mut listed = plugged(if card == 0 { &[1, 2] } else { &[2, 1] });
             listed[card].name = name.into();
-            PLUGGED_IN.set(listed.clone());
-            app.inputs_listed(listed);
+            PLUGGED_IN.set(listed);
+            // Swapped, and Resume pressed at once: no menu lists them again.
             match n {
                 0 => app.start_microphone(),
                 _ => app.resume_microphone(),
@@ -2162,7 +2162,9 @@ mod alike {
             } else {
                 let why = &app.message.as_ref().unwrap().0;
                 let said = format!("listening to {was}, ");
-                assert!(why.contains(&said) && why.contains(other), "{why}");
+                let with = format!("can't carry on with {}. ", app.mic_label(0));
+                assert!(why.contains(&said) && why.contains(&with), "{why}");
+                assert!(with.contains(other), "{with}");
             }
         }
         crate::app::recording::opening::HOLD_OPEN.with(|h| h.set(false));

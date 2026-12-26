@@ -472,6 +472,11 @@ impl TimegrapherApp {
         {
             return;
         }
+        // The microphone may have been swapped or moved since the pause: its
+        // card's name and the menu's are the ones it has now (#4500).
+        if let Ok(devices) = recording::inputs::list() {
+            self.follow_inputs(devices);
+        }
         let rate = self.paused_rate();
         self.open_input_for(rate, OpenFor::Resume);
     }

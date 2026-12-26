@@ -584,7 +584,7 @@ impl ClockStore {
                 format!("no clock correction stored for '{which}'; see `timegrapher clock list`")
             }));
         }
-        let one_port = found[0].port.is_some() && found.iter().all(|d| d.port == found[0].port);
+        let one_port = found.iter().all(|d| d.port == found[0].port);
         let label = |d: &&DeviceClock| match shared && one_port {
             // Only the names tell them, and a card's name has a comma.
             true => format!("'{}'", self.label(d)),
@@ -1499,7 +1499,9 @@ mod tests {
                 port: None,
                 ..other(1)
             };
-            assert_eq!(s.for_input(&no_port, false), Kept::None);
+            for twin in [false, true] {
+                assert_eq!(s.for_input(&no_port, twin), Kept::None);
+            }
             s.keep(timed(&other(1), 3.0), false);
             assert_eq!(s.devices.len(), 2);
             assert_eq!(ppm_of(&s, &alike(1, 0), false), Some(20.0));
@@ -1670,17 +1672,24 @@ mod tests {
     }
 
     /// "default" is one entry's name and, without its `alsa:`, another's id:
-    /// it forgets the one of that name (Felix 93 on #4548).
+    /// it forgets the one of that name, whichever stands first (Felix 93
+    /// and Vernon 420 on #4548).
     #[test]
     fn a_name_is_forgotten_before_an_id_without_its_host() {
-        let mut s = ClockStore::default();
-        s.set(entry("Default Audio Device", 7.0).with_id(Some("alsa:default".into())));
-        s.set(entry("default", 3.0));
-        let other = s.devices[0].clone();
-        assert_eq!(s.remove("default"), Ok(true));
-        assert_eq!(s.devices, [other]);
-        assert_eq!(s.remove("default"), Ok(true));
-        assert!(s.devices.is_empty());
+        for name in ["default", "hw:CARD=Device,DEV=0"] {
+            let measured = entry("A Microphone", 7.0).with_id(Some(format!("alsa:{name}")));
+            let both = [entry(name, 3.0), measured.clone()];
+            for order in [[0, 1], [1, 0]] {
+                let mut s = ClockStore {
+                    devices: order.map(|i| both[i].clone()).to_vec(),
+                    ..ClockStore::default()
+                };
+                assert_eq!(s.remove(name), Ok(true));
+                assert_eq!(s.devices, [measured.clone()], "{name}");
+                assert_eq!(s.remove(name), Ok(true));
+                assert!(s.devices.is_empty(), "{name}");
+            }
+        }
     }
 
     /// Two makes timed in one USB port, under one card name: the port names
@@ -1706,12 +1715,16 @@ mod tests {
                 assert_eq!(e, want);
                 assert_eq!(s.devices.len(), 2, "{which}");
             }
-            // The id they share is said as one.
-            let e = s.remove(&card(0).unwrap()).unwrap_err();
-            assert!(
-                e.contains("with the id 'alsa:hw:CARD=Device_0,DEV=0'"),
-                "{e}"
-            );
+            // The id they share is said as one, with their port kept or not.
+            let mut no_port = s.clone();
+            no_port.devices.iter_mut().for_each(|d| d.port = None);
+            for mut s in [s.clone(), no_port] {
+                let e = s.remove(&card(0).unwrap()).unwrap_err();
+                let of =
+                    "2 clock corrections are stored with the id 'alsa:hw:CARD=Device_0,DEV=0': ";
+                assert!(e.starts_with(of), "{e}");
+                assert!(e.ends_with("Give the name of the one to use."), "{e}");
+            }
             assert_eq!(s.remove("USB Audio Device"), Ok(true));
             assert_eq!(s.devices, [kept[0].clone()]);
         }
