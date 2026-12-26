@@ -67,6 +67,7 @@ fn a_cycle_of_a_non_whole_number_of_readings_reads_its_full_size() {
                 .collect(),
         };
         let c = cycle_at(&d, 45.0, CycleSource::PeriodSearch, &[]);
+        let c = size_again(c, &d, &d, None, &[]).unwrap();
         assert!(
             (c.peak_to_peak - 1.0).abs() < 0.03,
             "{k}: {}",
@@ -82,7 +83,7 @@ fn a_cycle_of_a_non_whole_number_of_readings_reads_its_full_size() {
             .map(|i| 0.5 * (std::f64::consts::TAU * i as f64 / 6.0).sin())
             .collect(),
     };
-    assert_eq!(sized(&d, 60.0), fold(&d, 60.0));
+    assert_eq!(share_at(&d, 60.0), fold(&d, 60.0));
 }
 
 #[test]
@@ -1022,7 +1023,7 @@ fn a_long_take_names_the_cycle_inside_a_slower_one() {
     );
     assert_eq!(
         s.summary,
-        "repeats every 4 min, 5 turns of 48 s, 9.74 s/d peak to peak"
+        "repeats every 4 min, 5 turns of 48 s, 10.06 s/d peak to peak"
     );
 }
 
@@ -1305,7 +1306,8 @@ fn from_90(d: &Grid, search: Option<&Period>) -> Option<Cycle> {
 
 fn from_at(d: &Grid, p: f64, search: Option<&Period>) -> Option<Cycle> {
     let c = cycle_at(d, refine(d, p, 0.01), CycleSource::Autocorrelation, &[]);
-    half_cycle(&c, d, search, &[], &Config::default())
+    let half = half_cycle(&c, d, search, &[], &Config::default())?;
+    size_again(half, d, d, search, &[])
 }
 
 #[test]
@@ -2138,7 +2140,8 @@ fn candidates_on_the_same_peak_are_tested_once_with_the_same_answer() {
         once.len()
     );
     let every: Vec<(f64, CycleSource)> = refined.iter().map(|&(p, src, _)| (p, src)).collect();
-    let all = strongest_cycle(&s, &fine, &d, &every, &[], &cfg);
+    let all = strongest_cycle(&s, &fine, &d, &every, &[], &cfg)
+        .and_then(|c| size_again(c, &fine, &d, s.period.as_ref(), &[]));
     let kept = s.cycle.clone();
     assert_eq!(format!("{kept:?}"), format!("{all:?}"));
     let c = kept.unwrap();

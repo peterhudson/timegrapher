@@ -320,11 +320,11 @@ line of the period search, not only the strongest (a slow cycle can sit behind a
 strong escape-wheel line). Each candidate's folded shape must explain at
 least 10% of the detrended variance beyond what noise would give. When a
 turn holds a whole number of readings (within a tenth of one) or more
-than 30, the share and size are the fold's; otherwise they are those of
+than 30, the share is the fold's; otherwise it is that of
 sines fitted at the period and each harmonic the readings resolve (two
 readings or more a turn, up to the 8th), since a fold of whole bins at
 4.5 readings a turn (a 45 s cycle in 10 s readings) puts readings of
-different phases in one bin and reads 0.8 to 0.9 of a sine's size. Of the
+different phases in one bin and reads too little. Of the
 candidates the one that explains most wins, and then its shortest whole
 fraction (down to an eighth) that explains at least 85% as much is kept:
 folding at five turns of a cycle explains as much as folding at one, and
@@ -362,15 +362,15 @@ the period squared over the take, at least 1%: the search's own rule for
 matching a wheel) always counts, and is not reduced to a shorter
 fraction that lands on the alias or its turns: at 19,800 bph a 15-tooth escape wheel turns in 5.45 s,
 which aliases to exactly the fourth wheel's 60 s. At a turn and a half
-or more of an alias the fold holds the alias as well, so the cycle's share and
-size are given net of the alias's own fold (the readings less their
-mean shape at the alias), and it must still explain 10%: on the 28,800
+or more of an alias the fold holds the alias as well, so the cycle's share
+is given net of the alias's own fold (the readings less their
+mean shape at the alias) and its size net of the alias's sines, and it must still explain 10%: on the 28,800
 bph watch with a 15-tooth escape wheel, a 60 s fourth wheel of 2 s/d
 peak to peak beside a 30 s alias of 2 s/d is given its own 2 s/d, not
 the fold's larger swing, and a 60 s line the search lists with nothing
 of its own in the readings is no cycle (the headline then
 names it from the search). On the alias itself the two cannot be parted,
-and the size is the fold's.
+and the size is that of both.
 
 Folded at a period of an odd number of readings, n, the readings fall
 in the same groups as at half of it: reading k is at phase k/n of the
@@ -389,11 +389,22 @@ period search lists at an odd harmonic, such as a 30 s line beside
 90 s, or a listed fast line's alias there, such as the 30 s alias of a
 3.75 s escape wheel, is a line of its own sharing those phases and is
 left out of the n phases first; a cycle the search lists at its own
-period stays. The moved cycle's share and size are those of the sines
+period stays. The moved cycle's share is that of the sines
 (a fold at 4.5 readings a turn puts readings of different phases in one
 bin and reads low), and it must still explain 10% and clear a fast
 line's alias, net of it at a turn and a half or more, as any cycle must.
 Its source is where the period it was moved from was found.
+
+The cycle's size is the highest less the lowest of the sines fitted at
+its period and at its harmonics up to the 8th, as `long` sizes a cycle:
+no more harmonics than whole cycles in the take, none that is a wheel of
+the train, and each past the first only where it stands out of the
+noise. The slow change is taken off once more with the found cycles out,
+since a running median over a few turns of a cycle holds part of it. The
+size is the swing in the readings, not in the watch: averaging over 10 s
+leaves 5.7 of a 6.0 s/d swing at 40 s and 5.9 at 60 s. The period
+search's `size` is read from the beat timing and keeps it whole, so for the
+rate it is the larger of the two on a fast cycle.
 
 The headline leads
 with two levels, then a cycle, then level changes or a trend, then
@@ -556,7 +567,7 @@ Each entry of `series[]`:
 | `null` | the noise the period search is held to (#1195): `model` (`Readings`: AR(1) by the lag-one ρ the search whitens by; `Timing`, the rate: a random walk plus white jitter), `mix` (ρ for readings; for timing the crossover where the walk meets the jitter floor, f_c times the detrend's window, or the span under the quadratic; 0 for white, 1e12 when no floor shows), `calibrated` (whether the simulated table covers this take length, step and mix; when not, the search falls back to counting trials and the series carries `period_search_uncalibrated`); for timing also `misfit` (the rms, in decades, of the take's quarter-octave band powers from the walk plus white fitted to them, read with the named cycles taken out and their bands left out) and `misfit_limit` (the simulated null's 99th percentile of it for this take; absent outside the table) |
 | `caveats[]` | the series' own conditions, each with a `code`, as the take's `caveats[]`; also `period_may_be_noise` (`rho`, `span_s`): on the amplitude or the beat error, when `period` names a cycle on a stretch under 2 h whose 2 s windows' lag-one ρ, the one the search whitens by (not the 10 s readings' lag-1 r), is 0.7 or more. There a slow wander under white measurement noise named a cycle in noise alone in up to 1 take in 10 (#916), and in 1 in 27 once the search is held to its simulated null (#1195). It changes no figure; the headline says it. The rate takes none. Also `period_search_uncalibrated` (`model`, `mix`, `span_s`): the period search named a cycle where the simulated null does not reach, so its false alarm is not known; the headline says so and no figure changes. Also `timing_model_misfit` (`misfit`, `limit`), on the rate: the period search named a cycle on beat timing whose spectrum sits further from a walk plus white than 99 in 100 simulated takes (`null.misfit` past `null.misfit_limit`; flicker, #1219), so its false alarm is not known there; the headline says so and no figure changes. |
 | `two_state` | the two-state finder's full result (rate and amplitude only) |
-| `cycle` | the cycle found, if any, from the 2 s windows for the amplitude and the beat error: `period_s`, `peak_to_peak`, `explained`, `source` (`two_state`, `autocorrelation`, `period_search`), `wheel`, and `inner_period_s`, `inner_explained`, `turns` when the period is a whole number of turns of a shorter cycle that explains at least half as much |
+| `cycle` | the cycle found, if any, from the 2 s windows for the amplitude and the beat error: `period_s`, `peak_to_peak` (the swing in the readings, which average some of a fast one away), `explained`, `source` (`two_state`, `autocorrelation`, `period_search`), `wheel`, and `inner_period_s`, `inner_explained`, `turns` when the period is a whole number of turns of a shorter cycle that explains at least half as much |
 | `unlock_hopping` | amplitude and beat error only: one side's unlock edges or 2 s windows fall in two clusters the other side's do not |
 | `views` | with `--views`: the chart data for each series besides the arrays above. `readings` (`step_s`, `n`, `chunk_s`, `t_s[]`, `values[]`, `lo[]`, `hi[]`, `counts[]`: the readings the tests were made on, on the tests' time (the clock's, with each pause left empty), 10 s for the rate and 2 s windows for the amplitude and the beat error, at most 3000 points; past 3000 readings, cut into 3000 near-equal chunks (chunk `i` starts at reading ⌊i·n/3000⌋, as a fold's raster is thinned), each point a chunk: the mean time and the mean of its readings with a value, their lowest and highest (the band the app draws) and how many there are, a chunk with none left out; `chunk_s` is a chunk's average length in seconds, `step_s` when every reading is its own point; `y_range`: the value scale the app draws them on, `[low, high]`, from every reading with a value, chunked or not, so a few stray readings stay outside it (a band reaching past it is clipped where it is drawn; `lo[]` and `hi[]` stay true), null with fewer than two; `banded`: whether any point stands for more than one reading, so each is drawn over its band; `key`: the view's key as the app writes it, "10 s readings (179)", the count being every reading drawn, chunked or not); `search` (`period_s[]` longest first, `score[]`, `threshold`: the period search, at most 600 periods; null when there is none); `fold` (`period_s`, `from` (`own`, another series' name, or `wheel` with `wheel` naming it), `at_cycle` (whether it is folded at the headline cycle's own period, so its note gives the cycle's one size), `sine_size` (folded at the period search's sized line that isn't the headline's cycle: that line's sine peak to peak as the headline writes it, "0.043 ms", which its note gives instead of the median line's swing; null otherwise), `profile[]` (median per phase bin: one bin per phase the readings fall on when those repeat within two turns, at most 40; otherwise one per reading in a turn, 6 to 40), `cycles`, `raster[][]` (at most 200 of the cycles, evenly spread, one value per bin, null where empty), `columns[]` (each bin's quartiles over every cycle folded, `[lower, median, upper]`, null for a bin with fewer than four readings: the app's boxes), `swing` (the median line's highest less its lowest) and `middle_half` (the median of the columns' upper less lower), null unless both can be given; `y_range` (the value scale the app draws the fold on, `[low, high]`); null when no period fits) |
 

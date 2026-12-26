@@ -3,6 +3,7 @@
 //! [`super`] to keep that file under the length cap.
 
 use super::*;
+use crate::longterm::cycle_size::{CycleSines, SlowChange};
 
 /// The cycle a `periodic` headline would rest on. Candidates come from
 /// the two-state finder (a low level that comes back on a period), from
@@ -21,7 +22,73 @@ pub(super) fn cycle(
 ) -> Option<Cycle> {
     let (d, refined) = refined_candidates(s, g, fine, cfg);
     let cands = same_peaks_once(&refined, d.span());
-    strongest_cycle(s, fine.unwrap_or(g), &d, &cands, wheels, cfg)
+    let g = fine.unwrap_or(g);
+    let found = strongest_cycle(s, g, &d, &cands, wheels, cfg)?;
+    size_again(found, g, &d, s.period.as_ref(), wheels)
+}
+
+/// The sines a cycle at `period` in the readings `d` is read as: its own
+/// and its harmonics as the search sizes a cycle by
+/// ([`longterm::own_harmonics`]), each slower than two readings a turn by
+/// one over the span or more, since nearer to it the readings can't tell a
+/// sine from its cosine (Norm).
+fn sines_of(period: f64, d: &Grid, wheels: &[Wheel]) -> CycleSines {
+    let fastest = 0.5 / d.step - 1.0 / d.span();
+    let harmonics = longterm::MAX_HARMONICS as u8;
+    let periods: Vec<f64> = longterm::own_harmonics(period, harmonics, d.span(), wheels)
+        .into_iter()
+        .map(|h| period / h as f64)
+        .take_while(|q| 1.0 / q <= fastest)
+        .collect();
+    CycleSines {
+        period_s: period,
+        own: periods.len(),
+        periods,
+    }
+}
+
+/// `c` with the size of its sines on `g` less a slow change read with the
+/// cycles out, sized as the period search sizes its own
+/// ([`longterm::cycle_size`]). `d` is `g` less the slow change read with
+/// them in. A line the period search lists within a resolution of the cycle
+/// is the cycle itself, and it is sized at that line's period: a fold of
+/// four readings a turn pins its own only to half a percent, which costs a
+/// 40 s cycle a thirtieth of its size over an hour. A fast line's alias
+/// comes out before the cycle, at a turn and a half or more of it, and the
+/// slow lines the search lists after it.
+pub(super) fn size_again(
+    mut c: Cycle,
+    g: &Grid,
+    d: &Grid,
+    search: Option<&Period>,
+    wheels: &[Wheel],
+) -> Option<Cycle> {
+    let (p, span) = (c.period_s, d.span());
+    let apart = |q: f64| (1.0 / q - 1.0 / p).abs() * span;
+    let (itself, others): (Vec<f64>, Vec<f64>) = search
+        .iter()
+        .flat_map(|s| s.periods())
+        .filter(|&q| q >= 3.0 * d.step)
+        .partition(|&q| apart(q) < 1.0);
+    let at = itself
+        .into_iter()
+        .min_by(|&a, &b| apart(a).total_cmp(&apart(b)))
+        .unwrap_or(p);
+    let alias = alias_of_fast_line(p, d.step, span, search).filter(|a| p / a >= 1.25);
+    let mut cycles: Vec<CycleSines> = alias
+        .map(|a| sines_of(refine(d, a, 0.03), d, wheels))
+        .into_iter()
+        .collect();
+    let own = cycles.len();
+    cycles.push(sines_of(at, d, wheels));
+    cycles.extend(others.into_iter().map(|q| sines_of(q, d, wheels)));
+    let how = SlowChange {
+        window_s: longterm::DETREND_S,
+        slow: longterm::Slow::Level,
+        starts: &[],
+    };
+    c.peak_to_peak = longterm::cycle_size::Sized::new(g, d, how, &cycles).size(own)?;
+    Some(c)
 }
 
 /// The readings [`cycle`] folds (detrended), and each candidate period
@@ -71,13 +138,13 @@ pub(super) fn refined_candidates(
         }
     }
     if let Some(p) = &s.period {
-        for &q in std::iter::once(&p.period_s).chain(&p.other_periods_s) {
+        for q in p.periods() {
             cands.push((q, super::SEARCH_REFINE_SHARE, CycleSource::PeriodSearch));
         }
     }
     let refined = crate::cores::on_every_core(&cands, |&(p, rel, src)| {
         let q = refine(&d, p, rel);
-        (q, src, fold(&d, q).0)
+        (q, src, fold(&d, q))
     });
     (d, refined)
 }
@@ -173,9 +240,7 @@ pub(super) fn strongest_cycle(
                 {
                     if c.period_s / a >= 1.25 {
                         let (rest, kept) = without_fold(d, refine(d, a, 0.03));
-                        let (e, ptp) = sized(&rest, c.period_s);
-                        c.explained = e * kept;
-                        c.peak_to_peak = ptp;
+                        c.explained = share_at(&rest, c.period_s) * kept;
                     }
                 }
                 c

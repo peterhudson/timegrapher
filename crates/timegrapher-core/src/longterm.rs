@@ -41,9 +41,11 @@
 
 use crate::dsp::median;
 use crate::periodicity::{polyfit2, Wheel};
+use cycle_size::{peak_to_peak, CycleSines, SlowChange};
 use realfft::RealFftPlanner;
 use serde::Serialize;
 
+pub(crate) mod cycle_size;
 pub mod null;
 pub use null::{NullFit, NullModel};
 
@@ -1321,6 +1323,7 @@ fn analyse_as(
     let total_var = variance(&detrended.y);
     let mut work = detrended.clone();
     let mut components = Vec::new();
+    let mut sines = Vec::new();
     let mut first = None;
     let mut found: Vec<f64> = Vec::new();
     // Every line after the first is scored on the levelling the first
@@ -1363,21 +1366,17 @@ fn analyse_as(
             let bins = fold_bins(period, g.step);
             let period = refined(&work, period, bins, harmonics, &band);
             let explained = explained_at(&work, period, bins) / total_var;
-            let shape;
-            (work, shape) = take_out(&work, period, bins, harmonics, &band);
+            let (shape, taken);
+            (work, taken, shape) = take_out(&work, period, bins, harmonics, &band);
             if model == NullModel::Readings && explained < cfg.min_explained {
                 continue;
             }
             let explained = explained.min(1.0);
-            let (lo, hi) = shape
-                .iter()
-                .filter(|v| v.is_finite())
-                .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &v| {
-                    (a.min(v), b.max(v))
-                });
-            if model == NullModel::Timing && !timing_line_shows(&shape, period, hi - lo) {
+            let size = peak_to_peak(&shape);
+            if model == NullModel::Timing && !timing_line_shows(&shape, period, size) {
                 continue;
             }
+            sines.push(taken);
             // The shape seen in the raster is from the series before subtraction.
             let f = fold(&detrended, period, bins);
             let resolution = period_resolution_s(period, span);
@@ -1389,7 +1388,7 @@ fn analyse_as(
                 beyond_simulated: beyond_simulated(s_tail.significance(score), calibrated),
                 harmonics,
                 explained,
-                peak_to_peak: hi - lo,
+                peak_to_peak: size,
                 wheel,
                 nearest_wheel: nearest,
                 shape,
@@ -1410,8 +1409,14 @@ fn analyse_as(
             search.null.misfit_limit =
                 null::levelling(model, span, g.step, mix, flicker).and_then(|l| l.misfit_p99);
         }
-        components = without_traces(components);
+        (components, sines) = without_traces(components, sines);
     }
+    let how = SlowChange {
+        window_s: cfg.detrend_s,
+        slow: slow_for(model),
+        starts,
+    };
+    size_again(&mut components, &sines, g, &detrended, how);
     label_harmonics(&mut components);
     SeriesReport {
         grid: g.clone(),
@@ -1475,24 +1480,56 @@ const TRACE_SHARE: f64 = 0.05;
 /// [`TRACE_SHARE`] of it both ways. A clean 2.3 ms fault every 60 s left
 /// traces of up to 0.03 ms, named as cycles of 10 to 35 s (#3901). In ms
 /// alone, a slow swing would hide a true 5 s cycle.
-fn without_traces(found: Vec<Component>) -> Vec<Component> {
-    let mut kept: Vec<Component> = Vec::new();
-    for c in found {
-        let is_trace = kept.iter().any(|k| {
+fn without_traces(
+    found: Vec<Component>,
+    sines: Vec<CycleSines>,
+) -> (Vec<Component>, Vec<CycleSines>) {
+    let mut kept: Vec<(Component, CycleSines)> = Vec::new();
+    for (c, taken) in found.into_iter().zip(sines) {
+        let is_trace = kept.iter().any(|(k, _)| {
             let shorter_by = (k.period_s / c.period_s).max(1.0);
             c.peak_to_peak * shorter_by < TRACE_SHARE * k.peak_to_peak
         });
         if !is_trace {
-            kept.push(c);
+            kept.push((c, taken));
         }
     }
-    kept
+    kept.into_iter().unzip()
+}
+
+/// Gives each of `components`, found in `detrended` as `sines`, its size,
+/// shape and fold on `g` less a slow change read with them all out
+/// ([`cycle_size`]). The shape stands on the level it was found at. One on
+/// the timing (its median is [`Slow::Sloped`]) whose size is then under
+/// what its unit can show is not named (Norm).
+fn size_again(
+    components: &mut Vec<Component>,
+    sines: &[CycleSines],
+    g: &Grid,
+    detrended: &Grid,
+    how: SlowChange,
+) {
+    if components.is_empty() {
+        return;
+    }
+    let sized = cycle_size::Sized::new(g, detrended, how, sines);
+    for (i, c) in components.iter_mut().enumerate() {
+        let bins = c.shape.len();
+        if let Some(shape) = sized.shape(i, bins) {
+            let level = crate::dsp::mean_of(c.shape.iter().copied()).unwrap_or(0.0);
+            c.peak_to_peak = peak_to_peak(&shape);
+            c.shape = shape.iter().map(|v| level + v).collect();
+            c.fold = fold(&sized.readings, c.period_s, bins);
+        }
+    }
+    if how.slow == Slow::Sloped {
+        components.retain(|c| timing_line_shows(&c.shape, c.period_s, c.peak_to_peak));
+    }
 }
 
 /// A found cycle at `period` taken out of `work`, and its shape: its
-/// kept harmonics ([`kept_harmonics`]) less any that is a wheel of the
-/// train ([`wheel_harmonic`]), each beyond the first shown only where it
-/// stands out of the noise. That noise is read with every harmonic the
+/// own harmonics ([`own_harmonics`]), each beyond the first shown only
+/// where it stands out of the noise. That noise is read with every harmonic the
 /// search can sum taken out, so another line at one of them (a 40 s line
 /// at a 240 s cycle's 6th) is not read as noise (Norm). The shape is the
 /// least-squares sines the removal takes off, read at each phase bin's
@@ -1501,30 +1538,36 @@ fn without_traces(found: Vec<Component>) -> Vec<Component> {
 /// spectrum, as the misfit does ([`standing_harmonics`]), short of a
 /// wheel's: a pulse of 8 s every minute left its 9th harmonic, 6.7 s, to
 /// be named as a cycle of its own, where the fold's staircase took it.
-fn take_out(work: &Grid, period: f64, bins: usize, harmonics: u8, band: &Band) -> (Grid, Vec<f64>) {
+fn take_out(
+    work: &Grid,
+    period: f64,
+    bins: usize,
+    harmonics: u8,
+    band: &Band,
+) -> (Grid, CycleSines, Vec<f64>) {
     let wheels = band.wheels;
     let span = work.span();
     let kept = kept_harmonics(period, harmonics, span);
-    let wheel_h = |h: usize| wheel_harmonic(wheels, period, h, span);
-    let own: Vec<usize> = (1..=kept).filter(|&h| !wheel_h(h)).collect();
+    let own = own_harmonics(period, harmonics, span, wheels);
     let all: Vec<usize> = (1..=MAX_HARMONICS).collect();
     let shows = harmonic_shows(&without_cycle(work, period, &all), period);
     let periods: Vec<f64> = own.iter().map(|&h| period / h as f64).collect();
     let mean = crate::dsp::mean_of(work.y.iter().copied().filter(|v| v.is_finite()));
-    let mut shape = vec![mean.unwrap_or(f64::NAN); bins];
-    if let Some(b) = sines_fit(work, &periods) {
-        for (j, &h) in own.iter().enumerate() {
-            let (c, s) = (b[1 + 2 * j], b[2 + 2 * j]);
-            if h > 1 && !shows(h, c * c + s * s) {
-                continue;
-            }
-            for (i, o) in shape.iter_mut().enumerate() {
-                let t = (i as f64 + 0.5) * period / bins as f64;
-                let (sin, cos) = (std::f64::consts::TAU * t / periods[j]).sin_cos();
-                *o += c * cos + s * sin;
-            }
-        }
-    }
+    let fit = sines_fit(work, &periods);
+    let mut sines = CycleSines {
+        period_s: period,
+        own: periods.len(),
+        periods,
+    };
+    let mean = mean.unwrap_or(f64::NAN);
+    let shape = match fit {
+        Some(b) => sines
+            .shape(&b, bins, shows)
+            .iter()
+            .map(|v| mean + v)
+            .collect(),
+        None => vec![mean; bins],
+    };
     let lines: Vec<f64> = own.iter().map(|&h| h as f64 / period).collect();
     let rest = without_lines(work, &lines);
     let more = standing_harmonics(
@@ -1537,13 +1580,11 @@ fn take_out(work: &Grid, period: f64, bins: usize, harmonics: u8, band: &Band) -
         .filter(|&f| !on_wheel(wheels, 1.0 / f, span))
         .collect();
     if more.is_empty() {
-        (rest, shape)
-    } else {
-        (
-            without_lines(work, &[lines.as_slice(), &more].concat()),
-            shape,
-        )
+        return (rest, sines, shape);
     }
+    let rest = without_lines(work, &[lines.as_slice(), &more].concat());
+    sines.periods.extend(more.iter().map(|f| 1.0 / f));
+    (rest, sines, shape)
 }
 
 /// The harmonics of a cycle at `period` the search sums (`harmonics`),
@@ -1552,6 +1593,15 @@ fn take_out(work: &Grid, period: f64, bins: usize, harmonics: u8, band: &Band) -
 /// cannot be told from it.
 fn kept_harmonics(period: f64, harmonics: u8, span: f64) -> usize {
     (harmonics as usize).min(((span / period) as usize).max(1))
+}
+
+/// The harmonics a cycle at `period` is sized by, for the search and the
+/// steady pane's headline alike: its [`kept_harmonics`] less any that is a
+/// wheel of the train ([`wheel_harmonic`]).
+pub(crate) fn own_harmonics(period: f64, harmonics: u8, span: f64, wheels: &[Wheel]) -> Vec<usize> {
+    (1..=kept_harmonics(period, harmonics, span))
+        .filter(|&h| !wheel_harmonic(wheels, period, h, span))
+        .collect()
 }
 
 /// The lines, Hz, of a cycle at `period` with its first `kept` harmonics.
@@ -1574,7 +1624,7 @@ fn without_cycle(g: &Grid, period: f64, harmonics: &[usize]) -> Grid {
 }
 
 /// The most harmonics a search sums.
-const MAX_HARMONICS: usize = HARMONICS[HARMONICS.len() - 1];
+pub(crate) const MAX_HARMONICS: usize = HARMONICS[HARMONICS.len() - 1];
 
 /// Whether harmonic `h` (above the first) of a cycle at `period` is a
 /// wheel of the take's train ([`wheel_of`], its tolerance): then it is

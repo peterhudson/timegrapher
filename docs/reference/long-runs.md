@@ -320,7 +320,12 @@ take with `long`, `series` or `session`.
    score's own sum is highest, the series is
    folded at it (median per phase bin) to give the average cycle and the
    raster, that cycle is subtracted, and the search repeats, for up to four cycles. Where all four places are
-   taken they are the strongest four, not all there are. Wheel periods
+   taken they are the strongest four, not all there are. The slow drift
+   is then taken off again with the cycles out of the series, and each
+   cycle's shape, size and raster are read from what that leaves: on a
+   take of under an hour or so a running median, or a quadratic, holds
+   part of a cycle of minutes, and a true 6 s/d swing read 3.6 to 9.0
+   (#4395). Wheel periods
    are integer ratios of each other, so without the subtraction one fault
    would appear at several periods.
 5. **Name.** A component matches a wheel when their periods agree within

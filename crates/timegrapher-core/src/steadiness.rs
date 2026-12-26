@@ -933,6 +933,13 @@ pub(crate) fn drop_outliers(g: &mut Grid, k: f64) -> usize {
     wild.len()
 }
 
+impl Period {
+    /// Every period the search named, its strongest first.
+    fn periods(&self) -> impl Iterator<Item = f64> + '_ {
+        std::iter::once(self.period_s).chain(self.other_periods_s.iter().copied())
+    }
+}
+
 fn period_of(r: &longterm::SeriesReport, unit: &'static str) -> Option<Period> {
     r.components.first().map(|c| Period {
         period_s: c.period_s,
@@ -1480,8 +1487,8 @@ fn also(s: &SeriesCheck, cfg: &Config) -> Option<String> {
 
 /// Fold the detrended readings at `period`: the share of their variance
 /// the mean shape of one cycle explains, less what noise alone would give
-/// (bins − 1 over the readings), and the shape's peak to peak.
-fn fold(d: &Grid, period: f64) -> (f64, f64) {
+/// (bins − 1 over the readings).
+fn fold(d: &Grid, period: f64) -> f64 {
     let bins = ((period / d.step).round() as usize).clamp(2, 30);
     let mut sum = vec![0.0; bins];
     let mut n = vec![0usize; bins];
@@ -1495,7 +1502,7 @@ fn fold(d: &Grid, period: f64) -> (f64, f64) {
     }
     let total: usize = n.iter().sum();
     if total < 2 * bins {
-        return (0.0, 0.0);
+        return 0.0;
     }
     let mean = sum.iter().sum::<f64>() / total as f64;
     let var =
@@ -1510,10 +1517,8 @@ fn fold(d: &Grid, period: f64) -> (f64, f64) {
         .map(|(s, &c)| (s / c as f64, c))
         .collect();
     let between: f64 = m.iter().map(|(v, c)| *c as f64 * (v - mean).powi(2)).sum();
-    let hi = m.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
-    let lo = m.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
     let share = if var > 0.0 { between / var } else { 0.0 };
-    (share - (bins - 1) as f64 / total as f64, hi - lo)
+    share - (bins - 1) as f64 / total as f64
 }
 
 /// The wheel a cycle of `period` (seconds) found in `d` is, by the one
@@ -1536,7 +1541,7 @@ fn wheel_for(period: f64, d: &Grid, wheels: &[Wheel]) -> Option<String> {
 fn clears_alias(period: f64, explained: f64, d: &Grid, search: Option<&Period>) -> bool {
     slow_search_line(period, d.step, d.span(), search)
         || alias_of_fast_line(period, d.step, d.span(), search).is_none_or(|a| {
-            (period / a - 1.0).abs() >= 0.05 && explained > 1.25 * fold(d, refine(d, a, 0.03)).0
+            (period / a - 1.0).abs() >= 0.05 && explained > 1.25 * fold(d, refine(d, a, 0.03))
         })
 }
 
@@ -1561,7 +1566,7 @@ fn clears_alias(period: f64, explained: f64, d: &Grid, search: Option<&Period>) 
 /// A cycle the search lists at its own period stays.
 ///
 /// The moved cycle's period is half the period found, which the fold
-/// pinned to under half a reading; its share and size are those of the
+/// pinned to under half a reading; its share is that of the
 /// fitted sines (one at seven readings a turn, else two), since a fold
 /// at 4.5 readings a turn puts readings of different phases in one bin
 /// and reads low. Net of a fast line's alias
@@ -1601,8 +1606,8 @@ fn half_cycle(
     } else {
         &[t, t / 2.0]
     };
-    let (all, _) = sine_fit(d, &phases, p);
-    let (half, mut ptp) = sine_fit(d, half_sines, t);
+    let all = sine_fit(d, &phases);
+    let half = sine_fit(d, half_sines);
     if all <= 0.0 || half < 0.85 * all || !clears_alias(t, half, d, search) {
         return None;
     }
@@ -1610,14 +1615,12 @@ fn half_cycle(
     if let Some(a) = alias_of_fast_line(t, d.step, d.span(), search) {
         if t / a >= 1.25 {
             let (rest, kept) = without_fold(d, refine(d, a, 0.03));
-            let (e, size) = sine_fit(&rest, half_sines, t);
-            explained = e * kept;
-            ptp = size;
+            explained = sine_fit(&rest, half_sines) * kept;
         }
     }
     (explained >= cfg.periodic_min_explained).then(|| Cycle {
         period_s: t,
-        peak_to_peak: ptp,
+        peak_to_peak: f64::NAN,
         explained,
         source: c.source,
         wheel: wheel_for(t, d, wheels),
@@ -1627,14 +1630,14 @@ fn half_cycle(
     })
 }
 
-/// A cycle's share and size at `period`: its fold's, when a turn holds a
+/// The share a cycle at `period` explains: its fold's, when a turn holds a
 /// whole number of readings (within a tenth of one) or more than the
 /// fold's 30 bins; otherwise the fitted sines at the period and each of
 /// its harmonics the readings resolve (two readings or more a turn, up to
 /// the 8th). A fold of whole bins at a turn of 4.5 readings (a 45 s cycle
 /// in 10 s readings) puts readings of different phases in one bin and
-/// reads 0.8 to 0.9 of a sine's size.
-fn sized(d: &Grid, period: f64) -> (f64, f64) {
+/// reads too little.
+fn share_at(d: &Grid, period: f64) -> f64 {
     let n = period / d.step;
     if n > 30.0 || (n - n.round()).abs() <= 0.1 {
         return fold(d, period);
@@ -1643,16 +1646,16 @@ fn sized(d: &Grid, period: f64) -> (f64, f64) {
         .map(|k| period / k as f64)
         .filter(|&q| q >= 2.0 * d.step)
         .collect();
-    sine_fit(d, &harmonics, period)
+    sine_fit(d, &harmonics)
 }
 
 /// Least squares fit of a mean and a sine at each of `periods`: the share
 /// of the readings' variance it explains, less what noise alone would give
-/// (two per sine over the readings), and its peak to peak over one `turn`.
-fn sine_fit(d: &Grid, periods: &[f64], turn: f64) -> (f64, f64) {
+/// (two per sine over the readings).
+fn sine_fit(d: &Grid, periods: &[f64]) -> f64 {
     let m = 1 + 2 * periods.len();
     let Some(b) = longterm::sines_fit(d, periods) else {
-        return (0.0, 0.0);
+        return 0.0;
     };
     let fit = |t: f64| longterm::sines_at(periods, &b, t);
     let pts: Vec<(f64, f64)> =
@@ -1666,21 +1669,17 @@ fn sine_fit(d: &Grid, periods: &[f64], turn: f64) -> (f64, f64) {
     let total: f64 = pts.iter().map(|p| (p.1 - mean).powi(2)).sum();
     let between: f64 = pts.iter().map(|p| (fit(p.0) - mean).powi(2)).sum();
     if total <= 0.0 {
-        return (0.0, 0.0);
+        return 0.0;
     }
-    let curve: Vec<f64> = (0..200).map(|i| fit(turn * i as f64 / 200.0)).collect();
-    let hi = curve.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let lo = curve.iter().copied().fold(f64::INFINITY, f64::min);
-    (between / total - (m - 1) as f64 / n as f64, hi - lo)
+    between / total - (m - 1) as f64 / n as f64
 }
 
-/// The cycle folded at `period`.
+/// The cycle folded at `period`, its size not yet read ([`cycle_search::size_again`]).
 fn cycle_at(d: &Grid, period: f64, source: CycleSource, wheels: &[Wheel]) -> Cycle {
-    let (explained, peak_to_peak) = sized(d, period);
     Cycle {
         period_s: period,
-        peak_to_peak,
-        explained,
+        peak_to_peak: f64::NAN,
+        explained: share_at(d, period),
         source,
         wheel: wheel_for(period, d, wheels),
         inner_period_s: None,
@@ -1730,8 +1729,7 @@ fn without_fold(d: &Grid, period: f64) -> (Grid, f64) {
 /// `period`: the search's own rule for matching a wheel.
 fn slow_search_line(period: f64, step: f64, span: f64, search: Option<&Period>) -> bool {
     search.is_some_and(|p| {
-        std::iter::once(p.period_s)
-            .chain(p.other_periods_s.iter().copied())
+        p.periods()
             .any(|q| q >= 3.0 * step && (period - q).abs() <= (q * q / span).max(0.01 * q))
     })
 }
@@ -1752,23 +1750,20 @@ fn slow_search_line(period: f64, step: f64, span: f64, search: Option<&Period>) 
 fn alias_of_fast_line(period: f64, step: f64, span: f64, search: Option<&Period>) -> Option<f64> {
     let p = search?;
     let fs = 1.0 / step;
-    std::iter::once(p.period_s)
-        .chain(p.other_periods_s.iter().copied())
-        .filter(|&q| q < 3.0 * step)
-        .find_map(|q| {
-            let nu = 1.0 / q;
-            let alias = (nu - (nu / fs).round() * fs).abs();
-            if alias <= 0.0 {
-                return None;
-            }
-            let a = 1.0 / alias;
-            let m = (2.0 * period / a).round() / 2.0;
-            let tol = (period * period / span).max(0.01 * period).max(0.05 * a);
-            // A half turn holds the alias only where it is also a whole
-            // number of the line's own turns (75 s is 20 of 3.75 s).
-            let holds = m.fract() == 0.0 || (m * a - (m * a / q).round() * q).abs() <= tol;
-            (m >= 1.0 && holds && (period - m * a).abs() <= tol).then_some(a)
-        })
+    p.periods().filter(|&q| q < 3.0 * step).find_map(|q| {
+        let nu = 1.0 / q;
+        let alias = (nu - (nu / fs).round() * fs).abs();
+        if alias <= 0.0 {
+            return None;
+        }
+        let a = 1.0 / alias;
+        let m = (2.0 * period / a).round() / 2.0;
+        let tol = (period * period / span).max(0.01 * period).max(0.05 * a);
+        // A half turn holds the alias only where it is also a whole
+        // number of the line's own turns (75 s is 20 of 3.75 s).
+        let holds = m.fract() == 0.0 || (m * a - (m * a / q).round() * q).abs() <= tol;
+        (m >= 1.0 && holds && (period - m * a).abs() <= tol).then_some(a)
+    })
 }
 
 /// ", N turns of a P s cycle" when the cycle holds a shorter one.
@@ -1799,7 +1794,7 @@ fn refine(d: &Grid, p: f64, rel: f64) -> f64 {
         let step = (hi - lo) / 40.0;
         best = (0..=40)
             .map(|i| lo + step * i as f64)
-            .map(|q| (q, fold(d, q).0))
+            .map(|q| (q, fold(d, q)))
             .max_by(|a, b| a.1.total_cmp(&b.1))
             .map_or(best, |b| b.0);
         if step <= fine {
@@ -2874,7 +2869,7 @@ mod stats;
 mod readings;
 use cycle_search::cycle;
 #[cfg(test)]
-use cycle_search::{refined_candidates, same_peaks_once, strongest_cycle};
+use cycle_search::{refined_candidates, same_peaks_once, size_again, strongest_cycle};
 pub use family::{family_long, hold_to_family, RUNNER_UP_SHARE, STEP_SLIDE_RHO};
 
 /// How far either side of a period search's line, as a share of its
