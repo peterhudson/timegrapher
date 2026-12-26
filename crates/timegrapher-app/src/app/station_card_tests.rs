@@ -2114,6 +2114,77 @@ mod alike {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// Another make in the paused take's USB port, its card called the same:
+    /// Resume refuses it and names both, and the station's card doesn't show
+    /// it the first one's clock. The first one back, under another card
+    /// name, resumes with its clock (#4500).
+    #[test]
+    fn a_resume_refuses_another_make_in_the_same_port() {
+        let dir = std::env::temp_dir().join(format!("otg-resume-make-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (first, other) = ("USB PnP Sound Device", "USB Audio Device");
+        let mut app = two();
+        crate::app::recording::opening::HOLD_OPEN.with(|h| h.set(true));
+        app.bench.recording.quick_listen = true;
+        let clock = clockstore::DeviceClock {
+            device: first.into(),
+            id: Some("alsa:hw:CARD=0,DEV=0".into()),
+            port: Some(port(1)),
+            ppm: 60.0,
+            ppm_sd: None,
+            span_s: 1500.0,
+            measured_utc: "2026-12-26T00:00:00Z".into(),
+            source: "measure".into(),
+        };
+        let mut store = clockstore::ClockStore::default();
+        store.keep(clock.clone(), true);
+        app.kept_clocks = Ok(store);
+        let was = app.mic_label(0);
+        for (n, card, name) in [(0, 0, first), (1, 0, other), (2, 1, first)] {
+            let mut listed = plugged(if card == 0 { &[1, 2] } else { &[2, 1] });
+            listed[card].name = name.into();
+            PLUGGED_IN.set(listed);
+            // Swapped, and Resume pressed at once: no menu lists them again.
+            match n {
+                0 => app.start_microphone(),
+                _ => app.resume_microphone(),
+            }
+            let (mut capture, _tx) = quiet_input(&dir.join(n.to_string()));
+            capture.device_id = Some(format!("alsa:hw:CARD={card},DEV=0"));
+            capture.label = name.into();
+            app.opened_with(capture);
+            assert_eq!(app.running(), name == first, "{n}: {:?}", app.message);
+            let shown = app.station_kept(0).unwrap().map(|c| c.ppm);
+            assert_eq!(shown, (name == first).then_some(60.0), "{n}");
+            if name == first {
+                app.put_input_clock(Some(clock.clone()));
+                app.pause();
+            } else {
+                let why = &app.message.as_ref().unwrap().0;
+                let said = format!("listening to {was}, ");
+                let with = format!("can't carry on with {}. ", app.mic_label(0));
+                assert!(why.contains(&said) && why.contains(&with), "{why}");
+                assert!(with.contains(other), "{with}");
+            }
+        }
+        // The first one's card gone, and it back in its port as another.
+        app.inputs_listed(plugged(&[1, 2]));
+        let id = Some("alsa:hw:CARD=3,DEV=0".to_string());
+        PLUGGED_IN.set(plugged(&[4, 2, 3, 1]).split_off(1));
+        PORTS.with_borrow_mut(|p| drop(p.remove(0)));
+        app.resume_microphone();
+        let (mut capture, _tx) = quiet_input(&dir.join("back"));
+        capture.device_id.clone_from(&id);
+        capture.label = first.into();
+        app.opened_with(capture);
+        assert!(app.running(), "{:?}", app.message);
+        assert_eq!(app.bench.recording.device, id);
+        assert_eq!(app.station_kept(0).unwrap().map(|c| c.ppm), Some(60.0));
+        crate::app::recording::opening::HOLD_OPEN.with(|h| h.set(false));
+        app.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// Each card shows the clock timed in its microphone's USB port, with
     /// the names swapped, while the app is open or closed, before the
     /// inputs are listed or after, and unplugged; the list names each by
