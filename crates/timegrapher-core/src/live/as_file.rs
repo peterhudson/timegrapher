@@ -219,9 +219,10 @@ impl LiveAnalyzer {
         // the read's too, so its end, beats, span and caveats are the saved
         // take's (#2333, #2149); live's own until a read lands.
         Some(match read {
-            // The read's beats stop early in its window: no watch over it,
-            // as live's own reading says (Norm 261 on #3375).
-            Some(r) if r.bph == own.bph && stopped_early(&r) => no_watch_over(own, r.caveats),
+            // The read's beats stop early in its window, or are one side's
+            // alone: no watch over it, as live's own reading says (Norm 261
+            // on #3375, #4355).
+            Some(r) if r.bph == own.bph && no_figures_come(&r) => no_watch_over(own, r.caveats),
             Some(r) if r.bph == own.bph && (r.beats_used > 0 || r.listening.is_some()) => {
                 with_read_figures(own, r)
             }
@@ -539,10 +540,15 @@ pub(super) fn without_figures(own: LiveReading) -> LiveReading {
     }
 }
 
-/// Whether `r` is a watch lost early in its window, by its no-watch
-/// reason ([`measure::NoWatchReason::StopsEarly`]).
-fn stopped_early(r: &LiveReading) -> bool {
-    measure::no_watch_reason_in(&r.caveats) == Some(measure::NoWatchReason::StopsEarly)
+/// Whether `r`'s no-watch reason says waiting brings no figures: a watch
+/// lost early in its window ([`measure::NoWatchReason::StopsEarly`]), or
+/// one side heard alone ([`measure::NoWatchReason::EverySecondBeat`]).
+fn no_figures_come(r: &LiveReading) -> bool {
+    use measure::NoWatchReason::{EverySecondBeat, StopsEarly};
+    matches!(
+        measure::no_watch_reason_in(&r.caveats),
+        Some(StopsEarly | EverySecondBeat)
+    )
 }
 
 /// Live's listening state with no figures and no watch heard, where the
@@ -1431,6 +1437,30 @@ mod tests {
         let other = Some(21_600);
         assert_eq!(said(Scatter, true, other), None);
         assert_eq!(said(SkipsPlaces, true, other), Some(SkipsPlaces));
+    }
+
+    /// A read that hears one side alone where live hears a watch says that,
+    /// as live's own reading would: no beat still being found (#4462).
+    #[test]
+    fn a_read_of_one_side_alone_says_so() {
+        use super::super::one_side_tests::tock_silent;
+        let sound = |back_s| tock_silent(28_800, (25.0, 7), (0.0, back_s, 20.0));
+        let mut cfg = LiveConfig::default();
+        cfg.analysis.bph = Some(28_800);
+        let mut live = LiveAnalyzer::new(48_000, cfg).with_figures_as_file();
+        live.push(&sound(0.0));
+        let config = live.stream_config();
+        live.set_view(crate::stream::analyze_samples(
+            &sound(20.0),
+            48_000,
+            &config,
+        ));
+        live.as_file.on_ask = false;
+        let r = live.reading(10.0);
+        let reason = measure::no_watch_reason_in(&r.caveats);
+        let one_side = measure::NoWatchReason::EverySecondBeat;
+        assert_eq!(reason, Some(one_side), "{r:?}");
+        assert!(!r.watch_heard && !r.finding_beat && !r.no_beat(), "{r:?}");
     }
 
     /// A synthetic watch at `bph`, 20 s, that stops: 6 s of digital

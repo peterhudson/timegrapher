@@ -102,7 +102,11 @@ impl LiveAnalyzer {
     pub(super) fn reading_to(&self, end_s: f64, read_end_s: f64, average_s: f64) -> LiveReading {
         let mut r = (self.reading_as_file(end_s, read_end_s, average_s)).unwrap_or_else(|| {
             let own = self.own_reading_at(end_s, average_s);
-            if self.timing_kept_across_break(end_s - average_s, end_s) || self.taken_after(end_s) {
+            let held_back =
+                self.timing_kept_across_break(end_s - average_s, end_s) || self.taken_after(end_s);
+            // One side alone has no figures to hold back, nor any to come.
+            let why = measure::no_watch_reason_in(&own.caveats);
+            if held_back && why != Some(NoWatchReason::EverySecondBeat) {
                 as_file::without_figures(own)
             } else {
                 own
@@ -369,9 +373,9 @@ impl LiveAnalyzer {
         let take_rate = take_rate.as_deref().unwrap_or(&rate_windows);
         let take_amp = self.take_amplitude_windows(&st, end_s);
         let (amplitude_se, unlock_se) = read_from.pms(&take_amp);
-        let verdict = self.verdict_at(holes, bph, window_from, end_s, st.listened_s);
+        let mut verdict = self.verdict_at(holes, bph, window_from, end_s, st.listened_s);
         let (watch_heard, finding_beat, fit_waiting) =
-            self.heard_fitted(&verdict, fit.as_ref(), (end_s, average_s), &st, fit_span);
+            self.heard_sides(&mut verdict, &fit, (end_s, average_s), &st, fit_span);
         let listening = self.listening_at(watch_heard && verdict.awaiting, end_s);
         let read = watch_heard && listening.is_none();
         let heard = |v: Option<f64>| v.filter(|_| read);
@@ -420,9 +424,8 @@ impl LiveAnalyzer {
             time_s: end_s,
             // Never a guess: only a rate heard or set, or the rate of a
             // watch this reading's verdict hears (Norm on #2548).
-            bph: (self.lock_bph_at(end_s).or(self.bph).or(self.logged_bph)).or(self
-                .guessed_bph
-                .filter(|_| watch_heard && listening.is_none())),
+            bph: (self.lock_bph_at(end_s).or(self.bph).or(self.logged_bph))
+                .or(self.guessed_bph.filter(|_| read)),
             rate_s_per_day: heard(rate),
             beat_error_ms,
             beat_error_unlock_ms,
@@ -462,6 +465,7 @@ impl LiveAnalyzer {
             listening,
             whole_take: false,
             no_run: false,
+            unfitted: listening.is_some() && fit.is_none() && st.holds_good(&self.beats),
         }
     }
 
@@ -599,6 +603,46 @@ impl LiveAnalyzer {
             measure::add(caveats, Caveat::Masked { seconds: masked_s });
         }
         self.add_rebuild_caveat(end_s, caveats);
+    }
+
+    /// Whether one side of the watch alone is heard over the look back of a
+    /// reading ending at `end_s`, since the latest break
+    /// ([`measure::one_side::heard`]).
+    fn one_side_heard(&self, bph: Option<u32>, end_s: f64) -> bool {
+        let heard_since = self.heard_cuts(end_s).look_back_from(end_s);
+        let from_s = heard_since.max(end_s - SCATTER_LOOKBACK_S);
+        let beats = &self.beats[..self.beats.partition_point(|b| b.time <= end_s)];
+        bph.is_some_and(|b| measure::one_side::heard(beats, from_s, b))
+    }
+
+    /// [`Self::heard_fitted`], unless one side of the watch alone is heard,
+    /// by `verdict` or, with no figures or none yet, by
+    /// [`Self::one_side_heard`]: it brings none however long the wait, so
+    /// `verdict` is that and nothing is waited for (#4355). A watch at
+    /// another rate than the one set gives such beats too, as one at half
+    /// of it does: where that rate is named already, beside a beat being
+    /// found or places skipped, it stays (Norm 263 on #4413).
+    fn heard_sides(
+        &self,
+        verdict: &mut Verdict,
+        fit: &Option<crate::timing::TimingFit>,
+        (end_s, average_s): (f64, f64),
+        st: &Stretch,
+        fit_span: bool,
+    ) -> (bool, bool, bool) {
+        use NoWatchReason::{EverySecondBeat, SkipsPlaces};
+        let said = self.heard_fitted(verdict, fit.as_ref(), (end_s, average_s), st, fit_span);
+        let no_figures = said.1 || fit.is_none();
+        let one_side = verdict.no_watch == Some(EverySecondBeat)
+            || (no_figures
+                && verdict.no_watch != Some(SkipsPlaces)
+                && self.one_side_heard(self.numbered_bph_at(end_s), end_s)
+                && (self.set_rate_heard(end_s, Some(SkipsPlaces), None)).is_none());
+        if !one_side {
+            return said;
+        }
+        verdict.no_watch = Some(EverySecondBeat);
+        (false, false, false)
     }
 
     /// [`Self::heard_or_found`], where `fit_span`, with a long reading on a
@@ -1024,13 +1068,7 @@ fn too_short(r: LiveReading) -> LiveReading {
         listening: None,
         ..as_file::without_figures(r)
     };
-    r.caveats.retain(|c| !matches!(c, Caveat::NoWatch { .. }));
-    measure::add(
-        &mut r.caveats,
-        Caveat::NoWatch {
-            reason: NoWatchReason::TooShort,
-        },
-    );
+    measure::say_no_watch(&mut r.caveats, NoWatchReason::TooShort);
     r
 }
 
