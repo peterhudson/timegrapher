@@ -3027,7 +3027,7 @@ impl Body<'_> {
         // An opened 24 hour half, or test of positions picked, shows the run as
         // saved, not read again.
         match (self.test, self.saved) {
-            (None, Some(s)) => saved_test(ui, s),
+            (None, Some(s)) => saved_test(ui, s, self.free.and_then(|f| f.estimate_note)),
             (None, None) => {
                 if let Some(f) = self.free {
                     let none = FreeMarks::default();
@@ -3091,19 +3091,17 @@ pub(crate) fn test_title(wind_h: Option<f64>) -> String {
 }
 
 /// An opened 24 hour half's heading and table, from its saved results.
-fn saved_test(ui: &mut egui::Ui, s: &FullWind) {
+/// They don't keep what they were read for, so that its amplitudes are a
+/// co-axial's is the take's own table's note, `estimate` (#4286).
+fn saved_test(ui: &mut egui::Ui, s: &FullWind, estimate: Option<&str>) {
     heading(
         ui,
         &test_title(s.wind_h),
         "Each position's figures as the test measured them, saved with the take",
     );
-    table_grid(
-        ui,
-        ("positions", Kind::Positions),
-        &kept_table(s),
-        None,
-        None,
-    );
+    let mut table = kept_table(s);
+    table.notes.splice(0..0, estimate.map(String::from));
+    table_grid(ui, ("positions", Kind::Positions), &table, None, None);
 }
 
 /// The word in the row under way.

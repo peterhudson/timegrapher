@@ -3837,7 +3837,8 @@ says why as Listen starts, and so does the hover on "Not saved" (#3844). The Wat
     are read (the beat error is the unlock's alone; the amplitude is an
     estimate). The Positions table, the saved CSV of a test and
     `timegrapher session` say once, under the figures, that the amplitude
-    is an estimate, in the Amplitude card's words (#4226). A pin lever or detent calibre is not measured yet: "Not
+    is an estimate, in the Amplitude card's words (#4226); the Power
+    Reserve and Complication panes say it in their Info (#4286). A pin lever or detent calibre is not measured yet: "Not
     supported yet" stands in its menu line, in the table's Lift Angle
     column and on the card in place of Lift, and its hover says
     Open Timegrapher measures Swiss lever escapements only (#1872, #2331).
