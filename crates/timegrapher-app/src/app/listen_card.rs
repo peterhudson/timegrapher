@@ -2496,7 +2496,7 @@ fn save_menu_watches(
     // A recording played goes into a watch once it ends: greyed, saying
     // so, while it is heard.
     for KeepRow { id, name, taken } in watches {
-        let b = ui.add_enabled(keeps && taken.is_none(), egui::Button::new(name));
+        let b = theme::menu_name(ui, name, keeps && taken.is_none());
         let b = match heard {
             Some(h) => b.on_hover_text(h),
             None => b,

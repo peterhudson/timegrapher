@@ -465,3 +465,27 @@ fn the_arrow_keys_pass_over_a_watch_with_no_takes() {
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A very long name is cut short, so the menu fits beside the one it opens
+/// from, and is whole in its hover; a short one has none (#4434).
+#[test]
+fn a_very_long_name_is_cut_short_and_whole_in_its_hover() {
+    let long = "A watch with a long name, ".repeat(5);
+    let mut others = listed(1);
+    others.push(("long".into(), long.clone()));
+    let mut draw = |ui: &mut egui::Ui| {
+        move_to(ui, &others);
+    };
+    let mut w = Window::new(Vec2::new(800.0, 700.0));
+    let out = w.pass(&mut draw, vec![]);
+    let button = w.shown(&out, "Move To").unwrap();
+    let out = w.click(&mut draw, button);
+    for (words, hovers) in [(&name(1), 0), (&long, 1)] {
+        let at = Window::drawn(&out, words);
+        assert_eq!(at.len(), 1, "{words}");
+        // Under half the window: beside the menu it opens from, it fits.
+        assert!(at[0].width() < 325.0, "{words}: {:?}", at[0]);
+        let out = w.pass(&mut draw, vec![egui::Event::PointerMoved(at[0].center())]);
+        assert_eq!(Window::drawn(&out, words).len(), 1 + hovers, "{words}");
+    }
+}

@@ -1308,7 +1308,7 @@ pub(crate) fn move_menu(
         ui.menu_button(words, |ui| {
             crate::theme::long_menu(ui, |ui| {
                 for (id, name) in cx.others {
-                    if ui.button(name).clicked() {
+                    if crate::theme::menu_name(ui, name, true).clicked() {
                         to = Some(id.clone());
                         ui.close();
                     }

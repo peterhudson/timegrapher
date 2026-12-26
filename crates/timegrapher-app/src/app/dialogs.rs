@@ -1502,7 +1502,7 @@ pub(super) fn test_keep_buttons(
             egui::Popup::menu(&keep).show(|ui| {
                 theme::long_menu(ui, |ui| {
                     for (id, name) in watches {
-                        if ui.button(name).clicked() {
+                        if theme::menu_name(ui, name, true).clicked() {
                             *answer = Some(Some(Some(id.clone())));
                         }
                     }
