@@ -196,7 +196,9 @@ impl TimegrapherApp {
             self.trend_in_span(take),
         );
         let mut values = at.map_or_else(Vec::new, |x| {
-            lane_values(&series, (x, trend), (reading, unit, decimals), pal)
+            let on_dot = f64::from(MAIN_W * DOT_R) / t.dpos_dvalue_x().abs();
+            let lines = (&series[..], &drawn.runs[..], on_dot);
+            lane_values(lines, (x, trend), (reading, unit, decimals), pal)
         });
         if drawn.crowded {
             values.iter_mut().for_each(|(_, c, u, _)| solid_mark(c, u));
@@ -580,6 +582,11 @@ fn chart_plot(reading: SeriesKind, gutter: f32) -> (Plot<'static>, Grid) {
     (plot, grid)
 }
 
+/// How wide a chart's main line is drawn, pt.
+const MAIN_W: f32 = 1.8;
+/// The radius of a reading alone, drawn as a dot, in widths of its line.
+const DOT_R: f32 = 1.5;
+
 /// Draw a chart's lines, broken where there is no reading, and return a
 /// click, the time under the pointer and whether the chart was moved off
 /// the whole session.
@@ -624,7 +631,7 @@ pub(super) fn draw_chart(
             true => (card.blend(l.key), LineStyle::Solid),
             false => (l.color, l.style),
         };
-        let w = if l.main { 1.8_f32 } else { 1.2_f32 };
+        let w = if l.main { MAIN_W } else { 1.2 };
         // Broken where there is no reading (a masked stretch, a
         // pause, beats not found), not drawn straight across.
         for seg in runs.iter().cloned() {
@@ -634,7 +641,7 @@ pub(super) fn draw_chart(
                 p.points(
                     Points::new(l.name.clone(), vec![one])
                         .color(color)
-                        .radius(w * 1.5),
+                        .radius(w * DOT_R),
                 );
                 continue;
             }
@@ -768,10 +775,20 @@ pub(super) fn around(
     line_points(&trend[at.saturating_sub(3)..(at + 3).min(trend.len())], of)
 }
 
+/// The time of the reading alone among `runs`, drawn as a dot, nearest `x`
+/// and no further from it than `reach`.
+pub(super) fn dot_at(runs: &[Vec<[f64; 2]>], x: f64, reach: f64) -> Option<f64> {
+    let alone = runs.iter().filter(|r| r.len() == 1).map(|r| r[0][0]);
+    let off = |t: &f64| (t - x).abs();
+    (alone.filter(|t| off(t) <= reach)).min_by(|a, b| off(a).total_cmp(&off(b)))
+}
+
 /// Each of `lines`' values at `x` for a chart's lane, written as its
-/// card writes the reading, in the line's colour.
+/// card writes the reading, in the line's colour. Where a line has none,
+/// that of a reading alone in its runs whose dot, `on_dot` seconds either
+/// side of it, `x` is on (#4453).
 fn lane_values(
-    lines: &[ChartLine],
+    (lines, runs, on_dot): (&[ChartLine], &[Runs], f64),
     (x, trend): (f64, &[TrendPoint]),
     (reading, unit, base): (SeriesKind, &str, usize),
     pal: &theme::Palette,
@@ -779,8 +796,10 @@ fn lane_values(
     let signed = reading == SeriesKind::Rate;
     lines
         .iter()
-        .filter_map(|l| {
-            let v = line_value(&around(trend, x, l.of), l.se, (x, trend), base, signed)?;
+        .zip(runs)
+        .filter_map(|(l, runs)| {
+            let at = |x| line_value(&around(trend, x, l.of), l.se, (x, trend), base, signed);
+            let v = at(x).or_else(|| at(dot_at(runs, x, on_dot)?))?;
             Some((format!("{v}{unit}"), l.color, l.under, pal.axis_ink(l.key)))
         })
         .collect()
