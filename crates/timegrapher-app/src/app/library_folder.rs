@@ -337,6 +337,7 @@ impl TimegrapherApp {
         }) && self.library_moving.is_none();
         if back {
             self.scan_library();
+            self.cal.take_in_other_copies();
         }
         // Nor "Saved" for a take deleted meanwhile (#2052).
         if back {

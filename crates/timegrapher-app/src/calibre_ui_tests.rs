@@ -2304,3 +2304,56 @@ fn a_calibre_added_in_another_copy_of_the_app_is_kept() {
     assert_eq!(names(&two), all);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// #4506: a lift typed in one copy and a beat rate typed in another, open
+/// before it, are both kept.
+#[test]
+fn a_lift_and_a_rate_typed_in_two_copies_are_both_kept() {
+    let (dir, path) = store_fixture("two-fields");
+    let mut one = Calibres::open(Some(path.clone()));
+    let name = one.new_custom("Grandad");
+    let mut two = Calibres::open(Some(path.clone()));
+    let t = [(); 2].map(|()| Typing::new());
+    t[0].type_into(&mut one, &name, "custom lift", "49");
+    assert_eq!(t[0].enter(&mut one, &name).lift, Some(49.0));
+    t[1].type_into(&mut two, &name, "custom bph", "28800");
+    assert_eq!(t[1].enter(&mut two, &name).bph, Some(28_800));
+    assert_eq!(two.problem, None);
+    let kept = Calibres::open(Some(path)).user;
+    assert_eq!(kept.custom.len(), 1);
+    let c = &kept.custom[0];
+    assert_eq!((c.bph, c.lift_angle_deg), (Some(28_800), Some(49.0)));
+    assert_eq!(two.user, kept);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// #4506: a change typed to a calibre another copy has renamed isn't kept,
+/// which is said until a change is, and the list shows its new name; typed
+/// there, it is kept.
+#[test]
+fn a_change_to_a_calibre_renamed_in_another_copy_is_said_not_kept() {
+    let (dir, path) = store_fixture("renamed-there");
+    for (field, typed) in [("custom lift", "50"), ("custom name", "Other")] {
+        let _ = std::fs::remove_file(&path);
+        let mut one = Calibres::open(Some(path.clone()));
+        let name = one.new_custom("Grandad");
+        let mut two = Calibres::open(Some(path.clone()));
+        one.user.rename_custom(&name, "New Name");
+        assert!(one.save());
+        let t = Typing::new();
+        t.type_into(&mut two, &name, field, typed);
+        assert_eq!(t.enter(&mut two, &name), Change::default());
+        assert_eq!(two.user, one.user);
+        // Coming back to the window doesn't take the words away.
+        two.take_in_other_copies();
+        assert_eq!(two.problem, Some(gone_words(&name)));
+        assert_eq!(Calibres::open(Some(path.clone())).user, one.user);
+        t.type_into(&mut two, "New Name", "custom lift", "49");
+        assert_eq!(t.enter(&mut two, "New Name").lift, Some(49.0));
+        assert_eq!(two.problem, None);
+        let kept = Calibres::open(Some(path.clone())).user.custom;
+        let kept: Vec<_> = kept.iter().map(|c| (&*c.name, c.lift_angle_deg)).collect();
+        assert_eq!(kept, [("New Name", Some(49.0))]);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -56,9 +56,12 @@ copy opens them to read only and says so here. Close the first, and
 the copy left takes over within a few seconds. The folder can't be
 moved while another copy has it open, and the app stays open until a
 move finishes. Settings changed in either copy are kept, and show in
-the other once it is opened again. Where both copies change the same
-setting, or one removes a station or both add some, the one saved last
-is kept.
+the other once it is opened again; a custom calibre changed in one shows
+in the other as you come back to its window. Where both copies change the
+same setting, one removes a station, both add some, or both give one
+microphone or stand to different stations, the one saved last is kept.
+A change to a calibre the other copy has just renamed or deleted isn't
+kept, and Manage Calibres says so.
 
 ## Manage Calibres
 

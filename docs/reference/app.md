@@ -3150,9 +3150,12 @@ over what the other has saved since: of two changes to one setting, the
 last saved wins, and nothing else goes. Each switch is a setting of its
 own, also one microphone's whine filter or one pane's Info, and so is each
 calibre in the short list; a bench's layout of panes is one setting. The
-stations are kept one by one the same way, but where one was removed, or
-both copies added some, the list saved last wins. A copy shows what the
-other changed once it is opened again (#4027).
+stations are kept one by one the same way, but where one was removed, both
+copies added some, or both gave one microphone or stand to different
+stations (#4507), the list saved last wins. Of the two map panes' Rate,
+Amplitude and Beat Error, one choice, the last picked wins. A copy shows
+what the other changed once it is opened again (#4027), and custom calibres
+as its window is come back to (#4506).
 
 **Log and crash records.** The app writes a log, `logs/timegrapher.log`, in
 the timegrapher settings folder (`~/.config/timegrapher` on Linux,
@@ -3943,7 +3946,11 @@ says why as Listen starts, and so does the hover on "Not saved" (#3844). The Wat
     error also leaves edits in memory and preserves pending legacy settings
     until a later save succeeds. With the app open twice, each save reads the
     file again and changes only what was changed in that copy, so a calibre
-    added in the other stays (#4027). These protections do not add numerical
+    added in the other stays (#4027), and so do a lift typed in one copy and
+    a beat rate typed in the other for one calibre. A change to a calibre the
+    other copy has renamed or deleted since isn't kept, nor is the calibre
+    made again: the warning line says so until a change is kept, and the list
+    shows what the file holds (#4506). These protections do not add numerical
     validation to the catalogue.
   - **Share with the Project….** It opens a GitHub issue in the browser,
     filled in with what you added to the calibre (periods and tooth and
