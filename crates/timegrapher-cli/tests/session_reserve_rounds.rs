@@ -304,6 +304,7 @@ fn a_run_opened_whole_is_read_with_its_calibre() {
     kept.read_at = Some(timegrapher_core::power_reserve::ReadAt {
         lift_deg: 38.0,
         escapement: Default::default(),
+        masked: Vec::new(),
     });
     std::fs::write(dir.0.join(FILE), kept.to_json()).unwrap();
     let (_, ctx, _) = timegrapher_core::plan::run_down::whole_take(&dir.0).unwrap();
@@ -454,4 +455,105 @@ fn hours_with_sound_gone_are_left_out_at_another_lift() {
         }
         assert_eq!(std::fs::read_to_string(dir.0.join(FILE)).unwrap(), text);
     }
+}
+
+/// A run's hours are read again without a stretch masked in its take since,
+/// by `session` and a plan's run-down alike, wherever the session file names
+/// it: by the folder or by the sound file it lies in. One outside the run, or
+/// those the file's were read with, leave the file's hours (#4342). With sound
+/// gone from the middle, hours read with other masks are left out.
+#[test]
+fn a_mask_saved_since_is_out_of_a_runs_hours() {
+    let dir = Dir(std::env::temp_dir().join(format!("tg-run-mask-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&dir.0);
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let files = [1, 2, 3].map(|i| format!("audio-00{i}.wav"));
+    for name in &files {
+        let wav = dir.0.join(name).to_str().unwrap().to_string();
+        tg(&["synth", &wav, "--duration=40"]);
+    }
+    let paused = [1, 2].map(|i| serde_json::json!({"segment": files[i], "frame": 1_920_000 * i}));
+    let about = serde_json::json!({"sample_rate": 48_000, "segments": files,
+        "breaks": paused, "lift_deg": 52.0});
+    std::fs::write(dir.0.join("session.json"), about.to_string()).unwrap();
+    let heard = Heard {
+        first_s: Some(5.0),
+        last_s: Some(119.0),
+        one_side: false,
+        pauses: Vec::new(),
+        lost: Vec::new(),
+    };
+    let kept = Results::of(&heard, Ending::ByHand, "", "DU", true, |s| s).unwrap();
+    let mut kept: serde_json::Value = serde_json::from_str(&kept.to_json()).unwrap();
+    kept["hours"] = serde_json::json!([{ "hour": 0, "span_s": 114.0, "rate_s_per_day": 6.0,
+        "amplitude_deg": 199.0, "beat_error_ms": 0.1, "read_s": 777.0 }]);
+    let mut run = |masked: &str, read_with: Option<&str>| {
+        match read_with {
+            Some(m) => {
+                let m: serde_json::Value = serde_json::from_str(m).unwrap();
+                kept["read_at"] = serde_json::json!({ "lift_deg": 52.0,
+                    "escapement": "swiss lever", "masked": m });
+            }
+            None => {
+                kept.as_object_mut().unwrap().remove("read_at");
+            }
+        }
+        let text = kept.to_string();
+        std::fs::write(dir.0.join(FILE), &text).unwrap();
+        // The masks by the take, or in the second file's own seconds.
+        let listed = match masked.strip_prefix("second ") {
+            Some(m) => (files.iter().enumerate())
+                .map(|(i, f)| {
+                    let m = if i == 1 { m } else { "[]" };
+                    format!("[[recording]]\nfile = \"{f}\"\nposition = \"DU\"\nmasked = {m}\n")
+                })
+                .collect::<String>(),
+            None => {
+                format!("[[recording]]\nfile = \".\"\nposition = \"DU\"\nmasked = {masked}\n")
+            }
+        };
+        let session = format!("bph = 28800\nlift = 52.0\n\n{listed}");
+        std::fs::write(dir.0.join("session.toml"), session).unwrap();
+        let doc = tg(&["session", dir.0.to_str().unwrap(), "--json"]);
+        let doc: serde_json::Value = serde_json::from_str(&doc).unwrap();
+        let run = doc["power_reserve"].clone();
+        let step = timegrapher_core::plan::run_down::open(0, &dir.0).unwrap();
+        let step = step.hours.first().map(|h| h.read_s);
+        let read_s = run["hours"][0]["read_s"].as_f64();
+        assert_eq!(step, read_s, "the run-down's, {masked}");
+        assert_eq!(std::fs::read_to_string(dir.0.join(FILE)).unwrap(), text);
+        (read_s, run["read_at"]["masked"].clone())
+    };
+    let none = serde_json::Value::Null;
+    let mid = serde_json::json!([[50.0, 80.0]]);
+    // Its file's: no mask, one outside the run, those it was read with.
+    for read_with in [Some("[]"), None] {
+        assert_eq!(run("[]", read_with), (Some(777.0), none.clone()));
+        assert_eq!(run("[[0.0, 5.0]]", read_with), (Some(777.0), none.clone()));
+        for masked in ["[[50.0, 80.0]]", "second [[10.0, 40.0]]"] {
+            let (read_s, at) = run(masked, read_with);
+            assert!(
+                read_s.is_some_and(|s| (60.0..90.0).contains(&s)),
+                "{read_s:?}"
+            );
+            assert_eq!(at, mid, "{masked}");
+        }
+    }
+    for masked in ["[[50.0, 80.0]]", "second [[10.0, 40.0]]"] {
+        assert_eq!(
+            run(masked, Some("[[50.0, 80.0]]")),
+            (Some(777.0), mid.clone())
+        );
+    }
+    let (read_s, at) = run("[]", Some("[[50.0, 80.0]]"));
+    assert!(
+        read_s.is_some_and(|s| (90.0..120.0).contains(&s)),
+        "{read_s:?}"
+    );
+    assert_eq!(at, none);
+
+    std::fs::remove_file(dir.0.join(&files[1])).unwrap();
+    assert_eq!(run("[[50.0, 80.0]]", Some("[[50.0, 80.0]]")).0, Some(777.0));
+    assert_eq!(run("[[50.0, 80.0]]", Some("[]")), (None, none));
+    assert_eq!(run("[]", Some("[[50.0, 80.0]]")), (None, mid));
 }
