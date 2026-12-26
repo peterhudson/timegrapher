@@ -537,6 +537,9 @@ pub struct Test {
     unused: Vec<(f64, f64, &'static str)>,
     /// Each position's reading as soon as it is measured, in order.
     done: Vec<Reading>,
+    /// How many positions were measured as [`Self::done`] was read
+    /// ([`Self::read_beside_given_up`], #4518).
+    read_beside: usize,
     /// The six readings, once the last position is measured.
     pub readings: Option<Vec<Reading>>,
     /// Seconds of settling and of measuring in each position.
@@ -666,6 +669,7 @@ impl Test {
             spans: Vec::new(),
             unused: Vec::new(),
             done: Vec::new(),
+            read_beside: 0,
             readings: None,
             settle_s: SETTLE_S,
             measure_s: MEASURE_S,
@@ -1413,17 +1417,24 @@ impl Test {
     /// Read each position's stretch of the session, as `session` reads a
     /// recording after its settling time.
     pub fn finish(&mut self, log: &BeatLog, clock: Option<&ClockFit>, masked: &[(f64, f64)]) {
+        self.readings = Some(self.read_first(self.spans.len(), log, clock, masked));
+        self.before_change = false;
+    }
+
+    /// The readings of the first `n` positions measured, in order.
+    fn read_first(
+        &self,
+        n: usize,
+        log: &BeatLog,
+        clock: Option<&ClockFit>,
+        masked: &[(f64, f64)],
+    ) -> Vec<Reading> {
         let lock_rate = lock_rate_of(log);
-        let readings = self
-            .spans
-            .iter()
-            .enumerate()
+        (self.spans.iter().take(n).enumerate())
             .filter_map(|(i, &(_, from, to))| {
                 self.reading(i, (from, to), (log, lock_rate), clock, masked)
             })
-            .collect();
-        self.readings = Some(readings);
-        self.before_change = false;
+            .collect()
     }
 
     /// Its positions' figures as `timegrapher session` reads the take's

@@ -256,8 +256,8 @@ impl TimegrapherApp {
         let live = self.bench.recording.live.as_ref();
         let settled = live.map_or(0.0, |l| l.settled_s());
         let switch = live.and_then(|l| l.template_switch_s());
-        let another_clock = test.read_on_another_clock(ppm);
-        if test.needs_reading() || test.read_after(switch) || another_clock {
+        let again = test.read_on_another_clock(ppm) || test.read_beside_given_up();
+        if test.needs_reading() || test.read_after(switch) || again {
             if let Some(log) = self.guided_log() {
                 let clock = self.reading_clock(log.duration_s);
                 if let Some(test) = self.bench.test.guided.as_mut() {
