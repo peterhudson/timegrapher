@@ -998,6 +998,11 @@ impl TimegrapherApp {
         if self.pick_waits("calibre") {
             return;
         }
+        // Its beat rate or escapement can need the sound read again.
+        let opened = self.take_on_show().filter(|_| self.rate_kept().is_none());
+        if opened.is_some_and(|t| self.sound_unread("calibre", &t)) {
+            return;
+        }
         let was = self.bench.take.bph;
         let again = self.cal.current_name(&name) == self.bench.take.calibre;
         let rate = self.cal.bph(&self.bench.take.calibre);
@@ -1326,7 +1331,9 @@ impl TimegrapherApp {
         if self.pick_waits("beat rate") {
             return;
         }
-        self.change_bph(bph);
+        if !self.bph_changed(bph) {
+            return;
+        }
         self.save_to_watch(|w| w.bph = bph);
         if self.bench.take.bph == bph {
             let pick = library::TakePick {
@@ -1739,17 +1746,18 @@ impl TimegrapherApp {
     }
 
     /// File the take being heard or just heard, if it is kept in Unsorted
-    /// Takes, under the watch picked, once any save into it is written; its
-    /// next save goes into it there. Both are read when it runs, so a
-    /// later pick, or a move already made, wins (#1229).
+    /// Takes, under the watch picked, once any save into it is written and
+    /// nothing reads it ([`Self::file_take`]); its next save goes into it
+    /// there. Both are read when it runs, so a later pick, or a move
+    /// already made, wins (#1229).
     fn file_kept_take(&mut self) {
         if self.behind_save(|a| a.file_kept_take()) {
             return;
         }
         let (Ok(Some(l)), Some(take), Some(id)) = (
-            &mut self.library,
+            &self.library,
             self.bench.session.saved_to(),
-            self.watches_view.watch_open.as_deref(),
+            self.watches_view.watch_open.clone(),
         ) else {
             return;
         };
@@ -1757,10 +1765,7 @@ impl TimegrapherApp {
             return;
         }
         let take = take.to_path_buf();
-        match l.move_take(&take, id) {
-            Ok(to) => self.take_moved(&take, &to),
-            Err(e) => self.error(format!("The take couldn't be filed under its watch: {e}")),
-        }
+        self.file_take(&take, &id);
     }
 
     /// A take kept in, or opened from, the watch `w` without a calibre of

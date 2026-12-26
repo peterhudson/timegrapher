@@ -401,6 +401,7 @@ fn the_pane_draws_the_table_and_three_plots_amplitude_first() {
         4,
         "{texts:?}"
     );
+    info_says_a_co_axials_amplitude_is_an_estimate(&mut app);
     a_hovered_stretch_gives_its_figures_in_each_title(&mut app);
     a_plot_turned_off_gives_the_others_its_room(&mut app);
     every_plot_off_leaves_the_table(&mut app);
@@ -408,6 +409,27 @@ fn the_pane_draws_the_table_and_three_plots_amplitude_first() {
     a_take_opened_again_starts_at_the_top(&mut app);
     drop(tx);
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The pane's Info says once that a co-axial's amplitudes are estimates,
+/// and a lever's never (#4286).
+fn info_says_a_co_axials_amplitude_is_an_estimate(app: &mut TimegrapherApp) {
+    let said = timegrapher_core::measure::COAXIAL_ESTIMATE_LONG;
+    app.bench.panes_view.complication_info = true;
+    for times in [0, 1] {
+        let drawn = draw_at(app, Vec2::new(1280.0, 900.0));
+        assert_eq!(drawn.iter().filter(|(t, _)| t == said).count(), times);
+        let test = app.bench.test.guided.as_mut().unwrap();
+        for r in test.readings.as_mut().unwrap() {
+            let caveat = timegrapher_core::measure::Caveat::CoaxialEstimate;
+            r.measurement.caveats.push(caveat);
+        }
+    }
+    app.bench.panes_view.complication_info = false;
+    let test = app.bench.test.guided.as_mut().unwrap();
+    for r in test.readings.as_mut().unwrap() {
+        r.measurement.caveats.pop();
+    }
 }
 
 /// #1729's hover: the On row hovered in the table puts On's figure, with

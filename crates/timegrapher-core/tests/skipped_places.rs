@@ -675,6 +675,40 @@ fn a_take_read_alone_at_a_wrong_rate_names_the_rate_heard() {
     assert_eq!(rate_named(&m), None, "{:?}", m.caveats);
 }
 
+/// A take of minutes at a wrong beat rate is refused as a short one is, by
+/// `session` and `analyze` alike, and names the rate heard (#4335). The
+/// beats that fit the rate set move to another place with each chunk of
+/// the take, so together they fill every place; and at a set 25,200 they
+/// hold one place of 7. Before, this 28,800 watch at +5 s/d read +91.9 s/d
+/// at a set 17,280 and -41.0 s/d at 25,200. At its own rate it keeps its
+/// figures.
+#[test]
+fn a_long_take_at_a_wrong_rate_names_the_rate_heard() {
+    let bph = 28_800;
+    let w = watch(bph, 26.0, 4, 300.0, 5.0);
+    for set in [17_280, 25_200] {
+        let m = read_entry(&w, Some(set), 0.0, 1);
+        let at = format!("{bph} at {set}: {:?}", m.caveats);
+        assert!(!m.watch_heard, "{at}");
+        assert_eq!((m.rate_s_per_day, m.beat_error_ms), (None, None), "{at}");
+        assert_eq!(rate_named(&m), Some(bph), "{at}");
+        assert_eq!(
+            session::no_regular_beat_in(&m, Some(set)),
+            format!("Heard at {bph} bph, not at the beat rate set")
+        );
+        let cfg = AnalysisConfig {
+            bph: Some(set),
+            ..Default::default()
+        };
+        let a = timegrapher_core::analysis::analyze(&w, &cfg).summary;
+        assert_eq!((a.watch_heard, a.rate_s_per_day), (false, None), "{at}");
+        assert_eq!(a.bph_heard, Some(bph), "{at}");
+    }
+    let own = read_entry(&w, Some(bph), 0.0, 1);
+    assert!((own.rate_s_per_day.unwrap() - 5.0).abs() < 1.0);
+    assert_eq!(rate_named(&own), None, "{:?}", own.caveats);
+}
+
 /// The rate named is heard in the first 60 s of the stretch read, not
 /// before it and not later, and only for a take read alone: one of
 /// several positions says it was heard at another rate than its test's

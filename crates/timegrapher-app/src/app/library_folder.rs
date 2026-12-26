@@ -700,7 +700,7 @@ impl TimegrapherApp {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// The copy of the app left open when the other closes takes the
@@ -764,6 +764,17 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// Everything in the folder `from` moved into `to`, `from` left empty, as
+    /// a drive's place is with the drive gone. Not the folder itself: Windows
+    /// refuses that while the app holds the library's lock file in it open.
+    pub(in crate::app) fn move_all(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for e in std::fs::read_dir(from).unwrap() {
+            let e = e.unwrap();
+            timegrapher_core::recorder::rename_settled(&e.path(), &to.join(e.file_name())).unwrap();
+        }
+    }
+
     /// The chosen Watches folder's drive isn't there as the app opens, its
     /// empty place left (#4261): the list says so, nothing is made in that
     /// place, and the watches are back with the drive on coming back to the
@@ -779,14 +790,10 @@ mod tests {
             lib.add(&library::Watch::new("Alpha")).unwrap();
             lib
         });
-        let unplug = || {
-            std::fs::rename(&root, &drive).unwrap();
-            std::fs::create_dir(&root).unwrap();
-        };
+        let unplug = || move_all(&root, &drive);
         let plug = || {
             assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0, "left empty");
-            std::fs::remove_dir(&root).unwrap();
-            std::fs::rename(&drive, &root).unwrap();
+            move_all(&drive, &root);
         };
         let watches = |app: &TimegrapherApp| match &app.library {
             Ok(Some(l)) => l.watches.len(),

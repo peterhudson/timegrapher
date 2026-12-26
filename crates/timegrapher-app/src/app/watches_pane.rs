@@ -638,21 +638,14 @@ impl TimegrapherApp {
     pub(super) fn move_take(&mut self, take: &Path, id: &str) {
         if let Some(busy) = self.take_refusal(take, false) {
             if busy.ends {
+                self.drop_waiting_move(take);
                 let waiting = &mut self.watches_view.moves_waiting;
-                waiting.retain(|(t, _)| t != take);
                 waiting.push((take.to_path_buf(), id.to_string()));
-                let ends = match busy.why == SAVING_INTO {
-                    true => "it is saved",
-                    false => "its figures are read",
-                };
-                return self.info_msg(format!(
-                    "\"{}\" moves to {} once {ends}.",
-                    file_name(take),
-                    self.watch_name(id)
-                ));
+                return self.info_msg(self.moves_once(take, id, &busy));
             }
             return self.info_msg(busy.why);
         }
+        self.drop_waiting_move(take);
         let mut filed = false;
         let mut from = None;
         let moved = match &mut self.library {
@@ -894,6 +887,77 @@ impl TimegrapherApp {
         }
     }
 
+    /// That `take` moves to the watch of id `id` once `busy` ends.
+    fn moves_once(&self, take: &Path, id: &str, busy: &Busy) -> String {
+        let ends = match busy.why == SAVING_INTO {
+            true => "it is saved",
+            false => "its figures are read",
+        };
+        let watch = self.watch_name(id);
+        format!("\"{}\" moves to {watch} once {ends}.", file_name(take))
+    }
+
+    /// What the status bar goes on saying of `take`, just saved, while its
+    /// filing still waits ([`Self::file_take`]); none when it doesn't.
+    pub(super) fn filing_waits(&mut self, take: &Path) -> Option<String> {
+        let waiting = &self.watches_view.filings_waiting;
+        let id = waiting.iter().find(|(t, _)| t == take)?.1.clone();
+        let busy = self.any_bench(|a| a.held_open(take, false))?;
+        Some(self.moves_once(take, &id, &busy))
+    }
+
+    /// Let go of an earlier ask to move `take`, still waiting: the last one
+    /// asked for is made.
+    fn drop_waiting_move(&mut self, take: &Path) {
+        let v = &mut self.watches_view;
+        v.moves_waiting.retain(|(t, _)| t != take);
+        v.filings_waiting.retain(|(t, _)| t != take);
+    }
+
+    /// File `take`, a bench's own, kept in Unsorted Takes, under the watch
+    /// of id `id`, whose settings the bench has already. One being saved or
+    /// read, on any bench, is filed once that ends, as
+    /// [`Self::move_take`] waits (#4300); one being recorded is filed as it
+    /// records.
+    pub(super) fn file_take(&mut self, take: &Path, id: &str) {
+        self.drop_waiting_move(take);
+        if let Some(busy) = self.any_bench(|a| a.held_open(take, false)) {
+            let waiting = &mut self.watches_view.filings_waiting;
+            waiting.push((take.to_path_buf(), id.to_string()));
+            return self.info_msg(self.moves_once(take, id, &busy));
+        }
+        self.file_take_now(take, id);
+    }
+
+    /// [`Self::file_take`], whatever reads the take. Whether it is filed.
+    fn file_take_now(&mut self, take: &Path, id: &str) -> bool {
+        let Ok(Some(l)) = &mut self.library else {
+            return false;
+        };
+        match l.move_take(take, id) {
+            Ok(to) => self.take_moved(take, &to),
+            Err(e) => {
+                self.error(format!("The take couldn't be filed under its watch: {e}"));
+                return false;
+            }
+        }
+        true
+    }
+
+    /// File each take whose filing waited ([`Self::file_take`]) and that
+    /// nothing holds now; with `quitting`, every one, as what reads them
+    /// ends with the app.
+    pub(super) fn file_when_read(&mut self, quitting: bool) {
+        for (take, id) in std::mem::take(&mut self.watches_view.filings_waiting) {
+            if !quitting && self.any_bench(|a| a.held_open(&take, false)).is_some() {
+                self.watches_view.filings_waiting.push((take, id));
+            } else if self.file_take_now(&take, &id) && !matches!(self.message, Some((_, true))) {
+                let watch = self.watch_name(&id);
+                self.info_msg(format!("Filed \"{}\" under {watch}.", file_name(&take)));
+            }
+        }
+    }
+
     /// The name of the watch whose id is `id`, or none; Unsorted Takes
     /// for its empty id.
     fn watch_name(&self, id: &str) -> String {
@@ -943,8 +1007,6 @@ impl TimegrapherApp {
         let inside = |p: &Path| p.starts_with(take);
         // Only the person ends these: a move waiting for them is dropped.
         let person = |why: String| Some(Busy { why, ends: false });
-        // These end by themselves: a move waits for them.
-        let ends = |why: String| Some(Busy { why, ends: true });
         if self.running() && self.bench.session.saved_to().is_some_and(inside) {
             return person(match self.shown_station() == shown {
                 true => crate::take_note::RECORDING.into(),
@@ -955,7 +1017,7 @@ impl TimegrapherApp {
             });
         }
         if self.saving_into(take) {
-            return ends(SAVING_INTO.into());
+            return self.held_open(take, keep);
         }
         if self.playing_in(take) {
             return person("This take is being played. Press Stop first.".into());
@@ -981,6 +1043,18 @@ impl TimegrapherApp {
                  Cancel."
                     .into(),
             );
+        }
+        self.held_open(take, keep)
+    }
+
+    /// Why the bench has files in `take` open now, if it has: a save into
+    /// it, or a reading of it (its analysis as opened aside, with `keep`).
+    /// These end by themselves, so a move or a filing waits for them:
+    /// Windows refuses to move the folder until then.
+    fn held_open(&self, take: &Path, keep: bool) -> Option<Busy> {
+        let ends = |why: String| Some(Busy { why, ends: true });
+        if self.saving_into(take) {
+            return ends(SAVING_INTO.into());
         }
         if self.watches_view.take_readings.being_read(take) {
             return ends(READ_FOR_LIST.into());
@@ -1009,7 +1083,7 @@ impl TimegrapherApp {
         }
         if !keep
             && self.bench.recording.batch.is_some()
-            && inside(Path::new(&self.bench.keeping.opened_path))
+            && Path::new(&self.bench.keeping.opened_path).starts_with(take)
         {
             return ends(
                 "This take is still being analysed. Wait for it to finish, or press Cancel.".into(),
@@ -1543,15 +1617,29 @@ impl TimegrapherApp {
     /// were worked out at the old one; one opening is read at it anyway. One
     /// whose last read failed is read again too (#4061).
     pub(super) fn change_bph(&mut self, bph: Option<u32>) {
+        self.bph_changed(bph);
+    }
+
+    /// [`Self::change_bph`]: false, saying so and changing nothing, where
+    /// the take's sound can't be read now (#4331).
+    pub(super) fn bph_changed(&mut self, bph: Option<u32>) -> bool {
         if let Some(why) = self.rate_refused(bph) {
-            return self.info_msg(why.into());
+            self.info_msg(why.into());
+            return true;
         }
-        self.bench.take.auto_picked = bph.is_none();
         let rereads =
             !self.running() && !self.bench.recording.opening && self.rate_kept().is_none();
         let shown = rereads
             .then(|| self.take_on_show().or_else(|| self.take_to_read_again()))
             .flatten();
+        let unread = match &shown {
+            Some(take) => self.sound_unread("beat rate", take),
+            None => !self.bench.recording.opening && self.stopped_unread(bph),
+        };
+        if unread {
+            return false;
+        }
+        self.bench.take.auto_picked = bph.is_none();
         if !self.set_live_bph(bph) || shown.is_some() {
             self.bench.recording.anchor = None;
             self.clear_trends();
@@ -1559,6 +1647,7 @@ impl TimegrapherApp {
         if let Some(take) = shown {
             self.read_on_show_again(&take);
         }
+        true
     }
 
     /// The take on show, `take`, read again with the settings on show

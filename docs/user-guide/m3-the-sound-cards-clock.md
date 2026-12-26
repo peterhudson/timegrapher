@@ -48,8 +48,8 @@ has, in this order:
 
 ## Why This Way
 
-- **The computer's clock is kept right by internet time (NTP),** so over
-  minutes it is a far better reference than the card's crystal.
+- **Where internet time (NTP) keeps the computer's clock right,** it is,
+  over minutes, a far better reference than the card's crystal.
 - **USB lines need no log,** so a recording made in another app can still
   be corrected, if it came through a USB microphone.
 - **While you listen, the Rate card's big figure is on the clock the
@@ -77,8 +77,8 @@ has, in this order:
 
 ## When You'd Use It
 
-- **Comparing takes from different microphones** or computers: read the
-  corrected figures, or the error between them can be the cards'.
+- **Comparing takes from different microphones:** read the corrected
+  figures, or the error between them can be the cards'.
 - **Long takes and Power Reserve tests,** where hours are counted: they
   are counted on true time.
 - **Checking a watch against a reference:** only a corrected rate is
@@ -110,10 +110,19 @@ has, in this order:
   Thunderbolt device, plug it straight into the computer."
 - **A busy computer** delivers sound less evenly, so Quartz Correction's
   offer can come later.
-- **The computer's own error.** On the stored takes, the USB lines and
-  the internet-timed clock logs agree to about 1 ppm (0.1 s/d). A
-  computer clock not kept by internet time carries its own crystal's
-  error into the log.
+- **The computer's own error.** The USB lines are timed by the computer's
+  crystal, which internet time doesn't correct. Where internet time isn't
+  keeping the computer's clock, the clock log and Quartz Correction carry
+  the same error. They then agree with the lines, all are wrong together,
+  and the app can't tell. Two such computers were measured: a Windows PC
+  ran 11 to 12 ppm fast, so rates corrected on it read 1.0 s/d low, and a
+  tablet about 54 ppm fast, 4.7 s/d low. Watches compared on one computer
+  still compare, but their rates are not true ones.
+- **What to do about it:** turn on the computer's automatic time setting,
+  and check that it has synchronised lately; on that tablet the setting
+  was on. A clock log can then show that the crystal is off, by the
+  disagreement under [What It Helps Find](#what-it-helps-find). The rate
+  still goes on the USB lines.
 
 ---
 

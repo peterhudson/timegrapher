@@ -290,3 +290,71 @@ fn a_dot_off_the_plot_gives_no_hover() {
     let on = nearest_dot(&rows, &t, at(240.0)).map(|(_, d)| d.amplitude_deg);
     assert_eq!(on, Some(240.0));
 }
+
+/// The key's last line is whole inside the pane, on one line and at
+/// every width it wraps at (#4287).
+#[test]
+fn the_wrapped_key_is_inside_the_pane() {
+    let read = PositionIsochronism {
+        curve: Ok(crate::isochronism::tests::run_down()),
+        ..read_with(&[
+            (0.0, 260.0, 2.0, false),
+            (1.0, 250.0, 1.0, false),
+            (2.0, 240.0, 0.0, false),
+        ])
+    };
+    for view in [View::Curve, View::Walk] {
+        for (n, w) in (0..10).flat_map(|k| [1, 6, 10].map(|n| (n, 400.0 + 10.0 * k as f32))) {
+            let rows: Vec<_> = (0..n).map(|_| row(&read)).collect();
+            let (foot, pane) =
+                crate::isochronism::tests::last_line((w, 350.0), |u| super::ui(u, &rows, view));
+            assert!(foot <= pane, "{view:?} {n} at {w}: {foot} past {pane}");
+        }
+    }
+}
+
+/// Each entry of the key is whole on one line at every width, its marker
+/// level with its words, and the lines are as many as the room set aside for them (#4340).
+#[test]
+fn a_position_and_its_name_stay_on_one_line_of_the_key() {
+    let read = read_with(&[
+        (0.0, 260.0, 2.0, false),
+        (1.0, 250.0, 1.0, true),
+        (2.0, 240.0, 0.0, false),
+    ]);
+    let rows: Vec<_> = (0..6).map(|_| row(&read)).collect();
+    let keyed = entries(&rows, true, walk_notes(&rows, None));
+    for w in 200..900 {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(w as f32, 300.0),
+            )),
+            ..Default::default()
+        };
+        let mut room = 0.0;
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                room = key_lines(ui, &keyed);
+                key(ui, &keyed);
+            });
+        });
+        let mut tops = Vec::new();
+        let mut mark = 0.0;
+        for c in &out.shapes {
+            let y = c.shape.visual_bounding_rect().center().y;
+            if let egui::Shape::Text(t) = &c.shape {
+                assert!((y - mark).abs() < 3.0, "{w}: {:?}", t.galley.text());
+                assert_eq!(t.galley.rows.len(), 1, "{w}: {:?}", t.galley.text());
+                tops.push(t.pos.y.round() as i32);
+            } else {
+                mark = y;
+            }
+        }
+        assert_eq!(tops.len(), keyed.len(), "{w}");
+        tops.dedup();
+        assert_eq!(tops.len() as f32, room, "{w}: {tops:?}");
+    }
+}

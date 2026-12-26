@@ -125,6 +125,8 @@ pub(super) struct GuidedTest {
     /// The station's stand looked for and read now and then (#3656,
     /// #3658).
     pub(super) stand_watch: super::stand_watch::StandWatch,
+    /// The station's microphone looked for while a plan waits (#4245).
+    pub(super) mic_watch: super::plan_mic::MicWatch,
     /// Set Up changed the held stand's set-up (#3348): the measurement
     /// held part way measures its whole time again at the resume.
     pub(super) set_up_changed: bool,
@@ -188,6 +190,7 @@ impl Default for GuidedTest {
             e_stop_from: None,
             not_known: false,
             stand_watch: Default::default(),
+            mic_watch: Default::default(),
             set_up_changed: false,
             plan_run: None,
             run_down: None,

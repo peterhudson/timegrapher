@@ -1016,6 +1016,16 @@ impl Run {
         }
     }
 
+    /// Whether a step to come needs the take `made` by one of its steps: a
+    /// 24 Hours After not yet ended, a Full Wind test's before it (#4242).
+    pub fn needs(&self, made: &PlanLink) -> bool {
+        let steps = self.plan.steps.iter().zip(&self.steps);
+        let mut from_it = steps.skip((made.step as usize).saturating_sub(1));
+        made.run == self.id
+            && from_it.next().is_some_and(|(s, _)| s.is_full_wind_test())
+            && from_it.any(|(s, ran)| s.waits_for_wind() && ran.ended.is_none())
+    }
+
     /// Whether the take in the folder `dir` is step `i`'s: its session file
     /// names the run and the step ([`Self::link`]). Its folder's name alone
     /// may be another watch's take, begun in the same minute and filed here

@@ -65,6 +65,17 @@ pub struct ReadOn {
     pub masked: Vec<(f64, f64)>,
 }
 
+impl ReadOn {
+    /// What the run's file says of it.
+    pub fn read_at(&self) -> power_reserve::ReadAt {
+        power_reserve::ReadAt {
+            lift_deg: self.lift_deg,
+            escapement: self.escapement,
+            masked: self.masked.clone(),
+        }
+    }
+}
+
 /// A test under way or finished.
 #[derive(Debug, Clone)]
 pub struct Test {
@@ -90,7 +101,12 @@ pub struct Test {
     pub results: Option<Results>,
     /// What they were read on; none yet for an opened take's.
     pub read_on: Option<ReadOn>,
-    /// Their hours were left out on opening, to be read again (#4289).
+    /// What the hours an opened take keeps were read on.
+    pub kept_on: Option<ReadOn>,
+    /// Sound is gone from the opened take, so they can't be read again
+    /// (core `recorder::off_its_sound`, #4254).
+    pub off_sound: bool,
+    /// Their hours were left out on opening, to be read again (#4289, #4342).
     pub hours_due: bool,
     /// Read again and not yet in its take.
     pub owed: bool,
@@ -155,6 +171,8 @@ impl Test {
             ending: None,
             results: None,
             read_on: None,
+            kept_on: None,
+            off_sound: false,
             hours_due: false,
             owed: false,
             new_run: false,
@@ -260,7 +278,7 @@ impl Test {
         }
         let mut r = self.results_as(Ending::RecordingFailed, cycle.as_ref(), to_true)?;
         r.keep_hours(self.so_far.clone());
-        r.read_at = self.so_far_at.filter(|_| !r.hours.is_empty());
+        r.read_at = self.so_far_at.clone().filter(|_| !r.hours.is_empty());
         r.wind_s = self.wind_s;
         Some(r)
     }
@@ -295,9 +313,9 @@ impl Test {
     }
 
     /// [`Test::settled_hours`], none where they were read at another lift
-    /// angle or escapement than `now`.
-    pub fn settled_at(&self, now: power_reserve::ReadAt) -> u32 {
-        match self.so_far_at == Some(now) {
+    /// angle or escapement, or with other masks, than `now`.
+    pub fn settled_at(&self, now: &power_reserve::ReadAt) -> u32 {
+        match self.so_far_at.as_ref() == Some(now) {
             true => self.settled_hours(),
             false => 0,
         }
@@ -393,8 +411,8 @@ pub fn pane_first(
         |ui| {
             if !hours.is_empty() {
                 hour_area(ui, hours, t.running(), shown, None);
-            } else if t.results.as_ref().is_some_and(Results::hours_left_out) {
-                let words = RichText::new(power_reserve::rounds::OLD_HOURS);
+            } else if let Some(words) = t.results.as_ref().and_then(Results::left_out_words) {
+                let words = RichText::new(words);
                 ui.add(egui::Label::new(words.color(pal.text_secondary)).wrap());
             }
         },
@@ -572,7 +590,15 @@ pub(crate) fn info_lines_in(
         ));
     }
     lines.extend(hour_key_text(hours));
+    lines.extend(estimate_note(hours).map(String::from));
     lines
+}
+
+/// Core's note that a co-axial's amplitudes are estimates, where any of
+/// `hours` is one's.
+fn estimate_note(hours: &[power_reserve::Hour]) -> Option<&'static str> {
+    let caveats = hours.iter().flat_map(|h| &h.caveats);
+    timegrapher_core::measure::coaxial_estimate_note(caveats)
 }
 
 /// What the beats' pauses are.
@@ -1529,8 +1555,7 @@ pub fn results_text(r: &Results, watch: &str, sep: char) -> String {
             fixed_text(h.read_s, 0),
         ]);
     }
-    let caveats = r.hours.iter().flat_map(|h| &h.caveats);
-    if let Some(n) = timegrapher_core::measure::coaxial_estimate_note(caveats) {
+    if let Some(n) = estimate_note(&r.hours) {
         out += "\n";
         out += &line(&[n.into()]);
     }

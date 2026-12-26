@@ -318,6 +318,8 @@ fn complication_body(
         let over = ui.available_width() > side_w + 1.0;
         plots_block(ui, (test, now), (!over).then_some(bottom), shown);
     };
+    let estimate =
+        test.and_then(|t| timegrapher_core::text_report::estimate_note(t.readings_so_far()));
     // The stretch hovered: the table's row under the pointer, else the
     // plots' (#1729), kept for the next frame's drawing.
     let (hover_id, table_id) = guided::complication_hover_ids();
@@ -333,7 +335,7 @@ fn complication_body(
             kept: None,
             none_measured: false,
             result: &plots,
-            info: &info_panel,
+            info: &|ui| info_panel(ui, estimate),
         },
     );
     let plot = ui.data(|d| d.get_temp::<Option<usize>>(plots_hover_id()).flatten());
@@ -368,13 +370,13 @@ fn about_text(settle_s: f64, measure_s: f64, ready: bool) -> String {
 }
 
 /// The Info panel: how On less Off and its ± are worked out, in core's
-/// words.
-fn info_panel(ui: &mut egui::Ui) {
+/// words, then `estimate`, that a co-axial's amplitudes are estimates.
+fn info_panel(ui: &mut egui::Ui, estimate: Option<&str>) {
     let pal = theme::pal(ui);
     ui.spacing_mut().item_spacing.y = 4.0;
     ui.label(theme::caption("Complication").color(pal.text_secondary));
     // Core's short paragraphs, each its own label (Hugh).
-    for para in complication::method_note().split("\n\n") {
+    for para in complication::method_note().split("\n\n").chain(estimate) {
         ui.add(
             egui::Label::new(RichText::new(para).small().color(pal.text))
                 .wrap()

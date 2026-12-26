@@ -441,6 +441,25 @@ fn thin_figures_are_grey_and_keyed() {
     );
 }
 
+/// The pane's Info says once that a co-axial's hours are estimates, and a
+/// lever's never (#4286).
+#[test]
+fn info_says_a_co_axials_amplitude_is_an_estimate() {
+    let said = timegrapher_core::measure::COAXIAL_ESTIMATE_LONG;
+    let mut t = finished_run(3);
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let times = |t: &Test| {
+        let drawn = drawn_texts(&ctx, t, true);
+        drawn.iter().filter(|(l, _)| l == said).count()
+    };
+    assert_eq!(times(&t), 0);
+    for h in &mut t.results.as_mut().unwrap().hours {
+        h.caveats = vec![timegrapher_core::measure::Caveat::CoaxialEstimate];
+    }
+    assert_eq!(times(&t), 1);
+}
+
 /// The texts the pane draws for `t` at 900 x 900, with the Info panel
 /// open (`info`) or not, and each one's colour.
 fn drawn_texts(ctx: &egui::Context, t: &Test, info: bool) -> Vec<(String, Option<egui::Color32>)> {
@@ -1496,25 +1515,31 @@ fn whole_hours(rates: &[f64]) -> Vec<power_reserve::Hour> {
 }
 
 /// A running test's whole hours are kept as the rest are measured again,
-/// unless it is read at another lift angle or escapement by then: one
-/// reading says what they all were read at (#4344).
+/// unless it is read at another lift angle or escapement, or with other
+/// masks, by then: one reading says what they all were read at (#4344).
 #[test]
 fn whole_hours_so_far_are_kept_only_at_what_they_were_read_at() {
     use timegrapher_core::escapement::Escapement;
     let at = |lift_deg, escapement| power_reserve::ReadAt {
         lift_deg,
         escapement,
+        masked: Vec::new(),
     };
     let lever = at(52.0, Escapement::default());
     let mut t = Test::new(Position::DialUp, true, String::new(), 0.0);
     t.so_far = whole_hours(&[4.5, 2.5]);
-    t.so_far_at = Some(lever);
-    assert_eq!(t.settled_at(lever), 2);
-    assert_eq!(t.settled_at(at(44.0, Escapement::default())), 0);
-    assert_eq!(t.settled_at(at(52.0, Escapement::CoAxial)), 0);
+    t.so_far_at = Some(lever.clone());
+    assert_eq!(t.settled_at(&lever), 2);
+    assert_eq!(t.settled_at(&at(44.0, Escapement::default())), 0);
+    assert_eq!(t.settled_at(&at(52.0, Escapement::CoAxial)), 0);
+    let masked = power_reserve::ReadAt {
+        masked: vec![(20.0, 30.0)],
+        ..lever.clone()
+    };
+    assert_eq!(t.settled_at(&masked), 0);
     t.settled = Some(1);
-    assert_eq!(t.settled_at(lever), 1);
-    assert_eq!(t.settled_at(at(44.0, Escapement::default())), 0);
+    assert_eq!(t.settled_at(&lever), 1);
+    assert_eq!(t.settled_at(&at(44.0, Escapement::default())), 0);
 }
 
 /// One hour hovered in the table or the charts is the same hour in

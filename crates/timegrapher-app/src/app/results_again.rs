@@ -1,15 +1,16 @@
 //! A Positions Test's results, read again from its take where the take is
 //! read at another lift angle, beat rate or escapement now than they were,
-//! or with other masks (#4223): moved to a watch with another, say. The
-//! Watches list's row (#3691), the pane of a 24 hour half or a test of
-//! positions picked opened (#3696), and a 24 hour half's full-wind test
-//! (#4224) show these; the pane follows a lift angle or beat rate picked on
-//! the Calibre card too (#4211, #4225).
+//! with other masks (#4223) or over other stretches (#4273): moved to a
+//! watch with another, say. The Watches list's row (#3691), the pane of a
+//! 24 hour half or a test of positions picked opened (#3696), and a 24 hour
+//! half's full-wind test (#4224) show these; the pane follows a lift angle
+//! or beat rate picked on the Calibre card too (#4211, #4225).
 //! `positions-test.json` stays as the test wrote it.
 
 use super::*;
 use timegrapher_core::recorder;
 use timegrapher_core::take::{EntryError, EntrySettings};
+use timegrapher_core::test_marks::TestMarks;
 
 /// The results of the take opened, being read again for its pane.
 pub(super) struct ResultsAgain {
@@ -28,7 +29,10 @@ pub(super) fn kept(dir: &Path) -> Result<guided::FullWind, String> {
 
 /// Whether the results kept with the take in `dir` were read at another
 /// lift angle, beat rate or escapement than its session file gives now, or
-/// with other masks. Not where either file can't be read, or doesn't say.
+/// with other masks, or over other stretches than its test marks say it
+/// measured. Not where a file can't be read, or doesn't say, nor for times
+/// moved with other positions listed ([`lists_same`]): they can't be read
+/// as the test's.
 pub(super) fn outdated(dir: &Path) -> bool {
     let (Ok(full), Ok(Some((m, _)))) = (kept(dir), read_manifest(dir)) else {
         return false;
@@ -46,7 +50,16 @@ pub(super) fn outdated(dir: &Path) -> bool {
     let masked = (full.positions.iter().zip(&m.recordings)).any(|(k, e)| k.masked != e.masked);
     let auto = full.bph.is_some() && recorder::auto_picked(dir);
     let escapement = then.amplitude.escapement != now.amplitude.escapement;
-    lift || bph || auto || masked || escapement
+    let moved =
+        lists_same(&full, &m) && matches!(TestMarks::read(dir), Ok(Some(t)) if t.moved_since(&m));
+    lift || bph || auto || masked || escapement || moved
+}
+
+/// Whether session file `m` lists the positions the test measured, in order.
+fn lists_same(full: &guided::FullWind, m: &Manifest) -> bool {
+    let parsed = |p: &str| timegrapher_core::session::Position::parse(p);
+    let listed = m.recordings.iter().map(|e| e.position.as_deref());
+    (full.positions.iter().map(|k| parsed(&k.position))).eq(listed.map(|p| p.and_then(parsed)))
 }
 
 /// Note in `full` the masks session file `m` gives each of its positions,
@@ -67,11 +80,7 @@ pub(super) fn read_again(
     settings: &EntrySettings,
 ) -> Result<guided::FullWind, String> {
     let mut full = kept(dir)?;
-    let listed = m.recordings.iter().map(|e| e.position.as_deref());
-    let parsed = |p: &str| timegrapher_core::session::Position::parse(p);
-    let same =
-        (full.positions.iter().map(|k| parsed(&k.position))).eq(listed.map(|p| p.and_then(parsed)));
-    if !same {
+    if !lists_same(&full, m) {
         return Err("its session file lists other stretches than the test measured".into());
     }
     let read = test_read::read_entries(dir, m, settings);
@@ -480,6 +489,43 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// An opened 24 hour half's table says once that a co-axial's
+    /// amplitudes are estimates, and a lever's never (#4286).
+    #[test]
+    fn an_opened_half_says_a_co_axials_amplitude_is_an_estimate() {
+        let dir = std::env::temp_dir().join(format!("otg-again-estimate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let full = finished(&dir);
+        let half = guided::FullWind {
+            wind_h: Some(24.0),
+            against: Some(Box::new(full.clone())),
+            ..full
+        };
+        std::fs::write(dir.join(guided::RESULTS_FILE), half.to_json()).unwrap();
+        let manifest = dir.join(timegrapher_core::take::MANIFEST);
+        for (escapement, times) in [("swiss lever", 0), ("co-axial", 1)] {
+            let text = session(46.0, &["DU", "DD"]);
+            let text = format!("escapement = \"{escapement}\"\n{text}");
+            std::fs::write(&manifest, text).unwrap();
+            let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+            app.open_recording(&dir, false);
+            let began = Instant::now();
+            let drawn = loop {
+                assert!(began.elapsed().as_secs() < 300, "never read");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                app.poll();
+                let drawn = poise_tests::draw(&mut app, Pane::PositionsTest);
+                if drawn.contains("This Test, 24.0 h") && app.bench.recording.batch.is_none() {
+                    break drawn;
+                }
+            };
+            let drawn = drawn.split_whitespace().collect::<Vec<_>>().join(" ");
+            let said = timegrapher_core::measure::COAXIAL_ESTIMATE_LONG;
+            assert_eq!(drawn.matches(said).count(), times, "{escapement}: {drawn}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The session file in `dir` with `masks` on each of its entries.
     fn mask(dir: &Path, masks: &str) {
         let file = dir.join(timegrapher_core::take::MANIFEST);
@@ -547,6 +593,127 @@ pub(super) mod tests {
         assert!(!outdated(&dir), "read with this mask");
         drop(app);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A change of position dragged on an opened test and saved is in its
+    /// table and its row at once, and they are the test's own again once it
+    /// is dragged back. Its kept results stay as the test wrote them (#4273).
+    #[test]
+    fn a_change_dragged_on_an_opened_test_is_in_its_results() {
+        use timegrapher_core::test_marks::{Mark, Marked, Test, FILE};
+        let dir = std::env::temp_dir().join(format!("otg-again-drag-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        finished(&dir);
+        // As a test saves it: Dial Down after 10 s of settling, to the end.
+        let manifest = dir.join(timegrapher_core::take::MANIFEST);
+        let text = session(46.0, &["DU", "DD"])
+            .replace("start_s = 40", "start_s = 50")
+            .replace("position =", "settle_s = 0.0\nposition =");
+        std::fs::write(&manifest, text).unwrap();
+        let settling = Marked {
+            start_s: 40.0,
+            end_s: 50.0,
+            mark: Mark::Settling,
+        };
+        let measured = vec![(0.0, 40.0), (50.0, 80.0)];
+        let marks = TestMarks::new(Test::Positions, vec![settling], measured);
+        std::fs::write(dir.join(FILE), marks.to_json()).unwrap();
+        let stop = |p| timegrapher_core::session::Position::parse(p).unwrap();
+        let mine = guided::FullWind {
+            stops: ["DU", "DD"].map(|p| stop(p).into()).to_vec(),
+            ..read_own(&dir, None).unwrap()
+        };
+        std::fs::write(dir.join(guided::RESULTS_FILE), mine.to_json()).unwrap();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.open_recording(&dir, false);
+        let read = |app: &mut TimegrapherApp| {
+            let began = Instant::now();
+            while app.results_reading() || app.bench.recording.batch.is_some() {
+                assert!(began.elapsed().as_secs() < 300, "never read");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                app.poll();
+            }
+            app.positions_saved().cloned()
+        };
+        assert_eq!(read(&mut app).as_ref(), Some(&mine), "as the test kept it");
+        // Dial Up 6 s longer, and Dial Down after its settling, 6 s later.
+        app.move_position_change(40.0, 46.0);
+        app.save_marks();
+        assert!(outdated(&dir), "its row reads it again");
+        let dragged = read(&mut app).expect("read again");
+        assert_eq!(dragged, read_own(&dir, None).unwrap());
+        let spans = |m: Manifest| m.recordings.iter().map(|e| (e.start_s, e.end_s)).collect();
+        let now: Vec<_> = spans(read_manifest(&dir).unwrap().unwrap().0);
+        assert_eq!(
+            now,
+            [(Some(0.0), Some(46.0)), (Some(56.0), None)],
+            "as dragged"
+        );
+        for (now, was) in dragged.positions.iter().zip(&mine.positions) {
+            assert!(now.rate_s_per_day.is_some() && now.amplitude_deg.is_some());
+            assert_ne!(now, was, "its stretch is another");
+        }
+        assert_eq!(kept(&dir).unwrap(), mine, "its file");
+        app.move_position_change(46.0, 40.0);
+        app.save_marks();
+        assert!(!outdated(&dir), "dragged back");
+        assert_eq!(read(&mut app).as_ref(), Some(&mine));
+        // Other positions listed at other times, by an edit outside the app,
+        // as its brush is off here: not the test's to read again, so its own
+        // table stays.
+        app.bench.take.brush = Some(Position::CrownLeft);
+        for (a, b) in [(50.0, 80.0), (10.0, 20.0)] {
+            app.paint_position(a, b);
+            app.save_marks();
+            let now = read_manifest(&dir).unwrap().unwrap().0;
+            assert!(!lists_same(&mine, &now), "{:?}", now.recordings);
+            assert_eq!(read(&mut app).as_ref(), Some(&mine), "painted");
+            assert!(app.message.as_ref().is_none_or(|m| !m.1));
+        }
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An hour's file gone from the middle of a test's take ends the
+    /// position it is in there (#4254). That is no change dragged: the test
+    /// keeps the figures it measured while the sound was whole (#4273).
+    #[test]
+    fn a_test_with_an_hour_gone_keeps_its_results() {
+        use timegrapher_core::test_marks::{Test, FILE};
+        let base = std::env::temp_dir().join(format!("otg-again-gone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (dir, mut m, _) = crate::app::positions_tests::four_hours(&base);
+        m.recordings.truncate(2);
+        // Dial Down into the third hour, which goes.
+        m.recordings[1].end_s = Some(58.0);
+        let manifest = dir.join(timegrapher_core::take::MANIFEST);
+        std::fs::write(manifest, toml::to_string(&m).unwrap()).unwrap();
+        let marks = TestMarks::new(Test::Positions, Vec::new(), vec![(2.0, 20.0), (22.0, 58.0)]);
+        std::fs::write(dir.join(FILE), marks.to_json()).unwrap();
+        let stop = |p| timegrapher_core::session::Position::parse(p).unwrap();
+        let empty = guided::FullWind {
+            bph: m.bph,
+            lift_angle_deg: m.lift,
+            calibre: String::new(),
+            positions: ["DU", "DD"].map(kept_row).to_vec(),
+            stops: ["DU", "DD"].map(|p| stop(p).into()).to_vec(),
+            ..plan_run::tests::full_wind(0.0)
+        };
+        let file = dir.join(guided::RESULTS_FILE);
+        std::fs::write(&file, empty.to_json()).unwrap();
+        let mine = read_own(&dir, None).unwrap();
+        std::fs::write(&file, mine.to_json()).unwrap();
+        assert!(!outdated(&dir), "whole");
+        std::fs::remove_file(dir.join("audio-003.flac")).unwrap();
+        let ends = read_manifest(&dir).unwrap().unwrap().0.recordings[1].end_s;
+        assert_eq!(ends, Some(40.0), "ended where the hour went");
+        assert!(!outdated(&dir), "its row reads nothing again");
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.load_reserve(&dir);
+        assert!(!app.results_reading());
+        assert_eq!(app.positions_saved(), Some(&mine));
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// A test's results are read again where its take's calibre has another

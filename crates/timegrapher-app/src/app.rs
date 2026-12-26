@@ -96,6 +96,7 @@ mod pane_view;
 mod paper_strip;
 mod picks;
 mod plan_cards;
+mod plan_mic;
 mod plan_reads;
 mod plan_run;
 mod poise_pane;
@@ -3393,6 +3394,7 @@ impl eframe::App for TimegrapherApp {
         self.take_ask_dialog(ctx);
         self.take_note_dialog(ctx);
         self.move_when_read();
+        self.file_when_read(false);
         self.keep_when_saved();
         self.reread_library_on_focus(ctx);
         self.take_over_library(ctx);
@@ -3431,6 +3433,7 @@ impl eframe::App for TimegrapherApp {
             });
         }
         self.bench_exit(self.may_close);
+        self.file_when_read(true);
         Self::wait_for_stands(&ending, e_stop::QUIT_WAIT);
     }
 }

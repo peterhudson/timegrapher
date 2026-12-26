@@ -38,6 +38,10 @@ impl Results {
             place(&mut p.from_s);
             place(&mut p.to_s);
         }
+        for (a, b) in self.read_at.iter_mut().flat_map(|at| &mut at.masked) {
+            place(a);
+            place(b);
+        }
         for v in self.cycle.iter_mut().flat_map(|c| &mut c.visits) {
             place(&mut v.from_s);
             place(&mut v.measure_from_s);

@@ -69,6 +69,39 @@ impl Window {
         self.pass(draw, vec![button(true), button(false)])
     }
 
+    /// `key` pressed and let go.
+    fn key(
+        &mut self,
+        draw: &mut dyn FnMut(&mut egui::Ui),
+        key: egui::Key,
+        modifiers: egui::Modifiers,
+    ) -> egui::FullOutput {
+        let event = |pressed| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers,
+        };
+        self.pass(draw, vec![event(true), event(false)])
+    }
+
+    /// `key` pressed: the keyboard is then on `words`, in view.
+    fn lights(
+        &mut self,
+        draw: &mut dyn FnMut(&mut egui::Ui),
+        key: egui::Key,
+        modifiers: egui::Modifiers,
+        words: &str,
+    ) {
+        let out = self.key(draw, key, modifiers);
+        let at = self.shown(&out, words);
+        let at = at.unwrap_or_else(|| panic!("{words}: {}", painted_text(&out)));
+        let item = self.ctx.memory(|m| m.focused()).unwrap();
+        let item = self.ctx.read_response(item).unwrap().rect;
+        assert!(item.contains(at), "{words}: {item:?}");
+    }
+
     /// The wheel turned far down, the pointer at `at`.
     fn wheel(&mut self, draw: &mut dyn FnMut(&mut egui::Ui), at: egui::Pos2) -> egui::FullOutput {
         self.pass(draw, vec![egui::Event::PointerMoved(at)]);
@@ -165,6 +198,72 @@ fn move_to_reaches_every_watch_in_a_low_window() {
     assert_eq!(act, Some(TakeAction::MoveTo(to, String::new())));
 }
 
+/// The item the keyboard moves to is always in view, by Shift+Tab, Tab and
+/// the arrow keys, which never leave the list for the button behind it.
+/// The wheel then still turns the list, and Return picks the item.
+#[test]
+fn a_low_menu_follows_the_keyboard() {
+    let others = listed(WATCHES);
+    let mut act = None;
+    let mut draw = |ui: &mut egui::Ui| act = move_to(ui, &others).or(act.take());
+    let mut w = Window::new(LOW);
+    let out = w.pass(&mut draw, vec![]);
+    let button = w.shown(&out, "Move To").unwrap();
+    let out = w.click(&mut draw, button);
+    let first = w.shown(&out, &name(1)).unwrap();
+    let (tab, shift) = (egui::Key::Tab, egui::Modifiers::SHIFT);
+    // The bar is the menu's last stop.
+    w.key(&mut draw, tab, shift);
+    w.lights(&mut draw, tab, shift, "Unsorted Takes");
+    let none = egui::Modifiers::NONE;
+    let (up, down) = (egui::Key::ArrowUp, egui::Key::ArrowDown);
+    for (back, with, on_again) in [(tab, shift, tab), (up, none, down)] {
+        for i in (1..=WATCHES).rev() {
+            w.lights(&mut draw, back, with, &name(i));
+        }
+        for i in 2..=WATCHES {
+            w.lights(&mut draw, on_again, none, &name(i));
+        }
+        w.lights(&mut draw, on_again, none, "Unsorted Takes");
+    }
+    // The arrow keys stop at both ends.
+    w.lights(&mut draw, down, none, "Unsorted Takes");
+    for i in (1..=WATCHES).rev() {
+        w.lights(&mut draw, up, none, &name(i));
+    }
+    w.lights(&mut draw, up, none, &name(1));
+    w.lights(&mut draw, tab, none, &name(2));
+    let out = w.wheel(&mut draw, first);
+    let text = painted_text(&out);
+    assert!(w.shown(&out, "Unsorted Takes").is_some(), "{text}");
+    w.key(&mut draw, egui::Key::Enter, egui::Modifiers::NONE);
+    let to = PathBuf::from("/nowhere/a take");
+    assert_eq!(act, Some(TakeAction::MoveTo(to, "id 2".into())));
+}
+
+/// An arrow key that comes into the list from outside it, here from its
+/// bar, can land on a watch out of view: the list scrolls to that too.
+#[test]
+fn a_low_menu_follows_an_arrow_key_into_it() {
+    let others = listed(WATCHES);
+    let mut draw = |ui: &mut egui::Ui| {
+        move_to(ui, &others);
+    };
+    let mut w = Window::new(LOW);
+    let out = w.pass(&mut draw, vec![]);
+    let button = w.shown(&out, "Move To").unwrap();
+    let opened = w.click(&mut draw, button);
+    w.key(&mut draw, egui::Key::Tab, egui::Modifiers::SHIFT);
+    let out = w.key(&mut draw, egui::Key::ArrowDown, egui::Modifiers::NONE);
+    let on = w.ctx.memory(|m| m.focused()).unwrap();
+    let on = w.ctx.read_response(on).unwrap().rect;
+    let watch = (1..=WATCHES)
+        .map(name)
+        .find(|n| w.shown(&out, n).is_some_and(|at| on.contains(at)));
+    let watch = watch.unwrap_or_else(|| panic!("out of view: {on:?}"));
+    assert!(w.shown(&opened, &watch).is_none(), "{watch} was in view");
+}
+
 /// A menu whose watches fit the window shows them all, though it first
 /// opened with fewer: egui keeps a menu to the height it first had.
 #[test]
@@ -246,13 +345,16 @@ fn a_tests_keep_in_a_watch_reaches_every_watch() {
 }
 
 /// An app whose Watches folder, in `base`, holds [`WATCHES`] watches,
-/// each with a take.
-fn collection(base: &Path) -> TimegrapherApp {
+/// each with a take but those in `empty`.
+fn collection(base: &Path, empty: &[usize]) -> TimegrapherApp {
     let _ = std::fs::remove_dir_all(base);
     let root = base.join("Watches");
     let mut lib = library::Library::create(&root).unwrap();
     for i in 1..=WATCHES {
         lib.add(&library::Watch::new(&name(i))).unwrap();
+        if empty.contains(&i) {
+            continue;
+        }
         // The first watch's is the newest: every menu lists it first.
         let day = format!("2026-{:02}-{:02}", 12 - i / 28, 28 - i % 28);
         let takes = lib.find(&name(i)).unwrap().dir.join(library::TAKES);
@@ -269,7 +371,7 @@ fn collection(base: &Path) -> TimegrapherApp {
 #[test]
 fn keep_in_a_watch_reaches_every_watch() {
     let base = std::env::temp_dir().join(format!("otg-long-keep-{}", std::process::id()));
-    let mut app = collection(&base);
+    let mut app = collection(&base, &[]);
     assert!(app.quick_listen_ready(true));
     app.bench.session.listen();
     app.bench.session.recorder =
@@ -288,7 +390,7 @@ fn keep_in_a_watch_reaches_every_watch() {
 #[test]
 fn open_a_take_reaches_every_watch() {
     let base = std::env::temp_dir().join(format!("otg-long-open-{}", std::process::id()));
-    let app = collection(&base);
+    let app = collection(&base, &[]);
     let mut draw = |ui: &mut egui::Ui| {
         app.take_menu(ui);
     };
@@ -330,6 +432,36 @@ fn open_a_take_reaches_every_watch() {
         }
     }
     assert!(cut.iter().all(|&n| n > 5), "{cut:?}");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// In "+" › Open a Take the arrow keys pass over a watch with no takes,
+/// which is greyed, and stop at the last that has one.
+#[test]
+fn the_arrow_keys_pass_over_a_watch_with_no_takes() {
+    let base = std::env::temp_dir().join(format!("otg-long-empty-{}", std::process::id()));
+    let app = collection(&base, &[30, WATCHES]);
+    let mut draw = |ui: &mut egui::Ui| {
+        app.take_menu(ui);
+    };
+    let mut w = Window::new(LOW);
+    let out = w.pass(&mut draw, vec![]);
+    let button = w.shown(&out, tabs::OPEN_A_TAKE).unwrap();
+    w.click(&mut draw, button);
+    let (tab, shift) = (egui::Key::Tab, egui::Modifiers::SHIFT);
+    let none = egui::Modifiers::NONE;
+    let (up, down) = (egui::Key::ArrowUp, egui::Key::ArrowDown);
+    // The bar is the menu's last stop.
+    w.key(&mut draw, tab, shift);
+    let last = WATCHES - 1;
+    w.lights(&mut draw, tab, shift, &name(last));
+    w.lights(&mut draw, down, none, &name(last));
+    for i in (31..last).rev() {
+        w.lights(&mut draw, up, none, &name(i));
+    }
+    w.lights(&mut draw, up, none, &name(29));
+    w.lights(&mut draw, down, none, &name(31));
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }

@@ -62,6 +62,10 @@ pub(super) struct Running {
     stop_unsaved: bool,
     /// That reason once the stop is noted, for the pane to keep showing.
     stopped_why: Option<String>,
+    /// The beat rate the last step to end listened at, as it was set (none:
+    /// Auto), and the one its take's session file then gave: on Auto, a
+    /// test's gives the rate it heard (#2375).
+    listened_at: Option<(Option<u32>, Option<u32>)>,
     /// When the stop was last tried in the run's file, where it couldn't be
     /// written: stopped here alone, and tried again a minute on (#3867).
     stop_unwritten: Option<Instant>,
@@ -231,6 +235,7 @@ impl TimegrapherApp {
             stop_unsaved: false,
             stopped_why: None,
             stop_unwritten: None,
+            listened_at: None,
             app_timings: None,
             app_ten: None,
             reads: Vec::new(),
@@ -683,10 +688,35 @@ impl TimegrapherApp {
                 .pick_behind(watches_view::Picked::watch(id));
         }
         self.take_setup();
+        if let Some(bph) = self.plan_bph(i) {
+            self.put_bph(bph);
+        }
         self.bench.test.guided = None;
         self.bench.test.test_ready = None;
         let link = self.bench.test.plan_run.as_ref().map(|r| r.run.link(i));
         self.bench.take.plan_link = link;
+    }
+
+    /// The beat rate step `i` listens at (`None` in it: Auto): the one the
+    /// step before it did, or one picked on that step's take since, not one
+    /// the watch was given, on an older take's Calibre card say (#4243).
+    /// `None` with no take before it.
+    fn plan_bph(&self, i: usize) -> Option<Option<u32>> {
+        let kept = self.plan_kept_bph(i)?;
+        let ended = self.bench.test.plan_run.as_ref()?.listened_at;
+        Some(ended.map_or(kept, |(set, then)| if then == kept { set } else { kept }))
+    }
+
+    /// The beat rate the session file of the run's last take before step `i`
+    /// gives now; `None` with no such take.
+    fn plan_kept_bph(&self, i: usize) -> Option<Option<u32>> {
+        let r = self.bench.test.plan_run.as_ref()?;
+        let takes = r.watch_dir.join(library::TAKES);
+        (0..i).rev().find_map(|j| {
+            let take = takes.join(r.run.steps[j].take.as_deref()?);
+            let (m, _) = read_manifest(&take).ok()??;
+            (m.plan_run == Some(r.run.link(j))).then_some(m.bph)
+        })
     }
 
     /// Whether the next step waits for the take on the bench to be saved,
@@ -1033,6 +1063,7 @@ impl TimegrapherApp {
         }
         self.keep_step_reads(i, now);
         let take = self.plan_take_name();
+        let set = self.bench.take.bph;
         self.step_timings_off();
         let Some(r) = self.bench.test.plan_run.as_mut() else {
             return;
@@ -1046,6 +1077,10 @@ impl TimegrapherApp {
         match noted {
             Ok(run) => {
                 r.run = run;
+                let kept = self.plan_kept_bph(i + 1);
+                if let Some(r) = self.bench.test.plan_run.as_mut() {
+                    r.listened_at = kept.map(|kept| (set, kept));
+                }
                 // The Takes list's copy of the run keeps up (Vernon 273).
                 self.scan_library();
             }
@@ -1351,15 +1386,15 @@ impl TimegrapherApp {
             return None;
         }
         let stand = self.stand_called(self.bench.station);
-        Some(plan::words::stand_gone(&stand, self.plan_step()?))
+        Some(plan::words::not_connected(&stand, self.plan_step()?))
     }
 
     /// What the Cycle step under way waits for, in core's words ("Step 2
     /// waits: the verticals average 196°, Poise starts at 190°"), and
     /// whether it waits for Continue; between steps, that the next one's
-    /// stand isn't connected.
+    /// stand or microphone isn't connected.
     pub(super) fn plan_waits(&self) -> Option<(String, bool)> {
-        if let Some(gone) = self.plan_stand_gone() {
+        if let Some(gone) = self.plan_needs_gone() {
             return Some((gone, false));
         }
         let r = self.bench.test.plan_run.as_ref()?;

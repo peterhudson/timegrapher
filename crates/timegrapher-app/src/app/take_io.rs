@@ -690,7 +690,7 @@ impl TimegrapherApp {
 
     /// A recording opened from disk whose masked stretches have changed
     /// since it was opened or last saved to.
-    fn masks_changed(&self) -> bool {
+    pub(super) fn masks_changed(&self) -> bool {
         let t = &self.bench.take;
         !self.bench.session.mic() && t.opened_masks.as_ref().is_some_and(|m| *m != t.masked)
     }
@@ -1335,11 +1335,14 @@ impl TimegrapherApp {
                     }
                 }
                 if s.streamed == Streamed::No {
-                    self.done_msg(format!(
-                        "Saved {} of sound in {}",
-                        length_text(s.secs),
-                        copy.dir.display()
-                    ));
+                    let said = self.filing_waits(&copy.dir).unwrap_or_else(|| {
+                        format!(
+                            "Saved {} of sound in {}",
+                            length_text(s.secs),
+                            copy.dir.display()
+                        )
+                    });
+                    self.done_msg(said);
                 }
                 // Why an earlier save of it failed holds no longer (#4060).
                 let said = self.bench.keeping.save_said.take();
@@ -1716,17 +1719,22 @@ impl TimegrapherApp {
         let first = (r.cycle.as_ref()).and_then(|c| c.visits.first());
         let named = first.map_or(r.position.as_str(), |v| v.position.as_str());
         let position = Position::from_name(named).unwrap_or(self.bench.take.position);
-        // Moved to a watch with another lift angle or escapement: its hours
-        // are read again once the take's beats are in ([`reserve_again`],
-        // #4289).
-        let hours_due = r.leave_out_unless(power_reserve::ReadAt {
+        // Moved to a watch with another lift angle or escapement, or saved
+        // with other masks: its hours are read again once the take's beats
+        // are in ([`reserve_again`], #4289, #4342), but for a take with
+        // sound gone.
+        let now = power_reserve::ReadAt {
             lift_deg: self.bench.take.lift_deg,
             escapement: self.escapement(),
-        });
+            masked: self.bench.take.masked.clone(),
+        };
+        let off_sound = timegrapher_core::recorder::off_its_sound(dir);
+        let hours_due = r.to_read_again(Some(&now), off_sound);
         let mut t = reserve::Test::new(position, r.sound_kept, r.started_utc.clone(), 0.0);
         t.ending = Some(r.ending);
         t.saved = Some(dir.to_path_buf());
         t.hours_due = hours_due;
+        t.off_sound = off_sound;
         let h = reserve::run_h(&r.hours, false, self.bench.panes_view.reserve_series);
         t.results = Some(r);
         self.bench.test.reserve = Some(t);

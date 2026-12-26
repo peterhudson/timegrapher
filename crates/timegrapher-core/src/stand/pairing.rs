@@ -307,6 +307,15 @@ pub(crate) fn told_apart_on(
 /// "When the pairing screen opens"), seconds. Listing opens no port.
 pub const LIST_EVERY_S: f64 = 2.0;
 
+/// How often the app lists the sound inputs to see that the microphone a
+/// waiting plan needs is plugged in (#4245), seconds. On Linux that opens
+/// each for a moment, so they are few in a day's wait.
+pub const MIC_LIST_EVERY_S: f64 = 300.0;
+
+/// And once it is gone, so that is no longer said soon after it is plugged in
+/// again, seconds.
+pub const MIC_GONE_LIST_EVERY_S: f64 = 10.0;
+
 /// A stand a station keeps, as listing the ports finds it (#3220).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kept {

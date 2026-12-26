@@ -698,9 +698,9 @@ fn read_with(
 /// What tells which stretches a watch is heard in, from `trend`, the
 /// readings and what they were read at, for a take ending at `end_s` read
 /// in `spans`; none where they are to be read whole: nothing heard
-/// ([`HeardAt::whole_if_none`]), or no more than chance gives
-/// ([`timegrapher_core::heard_read::Heard::by_chance`]) in a take that reads
-/// as no watch (`watch_in_whole`).
+/// ([`HeardAt::whole_if_none`]), or no more than chance gives in a take
+/// that reads as no watch (`watch_in_whole`,
+/// [`timegrapher_core::heard_read::Heard::by_chance`]).
 fn heard_of<'a>(
     trend: Option<&'a (HeardAt, Vec<timegrapher_core::live::TrendReading>)>,
     spans: &[(f64, f64)],
@@ -713,10 +713,8 @@ fn heard_of<'a>(
         average_s: at.average_s,
         end_s,
     };
-    let whole = match heard.within(spans).is_empty() {
-        true => at.whole_if_none,
-        false => heard.by_chance(spans) && !watch_in_whole(),
-    };
+    let none = || heard.within(spans).is_empty();
+    let whole = heard.by_chance(spans, watch_in_whole) || (at.whole_if_none && none());
     (!whole).then_some(heard)
 }
 
@@ -1116,7 +1114,8 @@ fn write_html(
 
 /// The `clock_sources_disagree`, `breaks_unlisted`, `pauses_unseen`, `sides_by_count`,
 /// `beat_error_as_size`, `positions` and `sound_gone` caveats in core's short words
-/// ([`timegrapher_core::measure::Caveat::short`]), each with its label.
+/// ([`timegrapher_core::measure::Caveat::short`]), and `coaxial_estimate`
+/// in core's sentence, which names the amplitude (#4286), each with its label.
 pub(crate) fn caveat_lines(
     caveats: &[timegrapher_core::measure::Caveat],
 ) -> Vec<(&'static str, String)> {
@@ -1132,6 +1131,7 @@ pub(crate) fn caveat_lines(
                 Caveat::BeatErrorAsSize => "Conditions",
                 Caveat::Positions { .. } => "Positions",
                 Caveat::SoundGone => "Positions",
+                Caveat::CoaxialEstimate => return Some(("Conditions", c.long(None)?)),
                 _ => return None,
             };
             // None of their words use the lift angle or the beats found.
