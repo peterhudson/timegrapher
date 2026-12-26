@@ -173,6 +173,17 @@ fn whatever_tab_goes_to_on_the_bench_has_the_ring() {
         };
         let round = at.expand(2.5).intersect(keys.ctx.content_rect());
         assert!(round.expand(0.1).contains_rect(ring), "{at:?}: {ring:?}");
+        // The pane tabs are cut by half a point, their ring is not.
+        assert!(
+            ring.expand(0.1).contains_rect(round),
+            "whole: {at:?}: {ring:?}"
+        );
+        if on.is_empty() {
+            // Not in a pane's picture, cut from the window's.
+            keys.app.start_export(Pane::Strip, dir.join("Strip.png"));
+            assert!(self::rings(&keys.frame(vec![])).is_empty());
+            keys.app.bench.panes_view.export = None;
+        }
         on.push(at);
     }
     let stop = |r: &egui::Rect| {
@@ -206,6 +217,18 @@ fn a_questions_blue_button_shows_the_ring_outside_it() {
         if at.contains(blue) {
             let ring = rings(&out)[0];
             assert!(ring.contains_rect(at.expand(2.4)), "{ring:?} on {at:?}");
+            // Over the question, not under it.
+            let accent = theme::palette(false).accent;
+            let last = |is: &dyn Fn(&egui::Shape) -> bool| {
+                out.shapes.iter().rposition(|s| is(&s.shape)).unwrap()
+            };
+            let words = last(
+                &|s| matches!(s, egui::Shape::Text(t) if t.galley.text() == "Remove All Masks"),
+            );
+            let ring = last(
+                &|s| matches!(s, egui::Shape::Rect(r) if r.stroke == egui::Stroke::new(1.5_f32, accent)),
+            );
+            assert!(ring > words, "the ring is under the question");
             seen = true;
         }
     }
