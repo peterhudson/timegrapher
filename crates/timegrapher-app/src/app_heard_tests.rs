@@ -672,6 +672,13 @@ fn the_window_says_analysing_until_the_other_rate_is_heard() {
     let mut app = stopped_listened(&gone, &audio, |a| a.put_bph(Some(18_000)));
     app.bench.take.average_s = unheard.unwrap();
     let files = app.bench.session.recorder.as_ref().unwrap().segment_paths();
+    // The sound is kept as FLAC in the background, its WAV deleted last: a
+    // folder can't be deleted while a file lands in it (#4521).
+    let (wav, t) = (files[0].with_extension("wav"), std::time::Instant::now());
+    while wav.exists() {
+        assert!(t.elapsed().as_secs() < 120, "still kept as FLAC");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     std::fs::remove_dir_all(files[0].parent().unwrap()).unwrap();
     until(&app);
     assert!(words(&app).is_some_and(|w| fine.contains(&w.as_str())));
