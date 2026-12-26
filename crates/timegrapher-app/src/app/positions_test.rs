@@ -1091,7 +1091,7 @@ impl TimegrapherApp {
             self.bench.test.guided_saved.as_ref(),
             free.as_ref().map(|f| (f, &marks)),
             live.as_ref(),
-            self.bench.session.settle_len(),
+            self.bench.session.settle_read(),
             self.open_watch().is_some(),
             note.as_deref(),
             (

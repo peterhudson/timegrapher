@@ -281,7 +281,7 @@ impl TimegrapherApp {
             "Current Position"
         };
         let rows = CardRows::of(ui.max_rect().expand(f32::from(theme::CARD_PADDING)));
-        let settle = settle_hint(self.bench.session.settle_len());
+        let settle = self.settle_note();
         let side = if compact {
             POSITION_PIC_COMPACT
         } else {
@@ -325,6 +325,12 @@ impl TimegrapherApp {
             Some(StandDoing::Turning) => self.stop_button(ui, rows.controls),
             _ => self.position_picker(ui, rows.controls, compact, &settle),
         }
+    }
+
+    /// [`settle_hint`] with the Settle field's own length: an opened
+    /// take's, not the next one's (#4369).
+    pub(super) fn settle_note(&self) -> String {
+        settle_hint(self.bench.session.settle_read())
     }
 
     /// The watch as it lies, in `pic`, saying on hover where it is and

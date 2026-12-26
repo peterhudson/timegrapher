@@ -799,6 +799,47 @@ fn an_opened_tests_settle_is_its_own_and_not_changed() {
     }
 }
 
+/// With the app's Settle at 15 s for the next test, a plain take settled
+/// for 10 s says 10 s in the Positions Test's Info panel and in the cards'
+/// words while it settles. An opened test's table has no Duration, whether
+/// read again or as saved, so its Info panel has no line on it (#4369).
+#[test]
+fn an_opened_take_never_gives_the_next_tests_settle() {
+    let stops = [("DU", 28_800), ("DD", 28_800)];
+    let results = guided::FullWind {
+        bph: Some(28_800),
+        lift_angle_deg: Some(52.0),
+        stops: [P::CH, P::CB].map(Into::into).to_vec(),
+        ..plan_run::tests::full_wind(0.0)
+    };
+    for (name, test, saved) in [
+        ("info-plain", false, None),
+        ("info-test", true, None),
+        ("info-saved", true, Some(results.to_json())),
+    ] {
+        let dir = take(name, &stops, test);
+        settle(&dir, &[0.0, 10.0]);
+        if let Some(json) = &saved {
+            std::fs::write(dir.join(guided::RESULTS_FILE), json).unwrap();
+        }
+        let mut app = reopened(&dir);
+        app.bench.session.set_settle_s(15.0);
+        app.bench.panes_view.positions_info = true;
+        let _ = app.free_table(&egui::Context::default()).expect("a table");
+        let _ = std::fs::remove_dir_all(&dir);
+        let drawn = draw(&mut app, Pane::PositionsTest);
+        assert_eq!(app.positions_saved().is_some(), saved.is_some(), "{name}");
+        assert!(drawn.contains("once it has 10 s."), "{name}: {drawn}");
+        let line = "Duration leaves out the first 10 s after";
+        assert_eq!(drawn.contains(line), !test, "{name}: {drawn}");
+        assert_eq!(drawn.contains("Duration leaves"), !test, "{name}: {drawn}");
+        app.bench.panes_view.strip_end = Some(30.0);
+        let (title, text) = app.waiting(app.card_reading().as_ref()).expect("settling");
+        assert_eq!(title, "Settling, 5 s", "{name}");
+        assert!(text.contains("settles for 10 s (Settle"), "{name}: {text}");
+    }
+}
+
 /// On a plain take whose stand turned the watch, Settle is the time after
 /// each arrival, the turn not counted in, and one set anew runs from the
 /// arrival too, saved and opened again (#3750).
