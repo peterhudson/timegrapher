@@ -2173,6 +2173,14 @@ impl Calibres {
             }
             if free {
                 self.user.rename_custom(&before.name, &renamed);
+                // The fields' ids hold the name: the one Tab has just gone
+                // to keeps the keyboard (#4456).
+                for what in ["custom maker", "custom bph", "custom lift"] {
+                    if ui.memory(|m| m.has_focus(custom_field_id(what, place, &before.name))) {
+                        let id = custom_field_id(what, place, &renamed);
+                        ui.memory_mut(|m| m.request_focus(id));
+                    }
+                }
                 ui.data_mut(|d| d.remove::<String>(taken_id));
                 change.renamed = Some(renamed);
             } else if !renamed.is_empty() {
