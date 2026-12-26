@@ -2874,7 +2874,8 @@ fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool)
 /// it leaves, `from`, had set in the take goes ([`put_back`], #4268). The
 /// rest of the file stays, comments too. A take kept as its analysis alone
 /// keeps what it was measured with: its sound is gone, so it can't be read
-/// again. A take with no session.toml has nothing to change. The takes a
+/// again. A take with no session.toml, never saved, is given one with what
+/// it was recorded with ([`recorded_doc`], #4398). The takes a
 /// session folder lists, as `timegrapher record --watch` files them, are
 /// written with it (#4309).
 ///
@@ -2945,7 +2946,13 @@ fn refile(
     let mut edits = Vec::new();
     for dir in &dirs {
         let file = dir.join(take::MANIFEST);
-        let Some((text, mut doc)) = session_doc(&file)? else {
+        let own = match session_doc(&file)? {
+            None if to.is_some() && dir == take => {
+                recorded_doc(dir, user)?.map(|doc| (String::new(), doc))
+            }
+            own => own,
+        };
+        let Some((text, mut doc)) = own else {
             continue;
         };
         // The wind of the take moved alone: that is all [`left_watch`] takes off.
@@ -2977,7 +2984,8 @@ fn refile(
                 settings_of(&mut doc, w, user);
             }
         }
-        let changed = read_with(&doc) != was;
+        // One just given its session file is read with its clock log now.
+        let changed = text.is_empty() || read_with(&doc) != was;
         edits.push((dir, file, text, doc.to_string(), kept, unmark, changed));
     }
     let sets_rate = to.is_some_and(|w| w.take_bph(user).is_some());
@@ -2994,6 +3002,88 @@ fn refile(
         }
     }
     Ok(any)
+}
+
+/// Whether the take in `take` was never saved, only recorded: it has no
+/// session.toml, or a guided test's so far ([`crate::recorder::SO_FAR`]).
+/// Added to a watch, it takes that watch's settings ([`file_take_under`]),
+/// as it would have if it had been saved into it.
+pub fn never_saved(take: &Path) -> bool {
+    match crate::recorder::read_settled(&take.join(take::MANIFEST)) {
+        Ok(text) => text.starts_with(crate::recorder::SO_FAR),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+/// The session file of the take in `take`, which has none, from what its
+/// `session.json` says it was recorded with and where the watch was
+/// ([`crate::recorder::recorded_setup`]). None where that says nothing, or
+/// for a take kept as its analysis alone.
+fn recorded_doc(
+    take: &Path,
+    user: &crate::calibre_store::UserCalibres,
+) -> Result<Option<toml_edit::DocumentMut>, String> {
+    let sound = crate::recording_order::recordings_in(take, &[]);
+    let (Some(r), Ok(sound)) = (crate::recorder::recorded_setup(take), sound) else {
+        return Ok(None);
+    };
+    if crate::checkpoint::is_kept(take) {
+        return Ok(None);
+    }
+    let length_s = crate::take_length::of_files(&sound);
+    let settle_s = crate::recorder::settle_kept(take).unwrap_or(take::SETTLE_S);
+    // A take that moved, and doesn't say from where, began nobody knows where.
+    let began = r.first_position.clone();
+    let began = began.or_else(|| r.position.clone().filter(|_| r.moves.is_empty()));
+    let began = began.unwrap_or_default();
+    let mut recordings = r.stretches(&began, settle_s, length_s.unwrap_or(f64::INFINITY));
+    if recordings.is_empty() {
+        recordings.push(crate::session::RecordingEntry {
+            file: ".".into(),
+            position: Some(began).filter(|p| Position::parse(p).is_some()),
+            settle_s: Some(0.0),
+            ..Default::default()
+        });
+    }
+    let masked = length_s.map_or_else(Vec::new, |to| r.not_known(to));
+    let clock = take.join(take::CLOCK_LOG).is_file();
+    for e in &mut recordings {
+        e.clock = clock.then(|| take::CLOCK_LOG.into());
+        e.masked = masked.iter().map(|&(from, to)| [from, to]).collect();
+    }
+    let m = Manifest {
+        bph: r.bph,
+        lift: r.lift_deg,
+        lift_known: (r.lift_deg).map(|l| recorded_lift_known(r.calibre.as_deref(), l, user)),
+        recordings,
+        ..Default::default()
+    };
+    let text = toml::to_string_pretty(&m).map_err(|e| e.to_string())?;
+    let mut doc = text
+        .parse()
+        .map_err(|e: toml_edit::TomlError| e.to_string())?;
+    set_calibre(&mut doc, r.calibre.as_deref().unwrap_or_default(), user);
+    if let Some(x) = r.escapement {
+        doc["escapement"] = toml_edit::value(x.key());
+    }
+    Ok(Some(doc))
+}
+
+/// Whether the lift angle `lift` a take was recorded with was known, rather
+/// than assumed: its session.json doesn't say, so as a session file of its
+/// calibre that gives the angle alone is read.
+fn recorded_lift_known(
+    calibre: Option<&str>,
+    lift: f64,
+    user: &crate::calibre_store::UserCalibres,
+) -> bool {
+    let m = Manifest {
+        calibre: calibre.map(Into::into),
+        lift: Some(lift),
+        ..Default::default()
+    };
+    let cal = calibre.and_then(|c| take::calibre_named(c, user));
+    take::file_lift_known(&m, cal.as_ref()) == Some(true)
 }
 
 /// What the session file `doc` says a take is read with that a watch can
@@ -3035,13 +3125,8 @@ fn put_back(
     let lift = number(doc, lift_key(doc));
     if let Some(l) = r.lift_deg {
         if lift.is_some() && lift == from.take_lift(user) {
-            let m = Manifest {
-                calibre: doc.get("calibre").and_then(|i| i.as_str()).map(Into::into),
-                lift: Some(l),
-                ..Default::default()
-            };
-            let cal = (m.calibre.as_deref()).and_then(|c| take::calibre_named(c, user));
-            let known = take::file_lift_known(&m, cal.as_ref()) == Some(true);
+            let calibre = doc.get("calibre").and_then(|i| i.as_str());
+            let known = recorded_lift_known(calibre, l, user);
             // The same angle can have become known in that watch.
             let said = doc.get("lift_known").and_then(|i| i.as_bool());
             if lift != Some(l) || said.is_some_and(|k| k != known) {
