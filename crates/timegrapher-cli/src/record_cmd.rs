@@ -205,6 +205,9 @@ struct Placed {
     _library: Option<Library>,
     /// The watch it was made under, without a FOLDER.
     watch: Option<String>,
+    /// That watch's own calibre as its file names it, where it is not a
+    /// known one: only a label, as in a session file (#4304).
+    calibre_label: Option<String>,
     /// Why that watch's own beat rate is set aside, if it is.
     bph_set_aside: Option<String>,
     /// A Power Reserve Test filed into a library: the local minute it
@@ -247,6 +250,7 @@ fn place(o: &mut Options) -> Result<Placed, String> {
         return Ok(Placed {
             _library: held,
             watch: None,
+            calibre_label: None,
             bph_set_aside: None,
             reserve_take: None,
         });
@@ -271,11 +275,12 @@ fn place(o: &mut Options) -> Result<Placed, String> {
     })?;
     let mut w = e.watch.clone();
     o.watch = Some(w.name.clone());
+    let mut calibre_label = None;
     if o.calibre.is_none() {
-        o.calibre = match w.calibre.as_deref().filter(|c| !c.trim().is_empty()) {
-            Some(c) => Some(watch_calibre(c)?),
-            None => None,
-        };
+        if let Some(c) = w.calibre.take().filter(|c| !c.trim().is_empty()) {
+            o.calibre = watch_calibre(&c)?;
+            calibre_label = o.calibre.is_none().then_some(c);
+        }
     }
     w.calibre = o.calibre.clone();
     let user = calibres_for(w.calibre.as_deref())?;
@@ -303,6 +308,7 @@ fn place(o: &mut Options) -> Result<Placed, String> {
     });
     Ok(Placed {
         watch: Some(w.name.clone()),
+        calibre_label,
         bph_set_aside: aside,
         _library: Some(lib),
         reserve_take,
@@ -311,15 +317,15 @@ fn place(o: &mut Options) -> Result<Placed, String> {
 
 /// The calibre a watch's file names, by its full name: read as a session
 /// file's is ([`Train::resolve_label_with`]), since the app keeps the name
-/// a take's file gave when it makes a watch from the take. One not known
-/// stays as written.
-fn watch_calibre(name: &str) -> Result<String, String> {
+/// a take's file gave when it makes a watch from the take. `None` when it
+/// is not known.
+fn watch_calibre(name: &str) -> Result<Option<String>, String> {
     let train = Train {
         calibre: Some(name),
         escape_teeth: None,
     };
     let read = train.resolve_label_with(&crate::watches_edit::user_calibres()?);
-    Ok(read.calibre.map_or_else(|| name.to_string(), |c| c.name))
+    Ok(read.calibre.map(|c| c.name))
 }
 
 /// Every take is kept and added to the session, unless the session file
@@ -380,8 +386,7 @@ fn record(o: &Options) -> Result<(Options, Report, serde_json::Value), String> {
     // made with its first take, once the input has opened (#2840).
     let made = o.folder.is_none() && !o.power_reserve;
     let placed = place(&mut o)?;
-    let aside = placed.bph_set_aside.as_deref();
-    let recorded = record_in(&o, placed.watch, placed.reserve_take.as_deref(), aside);
+    let recorded = record_in(&o, &placed);
     if recorded.is_err() && made {
         // Only an empty folder goes: one holding a take is kept.
         let _ = fs::remove_dir(o.dir());
@@ -432,15 +437,12 @@ pub(crate) fn recorded_position(text: &str) -> Result<Position, String> {
     }
 }
 
-fn record_in(
-    o: &Options,
-    library_watch: Option<String>,
-    reserve_take: Option<&str>,
-    watch_aside: Option<&str>,
-) -> Result<(Report, serde_json::Value), String> {
+fn record_in(o: &Options, placed: &Placed) -> Result<(Report, serde_json::Value), String> {
     let pos = recorded_position(&o.position)?;
-    let set = settings(o)?;
-    say_watch_set_aside(&set, watch_aside);
+    let mut set = settings(o)?;
+    set.calibre = set.calibre.or_else(|| placed.calibre_label.clone());
+    say_watch_set_aside(&set, placed.bph_set_aside.as_deref());
+    let reserve_take = placed.reserve_take.as_deref();
 
     let started = recorder::utc(SystemTime::now());
     let (mut station, source, sample_rate, ending, stopped_early) = capture(o, pos, &set)?;
@@ -495,7 +497,7 @@ fn record_in(
 
     let rep = Report {
         take: dir.display().to_string(),
-        library_watch,
+        library_watch: placed.watch.clone(),
         session_file: session_file.display().to_string(),
         position: pos.common(),
         wind_h: o.wind_h,
