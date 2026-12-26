@@ -259,6 +259,16 @@ fn a_run_in_a_folder_of_its_own_is_read_again_at_another_lift() {
         );
         record(&other, "--lift=44", &["--position=DD"]);
     }
+    // The run's entry taken out by hand, another's hour is never given as
+    // the run's.
+    let text = std::fs::read_to_string(&session).unwrap();
+    let entries: Vec<&str> = text.split("[[recording]]").collect();
+    assert!(entries[1].contains("\"DU\""), "{text}");
+    let without = [entries[0], entries[2]].join("[[recording]]");
+    std::fs::write(&session, without).unwrap();
+    let left = tg(&["session", folder, "--json"]);
+    let left: serde_json::Value = serde_json::from_str(&left).unwrap();
+    assert_eq!(left["power_reserve"]["hours"], serde_json::json!([]));
 }
 
 /// A run's take is opened whole for its calibre's escapement and lift angle,

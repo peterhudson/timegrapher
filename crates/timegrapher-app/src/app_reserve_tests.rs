@@ -4068,7 +4068,8 @@ fn a_moved_tests_table_reads_at_its_new_watchs_lift() {
 
 /// The lift angle its hours were read at set again before those left out on
 /// opening are in, while the take still opens or just after: they are read
-/// at that one, never left out for good (#4289).
+/// at that one, never left out for good (#4289). One
+/// not moved follows a lift angle set while it opens.
 #[test]
 fn a_moved_tests_table_comes_back_at_its_old_lift_too() {
     let (mut app, base, take) = reserve_kept("moved-back", |a| a.set_lift(52.0));
@@ -4081,6 +4082,14 @@ fn a_moved_tests_table_comes_back_at_its_old_lift_too() {
         lib.add(&w).unwrap();
         lib.find("Pepsi").unwrap().watch.id.clone()
     };
+    app.open_recording(&take, false);
+    assert!(app.bench.recording.batch.is_some());
+    app.set_lift(44.0);
+    read_through(&mut app);
+    frames_until(&mut app, |a| {
+        let r = run_shown(a);
+        (r.hours[0].amplitude_deg).is_some_and(|d| (d - 237.0).abs() < 4.0)
+    });
     app.move_take(&take, &id);
     let Ok(Some(lib)) = &app.library else {
         panic!("no library")

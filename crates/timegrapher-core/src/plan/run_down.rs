@@ -448,7 +448,7 @@ pub fn whole_take(dir: &Path) -> Result<(Manifest, TakeContext, BeatLog), String
 /// The take in `dir` of the run started at `started_utc`, as [`whole_take`]
 /// opens it. A folder `timegrapher record` was given holds each recording in
 /// a folder of its own, listed under the time it started: the run's is
-/// opened, not one added since (#4289).
+/// opened, not one added since, and none where its entry is gone (#4289).
 pub fn whole_run(
     dir: &Path,
     started_utc: &str,
@@ -458,9 +458,7 @@ pub fn whole_run(
     }
     let mut m = crate::library::manifest_of(dir)?;
     let runs = |e: &crate::session::RecordingEntry| e.date.as_deref() == Some(started_utc);
-    if m.recordings.iter().any(runs) {
-        m.recordings.retain(runs);
-    }
+    m.recordings.retain(runs);
     open_whole(dir, m)
 }
 
