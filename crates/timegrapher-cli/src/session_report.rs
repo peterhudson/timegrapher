@@ -713,6 +713,9 @@ pub fn html(sn: &Session) -> String {
         (None, None) => "Test session".to_string(),
     };
     let mut body = facts_table(sn);
+    for line in crate::session_cmd::run_lines(sn) {
+        let _ = write!(body, "<p>{}</p>", esc(&line));
+    }
     if let Some(n) = &sn.report.test_note {
         let _ = write!(body, "<p>{}</p>", esc(n));
     }
@@ -973,7 +976,7 @@ svg {{ width: 100%; height: auto; display: block; }}
 code {{ font-size: 13px; }}
 </style></head><body>
 <h1>{}</h1>
-<p class="note">Multi-position test by timegrapher {}{}</p>
+<p class="note">Report by timegrapher {}{}</p>
 {body}
 </body></html>
 "#,

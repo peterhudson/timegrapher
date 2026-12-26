@@ -26,7 +26,8 @@ the Positions Test report sets them against the fullest, with Im and
 Ie. The JSON gives both whole in `text_reports`. A [Complication Test's
 take](#a-complication-tests-take) has none of these. Beside each, the same
 table as the app's **Save as CSV…** writes it (core `csv_report`,
-#2851): `positions-report.csv` and `poise-report.csv`, UTF-8 opening
+#2851): `positions-report.csv` and `poise-report.csv`, and for a take with a
+Power Reserve run `power-reserve-report.csv`, the run and its hours, UTF-8 opening
 with a byte-order mark, given in the JSON (without the mark) in
 `csv_reports`. In every CSV file, a name
 or other text that starts as a spreadsheet formula does (`=`, `+`, `-`,

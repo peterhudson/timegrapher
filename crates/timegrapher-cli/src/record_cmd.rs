@@ -472,14 +472,14 @@ fn record_in(o: &Options, placed: &Placed) -> Result<(Report, serde_json::Value)
     };
     write_take_manifest(&dir, pos, &set, Some("clock.csv"))?;
     let reserve = if o.power_reserve {
+        // The take that keeps its run itself keeps its wind too, or the run
+        // would read as from full wind (#4516).
+        if o.wind_h.is_some() {
+            timegrapher_core::full_wind::set_take_wind_h(&dir, o.wind_h)?;
+        }
         let (ending, test_bph) = ending.unwrap_or((power_reserve::Ending::ByHand, [set.bph; 2]));
-        Some(reserve_results(
-            &dir,
-            &started,
-            pos,
-            (&set, test_bph),
-            ending,
-        )?)
+        let run = reserve_results(&dir, &started, pos, (&set, test_bph), ending)?;
+        Some(run.begun_at(o.wind_h))
     } else {
         None
     };
@@ -1636,17 +1636,9 @@ fn print_report(r: &Report) {
         }
     }
     if let Some(p) = &r.power_reserve {
-        println!("{}", reserve_line(p));
+        println!("{}", p.line());
     }
     println!("Added to     {}", r.session_file);
-}
-
-/// The report's line for a Power Reserve Test's run: its run in core's
-/// words ([`power_reserve::run_words`]), "at least" for a run that ended
-/// while the watch still ran, then how it ended.
-fn reserve_line(p: &power_reserve::Results) -> String {
-    let run = p.run_words();
-    format!("Power reserve {run}. {}.", p.ending_text())
 }
 
 /// What `record` says as it starts: the position, the input, the folder,
@@ -2926,12 +2918,12 @@ mod tests {
         let mut two_min = r.clone();
         two_min.run_s = 120.0;
         assert_eq!(
-            reserve_line(&two_min),
+            two_min.line(),
             "Power reserve at least 2 min 00 s. Ended early while the watch still ran."
         );
         two_min.ending = Ending::ByHand;
         assert_eq!(
-            reserve_line(&two_min),
+            two_min.line(),
             "Power reserve 2 min 00 s. Stopped by hand while the watch still ran."
         );
         // Every other ending is written as the live check gave it.

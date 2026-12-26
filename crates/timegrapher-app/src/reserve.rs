@@ -17,7 +17,6 @@ use std::path::PathBuf;
 use timegrapher_core::be_angle;
 use timegrapher_core::beats::Beat;
 use timegrapher_core::confidence::Figure;
-use timegrapher_core::csv;
 use timegrapher_core::figure_text::{base_digits, figure, fixed_text, true_minus};
 use timegrapher_core::library::length_text;
 use timegrapher_core::position_names::PositionNames;
@@ -598,15 +597,8 @@ pub(crate) fn info_lines_in(
         ));
     }
     lines.extend(hour_key_text(hours));
-    lines.extend(estimate_note(hours).map(String::from));
+    lines.extend(power_reserve::estimate_note(hours).map(String::from));
     lines
-}
-
-/// Core's note that a co-axial's amplitudes are estimates, where any of
-/// `hours` is one's.
-fn estimate_note(hours: &[power_reserve::Hour]) -> Option<&'static str> {
-    let caveats = hours.iter().flat_map(|h| &h.caveats);
-    timegrapher_core::measure::coaxial_estimate_note(caveats)
 }
 
 /// What the beats' pauses are.
@@ -1534,64 +1526,9 @@ pub fn csv_dialog(dir: &std::path::Path) -> rfd::FileDialog {
     d
 }
 
-/// The run as text with `sep` between columns, for Copy and a CSV file:
-/// the run, then the hours. Each field is quoted by core [`csv::field`].
-pub fn results_text(r: &Results, watch: &str, sep: char) -> String {
-    let mut out = String::new();
-    let line = |cells: &[String]| {
-        cells
-            .iter()
-            .map(|c| csv::field(c, sep))
-            .collect::<Vec<_>>()
-            .join(&sep.to_string())
-            + "\n"
-    };
-    out += &line(&["Watch".into(), watch.into()]);
-    if !r.started_utc.is_empty() {
-        out += &line(&["Started (UTC)".into(), r.started_utc.clone()]);
-    }
-    out += &line(&["Position".into(), r.position.clone()]);
-    out += &line(&[r.run_label().into(), r.run_words()]);
-    out += &line(&["Ended".into(), r.ending_text()]);
-    if let Some(w) = r.source.text() {
-        out += &line(&["Read from".into(), w.into()]);
-    }
-    if let Some(w) = r.hours_words() {
-        out += &line(&["Hours".into(), w]);
-    }
-    out += "\n";
-    out += &line(&[
-        "Hour".into(),
-        "Length (s)".into(),
-        "Rate (s/d)".into(),
-        "Amplitude (deg)".into(),
-        "Beat error (ms)".into(),
-        "Beat error from".into(),
-        format!("{} (deg)", be_angle::NAME),
-        "Read (s)".into(),
-    ]);
-    // Core's figure rule, plain: no plus, an ASCII minus, never "-0".
-    let num = |v: Option<f64>, d: usize| v.map_or_else(String::new, |x| fixed_text(x, d));
-    for h in &r.hours {
-        out += &line(&[
-            h.hour.to_string(),
-            fixed_text(h.span_s, 0),
-            num(h.rate_s_per_day, base_digits::RATE),
-            num(h.amplitude_deg, base_digits::AMPLITUDE),
-            num(h.beat_error_ms.map(f64::abs), base_digits::BEAT_ERROR),
-            // Empty when none is recorded, as for a figure not measured.
-            h.beat_error_source
-                .map_or_else(String::new, |s| s.to_string()),
-            h.be_angle().map_or_else(String::new, |a| a.number()),
-            fixed_text(h.read_s, 0),
-        ]);
-    }
-    if let Some(n) = estimate_note(&r.hours) {
-        out += "\n";
-        out += &line(&[n.into()]);
-    }
-    out
-}
+/// The run as text for Copy and a CSV file: core's one writer, which
+/// `timegrapher session` uses too.
+pub use timegrapher_core::csv_report::power_reserve as results_text;
 
 #[cfg(test)]
 #[path = "reserve_tests.rs"]

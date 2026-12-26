@@ -117,3 +117,74 @@ fn a_long_takes_settling_is_no_mask_of_its_run() {
         assert!((at("to_s") - 60.0).abs() < 0.3, "{pauses:?}");
     }
 }
+
+/// A Power Reserve Test's run is in the HTML report, and in a CSV of its
+/// own with its hours, as in the text and the JSON; one begun a day after
+/// winding is no power reserve on any of them, filed into a library or
+/// not (#4516).
+#[test]
+fn a_run_is_in_every_report_and_says_the_wind_it_began_at() {
+    let root = Dir(std::env::temp_dir().join(format!("tg-reserve-out-{}", std::process::id())));
+    std::fs::create_dir_all(&root.0).unwrap();
+    let made = tg(&root.0, &["synth", "a.wav", "--duration=60", "--rate=4"]);
+    assert!(made.status.success(), "{made:?}");
+    let text = |o: &std::process::Output| {
+        assert!(o.status.success(), "{o:?}");
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    let common = ["--position=DU", "--power-reserve", "--file=a.wav"];
+    let mut lib = timegrapher_core::library::Library::create(&root.0.join("lib")).unwrap();
+    let watch = lib
+        .add(&timegrapher_core::library::Watch::new("YM42"))
+        .unwrap();
+    drop(lib);
+    let filed = ["record", "--watch=YM42", "--library=lib", "--wind-h=24"];
+    text(&tg(&root.0, &[&filed[..], &common[..]].concat()));
+    let takes = std::fs::read_dir(watch.join(timegrapher_core::library::TAKES)).unwrap();
+    let take = takes.map(|e| e.unwrap().path()).next().unwrap();
+    for (folder, wind, label, run) in [
+        ("full", "0", "Power reserve", "Power reserve 59 s in DU. "),
+        (
+            "late",
+            "24",
+            "Ran from 24 h after winding",
+            "Ran 59 s in DU, from 24 h after winding. ",
+        ),
+        (
+            take.to_str().unwrap(),
+            "",
+            "Ran from 24 h after winding",
+            "Ran 59 s in DU, from 24 h after winding. ",
+        ),
+    ] {
+        if !wind.is_empty() {
+            let wind = format!("--wind-h={wind}");
+            let said = text(&tg(
+                &root.0,
+                &[&["record", folder, &wind][..], &common[..]].concat(),
+            ));
+            assert_eq!(
+                said.contains("Power reserve"),
+                wind.ends_with("=0"),
+                "{said}"
+            );
+        }
+        let said = text(&tg(&root.0, &["session", folder]));
+        assert!(said.contains(run), "{said}");
+        let out = root.0.join(folder).join("session_report");
+        let file = |n: &str| std::fs::read_to_string(out.join(n)).unwrap();
+        let html = file("report.html");
+        assert!(html.contains(&format!("<p>{run}")), "{html}");
+        assert!(!html.contains("Multi-position"), "one position");
+        let csv = file("power-reserve-report.csv");
+        assert!(csv.contains(&format!("\n{label},59 s\n")), "{csv}");
+        // Its one hour, a row under the hours' heading.
+        assert!(csv.contains("\nHour,"), "{csv}");
+        assert!(csv.lines().last().unwrap().starts_with("0,"), "{csv}");
+        let doc: serde_json::Value = serde_json::from_str(&file("summary.json")).unwrap();
+        let listed = doc["csv_reports"].as_array().unwrap();
+        assert!(listed
+            .iter()
+            .any(|r| r["file"] == "power-reserve-report.csv"));
+    }
+}

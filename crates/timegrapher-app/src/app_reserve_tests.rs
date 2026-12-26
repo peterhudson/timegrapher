@@ -1850,6 +1850,38 @@ fn an_opened_run_says_its_beats_stopped_and_came_back() {
     );
 }
 
+/// An opened test given a wind a day before it began says at once what was
+/// heard and from when, never a power reserve, and one given full wind
+/// says it as before (#4516).
+#[test]
+fn an_opened_run_follows_the_wind_set_on_its_take() {
+    let dir = std::env::temp_dir().join(format!("tg-app-run-wind-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let r = reserve::finished_run(3).results.unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    open_with_results(&mut app, &dir, Some(&r.to_json()));
+    let run = |app: &TimegrapherApp| {
+        let t = app.bench.test.reserve.as_ref().expect("a run opened");
+        t.results.as_ref().unwrap().sentence("DU")
+    };
+    for (wind_h, says) in [
+        (Some(24.0), "Ran "),
+        (Some(0.0), "Power reserve "),
+        (Some(24.0), "Ran "),
+        (None, "Power reserve "),
+    ] {
+        app.set_take_wind(&dir, wind_h);
+        let said = run(&app);
+        assert!(said.starts_with(says), "{wind_h:?}: {said}");
+        assert_eq!(
+            said.contains(", from 24 h after winding. "),
+            says == "Ran ",
+            "{said}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// While listening, a long take that isn't a test fills the Power Reserve
 /// pane as an opened one does, read in the background and again a
 /// minute of take later, never written into the take or naming it as a

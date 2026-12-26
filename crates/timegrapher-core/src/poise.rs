@@ -32,7 +32,7 @@
 //! amplitude wave clear of zero ([`clear`]) is named as a caveat.
 
 use crate::dsp;
-use crate::figure_text::{base_digits, figure_with_pm, fixed_text};
+use crate::figure_text::{base_digits, figure_with_pm, fixed_text, significant_figures};
 use serde::Serialize;
 
 /// The fewest upright positions a wave is fitted from: it has three
@@ -272,8 +272,8 @@ pub enum Withheld {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Caveat {
     /// The amplitude itself varies once round the dial, clear of zero by
-    /// [`CLEAR_SIZE_SE`]: through isochronism part of the rate wave may come
-    /// from that. Its size each way, degrees.
+    /// [`CLEAR_SIZE_SE`] and at least 1° as shown: through isochronism part
+    /// of the rate wave may come from that. Its size each way, degrees.
     AmplitudeWave { size_deg: f64, se_deg: f64 },
     /// This isochronism was taken off the rates before the heavy spot was
     /// fitted. `amplitude_se` is false when a position's amplitude had no
@@ -671,9 +671,11 @@ pub fn fit(points: &[Point], slope: Option<Slope>) -> Option<PoiseFit> {
     });
     let mut caveats = Vec::new();
     // The amplitude's own wave aliases into the measured wave too, so it is
-    // named whether or not the heavy spot is stated.
+    // named whether or not the heavy spot is stated; never one that reads
+    // 0° ([`significant_figures`], as Norm's rule on #4436).
     if let (None, Some(w)) = (slope, amplitude_wave) {
-        if let (true, Some(se)) = (clear(&w.size), w.size.se) {
+        let reads = significant_figures(w.size.value, base_digits::AMPLITUDE) > 0;
+        if let (true, Some(se)) = (clear(&w.size) && reads, w.size.se) {
             caveats.push(Caveat::AmplitudeWave {
                 size_deg: w.size.value,
                 se_deg: se,

@@ -1404,6 +1404,7 @@ fn remove_stale_text_reports(out: &Path, written: &[TextReport]) -> Result<(), S
         text_report::POISE_FILE,
         csv_report::POSITIONS_FILE,
         csv_report::POISE_FILE,
+        csv_report::POWER_RESERVE_FILE,
     ] {
         if written.iter().any(|r| r.file == name) {
             continue;
@@ -1468,7 +1469,8 @@ fn power_reserve_of(base: &Path) -> Result<Option<power_reserve::Results>, Strin
 /// #2851): the Positions Test's where a horizontal position was read or no
 /// 45° stop was, the Dynamic Poise test's where a 45° stop was. Each is of
 /// the least wound state's readings; the Positions Test's sets them
-/// against the fullest state's when there are two.
+/// against the fullest state's when there are two. A Power Reserve run is
+/// a CSV alone, as the app saves it.
 fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) {
     use timegrapher_core::csv_report;
     use timegrapher_core::session::Position;
@@ -1556,6 +1558,12 @@ fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) 
         for r in &mut csv {
             r.text.insert_str(0, &csv_report::line(&[n.into()], ','));
         }
+    }
+    if let Some(r) = &s.power_reserve {
+        csv.push(TextReport {
+            file: csv_report::POWER_RESERVE_FILE,
+            text: csv_report::power_reserve(r, s.watch.unwrap_or_default(), ','),
+        });
     }
     (text, csv)
 }
@@ -1737,12 +1745,18 @@ fn print_watch(s: &Session) {
     if let Some(said) = s.whine_said() {
         println!("Filter       {said}");
     }
-    if let Some(p) = &s.power_reserve {
-        println!("{}", p.sentence(&p.position));
-        if let Some(w) = p.hours_words() {
-            println!("{w}");
-        }
+    for line in run_lines(s) {
+        println!("{line}");
     }
+}
+
+/// The take's Power Reserve run, and what its hours are where that needs
+/// saying; nothing for a take with none.
+pub(crate) fn run_lines(s: &Session) -> Vec<String> {
+    let run = s.power_reserve.iter();
+    run.flat_map(|p| [Some(p.sentence(&p.position)), p.hours_words()])
+        .flatten()
+        .collect()
 }
 
 /// The columns a reading's name takes: 21, or a Complication Test's

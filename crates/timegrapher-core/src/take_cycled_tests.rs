@@ -119,6 +119,7 @@ fn run(visits: Vec<Visit>, log: &BeatLog) -> Results {
         last_beat_s: last,
         run_s: last - first,
         wind_s: 0.0,
+        wind_h: None,
         pauses: Vec::new(),
         hours: Vec::new(),
         read_at: None,
