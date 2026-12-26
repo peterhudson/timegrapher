@@ -9,7 +9,7 @@
 
 use crate::calibres::{self, key, rank, Calibre};
 use crate::periodicity::Wheel;
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::path::Path;
 
 /// Layout of the file; bumped when a field changes meaning.
@@ -230,15 +230,34 @@ impl UserCalibres {
 
     /// `now`, the file as it is, with this store's changes since `was`, the
     /// file as last read or written here: what another copy of the app has
-    /// saved there meanwhile stays (#4027).
+    /// saved there meanwhile stays (#4027), also in the same calibre. One
+    /// renamed or deleted there isn't made again by a change to it here
+    /// (#4506).
     pub fn over(&self, was: &Self, now: Self) -> Self {
         let wheel = |w: &UserWheel| (w.calibre.clone(), w.name.clone());
         let count = |c: &UserCount| (c.calibre.clone(), c.arbor.clone());
+        let named = |u: &Self, name: &str| u.custom.iter().position(|c| c.name == name);
+        let gone = |name: &str| named(was, name).is_some() && named(&now, name).is_none();
+        let mut mine = self.clone();
+        mine.custom.retain(|c| !gone(&c.name));
+        mine.counts.retain(|c| !gone(&c.calibre));
+        let mut custom = changed_over(now.custom.clone(), &was.custom, &mine.custom, |c| {
+            c.name.clone()
+        });
+        for c in &mut custom {
+            let of = |u: &Self| named(u, &c.name).map(|i| u.custom[i].wheels.clone());
+            match (of(&now), of(was), of(&mine)) {
+                (Some(now), Some(was), Some(mine)) if was != mine => {
+                    c.wheels = changed_over(now, &was, &mine, |w| w.name.clone());
+                }
+                _ => {}
+            }
+        }
         UserCalibres {
             schema: self.schema.clone(),
-            wheels: changed_over(now.wheels, &was.wheels, &self.wheels, wheel),
-            custom: changed_over(now.custom, &was.custom, &self.custom, |c| c.name.clone()),
-            counts: changed_over(now.counts, &was.counts, &self.counts, count),
+            custom,
+            wheels: changed_over(now.wheels, &was.wheels, &mine.wheels, wheel),
+            counts: changed_over(now.counts, &was.counts, &mine.counts, count),
         }
     }
 
@@ -351,8 +370,8 @@ impl UserCalibres {
 }
 
 /// The list `now` with what changed from `was` to `mine`: entries, each
-/// known by its `key`, put, changed or taken out.
-fn changed_over<T: Clone + PartialEq, K: PartialEq>(
+/// known by its `key`, put, changed field by field or taken out.
+fn changed_over<T: Clone + PartialEq + Serialize + DeserializeOwned, K: PartialEq>(
     mut now: Vec<T>,
     was: &[T],
     mine: &[T],
@@ -365,11 +384,33 @@ fn changed_over<T: Clone + PartialEq, K: PartialEq>(
     });
     for x in mine.iter().filter(|x| !was.contains(x)) {
         match now.iter_mut().find(|y| key(y) == key(x)) {
-            Some(y) => *y = x.clone(),
+            Some(y) => {
+                let was = was.iter().find(|w| key(w) == key(x));
+                *y = fields_over(y, was, x).unwrap_or_else(|| x.clone());
+            }
             None => now.push(x.clone()),
         }
     }
     now
+}
+
+/// The entry `now` with each field that differs between `was` and `mine`
+/// as `mine` has it.
+fn fields_over<T: Serialize + DeserializeOwned>(now: &T, was: Option<&T>, mine: &T) -> Option<T> {
+    let fields = |x: &T| match serde_json::to_value(x) {
+        Ok(serde_json::Value::Object(v)) => Some(v),
+        _ => None,
+    };
+    let (mut now, mine) = (fields(now)?, fields(mine)?);
+    let was = was.map_or(Some(Default::default()), fields)?;
+    for k in was.keys().chain(mine.keys()) {
+        match mine.get(k) {
+            v if v == was.get(k) => {}
+            Some(v) => drop(now.insert(k.clone(), v.clone())),
+            None => drop(now.remove(k)),
+        }
+    }
+    serde_json::from_value(now.into()).ok()
 }
 
 /// A calibre from the table or from the user.
@@ -833,6 +874,57 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         assert_eq!(mine.save_over(&was, &path).unwrap(), mine);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #4506: of one calibre changed in both copies, each field and each
+    /// wheel is as the copy that changed it has it; one renamed or deleted
+    /// in the other isn't made again, nor are its counts.
+    #[test]
+    fn two_copies_changes_to_one_calibre_are_both_kept() {
+        let mut was = UserCalibres::default();
+        for name in ["Grandad", "Renamed", "Deleted"] {
+            was.put_custom(CustomCalibre {
+                name: name.into(),
+                notes: Some("Bench".into()),
+                ..store().custom[0].clone()
+            });
+            was.set_wheel(name, "third wheel", 500.0, None);
+        }
+        was.set_count("Grandad", "fourth wheel", None, Some(8));
+        let (mut theirs, mut mine) = (was.clone(), was.clone());
+        theirs.custom[0].lift_angle_deg = Some(49.0);
+        theirs.custom[0].maker = None;
+        theirs.set_wheel("Grandad", "barrel", 9.0, None);
+        theirs.set_count("Grandad", "fourth wheel", Some(80), Some(8));
+        theirs.rename_custom("Renamed", "New Name");
+        theirs.remove_custom("Deleted");
+        mine.custom[0].set_bph(Some(19_800));
+        mine.clear_wheel("Grandad", "third wheel");
+        mine.set_count("Grandad", "fourth wheel", None, Some(10));
+        // Emptied here.
+        assert!(mine.custom[0].notes.take().is_some());
+        for name in ["Renamed", "Deleted"] {
+            mine.set_wheel(name, "third wheel", 400.0, None);
+            mine.set_count(name, "third wheel", Some(75), None);
+        }
+        let all = mine.over(&was, theirs.clone());
+        let c = &all.custom[0];
+        assert_eq!((c.bph, c.lift_angle_deg), (Some(19_800), Some(49.0)));
+        assert_eq!((&c.maker, &c.notes), (&None, &None));
+        let wheel = |name: &str| c.wheels.iter().find(|w| w.name == name);
+        assert_eq!(wheel("barrel").map(|w| w.period_s), Some(9.0));
+        assert_eq!(wheel("third wheel"), None);
+        assert_eq!(all.custom[1..], theirs.custom[1..]);
+        let counts = [("Grandad", Some(80), Some(10))];
+        let kept = all.counts.iter().map(|c| (&*c.calibre, c.teeth, c.leaves));
+        assert_eq!(kept.collect::<Vec<_>>(), counts);
+        // Two of one name, as a file edited by hand may hold, keep each
+        // its own wheels (Felix 97 on #4555).
+        let mut twice = theirs.clone();
+        let mut second = twice.custom[0].clone();
+        second.wheels.clear();
+        twice.custom.push(second);
+        assert_eq!(was.over(&was, twice.clone()), twice);
     }
 
     #[test]

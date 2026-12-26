@@ -2304,3 +2304,160 @@ fn a_calibre_added_in_another_copy_of_the_app_is_kept() {
     assert_eq!(names(&two), all);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// #4506: a lift typed in one copy and a beat rate typed in another, open
+/// before it, are both kept.
+#[test]
+fn a_lift_and_a_rate_typed_in_two_copies_are_both_kept() {
+    let (dir, path) = store_fixture("two-fields");
+    let mut one = Calibres::open(Some(path.clone()));
+    let name = one.new_custom("Grandad");
+    let mut two = Calibres::open(Some(path.clone()));
+    let t = [(); 2].map(|()| Typing::new());
+    t[0].type_into(&mut one, &name, "custom lift", "49");
+    assert_eq!(t[0].enter(&mut one, &name).lift, Some(49.0));
+    t[1].type_into(&mut two, &name, "custom bph", "28800");
+    assert_eq!(t[1].enter(&mut two, &name).bph, Some(28_800));
+    assert_eq!(two.problem, None);
+    let kept = Calibres::open(Some(path)).user;
+    assert_eq!(kept.custom.len(), 1);
+    let c = &kept.custom[0];
+    assert_eq!((c.bph, c.lift_angle_deg), (Some(28_800), Some(49.0)));
+    assert_eq!(two.user, kept);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// #4506: a change typed to a calibre another copy has renamed isn't kept,
+/// which is said until a change is, and the list shows its new name; typed
+/// there, it is kept.
+#[test]
+fn a_change_to_a_calibre_renamed_in_another_copy_is_said_not_kept() {
+    let (dir, path) = store_fixture("renamed-there");
+    for (field, typed) in [("custom lift", "50"), ("custom name", "Other")] {
+        let _ = std::fs::remove_file(&path);
+        let mut one = Calibres::open(Some(path.clone()));
+        let name = one.new_custom("Grandad");
+        let mut two = Calibres::open(Some(path.clone()));
+        one.user.rename_custom(&name, "New Name");
+        assert!(one.save());
+        let t = Typing::new();
+        t.type_into(&mut two, &name, field, typed);
+        assert_eq!(t.enter(&mut two, &name), Change::default());
+        assert_eq!(two.user, one.user);
+        // Coming back to the window doesn't take the words away.
+        two.take_in_other_copies();
+        assert_eq!(two.problem, Some(gone_words(&name)));
+        assert_eq!(Calibres::open(Some(path.clone())).user, one.user);
+        t.type_into(&mut two, "New Name", "custom lift", "49");
+        assert_eq!(t.enter(&mut two, "New Name").lift, Some(49.0));
+        assert_eq!(two.problem, None);
+        let kept = Calibres::open(Some(path.clone())).user.custom;
+        let kept: Vec<_> = kept.iter().map(|c| (&*c.name, c.lift_angle_deg)).collect();
+        assert_eq!(kept, [("New Name", Some(49.0))]);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// So is a wheel's turn, or its teeth; a table calibre's is always kept.
+#[test]
+fn a_wheel_of_a_calibre_renamed_in_another_copy_is_said_not_kept() {
+    let (dir, path) = store_fixture("wheel-renamed-there");
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(("teeth and leaves open", "manager")), true));
+    // Type in the `nth` text that is `shown`, then Enter.
+    let type_into = |c: &mut Calibres, name: &str, (shown, nth): (&str, usize)| {
+        let mut kept = false;
+        let mut frame = |events| {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 1400.0));
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            ctx.run(input, |ctx| {
+                egui::CentralPanel::default()
+                    .show(ctx, |ui| kept |= c.wheels_part(ui, name, "manager"));
+            })
+        };
+        // The rows settle in the first frames.
+        for _ in 0..3 {
+            frame(vec![]);
+        }
+        let drawn = frame(vec![]);
+        let box_at = |s: &egui::epaint::ClippedShape| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == shown => {
+                Some(t.visual_bounding_rect().center())
+            }
+            _ => None,
+        };
+        let at = drawn
+            .shapes
+            .iter()
+            .filter_map(box_at)
+            .nth(nth)
+            .expect("a box");
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(vec![egui::Event::PointerMoved(at), press(true)]);
+        frame(vec![press(false)]);
+        frame(Typing::key(egui::Key::A, egui::Modifiers::COMMAND));
+        frame(vec![egui::Event::Text("72".into())]);
+        frame(Typing::key(egui::Key::Enter, egui::Modifiers::NONE));
+        kept
+    };
+    // An empty box of the new calibre, and one the table fills. The first
+    // "Teeth" is the column's name.
+    for (empty, filled) in [(("Not Known", 0), ("3600", 0)), (("Teeth", 1), ("105", 0))] {
+        let _ = std::fs::remove_file(&path);
+        let mut one = Calibres::open(Some(path.clone()));
+        let name = one.new_custom("Grandad");
+        let mut two = Calibres::open(Some(path.clone()));
+        one.user.rename_custom(&name, "New Name");
+        assert!(one.save());
+        assert!(!type_into(&mut two, &name, empty));
+        assert_eq!(two.problem, Some(gone_words(&name)), "{empty:?}");
+        assert_eq!(two.user, one.user);
+        assert!(type_into(&mut two, "Rolex 4130", filled));
+        assert_eq!(two.problem, None);
+        let kept = Calibres::open(Some(path.clone())).user;
+        assert_eq!(kept, two.user);
+        assert_eq!(kept.wheels.len() + kept.counts.len(), 1, "{filled:?}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// "Couldn't be saved" is never hidden by the line on a calibre gone in
+/// another copy: what is only in memory is saved first, and where it can't
+/// be, that is what is said (Vernon 421 on #4555).
+#[test]
+fn a_calibre_gone_never_hides_that_others_are_not_saved() {
+    let (dir, path) = store_fixture("gone-unsaved");
+    // A name leaving no room for the longer one a save writes first.
+    let stuck = dir.join(format!("{}.json", "s".repeat(240)));
+    for (path, saves) in [(path, true), (stuck, false)] {
+        let mut file = Calibres::in_memory();
+        let name = file.new_custom("Grandad");
+        let text = |u: &UserCalibres| serde_json::to_string(u).unwrap();
+        std::fs::write(&path, text(&file.user)).unwrap();
+        let mut two = Calibres::open(Some(path.clone()));
+        two.user.put_custom(custom("Only Here", []));
+        two.problem = Some("couldn't be saved".into());
+        file.user.rename_custom(&name, "New Name");
+        std::fs::write(&path, text(&file.user)).unwrap();
+        let t = Typing::new();
+        t.type_into(&mut two, &name, "custom lift", "49");
+        assert_eq!(t.enter(&mut two, &name), Change::default());
+        let said = two.problem.clone().unwrap();
+        assert_eq!(said == gone_words(&name), saves, "{said}");
+        assert_eq!(said.contains("couldn't be saved"), !saves, "{said}");
+        let kept = Calibres::open(Some(path)).user.custom;
+        assert_eq!(kept.iter().any(|c| c.name == "Only Here"), saves);
+        assert!(two.find("Only Here").is_some() && two.find("New Name").is_some());
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
