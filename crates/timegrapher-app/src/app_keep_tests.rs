@@ -3645,9 +3645,10 @@ fn a_copy_that_holds_far_more_than_its_take_is_offered_as_the_only_one() {
 fn kept_says(app: &mut TimegrapherApp, button: Option<&str>) -> String {
     let ctx = super::tests::themed();
     let (mut at, mut words) = (None, Vec::new());
-    for frame in 0..4 {
+    let last = if button == Some("Delete") { 4 } else { 3 };
+    for frame in 0..=last {
         let mut events = Vec::new();
-        if let Some(pos) = at.filter(|_| frame == 3) {
+        if let Some(pos) = at.filter(|_| frame >= 3) {
             events.push(egui::Event::PointerMoved(pos));
             events.extend([true, false].map(|pressed| egui::Event::PointerButton {
                 pos,
@@ -3668,8 +3669,8 @@ fn kept_says(app: &mut TimegrapherApp, button: Option<&str>) -> String {
                 }
             });
         });
-        if frame == 3 {
-            break;
+        if frame >= 3 {
+            continue;
         }
         words.clear();
         for c in &out.shapes {
@@ -3720,7 +3721,8 @@ fn put_another_take(take: &Path) {
 /// The take is looked at again as Delete Copy and Delete are pressed
 /// (#4493): gone, or another recording in its place, since the start or
 /// since the question opened, the question says that this is the only copy,
-/// and Delete pressed under words no longer true deletes nothing.
+/// and Delete pressed under words no longer true deletes nothing, by a double
+/// click either (Walter 307 on #4531).
 #[test]
 fn an_unsaved_copy_whose_take_has_gone_is_never_called_a_copy() {
     let gone: fn(&Path) = |take| std::fs::remove_dir_all(take).unwrap();

@@ -145,6 +145,14 @@ impl Recorder {
         self.note_copy(to);
     }
 
+    /// Save no more into an earlier copy, another saved since, that is
+    /// `open_elsewhere`: marks may yet be made in it there (#4494). The next
+    /// save into its folder makes a new copy beside it.
+    pub fn leave_earlier_copies(&mut self, open_elsewhere: impl Fn(&Path) -> bool) {
+        self.copies
+            .retain(|c| c.left.is_none() || !open_elsewhere(&c.parent.join(&c.name)));
+    }
+
     /// Whether the copy in the folder resolved as `canonical` is an earlier
     /// one, another saved since, and its session file has changed since: a
     /// save there would write over marks made in it as a take of its own
