@@ -203,7 +203,7 @@ first take with the watch, calibre, bph and lift) with
 its position and `--wind-h`, and a comment line for no regular beat or
 clipping. `timegrapher session FOLDER` then reads them all. If the session
 file changed while a take recorded (another `record` into the same folder, or
-an edit) and now gives another beat rate or lift, that take is not added: it
+an edit) and now gives another calibre, beat rate or lift, that take is not added: it
 is kept on its own, and `record` exits 1, naming the take's folder.
 
 Without a FOLDER, `--watch NAME` names a watch in the desktop app's

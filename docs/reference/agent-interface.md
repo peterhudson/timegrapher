@@ -23,7 +23,7 @@ The [watchmaker skill](../../skills/watchmaker/SKILL.md) builds on it.
   declared holdout take has no session file.
   `record` exits 0 for every take it adds to its test. If the session file
   changed while the take recorded (another `record` into the same folder, or an
-  edit) and now gives another beat rate or lift, the take is kept on its own,
+  edit) and now gives another calibre, beat rate or lift, the take is kept on its own,
   and `record` exits 1, naming the take's folder (#2407). `doctor`
   exits `0` whatever it detects.
 - Nothing listens unless asked: `doctor` and `record` open the microphone
@@ -462,7 +462,7 @@ appended to, comments and all) with its position,
 `wind_h` when given, and start time, and a comment line above the entry
 for each fact worth seeing there ("No regular beat found (timing scatter
 X ms, Y% of a beat)", "N% of beats clipped"); the exit code is 0. If the session file changed while the take
-recorded and now gives another beat rate or lift, the take is not added: it is
+recorded and now gives another calibre, beat rate or lift, the take is not added: it is
 kept on its own, and `record` exits 1 with an error naming the take's folder
 (#2407); a Power Reserve Test's `power-reserve.json` is then written in that
 folder, beside its own `session.toml`, not in FOLDER (#2596). A session
