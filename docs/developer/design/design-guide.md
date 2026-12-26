@@ -35,7 +35,7 @@ The window has one row at the top, then the cards, the panes and the status bar 
   - at the left, the state (Listening, Opened, Not Started) and the engine's latest message;
   - at the right, status items in fixed slots, each opening a pop-over with its details and buttons.
 
-**Sizes.** Design at 2560 × 1440. Check every change at 1000 wide and at the 800 × 600 minimum (the least window the app allows). Below a width where something can't fit, it switches to its compact form; it is never cut off without a hover giving the whole of it.
+**Sizes.** Design at 2560 × 1440. Check every change at 1000 wide and at the 800 × 600 minimum (the least window the app allows). Larger text (Ctrl or ⌘ and +) stops growing where the window would hold fewer than 800 × 600 pt, so no layout needs to be narrower. Below a width where something can't fit, it switches to its compact form; it is never cut off without a hover giving the whole of it.
 
 ---
 
