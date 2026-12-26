@@ -4660,14 +4660,14 @@ fn waiting_a_day_at(tag: &str, bph: Option<u32>) -> Bench {
     b.app.start_plan_at(T0);
     b.end_test(0, T0 + 600.0);
     let take = b.run().steps[0].take.clone().unwrap();
-    std::fs::write(
-        b.watch_dir
-            .join(library::TAKES)
-            .join(take)
-            .join(guided::RESULTS_FILE),
-        full_wind(T0).to_json(),
-    )
-    .unwrap();
+    let take = b.watch_dir.join(library::TAKES).join(take);
+    // On the take's masks, as a save writes them: else the next step reads
+    // the results again from this second of silence, which fails, and says
+    // so over what a test is to see.
+    let mut full = full_wind(T0);
+    let kept = read_manifest(&take).unwrap().expect("its session file").0;
+    results_again::note_masks(&mut full, &kept);
+    std::fs::write(take.join(guided::RESULTS_FILE), full.to_json()).unwrap();
     assert!(b.app.plan_running() && !b.app.running(), "waiting");
     b
 }
