@@ -684,11 +684,7 @@ fn analyze_read(
         bph_heard,
         rate_guessed: false,
         beats_found: beats.len(),
-        beats_found_fraction: if heard.expected > 0.0 {
-            beats.len() as f64 / heard.expected
-        } else {
-            0.0
-        },
+        beats_found_fraction: heard.found_fraction(beats.len()),
         watch_heard,
         overall: fits.overall.map(|f| heard.scatter_of(f)),
         beat_error_source: None,
@@ -771,6 +767,15 @@ struct Heard {
 }
 
 impl Heard {
+    /// `found` beats over those expected; 0 where none are.
+    fn found_fraction(&self, found: usize) -> f64 {
+        if self.expected > 0.0 {
+            found as f64 / self.expected
+        } else {
+            0.0
+        }
+    }
+
     /// The whole take's `fit` with its jitter the scatter within the 10 s
     /// windows, where one is fitted: about one line through the take, a
     /// rate that drifts counts as scatter (Norm 263 on #3638).
