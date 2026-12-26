@@ -1786,7 +1786,7 @@ fn a_first_minutes_lines_are_the_newest_reads_own() {
         while live.read_as_file_to() < Some(live.duration_s()) {
             assert!(start.elapsed().as_secs() < 120, "never read as a file");
             std::thread::sleep(std::time::Duration::from_millis(2));
-            live.push_without_waiting(&[]);
+            live.push(&[]);
         }
         app.refresh_trend_shown(&ctx);
         while app.bench.results.bg.trend.is_some() {

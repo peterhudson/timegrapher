@@ -2,7 +2,7 @@
 //! exporting a pane, and the empty and error states.
 
 use super::readouts::{beats_were_regular, no_watch_hover, reading_limits, take_limits};
-use super::tests::{frames, painted_text, screen, synthetic, synthetic_set, themed};
+use super::tests::{frames, hear_all, painted_text, screen, synthetic, synthetic_set, themed};
 use super::whole_tests::stopped_listened;
 use super::*;
 use timegrapher_core::synth::{generate, SynthConfig};
@@ -1967,10 +1967,7 @@ fn every_reading_card_counts_the_settle_down_and_the_signal_stays() {
     let (before, after) = audio.samples.split_at(30 * 48_000);
     let (during, rest) = after.split_at(5 * 48_000);
     let push = |app: &mut TimegrapherApp, x: &[f32]| {
-        let live = app.bench.recording.live.as_mut().expect("live");
-        x.chunks(960).for_each(|b| {
-            live.push(b);
-        });
+        hear_all(app.bench.recording.live.as_mut().expect("live"), x);
     };
     push(&mut app, before);
     app.bench.session.set_settle_s(20.0);
@@ -2962,7 +2959,7 @@ fn a_watch_heard_never_waits_for_beats_while_its_figures_are_read() {
     // Heard all at once, as the app's feed takes a backlog: the first
     // read starts on all of it, so none has landed yet.
     let live = app.bench.recording.live.as_mut().expect("live");
-    live.push_without_waiting(&sound);
+    live.push(&sound);
     assert_eq!(live.read_as_file_to(), None, "no read has landed");
     let r = app.reading().expect("a reading");
     assert!(r.finding_beat && !r.watch_heard, "{r:?}");

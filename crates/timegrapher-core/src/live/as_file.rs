@@ -28,17 +28,6 @@ type Read = (BeatLog, Option<Arc<Resume>>);
 /// so a read never grows past what the lag allows.
 pub const AS_FILE_MAX_S: f64 = 2.0 * crate::stream::CHUNK_S;
 
-/// How far, seconds, the figures may fall behind the sound heard, while
-/// it is pushed faster than real time by [`LiveAnalyzer::push`] (a test, a
-/// headless read): the newest read's end against all heard. Past it the
-/// figures, once asked for, are read of everything heard there and then,
-/// so such a feed never waits on reads it doesn't use and the figures it
-/// is given are never further behind. Heard as it comes, nothing waits,
-/// so the strip never trails the watch; the figures then trail it by two
-/// reads at most, about 1.2 s for the most heard before the template is
-/// built again. The app's feed never waits (Norm's ruling on #1987).
-pub const READ_LAG_CAP_S: f64 = 0.5;
-
 /// The sound read again as a file, the read in flight, and the newest
 /// finished, ready to give the figures.
 #[derive(Default)]
@@ -57,22 +46,10 @@ pub(super) struct AsFile {
     resume: Mutex<Option<Arc<Resume>>>,
     /// The newest finished read, set as live is.
     view: Option<Box<LiveAnalyzer>>,
-    /// Fed by [`LiveAnalyzer::push`] (a test, a headless read): no read
-    /// runs in the background, and the figures are read when they are
-    /// asked for, of everything heard ([`Self::fresh`]).
-    on_ask: bool,
-    /// Everything heard when the figures were last asked for, read then,
-    /// for a feed read [`Self::on_ask`]: kept while no more than
-    /// [`READ_LAG_CAP_S`] more is heard and no setting changes.
-    fresh: std::sync::OnceLock<Box<LiveAnalyzer>>,
     /// Held while a backlog is taken in before a stop
     /// ([`LiveAnalyzer::hold_reads_as_file`]): a push keeps what it heard
     /// but takes no finished read and starts none.
     held: bool,
-    /// Reads of everything heard made on the caller's thread, for the
-    /// tests that no read is made twice.
-    #[cfg(test)]
-    reads: std::sync::atomic::AtomicUsize,
 }
 
 impl AsFile {
@@ -99,11 +76,7 @@ impl Clone for AsFile {
             job: None,
             resume: Mutex::new(self.resume_from()),
             view: self.view.clone(),
-            on_ask: self.on_ask,
-            fresh: self.fresh.clone(),
             held: self.held,
-            #[cfg(test)]
-            reads: Default::default(),
         }
     }
 }
@@ -136,31 +109,12 @@ impl LiveAnalyzer {
     /// The figures' analyzer while reads as a file give them: the newest
     /// read. None until one lands, and once the figures are live's own.
     pub fn figures(&self) -> Option<&LiveAnalyzer> {
-        self.as_file.on.then(|| self.newest_read()).flatten()
-    }
-
-    /// The newest read. For a feed read when asked ([`AsFile::on_ask`]),
-    /// everything heard, read now when the newest read is more than
-    /// [`READ_LAG_CAP_S`] behind it.
-    fn newest_read(&self) -> Option<&LiveAnalyzer> {
-        if !self.as_file.on_ask {
-            return self.as_file.view.as_deref();
-        }
-        if let Some(f) = self.as_file.fresh.get() {
-            return Some(f);
-        }
-        let behind = self.as_file.heard.len() as f64 - self.view_len() as f64;
-        if behind <= READ_LAG_CAP_S * self.fs {
-            return self.as_file.view.as_deref();
-        }
-        Some((self.as_file.fresh).get_or_init(|| Box::new(self.view_of(self.read_heard()))))
+        self.as_file.view.as_deref()
     }
 
     /// Everything heard, read as a file now, on this thread, resumed
     /// after the first chunk where the last read left it.
     fn read_heard(&self) -> BeatLog {
-        #[cfg(test)]
-        (self.as_file.reads).fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (log, resume) = crate::stream::analyze_samples_resumed(
             &self.as_file.heard,
             self.fs as u32,
@@ -209,8 +163,7 @@ impl LiveAnalyzer {
         if !own.watch_heard || own.finding_beat {
             return Some(own);
         }
-        let read =
-            (self.newest_read()).map(|v| v.reading_at(read_end_s.min(v.settled_to), average_s));
+        let read = (self.figures()).map(|v| v.reading_at(read_end_s.min(v.settled_to), average_s));
         let waits = own.listening.is_some();
         // Until a read has figures of this watch as live hears it (one has
         // landed, past its own first seconds, at live's beat rate), none:
@@ -236,7 +189,7 @@ impl LiveAnalyzer {
         if !self.as_file.on {
             return None;
         }
-        Some(match self.newest_read() {
+        Some(match self.figures() {
             Some(v) => v.trend(average_s),
             None => Vec::new(),
         })
@@ -272,7 +225,6 @@ impl LiveAnalyzer {
 
     /// A setting changed: the newest read as a file given it too.
     pub(super) fn in_view(&mut self, f: impl FnOnce(&mut LiveAnalyzer)) {
-        self.as_file.fresh = std::sync::OnceLock::new();
         self.as_file.keep_resume(None);
         if let Some(v) = &mut self.as_file.view {
             f(v);
@@ -281,12 +233,8 @@ impl LiveAnalyzer {
 
     /// After a push of `samples`: keeps them, takes a finished read's
     /// figures and starts the next read on everything heard, in the
-    /// background. A feed that `wait`s ([`LiveAnalyzer::push`]) starts
-    /// none: its figures are read when they are asked for
-    /// ([`Self::newest_read`]), so it never waits on a read it doesn't use,
-    /// until a push that doesn't wait comes.
-    /// True when the figures changed.
-    pub(super) fn as_file_after_push(&mut self, samples: &[f32], wait: bool) -> bool {
+    /// background. True when the figures changed.
+    pub(super) fn as_file_after_push(&mut self, samples: &[f32]) -> bool {
         if !self.as_file.on {
             return false;
         }
@@ -295,17 +243,6 @@ impl LiveAnalyzer {
             return true;
         }
         self.as_file.heard.extend_from_slice(samples);
-        // The newest push's feed decides.
-        self.as_file.on_ask = wait;
-        if wait {
-            let heard = self.as_file.heard.len() as f64;
-            if (self.as_file.fresh.get())
-                .is_some_and(|f| heard - f.total as f64 > READ_LAG_CAP_S * self.fs)
-            {
-                self.as_file.fresh = std::sync::OnceLock::new();
-            }
-            return false;
-        }
         if self.as_file.held {
             return false;
         }
@@ -400,15 +337,6 @@ impl LiveAnalyzer {
         }
         if self.view_len() == self.as_file.heard.len() {
             return;
-        }
-        // The figures last asked for were read of everything heard, with
-        // every setting since (a change drops them): that read is the one
-        // wanted, not read twice.
-        if let Some(f) = self.as_file.fresh.take() {
-            if f.total as usize == self.as_file.heard.len() {
-                self.as_file.view = Some(f);
-                return;
-            }
         }
         // A read in flight of everything heard is the one wanted: waited
         // for, not read twice. One of less is left to finish on its own.
@@ -1044,115 +972,38 @@ mod tests {
         }
     }
 
-    /// `sound` fed by `push` (read when asked) and by
-    /// `push_without_waiting` then read whole once more as a stop does
-    /// (the background's read, [`LiveAnalyzer::read_as_file_now`]).
-    fn fed_both(sound: &[f32]) -> (LiveAnalyzer, LiveAnalyzer) {
-        let mut asked = LiveAnalyzer::new(48_000, LiveConfig::default()).with_figures_as_file();
-        let mut whole = asked.clone();
-        for c in sound.chunks(960) {
-            asked.push(c);
-            whole.push_without_waiting(c);
-        }
-        whole.read_as_file_now();
-        (asked, whole)
-    }
-
-    /// A push fed figures asked for past the cap reads everything heard
-    /// there and then, with the background's own read: the figures are a
-    /// full read of all heard, to the bit (Norm on #2133).
-    #[test]
-    fn an_ask_past_the_cap_reads_everything_heard() {
-        let sound = watch(28_800);
-        let (asked, whole) = fed_both(&sound);
-        let got = asked.reading(10.0);
-        assert!(got.rate_s_per_day.is_some(), "{got:?}");
-        assert_eq!(format!("{got:?}"), format!("{:?}", whole.reading(10.0)));
-        assert_eq!(asked.read_as_file_to(), Some(asked.duration_s()));
-        // As a full read of all heard, set as live is.
-        let log = crate::stream::analyze_samples(&sound, 48_000, &asked.stream_config());
-        let full = asked.view_of(log);
-        let r = full.reading_at(full.settled_to, 10.0);
-        assert_eq!(
-            got.rate_s_per_day.map(f64::to_bits),
-            r.rate_s_per_day.map(f64::to_bits)
-        );
-        assert_eq!(
-            got.amplitude_deg.map(f64::to_bits),
-            r.amplitude_deg.map(f64::to_bits)
-        );
-    }
-
-    /// A stop after the figures were asked for of everything heard keeps
-    /// that read, the one a stop would make: not read twice, and the
-    /// figures the same to the bit.
-    #[test]
-    fn a_stop_after_an_ask_of_all_heard_reads_it_once() {
-        let (mut asked, whole) = fed_both(&watch(28_800));
-        let got = asked.reading(10.0);
-        assert!(got.rate_s_per_day.is_some(), "{got:?}");
-        assert_eq!(asked.read_as_file_to(), Some(asked.duration_s()));
-        let reads = |l: &LiveAnalyzer| l.as_file.reads.load(std::sync::atomic::Ordering::Relaxed);
-        assert_eq!(reads(&asked), 1);
-        asked.read_as_file_now();
-        assert_eq!(reads(&asked), 1, "the stop read nothing again");
-        // As the stop of a feed read in the background, which reads it all.
-        assert_eq!(format!("{:?}", asked.reading(10.0)), format!("{got:?}"));
-        assert_eq!(reads(&asked), 1, "the ask after the stop read nothing");
-        assert_eq!(format!("{got:?}"), format!("{:?}", whole.reading(10.0)));
-    }
-
-    /// A stop after an ask that left out sound heard since (less than the
-    /// cap) reads everything heard: the figures reach the end of the
-    /// sound, as a background-fed take's after its stop, to the bit.
-    #[test]
-    fn a_stop_after_an_ask_short_of_all_heard_reads_it_all() {
-        let sound = watch(28_800);
-        let (mut asked, mut whole) = fed_both(&sound);
-        let _ = asked.reading(10.0);
-        let more = &watch(28_800)[..4_800];
-        asked.push(more);
-        whole.push_without_waiting(more);
-        assert!(asked.read_as_file_to() < Some(asked.duration_s()), "kept");
-        asked.read_as_file_now();
-        whole.read_as_file_now();
-        assert_eq!(asked.read_as_file_to(), Some(asked.duration_s()));
-        let got = asked.reading(10.0);
-        assert!(got.rate_s_per_day.is_some(), "{got:?}");
-        assert_eq!(format!("{got:?}"), format!("{:?}", whole.reading(10.0)));
-    }
-
-    /// Asks past the first chunk resume the reads from where the last
-    /// read left it (#2261), and the figures are still a full read's of
+    /// Reads of everything heard past the first chunk resume from where the
+    /// last read left it (#2261), and the figures are still a full read's of
     /// everything heard, to the bit; a setting changed drops the resume.
     #[test]
-    fn asks_past_the_first_chunk_resume_the_read() {
+    fn reads_past_the_first_chunk_resume() {
         let cfg = SynthConfig {
             duration_s: 60.0,
             bph: 28_800,
             ..Default::default()
         };
         let sound = generate(&cfg, |_| 280.0, |_| 0.0).samples;
-        let mut asked = LiveAnalyzer::new(48_000, LiveConfig::default()).with_figures_as_file();
+        let mut live = LiveAnalyzer::new(48_000, LiveConfig::default()).with_figures_as_file();
         let (mut fed, mut firsts) = (0, Vec::new());
         for at_s in [49.0, 55.0, 60.0] {
             let to = (at_s as usize * 48_000).min(sound.len());
             for c in sound[fed..to].chunks(960) {
-                asked.push(c);
+                live.push(c);
             }
             fed = to;
             if at_s == 55.0 {
-                asked.set_lift(50.0);
-                assert!(asked.as_file.resume_from().is_none(), "dropped");
+                live.set_lift(50.0);
+                assert!(live.as_file.resume_from().is_none(), "dropped");
             }
-            let got = asked.reading(10.0);
+            live.read_as_file_now();
+            let got = live.reading(10.0);
             assert!(
-                asked.reads_as_file() && got.rate_s_per_day.is_some(),
+                live.reads_as_file() && got.rate_s_per_day.is_some(),
                 "{got:?}"
             );
-            let log = crate::stream::analyze_samples(&sound[..to], 48_000, &asked.stream_config());
-            let full = asked.view_of(log);
-            assert_eq!(asked.read_as_file_to(), Some(full.settled_to));
+            let log = crate::stream::analyze_samples(&sound[..to], 48_000, &live.stream_config());
+            let full = live.view_of(log);
+            assert_eq!(live.read_as_file_to(), Some(full.settled_to));
             let r = full.reading_at(full.settled_to, 10.0);
             for (name, a, b) in [
                 ("rate", got.rate_s_per_day, r.rate_s_per_day),
@@ -1161,7 +1012,7 @@ mod tests {
             ] {
                 assert_eq!(a.map(f64::to_bits), b.map(f64::to_bits), "{at_s} s: {name}");
             }
-            firsts.push(asked.as_file.resume_from().expect("kept past 48 s"));
+            firsts.push(live.as_file.resume_from().expect("kept past 48 s"));
         }
         assert!(
             !Arc::ptr_eq(&firsts[0], &firsts[1]),
@@ -1186,7 +1037,7 @@ mod tests {
         // A read in the background of everything heard to `to`, waited for.
         let read_to = |live: &mut LiveAnalyzer, fed: &mut usize, to: usize| {
             for c in sound[*fed..to].chunks(960) {
-                live.push_without_waiting(c);
+                live.push(c);
             }
             *fed = to;
             if let Some((job, _)) = live.as_file.job.take() {
@@ -1221,28 +1072,31 @@ mod tests {
     /// read: a stop reads on from where the last one left the first chunk.
     #[test]
     fn what_is_known_said_again_keeps_the_read() {
-        let mut asked = LiveAnalyzer::new(48_000, LiveConfig::default()).with_figures_as_file();
-        asked.push(&watch(28_800));
-        asked.set_known(true, true);
-        let _ = asked.reading(10.0);
-        asked.set_known(true, true);
-        assert!(asked.as_file.fresh.get().is_some(), "kept");
-        asked.set_known(true, false);
-        assert!(asked.as_file.fresh.get().is_none(), "dropped");
+        let cfg = SynthConfig {
+            duration_s: 49.0,
+            ..Default::default()
+        };
+        let mut live = LiveAnalyzer::new(48_000, LiveConfig::default()).with_figures_as_file();
+        live.push(&generate(&cfg, |_| 280.0, |_| 0.0).samples);
+        live.set_known(true, true);
+        live.read_as_file_now();
+        live.set_known(true, true);
+        assert!(live.as_file.resume_from().is_some(), "kept");
+        live.set_known(true, false);
+        assert!(live.as_file.resume_from().is_none(), "dropped");
     }
 
-    /// A feed that doesn't wait reads in the background, though the one
-    /// before it waited, and says so when a read lands with no pass due.
+    /// A push reads in the background, and one says so when a read lands
+    /// with no pass due.
     #[test]
     fn a_read_landing_between_passes_is_said() {
         let mut live = LiveAnalyzer::new(48_000, LiveConfig::default()).with_figures_as_file();
         live.push(&watch(28_800));
-        live.push_without_waiting(&[0.0]);
         assert!(live.figures().is_none(), "none has landed");
         while !live.as_file.job.as_ref().expect("a read").0.is_finished() {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        assert!(live.push_without_waiting(&[0.0]), "the read landed");
+        assert!(live.push(&[0.0]), "the read landed");
         assert!(live.figures().is_some());
     }
 
@@ -1263,6 +1117,7 @@ mod tests {
     fn a_trend_read_as_a_file_starts_where_asked() {
         let mut live = LiveAnalyzer::new(48_000, LiveConfig::default()).with_figures_as_file();
         live.push(&watch(28_800));
+        live.read_as_file_now();
         let (all, late) = (live.trend(10.0), live.trend_from(15.0, 10.0));
         assert_eq!((all[0].t, late[0].t), (0.5, 15.0));
         assert_eq!(late[..], all[all.len() - late.len()..]);
@@ -1307,39 +1162,6 @@ mod tests {
         }
     }
 
-    /// A setting changed while the newest read is within the cap of all
-    /// heard drops it: the next ask reads everything heard again, with the
-    /// change, to the bit (Norm on #2133).
-    #[test]
-    fn a_setting_changed_inside_the_cap_reads_again() {
-        let mut sound = watch(28_800);
-        let mut asked = LiveAnalyzer::new(48_000, LiveConfig::default()).with_figures_as_file();
-        for c in sound.chunks(960) {
-            asked.push(c);
-        }
-        let before = asked.reading(10.0);
-        // Within the cap: the read kept, and still the figures.
-        let more = watch(28_800)[..4_800].to_vec();
-        asked.push(&more);
-        sound.extend_from_slice(&more);
-        assert_eq!(asked.read_as_file_to(), Some(before.time_s));
-        asked.set_lift(44.0);
-        let after = asked.reading(10.0);
-        assert_ne!(after.amplitude_deg, before.amplitude_deg, "the lift took");
-        let log = crate::stream::analyze_samples(&sound, 48_000, &asked.stream_config());
-        let full = asked.view_of(log);
-        assert_eq!(asked.read_as_file_to(), Some(full.settled_to));
-        let r = full.reading_at(full.settled_to, 10.0);
-        assert_eq!(
-            after.amplitude_deg.map(f64::to_bits),
-            r.amplitude_deg.map(f64::to_bits)
-        );
-        assert_eq!(
-            after.rate_s_per_day.map(f64::to_bits),
-            r.rate_s_per_day.map(f64::to_bits)
-        );
-    }
-
     /// A lift or an escapement set while a read runs in the background is
     /// the read's too once it lands, as one set just after it landed
     /// (#4006).
@@ -1354,7 +1176,7 @@ mod tests {
         for set in sets {
             let read = |while_it_runs: bool| {
                 let mut l = LiveAnalyzer::new(48_000, LiveConfig::default()).with_figures_as_file();
-                l.push_without_waiting(&sound);
+                l.push(&sound);
                 assert_eq!(l.read_state(), (true, false));
                 if while_it_runs {
                     set(&mut l);

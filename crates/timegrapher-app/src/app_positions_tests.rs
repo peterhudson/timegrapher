@@ -1993,6 +1993,7 @@ fn a_new_position_marks_a_stretch_and_keeps_the_strip() {
         let live = app.bench.recording.live.as_mut().unwrap();
         for b in audio.samples.chunks(960) {
             if live.push(b) {
+                live.read_as_file_now();
                 let r = live.reading(app.bench.take.average_s);
                 app.bench.results.trend.push(TrendPoint::of(r.time_s, &r));
             }

@@ -187,13 +187,10 @@ fn a_change_taken_back_gives_the_first_stopped_reading() {
 #[test]
 fn every_change_drops_the_newest_reading() {
     type Change = (&'static str, fn(&mut LiveAnalyzer));
-    let changes: [Change; 15] = [
+    let changes: [Change; 14] = [
         ("profile span", |l| l.set_profile_span(5.0)),
         ("sound", |l| {
             l.push(&watch(2.0));
-        }),
-        ("sound not waited for", |l| {
-            l.push_without_waiting(&watch(2.0));
         }),
         ("lift angle", |l| l.set_lift(40.0)),
         ("escapement", |l| {
@@ -236,7 +233,7 @@ fn a_read_as_a_file_drops_the_newest_reading() {
         [LiveAnalyzer::read_as_file_now, LiveAnalyzer::settle];
     for change in changes {
         let mut l = LiveAnalyzer::new(FS, LiveConfig::default()).with_figures_as_file();
-        l.push_without_waiting(&watch(12.0));
+        l.push(&watch(12.0));
         let before = read(&l);
         change(&mut l);
         assert_eq!(read(&l), worked_out(&l));
@@ -358,7 +355,7 @@ fn a_read_as_a_files_reading_is_not_kept() {
     let mut own = LiveAnalyzer::new(FS, LiveConfig::default());
     let mut as_file = own.clone().with_figures_as_file();
     own.push(&sound);
-    as_file.push_without_waiting(&sound);
+    as_file.push(&sound);
     assert!(as_file.read_as_a_file());
     assert!(own.rests_on(12.0, 10.0).is_some());
     assert_eq!(as_file.rests_on(12.0, 10.0), None);

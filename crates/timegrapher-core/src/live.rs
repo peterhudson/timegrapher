@@ -1569,37 +1569,27 @@ impl LiveAnalyzer {
     /// microphone's 100 ms blocks and a file's 20 ms ones find the same
     /// first template and read the same beats (#1720).
     ///
-    /// While the figures are read as a file, a feed faster than real time
-    /// starts no read in the background: once more than
-    /// [`READ_LAG_CAP_S`] behind, the figures are read of everything heard
-    /// when they are asked for (#1987).
-    pub fn push(&mut self, samples: &[f32]) -> bool {
-        self.push_fed(samples, true)
-    }
-
-    /// [`Self::push`] whose figures never wait for a read as a file: for a
-    /// feed that must not stall, such as the app's, whose figures then
-    /// trail a sped-up replay until the template is built again or it
-    /// stops.
-    pub fn push_without_waiting(&mut self, samples: &[f32]) -> bool {
-        self.push_fed(samples, false)
-    }
-
-    fn push_fed(&mut self, raw: &[f32], wait: bool) -> bool {
+    /// While the figures are read as a file, they never hold a push up:
+    /// each read of everything heard runs in the background, so the strip
+    /// never trails the watch, and the figures trail it by two reads at
+    /// most, about 1.2 s for the most heard before the template is built
+    /// again. A feed faster than real time leaves them further behind,
+    /// until then or a stop ([`Self::read_as_file_now`], #1987).
+    pub fn push(&mut self, raw: &[f32]) -> bool {
         self.newest = Default::default();
         let filtered = self.whine.as_mut().map(|w| w.filtered(raw));
         if let Some(f) = &mut self.whine_finder {
             f.push(raw);
         }
         let samples = filtered.as_deref().unwrap_or(raw);
-        self.push_heard(samples, raw, wait)
+        self.push_heard(samples, raw)
     }
 
     /// [`Self::push`] for `samples` as the beats are read from them,
     /// already through the filter where it is on, and `raw`, the same
     /// samples as they came (`samples` itself when it is off): a copy of
     /// an analyzer that filters is fed this way.
-    pub(super) fn push_heard(&mut self, samples: &[f32], raw: &[f32], wait: bool) -> bool {
+    pub(super) fn push_heard(&mut self, samples: &[f32], raw: &[f32]) -> bool {
         self.push_held(samples, raw);
         let mut ran = false;
         let (mut rest, mut rest_raw) = (samples, raw);
@@ -1612,7 +1602,7 @@ impl LiveAnalyzer {
         }
         // Read as a file, the sound as it came: the read filters it as
         // a saved take's does, and judges its clipping on it.
-        ran | self.as_file_after_push(raw, wait)
+        ran | self.as_file_after_push(raw)
     }
 
     /// [`Self::push`] for a part of a block that reaches no further than
@@ -3018,7 +3008,7 @@ fn judged_s(fitted: bool, end_s: f64, judged_from: f64, heard_since: f64, holes:
 }
 
 mod as_file;
-pub use as_file::{AS_FILE_MAX_S, READ_LAG_CAP_S};
+pub use as_file::AS_FILE_MAX_S;
 mod held;
 mod kept_trend;
 mod locks;

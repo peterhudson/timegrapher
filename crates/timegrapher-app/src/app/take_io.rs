@@ -2740,7 +2740,7 @@ impl TimegrapherApp {
         // replay's catch up when the template is built again, or on Stop.
         #[cfg(test)]
         super::crash::crash_if_asked();
-        if live.push_without_waiting(&b.samples) {
+        if live.push(&b.samples) {
             // A jump the beats' timing shows is found a second
             // or two after it: the points read since reached
             // across it, so they go.

@@ -70,7 +70,7 @@ impl LiveAnalyzer {
     pub(super) fn push_held(&mut self, samples: &[f32], raw: &[f32]) {
         self.let_go_held_at(self.total + samples.len() as u64);
         self.in_held(|l| {
-            l.push_heard(samples, raw, false);
+            l.push_heard(samples, raw);
         });
     }
 

@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use timegrapher_core::analysis::{analyze, AnalysisConfig, Clipping, Summary};
 use timegrapher_core::audio::{load, write_wav, Audio};
 use timegrapher_core::escapement::Escapement;
-use timegrapher_core::live::{LiveAnalyzer, LiveConfig, LiveReading, READ_LAG_CAP_S};
+use timegrapher_core::live::{LiveAnalyzer, LiveConfig, LiveReading};
 use timegrapher_core::longrun;
 use timegrapher_core::longterm::LongConfig;
 use timegrapher_core::measure::{Caveat, NoWatchReason};
@@ -727,11 +727,13 @@ fn nh35_reads_alike(
                 jitter < 120.0,
                 "{what}: live's own jitter {jitter} µs at {t} s"
             );
+            live.read_as_file_now();
             let shown = live.reading(10.0).amplitude_deg;
             assert!(shown.is_some(), "{what}: no amplitude card at {t} s");
         }
     }
     assert!(live.reads_as_file(), "{what}: the figures read as a file");
+    live.read_as_file_now();
     // Stopped, the Tick Tock Profile is cut from the read the stopped
     // figures come from, so it reads each side as they do, not on live's
     // own template from the first seconds (Norm on #3206).
@@ -901,6 +903,7 @@ fn picked_live(
         }
         // From 12 s after the earliest pick.
         if t >= 32.0 && (t - t.round()).abs() < 0.05 {
+            live.read_as_file_now();
             let r = live.reading(10.0);
             let end = live.read_as_file_to().unwrap_or(r.time_s);
             shown.push((end, r.amplitude_deg));
@@ -2843,26 +2846,13 @@ fn live_figures_before_the_template_is_built_again_are_the_saved_takes() {
     let mut l = LiveAnalyzer::new(fs, LiveConfig::default()).with_figures_as_file();
     let mut stops = [10.0, 20.0, 30.0, 46.0].into_iter().peekable();
     let (mut listening, mut heard_most) = (0, 0);
-    let (fed_from, mut most_behind) = (Instant::now(), 0.0_f64);
     for (i, c) in a.samples.chunks(block).enumerate() {
-        // How far the sound fed is ahead of the clock as this block comes.
-        let ahead = (i * block) as f64 / f64::from(fs) - fed_from.elapsed().as_secs_f64();
         l.push(c);
         let n = (i * block + c.len()).min(a.samples.len());
         if l.template_switch_s().is_some() {
             break;
         }
         heard_most = n;
-        // Fed ahead of the clock by more than the cap, the push waits, so
-        // the figures are within the cap and a block; a feed fallen back to
-        // the clock (a slow machine, a stop's read) waits for nothing.
-        let lag = n as f64 / f64::from(fs) - l.read_as_file_to().unwrap_or(0.0);
-        let cap = READ_LAG_CAP_S + block as f64 / f64::from(fs);
-        assert!(
-            ahead <= cap || lag <= cap + 1e-9,
-            "{n}: the figures {lag} s behind"
-        );
-        most_behind = most_behind.max(lag);
         if stops
             .next_if(|&at| n as f64 >= at * f64::from(fs))
             .is_none()
@@ -2893,7 +2883,7 @@ fn live_figures_before_the_template_is_built_again_are_the_saved_takes() {
     assert_eq!(stops.next(), None, "every stop came before the switch");
     assert!(listening > 0, "a read finished while listening");
     eprintln!(
-        "switch after {:.1} s heard; fed fast, the figures were {most_behind:.3} s behind at most",
+        "switch after {:.1} s heard",
         heard_most as f64 / f64::from(fs)
     );
     std::fs::remove_dir(&dir).unwrap();

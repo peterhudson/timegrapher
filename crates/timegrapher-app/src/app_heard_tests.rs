@@ -3,7 +3,7 @@
 //! short form, or in the figure's hover, by the card's room.
 
 use super::readouts_tests::cards_text;
-use super::tests::themed;
+use super::tests::{hear_all, themed};
 use super::whole_tests::stopped_listened;
 use super::*;
 use timegrapher_core::figure_text::{heard_hover_text, heard_line_short, heard_line_text};
@@ -23,9 +23,7 @@ pub(super) fn balance(sound: u32, rate: f64, set: Option<u32>, seconds: f64) -> 
     };
     let audio = generate(&cfg, |_| 280.0, |_| 0.0);
     let live = app.bench.recording.live.as_mut().unwrap();
-    for b in audio.samples.chunks(960) {
-        live.push(b);
-    }
+    hear_all(live, &audio.samples);
     app.poll();
     app.refresh_trend();
     app
