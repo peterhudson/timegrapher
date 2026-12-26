@@ -371,7 +371,10 @@ and the status bar says "Changes not saved". The Save icon is hidden for a
 watch's own take, which records into its folder as it goes (below). Beside them are the take's
 length ("12:48"), live while listening and the whole take for one
 opened, from the moment it starts opening (#2129), and its state under it (Listening, Stopped, Opened, or 0:00 and
-Not Started). The status bar no longer gives the length. Under them
+Not Started). Where a third icon, or a test's or a plan's words, leave them
+no room there, at about 1300 to 1500 wide, the length is beside the card's
+caption and the state in the button's hover, as on a compact card (#4546).
+The status bar no longer gives the length. Under them
 **Average Over** and its pop-up ("10 s"), the time the readings are
 fitted over. **Rate**, **Amplitude** and **Beat Error** have no
 controls: each is its figure. The Beat Error figure's hover starts with its **BE
@@ -1367,7 +1370,7 @@ listening stops once asked; while a watch's take listens, New Test is
 greyed in every test's pane, its hover saying why, #3730): the pane shows, the Position card reads Dial
 Up, where the test begins (with a stand on the station it goes on saying
 where the stand is, which Start Test turns, #3446), and the status bar says "Positions Test ·
-… · Ready" (the Listen card says Ready beside Start Test; New Test in any test pane shows the readings if View has them hidden, so Start Test is in view). **Start Test** on the Listen card then starts it;
+… · Ready" (the Listen card says Ready beside Start Test, or in its hover where it is narrow; New Test in any test pane shows the readings if View has them hidden, so Start Test is in view). **Start Test** on the Listen card then starts it;
 **Cancel Test**, in New Test's place, leaves the Bench as it was, the
 Position card back where it was; so does Throw Away on the test's take (with a stand, the card stays where the stand has the watch, #3447). Beside New Test, a **Positions** picker, its button the count, picks the
 test's positions (#3705): a button for each usual set (**Dial Up/Down**,

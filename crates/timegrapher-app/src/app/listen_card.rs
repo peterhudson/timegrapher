@@ -53,8 +53,7 @@ impl TimegrapherApp {
             // row's cursor back up to the foot of what it drew, and the
             // panes below would be laid over the cards.
             let mut ui = ui.new_child(
-                egui::UiBuilder::new()
-                    .id_salt(("card controls", slot))
+                readouts::card_child(ui, ("card controls", slot))
                     .max_rect(rect)
                     .layout(egui::Layout::left_to_right(egui::Align::Center)),
             );

@@ -3556,6 +3556,102 @@ fn a_tests_words_and_the_headphones_lie_inside_the_listen_card() {
     }
 }
 
+/// A take of `seconds` opening, and never read.
+fn batch_of(seconds: f64) -> Batch {
+    Batch {
+        rx: std::sync::mpsc::channel().1,
+        progress: Default::default(),
+        cancel: Default::default(),
+        duration_s: Some(seconds),
+        label: String::new(),
+        started: Instant::now(),
+        files: 1,
+        first: String::new(),
+        last: String::new(),
+        stretches: Vec::new(),
+        settles: Vec::new(),
+        order_note: None,
+    }
+}
+
+/// The take's length is whole on the Listen card at every width, during a
+/// test, a plan and in a Quick Listen, listening and stopped, a run days long too:
+/// it was cut from about 1300 to 1500 wide (#4546).
+#[test]
+fn the_takes_length_is_whole_at_every_width() {
+    for (what, state) in [
+        ("a test", "Listening"),
+        ("a plan", ""),
+        ("a Quick Listen", "Listening"),
+        ("a Quick Listen", "Stopped"),
+    ] {
+        let mut waiting = (what == "a plan").then(crate::app::plan_run::tests::waiting_plan);
+        let mut own = synthetic(14.0, 0.0);
+        let app = waiting.as_mut().map_or(&mut own, |b| &mut b.app);
+        app.bench.panes_view.readings_pinned = true;
+        let _tx = (what != "a plan").then(|| {
+            app.bench.recording.input = Input::Microphone;
+            app.bench.session.listen();
+            if what == "a test" {
+                app.bench.test.guided = Some(crate::guided::Test::poise());
+            } else {
+                app.bench.recording.quick_listen = true;
+            }
+            crate::app::tests::queued_capture(app, &std::env::temp_dir())
+        });
+        if state == "Stopped" {
+            app.bench.recording.capture = None;
+            let since = Instant::now();
+            app.bench
+                .session
+                .set_state(session::State::Paused { since });
+        }
+        // A plan between its steps goes from Stopped to Opened by itself.
+        assert!(
+            what == "a plan" || app.state_words() == state,
+            "{what}, {state}"
+        );
+        assert!(app.listen_icons().three(), "{what}, {state}");
+        for long in [false, true] {
+            if long {
+                // Its length alone, as a take that opens gives it.
+                app.bench.recording.batch = Some(batch_of(100.0 * 3600.0 + 730.0));
+            }
+            let length = app.take_length_text();
+            for w in (800..=2560).step_by(20) {
+                let ctx = themed();
+                let mut out = None;
+                for _ in 0..2 {
+                    let size = Vec2::new(w as f32, 800.0);
+                    let input = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                        ..Default::default()
+                    };
+                    out = Some(ctx.run(input, |ctx| app.panels(ctx)));
+                }
+                let mut seen = 0;
+                for s in &out.unwrap().shapes {
+                    let egui::Shape::Text(t) = &s.shape else {
+                        continue;
+                    };
+                    let at = t.galley.rect.translate(t.pos.to_vec2());
+                    let words = t.galley.text();
+                    if at.top() < 130.0 && (words == length || words == app.state_words()) {
+                        seen += usize::from(words == length);
+                        assert!(
+                            s.clip_rect.expand(0.5).x_range().contains(at.right()),
+                            "{what}, {state}, {w}: {words:?} to {} in {:?}",
+                            at.right(),
+                            s.clip_rect
+                        );
+                    }
+                }
+                assert!(seen > 0, "{what}, {state}, {w}: no {length:?}");
+            }
+        }
+    }
+}
+
 /// A watch's take on the microphone at 800, the headphones shown: the
 /// Listen card keeps two icons and main's 126, and the reading captions
 /// stay whole.
