@@ -2937,10 +2937,9 @@ fn a_power_reserve_test_whose_input_fails_ends_and_keeps_its_take() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// A Power Reserve Test running into a take of Reverso's, the watch heard
-/// for 30 s as the listening thread takes it: the app, its folder and the
-/// input's queue.
-fn reserve_heard(
+/// A Power Reserve Test running into a take of Reverso's, nothing heard yet:
+/// the app, its folder and the input's queue.
+fn reserve_begun(
     name: &str,
 ) -> (
     TimegrapherApp,
@@ -2980,7 +2979,19 @@ fn reserve_heard(
         0.0,
     ));
     app.bench.test.reserve_read_s = 0.0;
-    // The watch heard for 30 s, as the listening thread takes it.
+    (app, base, tx)
+}
+
+/// [`reserve_begun`], the watch heard for 30 s as the listening thread
+/// takes it.
+fn reserve_heard(
+    name: &str,
+) -> (
+    TimegrapherApp,
+    PathBuf,
+    std::sync::mpsc::Sender<timegrapher_core::capture::Event>,
+) {
+    let (mut app, base, tx) = reserve_begun(name);
     let cfg = SynthConfig {
         duration_s: 30.0,
         bph: 21_600,
@@ -2993,6 +3004,84 @@ fn reserve_heard(
     }
     assert!(app.reserve_running());
     (app, base, tx)
+}
+
+/// Silence for `s` seconds, as the listening thread takes it.
+fn hear_silence(app: &mut TimegrapherApp, s: usize) {
+    for _ in 0..s {
+        let live = app.bench.recording.live.as_mut().unwrap();
+        live.push(&[0.0; 48_000]);
+        app.bench.recording.audio_at = Some(Instant::now());
+        app.pump();
+    }
+}
+
+/// What Stop Test's question says.
+fn stop_question(app: &mut TimegrapherApp) -> String {
+    let ctx = super::tests::themed();
+    app.bench.test.stop_test_ask = true;
+    let mut said = String::new();
+    for _ in 0..2 {
+        let out = ctx.run(egui::RawInput::default(), |ctx| app.stop_test_dialog(ctx));
+        said = painted_text(&out);
+    }
+    said
+}
+
+/// Stop Test's question gives the run it keeps, to the last beat heard, not
+/// to now, over three minutes of silence later (#4561).
+#[test]
+fn stop_tests_question_gives_the_run_that_is_kept() {
+    let (mut app, base, tx) = reserve_heard("stop-question");
+    hear_silence(&mut app, 200);
+    let said = stop_question(&mut app);
+    app.stop_test();
+    app.wait_for_save();
+    app.reserve_saved();
+    let t = app.bench.test.reserve.as_ref().unwrap();
+    let run_s = t.results.as_ref().unwrap().run_s;
+    assert!((25.0..31.0).contains(&run_s), "{run_s}");
+    let kept = format!(
+        "The run so far, {} from the first beat heard to the last, is kept in Reverso.",
+        power_reserve::run_text(run_s)
+    );
+    assert!(said.contains(&kept), "{kept}: {said}");
+    drop(tx);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// With no beat heard there is no run: Stop Test's question promises none,
+/// and the ended test's title and Info panel give none (#4561).
+#[test]
+fn a_test_with_no_beat_heard_gives_no_run() {
+    let (mut app, base, tx) = reserve_begun("no-beat");
+    hear_silence(&mut app, 60);
+    let said = stop_question(&mut app);
+    assert!(
+        said.contains("The take so far is kept in Reverso, with no beat heard yet: it has no run."),
+        "{said}"
+    );
+    assert!(!said.contains("0 s"), "{said}");
+    app.stop_test();
+    app.wait_for_save();
+    app.reserve_saved();
+    let t = app.bench.test.reserve.as_ref().unwrap();
+    assert!(t.results.is_none());
+    let take = t.saved.as_ref().expect("its take");
+    assert!(!take.join(power_reserve::FILE).exists());
+    assert_eq!(
+        reserve::run_title(t),
+        "No beat heard \u{b7} Stopped by hand"
+    );
+    let names = timegrapher_core::position_names::PositionNames::Crown;
+    let info = reserve::info_lines_in(t, "Reverso", &[], names);
+    assert_eq!(
+        info[0],
+        "No power reserve run: no beat was heard. Stopped by hand."
+    );
+    assert!(info[1].starts_with("Kept in Reverso."), "{info:?}");
+    drop(tx);
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// Stop pressed over three minutes after the watch stopped, before the ten

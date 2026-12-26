@@ -2101,8 +2101,10 @@ sample rate times the bytes a sample times 3,600 a hour: 0.35 GB at 48 kHz,
 16-bit), with a warning line under it when that is short. Start Test starts a new session in the card's position as it
 stands; while it runs the computer is kept awake whatever Keep Awake is set to (if the system refuses, Keep Awake's caption says so), the position can't change (the card's other positions are greyed,
 their hover saying why), and **Stop Test…** on the Listen card asks
-first, Keep Measuring the default, then ends the test, keeping the run so
-far. The run ends at the last beat heard before 10 minutes with none
+first, Keep Measuring the default, giving the run it keeps, to the last beat
+heard, then ends the test, keeping that run. With no beat heard there is no
+run, and the question, the ended test's title ("No beat heard · Stopped by
+hand") and the Info panel say so (#4561). The run ends at the last beat heard before 10 minutes with none
 (a beat heard is one matching the beat's sound with a quality over 0.4,
 in a run of at least eight such beats each within one and a half beats of
 the last, or, where one side is silent, each two beats after the last to
@@ -4172,7 +4174,8 @@ of what was heard." If that take has
 since been moved or deleted, or another recording put in its place, what is left of the copy is the only one, and it is offered
 as unsaved sound like any other. The take is looked at again as **Delete Copy…** and **Delete** are
 pressed: if what was said of it is no longer true, nothing is deleted and the question says what is true
-now (#4493). A take the app moved itself, to another watch or with the
+now (#4493). So it is as **Open Take** is pressed, which then opens nothing, and once a take is
+deleted in Watches or its sound removed there: the message says what is true now (#4563). A take the app moved itself, to another watch or with the
 whole Watches folder, is still that take where it is now (#4532). Where the take held its earlier hours
 alone, the message gives no length and says "Only its last part is here:
 the take it was recording into held the rest, and has since been moved

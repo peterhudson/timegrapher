@@ -3813,6 +3813,66 @@ fn an_unsaved_copy_follows_its_take_moved_in_the_app() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// The take deleted in Watches, or its sound removed there: the notice says
+/// so at once. Gone some other way since the start, Open Take opens nothing,
+/// gives no error, and the notice then says so (#4563).
+#[test]
+fn an_unsaved_copy_whose_take_is_deleted_is_offered_as_never_saved() {
+    let in_watches: fn(&mut TimegrapherApp, &Path) = |app, take| {
+        app.answer_take_ask(watches::Ask::Delete {
+            take: take.to_path_buf(),
+            bytes: 0,
+        });
+        assert!(!take.exists(), "{:?}", app.message);
+    };
+    let sound_removed: fn(&mut TimegrapherApp, &Path) = |app, take| {
+        app.start_take_keep(take.to_path_buf());
+        while app.bench.keeping.take_keep.is_some() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            app.poll_take_keep();
+        }
+        let said = app.message.clone().unwrap_or_default();
+        assert!(said.0.starts_with("Removed the sound"), "{said:?}");
+    };
+    let elsewhere: fn(&mut TimegrapherApp, &Path) = |app, take| {
+        std::fs::remove_dir_all(take).unwrap();
+        app.message = None;
+        kept_says(app, Some("Open Take"));
+        assert!(app.message.is_none(), "{:?}", app.message);
+    };
+    let never = "Sound from an earlier session wasn't saved";
+    for (case, (lose, words)) in [
+        (in_watches, never),
+        (sound_removed, "the take there lacks 0:52 of its sound"),
+        (elsewhere, never),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let base =
+            std::env::temp_dir().join(format!("otg-take-deleted-{case}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("Timegrapher Data");
+        let mut lib = library::Library::create(&root).unwrap();
+        lib.add(&library::Watch::new("Kermit")).unwrap();
+        let takes = lib.find("Kermit").unwrap().dir.join("takes");
+        drop(lib);
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        let (left, take) = left_in(&base.join("unsaved"), &app, &takes);
+        app.use_library(Some(root));
+        app.last_run.kept = kept_sounds(&base.join("unsaved"));
+        let said = kept_says(&mut app, None);
+        assert!(said.contains("Open Take"), "{case}: {said}");
+        lose(&mut app, &take);
+        let said = kept_says(&mut app, None);
+        assert!(said.contains(words), "{case}: {said}");
+        assert!(!said.contains("Open Take"), "{case}: {said}");
+        assert!(left.is_dir());
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 /// Another recording in the take's place before the app starts (#4493):
 /// what is left is offered as sound never saved, from the first. A take
 /// whose `session.json` can't tell is never said to hold it.

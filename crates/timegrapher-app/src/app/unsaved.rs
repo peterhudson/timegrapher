@@ -208,6 +208,15 @@ impl TimegrapherApp {
         changed
     }
 
+    /// The app deleted a take, or its sound: look again at the takes of all
+    /// the unsaved sound offered, so none is said to be there still (#4563).
+    pub(super) fn look_at_their_takes(&mut self) {
+        let kept = self.last_run.kept.iter().map(|k| k.dir.clone());
+        for dir in kept.collect::<Vec<_>>() {
+            self.look_at_its_take(&dir);
+        }
+    }
+
     /// A take, or the whole Watches folder, moved in the app from `from` to
     /// `to`: unsaved sound that is a copy of a take there stays known as
     /// one (#4532), after Later and at the next start too.
