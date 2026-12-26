@@ -191,6 +191,12 @@ impl Bench {
                 "{what}: never; {:?}",
                 self.app.message
             );
+            // The test's input sends nothing meanwhile, and a slow machine
+            // can wait here for over the 3 s after which one has failed
+            // (#4482). A test of a silent input clears this time first.
+            if let Some(at) = &mut self.app.bench.recording.audio_at {
+                *at = Instant::now();
+            }
             self.app.poll();
             self.app.plan_tick_at(now);
             std::thread::sleep(std::time::Duration::from_millis(1));
