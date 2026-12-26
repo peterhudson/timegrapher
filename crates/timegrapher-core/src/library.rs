@@ -2852,10 +2852,13 @@ fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool)
 /// the watch's name, and the calibre, lift angle and beat rate the watch
 /// has set (the calibre's own where the table or the user's calibres
 /// `user` give them, as a new take of it starts with), each in place of
-/// the take's. What the watch leaves unset stays as recorded, and so does
-/// the rest of the file, comments too. A take kept as its analysis alone
-/// keeps what it was measured with: its sound is gone, so it can't be
-/// read again. A take with no session.toml has nothing to change.
+/// the take's. What the watch leaves unset is as recorded: what the watch
+/// it leaves, `from`, had set in the take goes ([`put_back`], #4268). The
+/// rest of the file stays, comments too. A take kept as its analysis alone
+/// keeps what it was measured with: its sound is gone, so it can't be read
+/// again. A take with no session.toml has nothing to change. The takes a
+/// session folder lists, as `timegrapher record --watch` files them, are
+/// written with it (#4309).
 ///
 /// The watch's beat rate stands though the take was recorded on Auto
 /// (Peter on #2357): such a take's session.json is marked
@@ -2873,26 +2876,11 @@ fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool)
 /// `timegrapher watches move-take` (#2453).
 pub fn file_take_under(
     take: &Path,
+    from: Option<&Watch>,
     w: &Watch,
     user: &crate::calibre_store::UserCalibres,
 ) -> Result<bool, String> {
-    let file = take.join(take::MANIFEST);
-    let Some((text, mut doc)) = session_doc(&file)? else {
-        return Ok(false);
-    };
-    crate::full_wind::given_watch(take, &mut doc, w.full_wind.as_deref());
-    if !w.name.is_empty() {
-        doc["watch"] = toml_edit::value(w.name.as_str());
-    }
-    let kept = crate::checkpoint::is_kept(take);
-    let mut changed = !kept && settings_of(&mut doc, w, user);
-    if doc.to_string() != text {
-        write_atomic(&file, doc.to_string().as_bytes())?;
-    }
-    if !kept && w.take_bph(user).is_some() && crate::set_rate::recorded_on_auto(take) {
-        changed |= crate::set_rate::mark_watch_rate(take)?;
-    }
-    Ok(changed)
+    refile(take, from.filter(|f| f.id != w.id), Some(w), user)
 }
 
 /// The session file of the take in `take`, moved out of a watch last wound
@@ -2911,17 +2899,156 @@ fn left_watch(take: &Path, full_wind: Option<&str>) -> Result<(), String> {
 }
 
 /// The take in `take`, moved to Unsorted Takes, names no watch in its
-/// session file (#3506). It keeps the calibre, lift angle and beat rate it
-/// was read with, until it is filed under a watch again.
-pub fn unname_take(take: &Path) -> Result<(), String> {
-    let file = take.join(take::MANIFEST);
-    let Some((_, mut doc)) = session_doc(&file)? else {
-        return Ok(());
-    };
-    match take_out(&mut doc, "watch") {
-        true => write_atomic(&file, doc.to_string().as_bytes()),
-        false => Ok(()),
+/// session file (#3506), and what the watch it leaves, `from`, had set in
+/// it goes ([`put_back`]). Whether what it is read with changed.
+pub fn unname_take(
+    take: &Path,
+    from: Option<&Watch>,
+    user: &crate::calibre_store::UserCalibres,
+) -> Result<bool, String> {
+    refile(take, from, None, user)
+}
+
+/// [`file_take_under`] for the watch `to`, or [`unname_take`] for none.
+/// Nothing is written where one of its session files can't be read.
+fn refile(
+    take: &Path,
+    from: Option<&Watch>,
+    to: Option<&Watch>,
+    user: &crate::calibre_store::UserCalibres,
+) -> Result<bool, String> {
+    use crate::set_rate::{mark_watch_rate, recorded_on_auto, unmark_watch_rate};
+    let mut dirs = vec![take.to_path_buf()];
+    // One whose list can't be read is given its own settings alone.
+    if take.join(take::MANIFEST).is_file() {
+        dirs.extend(listed_takes(take).unwrap_or_default());
     }
+    let recorded = |d: &PathBuf| crate::recorder::recorded_setup(d).is_some();
+    let mut edits = Vec::new();
+    for dir in &dirs {
+        let file = dir.join(take::MANIFEST);
+        let Some((text, mut doc)) = session_doc(&file)? else {
+            continue;
+        };
+        // The wind of the take moved alone: that is all [`left_watch`] takes off.
+        if let Some(w) = to.filter(|_| dir == take) {
+            crate::full_wind::given_watch(dir, &mut doc, w.full_wind.as_deref());
+        }
+        match to {
+            Some(w) if !w.name.is_empty() => doc["watch"] = toml_edit::value(w.name.as_str()),
+            Some(_) => {}
+            None => {
+                take_out(&mut doc, "watch");
+            }
+        }
+        let kept = crate::checkpoint::is_kept(dir);
+        let was = read_with(&doc);
+        let mut unmark = false;
+        if !kept {
+            // `record`'s session folder has no session.json: its takes' says.
+            let heard = Some(dir).filter(|d| recorded(d));
+            let heard = heard.or_else(|| dirs[1..].iter().find(|d| dir == take && recorded(d)));
+            if let (Some(from), Some(heard)) = (from, heard) {
+                unmark = put_back(&mut doc, heard, heard == dir, from, user);
+            }
+            if let Some(w) = to {
+                settings_of(&mut doc, w, user);
+            }
+        }
+        let changed = read_with(&doc) != was;
+        edits.push((dir, file, text, doc.to_string(), kept, unmark, changed));
+    }
+    let sets_rate = to.is_some_and(|w| w.take_bph(user).is_some());
+    let mut any = false;
+    for (dir, file, was, now, kept, unmark, changed) in edits {
+        if now != was {
+            write_atomic(&file, now.as_bytes())?;
+        }
+        any |= changed;
+        if !kept && sets_rate && recorded_on_auto(dir) {
+            any |= mark_watch_rate(dir)?;
+        } else if unmark && !sets_rate {
+            any |= unmark_watch_rate(dir)?;
+        }
+    }
+    Ok(any)
+}
+
+/// What the session file `doc` says a take is read with that a watch can
+/// set: calibre, escapement, lift angle, whether it is known, beat rate.
+fn read_with(doc: &toml_edit::DocumentMut) -> impl PartialEq {
+    let text = |key| doc.get(key).and_then(|i| i.as_str()).map(String::from);
+    (
+        (text("calibre"), text("escapement")),
+        number(doc, lift_key(doc)),
+        doc.get("lift_known").and_then(|i| i.as_bool()),
+        number(doc, "bph"),
+    )
+}
+
+/// Put back into the session file `doc` what its take was recorded with,
+/// for each setting it has as the watch it leaves, `from`, sets it (#4268):
+/// any other value stays, one picked for the take, or one that watch set
+/// before it was edited, as the two can't be told apart. `heard` is the
+/// folder whose `session.json` says what that was, which a move leaves as
+/// it is, and `own` whether that is the take's. Whether its beat rate is
+/// back on Auto, so no watch's any more.
+fn put_back(
+    doc: &mut toml_edit::DocumentMut,
+    heard: &Path,
+    own: bool,
+    from: &Watch,
+    user: &crate::calibre_store::UserCalibres,
+) -> bool {
+    let Some(r) = crate::recorder::recorded_setup(heard) else {
+        return false;
+    };
+    let named = doc.get("calibre").and_then(|i| i.as_str());
+    let given = from.calibre.as_deref().filter(|c| !c.is_empty());
+    // An older session.json (#2396) doesn't say whether there was one.
+    let says = r.calibre.is_some() || r.first_position.is_some();
+    if given.is_some() && named == given && r.calibre.as_deref() != given && says {
+        set_calibre(doc, r.calibre.as_deref().unwrap_or_default(), user);
+        if let Some(x) = r.escapement {
+            doc["escapement"] = toml_edit::value(x.key());
+        }
+    }
+    let lift = number(doc, lift_key(doc));
+    if let Some(l) = r.lift_deg {
+        if lift.is_some() && lift == from.take_lift(user) {
+            let m = Manifest {
+                calibre: doc.get("calibre").and_then(|i| i.as_str()).map(Into::into),
+                lift: Some(l),
+                ..Default::default()
+            };
+            let cal = (m.calibre.as_deref()).and_then(|c| take::calibre_named(c, user));
+            let known = take::file_lift_known(&m, cal.as_ref()) == Some(true);
+            // The same angle can have become known in that watch.
+            let said = doc.get("lift_known").and_then(|i| i.as_bool());
+            if lift != Some(l) || said.is_some_and(|k| k != known) {
+                set_lift(doc, l, known);
+            }
+        }
+    }
+    let bph = number(doc, "bph");
+    if bph.is_none() || bph != from.take_bph(user).map(f64::from) {
+        return false;
+    }
+    let marked = crate::recorder::rate_marked(heard);
+    match r.bph {
+        Some(b) => doc["bph"] = toml_edit::value(i64::from(b)),
+        None if marked || (r.on_auto && !own) => {
+            take_out(doc, "bph");
+        }
+        None => {}
+    }
+    marked
+}
+
+/// The number the session file `doc` gives for `key`.
+fn number(doc: &toml_edit::DocumentMut, key: &str) -> Option<f64> {
+    let i = doc.get(key)?;
+    i.as_float().or(i.as_integer().map(|n| n as f64))
 }
 
 /// Take `key` out of the session file `doc`, the comment lines above it
@@ -3018,23 +3145,29 @@ fn session_folders(take: &Path) -> Result<Vec<PathBuf>, String> {
     if !session.join(take::MANIFEST).is_file() {
         return Ok(alone());
     }
-    // Each a folder in it, by its name alone.
-    let mut listed: Vec<String> = Vec::new();
+    let takes = listed_takes(session)?;
+    if !takes.iter().any(|t| t.file_name() == Some(name)) {
+        return Ok(alone());
+    }
+    Ok(takes.into_iter().chain([session.to_path_buf()]).collect())
+}
+
+/// The takes the session file of the folder `session` lists as folders in
+/// it, each by its name alone, as `timegrapher record` makes them.
+fn listed_takes(session: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut listed: Vec<PathBuf> = Vec::new();
     for e in manifest_of(session)?.recordings {
         let mut parts = Path::new(&e.file).components();
         let one = matches!(
             (parts.next(), parts.next()),
             (Some(std::path::Component::Normal(_)), None)
         );
-        if one && !listed.contains(&e.file) && session.join(&e.file).is_dir() {
-            listed.push(e.file);
+        let take = session.join(&e.file);
+        if one && !listed.contains(&take) && take.is_dir() {
+            listed.push(take);
         }
     }
-    if !listed.iter().any(|f| Path::new(f) == Path::new(name)) {
-        return Ok(alone());
-    }
-    let takes = listed.iter().map(|f| session.join(f));
-    Ok(takes.chain([session.to_path_buf()]).collect())
+    Ok(listed)
 }
 
 /// `pick` put into the session file `doc` of the folder `dir`.
@@ -3158,10 +3291,6 @@ pub fn settings_of(
     w: &Watch,
     user: &crate::calibre_store::UserCalibres,
 ) -> bool {
-    let number = |doc: &toml_edit::DocumentMut, key: &str| {
-        doc.get(key)
-            .and_then(|i| i.as_float().or(i.as_integer().map(|n| n as f64)))
-    };
     let mut changed = false;
     if let Some(c) = w.calibre.as_deref().filter(|c| !c.is_empty()) {
         if doc.get("calibre").and_then(|i| i.as_str()) != Some(c) {

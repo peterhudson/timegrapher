@@ -1040,7 +1040,7 @@ fn a_dynamic_poise_rows_hover_counts_each_figures_stops() {
 
 /// The menu of `take` in a fresh window after a click on its item
 /// `press`, or resting on it: what it does, and its texts.
-fn menu_after(
+pub(crate) fn menu_after(
     e: &WatchEntry,
     cx: &TakesContext,
     item: &str,

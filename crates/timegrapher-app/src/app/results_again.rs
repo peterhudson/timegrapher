@@ -490,6 +490,43 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// An opened 24 hour half's table says once that a co-axial's
+    /// amplitudes are estimates, and a lever's never (#4286).
+    #[test]
+    fn an_opened_half_says_a_co_axials_amplitude_is_an_estimate() {
+        let dir = std::env::temp_dir().join(format!("otg-again-estimate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let full = finished(&dir);
+        let half = guided::FullWind {
+            wind_h: Some(24.0),
+            against: Some(Box::new(full.clone())),
+            ..full
+        };
+        std::fs::write(dir.join(guided::RESULTS_FILE), half.to_json()).unwrap();
+        let manifest = dir.join(timegrapher_core::take::MANIFEST);
+        for (escapement, times) in [("swiss lever", 0), ("co-axial", 1)] {
+            let text = session(46.0, &["DU", "DD"]);
+            let text = format!("escapement = \"{escapement}\"\n{text}");
+            std::fs::write(&manifest, text).unwrap();
+            let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+            app.open_recording(&dir, false);
+            let began = Instant::now();
+            let drawn = loop {
+                assert!(began.elapsed().as_secs() < 300, "never read");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                app.poll();
+                let drawn = poise_tests::draw(&mut app, Pane::PositionsTest);
+                if drawn.contains("This Test, 24.0 h") && app.bench.recording.batch.is_none() {
+                    break drawn;
+                }
+            };
+            let drawn = drawn.split_whitespace().collect::<Vec<_>>().join(" ");
+            let said = timegrapher_core::measure::COAXIAL_ESTIMATE_LONG;
+            assert_eq!(drawn.matches(said).count(), times, "{escapement}: {drawn}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The session file in `dir` with `masks` on each of its entries.
     fn mask(dir: &Path, masks: &str) {
         let file = dir.join(timegrapher_core::take::MANIFEST);

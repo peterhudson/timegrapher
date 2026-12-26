@@ -50,6 +50,28 @@ fn an_uneven_watch_is_locked_on_to_at_its_own_rate_only() {
     }
 }
 
+/// The Reverso of #3846 as it ran down (the corpus take
+/// `reverso21600_DU_rundown_110s`): heard well, then with its beats uneven,
+/// it is locked on to at its own rate only, from four starts 125 ms apart.
+#[test]
+fn a_real_watch_running_down_is_locked_on_to_at_its_own_rate_only() {
+    let Some(root) = std::env::var_os("TIMEGRAPHER_CORPUS").map(std::path::PathBuf::from) else {
+        assert!(
+            std::env::var_os("TIMEGRAPHER_REQUIRE_CORPUS").is_none(),
+            "TIMEGRAPHER_CORPUS is not set"
+        );
+        eprintln!("SKIP a real watch running down: TIMEGRAPHER_CORPUS not set");
+        return;
+    };
+    let take = root.join("takes/reverso21600_DU_rundown_110s");
+    let y = ["take_part01-001.flac", "take_part02-001.flac"]
+        .map(|f| crate::audio::load(&take.join(f)).expect(f).samples)
+        .concat();
+    for start in [0, FS / 8, FS / 4, 3 * FS / 8] {
+        assert_eq!(names(&heard(&y[start..], None).1), [21_600], "{start}");
+    }
+}
+
 /// Live once a second watch, `next`, is put on, and when each rate in turn is
 /// locked on to, seconds after it is: 25 s of a 21,600 watch, 12 s of a quiet
 /// stand, then it.

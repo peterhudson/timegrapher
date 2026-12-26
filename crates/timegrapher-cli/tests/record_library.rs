@@ -395,3 +395,35 @@ fn a_watchs_own_short_calibre_name_still_records() {
     assert!(note.contains("It also names Ronda 9015."), "{note}");
     let _ = fs::remove_dir_all(&d);
 }
+
+/// A calibre the table doesn't have in a watch's own file is a label, as in
+/// a session file: the take records at the watch's own beat rate and lift
+/// angle and keeps the name as written, while the same name typed is
+/// refused (#4304).
+#[test]
+fn a_watchs_own_unknown_calibre_is_a_label() {
+    let d = scratch("unknown-calibre");
+    let wav = synth(&d);
+    let root = d.join("Timegrapher Data");
+    let mut w = Watch::new("Heirloom");
+    w.calibre = Some("Grandad".into());
+    (w.bph, w.lift) = (Some(28_800), Some(47.0));
+    let dir = Library::create(&root).unwrap().add(&w).unwrap();
+    let at = ["--watch", "Heirloom", "--library", root.to_str().unwrap()];
+    let args = [&at[..], &["--position", "DU"]].concat();
+    let typed = record(&[&args[..], &["--calibre", "Grandad"]].concat(), &wav);
+    assert_eq!(typed.status.code(), Some(1));
+    let why = String::from_utf8_lossy(&typed.stderr);
+    assert!(why.contains("not in the catalogue"), "{why}");
+    assert_eq!(fs::read_dir(dir.join(TAKES)).unwrap().count(), 0);
+    let j = doc(&record(&args, &wav));
+    assert_eq!(j["input"]["settings"]["calibre"], "Grandad");
+    let take = Path::new(j["take"].as_str().unwrap()).join("session.toml");
+    for file in [Path::new(j["session_file"].as_str().unwrap()), &take] {
+        let text = fs::read_to_string(file).unwrap();
+        let m: timegrapher_core::session::Manifest = toml::from_str(&text).unwrap();
+        assert_eq!(m.calibre.as_deref(), Some("Grandad"), "{text}");
+        assert_eq!((m.bph, m.lift), (Some(28_800), Some(47.0)), "{text}");
+    }
+    let _ = fs::remove_dir_all(&d);
+}

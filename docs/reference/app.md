@@ -422,7 +422,9 @@ Calibre" there, its Lift and beat rate set on the card, and what is set
 there is saved to the watch, that figure alone (#4200), as Edit Watch
 would ("Saved to Seiko 6R15 Diver." in their hovers). A watch changed in either place
 changes for every tab where a take or a test of it hasn't started yet
-(#4201). Lines too long for the card end in "…", with
+(#4201). With an opened take's sound out of reach, as with its drive
+unplugged, a beat rate or calibre picked waits and the figures stay
+(#4331). Lines too long for the card end in "…", with
 the whole sentence on hover.
 
 **Narrower windows.** Current Position, Listen and Calibre keep their
@@ -758,8 +760,9 @@ its sound is being removed),
 **Show in Finder** (Show in Explorer on Windows, Show in File Manager on
 Linux),
 **Keep Analysis Only…**, **Move To** (the other watches, then
-**Unsorted Takes**, where the take names no watch and keeps the calibre,
-lift angle and beat rate it had, #3506), **Set Wind**,
+**Unsorted Takes**, where the take names no watch, and each calibre, lift
+angle or beat rate that its watch sets goes back to the one it was
+recorded with, #3506, #4268), **Set Wind**,
 **Note…** and **Delete…** (asking
 first, with its size; it can't be undone; deleting the take on show
 leaves the window empty, as at the start). Keep Analysis Only… first saves
@@ -772,7 +775,9 @@ works, and while a take is copied into a watch, Save refuses that take's
 masks and positions, says why and keeps them unsaved until it is done
 (#3998, #4022). Keep Analysis Only…, Move To
 and Delete… are greyed out on the take the Bench is
-recording into. On one another station is recording, the status bar
+recording into. Move To and Delete… are greyed out too on a Full Wind
+test's take while the plan that made it runs and its 24 Hours After step
+hasn't ended (#4242). On one another station is recording, the status bar
 names the station to press Stop on, and on one being played says to
 press Stop first, with no question asked (#2870). On one still being
 saved, Move To waits, saying "… moves to … once it is saved.", as does each
@@ -799,7 +804,7 @@ name and the calibre, lift angle and beat rate the watch has set (the
 calibre's own where the table gives them, as a new take of the watch
 starts with), and the take on show, on any station, is read again with
 them. Sound, marks and positions not saved yet stay, and the station takes
-the watch's settings itself, so they are saved with them (#3669); what the watch leaves unset stays as recorded, and a take kept as its analysis
+the watch's settings itself, so they are saved with them (#3669); what the watch leaves unset goes back to what the take was recorded with, where the take has it as the watch it leaves sets it (#4268); any other value stays, picked for the take or set by that watch before it was edited. A take kept as its analysis
 alone keeps what it was measured with. A Quick Listen's take with no
 wind also takes its hours since the watch's full wind, where that came
 before the take, and lets go of them when it leaves that watch (#4236). Keep
@@ -1203,7 +1208,10 @@ waits to start a step, its station's stand is listed every 2 s
 (`stand::pairing::LIST_EVERY_S`, which opens no port), and one unplugged is
 said under the plan's title, after a warning mark, and on the status bar:
 "Station 1's stand isn't connected. Step 2 needs it." It goes once the
-stand is plugged in again (#3863). Plans are made
+stand is plugged in again (#3863). So is its microphone, "Station 1's
+microphone isn't connected. Step 2 needs it.", looked for every 5 min and,
+once gone, every 10 s, as on Linux listing the inputs opens each for a moment
+(`stand::pairing::MIC_LIST_EVERY_S`, `MIC_GONE_LIST_EVERY_S`, #4245). Plans are made
 and changed in **Settings › Test Plans** (`app/plan_cards.rs`): a card per
 plan, 700 points wide, up to three across and centred (one card takes
 the width below that), then a **New Plan** tile.
@@ -1273,7 +1281,9 @@ step's input or recording fails, a Cycle ends at the Power Reserve
 Test's time limit with its Until not met (#3421), or a Positions Test or
 Dynamic Poise heard no regular beat in any position (#3870), its takes
 kept. It stops too, saying so, when a step's take couldn't be saved
-(#3960). The
+(#3960). Each step after the first take listens at the beat rate set for the
+plan's step before it (on Auto, on Auto again), or one picked on that step's
+take since, though the watch was given another (#4243). The
 run file in the watch's folder notes when each step began and ended
 and which take it kept. A Cycle's Power Reserve Test keeps the true time
 from the run's wind to its first beat, the stand's first turn and any
@@ -2290,10 +2300,13 @@ the silences of 30 s or more inside the run), `times` (below) and
 1, 2, ...), `span_s` (true seconds, 3,600 but for the last),
 `rate_s_per_day`, `amplitude_deg`, `beat_error_ms` (signed, from the
 unlock) and `read_s` (seconds of whole 10 s readings), each value null
-when not read. `read_at` is the `lift_deg` and
-`escapement` the hours were read at: a take moved to a watch with another
-opens without them, then has them read again at its own, and nothing written
-into it; moved back, its file's stand (#4289). With a sound file gone from the
+when not read. `read_at` is the `lift_deg`,
+`escapement` and `masked` stretches (seconds of the take, left out for none)
+the hours were read at: a take moved to a watch with another, or saved with
+other masks in its run since,
+opens without them, then has them read again as it is now, and nothing written
+into it; moved back, or the masks as they were, its file's stand (#4289,
+#4342). A file kept before it named its masks is taken to have had none. With a sound file gone from the
 take's start or middle, they can't be read again, for a lift angle or a mask
 changed either: the pane shows none and says why, and those the file keeps
 show again once the change is undone (#4254). For a file kept before it said,
@@ -3029,7 +3042,8 @@ rate's map, the timing's swing at each period, not a rate in s/d;
 dotted across it and named a word to a line (**Fourth Wheel**, **Escape
 Wheel**) in a narrow lane right of the map, each level with its line, sliding
 apart where two would touch, with the full name and period on the
-pointer; **dB Scale** in the toolbar
+pointer; where the pane is too short for every name, some are left out, a
+mesh's before a wheel's, and the pointer on the line still gives it; **dB Scale** in the toolbar
 colours the sizes in decibels below the brightest, over the map's own
 range up to 300 to 1, so the key reads from 0 dB down to at most about
 −50 dB (a swing is a size, so twenty times its log), titled in dB, with
@@ -3873,7 +3887,8 @@ says why as Listen starts, and so does the hover on "Not saved" (#3844). The Wat
     are read (the beat error is the unlock's alone; the amplitude is an
     estimate). The Positions table, the saved CSV of a test and
     `timegrapher session` say once, under the figures, that the amplitude
-    is an estimate, in the Amplitude card's words (#4226). A pin lever or detent calibre is not measured yet: "Not
+    is an estimate, in the Amplitude card's words (#4226); the Power
+    Reserve and Complication panes say it in their Info (#4286). A pin lever or detent calibre is not measured yet: "Not
     supported yet" stands in its menu line, in the table's Lift Angle
     column and on the card in place of Lift, and its hover says
     Open Timegrapher measures Swiss lever escapements only (#1872, #2331).

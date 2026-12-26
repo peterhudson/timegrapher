@@ -1114,7 +1114,8 @@ fn write_html(
 
 /// The `clock_sources_disagree`, `breaks_unlisted`, `pauses_unseen`, `sides_by_count`,
 /// `beat_error_as_size`, `positions` and `sound_gone` caveats in core's short words
-/// ([`timegrapher_core::measure::Caveat::short`]), each with its label.
+/// ([`timegrapher_core::measure::Caveat::short`]), and `coaxial_estimate`
+/// in core's sentence, which names the amplitude (#4286), each with its label.
 pub(crate) fn caveat_lines(
     caveats: &[timegrapher_core::measure::Caveat],
 ) -> Vec<(&'static str, String)> {
@@ -1130,6 +1131,7 @@ pub(crate) fn caveat_lines(
                 Caveat::BeatErrorAsSize => "Conditions",
                 Caveat::Positions { .. } => "Positions",
                 Caveat::SoundGone => "Positions",
+                Caveat::CoaxialEstimate => return Some(("Conditions", c.long(None)?)),
                 _ => return None,
             };
             // None of their words use the lift angle or the beats found.

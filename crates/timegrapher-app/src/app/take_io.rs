@@ -690,7 +690,7 @@ impl TimegrapherApp {
 
     /// A recording opened from disk whose masked stretches have changed
     /// since it was opened or last saved to.
-    fn masks_changed(&self) -> bool {
+    pub(super) fn masks_changed(&self) -> bool {
         let t = &self.bench.take;
         !self.bench.session.mic() && t.opened_masks.as_ref().is_some_and(|m| *m != t.masked)
     }
@@ -1719,15 +1719,17 @@ impl TimegrapherApp {
         let first = (r.cycle.as_ref()).and_then(|c| c.visits.first());
         let named = first.map_or(r.position.as_str(), |v| v.position.as_str());
         let position = Position::from_name(named).unwrap_or(self.bench.take.position);
-        // Moved to a watch with another lift angle or escapement: its hours
-        // are read again once the take's beats are in ([`reserve_again`],
-        // #4289), but for a take with sound gone.
+        // Moved to a watch with another lift angle or escapement, or saved
+        // with other masks: its hours are read again once the take's beats
+        // are in ([`reserve_again`], #4289, #4342), but for a take with
+        // sound gone.
         let now = power_reserve::ReadAt {
             lift_deg: self.bench.take.lift_deg,
             escapement: self.escapement(),
+            masked: self.bench.take.masked.clone(),
         };
         let off_sound = timegrapher_core::recorder::off_its_sound(dir);
-        let hours_due = r.to_read_again(Some(now), off_sound);
+        let hours_due = r.to_read_again(Some(&now), off_sound);
         let mut t = reserve::Test::new(position, r.sound_kept, r.started_utc.clone(), 0.0);
         t.ending = Some(r.ending);
         t.saved = Some(dir.to_path_buf());
@@ -1791,26 +1793,27 @@ impl TimegrapherApp {
         out
     }
 
-    /// [`Self::apply_manifest`] for a take opened from a folder of several
-    /// sound files, `layout` (core's [`folder_layout`], one window per
-    /// entry) placing each on the strip: an entry for one of them gives its
-    /// positions, settling and masks in seconds into its own file, so each
-    /// is moved to where that file starts (#1154).
-    pub(super) fn apply_manifest_placed(
-        &mut self,
-        m: &Manifest,
-        entries: &[RecordingEntry],
-        duration_s: Option<f64>,
-        layout: Option<&[EntryWindow]>,
-    ) -> (Stretches, Vec<(f64, f64)>) {
-        if let Some(w) = &m.watch {
-            self.bench.take.watch = w.clone();
+    /// What the session file of the take opened from `path` says it is read
+    /// with now, in place of what the bench has.
+    pub(super) fn put_file_settings(&mut self, path: &Path) {
+        let Ok(Some((m, _))) = timegrapher_core::take_path::take_of(path) else {
+            return;
+        };
+        self.set_watch_setup(WatchSetup {
+            watch: self.bench.take.watch.clone(),
+            position: self.bench.take.position,
+            ..Default::default()
+        });
+        self.put_manifest_settings(&m);
+        let dir = timegrapher_core::take_path::folder(path);
+        if dir.is_some_and(timegrapher_core::set_rate::recorded_on_auto) {
+            self.put_bph(None);
         }
-        // Saved again, a plan's take still names its run.
-        self.bench.take.plan_link = m.plan_run.clone();
-        // The readings a stand flagged, as takes kept them before #3191;
-        // `apply_take_manifest` adds those kept now.
-        self.bench.take.stand_notes = note::in_entries(entries);
+    }
+
+    /// The calibre, escapement, filter, lift angle and beat rate the session
+    /// file `m` gives, put on the bench.
+    fn put_manifest_settings(&mut self, m: &Manifest) {
         if let Some(c) = &m.calibre {
             let wheels: Vec<(String, f64)> =
                 m.wheels.iter().map(|(n, &p)| (n.clone(), p)).collect();
@@ -1838,6 +1841,29 @@ impl TimegrapherApp {
         if m.bph.is_some() {
             self.put_bph(m.bph);
         }
+    }
+
+    /// [`Self::apply_manifest`] for a take opened from a folder of several
+    /// sound files, `layout` (core's [`folder_layout`], one window per
+    /// entry) placing each on the strip: an entry for one of them gives its
+    /// positions, settling and masks in seconds into its own file, so each
+    /// is moved to where that file starts (#1154).
+    pub(super) fn apply_manifest_placed(
+        &mut self,
+        m: &Manifest,
+        entries: &[RecordingEntry],
+        duration_s: Option<f64>,
+        layout: Option<&[EntryWindow]>,
+    ) -> (Stretches, Vec<(f64, f64)>) {
+        if let Some(w) = &m.watch {
+            self.bench.take.watch = w.clone();
+        }
+        // Saved again, a plan's take still names its run.
+        self.bench.take.plan_link = m.plan_run.clone();
+        // The readings a stand flagged, as takes kept them before #3191;
+        // `apply_take_manifest` adds those kept now.
+        self.bench.take.stand_notes = note::in_entries(entries);
+        self.put_manifest_settings(m);
         self.put_masked(manifest_masks(entries, layout));
         self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
         // Read again with the marks on show carried over: those are still

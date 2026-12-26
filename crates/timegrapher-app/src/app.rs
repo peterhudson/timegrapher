@@ -96,6 +96,7 @@ mod pane_view;
 mod paper_strip;
 mod picks;
 mod plan_cards;
+mod plan_mic;
 mod plan_reads;
 mod plan_run;
 mod poise_pane;

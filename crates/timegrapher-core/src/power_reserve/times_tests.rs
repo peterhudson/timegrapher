@@ -246,3 +246,20 @@ fn a_stop_that_was_lost_sound_is_not_confirmed() {
     let by_hand = old(Some(&turned()), 811.0, Ending::ByHand, &[]);
     assert_eq!(take.read(&by_hand).unwrap().ending, Ending::ByHand);
 }
+
+/// The masks its hours were read with are kept in the sound's seconds too, as
+/// the take's session file has them, or a take with sound lost before a mask
+/// would seem to have another one now (#4342).
+#[test]
+fn the_masks_its_hours_were_read_with_move_with_its_times() {
+    let mut r = old(None, 200.0, Ending::ByHand, &[]);
+    r.read_at = Some(super::super::ReadAt {
+        lift_deg: 52.0,
+        escapement: Default::default(),
+        masked: vec![(20.0, 30.0), (100.0, 120.0)],
+    });
+    let lost_40 = |t: f64| if t > 60.0 { t - 40.0 } else { t };
+    let moved = r.on_sound(lost_40).on_sound(lost_40);
+    let at = moved.read_at.unwrap();
+    assert_eq!(at.masked, [(20.0, 30.0), (60.0, 80.0)]);
+}

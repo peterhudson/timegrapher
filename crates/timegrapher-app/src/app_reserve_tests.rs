@@ -4578,6 +4578,7 @@ fn hours_with_sound_gone_are_never_read_on_another_hours() {
         kept.read_at = Some(power_reserve::ReadAt {
             lift_deg: 52.0,
             escapement: Default::default(),
+            masked: Vec::new(),
         });
         power_reserve::write(&base, &kept).unwrap();
         let written = std::fs::read_to_string(base.join(power_reserve::FILE)).unwrap();
@@ -4626,6 +4627,177 @@ fn hours_with_sound_gone_are_never_read_on_another_hours() {
             }
             let now = std::fs::read_to_string(base.join(power_reserve::FILE)).unwrap();
             assert_eq!(now, written, "its file stays");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A mask saved on an opened Power Reserve Test's take is out of its hours
+/// when it is opened again, as `session` gives them: the file's, read before
+/// it, are never shown. Taken off again, the file's stand, also in one kept
+/// before it said what its hours were read at. A mask the test was kept with
+/// is in the file's hours, so they show at once (#4342).
+#[test]
+fn a_mask_saved_on_an_opened_test_stays_out_of_its_hours() {
+    let (mut app, base, take) = reserve_kept("saved-mask", |a| a.set_lift(52.0));
+    let first = run_kept(&take);
+    let opened = || {
+        let mut a = TimegrapherApp::with_devices(Vec::new(), None);
+        a.start_batch(&take);
+        a
+    };
+    let read = |a: &mut TimegrapherApp| {
+        read_through(a);
+        frames_until(a, |a| {
+            a.bench.recording.live.is_some() && !a.reserve_outdated()
+        });
+        run_shown(a)
+    };
+    let saved = |a: &mut TimegrapherApp, masked: Vec<(f64, f64)>| {
+        a.set_masked(masked);
+        a.save_marks();
+        assert!(!a.masks_changed(), "saved");
+    };
+    for says in [true, false] {
+        if !says {
+            let old = power_reserve::Results {
+                read_at: None,
+                ..first.clone()
+            };
+            power_reserve::write(&take, &old).unwrap();
+        }
+        let written = std::fs::read_to_string(take.join(power_reserve::FILE)).unwrap();
+        let mut a = opened();
+        assert_eq!(run_shown(&a), first, "not masked, as it was kept");
+        read(&mut a);
+        saved(&mut a, vec![(20.0, 40.0)]);
+        let masked = read(&mut a);
+        assert!(masked.hours[0].read_s < first.hours[0].read_s - 15.0);
+
+        let mut a = opened();
+        assert!(run_shown(&a).hours.is_empty(), "never the file's");
+        assert_eq!(read(&mut a), masked, "{says}");
+        assert!(a.old_hours_reader().is_none(), "read once");
+        let session = power_reserve::read_whole(&take).unwrap().unwrap();
+        // The window's also names a mask among its breaks, which nothing shows.
+        let figures = |r: &power_reserve::Results| {
+            let mut hours = r.hours.clone();
+            hours.iter_mut().for_each(|h| h.caveats.clear());
+            hours
+        };
+        assert_eq!(figures(&session), figures(&masked), "session's");
+        // Changed while it opens, it is read with the mask it has then.
+        let mut a = opened();
+        a.set_masked(Vec::new());
+        assert_eq!(read(&mut a).hours[0].read_s, first.hours[0].read_s);
+        saved(&mut a, Vec::new());
+        assert_eq!(run_shown(&opened()), first, "the file's again");
+        // Put on while it opens, before its beats are in.
+        let mut a = opened();
+        a.set_masked(vec![(20.0, 40.0)]);
+        assert_eq!(read(&mut a), masked, "put on while it opens");
+        let now = std::fs::read_to_string(take.join(power_reserve::FILE)).unwrap();
+        assert_eq!(now, written, "its file stays");
+    }
+
+    // Nor does `session.json` say what they were read at: read again for a
+    // mask, by `session` too.
+    let record = take.join("session.json");
+    let about = std::fs::read_to_string(&record).unwrap();
+    let mut unsaid: serde_json::Value = serde_json::from_str(&about).unwrap();
+    unsaid.as_object_mut().unwrap().remove("lift_deg").unwrap();
+    std::fs::write(&record, unsaid.to_string()).unwrap();
+    assert_eq!(run_kept(&take).read_at, None);
+    let mut a = opened();
+    read(&mut a);
+    saved(&mut a, vec![(20.0, 40.0)]);
+    let mut a = opened();
+    assert!(run_shown(&a).hours.is_empty(), "nothing says, and a mask");
+    let hour = read(&mut a).hours[0].read_s;
+    assert!(hour < first.hours[0].read_s - 15.0, "{hour}");
+    let session = power_reserve::read_whole(&take).unwrap().unwrap();
+    assert_eq!(session.hours[0].read_s, hour, "session's");
+    saved(&mut a, Vec::new());
+    std::fs::write(&record, about).unwrap();
+
+    app.set_masked(vec![(20.0, 40.0)]);
+    app.save_again();
+    app.wait_for_save();
+    let kept = run_kept(&take);
+    assert_eq!(
+        kept.read_at.as_ref().map(|r| &r.masked[..]),
+        Some(&[(20.0, 40.0)][..])
+    );
+    let mut a = opened();
+    assert_eq!(run_shown(&a), kept, "at once");
+    assert_eq!(read(&mut a), kept);
+    saved(&mut a, Vec::new());
+    let mut a = opened();
+    assert!(run_shown(&a).hours.is_empty());
+    assert_eq!(read(&mut a).hours[0].read_s, first.hours[0].read_s);
+    drop((app, a));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// With an hour's sound gone from its middle, a run's hours show only with
+/// the masks its file's were read with: with others saved since they are left
+/// out on opening too, and show once the masks are as they were (#4342).
+#[test]
+fn hours_with_sound_gone_stand_only_with_their_own_masks() {
+    let base = std::env::temp_dir().join(format!("tg-app-masks-gone-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let files = [1, 2, 3].map(|i| format!("audio-00{i}.wav"));
+    for i in [0, 2] {
+        let cfg = SynthConfig {
+            duration_s: 20.0,
+            ..Default::default()
+        };
+        let sound = generate(&cfg, |_| 280.0, |_| 0.0);
+        timegrapher_core::audio::write_wav(&base.join(&files[i]), &sound).unwrap();
+    }
+    let paused = [1, 2].map(|i| serde_json::json!({"segment": files[i], "frame": 960_000 * i}));
+    let about = serde_json::json!({"sample_rate": 48_000, "segments": files,
+        "breaks": paused, "lift_deg": 52.0});
+    std::fs::write(base.join("session.json"), about.to_string()).unwrap();
+    let mask = (2.0, 12.0);
+    for read_with in [vec![], vec![mask]] {
+        let mut kept = reserve::finished_run(2).results.unwrap();
+        (kept.first_beat_s, kept.last_beat_s) = (0.1, 59.0);
+        kept.read_at = Some(power_reserve::ReadAt {
+            lift_deg: 52.0,
+            escapement: Default::default(),
+            masked: read_with.clone(),
+        });
+        power_reserve::write(&base, &kept).unwrap();
+        let kept = run_kept(&base);
+        for saved in [vec![], vec![mask]] {
+            let list: Vec<_> = saved.iter().map(|&(a, b)| [a, b]).collect();
+            let text = format!(
+                "bph = 28800\nlift = 52.0\n[[recording]]\nfile = \".\"\nposition = \"DU\"\n\
+                 masked = {list:?}\n"
+            );
+            std::fs::write(base.join(MANIFEST), text).unwrap();
+            let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+            app.start_batch(&base);
+            let show = |app: &TimegrapherApp, right: bool| {
+                let r = run_shown(app);
+                let said = r.hours_words();
+                match right {
+                    true => assert_eq!(r, kept, "{read_with:?} {saved:?}"),
+                    false => assert_eq!(said.as_deref(), Some(power_reserve::HOURS_OFF_SOUND)),
+                }
+                assert_eq!(r.hours.is_empty(), !right);
+            };
+            show(&app, saved == read_with);
+            read_through(&mut app);
+            for masked in [&saved, &vec![(3.0, 9.0)], &read_with] {
+                app.set_masked(masked.clone());
+                frames_until(&mut app, |a| {
+                    a.bench.recording.live.is_some() && !a.reserve_outdated()
+                });
+                show(&app, *masked == read_with);
+            }
         }
     }
     let _ = std::fs::remove_dir_all(&base);

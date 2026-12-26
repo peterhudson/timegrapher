@@ -352,7 +352,8 @@ pub(super) struct RunningRows {
     pub(super) rows: Vec<StepRow>,
     /// What the step under way waits for, and whether Continue ends it.
     pub(super) waits: Option<(String, bool)>,
-    /// Whether that is a warning: the next step's stand isn't connected.
+    /// Whether that is a warning: the next step's stand or microphone isn't
+    /// connected.
     pub(super) warns: bool,
 }
 
@@ -412,7 +413,7 @@ impl TimegrapherApp {
             title: words::running_title(&r.run, self.plan_watch_name(r)),
             stopped_why: r.stopped_why().map(str::to_string),
             waits: self.plan_waits(),
-            warns: self.plan_stand_gone().is_some(),
+            warns: self.plan_needs_gone().is_some(),
             rows,
         })
     }

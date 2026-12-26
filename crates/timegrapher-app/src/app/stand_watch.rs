@@ -44,7 +44,7 @@ struct Read {
 
 /// `job` on a thread of its own, or in tests at once, as what stands in
 /// for a stand there is the test thread's own.
-fn aside<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> Receiver<T> {
+pub(super) fn aside<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> Receiver<T> {
     let (tx, rx) = mpsc::channel();
     let run = move || {
         let _ = tx.send(job());
@@ -70,7 +70,7 @@ fn still_at(id: &StandId, p: Position) -> Result<bool, String> {
 use tests::still_at;
 
 /// Whether `every` has gone by since `last`, or it never was.
-fn due(last: Option<Instant>, every: Duration) -> bool {
+pub(super) fn due(last: Option<Instant>, every: Duration) -> bool {
     last.is_none_or(|t| t.elapsed() >= every)
 }
 

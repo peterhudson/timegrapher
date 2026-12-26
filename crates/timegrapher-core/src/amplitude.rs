@@ -1144,32 +1144,43 @@ pub fn reject_side_outliers_from(wins: &mut [AmplitudeWindow], span_s: f64, from
     let mid = |w: &AmplitudeWindow| (w.start_s + w.end_s) / 2.0;
     let first = wins.partition_point(|w| mid(w) < from_s);
     let read: Vec<[Option<f64>; 2]> = wins.iter().map(AmplitudeWindow::deg_as_read).collect();
-    // Each side's distance from its neighbours' median, degrees, and in
-    // robust SDs.
-    let score = |k: usize| -> Vec<Option<(f64, f64)>> {
-        (first..wins.len())
-            .map(|i| {
-                let v = read[i][k]?;
-                let lo = wins.partition_point(|w| mid(w) < mid(&wins[i]) - span_s / 2.0);
-                let hi = wins.partition_point(|w| mid(w) <= mid(&wins[i]) + span_s / 2.0);
-                let near: Vec<f64> = (lo..hi)
-                    .filter(|&j| j != i)
-                    .filter_map(|j| read[j][k])
-                    .collect();
-                if near.len() < 5 {
-                    return None;
+    // Each side's amplitudes over the span around window `i`, in order, moved
+    // on with it: sorting them afresh for every window took most of a lift
+    // change's time on a take of two days (#4308).
+    let mut near: [Vec<f64>; 2] = Default::default();
+    let start = wins.get(first).map_or(0.0, |w| mid(w) - span_s / 2.0);
+    let mut lo = wins.partition_point(|w| mid(w) < start);
+    let mut hi = lo;
+    let lone: Vec<[bool; 2]> = (first..wins.len())
+        .map(|i| {
+            let at = mid(&wins[i]);
+            while hi < wins.len() && mid(&wins[hi]) <= at + span_s / 2.0 {
+                (near.iter_mut().zip(read[hi])).for_each(|(v, a)| put_in_order(v, a));
+                hi += 1;
+            }
+            while lo < i && mid(&wins[lo]) < at - span_s / 2.0 {
+                (near.iter_mut().zip(read[lo])).for_each(|(v, a)| take_from_order(v, a));
+                lo += 1;
+            }
+            // Each side's distance from its neighbours' median, degrees.
+            let median = [0, 1].map(|k| median_of_others(&near[k], read[i][k]?));
+            let off = [0, 1].map(|k| Some((read[i][k]? - median[k]?).abs()));
+            [(0, 1), (1, 0)].map(|(k, other)| {
+                let (Some(m), Some(a), Some(b)) = (median[k], off[k], off[other]) else {
+                    return false;
+                };
+                // The other side first, as the scatter costs far more.
+                b < 0.25 * a && {
+                    let others = (lo..hi).filter(|&j| j != i).filter_map(|j| read[j][k]);
+                    let sd = crate::dsp::robust_sd_about(&others.collect::<Vec<_>>(), m).max(0.5);
+                    a / sd > 5.0
                 }
-                let med = crate::dsp::median(&mut near.clone());
-                let sd = crate::dsp::robust_sd_about(&near, med).max(0.5);
-                Some(((v - med).abs(), (v - med).abs() / sd))
             })
-            .collect()
-    };
-    let (even, odd) = (score(0), score(1));
-    let lone = |a: Option<(f64, f64)>, b: Option<(f64, f64)>| matches!((a, b), (Some(a), Some(b)) if a.1 > 5.0 && b.0 < 0.25 * a.0);
+        })
+        .collect();
     let mut n = 0;
     for (i, w) in wins[first..].iter_mut().enumerate() {
-        let out = [lone(even[i], odd[i]), lone(odd[i], even[i])];
+        let out = lone[i];
         let r = read[first + i];
         [w.even_deg, w.odd_deg] = [0, 1].map(|k| r[k].filter(|_| !out[k]));
         w.edit_extra(|x| {
@@ -1179,6 +1190,34 @@ pub fn reject_side_outliers_from(wins: &mut [AmplitudeWindow], span_s: f64, from
         n += usize::from(out[0]) + usize::from(out[1]);
     }
     n
+}
+
+/// `a`, if any, put in its place in `sorted`.
+fn put_in_order(sorted: &mut Vec<f64>, a: Option<f64>) {
+    if let Some(a) = a {
+        let i = sorted.partition_point(|x| x.total_cmp(&a).is_lt());
+        sorted.insert(i, a);
+    }
+}
+
+/// `a`, if any, taken out of `sorted`, which holds it.
+fn take_from_order(sorted: &mut Vec<f64>, a: Option<f64>) {
+    if let Some(a) = a {
+        let i = sorted.partition_point(|x| x.total_cmp(&a).is_lt());
+        sorted.remove(i);
+    }
+}
+
+/// The median ([`crate::dsp::median`]) of `sorted` without `a`, which it
+/// holds; None with fewer than 5 others.
+fn median_of_others(sorted: &[f64], a: f64) -> Option<f64> {
+    let own = sorted.partition_point(|x| x.total_cmp(&a).is_lt());
+    let n = sorted.len().checked_sub(1)?;
+    let other = |i: usize| sorted[i + usize::from(i >= own)];
+    (n >= 5).then(|| match n % 2 {
+        1 => other(n / 2),
+        _ => 0.5 * (other(n / 2 - 1) + other(n / 2)),
+    })
 }
 
 /// Amplitude in consecutive windows of `window_s` seconds from `from_s`,

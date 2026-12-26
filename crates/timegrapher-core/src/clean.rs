@@ -23,7 +23,7 @@ use crate::amplitude::AmplitudeWindow;
 use crate::beats::Beat;
 use crate::breaks::{Break, JUMP_MATCH_S};
 use crate::clock::ClockFit;
-use crate::timing::WindowFit;
+use crate::timing::{TimingFit, WindowFit};
 use serde::Serialize;
 
 /// Seconds a bin or a hole's edge may be off by and still count as
@@ -531,6 +531,20 @@ impl<'a> Cuts<'a> {
         step: f64,
         part: f64,
     ) -> Vec<WindowFit> {
+        self.windows_by(beats, (from, to), (len, step, part), |beats, s| {
+            crate::timing::window_fit(beats, bph, s + len / 2.0)
+        })
+    }
+
+    /// [`Self::windows`] from `from` to `to`, each window's fit given by
+    /// `fit` from its beats and its start.
+    pub(crate) fn windows_by(
+        &self,
+        beats: &[Beat],
+        (from, to): (f64, f64),
+        (len, step, part): (f64, f64, f64),
+        fit: impl Fn(&[Beat], f64) -> Option<TimingFit>,
+    ) -> Vec<WindowFit> {
         let mut out = Vec::new();
         let Some(first) = beats.get(beats.partition_point(|x| x.time < from)) else {
             return out;
@@ -540,7 +554,7 @@ impl<'a> Cuts<'a> {
             if self.whole(beats, s, s + len, part) && covered(&took, s, s + len, part) {
                 let lo = beats.partition_point(|x| x.time < s);
                 let hi = beats.partition_point(|x| x.time < s + len);
-                if let Some(fit) = crate::timing::window_fit(&beats[lo..hi], bph, s + len / 2.0) {
+                if let Some(fit) = fit(&beats[lo..hi], s) {
                     out.push(WindowFit {
                         start_s: s,
                         end_s: s + len,

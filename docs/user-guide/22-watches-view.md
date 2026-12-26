@@ -143,6 +143,11 @@ Right-click a take, or press **…** over the table.
 
 A take moved or filed takes the new watch's name, calibre, lift angle
 and beat rate, where the watch sets them, and is read again with them.
+Where the watch leaves one unset, the take goes back to what it was
+recorded with, so a take moved to the wrong watch and back reads as it
+was recorded. A setting you picked for the take stays only if no watch
+set the same or replaced it. If you changed the wrong watch's settings
+while the take was in it, check the take's: it can keep the old ones.
 A take kept as its analysis alone takes only the new watch's name, and
 keeps what it was measured with.
 

@@ -278,9 +278,21 @@ pub(crate) fn heard_longest(dir: &Path) -> Option<u32> {
 /// whatever it was recorded at: its `session.json` says so with
 /// [`crate::set_rate::WATCH_RATE_KEY`] `false` (#4225).
 pub fn auto_picked(dir: &Path) -> bool {
+    auto_marked(dir, false)
+}
+
+/// Whether the take in `dir`, recorded on Auto, is read at a beat rate
+/// set since: [`crate::set_rate::mark_watch_rate`]'s mark is on it.
+pub(crate) fn rate_marked(dir: &Path) -> bool {
+    auto_marked(dir, true)
+}
+
+/// Whether the `session.json` in `dir` has a null `bph`, and `mark` for
+/// [`crate::set_rate::WATCH_RATE_KEY`].
+fn auto_marked(dir: &Path, mark: bool) -> bool {
     let text = read_settled(&dir.join(take::RECORD)).ok();
     text.and_then(|t| serde_json::from_str::<Written>(&t).ok())
-        .is_some_and(|w| w.bph == Some(None) && w.bph_from_watch == serde_json::Value::Bool(false))
+        .is_some_and(|w| w.bph == Some(None) && w.bph_from_watch == serde_json::Value::Bool(mark))
 }
 
 /// The key [`Recorder::set_settle_s`] is kept under.

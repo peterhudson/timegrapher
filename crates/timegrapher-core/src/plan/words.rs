@@ -398,11 +398,11 @@ pub fn status_bar(run: &Run, watch: &str, i: usize) -> String {
     )
 }
 
-/// What the plan says while it waits to start step `i` (from 0) and the
-/// stand it turns the watch with, called `stand`, isn't connected, for the
-/// pane and the status bar (Hugh 216 on #3863).
-pub fn stand_gone(stand: &str, i: usize) -> String {
-    format!("{stand} isn't connected. Step {} needs it.", i + 1)
+/// What the plan says while it waits to start step `i` (from 0) and `what`,
+/// the stand it turns the watch with (Hugh 216 on #3863) or its microphone
+/// (#4245), isn't connected, for the pane and the status bar.
+pub fn not_connected(what: &str, i: usize) -> String {
+    format!("{what} isn't connected. Step {} needs it.", i + 1)
 }
 
 /// A step row's state, at its right: "Done 10:41 · 1:12:30", "12:05 of

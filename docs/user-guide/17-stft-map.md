@@ -38,7 +38,7 @@ chapter 8, with **dB Scale** on.
 | 5 | A line across | A swing at one period that holds through the take. Here the escape wheel's 5 s, in every window. |
 | 6 | A bright patch | A swing that comes and goes. Here at periods of about 3 to 7 minutes: the beat timing wandering slowly, more in some hours than others. |
 | 7 | The key | What the colour measures and its unit: **Timing Swing (ms)** for the rate's map, **Amplitude Swing (°)**, **Beat Error Swing (ms)**. From 0 up to the size 99.5% of the cells read stay under, which the brightest colour shares with every size above it. With **dB Scale** on, as here, "Timing Swing (dB)", from −50 dB to 0 dB, and the size 0 dB stands for: "0 dB, 2.9 ms and above". |
-| 8 | A wheel's name | The wheels and meshes are named in a lane right of the map, level with their lines: **Fourth Wheel**, **Fourth Pinion Mesh**. |
+| 8 | A wheel's name | The wheels and meshes are named in a lane right of the map, level with their lines: **Fourth Wheel**, **Fourth Pinion Mesh**. In a short pane some are left out, the meshes first; point at a line for its name. |
 | 9 | The pointer on a wheel's line | The wheel's full name and period: "Escape Wheel: 5 s". On a cell, the pointer gives the cell's size with its unit, its period and its time: "Timing Swing 0.003 ms · period 4 s · at 20:00". |
 
 **An empty area** is not read. Each column is one 20-minute window,

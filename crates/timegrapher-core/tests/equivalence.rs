@@ -466,10 +466,15 @@ const OWN_MOVE: f64 = 1.25;
 /// What known bugs put outside [`LIVE_TOLERANCE`], and the takes that
 /// can't be compared: the take, what, and the issue or the reason. A line
 /// that no longer holds fails the test until it is removed.
-const OUTSIDE: [(&str, &str, &str); 7] = [
+const OUTSIDE: [(&str, &str, &str); 8] = [
     ("fakemic_silentstart_stand_ym42_DU", "breaks", "#3353"),
     (
         "nh35_DU_34s",
+        "not compared",
+        "ends before live builds the template",
+    ),
+    (
+        "reverso21600_DU_rundown_110s",
         "not compared",
         "ends before live builds the template",
     ),

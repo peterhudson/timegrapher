@@ -610,8 +610,8 @@ fn a_take_on_show_moved_to_unsorted_takes_names_no_watch() {
     // Its session file can't be read: the reason is on a line of its own
     // (Hugh 211 on PR #3607).
     std::fs::write(to.join(MANIFEST), "watch = ").unwrap();
-    let why = library::unname_take(&to).unwrap_err();
-    app.unfiled(&to);
+    let why = library::unname_take(&to, None, &app.cal.user).unwrap_err();
+    app.unfiled(&to, None);
     assert_eq!(
         app.message.as_ref().map(|(m, _)| m.clone()),
         Some(format!(
