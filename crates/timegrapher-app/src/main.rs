@@ -50,6 +50,7 @@ mod strip;
 mod take_note;
 mod take_readings;
 mod take_wind;
+mod text_size;
 mod tfmap;
 mod theme;
 mod update;
@@ -193,7 +194,7 @@ fn open_window(renderer: eframe::Renderer, file: Option<PathBuf>) -> Closed {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("Open Timegrapher")
             .with_inner_size([1280.0, 820.0])
-            .with_min_inner_size([800.0, 600.0])
+            .with_min_inner_size(text_size::LEAST)
             .with_icon(icon())
             // The name a Wayland desktop finds the app's menu entry and
             // icon by (see `desktop`).
@@ -206,6 +207,7 @@ fn open_window(renderer: eframe::Renderer, file: Option<PathBuf>) -> Closed {
         Box::new(move |cc| {
             applog::info(&format!("Drawing with {}", graphics(cc)));
             theme::install(&cc.egui_ctx);
+            text_size::set_least_window(&cc.egui_ctx);
             let eframes = eframe::storage_dir(APP_ID).map(|d| d.join("app.ron"));
             let mut kept =
                 settings_file::open(cc.storage, settings_file::path(), eframes.as_deref());
