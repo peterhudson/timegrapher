@@ -534,14 +534,17 @@ impl ClockStore {
     /// `which`, with or without its `host:` prefix. Two alike timed at different times
     /// can have one id, as cards are named in plug order (#4164): it then
     /// means the one with no port, which nothing else names, if there is
-    /// just one (Norm 268 on #4183).
+    /// just one (Norm 268 on #4183). An entry's own name goes before an id
+    /// without its prefix: "default" may be both (Felix 93 and Vernon 420
+    /// on #4548).
     fn by_id(&self, which: &str) -> Vec<&DeviceClock> {
         let listed = |d: &&DeviceClock| d.device != which && self.label(d) == which;
         if let Some(d) = self.devices.iter().find(listed) {
             return vec![d];
         }
         type Key = fn(&DeviceClock) -> Option<&str>;
-        let bare = |id: &str| id.split_once(':').map_or(id, |(_, rest)| rest) == which;
+        let name = self.devices.iter().any(|d| d.device == which);
+        let bare = |id: &str| !name && id.split_once(':').is_some_and(|(_, rest)| rest == which);
         let whole = |id: &str| id == which;
         let of = |key: Key, is: &dyn Fn(&str) -> bool| {
             let found = self.devices.iter().filter(|d| key(d).is_some_and(is));
@@ -786,11 +789,7 @@ impl ClockStore {
     /// `host:`. Whether there was one; an error
     /// when `which` names several, and none is removed (#4503).
     pub fn remove(&mut self, which: &str) -> Result<bool, String> {
-        let whole = |d: &DeviceClock| [&d.port, &d.id].contains(&&Some(which.to_string()));
-        // A name goes before an id without its `alsa:`, as "default" may be
-        // one entry's name and another's id.
-        let by_name = self.devices.iter().any(|d| d.device == which);
-        if !self.by_id(which).is_empty() && (!by_name || self.devices.iter().any(whole)) {
+        if !self.by_id(which).is_empty() {
             let d = self.named(which)?.clone();
             return Ok(self.remove_input(&d));
         }
@@ -1672,8 +1671,9 @@ mod tests {
     }
 
     /// "default" is one entry's name and, without its `alsa:`, another's id:
-    /// it forgets the one of that name, whichever stands first (Felix 93
-    /// and Vernon 420 on #4548).
+    /// it uses, sets and forgets the one of that name, whichever stands
+    /// first. A whole id goes before a name (Felix 93 and Vernon 420 on
+    /// #4548).
     #[test]
     fn a_name_is_forgotten_before_an_id_without_its_host() {
         for name in ["default", "hw:CARD=Device,DEV=0"] {
@@ -1684,10 +1684,19 @@ mod tests {
                     devices: order.map(|i| both[i].clone()).to_vec(),
                     ..ClockStore::default()
                 };
+                assert_eq!(s.named(name).map(|d| d.ppm), Ok(3.0), "{name}");
+                assert_eq!(s.set_named(entry(name, 4.0)), Ok(entry(name, 4.0)));
                 assert_eq!(s.remove(name), Ok(true));
                 assert_eq!(s.devices, std::slice::from_ref(&measured), "{name}");
                 assert_eq!(s.remove(name), Ok(true));
                 assert!(s.devices.is_empty(), "{name}");
+                let whole = format!("alsa:{name}");
+                let alone = entry(&whole, 5.0);
+                let both = [alone.clone(), measured.clone()];
+                s.devices = order.map(|i| both[i].clone()).to_vec();
+                assert_eq!(s.named(&whole).map(|d| d.ppm), Ok(7.0), "{whole}");
+                assert_eq!(s.remove(&whole), Ok(true));
+                assert_eq!(s.devices, [alone], "{whole}");
             }
         }
     }
