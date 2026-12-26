@@ -339,3 +339,44 @@ fn the_recording_line_gives_the_takes_sound_not_its_span_on_true_time() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `long`'s text and report say the rate read from the beats swings, never
+/// "the rate itself", and where the amplitude swings at the same period
+/// that some or all of it may not be the rate; not where it holds steady
+/// (#4396).
+#[test]
+fn a_rate_cycle_at_the_amplitudes_period_is_said_to_be_maybe_not_the_rate() {
+    let dir = std::env::temp_dir().join(format!("tg-long-swing-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, amplitude, said) in [("both", "15", 1), ("rate", "0", 0)] {
+        let wav = dir.join(format!("{name}.wav"));
+        let wav = wav.to_str().unwrap();
+        run_in(
+            &dir,
+            &[
+                "synth",
+                wav,
+                "--duration",
+                "600",
+                "--snr",
+                "24",
+                "--fault-period",
+                "60",
+                "--fault-amplitude",
+                amplitude,
+            ],
+        );
+        let out = dir.join(name);
+        let text = run_in(&dir, &["long", wav, "--out", out.to_str().unwrap()]);
+        let html = std::fs::read_to_string(out.join("report.html")).unwrap();
+        assert!(html.contains("The rate read from the beats swings "));
+        assert!(text.contains("(the rate read from the beats, not 10 s readings)"));
+        for page in [&text, &html] {
+            assert!(!page.contains("rate itself"), "{name}");
+            let notes = page.matches("some or all of this may not be the rate.");
+            assert_eq!(notes.count(), said, "{name}: {text}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
