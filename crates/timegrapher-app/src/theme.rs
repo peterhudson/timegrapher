@@ -3350,8 +3350,10 @@ pub fn focus_in_view(ctx: &egui::Context) {
     let Some(on) = on.filter(|_| by_key && on != was) else {
         return;
     };
+    // Cut by less than a point is only rounding.
     let hidden = ctx.viewport(|v| {
-        (v.prev_pass.widgets.get(on)).is_some_and(|w| !w.interact_rect.contains_rect(w.rect))
+        (v.prev_pass.widgets.get(on))
+            .is_some_and(|w| !w.interact_rect.expand(1.0).contains_rect(w.rect))
     });
     if hidden {
         let ask = egui::accesskit::ActionRequest {
