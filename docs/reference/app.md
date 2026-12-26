@@ -2814,7 +2814,11 @@ recorded here would write for the same settings (its one entry is the
 whole folder), which makes its folder a take that the app and
 `timegrapher session` open as one; opening the file itself then reads it
 too. It is refused, saying why, when the folder holds other recordings, or
-a session file that doesn't list what was opened. Report a Problem sends
+a session file that doesn't list what was opened. In a folder of several
+sound files each mask goes to the file it is over, in that file's seconds.
+A mask added over a file the session file doesn't list is refused, naming
+it: so is one over a FLAC read in place of a listed WAV that is still there
+too, as the two may be different recordings (#4575). Report a Problem sends
 the masked stretches with its details. While Mask is on, dragging along
 the strip masks instead of sliding the trace. Mask turns off, and nothing
 is masked, when a new take, New Session or another recording starts.
@@ -2868,7 +2872,8 @@ can't be read (#3757).
   stretch wasn't painted is written as it was, and paint over two entries
   that say different things is a stretch from each, on the strip and in
   the readings as soon as it is painted, then in the file. It is
-  refused where those entries list more than one file.
+  refused where those entries list more than one file, or the folder holds
+  a sound file they don't list (#4575).
 
 **The track** runs along the top of the strip (down its right side when
 the strip runs down):

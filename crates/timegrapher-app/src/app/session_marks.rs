@@ -73,7 +73,8 @@ fn without(spans: &[(f64, f64)], cut: &[(f64, f64)]) -> Vec<(f64, f64)> {
 /// code of each stretch, as [`App::opened_entries`] gives them) put one
 /// entry per stretch in place of those entries, each keeping what the
 /// entry it came from said besides ([`Listed::stretches`]). Positions are
-/// refused where the entries list more than one file.
+/// refused where the entries list more than one file. Marks over a file of
+/// the folder that no entry is for are refused too ([`not_kept`]).
 pub(super) fn save_marks_to_take(
     path: &Path,
     masked: &[[f64; 2]],
@@ -120,6 +121,11 @@ pub(super) fn save_marks_to_take(
         .cloned()
         .collect();
     let layout = folder_layout(path, &m, &entries);
+    if let Some(l) = &layout {
+        if let Some(why) = not_kept(&dir, &m, &entries, l, masked, positions.is_some()) {
+            return Err(format!("{} {why}", file.display()));
+        }
+    }
     let opened = Listed::of(&m, &entries, layout.as_ref().map(|l| l.1.as_slice()));
     let files = layout.map(|l| l.0);
     let marks = Marks {
@@ -153,6 +159,47 @@ pub(super) fn save_marks_to_take(
         write_replacing(&file, &doc.to_string())?;
     }
     Ok(file)
+}
+
+/// Why marks can't be saved in the folder `dir`, laid out as `files` and its
+/// `entries`' windows: positions where no entry is for one of the files, or a
+/// mask added over such a file. It is the sound of none of the entries, so
+/// marks put on them would be over other sound (#4575).
+fn not_kept(
+    dir: &Path,
+    m: &Manifest,
+    entries: &[RecordingEntry],
+    (files, windows): &(Vec<FilePart>, Vec<EntryWindow>),
+    masked: &[[f64; 2]],
+    positions: bool,
+) -> Option<String> {
+    let mine: Vec<(f64, f64)> = masked.iter().map(|m| (m[0], m[1])).collect();
+    let added = without(&mine, &FileMarks::of(entries, Some(windows)).masks);
+    let over = |i: usize| {
+        let mut parts = added.iter().flat_map(|&(a, b)| in_files(files, a, b));
+        parts.any(|(j, _, _)| j == i)
+    };
+    let (_, f) = files
+        .iter()
+        .enumerate()
+        .find(|&(i, _)| !windows.iter().any(|w| w.parts.contains(&i)) && (positions || over(i)))?;
+    let name = capture_label(&f.path);
+    // Listed as the WAV beside it, which may be another recording (#3402).
+    let wav = m.recordings.iter().map(|e| &e.file).find(|w| {
+        let wav = dir.join(w);
+        wav.is_file() && same(&timegrapher_core::flac::kept_name(&wav), &f.path)
+    });
+    Some(match (wav, positions) {
+        (Some(wav), _) => format!(
+            "doesn't list {name}. It lists {wav}, which is there too: move one of the two to \
+             another folder, then open the take again."
+        ),
+        (None, true) => format!("doesn't list {name}, so positions can't be saved there."),
+        (None, false) => format!(
+            "doesn't list {name}, so masks over it can't be saved there. Bring that sound \
+             back into the readings to save the rest."
+        ),
+    })
 }
 
 /// What [`save_marks_to_take`] puts in a session file's entries.
