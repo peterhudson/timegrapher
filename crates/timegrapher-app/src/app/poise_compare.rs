@@ -225,6 +225,8 @@ impl TimegrapherApp {
         let rows = st.rows();
         // An egui menu never grows past the height it first opened at, so one
         // that lists more is another menu, as the microphones' is (#4433).
+        // By the tests listed, not the rows: one left out once it is read
+        // would close the menu under the pointer.
         let listed = st.listed.as_ref().map_or(0, |l| l.1.len());
         let picked_now = st.picked.clone();
         let mut picked: Option<Option<PathBuf>> = None;

@@ -19,14 +19,14 @@ fn listed(n: usize) -> Vec<(String, String)> {
 }
 
 /// A window `size` big with one thing drawn in it.
-struct Window {
+pub(super) struct Window {
     ctx: egui::Context,
     time: f64,
     size: Vec2,
 }
 
 impl Window {
-    fn new(size: Vec2) -> Self {
+    pub(super) fn new(size: Vec2) -> Self {
         let ctx = themed();
         Self {
             ctx,
@@ -36,7 +36,7 @@ impl Window {
     }
 
     /// Some frames, the first with `events`; what the last painted.
-    fn pass(
+    pub(super) fn pass(
         &mut self,
         draw: &mut dyn FnMut(&mut egui::Ui),
         events: Vec<egui::Event>,
@@ -58,7 +58,11 @@ impl Window {
         out.unwrap()
     }
 
-    fn click(&mut self, draw: &mut dyn FnMut(&mut egui::Ui), at: egui::Pos2) -> egui::FullOutput {
+    pub(super) fn click(
+        &mut self,
+        draw: &mut dyn FnMut(&mut egui::Ui),
+        at: egui::Pos2,
+    ) -> egui::FullOutput {
         let button = |pressed| egui::Event::PointerButton {
             pos: at,
             button: egui::PointerButton::Primary,
@@ -116,7 +120,7 @@ impl Window {
 
     /// Where `words` show whole: in the window, and not cut by the menu's
     /// edge.
-    fn shown(&self, out: &egui::FullOutput, words: &str) -> Option<egui::Pos2> {
+    pub(super) fn shown(&self, out: &egui::FullOutput, words: &str) -> Option<egui::Pos2> {
         let window = egui::Rect::from_min_size(egui::Pos2::ZERO, self.size);
         (out.shapes.iter()).rev().find_map(|c| match &c.shape {
             egui::Shape::Text(t) if t.galley.text() == words => {
@@ -466,12 +470,65 @@ fn the_arrow_keys_pass_over_a_watch_with_no_takes() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// The menu `opener` opens at 800 wide draws a watch of a very long name,
+/// `long`, short enough to fit beside the menu it opens from.
+fn cuts(draw: &mut dyn FnMut(&mut egui::Ui), opener: Option<&str>, long: &str) {
+    let mut w = Window::new(Vec2::new(800.0, 700.0));
+    let out = w.pass(draw, vec![]);
+    let at = opener.map_or(egui::pos2(24.0, 24.0), |o| w.shown(&out, o).unwrap());
+    let out = w.click(draw, at);
+    let at = Window::drawn(&out, long);
+    assert!(!at.is_empty(), "{opener:?}: {}", painted_text(&out));
+    assert!(at.iter().all(|r| r.width() < 325.0), "{opener:?}: {at:?}");
+}
+
+/// So do a test's Keep in a Watch…, the Save icon's Keep in a Watch, and
+/// "+" › Open a Take, for a watch with a take and one with none (#4434).
+#[test]
+fn every_menu_of_watches_cuts_a_very_long_name_short() {
+    let long = |of: &str| format!("{of} with a long name, ").repeat(5);
+    let base = std::env::temp_dir().join(format!("otg-long-names-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("Watches");
+    let mut lib = library::Library::create(&root).unwrap();
+    let names = ["A watch", "An empty watch"].map(|n| long(n).trim().to_string());
+    for n in &names {
+        lib.add(&library::Watch::new(n)).unwrap();
+    }
+    let takes = lib.find(&names[0]).unwrap().dir.join(library::TAKES);
+    super::plus_menu_tests::a_take(&takes.join("2026-12-01 09.00 Dial Up"));
+    drop(lib);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.use_library(Some(root));
+    for n in &names {
+        let mut plus = |ui: &mut egui::Ui| {
+            app.take_menu(ui);
+        };
+        cuts(&mut plus, Some(tabs::OPEN_A_TAKE), n);
+    }
+    assert!(app.quick_listen_ready(true));
+    app.bench.session.listen();
+    app.bench.session.recorder =
+        Some(Recorder::start(&base.join("unsaved"), app.info("", 48000, 16)).unwrap());
+    cuts(&mut |ui| app.save_menu(ui, 32.0), None, &names[0]);
+    let watches = [("id".to_string(), names[0].clone())];
+    let (mut answer, mut new) = (None, false);
+    let mut test =
+        |ui: &mut egui::Ui| dialogs::test_keep_buttons(ui, &watches, &mut answer, &mut new);
+    cuts(&mut test, Some("Keep in a Watch…"), &names[0]);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A very long name is cut short, so the menu fits beside the one it opens
-/// from, and is whole in its hover; a short one has none (#4434).
+/// from, and is whole in its hover; an ordinary one is whole as it is,
+/// with no hover (#4434).
 #[test]
 fn a_very_long_name_is_cut_short_and_whole_in_its_hover() {
     let long = "A watch with a long name, ".repeat(5);
+    let ordinary = "Seiko 5 SNK809 of my father's, 1998".to_string();
     let mut others = listed(1);
+    others.push(("ordinary".into(), ordinary.clone()));
     others.push(("long".into(), long.clone()));
     let mut draw = |ui: &mut egui::Ui| {
         move_to(ui, &others);
@@ -480,7 +537,16 @@ fn a_very_long_name_is_cut_short_and_whole_in_its_hover() {
     let out = w.pass(&mut draw, vec![]);
     let button = w.shown(&out, "Move To").unwrap();
     let out = w.click(&mut draw, button);
-    for (words, hovers) in [(&name(1), 0), (&long, 1)] {
+    let font = egui::TextStyle::Button.resolve(&w.ctx.style());
+    let whole = (w.ctx).fonts_mut(|f| {
+        f.layout_no_wrap(ordinary.clone(), font, Color32::WHITE)
+            .size()
+            .x
+    });
+    assert!((230.0..300.0).contains(&whole), "{whole}");
+    let at = Window::drawn(&out, &ordinary)[0].width();
+    assert!((at - whole).abs() < 1.0, "{at} of {whole}");
+    for (words, hovers) in [(&name(1), 0), (&ordinary, 0), (&long, 1)] {
         let at = Window::drawn(&out, words);
         assert_eq!(at.len(), 1, "{words}");
         // Under half the window: beside the menu it opens from, it fits.
