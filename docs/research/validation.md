@@ -174,19 +174,15 @@ and each reading states the end of the sound that read covered. What is heard
 (the watch or none, the beat being found, the sound's level, clipping) stays
 live's, and the figures show only where live's would; until a read has figures
 of the watch live hears, the cards say the beat is being found. Live's own beats still
-draw the strip. Heard as it comes nothing waits, so the figures trail by two
-reads at most; sound pushed into core faster than real time waits for the read
-in flight once the figures are `READ_LAG_CAP_S` (0.5 s) behind, while the
-app's own feed never waits, so a sped-up replay's figures catch up at the
+draw the strip. Nothing waits for a read, so the figures trail by two
+reads at most; a sped-up replay's trail further, and catch up at the
 takeover or on Stop. A stop, and `record`'s done frame, read everything
 heard once more, so the stopped figures are the saved take's. After the takeover, or once 94 s are
 heard, or once the take is paused, restarted or its
 rate changed, the figures are live's own as before.
 `live_figures_before_the_template_is_built_again_are_the_saved_takes` checks
 on that take that every reading listening on, and stopped at 10, 20, 30 and
-46 s, has the saved take's figures to the bit, never more than the cap behind
-while fed ahead of the clock,
-and prints the stops' read times. `live_lag.rs`, in a test binary of its own
+46 s, has the saved take's figures to the bit, and prints the stops' read times. `live_lag.rs`, in a test binary of its own
 so no other test shares the cores, times the read of the 62.6 s heard before
 the takeover: about 0.6 to 0.7 s, so heard live the figures lag the sound by
 about 1.2 to 1.5 s at most, held under 2 s. `a_live_rate_takes_the_usb_lines_a_reopened_real_take_takes`

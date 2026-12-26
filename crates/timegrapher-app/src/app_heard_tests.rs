@@ -3,7 +3,7 @@
 //! short form, or in the figure's hover, by the card's room.
 
 use super::readouts_tests::cards_text;
-use super::tests::themed;
+use super::tests::{hear_all, themed};
 use super::whole_tests::{opened_take, stopped_listened};
 use super::*;
 use timegrapher_core::figure_text::{heard_hover_text, heard_line_short, heard_line_text};
@@ -23,9 +23,7 @@ pub(super) fn balance(sound: u32, rate: f64, set: Option<u32>, seconds: f64) -> 
     };
     let audio = generate(&cfg, |_| 280.0, |_| 0.0);
     let live = app.bench.recording.live.as_mut().unwrap();
-    for b in audio.samples.chunks(960) {
-        live.push(b);
-    }
+    hear_all(live, &audio.samples);
     app.poll();
     app.refresh_trend();
     app
@@ -407,10 +405,7 @@ fn a_drifting_watchs_line_and_chip_give_one_number() {
         ..Default::default()
     };
     let audio = generate(&cfg, |_| 280.0, |t| -10.0 * t);
-    let live = app.bench.recording.live.as_mut().unwrap();
-    for b in audio.samples.chunks(960) {
-        live.push(b);
-    }
+    hear_all(app.bench.recording.live.as_mut().unwrap(), &audio.samples);
     app.poll();
     app.refresh_trend();
     let base = std::env::temp_dir().join(format!("tg-drifting-line-{}", std::process::id()));
@@ -942,10 +937,7 @@ fn one_side_alone_is_said_on_the_cards_and_the_strip() {
             samples[i] = hush[i];
         }
     }
-    let live = app.bench.recording.live.as_mut().unwrap();
-    for block in samples.chunks(4_800) {
-        live.push(block);
-    }
+    hear_all(app.bench.recording.live.as_mut().unwrap(), &samples);
     app.poll();
     let (title, hover) = app.cards_unheard().expect("no figures");
     assert_eq!(title, "Every 2nd Beat Heard");

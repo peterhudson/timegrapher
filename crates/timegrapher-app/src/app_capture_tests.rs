@@ -935,7 +935,7 @@ fn stop_reads_the_charts_run_again_to_the_end_of_the_sound() {
             "never read as a file"
         );
         std::thread::sleep(Duration::from_millis(10));
-        live.push_without_waiting(&[]);
+        live.push(&[]);
     }
     read_run(&mut app);
     // ...then 30 s more queued and taken in at the pause, far faster than

@@ -53,6 +53,7 @@ fn one_side_alone_is_said_until_the_other_is_back() {
         let mut live = LiveAnalyzer::new(48_000, cfg).with_figures_as_file();
         for (k, chunk) in samples.chunks(4 * 48_000).enumerate() {
             live.push(chunk);
+            live.read_as_file_now();
             let t = 4.0 * (k + 1) as f64;
             for average_s in [2.0, 20.0, 60.0] {
                 let r = live.reading_at(live.duration_s(), average_s);
@@ -117,6 +118,7 @@ fn listened(samples: &[f32], set: u32, mut check: impl FnMut(&LiveReading, &str)
     let mut live = LiveAnalyzer::new(48_000, cfg).with_figures_as_file();
     for chunk in samples.chunks(4 * 48_000) {
         live.push(chunk);
+        live.read_as_file_now();
         let t = live.duration_s();
         for average_s in [2.0, 20.0, 60.0].into_iter().filter(|_| t >= 16.0) {
             let r = live.reading_at(t, average_s);

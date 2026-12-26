@@ -3,7 +3,7 @@
 
 use super::benches_tests::{closes, quit_answer};
 use super::listen_tests::press_in;
-use super::tests::{painted_text, queued_capture, screen, synthetic};
+use super::tests::{hear_all, painted_text, queued_capture, screen, synthetic};
 use super::*;
 use timegrapher_core::synth::{generate, SynthConfig};
 
@@ -817,9 +817,7 @@ fn a_power_reserve_run_keeps_its_first_beat_past_the_benchs_limit() {
     };
     let audio = generate(&cfg, |_| 280.0, |_| 0.0);
     let live = app.bench.recording.live.as_mut().unwrap();
-    for b in audio.samples.chunks(960) {
-        live.push(b);
-    }
+    hear_all(live, &audio.samples);
     let beats = live.beats().to_vec();
     let now = live.duration_s();
     assert!(beats.len() > 200, "{}", beats.len());

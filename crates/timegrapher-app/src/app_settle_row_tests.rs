@@ -2,7 +2,7 @@
 //! This Take and the Dynamic Poise table, with the cards' own count, and
 //! hands over to the climbing duration (#2966).
 
-use super::tests::{painted_text, queued_capture, screen, themed};
+use super::tests::{hear_all, painted_text, queued_capture, screen, themed};
 use super::*;
 use timegrapher_core::measure::Wait;
 use timegrapher_core::synth::{generate, SynthConfig};
@@ -33,9 +33,7 @@ fn push(app: &mut TimegrapherApp, secs: f64) {
     };
     let audio = generate(&cfg, |_| 280.0, |_| 0.0);
     let live = app.bench.recording.live.as_mut().expect("live");
-    audio.samples.chunks(960).for_each(|b| {
-        live.push(b);
-    });
+    hear_all(live, &audio.samples);
 }
 
 /// The Positions Test table read afresh now, the last one let go.

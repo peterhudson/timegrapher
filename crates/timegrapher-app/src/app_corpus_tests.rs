@@ -498,6 +498,7 @@ fn a_watch_that_stops_live_reads_no_regular_beat_on_the_cards() {
             continue;
         }
         next += 0.5;
+        live.read_as_file_now();
         let r = live.reading(10.0);
         let at = format!("{:.2} s: {r:?}", r.time_s);
         let figures = r.rate_s_per_day.is_some();

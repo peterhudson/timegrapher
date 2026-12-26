@@ -2,6 +2,7 @@
 //! (#3062 step A6): each position read from its own readings, through the
 //! pane's own run and drawing.
 
+use super::tests::hear_all;
 use super::*;
 use timegrapher_core::power_reserve::cycle::Cycle;
 use timegrapher_core::session::Position as Core;
@@ -19,10 +20,7 @@ fn running_down(seconds: f64) -> TimegrapherApp {
     app.bench.take.bph = Some(cfg.bph);
     app.reset_session(48000, "run-down".into());
     let samples = generate(&cfg, |t| 300.0 - 60.0 * t / seconds, |_| 0.0).samples;
-    let live = app.bench.recording.live.as_mut().unwrap();
-    for b in samples.chunks(960) {
-        live.push(b);
-    }
+    hear_all(app.bench.recording.live.as_mut().unwrap(), &samples);
     app.poll();
     app.refresh_trend();
     app
@@ -369,10 +367,7 @@ fn stepped(seconds: f64, turn_s: f64, pieces: &[(f64, Option<f64>)]) -> Timegrap
         generate(&cfg, move |t| amp(from + t), |_| 0.0).samples
     };
     let push = |app: &mut TimegrapherApp, samples: Vec<f32>| {
-        let live = app.bench.recording.live.as_mut().unwrap();
-        for b in samples.chunks(960) {
-            live.push(b);
-        }
+        hear_all(app.bench.recording.live.as_mut().unwrap(), &samples);
     };
     let mut from = 0.0;
     for &(to, rate) in pieces {

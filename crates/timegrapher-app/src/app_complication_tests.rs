@@ -759,11 +759,14 @@ fn a_saved_complication_take_opened_again_shows_its_results() {
         };
         let recorder = app.bench.session.recorder.as_mut().unwrap();
         recorder.write(&block).unwrap();
-        let live = app.bench.recording.live.as_mut().unwrap();
-        for b in s.chunks(960) {
-            live.push(b);
-        }
+        app.bench.recording.live.as_mut().unwrap().push(s);
     }
+    app.bench
+        .recording
+        .live
+        .as_mut()
+        .unwrap()
+        .read_as_file_now();
     let tx = queued_capture(&mut app, &base);
     let mut test = guided::Test::complication(app.bench.take.position).timed(SETTLE, EACH - SETTLE);
     let mut t = T0;

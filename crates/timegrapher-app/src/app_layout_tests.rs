@@ -5,7 +5,7 @@
 //! microphone names as long as macOS gives them, which the Linux and
 //! Windows test machines don't have.
 
-use super::tests::painted_text;
+use super::tests::{hear_all, painted_text};
 use super::*;
 use timegrapher_core::synth::{generate, SynthConfig};
 
@@ -208,6 +208,7 @@ fn every_pane_is_whole_during_a_take() {
             .collect();
         live.push(&block);
     }
+    live.read_as_file_now();
     quiet.poll();
     assert!(quiet.no_watch_yet());
 
@@ -223,16 +224,8 @@ fn every_pane_is_whole_during_a_take() {
         |_| 0.0,
     );
     let live = ticking.bench.recording.live.as_mut().unwrap();
-    for b in audio.samples.chunks(960) {
-        if live.push(b) {
-            let r = live.reading(ticking.bench.take.average_s);
-            ticking
-                .bench
-                .results
-                .trend
-                .push(TrendPoint::of(r.time_s, &r));
-        }
-    }
+    hear_all(live, &audio.samples);
+    ticking.rebuild_trend();
     ticking.poll();
 
     let mut wrong = Vec::new();
@@ -433,12 +426,8 @@ fn every_toolbar_keeps_to_one_row_and_folds_only_when_narrow() {
         |_| 0.0,
     );
     let live = app.bench.recording.live.as_mut().unwrap();
-    for b in audio.samples.chunks(960) {
-        if live.push(b) {
-            let r = live.reading(app.bench.take.average_s);
-            app.bench.results.trend.push(TrendPoint::of(r.time_s, &r));
-        }
-    }
+    hear_all(live, &audio.samples);
+    app.rebuild_trend();
     app.poll();
     // The Positions Test's table of the take is read in the background:
     // wait for it, so its toolbar is checked with its Series switches on
@@ -1335,12 +1324,8 @@ fn ticking(seconds: f64) -> TimegrapherApp {
         |_| 0.0,
     );
     let live = app.bench.recording.live.as_mut().unwrap();
-    for b in audio.samples.chunks(960) {
-        if live.push(b) {
-            let r = live.reading(app.bench.take.average_s);
-            app.bench.results.trend.push(TrendPoint::of(r.time_s, &r));
-        }
-    }
+    hear_all(live, &audio.samples);
+    app.rebuild_trend();
     app.poll();
     app
 }
