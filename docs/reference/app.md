@@ -4199,7 +4199,7 @@ the full sentence in the hover and why its own reason means no watch
 beats' averaged sound for no unlock or drop, nothing more for a run too
 short (#2119). Where every second beat comes regularly and those between
 aren't heard (core's `measure::one_side::heard`), as with one side of the
-watch silent, they say "Every Second Beat Heard" instead, and so does the
+watch silent, they say "Every 2nd Beat Heard" instead, and so does the
 strip's note, over the beats it draws (#4355). A regular beat
 heard after noise or silence, at launch or a New Session, says "Finding
 the Beat" instead, never that verdict, until the stretch it is judged

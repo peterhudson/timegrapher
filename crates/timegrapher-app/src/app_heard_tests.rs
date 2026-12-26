@@ -927,15 +927,17 @@ fn one_side_alone_is_said_on_the_cards_and_the_strip() {
         }
     }
     let live = app.bench.recording.live.as_mut().unwrap();
-    samples.chunks(4_800).for_each(|b| live.push(b));
+    for block in samples.chunks(4_800) {
+        live.push(block);
+    }
     app.poll();
     let (title, hover) = app.cards_unheard().expect("no figures");
-    assert_eq!(title, "Every Second Beat Heard");
+    assert_eq!(title, "Every 2nd Beat Heard");
     assert!(hover.contains("one side is too quiet to hear"), "{hover}");
     assert!(!app.no_watch_yet());
     let end = app.strip_end_s();
     let note = app.strip_note_shown(false, &[], false, end);
-    assert_eq!(note.as_deref(), Some("Every Second Beat Heard."));
+    assert_eq!(note.as_deref(), Some("Every 2nd Beat Heard."));
 }
 
 /// Listening at another beat rate than the watch's, once that rate is named

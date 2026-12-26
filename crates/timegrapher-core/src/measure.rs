@@ -689,7 +689,7 @@ pub const GUESSED_RATE_HELP: &str =
 
 /// The heading of [`NoWatchReason::EverySecondBeat`] in a figure's place, and on
 /// the strip, which draws that side's beats (#4355).
-const EVERY_SECOND_BEAT_TITLE: &str = "Every Second Beat Heard";
+const EVERY_SECOND_BEAT_TITLE: &str = "Every 2nd Beat Heard";
 
 impl NoWatchReason {
     /// Whether the reason says the beats were regular: only
