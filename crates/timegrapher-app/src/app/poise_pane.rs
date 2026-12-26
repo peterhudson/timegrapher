@@ -2473,7 +2473,9 @@ mod tests {
         };
         let crown = case_texts_in(&case, Names::Crown);
         assert!(
-            crown.iter().any(|t| t.starts_with("4H30 at the top, ")),
+            crown
+                .iter()
+                .any(|t| t.starts_with("4H30 at the top, 135 ± ")),
             "{crown:?}"
         );
         let down = case_texts_in(&case, Names::HourDown);
@@ -2483,12 +2485,12 @@ mod tests {
             .collect();
         assert!(with_h.is_empty(), "{with_h:?}");
         assert!(
-            down.iter().any(|t| t.starts_with("10:30 Down, ")),
+            down.iter().any(|t| t.starts_with("10:30 Down, 315 ± ")),
             "the Heavy spot row: {down:?}"
         );
         assert!(
             down.iter()
-                .any(|t| t.contains("Heavy spot hangs lowest in 10:30 Down")),
+                .any(|t| t.contains("Heavy spot hangs lowest in 10:30 Down (315 ± ")),
             "Info's note: {down:?}"
         );
     }

@@ -1012,6 +1012,26 @@ fn the_bound_is_over_the_two_se_set_of_k_only() {
     assert!(narrower > 0);
 }
 
+/// Two tests with one heavy spot give its place in the names chosen, the
+/// degrees and the hour the same place on the dial (#4515).
+#[test]
+fn the_heavy_spots_degrees_turn_with_hour_down() {
+    use crate::position_names::PositionNames::{Crown, HourDown, HourUp, Pendant};
+    let (full, low) = states(&mut Rng::new(23), &BASE);
+    let c = compare(&full, &low, None);
+    let place = &c.heavy_rows()[0].1;
+    for n in [Crown, HourUp, Pendant] {
+        assert_eq!(n.poise_text(place), "4H30 at the top, 137 ± 6°");
+        assert_eq!(n.poise_text(&c.text), c.text);
+    }
+    assert_eq!(HourDown.poise_text(place), "10:30 Down, 317 ± 6°");
+    let text = HourDown.poise_text(&c.text);
+    assert!(
+        text.contains(" Heavy spot hangs lowest in 10:30 Down (317 ± 6°). "),
+        "{text}"
+    );
+}
+
 /// The facts box's two rows, whole, for each answer (#2672, Hugh 79 on
 /// #2721): the place, or "Not stated", then the comparison's answer.
 #[test]

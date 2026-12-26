@@ -1804,7 +1804,8 @@ folder, is one. Stops in recordings of their own don't fill a ±'s readings
 together, so there Info names the length a stop alone needs ("The shortest recording holds 22 of the 30 rate
 readings a ± needs, which 5:05 measured at each position would give, or
 50 s at each in one take.", #2963). The heavy spot is a row under the headline,
-core's `heavy_spot_row` ("Heavy spot", "6H at the top, 180 ± 12°", or
+core's `heavy_spot_row` ("Heavy spot", "6H at the top, 180 ± 12°", in Hour
+Down "12 Down, 0 ± 12°", the degrees counted to the hour at the bottom, or
 "Not stated"), with any trial's **Trial** row under it: the headline, the
 grey chip and these rows start at one left edge, the headline's top level
 with the table header's text, in every view (Hugh 129's spec on #2967).
