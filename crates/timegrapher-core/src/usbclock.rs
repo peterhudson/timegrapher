@@ -210,9 +210,8 @@ impl UsbClock {
     }
 }
 
-/// Lines searched: harmonics of 1 kHz in this range, Hz.
-const LOWEST_HZ: u32 = 3000;
-const HIGHEST_HZ: u32 = 10000;
+/// Lines searched: these harmonics of 1 kHz, Hz.
+const LINES_HZ: [u32; 8] = [3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000];
 /// Search this far either side of each harmonic, ppm.
 const SEARCH_PPM: f64 = 200.0;
 /// A line counts when its peak is this far above the median of its search
@@ -263,30 +262,53 @@ fn block_len(fs: u32) -> usize {
     (fs as f64 / BASEBAND_HZ).round() as usize
 }
 
-/// One unbroken stretch `x` mixed down by the exact phase `table` (f0 and
-/// fs are whole Hz, so the phase repeats every fs / gcd samples), summed
-/// in blocks of `block` samples and Hann-windowed over its own length;
-/// `None` when it is under [`MIN_BLOCKS`] blocks.
-fn baseband(x: &[f32], table: &[Complex<f64>], block: usize) -> Option<Vec<Complex<f64>>> {
+/// The exact phases of `f0s` at each sample, for one round of them all:
+/// f0 and fs are whole Hz, so each repeats every fs / gcd samples.
+fn phases<const N: usize>(fs: u32, f0s: [u32; N]) -> Vec<[Complex<f64>; N]> {
+    let round = (fs / f0s.into_iter().fold(fs, gcd)) as usize;
+    let own = f0s.map(|f0| (fs / gcd(fs, f0)) as usize);
+    (0..round)
+        .map(|k| {
+            std::array::from_fn(|j| {
+                let i = (k % own[j]) as f64;
+                let a = -2.0 * std::f64::consts::PI * f0s[j] as f64 * i / fs as f64;
+                Complex::new(a.cos(), a.sin())
+            })
+        })
+        .collect()
+}
+
+/// One unbroken stretch `x` mixed down to each frequency of `table`
+/// ([`phases`]), summed in blocks of `block` samples and Hann-windowed
+/// over its own length; `None` when it is under [`MIN_BLOCKS`] blocks.
+/// One pass over the sound for them all, as reading it is most of the cost
+/// (#4476); each one's sum is the same to the last bit as alone.
+fn baseband<const N: usize>(
+    x: &[f32],
+    table: &[[Complex<f64>; N]],
+    block: usize,
+) -> Option<Vec<[Complex<f64>; N]>> {
     let n = x.len() / block;
     if n < MIN_BLOCKS {
         return None;
     }
-    let period = table.len();
-    let mut z: Vec<Complex<f64>> = Vec::with_capacity(n);
+    let mut z = Vec::with_capacity(n);
     let mut k = 0usize;
     for b in 0..n {
-        let mut acc = Complex::new(0.0, 0.0);
+        let mut acc = [Complex::new(0.0, 0.0); N];
         for &v in &x[b * block..(b + 1) * block] {
-            acc += table[k] * v as f64;
+            let v = v as f64;
+            for (acc, t) in acc.iter_mut().zip(&table[k]) {
+                *acc += t * v;
+            }
             k += 1;
-            if k == period {
+            if k == table.len() {
                 k = 0;
             }
         }
         // Hann window over the whole stretch.
         let w = 0.5 - 0.5 * (2.0 * std::f64::consts::PI * (b as f64 + 0.5) / n as f64).cos();
-        z.push(acc * w);
+        z.push(acc.map(|a| a * w));
     }
     Some(z)
 }
@@ -313,23 +335,26 @@ struct Near {
 }
 
 impl Near {
-    /// The sound near `f0` in `parts`; `None` with no stretch long enough
-    /// or no sound there.
-    fn read(parts: &[&[f32]], fs: u32, f0: u32) -> Option<Near> {
-        let period = (fs / gcd(fs, f0)) as usize;
-        let table: Vec<Complex<f64>> = (0..period)
-            .map(|i| {
-                let a = -2.0 * std::f64::consts::PI * f0 as f64 * i as f64 / fs as f64;
-                Complex::new(a.cos(), a.sin())
-            })
-            .collect();
+    /// The sound near each of `f0s` in `parts`; `None` with no stretch long
+    /// enough or no sound there.
+    fn read<const N: usize>(parts: &[&[f32]], fs: u32, f0s: [u32; N]) -> [Option<Near>; N] {
+        let table = phases(fs, f0s);
         let block = block_len(fs);
-        let zs: Vec<Vec<Complex<f64>>> = parts
+        let zs: Vec<_> = parts
             .iter()
             .filter_map(|x| baseband(x, &table, block))
             .collect();
+        std::array::from_fn(|j| {
+            let own = |z: &Vec<[Complex<f64>; N]>| z.iter().map(|v| v[j]).collect();
+            let dt = block as f64 / fs as f64;
+            Near::of(zs.iter().map(own).collect(), dt, f0s[j])
+        })
+    }
+
+    /// The sound near `f0` from its [`baseband`] in each stretch, in blocks
+    /// of `dt` seconds.
+    fn of(zs: Vec<Vec<Complex<f64>>>, dt: f64, f0: u32) -> Option<Near> {
         let longest = zs.iter().map(Vec::len).max()?;
-        let dt = block as f64 / fs as f64;
         let step = 0.25 / (longest as f64 * dt);
         let m = (f0 as f64 * SEARCH_PPM * 1e-6 / step).ceil() as i64;
         // The grid's powers: its step is that of an FFT over four times the
@@ -398,9 +423,10 @@ impl Near {
 /// A line's lead, dB ([`MIN_LEAD_DB`]): the height `db` of the one at
 /// `f0`, less the highest of the sound beside it.
 fn lead_db(parts: &[&[f32]], fs: u32, f0: u32, db: f64) -> f64 {
-    let beside = BESIDE_HZ
+    let places = BESIDE_HZ.map(|d| f0.saturating_add_signed(d));
+    let beside = Near::read(parts, fs, places)
         .iter()
-        .filter_map(|&d| Near::read(parts, fs, f0.saturating_add_signed(d)))
+        .flatten()
         .map(|n| n.top_db)
         .fold(f64::NEG_INFINITY, f64::max);
     db - beside
@@ -454,11 +480,13 @@ pub fn measure_parts(parts: &[&[f32]], fs: u32) -> Option<UsbClock> {
         return None;
     }
     // Below 2 kHz sampling no line fits under the Nyquist limit.
-    let top = HIGHEST_HZ.min((fs / 2).saturating_sub(1000));
+    let top = (fs / 2).saturating_sub(1000);
     // Each line's f0, ppm and height.
-    let mut lines: Vec<(u32, f64, f64)> = (LOWEST_HZ..=top)
-        .step_by(1000)
-        .filter_map(|f0| Near::read(&read, fs, f0)?.line().map(|(p, db)| (f0, p, db)))
+    let mut lines: Vec<(u32, f64, f64)> = LINES_HZ
+        .into_iter()
+        .zip(Near::read(&read, fs, LINES_HZ))
+        .filter(|&(f0, _)| f0 <= top)
+        .filter_map(|(f0, near)| near?.line().map(|(p, db)| (f0, p, db)))
         .filter(|&(_, _, db)| db >= MIN_SNR_DB)
         .collect();
     if lines.len() < 2 {
@@ -802,6 +830,32 @@ mod tests {
         let fs = 48000u32;
         assert_eq!(measure(&noise(fs as usize * 40, 3), fs), None);
         assert_eq!(measure(&noise(fs as usize * 5, 3), fs), None);
+    }
+
+    /// Places read together in one pass over the sound (#4476) are each the
+    /// sound read there alone, to the last bit, at a sampling rate whose
+    /// blocks hold whole rounds of the phases and at one whose don't.
+    #[test]
+    fn places_read_together_are_the_same_as_alone() {
+        let bits = |n: &Near| {
+            let zs = n.zs.iter().flatten();
+            let zs: Vec<_> = zs.map(|z| (z.re.to_bits(), z.im.to_bits())).collect();
+            (n.f0, zs, n.peak, n.top_db.to_bits())
+        };
+        for fs in [48000u32, 44100] {
+            let x = noise(fs as usize * 10, 5);
+            let parts = x.split_at(fs as usize * 4 + 7);
+            let parts = [parts.0, parts.1];
+            let places = BESIDE_HZ.map(|d| 5000u32.saturating_add_signed(d));
+            for (f0, near) in places.into_iter().zip(Near::read(&parts, fs, places)) {
+                let [alone] = Near::read(&parts, fs, [f0]);
+                assert_eq!(
+                    near.as_ref().map(bits).expect("sound"),
+                    alone.as_ref().map(bits).expect("sound"),
+                    "{f0} Hz at {fs} Hz"
+                );
+            }
+        }
     }
 
     /// A live reading measures at each length of LIVE_READS_S the lines a
