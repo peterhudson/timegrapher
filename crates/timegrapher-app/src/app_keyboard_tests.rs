@@ -582,6 +582,9 @@ fn a_cards_note_leaves_the_keyboard_on_its_control() {
             for b in sound.chunks(960) {
                 live.push(b);
             }
+            // The note comes with the read of all of it, not of what a read
+            // in the background had reached.
+            live.read_as_file_now();
             for _ in 0..3 {
                 keys.frame(vec![]);
             }
