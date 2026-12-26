@@ -2322,6 +2322,70 @@ fn a_lift_picked_is_not_written_to_a_take_that_cant_be_saved_into() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A recording in the Watches folder that no session file lists can't keep
+/// a pick: each one is said to be for now only, also once the sound is read
+/// again for it, and the session file of the take beside it, which isn't
+/// its own, stays as it was (#4510).
+#[test]
+fn a_pick_on_a_recording_no_session_file_lists_is_for_now_only() {
+    let json = r#"{"watch": "", "lift_deg": 48.0, "bph": 18000}"#;
+    let other = "lift = 50.0\n\n[[recording]]\nfile = \"other.wav\"\nposition = \"DU\"\n";
+    for (name, record, listed) in [
+        ("bare", None, None),
+        ("recorded", Some(json), None),
+        ("beside", None, Some(other)),
+    ] {
+        let (mut app, base) = two(&format!("pick-unlisted-{name}"));
+        let take = base.join("Timegrapher Data/Unsorted/takes/old one");
+        drop(super::tests::opened_recording(&take, "one.wav", 10.0));
+        if let Some(json) = record {
+            std::fs::write(take.join("session.json"), json).unwrap();
+        }
+        let mut path = take.clone();
+        if let Some(toml) = listed {
+            std::fs::copy(take.join("one.wav"), take.join("other.wav")).unwrap();
+            std::fs::write(take.join("session.toml"), toml).unwrap();
+            path = take.join("one.wav");
+        }
+        app.scan_library();
+        let settle = |app: &mut TimegrapherApp| {
+            while app.bench.recording.batch.is_some() {
+                app.poll();
+            }
+        };
+        let open = |app: &mut TimegrapherApp| {
+            app.new_session();
+            app.open_recording(&path, false);
+            settle(app);
+            assert_eq!(app.take_on_show(), Some(path.clone()), "{name}");
+            let t = &app.bench.take;
+            (t.bph, t.calibre.clone(), t.lift_deg)
+        };
+        let was = open(&mut app);
+        let picks: [(&str, fn(&mut TimegrapherApp)); 3] = [
+            ("lift angle", |a| a.pick_lift(44.0)),
+            ("beat rate", |a| a.pick_bph(Some(28_800))),
+            ("calibre", |a| a.pick_calibre("Unitas 6497-2".into())),
+        ];
+        for (what, pick) in picks {
+            app.message = None;
+            pick(&mut app);
+            settle(&mut app);
+            let said = app.message.as_ref().map_or("", |(m, _)| m);
+            let want = format!(
+                "Couldn't save the {what} to the take: no session.toml lists it, so the pick \
+                 is for now only."
+            );
+            assert!(said.starts_with(&want), "{name}: {said}");
+        }
+        assert_eq!(app.bench.take.lift_deg, 44.0, "{name}: on show meanwhile");
+        let now = std::fs::read_to_string(take.join("session.toml")).ok();
+        assert_eq!(now.as_deref(), listed, "{name}");
+        assert_eq!(open(&mut app), was, "{name}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 /// A take opened from the Watches folder keeps a beat rate, Auto and a
 /// calibre picked on the Calibre card, as it does a lift angle: it opens
 /// with them again and its row reads with them (Walter 303, #4225). One

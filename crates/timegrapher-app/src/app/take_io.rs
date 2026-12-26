@@ -917,14 +917,19 @@ impl TimegrapherApp {
 
     /// `pick` written to the take that keeps it, so it reopens and its row
     /// reads with it, and to the other takes of its session, whose tabs
-    /// follow it.
+    /// follow it. One no session file lists opens without that file, which
+    /// is another recording's or missing, so it is said not to be kept
+    /// (#4510).
     pub(super) fn keep_pick_in_take(&mut self, what: &str, pick: library::TakePick) {
         let Some(take) = self.keeps_picks() else {
             return;
         };
         let kept = match (self.only_reads(&take), take_dir(&take)) {
             (Some(why), _) => Err(why),
-            (None, Some(dir)) => library::keep_take_pick(dir, &pick, &self.cal.user),
+            (None, Some(dir)) => read_manifest(&take).and_then(|m| match m {
+                Some(_) => library::keep_take_pick(dir, &pick, &self.cal.user),
+                None => Err("no session.toml lists it, so the pick is for now only.".into()),
+            }),
             (None, None) => return,
         };
         match kept {
