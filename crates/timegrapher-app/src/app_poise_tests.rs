@@ -1425,15 +1425,16 @@ fn a_poise_test_reads_the_same_live_as_reopened_on_main() {
     app.bench.session.set_settle_s(settle);
     app.bench.session.set_state(session::State::Listening);
     let ctx = egui::Context::default();
-    let mut k = 0u64;
+    // Stamped as it comes, as a microphone's: with old times, a frame that ran
+    // out of its time counted the sound as years late, and Next waited for it.
+    let (t0, mut k) = (std::time::SystemTime::now(), 0u64);
     for s in audio.samples.chunks(48_000) {
         // The 20 ms blocks a microphone sends, taken as listening takes
         // them (saved, read, settling and stretches as the app goes).
         for b in s.chunks(960) {
             tx.send(Event::Audio(timegrapher_core::capture::Block {
                 samples: b.to_vec(),
-                at: std::time::UNIX_EPOCH
-                    + std::time::Duration::from_millis(1_700_000_000_000 + 20 * k),
+                at: t0 + std::time::Duration::from_millis(20 * k),
             }))
             .unwrap();
             k += 1;
