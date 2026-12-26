@@ -519,34 +519,49 @@ const KEY_THIN_W: f32 = 22.0;
 /// The gap between key entries, points.
 const KEY_GAP: f32 = 14.0;
 
-/// How many lines the key row takes at the pane's width: never cut, it
-/// wraps between entries.
-fn key_lines(ui: &egui::Ui, entries: &[Entry]) -> f32 {
+/// How wide each key entry is, its marker and its words together, points.
+fn key_widths(ui: &egui::Ui, entries: &[Entry]) -> Vec<f32> {
     let font = egui::TextStyle::Small.resolve(ui.style());
-    let widths: Vec<f32> = entries
+    entries
         .iter()
         .map(|e| {
             let t = e.text().to_string();
             let w = ui.fonts_mut(|f| f.layout_no_wrap(t, font.clone(), Color32::WHITE).size().x);
             e.mark_w() + ui.spacing().item_spacing.x + w
         })
-        .collect();
-    lines_for(&widths, KEY_GAP, ui.available_width()) as f32
+        .collect()
 }
 
-/// How many lines entries `widths` wide take in `room`, `gap` between
-/// them on a line, each whole on one line.
+/// The room for a line of the key, points: the pane's width less one, for
+/// what egui's rounding of each entry's place adds up to along a line.
+fn key_room(ui: &egui::Ui) -> f32 {
+    ui.available_width() - 1.0
+}
+
+/// How many lines the key row takes at the pane's width: never cut, it
+/// wraps between entries.
+fn key_lines(ui: &egui::Ui, entries: &[Entry]) -> f32 {
+    lines_for(&key_widths(ui, entries), KEY_GAP, key_room(ui)) as f32
+}
+
+/// How many lines entries `widths` wide take in `room` ([`line_starts`]).
 fn lines_for(widths: &[f32], gap: f32, room: f32) -> usize {
-    let mut lines = 1;
+    let starts = line_starts(widths, gap, room);
+    1 + starts.into_iter().filter(|&s| s).count()
+}
+
+/// Whether each of the entries `widths` wide starts a new line in `room`,
+/// `gap` between them on a line, each whole on one line.
+fn line_starts(widths: &[f32], gap: f32, room: f32) -> Vec<bool> {
     let mut x = 0.0;
-    for &w in widths {
-        if x > 0.0 && x + gap + w > room {
-            lines += 1;
-            x = 0.0;
-        }
-        x += if x > 0.0 { gap + w } else { w };
-    }
-    lines
+    widths
+        .iter()
+        .map(|&w| {
+            let new = x > 0.0 && x + gap + w > room;
+            x = if new || x == 0.0 { w } else { x + gap + w };
+            new
+        })
+        .collect()
 }
 
 /// The key row: each position's marker in its colour, then its name in
@@ -554,6 +569,20 @@ fn lines_for(widths: &[f32], gap: f32, room: f32) -> usize {
 /// with what a faded dot is, and the dots off the plot; wrapping between
 /// entries.
 fn key(ui: &mut egui::Ui, entries: &[Entry]) {
+    let starts = line_starts(&key_widths(ui, entries), KEY_GAP, key_room(ui));
+    // A row for each line: one row left to wrap breaks a name at its
+    // space (#4340).
+    let mut from = 0;
+    for to in 1..=entries.len() {
+        if starts.get(to).copied().unwrap_or(true) {
+            key_line(ui, &entries[from..to]);
+            from = to;
+        }
+    }
+}
+
+/// One line of the key row.
+fn key_line(ui: &mut egui::Ui, entries: &[Entry]) {
     let pal = theme::pal(ui);
     ui.horizontal_wrapped(|ui| {
         for (k, e) in entries.iter().enumerate() {
