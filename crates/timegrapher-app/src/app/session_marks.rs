@@ -127,13 +127,13 @@ pub(super) fn save_marks_to_take(
         }
     }
     let opened = Listed::of(&m, &entries, layout.as_ref().map(|l| l.1.as_slice()));
-    let files = layout.map(|l| l.0);
     let marks = Marks {
         listed: &listed,
         one_file: &one_file,
         masked,
         dir: &dir,
-        files: files.as_deref(),
+        layout: layout.as_ref(),
+        entries: &entries,
         opened,
     };
     let changed = match doc.get_mut("recording") {
@@ -202,6 +202,14 @@ fn not_kept(
     })
 }
 
+/// Where on the strip the files are that an entry is for.
+fn listed_parts(files: &[FilePart], windows: &[EntryWindow]) -> Vec<(f64, f64)> {
+    (windows.iter())
+        .flat_map(|w| &files[w.parts.clone()])
+        .map(|f| (f.offset_s, f.offset_s + f.duration_s))
+        .collect()
+}
+
 /// What [`save_marks_to_take`] puts in a session file's entries.
 struct Marks<'a> {
     /// Whether an entry is one for the take's file.
@@ -213,7 +221,8 @@ struct Marks<'a> {
     /// strip when it has several: an entry for one of them keeps the masks
     /// over it, in seconds into it (#1154).
     dir: &'a Path,
-    files: Option<&'a [FilePart]>,
+    layout: Option<&'a (Vec<FilePart>, Vec<EntryWindow>)>,
+    entries: &'a [RecordingEntry],
     /// The entries for the take's file as they were.
     opened: Listed,
 }
@@ -244,23 +253,52 @@ impl Marks<'_> {
     }
 
     /// The masks an entry naming `file` keeps: for one file of a folder
-    /// take, those over it, cut at its ends and in seconds into it; else
-    /// every mask, in the strip's seconds.
+    /// take, those over it, cut at its ends and in seconds into it, with
+    /// those it had [`Self::past_its_end`]; else every mask, in the strip's
+    /// seconds.
     fn masked_in(&self, file: &str) -> Vec<[f64; 2]> {
         let named = self.dir.join(file);
         let at = self
-            .files
-            .and_then(|f| Some((f, f.iter().position(|p| same(&p.path, &named))?)));
-        match at {
-            Some((files, i)) => self
-                .masked
-                .iter()
-                .flat_map(|m| in_files(files, m[0], m[1]))
-                .filter(|&(j, _, _)| j == i)
-                .map(|(_, a, b)| [a, b])
-                .collect(),
-            None => self.masked.to_vec(),
+            .layout
+            .and_then(|(f, w)| Some((f, w, f.iter().position(|p| same(&p.path, &named))?)));
+        let Some((files, windows, i)) = at else {
+            return self.masked.to_vec();
+        };
+        let mut own: Vec<[f64; 2]> = (self.masked.iter())
+            .flat_map(|m| in_files(files, m[0], m[1]))
+            .filter(|&(j, _, _)| j == i)
+            .map(|(_, a, b)| [a, b])
+            .collect();
+        let past = self.past_its_end(file, &files[i], &listed_parts(files, windows));
+        if past.is_empty() {
+            return own;
         }
+        own.extend(past);
+        let own = timegrapher_core::session::masked_spans(&own);
+        own.into_iter().map(|(a, b)| [a, b]).collect()
+    }
+
+    /// What the entries naming `file`, at `at` on the strip, already mask
+    /// past its end where no `listed` file is, and still shows masked: kept
+    /// as it was, never dropped by a save of something else (#4575).
+    fn past_its_end(&self, file: &str, at: &FilePart, listed: &[(f64, f64)]) -> Vec<[f64; 2]> {
+        let (from, to) = (at.offset_s, at.offset_s + at.duration_s);
+        let shown: Vec<(f64, f64)> = self.masked.iter().map(|m| (m[0], m[1])).collect();
+        let mut out = Vec::new();
+        for m in (self.entries.iter().filter(|e| e.file == file)).flat_map(|e| &e.masked) {
+            let was = ((m[0] + from).max(to), m[1] + from);
+            if was.0 >= was.1 {
+                continue;
+            }
+            let brought_back = without(&[was], &shown);
+            for (a, b) in without(&without(&[was], &brought_back), listed) {
+                // Its own ends as the file has them, not rounded again.
+                let a = if a == m[0] + from { m[0] } else { a - from };
+                let b = if b == m[1] + from { m[1] } else { b - from };
+                out.push([a, b]);
+            }
+        }
+        out
     }
 
     /// The marks in `[[recording]]` tables; how many entries they changed.

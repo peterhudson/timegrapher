@@ -624,3 +624,37 @@ fn marks_over_a_file_not_listed_are_refused() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// A mask an entry already has past its file's end, over a file not listed,
+/// as earlier versions saved it, blocks no save and is kept as it was, until
+/// it is brought back (#4575).
+#[test]
+fn a_mask_already_past_its_files_end_is_kept_as_it_was() {
+    let listed = [("a.wav", "DU"), ("b.wav", "DD")];
+    for (n, there) in [
+        (1, &["a.wav", "c.wav"][..]),
+        (2, &["a.wav", "b.wav", "c.wav"]),
+    ] {
+        let dir = folder_of("past", &listed[..n], there);
+        // On the last file listed: in it, over its end, and past it.
+        let old = "masked = [[2.0, 3.5], [9.5, 11.7], [14.1, 15.2]]\n";
+        let file = dir.join(MANIFEST);
+        let was = std::fs::read_to_string(&file).unwrap() + old;
+        std::fs::write(&file, &was).unwrap();
+        let save = |masks: &[(f64, f64)]| {
+            let masks: Vec<[f64; 2]> = masks.iter().map(|m| [m.0, m.1]).collect();
+            save_marks_to_take(&dir, &masks, None, &[]).unwrap();
+            own_masks(&dir).pop().unwrap()
+        };
+        let mut shown = marks_in(&dir).unwrap().masks;
+        let kept = save(&shown);
+        assert_eq!(kept, [[2.0, 3.5], [9.5, 11.7], [14.1, 15.2]]);
+        assert_eq!(marks_in(&dir).unwrap().masks, shown);
+        // Another added, and that one's last part brought back.
+        let from = 10.0 * (n - 1) as f64;
+        shown.pop();
+        shown.insert(1, (from + 5.0, from + 6.0));
+        assert_eq!(save(&shown), [[2.0, 3.5], [5.0, 6.0], [9.5, 11.7]]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -2818,7 +2818,8 @@ a session file that doesn't list what was opened. In a folder of several
 sound files each mask goes to the file it is over, in that file's seconds.
 A mask added over a file the session file doesn't list is refused, naming
 it: so is one over a FLAC read in place of a listed WAV that is still there
-too, as the two may be different recordings (#4575). Report a Problem sends
+too, as the two may be different recordings (#4575). One the file already
+has there stays as it is until it is brought back. Report a Problem sends
 the masked stretches with its details. While Mask is on, dragging along
 the strip masks instead of sliding the trace. Mask turns off, and nothing
 is masked, when a new take, New Session or another recording starts.
