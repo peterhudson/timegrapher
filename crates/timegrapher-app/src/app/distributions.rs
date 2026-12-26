@@ -944,6 +944,7 @@ impl RateTwoS {
 
 #[cfg(test)]
 mod source_tests {
+    use super::super::tests::hear_all;
     use super::*;
 
     /// Up a short plot, the share labels thin to 1%, 50% and 99%, each
@@ -1434,10 +1435,7 @@ mod source_tests {
             generate(&cfg, |_| 280.0, |_| 0.0).samples
         };
         let audio = [side(0.8), side(-0.8)].concat();
-        let live = app.bench.recording.live.as_mut().unwrap();
-        for b in audio.chunks(960) {
-            live.push(b);
-        }
+        hear_all(app.bench.recording.live.as_mut().unwrap(), &audio);
         app.refresh_trend();
         app.bench.panes_view.dist_series = [false, false, true];
         app.bench.panes_view.hist_readings = false;
@@ -1611,6 +1609,7 @@ mod source_tests {
 
 #[cfg(test)]
 mod plot_cache_tests {
+    use super::super::tests::hear_all;
     use super::*;
 
     /// One frame of `reading`'s distribution on an 800 × 400 panel: the
@@ -1933,10 +1932,7 @@ mod plot_cache_tests {
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
         app.reset_session(48_000, "syn".into());
         let push = |app: &mut TimegrapherApp, s: &[f32]| {
-            let live = app.bench.recording.live.as_mut().unwrap();
-            for b in s.chunks(960) {
-                live.push(b);
-            }
+            hear_all(app.bench.recording.live.as_mut().unwrap(), s);
         };
         push(&mut app, first);
         app.bench.panes_view.hist_readings = false;
@@ -2046,7 +2042,7 @@ mod plot_cache_tests {
 
 #[cfg(test)]
 mod wait_tests {
-    use super::super::tests::{self, painted_text, screen, synthetic, themed};
+    use super::super::tests::{self, hear_all, painted_text, screen, synthetic, themed};
     use super::*;
 
     /// The Distributions pane, with too few readings, says the cards' wait
@@ -2058,9 +2054,7 @@ mod wait_tests {
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
         app.reset_session(48000, "quiet".into());
         let live = app.bench.recording.live.as_mut().unwrap();
-        for b in vec![0.0_f32; 48_000 * 15].chunks(960) {
-            live.push(b);
-        }
+        hear_all(live, &vec![0.0_f32; 48_000 * 15]);
         app.update_dist_readings(None);
         let (title, _) = app.cards_unheard().expect("the cards wait");
         assert_eq!(title, "No Beats Heard");

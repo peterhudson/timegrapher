@@ -167,9 +167,7 @@ pub(super) fn append_save_test_second(app: &mut TimegrapherApp, at: u64) {
         .unwrap()
         .write(&block)
         .unwrap();
-    for samples in block.samples.chunks(960) {
-        app.bench.recording.live.as_mut().unwrap().push(samples);
-    }
+    hear_all(app.bench.recording.live.as_mut().unwrap(), &block.samples);
 }
 
 // Replay supplies a real Capture without opening hardware. Its tiny file

@@ -8,7 +8,7 @@ use super::*;
 use crate::app::stand_row::tests::sim_stand;
 use crate::app::stand_turn::tests::OPENER;
 use crate::app::stand_turn::Drive;
-use crate::app::tests::{queued_capture, screen, synthetic, themed};
+use crate::app::tests::{hear_all, queued_capture, screen, synthetic, themed};
 use crate::settings::Station;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -409,10 +409,7 @@ pub(in crate::app) fn hear(app: &mut TimegrapherApp, s: usize) {
             ..Default::default()
         };
         let audio = generate(&cfg, |_| 280.0, |_| 0.0);
-        let live = app.bench.recording.live.as_mut().unwrap();
-        for b in audio.samples.chunks(960) {
-            live.push(b);
-        }
+        hear_all(app.bench.recording.live.as_mut().unwrap(), &audio.samples);
     }
     app.e_stop_if_pressed();
 }

@@ -405,10 +405,7 @@ fn a_drifting_watchs_line_and_chip_give_one_number() {
         ..Default::default()
     };
     let audio = generate(&cfg, |_| 280.0, |t| -10.0 * t);
-    let live = app.bench.recording.live.as_mut().unwrap();
-    for b in audio.samples.chunks(960) {
-        live.push(b);
-    }
+    hear_all(app.bench.recording.live.as_mut().unwrap(), &audio.samples);
     app.poll();
     app.refresh_trend();
     let base = std::env::temp_dir().join(format!("tg-drifting-line-{}", std::process::id()));

@@ -2,7 +2,7 @@
 //! line's menu, picking a watch over a take, and the card's fields.
 
 use super::readouts::take_limits;
-use super::tests::{painted_text, screen, synthetic, themed};
+use super::tests::{hear_all, painted_text, screen, synthetic, themed};
 use super::*;
 use timegrapher_core::synth::{generate, SynthConfig};
 
@@ -873,10 +873,7 @@ fn picking_on_the_watch_line_over_a_take_shows_the_watch_picked() {
             |_| 280.0,
             |_| 0.0,
         );
-        let live = app.bench.recording.live.as_mut().unwrap();
-        for b in audio.samples.chunks(960) {
-            live.push(b);
-        }
+        hear_all(app.bench.recording.live.as_mut().unwrap(), &audio.samples);
         assert!(app.bench.recording.live.is_some() && !app.running());
     };
     on_show(&mut app);
@@ -1411,10 +1408,7 @@ fn noisy_app() -> TimegrapherApp {
             (seed >> 8) as f32 / (1 << 24) as f32 * 0.02 - 0.01
         })
         .collect();
-    let live = noise.bench.recording.live.as_mut().unwrap();
-    for b in hiss.chunks(960) {
-        live.push(b);
-    }
+    hear_all(noise.bench.recording.live.as_mut().unwrap(), &hiss);
     noise.poll();
     assert!(noise.reading().is_some_and(|r| !r.watch_heard));
     noise
@@ -2092,10 +2086,7 @@ fn the_title_menu_takes_the_rates_by_the_rows_room() {
         |_| 280.0,
         |_| 0.0,
     );
-    let live = app.bench.recording.live.as_mut().unwrap();
-    for b in audio.samples.chunks(960) {
-        live.push(b);
-    }
+    hear_all(app.bench.recording.live.as_mut().unwrap(), &audio.samples);
     app.poll();
     assert!(app.watch_sets_here());
     let heard = app.bph_shown(app.auto_rate());

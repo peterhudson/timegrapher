@@ -3,7 +3,7 @@
 //! why a position has no figures (#2348, #2835, #2844).
 
 use super::poise_tests::draw;
-use super::tests::{reopened, themed};
+use super::tests::{hear_all, reopened, themed};
 use super::*;
 use timegrapher_core::measure::Caveat;
 use timegrapher_core::session::{BeatErrorSource, Position as P};
@@ -554,10 +554,7 @@ fn stopped_in(
             at,
         })
         .unwrap();
-        let live = app.bench.recording.live.as_mut().unwrap();
-        for b in samples.chunks(960) {
-            live.push(b);
-        }
+        hear_all(app.bench.recording.live.as_mut().unwrap(), samples);
         if i + 1 == 15 {
             marked(&mut test);
         }

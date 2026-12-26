@@ -208,6 +208,7 @@ fn every_pane_is_whole_during_a_take() {
             .collect();
         live.push(&block);
     }
+    live.read_as_file_now();
     quiet.poll();
     assert!(quiet.no_watch_yet());
 
@@ -225,6 +226,7 @@ fn every_pane_is_whole_during_a_take() {
     let live = ticking.bench.recording.live.as_mut().unwrap();
     for b in audio.samples.chunks(960) {
         if live.push(b) {
+            live.read_as_file_now();
             let r = live.reading(ticking.bench.take.average_s);
             ticking
                 .bench
@@ -435,6 +437,7 @@ fn every_toolbar_keeps_to_one_row_and_folds_only_when_narrow() {
     let live = app.bench.recording.live.as_mut().unwrap();
     for b in audio.samples.chunks(960) {
         if live.push(b) {
+            live.read_as_file_now();
             let r = live.reading(app.bench.take.average_s);
             app.bench.results.trend.push(TrendPoint::of(r.time_s, &r));
         }
@@ -1337,6 +1340,7 @@ fn ticking(seconds: f64) -> TimegrapherApp {
     let live = app.bench.recording.live.as_mut().unwrap();
     for b in audio.samples.chunks(960) {
         if live.push(b) {
+            live.read_as_file_now();
             let r = live.reading(app.bench.take.average_s);
             app.bench.results.trend.push(TrendPoint::of(r.time_s, &r));
         }
