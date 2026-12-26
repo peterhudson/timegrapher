@@ -779,8 +779,7 @@ pub(super) fn around(
 /// and no further from it than `reach`.
 pub(super) fn dot_at(runs: &[Vec<[f64; 2]>], x: f64, reach: f64) -> Option<f64> {
     let alone = runs.iter().filter(|r| r.len() == 1).map(|r| r[0][0]);
-    let off = |t: &f64| (t - x).abs();
-    (alone.filter(|t| off(t) <= reach)).min_by(|a, b| off(a).total_cmp(&off(b)))
+    nearest_within(alone.map(|t| (t, t)), x, reach)
 }
 
 /// Each of `lines`' values at `x` for a chart's lane, written as its

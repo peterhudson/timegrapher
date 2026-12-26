@@ -2689,7 +2689,7 @@ fn value_at(points: &[[f64; 2]], x: f64) -> Option<f64> {
 /// Which point is nearest `x` in points sorted by x: none in a gap in the
 /// line ([`strip::gap_before`]), or further past either end than the step
 /// beside it.
-pub(crate) fn nearest_at(points: &[[f64; 2]], x: f64) -> Option<usize> {
+fn nearest_at(points: &[[f64; 2]], x: f64) -> Option<usize> {
     let n = points.len();
     let i = points.partition_point(|p| p[0] < x);
     let step = |j: usize| points[j][0] - points[j - 1][0];
@@ -2703,6 +2703,19 @@ pub(crate) fn nearest_at(points: &[[f64; 2]], x: f64) -> Option<usize> {
         _ => i,
     };
     Some(near).filter(|&i| points[i][1].is_finite())
+}
+
+/// Which of `items`, each at its time, is nearest `x` and no further from
+/// it than `reach`.
+pub(crate) fn nearest_within<T>(
+    items: impl Iterator<Item = (f64, T)>,
+    x: f64,
+    reach: f64,
+) -> Option<T> {
+    let items = items.map(|(t, item)| ((t - x).abs(), item));
+    let near = items.filter(|(off, _)| *off <= reach);
+    near.min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, item)| item)
 }
 
 /// The position a recording's file or folder name carries, as a word of

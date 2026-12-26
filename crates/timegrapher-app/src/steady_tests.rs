@@ -2468,6 +2468,86 @@ fn the_readings_readout_says_whose_time_it_is() {
     assert_eq!(readout_time(3725.0, None), "1:02:05");
 }
 
+/// A reading alone between two masks as long as each other: the pointer on
+/// its dot reads it on Readings Over Time, and in either mask reads nothing,
+/// where it read the nearest reading all through both (#4478).
+#[test]
+fn readings_over_time_reads_nothing_in_a_mask() {
+    // Fifteen minutes, a reading 10 pt long: read over its own time.
+    reads_alone_and_not_beside(900, &[0.0, 1.4, 4.5], &[10.0, 20.0, 50.0, 90.0]);
+    // Three hours, a reading under a point long: read over its dot.
+    reads_alone_and_not_beside(10_800, &[0.0, 1.0], &[3.0, 4.0]);
+}
+
+/// A take of `take_s` with a reading alone between two masks reads it with
+/// the pointer each of `on` pt to either side of its dot, and nothing at
+/// each of `beside`.
+fn reads_alone_and_not_beside(take_s: i64, on: &[f32], beside: &[f32]) {
+    let beat = |index: i64| timegrapher_core::beats::Beat {
+        index,
+        time: index as f64 * 0.125,
+        quality: 1.0,
+    };
+    let log = BeatLog {
+        duration_s: take_s as f64,
+        beats: (0..take_s * 8).map(beat).collect(),
+        clipped_beats: Vec::new(),
+        jumps: Vec::new(),
+        ..context_log()
+    };
+    let mut live = LiveAnalyzer::from_log(log, LiveConfig::default());
+    live.set_masked(&[(300.0, 400.0), (410.0, 510.0)]);
+    let s = compute(&log_of(&live).expect("log"), None);
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let pass = |at: egui::Pos2| {
+        let mut out = egui::FullOutput::default();
+        for _ in 0..3 {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1000.0, 400.0));
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events: vec![egui::Event::PointerMoved(at)],
+                ..Default::default()
+            };
+            out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let rate = [true, false, false];
+                    draw(ui, Some(&s), "", View::Readings, &rate, Opts::default());
+                });
+            });
+        }
+        out.shapes
+    };
+    let mut dots: Vec<egui::Pos2> = (pass(egui::pos2(1.0, 1.0)).iter())
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Circle(d) if d.radius == READING_R => Some(d.center),
+            _ => None,
+        })
+        .collect();
+    dots.sort_by(|a, b| a.x.total_cmp(&b.x));
+    let steps: Vec<f32> = dots.windows(2).map(|w| w[1].x - w[0].x).collect();
+    let step = steps[0];
+    let long = |i: usize| steps[i] > 5.0 * step;
+    let alone = (1..steps.len()).find(|&i| long(i - 1) && long(i));
+    let alone = alone.unwrap_or_else(|| panic!("no dot alone: {steps:?}"));
+    let figures = |at: egui::Pos2| {
+        let texts = pass(at).into_iter().filter_map(|c| match c.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+            _ => None,
+        });
+        texts.filter(|t| t.ends_with(" s/d")).count()
+    };
+    let none = figures(egui::pos2(1.0, 1.0));
+    let read = |i: usize, off: f32| figures(dots[i] + Vec2::new(off, 0.0)) > none;
+    for (offs, reads) in [(on, true), (beside, false)] {
+        for off in offs.iter().flat_map(|&o| [o, -o]) {
+            assert_eq!(read(alone, off), reads, "{off} from it");
+        }
+    }
+    // Between two readings with none missing, the nearer is read.
+    assert!(read(0, 0.48 * step) && read(0, 0.52 * step));
+}
+
 /// While Info is drawn over the rows, a row's readout stops at Info's
 /// left edge; with Info shut or beside the rows the row's own edge is
 /// the limit (#1580).
