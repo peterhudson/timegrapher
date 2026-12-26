@@ -25,9 +25,8 @@ pub fn click_apart(ctx: &egui::Context, raw: &mut egui::RawInput) {
     events.append(&mut raw.events);
     raw.events = events;
     let in_hand = ctx.memory(|m| m.focused());
-    if !in_hand.is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some())
-        || crate::app::e_stop::esc_in(raw)
-    {
+    let field = in_hand.and_then(|id| egui::TextEdit::load_state(ctx, id));
+    if field.is_none() || crate::app::e_stop::esc_in(raw) {
         return;
     }
     let button = |e: &Event| matches!(e, Event::PointerButton { .. });
