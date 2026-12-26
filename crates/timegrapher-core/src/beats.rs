@@ -394,9 +394,17 @@ fn track_slides(
 ) -> (Vec<Found>, Option<f32>, Option<Line>) {
     let n = x.len();
     let start_span = (beat * fs * 1.5) as usize;
-    let Some((first, _)) = argmax(x, 0, start_span) else {
+    let Some((mut first, v)) = argmax(x, 0, start_span) else {
         return (Vec::new(), level, None);
     };
+    // With one side silent that span can hold noise alone, and a track
+    // started on it follows the noise for seconds (#4228): where the beat
+    // after it stands twice as high, the track starts where that beat has
+    // the first one.
+    let next = argmax(x, start_span, (beat * fs * 2.5) as usize);
+    if let Some((at, _)) = next.filter(|&(_, w)| w > 2.0 * v) {
+        first = (at as f64 % (beat * fs)) as usize;
+    }
     // Found peaks with the number of the beat each one is, and whether
     // later beats may be predicted from it (not from one found by the beat
     // window, which may be a knock's tail where the track was already off).
@@ -1041,8 +1049,8 @@ fn typical_peak(beats: &[Beat], beat: f64, locked: bool) -> f32 {
 /// A read's `peaks` (each its time and its height first) as beats, `beat`
 /// seconds apart, their quality still their height: each numbered on
 /// ([`beats_on`]) from the last good one, over [`JUMP_QUALITY`] of the
-/// median height, where that is within [`COUNT_LOOK`] peaks and the peak
-/// runs on its count ([`ON_COUNT_BEATS`]), else from the peak before.
+/// median height, where that is within [`COUNT_LOOK`] peaks, else from the
+/// peak before.
 /// Counted from peak to peak, a few of noise in the place of a side not
 /// heard, each a little late, put the side still heard one beat on
 /// (#4228). A peak of noise left with no number of its own is let go.
@@ -1058,9 +1066,7 @@ fn numbered_peaks(peaks: &mut Vec<Found>, beat: f64) -> Vec<Beat> {
             quality: p.1,
         };
         let good = beats.iter().rev().take(COUNT_LOOK).find(|b| is_good(b));
-        let on_count = |from: &&Beat| count_on(p.0, Some(from), beat).1.abs() <= ON_COUNT_BEATS;
-        let from = good.filter(on_count).or(beats.last());
-        new.index = count_on(p.0, from, beat).0;
+        new.index = count_on(p.0, good.or(beats.last()), beat).0;
         while (beats.last()).is_some_and(|b| is_good(&new) && !is_good(b) && b.index >= new.index) {
             beats.pop();
             kept.pop();
@@ -3283,6 +3289,32 @@ mod tests {
             anchor_of(&local[..2], 0.0, 9.95, 11.0, Some(&last), beat),
             None
         );
+    }
+
+    /// A read that opens on the silent side of a watch heard on one side
+    /// only, with noise a beat apart between its beats, is tracked on the
+    /// watch, not on the noise (#4228).
+    #[test]
+    fn a_track_opening_on_a_silent_side_starts_on_the_watch() {
+        let mut x = vec![0.0f32; 4_000];
+        let mut peak = |at: usize, height: f32| {
+            for (d, part) in [(-2, 0.3), (-1, 0.7), (0, 1.0), (1, 0.7), (2, 0.3)] {
+                x[at.checked_add_signed(d).unwrap()] = height * part;
+            }
+        };
+        // A beat is 100 samples: the side heard comes every 200.
+        let ticks: Vec<usize> = (170..3_900).step_by(200).collect();
+        ticks.iter().for_each(|&at| peak(at, 1.0));
+        (120..3_900).step_by(100).for_each(|at| peak(at, 0.3));
+        let (found, _) = track_peaks(&x, 1_000.0, 0.1, None, None);
+        for at in ticks {
+            assert!(
+                found
+                    .iter()
+                    .any(|f| (1_000.0 * f.0 - at as f64).abs() < 2.0),
+                "no beat found at {at}: {found:?}"
+            );
+        }
     }
 
     /// With one side silent, noise found in its place never moves the count
