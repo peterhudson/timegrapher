@@ -1091,8 +1091,8 @@ fn typical_peak(beats: &[Beat], beat: f64, locked: bool) -> f32 {
 /// A read's `peaks` (each its time and its height first) as beats, `beat`
 /// seconds apart, their quality still their height: each numbered on
 /// ([`beats_on`]) from the last good one, over [`JUMP_QUALITY`] of the
-/// median height, where that is within [`COUNT_LOOK`] peaks, else from the
-/// peak before.
+/// median height, where that is within [`COUNT_LOOK`] peaks and the peak
+/// runs on its count ([`ON_COUNT_BEATS`]), else from the peak before.
 /// Counted from peak to peak, a few of noise in the place of a side not
 /// heard, each a little late, put the side still heard one beat on
 /// (#4228). A peak of noise left with no number of its own is let go.
@@ -1108,7 +1108,9 @@ fn numbered_peaks(peaks: &mut Vec<Found>, beat: f64) -> Vec<Beat> {
             quality: p.1,
         };
         let good = beats.iter().rev().take(COUNT_LOOK).find(|b| is_good(b));
-        new.index = count_on(p.0, good.or(beats.last()), beat).0;
+        let on_count = |from: &&Beat| count_on(p.0, Some(from), beat).1.abs() <= ON_COUNT_BEATS;
+        let from = good.filter(on_count).or(beats.last());
+        new.index = count_on(p.0, from, beat).0;
         while (beats.last()).is_some_and(|b| is_good(&new) && !is_good(b) && b.index >= new.index) {
             beats.pop();
             kept.pop();
