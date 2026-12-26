@@ -256,7 +256,7 @@ fn a_position_left_out_is_named_in_the_text_and_csv() {
     }
     let named = session_with(&dir, &one, &["--position-names", "hour-down"]);
     for file in files(&named, "positions-report") {
-        assert!(file.contains(&format!("9 Down: {why}")), "{file}");
+        assert!(file.contains(&format!("3 Down: {why}")), "{file}");
     }
 
     let two = format!(

@@ -237,19 +237,20 @@ fn an_opened_tests_reasons_are_copied_and_saved() {
     let toml = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
     let toml = toml.replace("start_s = 50.0", "masked = [[54.0, 75.0]]\nstart_s = 50.0");
     std::fs::write(dir.join(MANIFEST), toml).unwrap();
-    let kept = |position: &str, rate, amplitude| guided::KeptRow {
+    let kept = |position: &str, rate, amplitude, masked: &[_]| guided::KeptRow {
         position: position.into(),
         rate_s_per_day: rate,
         amplitude_deg: amplitude,
+        masked: masked.to_vec(),
         ..Default::default()
     };
     let results = guided::FullWind {
         bph: Some(28_800),
         lift_angle_deg: Some(52.0),
         positions: vec![
-            kept("DU", Some(5.0), Some(280.0)),
-            kept("DD", None, None),
-            kept("CD", None, Some(239.0)),
+            kept("DU", Some(5.0), Some(280.0), &[]),
+            kept("DD", None, None, &[]),
+            kept("CD", None, Some(239.0), &[[54.0, 75.0]]),
         ],
         stops: [P::CH, P::CB, P::H9].map(Into::into).to_vec(),
         ..plan_run::tests::full_wind(0.0)
@@ -276,7 +277,7 @@ fn an_opened_tests_reasons_are_copied_and_saved() {
     }
     app.position_names = timegrapher_core::position_names::PositionNames::HourDown;
     for file in written(&app) {
-        assert!(file.contains("9 Down: 4 s measured"), "{file}");
+        assert!(file.contains("3 Down: 4 s measured"), "{file}");
         assert!(!file.contains("Crown Down"), "{file}");
     }
 }
