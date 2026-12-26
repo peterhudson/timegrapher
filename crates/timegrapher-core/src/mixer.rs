@@ -865,7 +865,7 @@ Simple mixer control 'Auto Gain Control',0
             "info": [ 2, "port.type", "line", "route.hw-volume", "true" ],
             "props": { "channelVolumes": [ 0.063997, 0.063997 ] } },
           { "index": 1, "direction": "Input", "device": 0,
-            "info": [ 2, "port.type", "mic", "route.hw-volume", "true" ],
+            "info": [ 3, "port.type", "mic", "route.hw-mute", "true", "route.hw-volume", "true" ],
             "props": { "channelVolumes": [ 0.021952, 0.021952 ] }, "save": false }
         ] } } }
     ]"#;
@@ -889,8 +889,8 @@ Simple mixer control 'Auto Gain Control',0
         assert_eq!(parse_routes(PW_DUMP, 1), None, "no such card");
         assert_eq!(parse_routes("", 0), None);
         let worked_out = PW_DUMP.replace(
-            "\"mic\", \"route.hw-volume\", \"true\"",
-            "\"mic\", \"route.hw-volume\", \"false\"",
+            "\"route.hw-mute\", \"true\", \"route.hw-volume\", \"true\"",
+            "\"route.hw-mute\", \"true\", \"route.hw-volume\", \"false\"",
         );
         assert_eq!(parse_routes(&worked_out, 0), None, "not the card's own");
         // A laptop's built-in microphone and headset socket on one card:
