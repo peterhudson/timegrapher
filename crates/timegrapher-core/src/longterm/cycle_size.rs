@@ -164,13 +164,6 @@ fn fitted(d: &Grid, cycles: &[CycleSines]) -> (Grid, Vec<Option<Vec<f64>>>) {
     (rest, fits)
 }
 
-/// How much of `d` the sines of `cycle` take out: the sum of their squares
-/// at its readings.
-pub(crate) fn taken_out(d: &Grid, cycle: &CycleSines) -> f64 {
-    let (rest, _) = fitted(d, std::slice::from_ref(cycle));
-    power(d.y.iter().zip(&rest.y).map(|(a, b)| a - b))
-}
-
 /// The sum of the squares of the finite of `v`.
 fn power(v: impl Iterator<Item = f64>) -> f64 {
     v.filter(|x| x.is_finite()).map(|x| x * x).sum()

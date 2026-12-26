@@ -47,43 +47,17 @@ fn sines_of(period: f64, d: &Grid, wheels: &[Wheel]) -> CycleSines {
     }
 }
 
-/// [`sines_of`] a cycle folded at `period`, at the period within a
-/// resolution of it where together they take the most out of the readings
-/// `d`. A fold of four readings a turn pins a period only to half a
-/// percent, which costs a 40 s cycle a thirtieth of its size over an hour.
-/// The search's period won't do for it: the search counts on the watch's
-/// own clock, and a watch 80 s/d off turns a 257 s cycle nearly a whole
-/// turn out of step with it over 65 h. Nor would the best of the cycle's
-/// first sine alone: where its 4th is the strong one, that is lost a
-/// quarter of a resolution off (Norm).
-fn sines_at_their_best(period: f64, d: &Grid, wheels: &[Wheel]) -> CycleSines {
-    let found = sines_of(period, d, wheels);
-    let fastest = 0.5 / d.step - 1.0 / d.span();
-    // By steps of a twentieth of a resolution, each side.
-    let steps: Vec<i32> = (-20..=20).collect();
-    let tried = crate::cores::on_every_core(&steps, |&k| {
-        let slower = 1.0 / (1.0 + period * f64::from(k) / 20.0 / d.span());
-        let mut sines = found.clone();
-        sines.period_s *= slower;
-        sines.periods.iter_mut().for_each(|q| *q *= slower);
-        sines.periods.retain(|q| 1.0 / q <= fastest);
-        sines.own = sines.periods.len();
-        (longterm::cycle_size::taken_out(d, &sines), sines)
-    });
-    tried
-        .into_iter()
-        .max_by(|a, b| a.0.total_cmp(&b.0))
-        .map_or(found, |best| best.1)
-}
-
 /// `c` with the size of its sines on `g` less a slow change read with the
 /// cycles out, sized as the period search sizes its own
-/// ([`longterm::cycle_size`]), [`sines_at_their_best`]. `d` is `g` less the
-/// slow change read with them in. A fast line's alias
-/// comes out before the cycle, at a turn and a half or more of it, and the
-/// slow lines the search lists after it, but for the cycle's own: one
-/// within a resolution of it or 1%, as a wheel is matched. None where gaps
-/// leave no sine at its period to fit, and so no size to state.
+/// ([`longterm::cycle_size`]). `d` is `g` less the slow change read with
+/// them in. A line the period search lists within a resolution of the cycle
+/// is the cycle itself, and it is sized at that line's period on the
+/// readings' clock ([`Period::in_readings`]): a fold of four readings a turn
+/// pins its own only to half a percent, which costs a 40 s cycle a thirtieth
+/// of its size over an hour. A fast line's alias comes out before the cycle,
+/// at a turn and a half or more of it, and the slow lines the search lists
+/// after it. None where gaps leave no sine at its period to fit, and so no
+/// size to state.
 pub(super) fn size_again(
     mut c: Cycle,
     g: &Grid,
@@ -92,19 +66,24 @@ pub(super) fn size_again(
     wheels: &[Wheel],
 ) -> Option<Cycle> {
     let (p, span) = (c.period_s, d.span());
-    let reach = longterm::match_reach_s(p, longterm::period_resolution_s(p, span));
-    let others = search
+    let apart = |q: f64| (1.0 / q - 1.0 / p).abs() * span;
+    let (itself, others): (Vec<f64>, Vec<f64>) = search
         .iter()
-        .flat_map(|s| s.periods())
-        .filter(|&q| q >= 3.0 * d.step && (q - p).abs() >= reach);
+        .flat_map(|s| s.in_readings())
+        .filter(|&q| q >= 3.0 * d.step)
+        .partition(|&q| apart(q) < 1.0);
+    let at = itself
+        .into_iter()
+        .min_by(|&a, &b| apart(a).total_cmp(&apart(b)))
+        .unwrap_or(p);
     let alias = alias_of_fast_line(p, d.step, span, search).filter(|a| p / a >= 1.25);
     let mut cycles: Vec<CycleSines> = alias
         .map(|a| sines_of(refine(d, a, 0.03), d, wheels))
         .into_iter()
         .collect();
     let own = cycles.len();
-    cycles.push(sines_at_their_best(p, d, wheels));
-    cycles.extend(others.map(|q| sines_of(q, d, wheels)));
+    cycles.push(sines_of(at, d, wheels));
+    cycles.extend(others.into_iter().map(|q| sines_of(q, d, wheels)));
     let how = SlowChange {
         window_s: longterm::DETREND_S,
         slow: longterm::Slow::Level,

@@ -28,7 +28,7 @@ views name its wheels.
 | `letting-down` | amplitude 280° falling to 260° | "Amplitude slides from 279° to 259° (-10.0° per hour)." | Trend, and an Allan deviation that rises at long τ |
 | `knock` | rate +5 to +8 s/d at 70 min | "Rate shifts level 1 time: +5.1 s/d, then +8.0 s/d." | CUSUM's corner and Change points at 70 min |
 | `wander` | rate random walk, about 1 s/d per 10 min | "Rate shifts level 2 times: +3.7 s/d, then +0.4 s/d, then +1.7 s/d." | the change finder splits a walk into steps; a slow-falling autocorrelation; Allan deviation above the white line |
-| `rub` | for 8 s every 180 s, rate −30 s/d and amplitude −15° | "Rate repeats every 3 min, 27.20 s/d peak to peak." and "Amplitude repeats every 3 min, 11.2° peak to peak." | Periods, FFT and Cycle at 180 s; Two states shows the low level |
+| `rub` | for 8 s every 180 s, rate −30 s/d and amplitude −15° | "Rate repeats every 3 min, 27.20 s/d peak to peak." and "Amplitude repeats every 3 min, 11.2° peak to peak.", each with "… period search also finds 60 s." | Periods, FFT and Cycle at 180 s; Two states shows the low level |
 
 A cycle's size is that of its first eight harmonics less any at a wheel's
 period, so the 8 s `rub` reads smaller than it is.

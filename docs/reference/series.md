@@ -398,20 +398,20 @@ Its source is where the period it was moved from was found.
 The cycle's size is the highest less the lowest of the sines fitted at its
 period and at its harmonics up to the 8th, as `long` sizes a cycle: no more
 harmonics than whole cycles in the take, none that is a wheel of the train,
-and each past the first only where it stands out of the noise. Its period
-there is the one within the take's resolution whose sines hold most of the
-readings' swing: the period search counts on the watch's own clock, which on
-a watch far off its rate parts from the readings' over a long take. The slow
-change is taken off once more with the found cycles out, since a running
-median over a few turns of a cycle holds part of it. The size is the swing
-in the readings, but for a sharp dip's, and not in the watch: averaging over
-10 s leaves 5.7 of a 6.0 s/d swing at 40 s and 5.9 at 60 s. The period
-search's `size` is read from the beat timing and keeps it whole, so for the
-rate it is the larger of the two on a fast cycle. With eight harmonics, a
-dip shorter than about 1/18 of a turn reads small: an 8 s dip of 15° every 3
-min reads 11.2°. A square one from about 1/15 of a turn up reads up to a
-quarter large, as sines cut short ring at its edges: 8 s of 15° every 100 s
-reads 17.9°.
+and each past the first only where it stands out of the noise. Where the
+period search lists the cycle, that is the period used, put on the readings'
+clock by the take's rate: the search counts on the watch's own clock, and
+over a long take of a watch far off its rate the two part. The slow change
+is taken off once more with the found cycles out, since a running median
+over a few turns of a cycle holds part of it. The size is the swing in the
+readings, but for a sharp dip's, and not in the watch: averaging over 10 s
+leaves 5.7 of a 6.0 s/d swing at 40 s and 5.9 at 60 s. The period search's
+`size` is read from the beat timing and keeps it whole, so for the rate it
+is the larger of the two on a fast cycle. With eight harmonics, a dip
+shorter than about 1/18 of a turn reads small: an 8 s dip of 15° every 3 min
+reads 11.2°. A square one from about 1/15 of a turn up reads up to a quarter
+large, as sines cut short ring at its edges: 8 s of 15° every 100 s reads
+17.9°.
 
 The headline leads
 with two levels, then a cycle, then level changes or a trend, then

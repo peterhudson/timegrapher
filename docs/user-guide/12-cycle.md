@@ -37,12 +37,13 @@ take holds at least two turns of it.
 
 The note compares two sizes:
 
-- **The swing of the median line:** how big the cycle is.
+- **The cycle's size:** how big it is, without the noise the median line
+  still holds. The line can swing further.
 - **The boxes' median height:** how much the readings scatter at each
   point of the cycle.
 
-A real cycle swings well clear of the scatter: the line's swing is large
-beside the boxes' height, and the boxes follow the line. With few cycles
+A real cycle swings well clear of the scatter: its size is large beside
+the boxes' height, and the boxes follow the line. With few cycles
 folded, the line can zigzag with the scatter of a few readings at each
 point; with many, the scatter averages out and a smaller cycle shows.
 

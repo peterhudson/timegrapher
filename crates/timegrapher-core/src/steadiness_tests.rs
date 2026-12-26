@@ -127,7 +127,12 @@ fn a_cycle_of_a_strong_fourth_harmonic_is_sized_at_its_own_period() {
                 .map(|i| curve(i as f64 * 10.0) + rng.normal())
                 .collect(),
         };
-        let c = cycle_at(&d, 241.0, CycleSource::Autocorrelation, &[]);
+        let c = cycle_at(
+            &d,
+            refine(&d, 241.0, 0.03),
+            CycleSource::Autocorrelation,
+            &[],
+        );
         let size = size_again(c, &d, &d, None, &[]).unwrap().peak_to_peak;
         assert!(
             (size / truth - 1.0).abs() < 0.15,
@@ -389,6 +394,7 @@ fn search_line(period_s: f64, size: f64, size_unit: &'static str, wheel: Option<
         other_periods_s: vec![],
         harmonic_of: None,
         other_harmonic_of: vec![],
+        rate_s_per_day: 0.0,
     }
 }
 
@@ -1391,10 +1397,8 @@ fn a_cycle_found_at_twice_its_period_moves_to_its_own() {
                 curve.iter().copied().fold(f64::MIN, f64::max)
                     - curve.iter().copied().fold(f64::MAX, f64::min)
             };
-            // The noise alone can hold a tenth of the cycle: on seed 6 the
-            // readings' best sine at 45 s itself is 1.77.
             assert!(
-                (c.peak_to_peak / truth - 1.0).abs() < 0.12,
+                (c.peak_to_peak / truth - 1.0).abs() < 0.1,
                 "seed {seed}: {:.2} against {truth:.2}",
                 c.peak_to_peak
             );

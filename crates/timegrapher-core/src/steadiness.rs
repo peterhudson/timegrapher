@@ -419,6 +419,10 @@ pub struct Period {
     /// and the same for each of `other_periods_s`.
     pub harmonic_of: Option<longterm::Harmonic>,
     pub other_harmonic_of: Vec<Option<longterm::Harmonic>>,
+    /// The take's rate, s/d, 0 where it has none. These periods are counted
+    /// on the watch's own clock, and the readings on real time.
+    #[serde(skip)]
+    pub rate_s_per_day: f64,
 }
 
 /// Everything about one series.
@@ -944,9 +948,20 @@ impl Period {
     fn periods(&self) -> impl Iterator<Item = f64> + '_ {
         std::iter::once(self.period_s).chain(self.other_periods_s.iter().copied())
     }
+
+    /// The same on the readings' clock. Over 65 h a watch 81 s/d slow turns
+    /// a 257 s cycle nearly a whole turn from the watch's own (#4395).
+    fn in_readings(&self) -> impl Iterator<Item = f64> + '_ {
+        self.periods()
+            .map(|p| crate::timing::period_s(p, self.rate_s_per_day))
+    }
 }
 
-fn period_of(r: &longterm::SeriesReport, unit: &'static str) -> Option<Period> {
+fn period_of(
+    r: &longterm::SeriesReport,
+    unit: &'static str,
+    rate_s_per_day: f64,
+) -> Option<Period> {
     r.components.first().map(|c| Period {
         period_s: c.period_s,
         significance: c.significance,
@@ -960,6 +975,7 @@ fn period_of(r: &longterm::SeriesReport, unit: &'static str) -> Option<Period> {
         other_periods_s: r.components[1..].iter().map(|c| c.period_s).collect(),
         harmonic_of: c.harmonic_of,
         other_harmonic_of: r.components[1..].iter().map(|c| c.harmonic_of).collect(),
+        rate_s_per_day,
     })
 }
 
@@ -2302,6 +2318,7 @@ pub fn check(
         .collect();
 
     let p = twostate::Params::default();
+    let rate_s_per_day = long.overall.as_ref().map_or(0.0, |f| f.rate_s_per_day);
     let rate_period = long.rate_components.first().map(|c| {
         let (size, size_unit) = c.size();
         Period {
@@ -2323,15 +2340,20 @@ pub fn check(
                 .iter()
                 .map(|c| c.component.harmonic_of)
                 .collect(),
+            rate_s_per_day,
         }
     });
-    let amp_period = period_of(&long.amplitude, SeriesKind::Amplitude.unit());
+    let amp_period = period_of(
+        &long.amplitude,
+        SeriesKind::Amplitude.unit(),
+        rate_s_per_day,
+    );
     // The beat error's search and the amplitude's two-state find, side by side (#1839).
     let (be_long, amp_two) = crate::cores::both(
         || beat_error_long(&be_grid, clock, &long.breaks, long_cfg),
         || twostate::find(&amp_samples, &p),
     );
-    let be_period = period_of(&be_long, SeriesKind::BeatError.unit());
+    let be_period = period_of(&be_long, SeriesKind::BeatError.unit(), rate_s_per_day);
     // The plain spectra of the series the period searches read, with
     // their slow change taken off as the searches take it off.
     let spectra = [
