@@ -119,3 +119,26 @@ fn the_unlocks_beat_error_has_a_time_of_its_own() {
     let beat_error = on_less_off(&take, &[], BeatError);
     assert!(beat_error.abs() < 0.015, "{beat_error}");
 }
+
+/// Where half of On is too faint for a figure, On is at the time of the
+/// rest: its windows with no Tock swing give no amplitude, and its weak
+/// beats no rate.
+#[test]
+fn what_gives_no_figure_has_no_part_in_its_time() {
+    let mut take = drifting((0.0, 0.0), false);
+    let faint = |t: f64| (150.0..210.0).contains(&t);
+    for w in &mut take.0.amplitude_windows {
+        if faint(w.start_s) {
+            w.odd_deg = None;
+        }
+    }
+    for b in &mut take.0.beats {
+        if faint(b.time) {
+            b.quality = 0.0;
+        }
+    }
+    let amplitude = on_less_off(&take, &[], Amplitude);
+    assert!(amplitude.abs() < 0.5, "{amplitude}");
+    let rate = on_less_off(&take, &[], Rate);
+    assert!(rate.abs() < 0.05, "{rate}");
+}
