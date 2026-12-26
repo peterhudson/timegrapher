@@ -637,8 +637,14 @@ pub(super) mod tests {
             app.positions_saved().cloned()
         };
         assert_eq!(read(&mut app).as_ref(), Some(&mine), "as the test kept it");
+        let ctx = egui::Context::default();
+        let each = |app: &TimegrapherApp| app.recorded_lengths(&ctx, guided::Kind::Positions);
+        let lengths = Some(fields::duration_range(30.0, 40.0));
+        assert_eq!(each(&app), lengths, "as measured");
         // Dial Up 6 s longer, and Dial Down after its settling, 6 s later.
         app.move_position_change(40.0, 46.0);
+        assert_eq!(app.positions_saved(), Some(&mine), "until it is saved");
+        assert_eq!(each(&app), lengths, "beside the kept figures (#4326)");
         app.save_marks();
         assert!(outdated(&dir), "its row reads it again");
         let dragged = read(&mut app).expect("read again");
