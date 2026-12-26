@@ -320,6 +320,19 @@ pub fn masks_in_take(
         .collect()
 }
 
+/// The stretches the take of session file `m` in the folder `base` masks by
+/// hand, as [`TakeContext::masked`] has them, without reading its beats.
+/// Where its sound can't be laid out, each entry's as from the take's start.
+pub fn masks_of(base: &Path, m: &Manifest) -> Vec<(f64, f64)> {
+    if m.recordings.iter().all(|e| e.masked.is_empty()) {
+        return Vec::new();
+    }
+    let placed = entry_layout(base, m, None).map_or_else(|_| Vec::new(), |(_, windows)| windows);
+    let offsets = placed.iter().map(|w| w.offset_s);
+    let masked = masks_in_take(&m.recordings, offsets.chain(std::iter::repeat(0.0)));
+    crate::session::masked_spans(&masked)
+}
+
 impl TakeContext {
     /// Open the take described by `m` in the folder `base` once, as one
     /// recording over all its sound ([`take::open_entry`]), with each

@@ -295,8 +295,9 @@ impl LiveAnalyzer {
             return true;
         }
         self.as_file.heard.extend_from_slice(samples);
+        // The newest push's feed decides.
+        self.as_file.on_ask = wait;
         if wait {
-            self.as_file.on_ask = true;
             let heard = self.as_file.heard.len() as f64;
             if (self.as_file.fresh.get())
                 .is_some_and(|f| heard - f.total as f64 > READ_LAG_CAP_S * self.fs)
@@ -305,17 +306,11 @@ impl LiveAnalyzer {
             }
             return false;
         }
-        // The newest push's feed decides: one that doesn't wait reads in
-        // the background from here on.
-        self.as_file.on_ask = false;
-        self.as_file.fresh = std::sync::OnceLock::new();
         if self.as_file.held {
             return false;
         }
-        let mut changed = false;
-        if self.as_file.job.as_ref().is_some_and(|j| j.0.is_finished()) {
-            changed |= self.take_read();
-        }
+        let landed = self.as_file.job.as_ref().is_some_and(|j| j.0.is_finished());
+        let changed = landed && self.take_read();
         if self.as_file.job.is_none() && self.as_file.heard.len() > self.view_len() {
             self.start_read();
         }
@@ -374,7 +369,6 @@ impl LiveAnalyzer {
     fn set_view(&mut self, log: BeatLog) {
         self.newest = Default::default();
         self.as_file.view = Some(Box::new(self.view_of(log)));
-        self.as_file.fresh = std::sync::OnceLock::new();
     }
 
     /// `log` as the figures' analyzer, set as live is.
@@ -392,10 +386,7 @@ impl LiveAnalyzer {
         v.clock_known = self.clock_known;
         v.masked = self.masked.clone();
         v.by_hand = self.by_hand.clone();
-        let caller: Vec<f64> = self.given_breaks().collect();
-        if !caller.is_empty() {
-            v.set_breaks(caller);
-        }
+        v.set_breaks(self.given_breaks().collect());
         v
     }
 
@@ -452,12 +443,11 @@ impl LiveAnalyzer {
         let to = v.settled_to;
         let beat = 3600.0 / bph as f64;
         let from = to - self.profile_span();
-        // Only the span's sound, with a little either side for the
-        // beats' windows, as a profile worked out from a recording is.
+        // Only the span's sound, to the end of the sound heard, with a
+        // little before it for the first beat's window.
         let a = ((from - 0.05).max(0.0) * self.fs) as usize;
-        let b = (((to + 0.05) * self.fs) as usize).min(self.as_file.heard.len());
         let beats: Vec<_> = (v.beats().iter())
-            .filter(|b| b.time >= from && b.time < to)
+            .filter(|b| b.time >= from)
             .map(|x| Beat {
                 time: x.time - a as f64 / self.fs,
                 ..*x
@@ -467,7 +457,7 @@ impl LiveAnalyzer {
         let guides = v.profile_guides_at(to);
         let win = v.profile_window_at(to, beat);
         let profiles = crate::profile::profiles_from_audio(
-            &self.as_file.heard[a.min(b)..b],
+            &self.as_file.heard[a..],
             self.fs,
             &beats,
             2.0 * own,
@@ -684,6 +674,11 @@ mod tests {
         let r = live.whine_ratio().expect("found");
         assert!((r - 1.0).abs() < 1e-6, "r {r}");
         assert_eq!(plain.whine_ratio(), None);
+        // The filter names them itself: nothing is looked for twice.
+        let mut on = LiveConfig::default();
+        on.analysis.usb_whine = crate::whine::UsbWhine::V2;
+        let on = LiveAnalyzer::new(48_000, on).finding_whine();
+        assert!(on.whine_finder.is_none());
         assert_eq!(format!("{:?}", live.read_heard()), off);
     }
 
@@ -1219,6 +1214,96 @@ mod tests {
             ("beat error", got.beat_error_ms, r.beat_error_ms),
         ] {
             assert_eq!(a.map(f64::to_bits), b.map(f64::to_bits), "{name}");
+        }
+    }
+
+    /// What is known said again, as the app says it every frame, drops no
+    /// read: a stop reads on from where the last one left the first chunk.
+    #[test]
+    fn what_is_known_said_again_keeps_the_read() {
+        let mut asked = LiveAnalyzer::new(48_000, LiveConfig::default()).with_figures_as_file();
+        asked.push(&watch(28_800));
+        asked.set_known(true, true);
+        let _ = asked.reading(10.0);
+        asked.set_known(true, true);
+        assert!(asked.as_file.fresh.get().is_some(), "kept");
+        asked.set_known(true, false);
+        assert!(asked.as_file.fresh.get().is_none(), "dropped");
+    }
+
+    /// A feed that doesn't wait reads in the background, though the one
+    /// before it waited, and says so when a read lands with no pass due.
+    #[test]
+    fn a_read_landing_between_passes_is_said() {
+        let mut live = LiveAnalyzer::new(48_000, LiveConfig::default()).with_figures_as_file();
+        live.push(&watch(28_800));
+        live.push_without_waiting(&[0.0]);
+        assert!(live.figures().is_none(), "none has landed");
+        while !live.as_file.job.as_ref().expect("a read").0.is_finished() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(live.push_without_waiting(&[0.0]), "the read landed");
+        assert!(live.figures().is_some());
+    }
+
+    /// Past [`AS_FILE_MAX_S`] the figures are live's own, though the
+    /// template was never built again.
+    #[test]
+    fn reads_as_a_file_end_past_the_most_read() {
+        let mut live = LiveAnalyzer::new(48_000, LiveConfig::default()).with_figures_as_file();
+        live.push(&vec![0.0; (AS_FILE_MAX_S * 48_000.0) as usize]);
+        assert!(live.reads_as_file());
+        live.push(&[0.0]);
+        assert!(!live.reads_as_file() && live.figures().is_none());
+    }
+
+    /// A trend from a time on holds none before it while the figures are a
+    /// read as a file's, and all from it.
+    #[test]
+    fn a_trend_read_as_a_file_starts_where_asked() {
+        let mut live = LiveAnalyzer::new(48_000, LiveConfig::default()).with_figures_as_file();
+        live.push(&watch(28_800));
+        let (all, late) = (live.trend(10.0), live.trend_from(15.0, 10.0));
+        assert_eq!((all[0].t, late[0].t), (0.5, 15.0));
+        assert_eq!(late[..], all[all.len() - late.len()..]);
+    }
+
+    /// At a stop the Tick Tock Profile is cut from the read's beats of the
+    /// profile span alone, as from the whole sound, at a low amplitude too,
+    /// whose longer template is cut (#1924).
+    #[test]
+    fn a_stops_profile_is_the_reads_over_its_span() {
+        for amplitude in [280.0, 150.0] {
+            let cfg = SynthConfig {
+                duration_s: 20.0,
+                ..Default::default()
+            };
+            let sound = generate(&cfg, |_| amplitude, |_| 0.0).samples;
+            let mut live = LiveAnalyzer::new(48_000, LiveConfig::default()).with_figures_as_file();
+            live.push(&sound);
+            // The span's start falls all round the beat, 125 ms.
+            for span in [5.0, 5.03, 5.06, 5.09] {
+                live.set_profile_span(span);
+                live.settle();
+                let v = live.figures().expect("read");
+                let beats: Vec<Beat> = (v.beats().iter())
+                    .filter(|b| b.time >= 20.0 - span)
+                    .copied()
+                    .collect();
+                let how = (v.profile_guides_at(20.0), v.profile_window_at(20.0, 0.125));
+                let period = 2.0 * crate::timing::own_beat_period_s(v.beats(), 28_800);
+                let a = &live.cfg.analysis;
+                let whole =
+                    crate::profile::profiles_from_audio(&sound, 48_000.0, &beats, period, a, how);
+                for (got, want) in live.tick_profiles().iter().zip(&whole) {
+                    let (got, want) = (got.as_ref().unwrap(), want.as_ref().unwrap());
+                    let at = format!("{amplitude}°, {span} s");
+                    assert_eq!(got.beats, want.beats, "{at}");
+                    assert_eq!(got.t0_ms, want.t0_ms, "{at}: the template");
+                    let (a, b) = (got.amplitude_deg.unwrap(), want.amplitude_deg.unwrap());
+                    assert!((a - b).abs() < 0.1, "{at}: {a} for {b}");
+                }
+            }
         }
     }
 

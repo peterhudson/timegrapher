@@ -617,7 +617,8 @@ mod tests {
 
     /// What the caller changes while the first chunk is read again reaches
     /// the copy that takes over: lift, masks, known flags, clock, profile
-    /// span and the beats kept.
+    /// span and the beats kept. A cut reaches the copy at once, so no
+    /// reading of the copy's fits across it.
     #[test]
     fn changes_made_while_reading_again_survive_the_takeover() {
         let mut set = false;
@@ -631,6 +632,9 @@ mod tests {
                 l.set_rate_clock(Some(&clock));
                 l.set_profile_span(7.0);
                 l.set_max_beats(12_345);
+                l.cut_at(45.0);
+                let copy = &l.rebuild.shadow.as_ref().unwrap().live;
+                assert_eq!(copy.breaks, [45.0]);
             }
         });
         assert!(set && l.template_switch_s().is_some());

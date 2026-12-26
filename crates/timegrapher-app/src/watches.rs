@@ -1276,6 +1276,18 @@ pub fn take_menu_words(t: &Take, dir: &Path, names: Names) -> String {
     }
 }
 
+/// Why Move To and Delete… are greyed on a take a running plan still needs
+/// ([`timegrapher_core::plan::Run::needs`]).
+pub(crate) const PLAN_NEEDS: &str = "A running test plan needs this take for a step to come: \
+     Stop Plan… on the Listen card ends it.";
+
+/// Whether a plan a bench runs now still needs the take `t` of `e`'s.
+fn plan_needs(e: &WatchEntry, t: &Take, cx: &TakesContext) -> bool {
+    let running = |id: &str| cx.plans_running.iter().any(|r| r == id);
+    (e.plan_runs.iter().filter(|r| running(r.id())))
+        .any(|r| t.plan_run.as_ref().is_some_and(|made| r.needs(made)))
+}
+
 /// A take's menu's Move To: the other watches, then Unsorted Takes
 /// (#3506); in Unsorted Takes, File Under a Watch. Greyed while the take
 /// can't be changed, with why in `fixed`.
@@ -1383,7 +1395,8 @@ fn take_menu(
     {
         act = Some(TakeAction::KeepAnalysis(dir.clone()));
     }
-    let fixed = crate::take_note::note_refused((changes, recording), why);
+    let fixed = crate::take_note::note_refused((changes, recording), why)
+        .or_else(|| plan_needs(e, t, cx).then_some(PLAN_NEEDS));
     act = move_menu(ui, &dir, cx, fixed).or(act);
     let wind = crate::take_wind::set_wind_menu(ui, t, &dir, (changes, cx.held));
     let note = crate::take_note::note_menu_item(ui, &dir, (changes, recording), why);
@@ -3373,7 +3386,7 @@ use buttons::{open_why, NO_TAKES};
 
 #[cfg(test)]
 #[path = "watches_hover_tests.rs"]
-mod hover_tests;
+pub(crate) mod hover_tests;
 
 /// The Takes list's Stand Fault tag and hover (#3053, Hugh 186).
 #[cfg(test)]

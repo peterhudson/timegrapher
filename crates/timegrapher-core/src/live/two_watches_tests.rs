@@ -321,3 +321,56 @@ fn both_watches_points_stand_once_both_are_lost() {
     assert_eq!(live.bph(), None);
     assert_eq!(live.trend(10.0)[..before.len()], before[..]);
 }
+
+/// In an opened take's other watch a reading names that watch's rate: it
+/// waits for nothing and gives no verdict of its own, not even of the
+/// stand up to that watch's start. Outside it stands.
+#[test]
+fn inside_an_opened_takes_other_watch_its_rate_is_named() {
+    let sound = [watch(28_800, 30.0, A, 1), stand(30.0)].concat();
+    let mut log = crate::stream::analyze_samples(&sound, FS, &Default::default());
+    log.other_rates.clear();
+    let plain = LiveAnalyzer::from_log(log.clone(), LiveConfig::default());
+    let other = |from_s, to_s| crate::other_rate::OtherRate {
+        bph: 21_600,
+        from_s,
+        to_s,
+    };
+    let others = [other(2.0, 8.0), other(45.0, 58.0)];
+    log.other_rates.extend(others);
+    let live = LiveAnalyzer::from_log(log, LiveConfig::default());
+    let no_watch = |r: &LiveReading| measure::no_watch_reason_in(&r.caveats);
+    // Without it: a wait at 5 s, and a verdict of no watch at 45 s.
+    assert!(plain.reading_at(5.0, 10.0).listening.is_some());
+    assert!(no_watch(&plain.reading_at(45.0, 10.0)).is_some());
+    for (t, other) in [5.0, 45.0].into_iter().zip(others) {
+        let r = live.reading_at(t, 10.0);
+        assert_eq!((r.watch_heard, r.listening), (false, None), "{t}");
+        assert_eq!(no_watch(&r), None, "{t}");
+        assert!(r.caveats.contains(&other.into()), "{t}: {r:?}");
+    }
+    let past = live.reading_at(59.0, 10.0);
+    assert!(!past.caveats.contains(&others[1].into()));
+}
+
+/// A stopped take whose watch comes back for 2.5 s after a pause, then
+/// goes: the reading ends at the return's last good beat, though weaker
+/// ones, which no reading counts, are heard before and after it.
+#[test]
+fn a_short_return_ends_a_stopped_reading_at_its_last_good_beat() {
+    let sound = [
+        watch(28_800, 30.0, A, 5),
+        stand(12.0),
+        watch(28_800, 2.5, A, 15),
+        stand(3.0),
+    ]
+    .concat();
+    let log = crate::stream::analyze_samples(&sound, FS, &Default::default());
+    let live = LiveAnalyzer::from_log(log, LiveConfig::default());
+    let last = live.beats.iter().rfind(|b| b.is_good()).unwrap().time;
+    assert!(last > 42.0 && live.beats.last().unwrap().time > last);
+    let (at, r) = live.stopped_reading_at(10.0).unwrap();
+    assert_eq!(at, last);
+    let why = measure::no_watch_reason_in(&r.caveats);
+    assert_eq!(why, Some(measure::NoWatchReason::TooShort));
+}

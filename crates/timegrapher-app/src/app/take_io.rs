@@ -690,7 +690,7 @@ impl TimegrapherApp {
 
     /// A recording opened from disk whose masked stretches have changed
     /// since it was opened or last saved to.
-    fn masks_changed(&self) -> bool {
+    pub(super) fn masks_changed(&self) -> bool {
         let t = &self.bench.take;
         !self.bench.session.mic() && t.opened_masks.as_ref().is_some_and(|m| *m != t.masked)
     }
@@ -1719,15 +1719,17 @@ impl TimegrapherApp {
         let first = (r.cycle.as_ref()).and_then(|c| c.visits.first());
         let named = first.map_or(r.position.as_str(), |v| v.position.as_str());
         let position = Position::from_name(named).unwrap_or(self.bench.take.position);
-        // Moved to a watch with another lift angle or escapement: its hours
-        // are read again once the take's beats are in ([`reserve_again`],
-        // #4289), but for a take with sound gone.
+        // Moved to a watch with another lift angle or escapement, or saved
+        // with other masks: its hours are read again once the take's beats
+        // are in ([`reserve_again`], #4289, #4342), but for a take with
+        // sound gone.
         let now = power_reserve::ReadAt {
             lift_deg: self.bench.take.lift_deg,
             escapement: self.escapement(),
+            masked: self.bench.take.masked.clone(),
         };
         let off_sound = timegrapher_core::recorder::off_its_sound(dir);
-        let hours_due = r.to_read_again(Some(now), off_sound);
+        let hours_due = r.to_read_again(Some(&now), off_sound);
         let mut t = reserve::Test::new(position, r.sound_kept, r.started_utc.clone(), 0.0);
         t.ending = Some(r.ending);
         t.saved = Some(dir.to_path_buf());

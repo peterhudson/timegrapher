@@ -167,7 +167,7 @@ parsed is an error and is not replaced.
 
 The `regress (engine)` job in `.github/workflows/ci.yml` checks out the public
 corpus at the full commit in its `CORPUS_REVISION` setting, currently
-`646bb479d91561b3624a27224b472cd6c36b93fe`. It verifies the checkout's actual
+`5221a5653888dc1d88dd7d67d76e40ac931d6a93`. It verifies the checkout's actual
 commit and records that commit, the engine revision and `corpus.json`'s SHA-256
 in the job log and summary before fetching audio. New corpus commits therefore
 do not silently change an existing engine revision's CI inputs.
@@ -242,7 +242,7 @@ without acoustic analysis or process-wide environment changes.
 
 ### Corpus tests elsewhere in core
 
-Three tests that read corpus takes sit among core's other tests, and the same job
+Four tests that read corpus takes sit among core's other tests, and the same job
 runs them by name (#3410). A new test that reads the corpus goes into one of that
 job's commands: without the corpus it checks nothing, and
 `.github/ci/test_corpus_tests_run.py` fails until a command runs it.

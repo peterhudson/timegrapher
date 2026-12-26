@@ -31,7 +31,7 @@ and time.
 | 2 | The empty edge | Not read. Near each end of a stretch, a period's wavelet would reach past the readings, so the cells there are left empty. Long periods need more room, so the read area is a dome: its **cone of influence**. |
 | 3 | Bright cells at long periods | A slow swing: here the beat timing wandering over 10 to 40 minutes. |
 | 4 | The key | As the STFT Map's: **Timing Swing (ms)** for the rate's map, from 0 up to the size 99.5% of the cells read stay under. |
-| 5 | A wheel's name | The wheels and meshes, named level with their lines. |
+| 5 | A wheel's name | The wheels and meshes, named level with their lines. In a short pane some are left out, the meshes first; point at a line for its name. |
 
 Two more things can show. **A gap** in the readings splits the map:
 each unbroken stretch is read alone, with its own dome. **A stripe up the

@@ -775,7 +775,9 @@ works, and while a take is copied into a watch, Save refuses that take's
 masks and positions, says why and keeps them unsaved until it is done
 (#3998, #4022). Keep Analysis Only…, Move To
 and Delete… are greyed out on the take the Bench is
-recording into. On one another station is recording, the status bar
+recording into. Move To and Delete… are greyed out too on a Full Wind
+test's take while the plan that made it runs and its 24 Hours After step
+hasn't ended (#4242). On one another station is recording, the status bar
 names the station to press Stop on, and on one being played says to
 press Stop first, with no question asked (#2870). On one still being
 saved, Move To waits, saying "… moves to … once it is saved.", as does each
@@ -1206,7 +1208,10 @@ waits to start a step, its station's stand is listed every 2 s
 (`stand::pairing::LIST_EVERY_S`, which opens no port), and one unplugged is
 said under the plan's title, after a warning mark, and on the status bar:
 "Station 1's stand isn't connected. Step 2 needs it." It goes once the
-stand is plugged in again (#3863). Plans are made
+stand is plugged in again (#3863). So is its microphone, "Station 1's
+microphone isn't connected. Step 2 needs it.", looked for every 5 min and,
+once gone, every 10 s, as on Linux listing the inputs opens each for a moment
+(`stand::pairing::MIC_LIST_EVERY_S`, `MIC_GONE_LIST_EVERY_S`, #4245). Plans are made
 and changed in **Settings › Test Plans** (`app/plan_cards.rs`): a card per
 plan, 700 points wide, up to three across and centred (one card takes
 the width below that), then a **New Plan** tile.
@@ -1276,7 +1281,9 @@ step's input or recording fails, a Cycle ends at the Power Reserve
 Test's time limit with its Until not met (#3421), or a Positions Test or
 Dynamic Poise heard no regular beat in any position (#3870), its takes
 kept. It stops too, saying so, when a step's take couldn't be saved
-(#3960). The
+(#3960). Each step after the first take listens at the beat rate set for the
+plan's step before it (on Auto, on Auto again), or one picked on that step's
+take since, though the watch was given another (#4243). The
 run file in the watch's folder notes when each step began and ended
 and which take it kept. A Cycle's Power Reserve Test keeps the true time
 from the run's wind to its first beat, the stand's first turn and any
@@ -2291,10 +2298,13 @@ the silences of 30 s or more inside the run), `times` (below) and
 1, 2, ...), `span_s` (true seconds, 3,600 but for the last),
 `rate_s_per_day`, `amplitude_deg`, `beat_error_ms` (signed, from the
 unlock) and `read_s` (seconds of whole 10 s readings), each value null
-when not read. `read_at` is the `lift_deg` and
-`escapement` the hours were read at: a take moved to a watch with another
-opens without them, then has them read again at its own, and nothing written
-into it; moved back, its file's stand (#4289). With a sound file gone from the
+when not read. `read_at` is the `lift_deg`,
+`escapement` and `masked` stretches (seconds of the take, left out for none)
+the hours were read at: a take moved to a watch with another, or saved with
+other masks in its run since,
+opens without them, then has them read again as it is now, and nothing written
+into it; moved back, or the masks as they were, its file's stand (#4289,
+#4342). A file kept before it named its masks is taken to have had none. With a sound file gone from the
 take's start or middle, they can't be read again, for a lift angle or a mask
 changed either: the pane shows none and says why, and those the file keeps
 show again once the change is undone (#4254). For a file kept before it said,
@@ -3029,7 +3039,8 @@ rate's map, the timing's swing at each period, not a rate in s/d;
 dotted across it and named a word to a line (**Fourth Wheel**, **Escape
 Wheel**) in a narrow lane right of the map, each level with its line, sliding
 apart where two would touch, with the full name and period on the
-pointer; **dB Scale** in the toolbar
+pointer; where the pane is too short for every name, some are left out, a
+mesh's before a wheel's, and the pointer on the line still gives it; **dB Scale** in the toolbar
 colours the sizes in decibels below the brightest, over the map's own
 range up to 300 to 1, so the key reads from 0 dB down to at most about
 −50 dB (a swing is a size, so twenty times its log), titled in dB, with

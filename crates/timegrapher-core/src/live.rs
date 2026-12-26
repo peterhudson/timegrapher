@@ -19,8 +19,8 @@ use crate::confidence;
 use crate::dsp::{envelope, envelope_reusing, median_f32};
 use crate::measure::{self, Caveat, NoWatchReason};
 use crate::profile::{self, Side, TickProfile};
-use crate::timing::WindowFit;
-use std::collections::VecDeque;
+use crate::timing::{TimingFit, WindowFit};
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A number not handed out before ([`LiveAnalyzer::beats_gen`]).
@@ -434,13 +434,14 @@ impl LiveReading {
         if !holds || !shown {
             return self;
         }
+        let span_s = whole.end_s - whole.start_s - whole.masked_s;
         // Under 10 s heard the whole waits too: no figures, and the beats,
         // span and caveats are the whole's, as its row gives them (#2333).
         if self.listening.is_some() {
             return Self {
                 jitter_us: whole.jitter_us,
                 beats_used: whole.beats_fitted,
-                span_s: whole.end_s - whole.start_s - whole.masked_s,
+                span_s,
                 caveats: whole.caveats.clone(),
                 whole_take: true,
                 ..self
@@ -469,7 +470,7 @@ impl LiveReading {
             amplitude_not_found: None,
             jitter_us: whole.jitter_us,
             beats_used: whole.beats_fitted,
-            span_s: whole.end_s - whole.start_s - whole.masked_s,
+            span_s,
             caveats: whole.caveats.clone(),
             whole_take: true,
             ..self
@@ -524,13 +525,44 @@ struct Newest {
     listening: std::sync::OnceLock<(u64, LiveReading)>,
     /// [`LiveAnalyzer::stopped_reading_at`]'s.
     stopped: std::sync::OnceLock<(u64, Option<(f64, LiveReading)>)>,
+    /// The rate windows' fits.
+    rate_fits: RateFits,
+}
+
+/// The fits of the rate windows readings asked for, by beat rate, start (its
+/// bits) and how many beats each holds. Every reading in the five minutes
+/// after a window takes it: fitted again for each, they held the app a third
+/// of a second where the strip and the cards' lines are worked out again
+/// (#1867, #4308).
+#[derive(Debug, Default)]
+struct RateFits(std::sync::Mutex<HashMap<(u32, u64, usize), Option<TimingFit>>>);
+
+impl RateFits {
+    /// The fit of the window from `start_s` at `bph`, whose beats are `beats`.
+    fn of(&self, beats: &[Beat], bph: u32, start_s: f64) -> Option<TimingFit> {
+        let fit = || crate::timing::window_fit(beats, bph, start_s + RATE_W / 2.0);
+        match self.0.lock() {
+            Ok(mut kept) => {
+                let of = (bph, start_s.to_bits(), beats.len());
+                *kept.entry(of).or_insert_with(fit)
+            }
+            Err(_) => fit(),
+        }
+    }
+}
+
+/// A copy fits its own.
+impl Clone for RateFits {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
 }
 
 #[derive(Debug, Clone)]
 pub struct LiveAnalyzer {
     /// The newest readings, kept as a window asks for one some twenty
-    /// times a frame (#3494, #4274). Every `pub` method that changes the
-    /// analyzer drops them.
+    /// times a frame (#3494, #4274). Every `pub` method that changes what
+    /// they read drops them.
     newest: Newest,
     fs: f64,
     cfg: LiveConfig,
@@ -959,7 +991,9 @@ impl LiveAnalyzer {
     /// is given again by the passes that hear its block
     /// ([`Self::redrop_heard_blocks`]), so it is final a pass's window
     /// after it was heard, later than [`Self::settled_s`]. Only a change
-    /// of [`Self::past_gen`] moves a beat before it. Of the beats alone:
+    /// of [`Self::past_gen`] moves a beat before it; a lock by the timing
+    /// can still add beats up to [`measure::SHORT_SPAN_S`] before the
+    /// lock, with no such change ([`Self::lock_by_timing`]). Of the beats alone:
     /// an amplitude window before it can still be judged again
     /// ([`crate::plan::until::Kept::read`]).
     pub fn final_s(&self) -> f64 {
@@ -1146,7 +1180,6 @@ impl LiveAnalyzer {
         self.reach = Default::default();
         self.next_amp_s = None;
         self.settled_to = now;
-        self.next_pass = self.total;
     }
 
     /// A stretch boundary at `t` seconds, kept in time order: the pick
@@ -1164,9 +1197,6 @@ impl LiveAnalyzer {
     /// takes it, the sound and the profiles go on, and the figures go on
     /// being read as a file (#3484).
     pub fn cut_at(&mut self, t: f64) {
-        if self.breaks.contains(&t) {
-            return;
-        }
         self.in_held(|l| l.break_at(t));
         self.in_shadow(|l| l.break_at(t));
         self.in_view(|l| l.break_at(t));
@@ -1439,10 +1469,11 @@ impl LiveAnalyzer {
     /// Say whether the lift angle is the calibre's and the sound card's
     /// clock is corrected: each unknown is a caveat.
     pub fn set_known(&mut self, lift_known: bool, clock_known: bool) {
-        // Said every frame, so the reading goes only where it changes.
-        if (self.cfg.analysis.lift_known, self.clock_known) != (lift_known, clock_known) {
-            self.newest = Default::default();
+        // Said every frame: nothing kept is let go unless it changes.
+        if (self.cfg.analysis.lift_known, self.clock_known) == (lift_known, clock_known) {
+            return;
         }
+        self.newest = Default::default();
         self.cfg.analysis.lift_known = lift_known;
         self.clock_known = clock_known;
         self.in_shadow(|l| l.set_known(lift_known, clock_known));
@@ -1457,21 +1488,8 @@ impl LiveAnalyzer {
     /// leaves them as heard, on the card's clock. A corrected clock is a
     /// known one.
     pub fn set_rate_clock(&mut self, clock: Option<&crate::clock::ClockFit>) {
-        // Set every frame, so copied only when it changes.
-        let same = |a: &crate::clock::ClockFit, b: &crate::clock::ClockFit| {
-            let key = |c: &crate::clock::ClockFit| {
-                (c.ppm, c.points, c.span_s, c.breaks.len(), c.map(c.span_s))
-            };
-            key(a) == key(b)
-        };
-        match (&self.rate_clock, clock) {
-            (Some(a), Some(b)) if same(a, b) => {}
-            (None, None) => {}
-            _ => {
-                self.newest = Default::default();
-                self.rate_clock = clock.cloned();
-            }
-        }
+        self.newest = Default::default();
+        self.rate_clock = clock.cloned();
         self.in_shadow(|l| l.set_rate_clock(clock));
         self.in_view(|l| l.set_rate_clock(clock));
         self.in_held(|l| l.set_rate_clock(clock));
@@ -1520,12 +1538,11 @@ impl LiveAnalyzer {
         self.in_held(|l| l.set_escapement(escapement));
     }
 
-    /// Keep up to `n` beats from now on, the oldest dropped beyond them.
+    /// Keep up to `n` beats from now on, the oldest dropped beyond them
+    /// as the next are taken.
     pub fn set_max_beats(&mut self, n: usize) {
-        self.newest = Default::default();
         self.cfg.max_beats = n;
         self.in_shadow(|l| l.set_max_beats(n));
-        self.in_view(|l| l.set_max_beats(n));
         self.in_held(|l| l.set_max_beats(n));
     }
 
@@ -2081,8 +2098,9 @@ impl LiveAnalyzer {
         let sound = x.iter().filter(|&&v| v != 0.0).count();
         let slots = sound as f64 / self.fs * f64::from(locked) / 3600.0;
         let share_of = (local.len() as f64).max(slots.floor());
+        let less = |d: Option<(u32, u32)>| d.and_then(|(r, n)| (n > 1).then_some((r, n - 1)));
         if local.is_empty() || good as f64 >= LOCK_GOOD_SHARE * share_of {
-            self.doubt = self.doubt.and_then(|(r, n)| (n > 1).then_some((r, n - 1)));
+            self.doubt = less(self.doubt);
             return false;
         }
         let guess = beats::guess_bph(env, self.fs);
@@ -2094,7 +2112,7 @@ impl LiveAnalyzer {
         let by_slots = good as f64 >= LOCK_GOOD_SHARE * local.len() as f64;
         let (lo, hi) = (guess.min(locked).max(1), guess.max(locked));
         if by_slots && guess != locked && hi % lo == 0 {
-            self.doubt = self.doubt.and_then(|(r, n)| (n > 1).then_some((r, n - 1)));
+            self.doubt = less(self.doubt);
             return false;
         }
         self.doubt = match self.doubt {
@@ -2406,13 +2424,7 @@ impl LiveAnalyzer {
     /// [`Self::reading`], worked out.
     fn read_newest(&self, average_s: f64) -> LiveReading {
         // Read as a file, to the end of the sound the newest read covered.
-        if let Some(mut r) = self.reading_as_file(self.settled_to, f64::INFINITY, average_s) {
-            if self.lock_off_standard(self.settled_to) {
-                r.read_off_standard();
-            }
-            return r;
-        }
-        self.reading_at(self.settled_to, average_s)
+        self.reading_to(self.settled_to, f64::INFINITY, average_s)
     }
 
     /// The cuts in what has been heard: every break and every change of
@@ -2482,17 +2494,23 @@ impl LiveAnalyzer {
         let floor = st.from.min(end_s - RATE_RUN_S);
         let from = floor.max(st.holes.run_cut(&self.beats, floor, end_s));
         let windows = bph.map_or_else(Vec::new, |b| {
-            st.holes.windows(
-                self.beats_from(st, from),
-                b,
-                from,
-                end_s,
-                RATE_W,
-                RATE_STEP,
-                GAP_S,
-            )
+            self.rate_windows(st, self.beats_from(st, from), b, (from, end_s))
         });
         (from, windows)
+    }
+
+    /// The rate's 10 s windows of `beats`, clear of `st`'s holes, from
+    /// `from` to `to` s ([`Cuts::windows`]), each fitted once ([`RateFits`]).
+    fn rate_windows(
+        &self,
+        st: &Stretch,
+        beats: &[Beat],
+        bph: u32,
+        span: (f64, f64),
+    ) -> Vec<WindowFit> {
+        let lay = (RATE_W, RATE_STEP, GAP_S);
+        let fits = &self.newest.rate_fits;
+        (st.holes).windows_by(beats, span, lay, |b, s| fits.of(b, bph, s))
     }
 
     /// The take's rate windows nearest a reading whose run from `run_from`
@@ -2516,9 +2534,7 @@ impl LiveAnalyzer {
                 |a, _| {
                     let a = a.max(since);
                     let beats = self.beats_from(st, a);
-                    let w = st
-                        .holes
-                        .windows(beats, b, a, run_from, RATE_W, RATE_STEP, GAP_S);
+                    let w = self.rate_windows(st, beats, b, (a, run_from));
                     let mut w = crate::clean::counted(w, beats);
                     w.extend_from_slice(run);
                     w
@@ -2901,24 +2917,6 @@ pub struct TrendReading {
     pub heard: bool,
 }
 
-/// Keep non-overlapping readings in time order, at least one averaging time apart.
-/// The microsecond tolerance preserves the grid boundary despite floating rounding.
-pub fn spaced_readings<T>(readings: impl IntoIterator<Item = (f64, T)>, every_s: f64) -> Vec<T> {
-    const TIME_EPS_S: f64 = 1e-6;
-    let mut last = f64::NEG_INFINITY;
-    readings
-        .into_iter()
-        .filter_map(|(t, value)| {
-            if t >= last + every_s - TIME_EPS_S {
-                last = t;
-                Some(value)
-            } else {
-                None
-            }
-        })
-        .collect()
-}
-
 impl TrendReading {
     /// The displayed beat error and its source, using the direct-reading rule.
     pub fn beat_error(&self) -> Option<(f64, crate::session::BeatErrorSource)> {
@@ -3039,11 +3037,15 @@ mod unheard;
 pub use unheard::{heard_seconds, heard_spans, in_spans, spans_outside, unheard_spans};
 
 #[cfg(test)]
+mod copies_tests;
+#[cfg(test)]
 mod few_windows_tests;
 #[cfg(test)]
 mod glitch_tests;
 #[cfg(test)]
 mod jump_tests;
+#[cfg(test)]
+mod kept_tests;
 #[cfg(test)]
 mod lost_rate_tests;
 #[cfg(test)]

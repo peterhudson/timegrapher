@@ -22,6 +22,10 @@ n_eff = n × (1 − rho) / (1 + rho)
 SE = 1.2533 × s / sqrt(1 − rho) / sqrt(n_eff)
 ```
 
+An amplitude's or a beat error's SE is held to `1.2533 × sd`, `sd` the same
+values' standard deviation about their level's mean (#4238), before the
+between-levels term is added.
+
 Fewer than three values gives no estimate. `rho` is
 [`confidence::corrected_lag_one`](../../crates/timegrapher-core/src/confidence.rs)
 (#1544; levels and holes, #1637): the raw `r` reads low once the line is taken out, by about

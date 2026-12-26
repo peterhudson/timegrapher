@@ -65,6 +65,17 @@ pub struct ReadOn {
     pub masked: Vec<(f64, f64)>,
 }
 
+impl ReadOn {
+    /// What the run's file says of it.
+    pub fn read_at(&self) -> power_reserve::ReadAt {
+        power_reserve::ReadAt {
+            lift_deg: self.lift_deg,
+            escapement: self.escapement,
+            masked: self.masked.clone(),
+        }
+    }
+}
+
 /// A test under way or finished.
 #[derive(Debug, Clone)]
 pub struct Test {
@@ -95,7 +106,7 @@ pub struct Test {
     /// Sound is gone from the opened take, so they can't be read again
     /// (core `recorder::off_its_sound`, #4254).
     pub off_sound: bool,
-    /// Their hours were left out on opening, to be read again (#4289).
+    /// Their hours were left out on opening, to be read again (#4289, #4342).
     pub hours_due: bool,
     /// Read again and not yet in its take.
     pub owed: bool,
