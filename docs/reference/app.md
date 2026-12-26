@@ -2258,7 +2258,9 @@ when not read. `read_at` is the `lift_deg` and
 `escapement` the hours were read at: a take moved to a watch with another
 opens without them, then has them read again at its own, and nothing written
 into it; moved back, its file's stand (#4289). For a file kept before it said,
-the take's `session.json` does. An hour's `no_watch` caveat at a rate only guessed is kept
+it is what the take's `session.json` gives, the lift angle last set on the
+test: hours whose lift angle was changed after the test in v1.2.1 or before
+can still be at the first one. An hour's `no_watch` caveat at a rate only guessed is kept
 as `"rate_guessed": true` with no `reason`, so that v1.2.1 can read the
 file (#4115). A cycled run's also holds `hours_read`, `whole_rounds`: each
 hour is the mean of its positions over whole rounds (above).
