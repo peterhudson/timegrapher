@@ -3003,12 +3003,16 @@ fn reserve_heard(
 fn a_power_reserve_test_waits_out_an_input_stall() {
     use std::time::Duration;
     let (mut app, base, tx) = reserve_heard("stall");
+    let stream = capture::Stream::start(|| Ok(Box::new(()) as capture::OpenStream));
+    app.bench.recording.capture.as_mut().unwrap().stream = Some(stream.unwrap());
     app.bench.recording.audio_at = Some(Instant::now() - Duration::from_secs(30));
     app.poll_for(Duration::from_millis(200));
     assert!(app.reserve_running(), "{:?}", app.message);
     assert!(app.bench.recording.capture.is_some() && app.bench.recording.input_fault.is_none());
     let (m, error) = app.message.clone().unwrap();
     assert!(!error && m.starts_with("No sound is arriving"), "{m}");
+    // Its input is opened again meanwhile (#4530).
+    assert!(app.bench.recording.again.is_some());
     let stall = m.clone();
     assert!(m.ends_with("if none comes for 10 min."), "{m}");
     // Sound arriving again, a late backlog with nothing lost, takes the
@@ -3053,32 +3057,44 @@ fn a_watch_that_ran_down_before_its_stand_failed_stopped_by_itself() {
     }
 }
 
-/// An ordinary live take, no Power Reserve Test running, whose microphone
-/// sends nothing for over 3 s fails there as before: only a reserve waits
-/// a stall out, and nothing else says it does (Trevor on #2018).
+/// An ordinary live take, no Power Reserve Test running, waits out a
+/// microphone gone silent as long as a test does, then fails; one whose
+/// microphone never sent any sound fails after 3 s (#4530). Neither says a
+/// test carries on (Trevor on #2018).
 #[test]
-fn an_ordinary_take_still_fails_when_its_input_sends_nothing() {
+fn an_ordinary_take_fails_when_its_input_stays_silent() {
     use std::time::Duration;
-    let (mut app, base, tx) = reserve_heard("stall-ordinary");
-    app.bench.test.reserve = None;
-    assert!(!app.reserve_running() && app.running());
-    app.bench.recording.audio_at = Some(Instant::now() - Duration::from_secs(5));
-    app.poll_for(Duration::from_millis(200));
-    assert!(!app.running(), "{:?}", app.message);
-    let fault = app.bench.recording.input_fault.clone().unwrap_or_default();
-    assert!(
-        fault.contains("No sound is arriving from this input."),
-        "{fault}"
-    );
-    assert!(
-        app.message
-            .as_ref()
-            .is_none_or(|m| !m.0.contains("The test carries on")),
-        "{:?}",
-        app.message
-    );
-    drop(tx);
-    let _ = std::fs::remove_dir_all(&base);
+    for never in [false, true] {
+        let (mut app, base, tx) = reserve_heard(&format!("stall-ordinary-{never}"));
+        app.bench.test.reserve = None;
+        assert!(!app.reserve_running() && app.running());
+        let past = |s: f64| Instant::now() - Duration::from_secs_f64(s);
+        app.bench.recording.audio_at = Some(past(power_reserve::STOP_AFTER_S - 5.0));
+        app.poll_for(Duration::from_millis(200));
+        assert!(app.running(), "{:?}", app.message);
+        if never {
+            app.bench.recording.audio_at = None;
+            app.bench.recording.opened_at = past(5.0);
+        } else {
+            app.bench.recording.audio_at = Some(past(power_reserve::STOP_AFTER_S + 1.0));
+        }
+        app.poll_for(Duration::from_millis(200));
+        assert!(!app.running(), "{:?}", app.message);
+        let fault = app.bench.recording.input_fault.clone().unwrap_or_default();
+        assert!(
+            fault.contains("No sound is arriving from this input."),
+            "{fault}"
+        );
+        assert!(
+            app.message
+                .as_ref()
+                .is_none_or(|m| !m.0.contains("The test carries on")),
+            "{:?}",
+            app.message
+        );
+        drop(tx);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
 
 /// A running test's hours are read at the rate it holds, not at a live

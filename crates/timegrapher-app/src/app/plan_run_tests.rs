@@ -5797,7 +5797,7 @@ fn a_plan_stopped_before_any_sound_leaves_no_take() {
         });
         b.app.message = None;
         // A run-down says it waits for sound, and that it carries on.
-        b.app.reserve_waits_out(4.0);
+        b.app.waits_out(4.0);
         b.app.stop_plan_at(T0 + 1.0);
         b.until(T0 + 1.0, "stopped", |a| {
             a.bench

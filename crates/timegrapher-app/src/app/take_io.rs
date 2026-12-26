@@ -255,6 +255,10 @@ impl TimegrapherApp {
     /// wait: an input whose sound server died can hang as it closes, and
     /// the window must not hang with it.
     pub(super) fn release_capture(&mut self) {
+        // The take or test no longer carries on.
+        if self.says_stall() {
+            self.message = None;
+        }
         if let Some(c) = self.bench.recording.capture.take() {
             if !drop_within(c, RELEASE_WAIT) {
                 applog::warn("the input didn't close in time; carrying on without it");

@@ -104,7 +104,7 @@ fn main() -> ExitCode {
         }
     };
     if args.devices {
-        return match timegrapher_core::capture::list() {
+        return match timegrapher_core::capture::list_formats() {
             Ok(d) => {
                 println!("{}", serde_json::to_string_pretty(&d).expect("json"));
                 ExitCode::SUCCESS

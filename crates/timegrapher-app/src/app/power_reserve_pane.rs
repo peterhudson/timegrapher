@@ -746,10 +746,6 @@ impl TimegrapherApp {
         // Ended before any sound came: no take (#3861).
         if self.nothing_heard() {
             self.bench.recording.kept_live = Default::default();
-            // The test no longer carries on.
-            if self.message.as_ref().is_some_and(|m| m.0 == stall_words()) {
-                self.message = None;
-            }
             return;
         }
         // With no watch picked, asked where it goes before it is saved.
@@ -862,8 +858,8 @@ impl TimegrapherApp {
     }
 
     /// Whether the live microphone has sent nothing for over 3 s and so has
-    /// failed: a Power Reserve Test waits a stall out first
-    /// ([`Self::reserve_waits_out`], #2004). Once sound arrives again, the
+    /// failed: a take waits a stall out first
+    /// ([`Self::waits_out`], #2004, #4530). Once sound arrives again, the
     /// stall's message goes, as core gives no break for a late backlog
     /// with nothing lost (Felix on #2018).
     pub(super) fn mic_stalled(&mut self) -> bool {
@@ -874,28 +870,50 @@ impl TimegrapherApp {
             .as_ref()
             .is_some_and(|c| !c.is_file);
         if !self.input_quiet() {
-            if self.message.as_ref().is_some_and(|m| m.0 == stall_words()) {
+            if self.says_stall() {
                 self.message = None;
             }
+            self.bench.recording.again = None;
             return false;
         }
-        mic && !self.reserve_waits_out(self.input_quiet_s())
+        mic && !self.waits_out(self.input_quiet_s())
     }
 
-    /// Whether a Power Reserve Test waits out an input that has sent
-    /// nothing for `quiet_s`: a stall (the computer busy, a USB hiccup)
-    /// for as long as a watch is given without a beat
-    /// ([`power_reserve::STOP_AFTER_S`]), saying so, so one stall never
-    /// ends a run of days. Any time lost is a break, as after a sleep; a
-    /// late backlog is read as it is. The run ends as Input failed only
-    /// past that (#2004).
-    pub(super) fn reserve_waits_out(&mut self, quiet_s: f64) -> bool {
-        if !self.reserve_running() || quiet_s > power_reserve::STOP_AFTER_S {
+    /// Whether the message on show is a stall this bench said: another
+    /// station's stays until that one is heard or stops.
+    pub(super) fn says_stall(&self) -> bool {
+        self.stall_said() && self.message_from == Some(self.tab_of(&self.bench))
+    }
+
+    /// Whether the message on show is a stall's, whichever bench said it.
+    fn stall_said(&self) -> bool {
+        let said = self.message.as_ref().map(|m| m.0.as_str());
+        said.is_some_and(|m| [true, false].iter().any(|&test| m == stall_words(test)))
+    }
+
+    /// Whether a take waits out an input that has sent nothing for
+    /// `quiet_s`: a stall (the computer busy, a USB hiccup, a sound card
+    /// gone silent) for as long as a watch is given without a beat
+    /// ([`power_reserve::STOP_AFTER_S`]), saying so and opening the input
+    /// again meanwhile, so one stall never ends a take of days (#4530). An
+    /// input that never sent any sound isn't waited for, but in a Power
+    /// Reserve Test. Any time lost is a break, as after a sleep; a
+    /// late backlog is read as it is. The input has failed only past that
+    /// (#2004).
+    pub(super) fn waits_out(&mut self, quiet_s: f64) -> bool {
+        let test = self.reserve_running();
+        let heard = self.bench.recording.audio_at.is_some();
+        if !(test || heard) || quiet_s > power_reserve::STOP_AFTER_S {
             return false;
         }
-        let words = stall_words();
-        if self.message.as_ref().map(|m| &m.0) != Some(&words) {
-            applog::warn(&words);
+        let words = stall_words(test);
+        // Once a stall, however many times the message is put back.
+        if self.bench.recording.again.is_none() {
+            applog::warn(&format!("Station {}: {words}", self.bench.station + 1));
+        }
+        self.open_silent_again();
+        // Two silent stations don't take turns at the one message.
+        if !self.stall_said() {
             self.say(words, false);
         }
         true
@@ -1135,11 +1153,12 @@ impl TimegrapherApp {
     }
 }
 
-/// What the status line says while a Power Reserve Test waits out a stall
-/// ([`TimegrapherApp::reserve_waits_out`]).
-fn stall_words() -> String {
+/// What the status line says while a take, a Power Reserve Test's or not,
+/// waits out a stall ([`TimegrapherApp::waits_out`]).
+fn stall_words(test: bool) -> String {
+    let what = if test { "test" } else { "take" };
     format!(
-        "{NO_SOUND} The test carries on, and ends if none comes for {}.",
+        "{NO_SOUND} The {what} carries on, and ends if none comes for {}.",
         fields::duration(power_reserve::STOP_AFTER_S)
     )
 }

@@ -71,9 +71,7 @@ pub const STATIONS: &[&str] = &[
     "## Finding Microphones",
     "- The app looks for microphones only when a microphone menu opens, Rescan in it is \
      picked or listening starts.",
-    "- At launch it looks only when Listen When the App Opens is on (Settings > General). \
-     Asking an input what it supports briefly opens it, which could disturb another program \
-     recording from it.",
+    "- At launch it looks only when Listen When the App Opens is on (Settings > General).",
     "## Level",
     "- Each card's meter is its own microphone's, with plain marks at -10 and -6 dBFS for \
      reference. At 0 dBFS the sound clips, and the words under it say so.",

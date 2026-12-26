@@ -13,7 +13,7 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 /// Validate an acquisition length without looking up or opening a device.
@@ -169,6 +169,10 @@ pub const FAST_TEXT: &str = "this input sends sound faster than real time, so a 
 /// starts later.
 pub const START_WAIT_S: f64 = 5.0;
 
+/// How long, s, a silent input opened again is given to send sound before
+/// it is opened once more ([`Stream::open_again`]).
+pub const OPEN_AGAIN_EVERY_S: f64 = 10.0;
+
 /// Why an input or output is refused when the sound system doesn't start
 /// it within [`START_WAIT_S`] (#2688): the same for both, as it is the
 /// sound system that didn't answer.
@@ -276,8 +280,56 @@ pub struct Capture {
     /// The live input's sound held for an output while it is heard
     /// ([`Capture::ear`], #2236); a file's is never filled.
     tap: Arc<Tap>,
-    #[cfg(feature = "capture")]
-    _stream: Option<device::Held>,
+    /// A device's stream, and how to open it again; None for a file.
+    pub stream: Option<Stream>,
+}
+
+/// What holds a live input's stream open: dropping it closes the stream.
+pub type OpenStream = Box<dyn std::any::Any + Send>;
+
+type Opener = Box<dyn FnMut() -> Result<OpenStream, String> + Send>;
+
+/// A live input's stream, which can be closed and opened again while its
+/// [`Capture`] goes on taking what it sends (#4530).
+#[derive(Clone)]
+pub struct Stream(Arc<Mutex<InHand>>);
+
+struct InHand {
+    /// None between closing and opening again, and once let go.
+    now: Option<OpenStream>,
+    /// Opens it, sending where it sent before; None once let go.
+    open: Option<Opener>,
+}
+
+impl Stream {
+    /// The stream `open` makes, opened now and each time it is
+    /// [`Stream::open_again`].
+    pub fn start(
+        mut open: impl FnMut() -> Result<OpenStream, String> + Send + 'static,
+    ) -> Result<Stream, String> {
+        let now = Some(open()?);
+        let open: Option<Opener> = Some(Box::new(open));
+        Ok(Stream(Arc::new(Mutex::new(InHand { now, open }))))
+    }
+
+    /// Close the stream and open the same input again, its sound going on
+    /// in the same queue: what was lost between shows in the times of the
+    /// blocks, as after a sleep ([`crate::breaks::GapWatch`]). Waits for the
+    /// sound system, so never on the window's frame. Once the capture is
+    /// let go it opens nothing.
+    pub fn open_again(&self) -> Result<(), String> {
+        let mut held = self.lock();
+        held.now = None;
+        if let Some(open) = held.open.as_mut() {
+            let now = open()?;
+            held.now = Some(now);
+        }
+        Ok(())
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, InHand> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
 }
 
 impl Capture {
@@ -325,6 +377,11 @@ impl Capture {
 impl Drop for Capture {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        if let Some(s) = &self.stream {
+            // After an opening under way, whose stream goes too.
+            let mut held = s.lock();
+            (held.now, held.open) = (None, None);
+        }
     }
 }
 
@@ -428,8 +485,7 @@ fn from_files(
         stop,
         speed,
         tap: Tap::new(fs),
-        #[cfg(feature = "capture")]
-        _stream: None,
+        stream: None,
     })
 }
 
@@ -1029,8 +1085,8 @@ fn sentence(t: &str) -> String {
 
 #[cfg(feature = "capture")]
 pub use device::{
-    find, find_output, hear, host, list, open, open_for_duration, open_input, outputs, play,
-    record, Hearing, Playback,
+    find, find_output, hear, host, list, list_formats, open, open_for_duration, open_input,
+    outputs, play, record, Hearing, Playback,
 };
 
 #[cfg(feature = "capture")]
@@ -1040,10 +1096,28 @@ mod device {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use cpal::{FromSample, SampleFormat, SizedSample};
     use std::sync::mpsc::{channel, RecvTimeoutError};
+    use std::sync::OnceLock;
 
-    fn describe(dev: &cpal::Device, default_id: Option<&str>) -> InputDevice {
+    /// What `dev` is called. On Linux nothing is opened for it.
+    fn named(dev: &cpal::Device, default_id: Option<&str>) -> InputDevice {
         let id = dev.id().map(|i| i.to_string()).unwrap_or_default();
         let desc = dev.description().ok();
+        InputDevice {
+            is_default: default_id == Some(id.as_str()),
+            name: desc
+                .as_ref()
+                .map(|d| d.name().to_string())
+                .unwrap_or_else(|| id.clone()),
+            manufacturer: desc.and_then(|d| d.manufacturer().map(str::to_string)),
+            id,
+            default_config: None,
+            supported: Vec::new(),
+        }
+    }
+
+    /// [`named`], and the formats `dev` offers: on Linux it is opened for
+    /// a moment to ask.
+    fn describe(dev: &cpal::Device, default_id: Option<&str>) -> InputDevice {
         let supported = dev
             .supported_input_configs()
             .map(|it| {
@@ -1064,15 +1138,9 @@ mod device {
             sample_format: c.sample_format().to_string(),
         });
         InputDevice {
-            is_default: default_id == Some(id.as_str()),
-            name: desc
-                .as_ref()
-                .map(|d| d.name().to_string())
-                .unwrap_or_else(|| id.clone()),
-            manufacturer: desc.and_then(|d| d.manufacturer().map(str::to_string)),
-            id,
             default_config,
             supported,
+            ..named(dev, default_id)
         }
     }
 
@@ -1129,17 +1197,28 @@ mod device {
         })
     }
 
-    /// Every input the default audio host offers, the default first. Waits
-    /// for the sound system no longer than [`START_WAIT_S`].
+    /// Every input the default audio host offers, the default first, by
+    /// name alone, its formats left empty: on Linux asking those opens each
+    /// input for a moment, one another station records from too (#4530).
+    /// Waits for the sound system no longer than [`START_WAIT_S`].
     pub fn list() -> Result<Vec<InputDevice>, String> {
-        answered_within(list_now, Duration::from_secs_f64(START_WAIT_S))
+        let wait = Duration::from_secs_f64(START_WAIT_S);
+        answered_within(|| list_now(named), wait)
     }
 
-    fn list_now() -> Result<Vec<InputDevice>, String> {
+    /// [`list`], with the formats each input offers.
+    pub fn list_formats() -> Result<Vec<InputDevice>, String> {
+        let wait = Duration::from_secs_f64(START_WAIT_S);
+        answered_within(|| list_now(describe), wait)
+    }
+
+    fn list_now(
+        info: fn(&cpal::Device, Option<&str>) -> InputDevice,
+    ) -> Result<Vec<InputDevice>, String> {
         let host = cpal::default_host();
         let def = default_id(&host);
         let devs = host.input_devices().map_err(|e| e.to_string())?;
-        let mut out: Vec<InputDevice> = devs.map(|d| describe(&d, def.as_deref())).collect();
+        let mut out: Vec<InputDevice> = devs.map(|d| info(&d, def.as_deref())).collect();
         out.sort_by_key(|d| !d.is_default);
         Ok(out)
     }
@@ -1150,7 +1229,7 @@ mod device {
     /// `hw:CARD=Device,DEV=0` picks `alsa:hw:CARD=Device,DEV=0` over
     /// `alsa:plughw:CARD=Device,DEV=0`; or as kept ([`super::kept_id`]),
     /// so `alsa:usb:1-2,DEV=0` picks the card in that USB port (#3220).
-    /// Waits as [`list`] does.
+    /// Waits as [`list`] does, and opens no other input.
     pub fn find(query: Option<&str>) -> Result<(cpal::Device, InputDevice), String> {
         let query = query.map(str::to_string);
         let wait = Duration::from_secs_f64(START_WAIT_S);
@@ -1169,16 +1248,19 @@ mod device {
         };
         let mut found = Vec::new();
         for d in host.input_devices().map_err(|e| e.to_string())? {
-            let info = describe(&d, def.as_deref());
+            let info = named(&d, def.as_deref());
             if super::matches(&info.id, &info.name, q) == Some(super::Match::Id)
                 || (q.starts_with("alsa:usb:") && super::kept_id(&info.id) == q)
             {
+                let info = describe(&d, def.as_deref());
                 return Ok((d, info));
             }
             found.push((d, info));
         }
         let listed: Vec<InputDevice> = found.iter().map(|f| f.1.clone()).collect();
-        Ok(found.swap_remove(super::named(&listed, q)?))
+        let (d, _) = found.swap_remove(super::named(&listed, q)?);
+        let info = describe(&d, def.as_deref());
+        Ok((d, info))
     }
 
     /// The configuration used for a device: `rate` (48 kHz by default) if
@@ -1230,15 +1312,42 @@ mod device {
         let (dev, info) = match kept {
             None => find(None)?,
             Some(kept) => {
-                let host = cpal::default_host();
-                let dev = (host.input_devices().map_err(|e| e.to_string())?)
-                    .find(|d| (d.id()).is_ok_and(|i| super::port::is_kept(&i.to_string(), kept)))
-                    .ok_or_else(|| super::no_input_error(Some(kept)))?;
-                let info = describe(&dev, default_id(&host).as_deref());
+                let dev = kept_device(kept)?;
+                let def = default_id(&cpal::default_host());
+                let info = describe(&dev, def.as_deref());
                 (dev, info)
             }
         };
         open(&dev, &info, rate).map(|(c, _)| c)
+    }
+
+    /// Refuse the system default once it is another input than the one
+    /// opened first, `id`, or on Linux the one the sound server's then
+    /// `stood_for`: with several microphones it may be another watch's. A
+    /// server that doesn't say which can't be checked.
+    fn still_same(
+        dev: &cpal::Device,
+        id: &str,
+        stood_for: &OnceLock<Option<String>>,
+    ) -> Result<(), String> {
+        let server = super::is_sound_server(id);
+        let first = server.then(|| stood_for.get_or_init(crate::mixer::default_source));
+        let same = match first {
+            Some(Some(first)) => crate::mixer::default_source().as_ref() == Some(first),
+            Some(None) => true,
+            None => dev.id().is_ok_and(|i| i.to_string() == id),
+        };
+        same.then_some(())
+            .ok_or_else(|| "the system default is another input now".to_string())
+    }
+
+    /// The input kept as `kept`, no other opened to find it.
+    fn kept_device(kept: &str) -> Result<cpal::Device, String> {
+        (cpal::default_host()
+            .input_devices()
+            .map_err(|e| e.to_string())?)
+        .find(|d| (d.id()).is_ok_and(|i| super::port::is_kept(&i.to_string(), kept)))
+        .ok_or_else(|| super::no_input_error(Some(kept)))
     }
 
     /// Start capturing from `dev`, mixed down to mono, as blocks on a channel.
@@ -1278,35 +1387,37 @@ mod device {
             Some(frames) => queue_blocks(frames, config.sample_rate),
             None => QUEUE_BLOCKS,
         });
-        let (dev, cfg) = (dev.clone(), config);
         let tap = Tap::new(config.sample_rate);
         let ear_tap = tap.clone();
-        let stream = Held::start(move || {
-            let build_with = |cfg: &cpal::StreamConfig, tx: SyncSender<Event>| {
-                let tap = ear_tap.clone();
-                match format {
-                    SampleFormat::I16 => Ok(build::<i16>(&dev, cfg, tx, tap)),
-                    SampleFormat::U16 => Ok(build::<u16>(&dev, cfg, tx, tap)),
-                    SampleFormat::I32 => Ok(build::<i32>(&dev, cfg, tx, tap)),
-                    SampleFormat::F32 => Ok(build::<f32>(&dev, cfg, tx, tap)),
-                    SampleFormat::I8 => Ok(build::<i8>(&dev, cfg, tx, tap)),
-                    SampleFormat::U8 => Ok(build::<u8>(&dev, cfg, tx, tap)),
-                    SampleFormat::F64 => Ok(build::<f64>(&dev, cfg, tx, tap)),
-                    other => Err(format!("unsupported sample format {other}")),
-                }
-            };
-            // The long read first (#2605); an input that refuses it is
-            // opened with its own.
-            if let Some(frames) = read {
-                let long = cpal::StreamConfig {
-                    buffer_size: cpal::BufferSize::Fixed(frames),
-                    ..cfg
+        // Opened again, a USB microphone is the one in that port, whatever
+        // it is called by then (#4116).
+        let kept = Some(super::kept_id(&info.id)).filter(|k| super::kept_by_port(k));
+        let (dev, id) = (dev.clone(), info.id.clone());
+        let stood_for = Arc::new(OnceLock::new());
+        if super::is_sound_server(&id) {
+            let stood_for = stood_for.clone();
+            // On a thread of its own, so no take waits for the answer.
+            let _ = std::thread::Builder::new()
+                .name("default input".into())
+                .spawn(move || {
+                    stood_for.get_or_init(crate::mixer::default_source);
+                });
+        }
+        let mut again = false;
+        let stream = Stream::start(move || {
+            let (tx, tap) = (tx.clone(), ear_tap.clone());
+            let (dev, kept, id) = (dev.clone(), kept.clone(), id.clone());
+            let stood_for = stood_for.clone();
+            let again = std::mem::replace(&mut again, true);
+            let held = Held::start(move || {
+                let dev = match kept {
+                    Some(kept) if again => kept_device(&kept)?,
+                    None if again => still_same(&dev, &id, &stood_for).map(|()| dev)?,
+                    _ => dev,
                 };
-                if let Ok(s) = build_with(&long, tx.clone())? {
-                    return Ok(s);
-                }
-            }
-            build_with(&cfg, tx)?.map_err(|e| e.to_string())
+                start_input(&dev, config, format, read, tx, tap)
+            })?;
+            Ok(Box::new(held) as OpenStream)
         })?;
         let rec = Recorded {
             device: info.clone(),
@@ -1326,10 +1437,47 @@ mod device {
                 stop: Arc::new(AtomicBool::new(false)),
                 speed: Arc::new(AtomicU32::new(1.0f32.to_bits())),
                 tap,
-                _stream: Some(stream),
+                stream: Some(stream),
             },
             rec,
         ))
+    }
+
+    /// Build `dev`'s stream in `format`, its reads `read` frames long where
+    /// it takes that.
+    fn start_input(
+        dev: &cpal::Device,
+        cfg: cpal::StreamConfig,
+        format: SampleFormat,
+        read: Option<u32>,
+        tx: SyncSender<Event>,
+        tap: Arc<Tap>,
+    ) -> Result<cpal::Stream, String> {
+        let build_with = |cfg: &cpal::StreamConfig, tx: SyncSender<Event>| {
+            let tap = tap.clone();
+            match format {
+                SampleFormat::I16 => Ok(build::<i16>(dev, cfg, tx, tap)),
+                SampleFormat::U16 => Ok(build::<u16>(dev, cfg, tx, tap)),
+                SampleFormat::I32 => Ok(build::<i32>(dev, cfg, tx, tap)),
+                SampleFormat::F32 => Ok(build::<f32>(dev, cfg, tx, tap)),
+                SampleFormat::I8 => Ok(build::<i8>(dev, cfg, tx, tap)),
+                SampleFormat::U8 => Ok(build::<u8>(dev, cfg, tx, tap)),
+                SampleFormat::F64 => Ok(build::<f64>(dev, cfg, tx, tap)),
+                other => Err(format!("unsupported sample format {other}")),
+            }
+        };
+        // The long read first (#2605); an input that refuses it is
+        // opened with its own.
+        if let Some(frames) = read {
+            let long = cpal::StreamConfig {
+                buffer_size: cpal::BufferSize::Fixed(frames),
+                ..cfg
+            };
+            if let Ok(s) = build_with(&long, tx.clone())? {
+                return Ok(s);
+            }
+        }
+        build_with(&cfg, tx)?.map_err(|e| e.to_string())
     }
 
     /// Record `seconds` from `dev` (configured as for [`open`]), mixed to mono.
@@ -2011,6 +2159,50 @@ mod tests {
     }
 
     use super::*;
+
+    /// An input opened again is closed first, as a sound card opens once;
+    /// one that won't open can be tried again; and once its capture is let
+    /// go it is closed and never opens again (#4530).
+    #[test]
+    fn a_stream_is_closed_before_it_opens_again_and_never_after_its_capture() {
+        struct Card(Arc<AtomicBool>);
+        impl Drop for Card {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::SeqCst);
+            }
+        }
+        let open = Arc::new(AtomicBool::new(false));
+        let tries = Arc::new(AtomicU32::new(0));
+        let (card, count) = (open.clone(), tries.clone());
+        let stream = Stream::start(move || {
+            assert!(!card.swap(true, Ordering::SeqCst), "opened while open");
+            let card = Card(card.clone());
+            match count.fetch_add(1, Ordering::SeqCst) {
+                2 => Err("busy".into()),
+                _ => Ok(Box::new(card) as OpenStream),
+            }
+        })
+        .unwrap();
+        stream.open_again().unwrap();
+        assert!(open.load(Ordering::SeqCst));
+        assert_eq!(stream.open_again(), Err("busy".into()));
+        assert!(!open.load(Ordering::SeqCst));
+        stream.open_again().unwrap();
+
+        let path = std::env::temp_dir().join(format!("otg-again-{}.wav", std::process::id()));
+        let sound = audio::Audio {
+            samples: vec![0.0; 480],
+            sample_rate: 48_000,
+        };
+        audio::write_wav(&path, &sound).unwrap();
+        let mut capture = replay_file(&path).unwrap();
+        capture.stream = Some(stream.clone());
+        drop(capture);
+        assert!(!open.load(Ordering::SeqCst), "closed with its capture");
+        assert_eq!(stream.open_again(), Ok(()));
+        assert_eq!(tries.load(Ordering::SeqCst), 4, "nothing opened after it");
+        let _ = std::fs::remove_file(&path);
+    }
 
     fn dev(id: &str, name: &str, is_default: bool) -> InputDevice {
         InputDevice {
