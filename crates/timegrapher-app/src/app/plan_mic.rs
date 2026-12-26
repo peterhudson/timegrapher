@@ -142,6 +142,13 @@ mod tests {
         let words = b.app.status_words();
         assert!(words.ends_with(&format!(" · {GONE}")), "{words}");
 
+        // Inputs that can't be listed say nothing against that.
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(None).unwrap();
+        b.app.bench.test.mic_watch.look = Some(rx);
+        b.app.follow_plan_mic();
+        assert_eq!(b.app.plan_waits(), Some((GONE.into(), false)));
+
         // With the stand gone too, both are said.
         let listed = b.app.stands.connected.replace(Vec::new());
         let both = format!("Station 1's stand isn't connected. Step 2 needs it. {GONE}");

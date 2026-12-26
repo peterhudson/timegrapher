@@ -6061,3 +6061,22 @@ fn a_plan_on_auto_stays_on_auto_once_a_test_heard_the_watch() {
         let _ = std::fs::remove_dir_all(&b.base);
     }
 }
+
+/// The rate is the last take's of the run, never that of another run's take
+/// in its place (Vernon 418 on #4341).
+#[test]
+fn a_plans_rate_is_from_its_own_last_take() {
+    let b = held_full_kept("own-last-take", T0 + 12.0 * H);
+    let run = b.run();
+    let edit = |step: usize, to: &dyn Fn(String) -> String| {
+        let take = run.steps[step].take.as_deref().unwrap();
+        let at = b.watch_dir.join(library::TAKES).join(take).join(MANIFEST);
+        std::fs::write(&at, to(std::fs::read_to_string(&at).unwrap())).unwrap();
+    };
+    edit(0, &|text| format!("bph = 18000\n{text}"));
+    edit(1, &|text| format!("bph = 21600\n{text}"));
+    assert_eq!(b.app.plan_bph(2), Some(Some(21_600)));
+    edit(1, &|text| text.replace(run.id(), "0f0f0f0f0f0f0f0f"));
+    assert_eq!(b.app.plan_bph(2), Some(Some(18_000)));
+    let _ = std::fs::remove_dir_all(&b.base);
+}
