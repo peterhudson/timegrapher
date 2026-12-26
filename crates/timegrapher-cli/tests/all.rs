@@ -52,6 +52,7 @@ mod session_catalogue;
 mod session_complication;
 mod session_cycles_off;
 mod session_guessed_rate;
+mod session_hour_gone;
 mod session_poise_trial;
 mod session_record_words;
 mod session_reserve_folder;

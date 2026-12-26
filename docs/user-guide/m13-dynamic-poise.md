@@ -39,9 +39,12 @@ rate(α) = m + A × cos(α − φ)
   so the 95% half-width is `asin(1.96 × σ⊥ ÷ A)`, shown as one standard
   error (divided by 1.96). A small wave gives a wide angle. With any
   position lacking a ±, the fit is unweighted and gives none.
-- **Clear of the noise:** the fastest hour is named only when `A` is at
-  least 2 standard errors from zero. Otherwise the line says the wave is
-  "not clear of the noise", and names no hour.
+- **Clear of the noise:** the fastest hour is named only when `A` is more
+  than 2.49 of its standard errors. Otherwise the line says the wave is
+  "not clear of the noise", and names no hour. A size can't fall below
+  zero, so noise alone takes it past 2 standard errors in about 1 test in
+  7. Past 2.49 it is 1 in 22, as 2 gives for a figure that can fall
+  either side of zero.
 
 **The twice-round check.** Beside the wave, the fit adds `cos 2α`, where
 the positions leave room for a fourth unknown, and `sin 2α` where they
@@ -89,7 +92,8 @@ zero of `J1`) poise doesn't move the rate at all, and near it barely.
 - **It rests on the lift angle.** Amplitude is worked out with the lift
   angle (M4), so a lift angle set wrong moves every `θᵢ`, and `f` with
   them.
-- **Stated only when `U` is clear of zero by 2 standard errors.**
+- **Stated only when `U` is more than 2.49 of its standard errors,** as
+  the measured wave's fastest hour is.
 
 ## The Band Near 219.5°
 
@@ -116,7 +120,7 @@ watch's isochronism (M12) turns it into a once-round wave in the rate
 too, in the same pattern as poise.
 
 So the amplitudes are fitted with the same once-round wave. Where its
-size is clear of zero by 2 standard errors, the line says so: "Amplitude
+size is more than 2.49 of its standard errors, the line says so: "Amplitude
 also changes once round, … each way, so part of the wave may be
 isochronism." The pane does not take the isochronism off the rates.
 

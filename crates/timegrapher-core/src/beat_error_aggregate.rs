@@ -19,6 +19,11 @@ pub struct BeatErrorSelection {
     pub values: Vec<(usize, f64)>,
     /// What the counts and values are of.
     pub counted: Counted,
+    /// Whether the sign turns over across the take's breaks and pauses
+    /// ([`crate::longrun::beat_error_turns`]), so a statistic of the values
+    /// counts their sizes, as Steadiness does. Set only by the readings of
+    /// a whole take ([`crate::steadiness::reading_grids`]).
+    pub turned: bool,
 }
 
 impl BeatErrorSelection {
@@ -81,6 +86,7 @@ pub fn select_beat_errors(
         beat_error_sources,
         values,
         counted: Counted::Readings,
+        turned: false,
     }
 }
 

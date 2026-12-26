@@ -75,7 +75,7 @@ impl LiveAnalyzer {
         if d.beats.len() < crate::stream::LOCK_BEATS {
             return;
         }
-        self.template = Some(d.template);
+        self.template = Some(d.template.with_sides(&env, fs, &d.beats));
         self.bph = Some(bph);
         self.found_bph = a.bph.is_none();
         self.logged_bph = Some(bph);

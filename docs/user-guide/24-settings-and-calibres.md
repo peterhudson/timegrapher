@@ -47,6 +47,10 @@ installation; the table says which start on.
 | **Move Watches…** | Moves the whole folder into one you pick, after asking. Onto another disk it is copied, checked, and only then removed. It is refused while takes are still being kept as FLAC. | To move the takes to a larger disk. |
 | **Choose Another…** | Uses a Watches folder elsewhere, or starts a new one in an empty folder; nothing is moved. **Use the Default** then goes back. | A folder kept in sync with another computer, or a second bench. |
 
+If the folder you chose is on a drive that isn't connected, the Watches
+list says so. Connect the drive and come back to the window: your
+watches are listed again.
+
 Only one copy of the app at a time can change the watches: a second
 copy opens them to read only and says so here. Close the first, and
 the copy left takes over within a few seconds. The folder can't be
@@ -136,7 +140,8 @@ balance differs; **Clear** puts the beat rate's period back.
 as the list's co-axial calibres are (beta), and a pin lever or detent is
 marked not supported yet. **Share with the Project…** sends it too.
 Rename it, and your watches of that calibre follow. Delete it, and they
-have no calibre but keep its lift angle and beat rate.
+have no calibre but keep its lift angle and beat rate. A take of a co-axial
+of your own stays read as a co-axial's either way.
 
 **The short list** starts as the list's common and modern calibres.
 **Reset the Short List**, in the star column's filter, goes back to it.
@@ -166,7 +171,11 @@ co-axial calibres, such as the 2500, 3861, 8500 and 8900, and a custom
 calibre can be set to Co-axial. Pick one while listening, or open a take
 of one, and every reading is read for a co-axial; every other calibre is
 read as a Swiss lever. Pick another
-calibre while listening and the readings follow it.
+calibre while listening and the readings follow it. A take kept without
+its sound can't be timed again for another escapement: its beats stay
+where the first one put them, so its beat error can be a few tenths of a
+ms off, and its amplitude some degrees. The same goes for a co-axial take that v1.2 or earlier kept
+without its sound.
 
 - **The Calibre menu** tags it **Co-axial (beta)**. The hover on its
   name on the Calibre card, and on its row in Manage Calibres, says:

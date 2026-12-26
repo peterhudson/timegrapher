@@ -1322,6 +1322,10 @@ pub enum Caveat {
     /// The take's entries name `count` positions, so what goes with the
     /// amplitude across it may go with the position instead (#651).
     Positions { count: usize },
+    /// An hour's file is gone from the middle of the take, so what its
+    /// positions after that are of isn't known, and they are left out
+    /// ([`crate::recorder::keep_placed`], #4254).
+    SoundGone,
     /// The first `seconds` of the stretch were noise before the watch was
     /// heard, and are left out of the readings
     /// ([`crate::session::watch_lead_s`], #844).
@@ -1502,6 +1506,7 @@ impl Caveat {
             | Caveat::PausesUnseen { .. }
             | Caveat::Masked { .. }
             | Caveat::Positions { .. }
+            | Caveat::SoundGone
             | Caveat::LeadLeftOut { .. }
             | Caveat::LockTemplateKept
             | Caveat::PeriodMayBeNoise { .. }
@@ -1596,6 +1601,7 @@ impl Caveat {
             Caveat::Positions { count } => format!(
                 "{count} positions: a rate change with position can read as one with amplitude"
             ),
+            Caveat::SoundGone => "positions after sound gone from the middle left out".to_string(),
             Caveat::LeadLeftOut { seconds } => format!("first {seconds:.0} s left out"),
             Caveat::LockTemplateKept => "beat shape kept from lock-on".to_string(),
             Caveat::PeriodMayBeNoise { .. } => "cycle may be noise".to_string(),
@@ -1691,6 +1697,7 @@ impl Caveat {
                 "The take holds {count} positions, so a rate that changes with the \
                  position can show as one that goes with the amplitude."
             ),
+            Caveat::SoundGone => format!("{} They are left out.", crate::recorder::MIDDLE_GONE),
             Caveat::LeadLeftOut { seconds } => format!(
                 "The first {seconds:.0} s held no regular beat before the watch was heard, \
                  and are left out of the readings."
@@ -1753,6 +1760,7 @@ impl Caveat {
             Caveat::Masked { .. } => 12,
             Caveat::BeatErrorAsSize => 13,
             Caveat::Positions { .. } => 14,
+            Caveat::SoundGone => 14,
             Caveat::LeadLeftOut { .. } => 15,
             Caveat::LockTemplateKept => 15,
             Caveat::BeatErrorFromDrop { .. } => 16,

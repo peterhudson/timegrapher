@@ -677,6 +677,8 @@ impl TimegrapherApp {
                 let mut name = String::new();
                 if let Some(w) = watch {
                     let under = library::file_take_under(&to, &w, &self.cal.user);
+                    // Its row's wind may be the watch's now (#4236).
+                    self.scan_library();
                     if under != Ok(false) {
                         for i in 0..self.bench_count() {
                             self.with_bench(i, |a| a.read_moved_again(&to, &w, under.is_ok()));
@@ -781,8 +783,8 @@ impl TimegrapherApp {
     }
 
     /// Where the Watches folder is: the open library's, else, before the
-    /// first watch makes it, the folder chosen for it. None where it
-    /// can't be read.
+    /// first watch makes it, the default folder. None where it can't be
+    /// read.
     pub(super) fn watches_root(&self) -> Option<PathBuf> {
         match &self.library {
             Ok(Some(l)) => Some(l.root.clone()),
@@ -1042,6 +1044,9 @@ impl TimegrapherApp {
                 _ => None,
             };
             if let Some((p, name)) = went {
+                if saved_here {
+                    self.wind_left(from, to);
+                }
                 match p.watch.clone() {
                     Some(id) => self.pick_with_wind(&id),
                     None => self.watches_view.pick(p),
@@ -1938,15 +1943,12 @@ impl TimegrapherApp {
         let Some((dir, key)) = self.watches_view.take_readings.poise_next() else {
             return;
         };
-        let file = dir.join(timegrapher_core::take::MANIFEST);
-        let m: Result<timegrapher_core::session::Manifest, String> = std::fs::read_to_string(&file)
-            .map_err(|e| e.to_string())
-            .and_then(|t| toml::from_str(&t).map_err(|e| e.to_string()));
         let rows = self.watches_view.take_readings.poise_mut();
-        let m = match m {
+        let m = match library::manifest_of(&dir) {
             Ok(m) => m,
-            Err(e) => return rows.refused(&dir, &key, format!("{}: {e}", file.display())),
+            Err(e) => return rows.refused(&dir, &key, e),
         };
+        let file = dir.join(timegrapher_core::take::MANIFEST);
         let settings = match library::own_settings(&m) {
             Ok(s) => s,
             Err(e) => return rows.refused(&dir, &key, format!("{}: {e}", file.display())),
@@ -1971,15 +1973,12 @@ impl TimegrapherApp {
             .start(dir, key, read, ctx);
     }
 
-    /// Make the library at its folder when there is none yet.
+    /// Make the library at its folder when there is none yet, never where
+    /// the one chosen in Settings isn't there ([`Self::look_for_library`]).
     pub(super) fn ensure_library(&mut self) {
+        self.look_for_library();
         if matches!(self.library, Ok(None)) {
-            self.library = match self.library_root() {
-                Some(root) => {
-                    library::Library::open_or_create_with(&root, library::Clocks::Later).map(Some)
-                }
-                None => Err("there is no folder for it: choose one in Settings".into()),
-            };
+            self.make_library();
         }
     }
 

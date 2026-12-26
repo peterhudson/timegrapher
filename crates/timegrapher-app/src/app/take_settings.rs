@@ -29,8 +29,8 @@ pub(super) struct TakeSettings {
     pub(super) calibre: String,
     /// The escapement the take on show's session file sets (its
     /// `escapement` key), which outranks its calibre's (core's
-    /// `Escapement::setting`, #2313); None for a microphone session and a
-    /// file that sets none.
+    /// `Escapement::setting`, #2313) until another calibre is picked;
+    /// None for a microphone session and a file that sets none.
     pub(super) escapement_set: Option<timegrapher_core::escapement::Escapement>,
     /// The filter the take's beats are read through (#3015): for a
     /// microphone take, its input's Reduce USB Whine when Listen started,

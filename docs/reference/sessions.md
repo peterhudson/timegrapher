@@ -290,7 +290,12 @@ between them, the same test beat timing uses, and the sound past the dip
 stands higher than the drop), those sides give no amplitude
 and the reading carries `drop_not_apart` (`sides`, `windows`, #2641). The app
 reads a take, and listens live, for the escapement this key or the
-calibre gives, and saves the key back with a take that had it.
+calibre gives, and saves the key back with a take that had it. A take of a
+co-axial calibre of the user's own is saved with the key, by the app and by
+`record`, and filed under a watch of one gets it: the calibre can be renamed
+or deleted after (#4263). One saved without it gets it when the app renames
+or deletes that calibre, if it is in the Watches folder. Another calibre
+picked over an opened take takes the key's place.
 
 Paths are relative to the session file. Any recording-level `settle_s` or
 `measure_s` overrides the session's. `shape = false` or `cycles = false`
@@ -386,7 +391,8 @@ Settle`; a left-out entry with both ends gives them, `0–13 s`.
 `timegrapher session` and `regress` leave it out with a note (`session`
 also lists it, any entry whose given `settle_s` leaves it nothing, and, in a
 take of two or more, any that holds under 10 s after its Settle, less masked
-time (#3006), under
+time (#3006), and any after an hour's file that is gone from the take's
+middle, or in it (#4254), under
 "Left out" in its summary and report and in `left_out` in its JSON).
 `regress` counts an entry left out for its given `settle_s` or for under
 10 s as a failed reading. The Watches list reads

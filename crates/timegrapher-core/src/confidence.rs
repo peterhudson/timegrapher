@@ -561,9 +561,15 @@ fn take_out_step(x: &mut [f64]) {
 }
 
 /// How many standard errors clear of zero a figure must stand before a
-/// direction is named in words: the guide's 2 SE. The poise wave and the
-/// complication test's On less Off both read it.
+/// direction is named in words: the guide's 2 SE. For a figure that can fall
+/// either side of zero, as the complication test's On less Off can; a wave's
+/// size takes [`CLEAR_SIZE_SE`].
 pub const CLEAR_SE: f64 = 2.0;
+
+/// [`CLEAR_SE`] for a size made of a cosine and a sine part, √(a² + b²): it
+/// is never negative, so noise alone takes it past 2 SE in e⁻² = 13.5% of
+/// tests, not 4.55%. √(−2·ln 0.0455) brings that back to 4.55% (#4302).
+pub const CLEAR_SIZE_SE: f64 = 2.49;
 
 /// Whether `value` stands clear of zero by [`CLEAR_SE`] of its ± `se`,
 /// either way. A value with no ±, or a ± that isn't finite, never does.

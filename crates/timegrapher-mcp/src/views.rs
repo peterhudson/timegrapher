@@ -1936,6 +1936,7 @@ mod tests {
                 hour(1, None, vec![]),
                 hour(2, Some(2.0), thin),
             ],
+            read_at: None,
             source: Default::default(),
             cycle: None,
             hours_read: None,

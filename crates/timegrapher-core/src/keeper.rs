@@ -431,7 +431,8 @@ impl SecondReading {
             .filter_map(|(i, s)| Some((i, (*s)?)))
             .zip(self.cuts)
             .filter_map(|((recording, (from_s, to_s)), (_, _, x))| {
-                let summary = measure_shape(&x, self.fs, &log.beats, log.bph, from_s)?;
+                let summary =
+                    measure_shape(&x, self.fs, &log.beats, log.bph, from_s, log.escapement)?;
                 Some(StoredShape {
                     recording,
                     from_s,

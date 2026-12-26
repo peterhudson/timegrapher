@@ -172,9 +172,8 @@ fn kept_mic_sure_by(
         let usb = || key(&format!("alsa:hw:CARD={card},DEV=0")).starts_with(USB_PREFIX);
         let twin = |o: &InputDevice| {
             card_of(&o.id).is_some_and(|c| {
-                c != card
-                    && !by_number
-                    && card_stem(c) == card_stem(card)
+                !by_number
+                    && alike(c, card)
                     && key(&format!("alsa:hw:CARD={c},DEV=0")).starts_with(USB_PREFIX)
             })
         };
@@ -198,6 +197,23 @@ fn card_stem(card: &str) -> &str {
         Some(stem) if bare.len() < card.len() => stem,
         _ => card,
     }
+}
+
+/// Whether two cards can have each other's name.
+fn alike(a: &str, b: &str) -> bool {
+    a != b && card_stem(a) == card_stem(b)
+}
+
+/// Whether `id` names its card, and none of `listed` is another card that
+/// can have its name after a restart.
+pub fn only_card(id: &str, listed: &[&str]) -> bool {
+    card_of(id).is_some_and(|card| {
+        !card.bytes().all(|b| b.is_ascii_digit())
+            && !listed
+                .iter()
+                .filter_map(|o| card_of(o))
+                .any(|c| alike(c, card))
+    })
 }
 
 /// Whether two inputs offered ([`super::choices`]) are named `name`. ALSA
@@ -321,6 +337,17 @@ mod tests {
         assert!(!sure(4, "alsa:hw:CARD=Device_1,DEV=0"));
         assert!(sure(4, "alsa:hw:CARD=Pro_2x2,DEV=0"));
         let _ = std::fs::remove_dir_all(&sys);
+    }
+
+    #[test]
+    fn a_card_is_the_only_one_of_its_name() {
+        let id = |card: &str| format!("alsa:hw:CARD={card},DEV=0");
+        let [device, twin, pch, one] = ["Device", "Device_1", "PCH", "1"].map(id);
+        assert!(only_card(&device, &[&device, &pch, &one, "alsa:default"]));
+        assert!(!only_card(&device, &[&device, &twin]));
+        assert!(!only_card(&twin, &[&device, &twin]));
+        assert!(!only_card(&one, &[&one]), "a number follows plug order");
+        assert!(!only_card("alsa:default", &[]));
     }
 
     /// The card in a USB port is kept by that port, by its name or its
