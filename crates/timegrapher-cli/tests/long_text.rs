@@ -206,6 +206,8 @@ fn run_in(dir: &std::path::Path, args: &[&str]) -> String {
     let out = Command::new(env!("CARGO_BIN_EXE_timegrapher"))
         .env("TIMEGRAPHER_CONFIG_DIR", dir)
         .args(args)
+        // `session` writes its report where it is run.
+        .current_dir(dir)
         .output()
         .unwrap();
     assert!(
