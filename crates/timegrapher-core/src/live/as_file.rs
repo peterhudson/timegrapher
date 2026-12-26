@@ -1091,7 +1091,11 @@ mod tests {
     #[test]
     fn a_read_landing_between_passes_is_said() {
         let mut live = LiveAnalyzer::new(48_000, LiveConfig::default()).with_figures_as_file();
+        // The passes due run with reads held; the next push starts one.
+        live.hold_reads_as_file(true);
         live.push(&watch(28_800));
+        live.hold_reads_as_file(false);
+        live.push(&[0.0]);
         assert!(live.figures().is_none(), "none has landed");
         while !live.as_file.job.as_ref().expect("a read").0.is_finished() {
             std::thread::sleep(std::time::Duration::from_millis(5));
