@@ -99,6 +99,9 @@ fn watch_lead_masked(
                 .zip(fraction(&windows[k..]))
                 .is_some_and(|(f, r)| f <= LEAD_SCATTER_RATIO * r.max(LEAD_SCATTER_FLOOR))
     };
+    // A jump as little past a window's start as the tiling forgives is at
+    // that start, not in the window (#4517).
+    let past = |j: f64, start_s: f64| crate::clean::on_tiling(j, step) > start_s;
     // It is the watch's when the next window clear of it (its confirmer)
     // passes too: one window of noise can scatter as little as a watch's,
     // two apart don't. The pair may not straddle a found jump, and every
@@ -113,7 +116,7 @@ fn watch_lead_masked(
         };
         let unbroken = windows[k..=c].windows(2).all(|p| joined(&p[0], &p[1]));
         let (from, to) = (windows[k].start_s, windows[c].end_s);
-        unbroken && !jumps.iter().any(|&j| j > from && j <= to) && passes(k) && passes(c)
+        unbroken && !jumps.iter().any(|&j| past(j, from) && j <= to) && passes(k) && passes(c)
     };
     let last_end = windows.last()?.end_s;
     if watch(0) {
@@ -130,7 +133,7 @@ fn watch_lead_masked(
             let jump = jumps
                 .iter()
                 .copied()
-                .filter(|&j| j > after && j <= w.start_s);
+                .filter(|&j| past(j, after) && j <= w.start_s);
             return Some(jump.fold(w.start_s, |_, j| j));
         }
     }
