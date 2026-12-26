@@ -788,7 +788,7 @@ impl TimegrapherApp {
             return None;
         }
         let marked = bg.results_as_kept && !self.bench.test.guided_measured.is_empty();
-        let Some((marks, _)) = bg.opened_marks.as_ref().filter(|_| marked) else {
+        let Some((marks, ..)) = bg.opened_marks.as_ref().filter(|_| marked) else {
             return self.lengths_as_saved();
         };
         let lengths = marks
