@@ -3389,6 +3389,7 @@ impl eframe::App for TimegrapherApp {
         self.reserve_tick(ctx);
         self.run_down_follow();
         self.no_beat_follow();
+        theme::focus_in_view(ctx);
         self.panels(ctx);
         self.confirm_dialog(ctx);
         self.remove_masks_dialog(ctx);

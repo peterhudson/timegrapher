@@ -7,11 +7,17 @@ use super::*;
 struct Keys {
     app: TimegrapherApp,
     ctx: egui::Context,
+    size: Vec2,
 }
 
 impl Keys {
     fn new(app: TimegrapherApp) -> Self {
-        let mut keys = Self { app, ctx: themed() };
+        Self::sized(app, screen().screen_rect.unwrap().size())
+    }
+
+    fn sized(app: TimegrapherApp, size: Vec2) -> Self {
+        let ctx = themed();
+        let mut keys = Self { app, ctx, size };
         for _ in 0..3 {
             keys.frame(vec![]);
         }
@@ -19,7 +25,11 @@ impl Keys {
     }
 
     fn frame(&mut self, events: Vec<egui::Event>) -> egui::FullOutput {
-        let input = egui::RawInput { events, ..screen() };
+        let input = egui::RawInput {
+            events,
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
+            ..screen()
+        };
         let mut frame = eframe::Frame::_new_kittest();
         self.ctx.run(input, |ctx| {
             eframe::App::update(&mut self.app, ctx, &mut frame)
@@ -28,13 +38,26 @@ impl Keys {
 
     /// `key` pressed and let go, and the frame after it.
     fn press(&mut self, key: egui::Key) -> egui::FullOutput {
+        self.press_with(key, egui::Modifiers::NONE)
+    }
+
+    /// Tab, or Shift+Tab to go `back`.
+    fn tab(&mut self, back: bool) -> egui::FullOutput {
+        let shift = egui::Modifiers {
+            shift: back,
+            ..Default::default()
+        };
+        self.press_with(egui::Key::Tab, shift)
+    }
+
+    fn press_with(&mut self, key: egui::Key, modifiers: egui::Modifiers) -> egui::FullOutput {
         for pressed in [true, false] {
             self.frame(vec![egui::Event::Key {
                 key,
                 physical_key: None,
                 pressed,
                 repeat: false,
-                modifiers: egui::Modifiers::NONE,
+                modifiers,
             }]);
         }
         self.frame(vec![])
@@ -231,4 +254,93 @@ fn the_ring_stays_inside_a_scrolled_list() {
         "{part:?}"
     );
     assert!(frame(300.0).iter().all(|r| !r.is_positive()));
+}
+
+/// What has the keyboard: where it is, and the part of it on show.
+fn on(keys: &Keys) -> Option<(egui::Rect, egui::Rect)> {
+    let r = keys.ctx.read_response(keys.ctx.memory(|m| m.focused())?)?;
+    Some((r.rect, r.interact_rect))
+}
+
+/// Round every page of Settings, forward and back, in a large window and
+/// the smallest, whatever Tab goes to comes into view whole, so Space never works on a control nobody sees
+/// (#4484).
+#[test]
+fn settings_scrolls_to_whatever_tab_goes_to() {
+    let pages = [Tab::General, Tab::Stations, Tab::Calibres, Tab::TestPlans];
+    let sizes = [Vec2::new(1280.0, 820.0), Vec2::new(800.0, 600.0)];
+    for (tab, size) in pages.iter().flat_map(|t| sizes.map(|s| (*t, s))) {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        (app.setup_sheet, app.setup_tried) = (false, true);
+        app.open_settings(tab);
+        let mut keys = Keys::sized(app, size);
+        for back in [false, true] {
+            for i in 0..60 {
+                keys.tab(back);
+                for _ in 0..2 {
+                    keys.frame(vec![]);
+                }
+                if let Some((at, seen)) = on(&keys) {
+                    assert_eq!(seen, at, "{tab:?}, {size:?}, press {i}, back {back}");
+                }
+            }
+        }
+    }
+}
+
+/// A click on a field cut by its list's edge leaves the list where it is,
+/// under the pointer, though a key was used before it.
+#[test]
+fn a_click_on_a_cut_field_scrolls_nothing() {
+    let ctx = themed();
+    let list = egui::Rect::from_min_size(egui::pos2(20.0, 100.0), Vec2::new(200.0, 90.0));
+    let mut typed = vec![String::new(); 20];
+    let mut frame = |events: Vec<egui::Event>| {
+        let mut top = 0.0;
+        let _ = ctx.run(egui::RawInput { events, ..screen() }, |ctx| {
+            theme::focus_in_view(ctx);
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(list));
+                theme::scroll(egui::ScrollArea::vertical()).show(&mut ui, |ui| {
+                    for (i, t) in typed.iter_mut().enumerate() {
+                        let size = Vec2::new(150.0, 30.0);
+                        let r = ui.add_sized(size, egui::TextEdit::singleline(t));
+                        if i == 0 {
+                            top = r.rect.top();
+                        }
+                    }
+                });
+            });
+        });
+        top
+    };
+    let key = |pressed| egui::Event::Key {
+        key: egui::Key::A,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let button = |pressed| egui::Event::PointerButton {
+        pos: egui::pos2(60.0, 185.0),
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let top = frame(vec![]);
+    for events in [
+        vec![key(true)],
+        vec![key(false)],
+        vec![egui::Event::PointerMoved(egui::pos2(60.0, 185.0))],
+        vec![button(true)],
+        vec![button(false)],
+        vec![],
+        vec![],
+        vec![],
+    ] {
+        assert_eq!(frame(events), top);
+    }
+    let field = ctx.read_response(ctx.memory(|m| m.focused()).unwrap());
+    let field = field.unwrap();
+    assert_ne!(field.interact_rect, field.rect, "it is cut");
 }

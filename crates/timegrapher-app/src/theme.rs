@@ -3289,6 +3289,40 @@ pub fn focus_ring(ctx: &egui::Context) {
         );
 }
 
+/// Bring what the keyboard has just moved to into view, wherever it is
+/// scrolled out of it, so Space never works on a control nobody sees
+/// (#4484). Called once a frame, before anything is drawn: the one place
+/// that does it, for every scrolled page and list. What a click goes to
+/// is under the pointer already, and stays there.
+///
+/// Asked for as a screen reader asks, which egui answers from inside
+/// whatever the control is scrolled in.
+pub fn focus_in_view(ctx: &egui::Context) {
+    // What had the keyboard, and whether a key was the last thing used.
+    let kept = egui::Id::new("focus in view");
+    let (was, by_key) = ctx
+        .data(|d| d.get_temp::<(Option<egui::Id>, bool)>(kept))
+        .unwrap_or_default();
+    let key = |e: &egui::Event| matches!(e, egui::Event::Key { pressed: true, .. });
+    let keyed = ctx.input(|i| !i.pointer.any_pressed() && (by_key || i.events.iter().any(key)));
+    let on = ctx.memory(|m| m.focused());
+    ctx.data_mut(|d| d.insert_temp(kept, (on, keyed)));
+    let Some(on) = on.filter(|_| by_key && on != was) else {
+        return;
+    };
+    let hidden = ctx.viewport(|v| {
+        (v.prev_pass.widgets.get(on)).is_some_and(|w| !w.interact_rect.contains_rect(w.rect))
+    });
+    if hidden {
+        let ask = egui::accesskit::ActionRequest {
+            action: egui::accesskit::Action::ScrollIntoView,
+            target: on.value().into(),
+            data: None,
+        };
+        ctx.input_mut(|i| i.events.push(egui::Event::AccessKitActionRequest(ask)));
+    }
+}
+
 /// Where the submenus [`popups_above_dialogs`] lifts last are kept for
 /// the frame.
 const SUBMENUS_ON_TOP: &str = "submenus on top";
