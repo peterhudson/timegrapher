@@ -162,6 +162,17 @@ impl Summary {
         }
     }
 
+    /// Where `other_watches` are left out and leave too few beats to time,
+    /// no watch is heard at the rate read at, as a take's reading says it:
+    /// the caveat [`crate::measure::Caveat::OtherRateHeard`] names the rate
+    /// heard (Felix 93 on #4411).
+    fn no_watch_but_others(&mut self, other_watches: bool) {
+        if other_watches && self.overall.is_none() && self.heard_as_watch() {
+            self.withhold_readings();
+            self.watch_heard = false;
+        }
+    }
+
     /// Clear every reading, as when no regular beat is found: they would
     /// describe noise. What says so (`watch_heard`, `jitter_us`,
     /// `timing_scatter_fraction`, `beats_found`) and what describes the recording and the sound card
@@ -643,6 +654,9 @@ fn analyze_read(
     };
     let heard = hear(audio, &beats, at, &fits, (from_s, &others), beat_sound);
     let watch_heard = heard.no_watch.is_none();
+    let (at, run) = ((cfg.bph, bph), (&beats[..], from_s));
+    let one_sides = crate::set_rate::from_one_side(Some(guessed), at, run, &mut 0);
+    let guessed = Some(guessed).filter(|_| !one_sides);
     let bph_heard = set_rate_heard(cfg, (bph, guessed), &fits, &heard, lock_rate);
     // A withheld figure has no ± (#1429).
     let f = &fits.figures;
@@ -673,11 +687,7 @@ fn analyze_read(
         bph_heard,
         rate_guessed: false,
         beats_found: beats.len(),
-        beats_found_fraction: if heard.expected > 0.0 {
-            beats.len() as f64 / heard.expected
-        } else {
-            0.0
-        },
+        beats_found_fraction: heard.found_fraction(beats.len()),
         watch_heard,
         overall: fits.overall.map(|f| heard.scatter_of(f)),
         beat_error_source: None,
@@ -699,7 +709,7 @@ fn analyze_read(
         clipping: heard.clipping,
         usb_clock: heard.usb_clock,
         rate_s_per_day: fits.overall.map(|f| f.rate_s_per_day),
-        rate_corrected_s_per_day: heard.usb_clock.and_then(UsbClock::applied).and_then(|c| {
+        rate_corrected_s_per_day: heard.usb_clock.and_then(|c| c.applied(None)).and_then(|c| {
             fits.overall
                 .map(|f| crate::clockstore::correct_rate(f.rate_s_per_day, c.ppm))
         }),
@@ -710,6 +720,7 @@ fn analyze_read(
         awaiting: heard.awaiting,
     };
     summary.withhold_while_awaiting();
+    summary.no_watch_but_others(!others.is_empty());
     settle_beat_error(&mut summary, fits.figures.drop_why());
     Analysis {
         summary,
@@ -754,11 +765,20 @@ struct Heard {
     usb_clock: Option<UsbClock>,
     /// The beats after any lead of noise are enough to judge and fall on
     /// every place of the rate's
-    /// ([`crate::measure::skipped_places::holds_every_place`]).
+    /// ([`crate::measure::skipped_places::holds_every_beat`]).
     every_place: bool,
 }
 
 impl Heard {
+    /// `found` beats over those expected; 0 where none are.
+    fn found_fraction(&self, found: usize) -> f64 {
+        if self.expected > 0.0 {
+            found as f64 / self.expected
+        } else {
+            0.0
+        }
+    }
+
     /// The whole take's `fit` with its jitter the scatter within the 10 s
     /// windows, where one is fitted: about one line through the take, a
     /// rate that drifts counts as scatter (Norm 263 on #3638).
@@ -859,20 +879,21 @@ fn hear(
         clipping: Clipping::measure(&audio.samples, fs, beats),
         usb_clock: usbclock::measure(&audio.samples, audio.sample_rate),
         every_place: no_watch != Some(NoWatchReason::SkipsPlaces)
-            && crate::measure::skipped_places::holds_every_place(beats, from_s),
+            && crate::measure::skipped_places::holds_every_beat(beats, from_s, bph),
     }
 }
 
 /// The beat rate heard that the rate set disagrees with
 /// ([`crate::set_rate::disagrees_with`], Norm on #2326): judged at the rate
-/// set, `bph`, against the rate `guessed` from the sound and the lock's
+/// set, `bph`, against the rate `guessed` from the sound (none where it was
+/// one side's alone, [`crate::set_rate::from_one_side`]) and the lock's
 /// rate `lock_rate` ([`crate::timing::lock_rate`]), only where a watch is
 /// heard, the rate measured first where the beats hold every place
 /// (Norm 142 on #2904); naming the beat rate heard over the whole take
 /// on the clock its rate is read on (its USB lines' where they apply).
 fn set_rate_heard(
     cfg: &AnalysisConfig,
-    (bph, guessed): (u32, u32),
+    (bph, guessed): (u32, Option<u32>),
     fits: &Fits,
     heard: &Heard,
     lock_rate: Option<f64>,
@@ -880,7 +901,7 @@ fn set_rate_heard(
     let rate = fits.overall.map(|f| {
         heard
             .usb_clock
-            .and_then(UsbClock::applied)
+            .and_then(|c| c.applied(None))
             .map_or(f.rate_s_per_day, |c| {
                 crate::clockstore::correct_rate(f.rate_s_per_day, c.ppm)
             })
@@ -894,7 +915,7 @@ fn set_rate_heard(
         cfg.bph,
         verdict,
         heard.every_place,
-        Some(guessed),
+        guessed,
         lock_rate,
         measured,
     )
@@ -919,7 +940,7 @@ fn assess_take(
         no_watch_reason: heard.no_watch.unwrap_or_default(),
         bph_heard,
         lift_known: cfg.lift_known,
-        clock_known: heard.usb_clock.and_then(UsbClock::applied).is_some(),
+        clock_known: heard.usb_clock.is_some_and(|c| c.applies(None)),
         beats: beats.len(),
         expected: heard.expected,
         clipped_fraction: heard.clipping.beat_fraction,
@@ -943,10 +964,13 @@ fn assess_take(
             crate::measure::Caveat::LeadLeftOut { seconds },
         );
     }
-    if let Some(c) = heard.usb_clock.filter(|c| !c.applies()) {
+    if let Some(c) = heard.usb_clock.filter(|c| !c.applies(None)) {
         crate::measure::add(
             &mut assessment.caveats,
-            crate::measure::Caveat::UsbLinesNotUsed { ppm: c.ppm },
+            crate::measure::Caveat::UsbLinesNotUsed {
+                ppm: c.ppm,
+                clock_disagrees: false,
+            },
         );
     }
     // Why its amplitude is withheld, where the sides read out of range,

@@ -36,6 +36,12 @@ struct Lock {
     /// read without the set rate ([`beats::guess_bph`]): what
     /// [`crate::set_rate::disagrees_with`] judges the set rate against.
     guessed: Option<u32>,
+    /// From when `guessed` is known to be one side's of the watch alone
+    /// ([`crate::set_rate::from_one_side`]), seconds: from there on it is
+    /// not held against the rate set.
+    one_sides_from: Option<f64>,
+    /// The pieces of the lock's beats judged for it.
+    pieces_judged: u32,
     /// The Tick and Tock check, profiles and the snippets they are cut
     /// from, as they stood when the lock was found: put back when the
     /// lock is let go with every lock after it.
@@ -110,6 +116,8 @@ impl LiveAnalyzer {
                 bph,
                 template: template.clone(),
                 guessed,
+                one_sides_from: None,
+                pieces_judged: 0,
                 before: self.sided_now(),
                 kept_template: false,
             });
@@ -295,12 +303,13 @@ impl LiveAnalyzer {
             crate::set_rate::judged(no_watch.is_none(), no_watch),
             awaiting,
         );
+        let guessed = (lock.guessed).filter(|_| lock.one_sides_from.is_none_or(|from| t < from));
         let heard = |every_place| {
             crate::set_rate::disagrees_with(
                 Some(set),
                 verdict,
                 every_place,
-                lock.guessed,
+                guessed,
                 rate,
                 measured,
             )
@@ -316,7 +325,14 @@ impl LiveAnalyzer {
         // too short to say whether they fall on every place: kept count of
         // as they settle, not gone through again for every reading (#3553).
         let run = self.beats_from_to(lock.from_s, t);
-        heard(self.places.holds(&self.beats, run))
+        // A watch at another rate can fill them all too, over a long lock
+        // or at 3/2 of the rate (#4335, #4345): its latest beats tell.
+        let latest_s = lock.from_s.max(t - measure::skipped_places::LATEST_S);
+        let latest = &self.beats[self.beats_from_to(latest_s, t)];
+        heard(
+            self.places.holds(&self.beats, run)
+                && !measure::skipped_places::another_rates(latest, latest_s, set),
+        )
     }
 
     /// The beats from `from_s` to `to`, by place in the list.
@@ -331,6 +347,23 @@ impl LiveAnalyzer {
         if let Some(lock) = self.locks.0.last() {
             let run = self.beats_from_to(lock.from_s, f64::INFINITY);
             self.places.count(&self.beats, run);
+        }
+    }
+
+    /// Asks, until it is so, whether the rate guessed at the latest lock was
+    /// one side's alone ([`crate::set_rate::from_one_side`]), of the beats
+    /// since the last pass.
+    pub(super) fn judge_guess(&mut self) {
+        let set = self.cfg.analysis.bph;
+        let (Some(lock), Some(last)) = (self.locks.0.last_mut(), self.beats.last()) else {
+            return;
+        };
+        if lock.one_sides_from.is_none() {
+            let (rates, beats) = ((set, lock.bph), (&self.beats[..], lock.from_s));
+            let judged = &mut lock.pieces_judged;
+            lock.one_sides_from =
+                crate::set_rate::from_one_side(lock.guessed, rates, beats, judged)
+                    .then_some(last.time);
         }
     }
 
@@ -747,6 +780,8 @@ mod tests {
                 bph,
                 template: vec![bph as f32].into(),
                 guessed: None,
+                one_sides_from: None,
+                pieces_judged: 0,
                 before: l.sided_now(),
                 kept_template: false,
             });

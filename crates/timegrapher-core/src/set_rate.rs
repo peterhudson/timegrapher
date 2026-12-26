@@ -313,7 +313,7 @@ pub fn judged(watch_heard: bool, no_watch: Option<crate::measure::NoWatchReason>
 ///
 /// Test (b) is judged first, naming the rate measured, where the beats
 /// are known to fall on every place of the set rate's (`every_place`,
-/// [`crate::measure::skipped_places::holds_every_place`]): the fit at the
+/// [`crate::measure::skipped_places::holds_every_beat`]): the fit at the
 /// set rate is the watch's own beats then. Where they skip places, or are
 /// too few yet to tell, the fit may be an alias's and its rate means
 /// nothing, so only the guess, under (a), names the rate (Norm 142 on
@@ -335,6 +335,8 @@ pub fn judged(watch_heard: bool, no_watch: Option<crate::measure::NoWatchReason>
 /// guess stands (Norm 262 on #3464). The guess is made once a lock, live
 /// from its first few seconds, which a stand's turn or a hand can fill: a
 /// 28,800 watch read right was named 21,600 for the whole take (#3438).
+///
+/// A guess [`from_one_side`] is passed as none.
 pub fn disagrees_with(
     set: Option<u32>,
     (watch_heard, awaiting): (bool, bool),
@@ -370,13 +372,38 @@ pub fn disagrees_with(
 /// Whether a watch at `bph` beats a whole number of times, 1 or more, to
 /// each oscillation (2 beats) of the rate `set`, to within
 /// [`crate::timing::in_standard_reach`]: then every oscillation holds its
-/// beats alike, and [`crate::measure::skipped_places::holds_every_place`],
+/// beats alike, and [`crate::measure::skipped_places::holds_every_beat`],
 /// which judges each side by its oscillations, can't tell it from a watch
 /// at `set`.
 fn beats_whole_an_oscillation(bph: u32, set: u32) -> bool {
+    whole_beats_an_oscillation(bph, set).is_some()
+}
+
+/// How many times, for [`beats_whole_an_oscillation`].
+fn whole_beats_an_oscillation(bph: u32, set: u32) -> Option<f64> {
     let times = 2.0 * f64::from(bph) / f64::from(set);
     let whole = times.round();
-    whole >= 1.0 && crate::timing::in_standard_reach((times / whole - 1.0) * 86_400.0)
+    let near = |whole: f64| crate::timing::in_standard_reach((times / whole - 1.0) * 86_400.0);
+    Some(whole).filter(|&w| w >= 1.0 && near(w))
+}
+
+/// Whether the rate `guessed` was made from one side of a watch at the rate
+/// `set`, its other side not heard then: the guess is half the rate set, and
+/// both sides are heard since ([`crate::measure::one_side::both_heard`]) in
+/// `beats` from `from_s` on. It is then no rate the watch beats at, and is
+/// dropped for the rest of the lock, a side silent again included. Only
+/// where the beats are read at the rate set (`read_at`): a lock at half of
+/// it hears both sides of a watch that beats so (Norm 263 on #4424).
+pub(crate) fn from_one_side(
+    guessed: Option<u32>,
+    (set, read_at): (Option<u32>, u32),
+    (beats, from_s): (&[crate::beats::Beat], f64),
+    judged: &mut u32,
+) -> bool {
+    let half = |g| whole_beats_an_oscillation(g, read_at) == Some(1.0);
+    set == Some(read_at)
+        && guessed.is_some_and(half)
+        && crate::measure::one_side::both_heard(beats, from_s, read_at, judged)
 }
 
 #[cfg(test)]
