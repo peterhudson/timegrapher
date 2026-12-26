@@ -70,9 +70,8 @@ impl TimegrapherApp {
     /// Before the ended run is read again: an opened one is taken to be read
     /// on the settings its take opened with, but for the lift angle, the
     /// escapement and the masks it says it was read at (#4289, #4342), and
-    /// one heard here at
-    /// another beat rate is another run, its first and last beat found
-    /// again.
+    /// one heard here at another beat rate is another run, its first and
+    /// last beat found again.
     pub(super) fn reserve_follows(&mut self) {
         let now = self.reserve_reads_on();
         let opened = self.bench.recording.live.is_some() && self.bench.recording.batch.is_none();
