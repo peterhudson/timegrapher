@@ -1610,3 +1610,98 @@ fn a_take_moved_keeps_a_wind_that_isnt_the_watchs() {
         let _ = std::fs::remove_dir_all(&base);
     }
 }
+
+/// A Quick Listen's take given to the wrong watch with Keep in a Watch,
+/// then moved to the right one, straight or by way of Unsorted Takes, has
+/// that one's wind and is read as it was recorded (#4344): stopped or
+/// heard, kept in Unsorted Takes or not at all before, or not filed yet.
+#[test]
+fn a_quick_listen_kept_in_the_wrong_watch_moves_on_as_recorded() {
+    for way in ["filed", "unsaved", "heard", "waiting"] {
+        for by_unsorted in [false, true] {
+            if way == "waiting" && by_unsorted {
+                continue; // It is there.
+            }
+            let what = format!("{way}, {by_unsorted}");
+            let (mut app, base) = with_watch(&format!("4344-{way}-{by_unsorted}"), "Pepsi");
+            app.set_wound(Some(guided::unix_now() - 5.0 * 3600.0));
+            let mut w = app.open_watch().unwrap().watch.clone();
+            w.calibre = Some("Rolex 3235".into());
+            let wrong = w.id.clone();
+            let Ok(Some(lib)) = &mut app.library else {
+                panic!("no library")
+            };
+            lib.update(&w).unwrap();
+            lib.add(&library::Watch::new("Diver")).unwrap();
+            let right = lib.find("Diver").unwrap().watch.id.clone();
+            wind_watch(&mut app, &right, guided::unix_now() - 3.0 * 3600.0);
+            app.pick_unsorted();
+            begin_take(&mut app, &base.join("live"));
+            let _tx = queued_capture(&mut app, &base);
+            app.bench.recording.quick_listen = true;
+            if way == "heard" {
+                app.keep_in_watch(&wrong);
+                app.save_again();
+                app.wait_for_save();
+                app.stop_listening();
+                app.save_again();
+            } else {
+                app.stop_listening();
+                if way != "unsaved" {
+                    app.save_again();
+                    app.wait_for_save();
+                }
+                if way == "waiting" {
+                    // Its filing waits for what reads it (#4300).
+                    app.pick_with_wind(&wrong);
+                    app.bench.take.watch = w.name.clone();
+                    app.take_watch_details(&w);
+                    app.note_settings();
+                    app.save_again();
+                } else {
+                    app.keep_in_watch(&wrong);
+                }
+            }
+            app.wait_for_save();
+            let at = |app: &TimegrapherApp| {
+                let saved = app.bench.session.saved_to().map(Path::to_path_buf);
+                let at = saved.or_else(|| app.take_on_show());
+                at.unwrap_or_else(|| panic!("{what}: {:?}", app.message))
+            };
+            let setup = |app: &TimegrapherApp| {
+                let (m, _) = read_manifest(&at(app)).unwrap().unwrap();
+                let auto = timegrapher_core::set_rate::recorded_on_auto(&at(app));
+                let set = (m.calibre.clone(), m.lift, m.lift_known, m.bph);
+                (set, auto, full_wind::take_wind_h(&m))
+            };
+            let calibre = Some("Rolex 3235".to_string());
+            let wrongs = (calibre, Some(55.0), Some(true), Some(28_800));
+            assert_eq!(setup(&app), (wrongs, false, Some(5.0)), "{what}");
+            for id in ["", &right[..]].iter().skip(usize::from(!by_unsorted)) {
+                app.watches_view.take_readings.wait();
+                app.move_take(&at(&app), id);
+                let began = Instant::now();
+                // Where the Stop is still read, it moves after.
+                while !app.watches_view.moves_waiting.is_empty()
+                    || app.bench.recording.batch.is_some()
+                {
+                    app.move_when_read();
+                    assert!(began.elapsed().as_secs() < 60, "still opening");
+                    app.poll();
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                let wind = (!id.is_empty()).then_some(3.0);
+                let recorded = (None, Some(52.0), Some(false), None);
+                let got = setup(&app);
+                assert_eq!(got, (recorded, true, wind), "{what}: {:?}", app.message);
+                let take = &app.bench.take;
+                assert_eq!((take.lift_deg, take.bph), (52.0, None), "{what}, {id}");
+                let words = app.wind_field().words.value;
+                let given = words == "Began 3.0 h after full";
+                assert_eq!(given, wind.is_some(), "{what}, {id}: {words}");
+            }
+            app.bench.session.discard_recording();
+            let _ = std::fs::remove_dir_all(&base);
+        }
+    }
+}

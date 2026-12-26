@@ -1672,6 +1672,20 @@ impl Library {
         self.watches.iter().find(|w| w.dir.join(TAKES) == parent)
     }
 
+    /// The watch the take folder `take` leaves when it is moved: the one it
+    /// is in, or for one in Unsorted the one its session file names, as a
+    /// take given a watch and not filed under it yet does (#4344). None
+    /// where two watches have that name.
+    pub fn watch_left(&self, take: &Path) -> Option<&WatchEntry> {
+        let named = || {
+            let name = self.is_unsorted(take).then(|| manifest_of(take).ok())??;
+            let name = name.watch.filter(|n| !n.is_empty())?;
+            let mut of = self.watches.iter().filter(|w| w.watch.name == name);
+            of.next().filter(|_| of.next().is_none())
+        };
+        self.watch_of(take).or_else(named)
+    }
+
     /// Whether `take` is a take folder in Unsorted.
     pub fn is_unsorted(&self, take: &Path) -> bool {
         plain(take)
@@ -1742,7 +1756,11 @@ impl Library {
         stays_readable(take, "move it again")?;
         make_dir_in_place(&takes).map_err(|e| format!("{}: {e}", takes.display()))?;
         let to = unused_dir(&takes, &file_name(take));
-        let left = self.watch_of(take).map(|e| e.watch.full_wind.clone());
+        // One filed under the watch its file names already leaves none.
+        let left = self
+            .watch_left(take)
+            .filter(|w| w.dir.join(TAKES) != takes)
+            .map(|e| e.watch.full_wind.clone());
         crate::recorder::rename_settled(take, &to)
             .map_err(|e| format!("Moving {}: {e}", take.display()))?;
         if let Some(full_wind) = left {
