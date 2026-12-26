@@ -4124,8 +4124,8 @@ such a take: it has no sound to keep. A folder
 another copy of the app is recording into is never offered. The
 microphone's own settings are kept aside while recordings are open and
 come back with the next take on the microphone.
-Stopped during a move's settling time, the rate card gives the reading
-from before the move and says so.
+Stopped while the watch settles, the Rate card gives the reading from
+before the settle and says so.
 
 **The cards keep their height.** Every card is 134 points tall at every
 window width, whatever it shows: its three rows have their places whether
