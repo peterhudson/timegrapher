@@ -24,8 +24,10 @@ fn heard() -> LiveAnalyzer {
 /// The averages read: the kept reading is the first one's.
 const AVERAGES: [f64; 3] = [10.0, 20.0, 2.0];
 
-/// The readings worked out now, whatever is kept.
+/// The readings worked out now, whatever is kept: on a copy, which fits
+/// its rate windows itself.
 fn worked_out(l: &LiveAnalyzer) -> Vec<String> {
+    let l = l.clone();
     AVERAGES.map(|s| format!("{:?}", l.read_newest(s))).to_vec()
 }
 
@@ -59,6 +61,7 @@ fn a_stale_stopped_reading_is_caught() {
 
 /// A stopped take's readings worked out now, whatever is kept.
 fn stopped_worked_out(l: &LiveAnalyzer) -> Vec<String> {
+    let l = l.clone();
     AVERAGES
         .map(|s| format!("{:?}", l.read_stopped(s)))
         .to_vec()
@@ -79,6 +82,38 @@ fn a_stopped_reading_is_kept() {
     let kept = l.newest.stopped.get().expect("kept");
     assert_eq!(kept.0, 10f64.to_bits());
     assert_eq!(format!("{:?}", kept.1), format!("{first:?}"));
+}
+
+/// A rate window is fitted once for all the readings that take it, which
+/// give what a copy that fits its own does, and any change drops the fits
+/// (#1867, #4308).
+#[test]
+fn a_rate_window_is_fitted_once_for_the_readings_that_take_it() {
+    let mut l = heard();
+    let read = |l: &LiveAnalyzer, t: f64| l.reading_at(t, 10.0);
+    let fitted = |l: &LiveAnalyzer| l.newest.rate_fits.0.lock().unwrap().len();
+    let all = read(&l, 38.0).rate_own_values;
+    let n = fitted(&l);
+    assert!(all > 1 && n > 1, "{all} values of {n} windows");
+    for t in [38.0, 33.0, 29.5, 24.0] {
+        let of_its_own = read(&l.clone(), t);
+        assert_eq!(format!("{:?}", read(&l, t)), format!("{of_its_own:?}"));
+    }
+    assert_eq!(fitted(&l), n, "a window was fitted again");
+    let mut kept = l.newest.rate_fits.0.lock().unwrap();
+    for ((bph, start, _), fit) in kept.iter() {
+        let from = f64::from_bits(*start);
+        let at = |t: f64| l.beats.partition_point(|b| b.time < t);
+        let own = &l.beats[at(from)..at(from + RATE_W)];
+        let own = crate::timing::window_fit(own, *bph, from + RATE_W / 2.0);
+        assert_eq!(format!("{fit:?}"), format!("{own:?}"), "from {from} s");
+    }
+    // Taken away, the windows are missed: they are the ones read.
+    kept.values_mut().for_each(|f| *f = None);
+    drop(kept);
+    assert_eq!(read(&l, 38.0).rate_own_values, 0);
+    l.set_lift(40.0);
+    assert_eq!(read(&l, 38.0).rate_own_values, all);
 }
 
 /// Everything a stopped take's reading rests on, changed on a take
