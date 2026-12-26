@@ -1685,7 +1685,7 @@ mod tests {
                     ..ClockStore::default()
                 };
                 assert_eq!(s.remove(name), Ok(true));
-                assert_eq!(s.devices, [measured.clone()], "{name}");
+                assert_eq!(s.devices, std::slice::from_ref(&measured), "{name}");
                 assert_eq!(s.remove(name), Ok(true));
                 assert!(s.devices.is_empty(), "{name}");
             }
