@@ -861,6 +861,38 @@ fn a_position_at_a_wrong_rate_names_the_rate_heard() {
     }
 }
 
+/// A 28,800 watch with one side silent all through and a 14,400 one give
+/// the same beats at a set 28,800, so each is told that only every second
+/// beat is heard, read alone or as one of a test's positions, and no rate,
+/// though both read at 14,400 are a watch's. A 21,600 watch there is still
+/// told its own (#4472, Norm 263).
+#[test]
+fn a_take_of_every_second_beat_names_no_rate() {
+    let mut one_side = SynthConfig {
+        duration_s: 40.0,
+        bph: 28_800,
+        snr_db: 28.0,
+        seed: 1,
+        ..Default::default()
+    };
+    one_side.odd_gains = Some([0.0; 3]);
+    let one_side = generate(&one_side, |_| 280.0, |_| 0.0);
+    let half = watch(14_400, 28.0, 1, 40.0, 0.0);
+    let other = watch(21_600, 28.0, 1, 40.0, 0.0);
+    for entries in [1, 2] {
+        for (what, audio) in [("one side", &one_side), ("half the rate", &half)] {
+            let m = read_entry(audio, Some(28_800), 0.0, entries);
+            let at = format!("{what}, {entries} read: {:?}", m.caveats);
+            let why = no_watch_reason_in(&m.caveats);
+            assert_eq!(why, Some(NoWatchReason::EverySecondBeat), "{at}");
+            assert_eq!((rate_named(&m), position_rate(&m)), (None, None), "{at}");
+        }
+        let m = read_entry(&other, Some(28_800), 0.0, entries);
+        let named = rate_named(&m).or(position_rate(&m));
+        assert_eq!(named, Some(21_600), "{entries} read: {:?}", m.caveats);
+    }
+}
+
 /// A position's whole stretch is listened to, not its first 60 s: 90 s of
 /// an 18,000 watch and then 180 s of a 21,600 one, set to 28,800, is told
 /// 21,600 (Norm 262 on #3518).

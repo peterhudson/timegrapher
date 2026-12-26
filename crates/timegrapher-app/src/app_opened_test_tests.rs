@@ -243,7 +243,8 @@ fn an_opened_test_says_which_stop_ended_in_its_settle() {
 /// else: not of a visit under 10 s (Dial Down's first, at 18,000), not of
 /// the watch between two (at 18,000 too, for longer than both), past a
 /// silent one, and for a 45° stop as for the six (Vernon 412 and 415 on
-/// #3606).
+/// #3606). A watch at half the test's rate is named no rate: one side alone
+/// gives the same beats (Crown Down, #4472).
 #[test]
 fn a_rate_heard_instead_is_asked_of_each_visit_that_is_read() {
     let stops = [
@@ -255,23 +256,30 @@ fn a_rate_heard_instead_is_asked_of_each_visit_that_is_read() {
         ("CU", 18_000),
         ("DD", 21_600),
         ("7H30", 21_600),
+        ("CD", 14_400),
     ];
     let dir = take("visits", &stops, true);
-    settle(&dir, &[17.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    settle(&dir, &[17.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
     let app = reopened(&dir);
     let t = app.free_table(&egui::Context::default()).expect("a table");
     let _ = std::fs::remove_dir_all(&dir);
     let notes = guided::opened_test_table(&t, &app.free_marks(&t)).notes;
-    let heard = |name: &str, bph: u32| {
-        let words = format!("Heard at {bph} bph, not at the test's beat rate");
+    let says = |name: &str, words: &str| {
         assert!(
-            notes.iter().any(|n| n.contains(name) && n.contains(&words)),
-            "{name}, {bph}: {notes:?}"
+            notes.iter().any(|n| n.contains(name) && n.contains(words)),
+            "{name}, {words}: {notes:?}"
+        );
+    };
+    let heard = |name: &str, bph: u32| {
+        says(
+            name,
+            &format!("Heard at {bph} bph, not at the test's beat rate"),
         );
     };
     heard("Dial Down (DD)", 21_600);
     heard("(CU, 3H)", 18_000);
     heard("7:30", 21_600);
+    says("Crown Down (CD", "Only every second beat heard");
 }
 
 /// A test whose last stop holds only another watch says that watch's rate

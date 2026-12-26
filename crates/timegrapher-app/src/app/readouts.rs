@@ -660,8 +660,10 @@ impl TimegrapherApp {
     /// is no longer listening (#2053): with beats, "Under 10 s Heard", the
     /// fact (#2066); with none, the cards' "No Beats Heard".
     pub(super) fn listening(&self, r: Option<&LiveReading>) -> Option<(String, String)> {
-        // With no beat at all, once over, the cards' "No Beats Heard".
-        let none = r.is_some_and(no_beat) && self.sound_over();
+        // With no beat at all, once over, the cards' "No Beats Heard", and
+        // over beats no fit reads what says more, as "Masked" (#4439).
+        let more = |r: &LiveReading| no_beat(r) || r.unfitted && self.waiting(Some(r)).is_some();
+        let none = r.is_some_and(more) && self.sound_over();
         // In a masked stretch, it says Masked (#3329).
         r.and_then(|r| r.listening)
             .filter(|_| !none && heard(r) && self.settling_left().is_none())
@@ -756,7 +758,10 @@ impl TimegrapherApp {
             }
             // Another watch's beats, heard at another rate (#3450).
             let other = r.other_rate().filter(|_| !self.cards_masked());
-            return no_beat(r).then(|| wait_words(other.unwrap_or(quiet)));
+            let wait = other.unwrap_or(quiet);
+            // Beats no fit reads: any wait but that there are none (#4439).
+            let none = matches!(wait, Wait::NoBeats | Wait::NoBeatsHeard);
+            return (no_beat(r) || r.unfitted && !none).then(|| wait_words(wait));
         }
         // A masked moment says so, not a settle counted inside it (Walter
         // 260 on #3302), live and still held too (#3821).
@@ -850,7 +855,7 @@ impl TimegrapherApp {
         let Some(live) = self.bench.recording.live.as_ref() else {
             return false;
         };
-        if !self.sound_over() || !no_beat(r) || r.no_run {
+        if !self.sound_over() || !(no_beat(r) || r.unfitted) || r.no_run {
             return false;
         }
         let end = match self.bench.panes_view.strip_end {
@@ -1447,9 +1452,10 @@ impl TimegrapherApp {
     }
 
     /// The beats behind the Rate figure for its hover: none said where the
-    /// stretch holds no beat at all, as its wait says so (#2044).
+    /// stretch holds no beat at all, as its wait says so (#2044), or none
+    /// that a fit reads (#4470).
     pub(super) fn rate_beats_behind(&self, r: Option<&LiveReading>) -> String {
-        r.filter(|r| !no_beat(r))
+        r.filter(|r| !no_beat(r) && r.beats_used > 0)
             .map_or_else(String::new, |r| self.beats_behind(r))
     }
 

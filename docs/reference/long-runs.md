@@ -166,8 +166,10 @@ named in its own right (#1764).
 A sound card's crystal is typically 10–50 ppm off (1–4 s/d) and drifts
 with temperature. With `--clock`, beat times are mapped onto true time
 using a log, written during the recording, of how much audio had been
-captured against the system clock (which NTP keeps right). One entry per
-line, CSV or whitespace-separated, `#` comments, and an optional header:
+captured against the system clock (right only where the computer corrects
+that clock's speed: [M3](../user-guide/m3-the-sound-cards-clock.md#what-it-cant-tell-you)).
+One entry per line, CSV or whitespace-separated, `#` comments, and an
+optional header:
 
 ```
 time_ns,bytes

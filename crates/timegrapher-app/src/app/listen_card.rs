@@ -18,6 +18,32 @@ pub(super) const OPENING_STOP_HINT: &str = "Stop opening the microphone. Nothing
 /// The Position card's hover while a plan runs, a Cycle of its own too.
 pub(super) const PLAN_SETS_POSITION: &str = "The test plan sets the position.";
 
+/// Listen's one button, `draw`n in the same place under the same id
+/// whatever it says, so the keyboard stays on it as Listen becomes Stop
+/// (#4485).
+fn go_button(
+    ui: &mut egui::Ui,
+    enabled: bool,
+    draw: impl FnOnce(&mut egui::Ui) -> egui::Response,
+) -> egui::Response {
+    ui.add_enabled_ui(enabled, draw).inner
+}
+
+/// A [`go_button`] that is a word, as tall as its icons.
+fn words(b: egui::Button<'_>) -> egui::Button<'_> {
+    b.min_size(Vec2::new(0.0, LISTEN_BUTTON))
+}
+
+/// Whether a [`go_button`] was pressed: by a key held down only once, as
+/// it would start and stop by turns.
+fn pressed(go: &egui::Response) -> bool {
+    let repeats = |e: &egui::Event| match e {
+        egui::Event::Key { key, repeat, .. } => *repeat && theme::GO_KEYS.contains(key),
+        _ => false,
+    };
+    go.clicked() && !go.ctx.input(|i| i.events.iter().any(repeats))
+}
+
 impl TimegrapherApp {
     /// The controls on the readings' cards, each in the rows its card
     /// left for it.
@@ -242,8 +268,10 @@ impl TimegrapherApp {
     /// hover where it isn't shown beside it.
     pub(super) fn listen_go(&mut self, ui_b: &mut egui::Ui, length_hint: Option<&str>) {
         let pal = theme::pal(ui_b);
-        let word = |ui: &mut egui::Ui, b: egui::Button<'_>| {
-            ui.add(b.min_size(Vec2::new(0.0, LISTEN_BUTTON)))
+        let icon = |icon| {
+            move |ui: &mut egui::Ui| {
+                theme::icon_button(ui, icon, LISTEN_BUTTON, 8, pal.accent, true, false)
+            }
         };
         let was_listen = self.bench.recording.listen_tap.take();
         if self.opening_input() {
@@ -253,10 +281,7 @@ impl TimegrapherApp {
             if let Some(h) = length_hint {
                 hint += h;
             }
-            if theme::icon_button(ui_b, Icon::Stop, LISTEN_BUTTON, 8, pal.accent, true, false)
-                .on_hover_text(hint)
-                .clicked()
-            {
+            if pressed(&go_button(ui_b, true, icon(Icon::Stop)).on_hover_text(hint)) {
                 self.stop_opening();
             }
         } else if self.plan_running() {
@@ -270,10 +295,10 @@ impl TimegrapherApp {
             if let Some(h) = length_hint {
                 hint += h;
             }
-            if word(ui_b, theme::secondary(ui_b, "Stop Test…"))
-                .on_hover_text(hint)
-                .clicked()
-            {
+            let stop = go_button(ui_b, true, |ui| {
+                ui.add(words(theme::secondary(ui, "Stop Test…")))
+            });
+            if pressed(&stop.on_hover_text(hint)) {
                 self.bench.test.stop_test_ask = true;
             }
         } else if self.running() && self.bench.session.mic() {
@@ -281,10 +306,7 @@ impl TimegrapherApp {
             if let Some(h) = length_hint {
                 hint += h;
             }
-            if theme::icon_button(ui_b, Icon::Stop, LISTEN_BUTTON, 8, pal.accent, true, false)
-                .on_hover_text(hint)
-                .clicked()
-            {
+            if pressed(&go_button(ui_b, true, icon(Icon::Stop)).on_hover_text(hint)) {
                 self.stop_listening();
             }
         } else {
@@ -295,38 +317,25 @@ impl TimegrapherApp {
             if let Some(h) = length_hint {
                 hint += h;
             }
-            let (now, pressed) = ui_b.input(|i| (i.time, i.pointer.any_pressed()));
-            let tap = listen_tap(was_listen, now, pressed);
+            let press = ui_b.input(|i| {
+                i.pointer.any_pressed() || theme::GO_KEYS.iter().any(|k| i.key_pressed(*k))
+            });
+            let tap = listen_tap(was_listen, ui_b.input(|i| i.time), press);
             self.bench.recording.listen_tap = Some(tap);
             if tap.0.is_infinite() {
                 ui_b.ctx().request_repaint(); // so the count starts unprompted
             }
             let armed = tap.1;
             let refused = self.listen_refused();
-            let listen = ui_b
-                .add_enabled_ui(
-                    !self.running() && self.bench.recording.batch.is_none() && refused.is_none(),
-                    |ui| {
-                        theme::icon_button(
-                            ui,
-                            Icon::Listen,
-                            LISTEN_BUTTON,
-                            8,
-                            pal.accent,
-                            true,
-                            false,
-                        )
-                    },
-                )
-                .inner
-                .on_hover_text(hint);
+            let can = !self.running() && self.bench.recording.batch.is_none() && refused.is_none();
+            let listen = go_button(ui_b, can, icon(Icon::Listen)).on_hover_text(hint);
             // A take's own tab, or a watch another station listens to,
             // says why it doesn't listen.
             let listen = match refused {
                 Some(why) => listen.on_disabled_hover_text(why),
                 None => listen,
             };
-            if listen.clicked() && armed {
+            if pressed(&listen) && armed {
                 if closes {
                     // A ▶ beside a recording opened reads as playing it:
                     // closing it is asked about first (#2108).
@@ -347,23 +356,22 @@ impl TimegrapherApp {
     /// greyed, saying why, where it can't start ([`Self::start_plan_why_not`]).
     fn listen_start_plan(&mut self, ui_b: &mut egui::Ui) {
         let why = self.start_plan_why_not();
-        let pressed = ui_b
-            .add_enabled_ui(why.is_none(), |ui| {
-                ui.add(theme::primary(ui, "Start Plan").min_size(Vec2::new(0.0, LISTEN_BUTTON)))
-            })
-            .inner
-            .on_hover_text(START_PLAN_HINT)
-            .on_disabled_hover_text(why.unwrap_or_default())
-            .clicked();
-        if pressed {
+        let start = go_button(ui_b, why.is_none(), |ui| {
+            ui.add(words(theme::primary(ui, "Start Plan")))
+        })
+        .on_hover_text(START_PLAN_HINT)
+        .on_disabled_hover_text(why.unwrap_or_default());
+        if pressed(&start) {
             self.start_plan();
         }
     }
 
     /// The Listen card's Stop Plan… while a plan runs: asks first.
     fn listen_stop_plan(&mut self, ui_b: &mut egui::Ui) {
-        let word = theme::secondary(ui_b, "Stop Plan…").min_size(Vec2::new(0.0, LISTEN_BUTTON));
-        if ui_b.add(word).on_hover_text(STOP_PLAN_HINT).clicked() {
+        let stop = go_button(ui_b, true, |ui| {
+            ui.add(words(theme::secondary(ui, "Stop Plan…")))
+        });
+        if pressed(&stop.on_hover_text(STOP_PLAN_HINT)) {
             if let Some(r) = self.bench.test.plan_run.as_mut() {
                 r.stop_ask = true;
             }
@@ -406,16 +414,12 @@ impl TimegrapherApp {
         if let Some(h) = length_hint {
             hint += h;
         }
-        let b = theme::primary(ui_b, "Start Test");
-        let r = ui_b
-            .add_enabled_ui(why.is_none(), |ui| {
-                ui.add(b.min_size(Vec2::new(0.0, LISTEN_BUTTON)))
-            })
-            .inner;
-        if r.on_hover_text(hint)
-            .on_disabled_hover_text(why.unwrap_or_default())
-            .clicked()
-        {
+        let start = go_button(ui_b, why.is_none(), |ui| {
+            ui.add(words(theme::primary(ui, "Start Test")))
+        })
+        .on_hover_text(hint)
+        .on_disabled_hover_text(why.unwrap_or_default());
+        if pressed(&start) {
             self.start_ready_test();
         }
     }

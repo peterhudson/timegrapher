@@ -1767,12 +1767,16 @@ pub fn heard_at_other_rate(
     other_rate_heard(files, span, masked, (bph, stream), differs)
 }
 
-/// Whether the read of the whole take named in `m` a watch heard at another
-/// rate ([`crate::other_rate`]): it isn't looked for again.
-pub fn names_other_rate(m: &session::Measurement) -> bool {
-    let other =
-        |c: &crate::measure::Caveat| matches!(c, crate::measure::Caveat::OtherRateHeard { .. });
-    m.caveats.iter().any(other)
+/// Whether `m`'s sound isn't listened to for another beat rate: the read of
+/// the whole take named in it a watch heard at one already
+/// ([`crate::other_rate`]), or only every second beat is heard
+/// ([`crate::measure::NoWatchReason::EverySecondBeat`]). One side of a watch
+/// alone sounds as a watch at half the rate does, so nothing in the sound
+/// could tell which it is (#4472).
+pub fn no_other_rate_asked(m: &session::Measurement) -> bool {
+    use crate::measure::{no_watch_reason_in, Caveat, NoWatchReason::EverySecondBeat};
+    let other = |c: &Caveat| matches!(c, Caveat::OtherRateHeard { .. });
+    m.caveats.iter().any(other) || no_watch_reason_in(&m.caveats) == Some(EverySecondBeat)
 }
 
 /// Name in `measurement`, of a test's position read at `bph` over `spans`
@@ -1793,7 +1797,7 @@ pub fn name_rate_heard(
         |&span: &(f64, f64)| other_rate_heard(files, span, masked, (bph, stream), |n| n != bph);
     let locked = || spans.iter().find_map(other);
     let heard = measurement.watch_heard;
-    let sound = !names_other_rate(measurement);
+    let sound = !no_other_rate_asked(measurement);
     if let Some(n) = crate::stream::rate_heard_instead(2, heard, sound, bph, locked) {
         measurement.heard_at_another_rate(n);
     }
@@ -1872,8 +1876,8 @@ pub fn measure_opened(
     // (#2223), judged once on the lock's first 10 s (Norm on #2316).
     measurement.judge_lock(bph_set, &log);
     let (several, heard) = (m.lists_several(), measurement.watch_heard);
-    // Not where the whole take's read named the rate ([`crate::other_rate`]).
-    let sound = kept.is_none() && !names_other_rate(&measurement);
+    // Not where the read already says all the sound can ([`no_other_rate_asked`]).
+    let sound = kept.is_none() && !no_other_rate_asked(&measurement);
     // A position's is asked over its whole stretch: its watch may start
     // late, or be the second heard there (Norm 262 on #3518).
     if several && sound {

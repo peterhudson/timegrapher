@@ -127,7 +127,7 @@ impl ClockNote {
                 }
                 theme::chip_sentence(
                     ui,
-                    "Right only if the computer's clock is set by internet time.",
+                    "Right only if the computer's clock is kept by internet time.",
                 );
             }
         }
