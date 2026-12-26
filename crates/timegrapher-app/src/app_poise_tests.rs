@@ -2597,3 +2597,40 @@ fn a_mask_made_during_a_save_is_in_the_tests_table_after_the_next() {
     assert!(!results_again::outdated(take), "read with them (#4223)");
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A finished Dynamic Poise Test's Duration follows the masks at once and
+/// once its saved take is read with them: each stop's time measured less
+/// what is masked in it, and none for one masked whole (#4419).
+#[test]
+fn a_finished_tests_duration_leaves_out_its_masks() {
+    let base = std::env::temp_dir().join(format!("tg-app-4419-{}", std::process::id()));
+    let mut app = poise_test_saved(&base, 960, (5.0, 20.0, 0.0), false);
+    let durations = |app: &TimegrapherApp| {
+        let test = app.bench.test.guided.as_ref().unwrap();
+        let t = guided::table(test.readings.as_ref().unwrap(), guided::Kind::Poise);
+        let said = t.durations.iter().map(|&d| guided::table_duration(d));
+        said.collect::<Vec<_>>()
+    };
+    let whole = durations(&app);
+    assert_eq!(whole, vec![guided::table_duration(20.0); 8]);
+    let stops = app.bench.test.guided.as_ref().unwrap().stretches().to_vec();
+    // The first mask takes in the end of a settle, which was never counted.
+    app.set_masked(vec![
+        (stops[0].1 - 3.0, stops[0].1 + 6.0),
+        (stops[2].1, stops[2].2),
+    ]);
+    let mut masked = whole;
+    masked[0] = guided::table_duration(14.0);
+    masked[2] = guided::table_duration(0.0);
+    assert_eq!(durations(&app), masked, "at once");
+    let t = Instant::now();
+    while app.bench.test.guided.as_ref().unwrap().reads_saved() {
+        assert!(t.elapsed().as_secs() < 300, "never read");
+        app.poll();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let read = &app.bench.test.guided.as_ref().unwrap().saved_read;
+    assert_eq!(*read, guided::SavedRead::Read);
+    assert_eq!(durations(&app), masked, "from its saved take");
+    let _ = std::fs::remove_dir_all(&base);
+}

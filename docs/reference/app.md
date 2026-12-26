@@ -1980,7 +1980,9 @@ Test… asks with the stretches kept by name ("The 2 stretches measured so
 far (Off, On) are kept."), adding, before the last Off, "On less Off is
 worked out only once the last Off is measured." The
 toolbar has New Test, then Settle and **Each Stretch**, the same two
-values every guided test shares (a change in one pane changes all), then
+values every guided test shares (a change in one pane changes all; on an
+opened test's take Each Stretch is how long its own were read, less
+masked time, #4419), then
 **Copy** and Export…, with **Info** at the right. The banner names each
 stretch ("Complication Off (1 of 3)") and between them says "Turn the
 complication on", with **Start On Measurement**; the strip marks the time

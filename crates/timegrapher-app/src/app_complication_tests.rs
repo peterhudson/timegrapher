@@ -1393,3 +1393,34 @@ fn a_last_stretch_masked_to_a_sliver_says_masked() {
     }
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// An opened test's Each Stretch, and Measured in its copied text, follow
+/// the masks at once, as an opened Positions Test's Each Position: less
+/// what is masked, and with no length for a stretch masked under the 10 s
+/// a reading needs (#4419).
+#[test]
+fn an_opened_tests_each_stretch_follows_its_masks() {
+    let base = std::env::temp_dir().join(format!("tg-app-4419-each-{}", std::process::id()));
+    kept_test(&base);
+    let mut app = super::tests::reopened(&base);
+    let ctx = egui::Context::default();
+    for (masks, each, measured) in [
+        (vec![], "20 s", Some("20")),
+        (vec![(3.0, 9.0)], "16 to 20 s", None),
+        (vec![(3.0, 9.0), (29.0, 46.0)], "16 to 20 s", None),
+        (
+            vec![(3.0, 9.0), (40.0, 44.0), (50.0, 59.0)],
+            "16 s",
+            Some("16"),
+        ),
+    ] {
+        app.set_masked(masks.clone());
+        let said = app.recorded_lengths(&ctx, guided::Kind::Complication);
+        assert_eq!(said.as_deref(), Some(each), "{masks:?}");
+        let _ = draw_at(&mut app, Vec2::new(1280.0, 900.0));
+        let text = app.complication_export(&ctx, '\t').expect("a table");
+        let line = text.lines().find_map(|l| l.strip_prefix("Measured (s)\t"));
+        assert_eq!(line, measured, "{masks:?}: {text}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
