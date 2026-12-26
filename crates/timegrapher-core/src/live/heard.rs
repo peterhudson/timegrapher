@@ -617,7 +617,10 @@ impl LiveAnalyzer {
     /// [`Self::heard_fitted`], unless one side of the watch alone is heard
     /// ([`Self::one_side_heard`]) with no figures or none yet: it brings
     /// none however long the wait, so `verdict` is that and nothing is
-    /// waited for (#4355).
+    /// waited for (#4355). A watch at another rate than the one set gives
+    /// such beats too, as one at half of it does: where that rate can be
+    /// named it is, and the verdict is never one side's (Norm 263 on
+    /// #4355).
     fn heard_sides(
         &self,
         verdict: &mut Verdict,
@@ -626,16 +629,24 @@ impl LiveAnalyzer {
         st: &Stretch,
         fit_span: bool,
     ) -> (bool, bool, bool) {
-        let one_side = Some(NoWatchReason::EverySecondBeat);
+        use NoWatchReason::{EverySecondBeat, SkipsPlaces};
         let said = self.heard_fitted(verdict, fit.as_ref(), (end_s, average_s), st, fit_span);
         let no_figures = said.1 || fit.is_none();
-        if no_figures && self.one_side_heard(self.numbered_bph_at(end_s), end_s) {
-            verdict.no_watch = one_side;
+        let one_side = verdict.no_watch == Some(EverySecondBeat)
+            || (no_figures
+                && verdict.no_watch != Some(SkipsPlaces)
+                && self.one_side_heard(self.numbered_bph_at(end_s), end_s));
+        if !one_side {
+            return said;
         }
-        if verdict.no_watch == one_side {
-            return (false, false, false);
+        if (self.set_rate_heard(end_s, Some(SkipsPlaces), None)).is_some() {
+            if verdict.no_watch == Some(EverySecondBeat) {
+                verdict.no_watch = Some(SkipsPlaces);
+            }
+            return said;
         }
-        said
+        verdict.no_watch = Some(EverySecondBeat);
+        (false, false, false)
     }
 
     /// [`Self::heard_or_found`], where `fit_span`, with a long reading on a

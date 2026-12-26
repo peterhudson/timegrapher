@@ -91,12 +91,12 @@ fn a_file_with_one_side_alone_says_so() {
     );
 }
 
-/// A watch at half the rate set gives every second beat too. Its own rate
-/// is named while listening, at every Average Over: what to set helps more
-/// than which beats were heard (Norm 263 on #4355).
+/// A watch at half the rate set gives every second beat too, and one at
+/// other rates can. Its own rate is named while listening, at every Average
+/// Over, never one side heard (Norm 263 on #4355).
 #[test]
 fn a_watch_at_half_the_rate_set_is_named() {
-    for (bph, set) in [(21_600, 43_200), (14_400, 28_800)] {
+    for (bph, set) in [(21_600, 43_200), (14_400, 28_800), (28_800, 17_280)] {
         let watch = SynthConfig {
             duration_s: 40.0,
             bph,
@@ -111,7 +111,7 @@ fn a_watch_at_half_the_rate_set_is_named() {
                 "{bph} at {set}, {at}: {caveats:?}"
             );
             let reason = measure::no_watch_reason_in(caveats);
-            assert_eq!(reason, Some(NoWatchReason::EverySecondBeat), "{at}");
+            assert_ne!(reason, Some(NoWatchReason::EverySecondBeat), "{at}");
         };
         let mut cfg = LiveConfig::default();
         cfg.analysis.bph = Some(set);
