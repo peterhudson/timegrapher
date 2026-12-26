@@ -889,6 +889,52 @@ fn an_opened_tests_settle_leaves_out_the_wait_before_start() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// An opened Dynamic Poise Test, turned by hand, shows as This Take on the
+/// Positions Test pane: its Info line and the row that ended in its Settle
+/// give the test's 10 s too, to the second, not the 14 s with the wait
+/// before each Start (#4369).
+#[test]
+fn an_opened_poise_tests_settle_leaves_out_the_wait_in_this_take() {
+    use timegrapher_core::test_marks::{Mark, Marked, Test, TestMarks, FILE};
+    let stops = ["CD", "CL", "CU", "CR"].map(|p| (p, 28_800));
+    let dir = take("poise-waited", &stops, false);
+    settle(&dir, &[10.0, 14.4, 14.4, 25.0]);
+    let marks = [
+        (0.0, 10.0, Mark::Settling),
+        (25.0, 29.0, Mark::NotUsed),
+        (29.0, 39.4, Mark::Settling),
+        (50.0, 54.0, Mark::NotUsed),
+        (54.0, 64.4, Mark::Settling),
+        // Ended before its Settle ran out.
+        (75.0, 94.0, Mark::NotUsed),
+        (94.0, 100.0, Mark::Settling),
+    ]
+    .map(|(start_s, end_s, mark)| Marked {
+        start_s,
+        end_s,
+        mark,
+    });
+    let measured = vec![(10.0, 25.0), (39.4, 50.0), (64.4, 75.0)];
+    let m = TestMarks::new(Test::DynamicPoise, marks.to_vec(), measured);
+    std::fs::write(dir.join(FILE), m.to_json()).unwrap();
+    let mut app = reopened(&dir);
+    app.bench.session.set_settle_s(15.0);
+    app.bench.panes_view.positions_info = true;
+    assert_eq!(app.bench.session.settle_read().round(), 14.0, "with it");
+    let t = app.free_table(&egui::Context::default()).expect("a table");
+    let ended: Vec<f64> = (t.rows.iter())
+        .filter_map(|r| match r.2 {
+            guided::FreeCell::EndedInSettle(_, _, settle_s) => Some(settle_s),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ended, [10.0]);
+    let drawn = draw(&mut app, Pane::PositionsTest);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(drawn.contains("This Take"), "{drawn}");
+    assert!(drawn.contains("leaves out the first 10 s after"), "{drawn}");
+}
+
 /// On a plain take whose stand turned the watch, Settle is the time after
 /// each arrival, the turn not counted in, and one set anew runs from the
 /// arrival too, saved and opened again (#3750).
