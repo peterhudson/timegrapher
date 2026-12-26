@@ -893,3 +893,37 @@ fn a_take_moved_on_lets_go_of_the_wind_of_the_watch_it_leaves() {
     }
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
+
+/// A session folder `timegrapher record` made with no watch, filed under a
+/// wound watch and moved on: no file of it is left with that watch's wind
+/// (Vernon 421 on #4324).
+#[test]
+fn a_session_folder_moved_on_keeps_no_wind_of_the_watch_it_leaves() {
+    let root = scratch("wound-folder").join("lib");
+    let user = UserCalibres::default();
+    let mut lib = Library::create(&root).unwrap();
+    let mut wrong = Watch::new("Wrong");
+    wrong.full_wind = Some("2026-12-24T07:00:00.000Z".into());
+    lib.add(&wrong).unwrap();
+    lib.add(&Watch::new("Right")).unwrap();
+    let mut at = lib.unsorted_dir().unwrap().join("folder");
+    let inner = at.join("a_DU");
+    std::fs::create_dir_all(&inner).unwrap();
+    let json = r#"{"watch": "", "started_utc": "2026-12-24T12:00:00.000Z", "lift_deg": 52.0}"#;
+    take(&inner, "[[recording]]\nfile = \".\"\n", json);
+    std::fs::write(at.join(MANIFEST), "[[recording]]\nfile = \"a_DU\"\n").unwrap();
+    lib.scan();
+    let mut from = None;
+    for name in ["Wrong", "Right"] {
+        let w = lib.find(name).unwrap().watch.clone();
+        at = lib.move_take(&at, &w.id).unwrap();
+        file_take_under(&at, from.as_ref(), &w, &user).unwrap();
+        from = Some(w);
+    }
+    for dir in [at.clone(), at.join("a_DU")] {
+        let m = manifest(&dir);
+        assert_eq!(m.watch.as_deref(), Some("Right"));
+        assert_eq!(m.recordings[0].wind_h, None, "{}", dir.display());
+    }
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}

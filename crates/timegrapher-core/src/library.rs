@@ -2862,7 +2862,8 @@ fn refile(
         let Some((text, mut doc)) = session_doc(&file)? else {
             continue;
         };
-        if let Some(w) = to {
+        // The wind of the take moved alone: that is all [`left_watch`] takes off.
+        if let Some(w) = to.filter(|_| dir == take) {
             crate::full_wind::given_watch(dir, &mut doc, w.full_wind.as_deref());
         }
         match to {
