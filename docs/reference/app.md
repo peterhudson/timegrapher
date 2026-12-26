@@ -4062,7 +4062,13 @@ the take it was recording into held the rest, and has since been moved
 or deleted", Delete… says that last part can't be got back, and Open
 reads the part that is there. Its positions and masks are counted from the
 start of that part. Where an hour is gone from the middle, they can't be,
-so it opens in no position, all of it masked, and the status bar says why (#4167). A Power Reserve Test with Analysis Only
+so it opens in no position, all of it masked, and the status bar says why (#4167).
+A saved take of several positions with an hour's file gone from the middle
+opens with its positions up to there, and the status bar says "Some of its sound is
+gone from the middle, so its positions after that aren't known." Its masks and
+positions can't be saved, nor its analysis alone kept, until the file is put
+back; a Power Reserve Test turned through several positions shows no results
+(#4254). A Power Reserve Test with Analysis Only
 that stopped before its take was written leaves no sound but its
 analysis kept in parts: the next start offers it the same way, "An
 unsaved Power Reserve Test was found (Analysis Only): started …,

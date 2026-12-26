@@ -303,6 +303,14 @@ pub fn plan_keep(
     if let Some(why) = sound_kept_by_name(&m) {
         return Err(why);
     }
+    // Kept so, its positions would be read on the wrong beats (#4254).
+    let run_lost = || {
+        crate::recorder::middle_gone_at_s(take).is_some()
+            && crate::power_reserve::read_in(take).is_err()
+    };
+    if crate::recorder::placed_to_s(take, &text, &m).is_some() || run_lost() {
+        return Err(crate::recorder::MIDDLE_GONE.into());
+    }
     m.validate_analysis_inputs()
         .map_err(|e| format!("its {MANIFEST} can't be read: {e}"))?;
     let files = take::sound_files(&[take.to_path_buf()])?;

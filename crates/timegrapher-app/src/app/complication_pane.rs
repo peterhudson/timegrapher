@@ -92,9 +92,7 @@ impl TimegrapherApp {
     /// `dir`, the stretches core's `complication::measured_stretches`
     /// finds in it (#1620), of a test stopped early too (#4181).
     pub(super) fn load_saved_complication(&mut self, dir: &std::path::Path) {
-        let m: Option<Manifest> = std::fs::read_to_string(dir.join(MANIFEST))
-            .ok()
-            .and_then(|t| toml::from_str(&t).ok());
+        let m = read_manifest(dir).ok().flatten().map(|(m, _)| m);
         let settled = self.settled_lengths().first().copied();
         let times = (self.opened_test_began_s(), settled);
         self.bench.test.complication_saved = m
