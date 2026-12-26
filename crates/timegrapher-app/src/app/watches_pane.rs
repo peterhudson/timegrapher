@@ -1154,6 +1154,7 @@ impl TimegrapherApp {
     /// Save Again.
     pub(super) fn take_moved(&mut self, from: &Path, to: &Path) {
         self.report.paths_moved(from, to);
+        self.kept_take_moved(from, to);
         for i in 0..self.bench_count() {
             self.with_bench(i, |a| a.bench_take_moved(from, to));
         }
@@ -1213,6 +1214,7 @@ impl TimegrapherApp {
     /// and the path typed, Power Reserve results waiting to be written, and the sound Report a Problem reads (#2764).
     pub(super) fn paths_moved(&mut self, from: &Path, to: &Path) {
         self.report.paths_moved(from, to);
+        self.kept_take_moved(from, to);
         for i in 0..self.bench_count() {
             self.with_bench(i, |a| a.bench_paths_moved(from, to));
         }
