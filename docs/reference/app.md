@@ -2312,7 +2312,13 @@ it is what the take's `session.json` gives, the lift angle last set on the
 test: hours whose lift angle was changed after the test in v1.2.1 or before
 can still be at the first one. An hour's `no_watch` caveat at a rate only guessed is kept
 as `"rate_guessed": true` with no `reason`, so that v1.2.1 can read the
-file (#4115). A cycled run's also holds `hours_read`, `whole_rounds`: each
+file (#4115). For the same reason the file keeps three other values as the
+nearest one v1.2.1 knows, with their own name beside it (#4368):
+`plan_ended` as `"plan_ended": true, "ending": "take_ended"`,
+`turn_back_failed` as `"turn_back_failed": true, "ending": "stop_not_confirmed"`,
+and an hour's caveat `unlock_too_faint` as `"unlock_too_faint": true` in a
+`reading_windows` for the amplitude with `windows_used` 0. `--json` gives all
+four as themselves. A cycled run's also holds `hours_read`, `whole_rounds`: each
 hour is the mean of its positions over whole rounds (above).
 Every time in it, a cycle's visits' too, is in seconds of the take's own
 sound, which leaves out sound the app lost, and `times`, `sound`, says so
