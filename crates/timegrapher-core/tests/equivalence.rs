@@ -3106,8 +3106,10 @@ fn a_real_watch_with_one_side_silent_gives_its_rate_alone() {
             m.amplitude_odd_deg,
         ];
         alone("saved", m.rate_s_per_day, others);
-        let mut listen = LiveConfig::default();
-        listen.analysis = cfg.analysis.clone();
+        let listen = LiveConfig {
+            analysis: cfg.analysis.clone(),
+            ..Default::default()
+        };
         let mut live = LiveAnalyzer::new(one.sample_rate, listen);
         let mut read = 0;
         for (k, c) in one.samples.chunks(one.sample_rate as usize).enumerate() {
