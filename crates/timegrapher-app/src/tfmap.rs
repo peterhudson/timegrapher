@@ -358,6 +358,12 @@ fn note(ui: &mut egui::Ui, text: &str) {
 mod tests {
     use super::*;
 
+    /// The plot a test draws a map on: `draw` puts it on its Grid, and
+    /// `no_plot_draws_the_library_grid` counts one of each in this file.
+    fn base() -> Plot<'static> {
+        Plot::new("map")
+    }
+
     fn map(values: Vec<Vec<f64>>, t: Vec<f64>, hop: Option<f64>) -> TimeFrequency {
         TimeFrequency {
             series: "amplitude",
@@ -488,7 +494,7 @@ mod tests {
                 let label = |v: f64| format!("{v}");
                 draw(
                     ui,
-                    Plot::new("map"),
+                    base(),
                     egui::Id::new("map"),
                     &m,
                     3600.0,
@@ -565,8 +571,7 @@ mod tests {
                     pane = ui.max_rect();
                     let label = |v: f64| format!("{v}");
                     let id = egui::Id::new("map");
-                    let base = Plot::new("map");
-                    draw(ui, base, id, &m, 3600.0, false, Some(marks), label, label);
+                    draw(ui, base(), id, &m, 3600.0, false, Some(marks), label, label);
                 });
             });
             let mut shown: Vec<(String, egui::Rect)> = Vec::new();

@@ -795,7 +795,8 @@ A take `record --watch` filed is a folder of takes, and each one's
 with no `wind_h`, gets its hours since the watch's full wind, where that
 came before the take, and lets go of them when it is moved out of that
 watch; if that watch was wound again in between, they no longer match
-and stay. `note` writes
+and stay. A take in Unsorted whose `session.toml` names a watch of the
+library leaves that watch (#4344). `note` writes
 TEXT as the take's note (its `path` from `show`), the top-level `notes`
 of its `session.toml`, the rest of the file kept, as the app's Note…
 does (core `take_note::set_take_notes`); with no TEXT, or one of only
