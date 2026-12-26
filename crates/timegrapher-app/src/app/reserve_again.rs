@@ -77,13 +77,6 @@ impl TimegrapherApp {
         if self.bench.take.bph != saved {
             return false;
         }
-        // A run found at it before the pick is found again, as the beats its
-        // hours are read from went with the pick: 0 is no take's rate.
-        let read_on = self.bench.test.reserve.as_mut();
-        let read_on = read_on.and_then(|t| t.read_on.as_mut());
-        if let Some(on) = read_on.filter(|on| on.bph == saved) {
-            on.bph = Some(0);
-        }
         self.bench.keeping.let_go_bph = Some(picked);
         true
     }
@@ -186,7 +179,23 @@ impl TimegrapherApp {
             self.write_reserve_into(take);
         } else if let Some(r) = self.run_as_saved() {
             self.write_run_into(take, r);
+        } else if self.saved_run_left() {
+            // Found again once that rate is back: 0 is no take's rate.
+            let t = self.bench.test.reserve.as_mut();
+            if let Some(on) = t.and_then(|t| t.read_on.as_mut()) {
+                on.bph = Some(0);
+            }
         }
+    }
+
+    /// Whether the run was found at the beat rate its take was saved with,
+    /// and another was picked before it was written: the beats its hours
+    /// are read from went with the pick (#4498).
+    fn saved_run_left(&self) -> bool {
+        let t = self.bench.test.reserve.as_ref();
+        let on = t.and_then(|t| t.read_on.as_ref()).map(|on| on.bph);
+        let saved = self.bench.session.saved_settings().map(|s| s.bph);
+        on.is_some() && on == saved && saved != Some(self.bench.take.bph)
     }
 
     /// A run found at the beat rate its take was saved with, its hours read
