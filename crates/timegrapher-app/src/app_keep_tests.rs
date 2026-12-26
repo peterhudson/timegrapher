@@ -3826,13 +3826,14 @@ fn an_unsaved_copy_whose_take_is_deleted_is_offered_as_never_saved() {
         assert!(!take.exists(), "{:?}", app.message);
     };
     let sound_removed: fn(&mut TimegrapherApp, &Path) = |app, take| {
+        std::fs::write(take.join(MANIFEST), "[[recording]]\nfile = \".\"\n").unwrap();
         app.start_take_keep(take.to_path_buf());
         while app.bench.keeping.take_keep.is_some() {
             std::thread::sleep(std::time::Duration::from_millis(5));
             app.poll_take_keep();
         }
-        let said = app.message.clone().unwrap_or_default();
-        assert!(said.0.starts_with("Removed the sound"), "{said:?}");
+        let (said, _) = app.message.clone().unwrap();
+        assert!(said.starts_with("Removed the sound"), "{said}");
     };
     let elsewhere: fn(&mut TimegrapherApp, &Path) = |app, take| {
         std::fs::remove_dir_all(take).unwrap();
