@@ -2031,7 +2031,7 @@ impl TimegrapherApp {
                 .or_else(|| timegrapher_core::power_reserve::cycle::read_before_settle(visits, t));
         }
         // A test's by its marks, so its take opened says so too (#4406).
-        self.settlings_marked()
+        self.settles_apart()
             .into_iter()
             .find(|s| t >= s.0 && t < s.1)
             .map(|s| s.0)
