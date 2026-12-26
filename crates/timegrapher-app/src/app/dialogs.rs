@@ -631,7 +631,7 @@ impl TimegrapherApp {
         } else if later {
             self.setup_sheet = false;
             self.station_mut().setup_declined = true;
-            self.message = None;
+            self.message_past();
             if self.running() && self.bench.session.mic() {
                 self.stop_listening();
             }
@@ -1337,7 +1337,7 @@ impl TimegrapherApp {
                     .clicked();
         });
         if dismiss {
-            self.message = None;
+            self.message_past();
         }
     }
 }

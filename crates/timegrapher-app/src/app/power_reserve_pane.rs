@@ -282,8 +282,7 @@ impl TimegrapherApp {
         if self.running() {
             self.pause();
         }
-        // Whatever the status line said before is past.
-        self.message = None;
+        self.message_past();
         self.reserve_session();
         self.start_microphone();
         // Once the input has opened, off the frame (#2698).

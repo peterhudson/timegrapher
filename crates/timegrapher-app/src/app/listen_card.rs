@@ -1414,7 +1414,7 @@ impl TimegrapherApp {
     fn get_ready(&mut self, kind: NewTake) {
         self.note_bench_before();
         self.bench.test.test_ready = Some(kind);
-        self.message = None;
+        self.message_past();
         self.watches_view.view = View::Bench;
         // Start Test is on the Listen card, in the readings: shown, so the
         // test set up can be started without the View menu (#2383).

@@ -360,7 +360,7 @@ impl TimegrapherApp {
         // Its card may have another name since the pause (#4160).
         self.bench.recording.source_label = heard_from(&shown, &c);
         self.bench.panes_view.strip_end = None;
-        self.message = None;
+        self.message_past();
         applog::info(&format!("microphone resumed at {} Hz", c.sample_rate));
         self.bench.recording.input_fault = None;
         self.bench.recording.hearing.let_go();

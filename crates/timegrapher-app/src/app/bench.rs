@@ -60,6 +60,11 @@ pub(super) struct Bench {
     /// called off. A take tab with no take goes whenever it is let go
     /// ([`TimegrapherApp::take_tab_settled`]).
     pub(super) back_to: Option<(usize, View)>,
+    /// Why what listened here stopped by itself, and whether that is an
+    /// error: on its own tab's status bar until something is said or done
+    /// here, whatever other tabs say (#4372,
+    /// [`TimegrapherApp::message_here`]).
+    pub(super) stopped_why: Option<(String, bool)>,
 }
 
 impl Bench {
@@ -142,6 +147,7 @@ impl Bench {
             station: 0,
             take_only: false,
             back_to: None,
+            stopped_why: None,
         }
     }
 
