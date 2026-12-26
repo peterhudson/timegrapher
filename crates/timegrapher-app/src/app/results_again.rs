@@ -100,7 +100,7 @@ pub(super) fn read_again(
 
 /// The lift angle and beat rate a take is on show at: none for the rate it
 /// opened with, on Auto, and none inside for Auto picked since.
-type At = (f64, Option<Option<u32>>);
+pub(super) type At = (f64, Option<Option<u32>>);
 
 /// [`read_again`] on the take's own settings, `at` others where given.
 pub(super) fn read_own(dir: &Path, at: Option<At>) -> Result<guided::FullWind, String> {
@@ -184,11 +184,15 @@ impl TimegrapherApp {
         if let Some(take) = self.take_on_show() {
             let dir = take_dir(&take).unwrap_or(&take);
             self.bench.test.guided_saved = None;
-            let take = &self.bench.take;
-            let bph = (take.bph.is_some() || take.auto_picked).then_some(take.bph);
-            let at = (take.lift_deg, bph);
-            self.read_results_again(dir, Some(at));
+            self.read_results_again(dir, Some(self.at_on_show()));
         }
+    }
+
+    /// The lift angle and beat rate the take on show is on show at.
+    pub(super) fn at_on_show(&self) -> At {
+        let take = &self.bench.take;
+        let bph = (take.bph.is_some() || take.auto_picked).then_some(take.bph);
+        (take.lift_deg, bph)
     }
 
     /// Whether the opened take's results are being read again, or about to
@@ -425,6 +429,55 @@ pub(super) mod tests {
         assert_eq!(wrong.bph, Some(28_800), "a rate picked after Auto");
         drop(app);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Auto picked where the take keeps its picks gives the table Auto's
+    /// figures, though the take is read as the pick is written to it, and
+    /// not the figures of the rate picked before (Walter 307 on #4259).
+    #[test]
+    fn auto_picked_after_a_rate_kept_in_the_take_gives_its_figures() {
+        let base = std::env::temp_dir().join(format!("otg-again-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("Timegrapher Data");
+        let mut lib = library::Library::create(&root).unwrap();
+        let mut w = library::Watch::new("Kermit");
+        (w.lift, w.bph) = (Some(46.0), Some(21_600));
+        lib.add(&w).unwrap();
+        let dir = lib.find("Kermit").unwrap().dir.join(library::TAKES);
+        let dir = dir.join("test");
+        drop(lib);
+        let mut mine = finished(&dir);
+        let stop = |p| timegrapher_core::session::Position::parse(p).unwrap();
+        mine.stops = vec![stop("DU").into(), stop("DD").into()];
+        std::fs::write(dir.join(guided::RESULTS_FILE), mine.to_json()).unwrap();
+        let json = r#"{"lift_deg": 46.0, "bph": 21600}"#;
+        std::fs::write(dir.join("session.json"), json).unwrap();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.use_library(Some(root));
+        app.open_recording(&dir, false);
+        let read = |app: &mut TimegrapherApp| {
+            let began = Instant::now();
+            while app.results_reading() || app.bench.recording.batch.is_some() {
+                assert!(began.elapsed().as_secs() < 300, "never read");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                app.poll();
+            }
+            app.positions_saved().cloned().expect("its table")
+        };
+        assert_eq!(read(&mut app), mine);
+        app.pick_bph(Some(28_800));
+        let wrong = read(&mut app);
+        assert_eq!(wrong.positions[0].rate_s_per_day, None);
+        app.pick_bph(None);
+        let auto = read(&mut app);
+        assert!(recorder::auto_picked(&dir), "kept in the take");
+        assert_eq!(auto.bph, None);
+        for (now, was) in auto.positions.iter().zip(&mine.positions) {
+            let now = now.rate_s_per_day.expect("Auto's figures");
+            assert!((now - was.rate_s_per_day.unwrap()).abs() < 0.5, "{now}");
+        }
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// The session file in `dir` with `masks` on each of its entries.
