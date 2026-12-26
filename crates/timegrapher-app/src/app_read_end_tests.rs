@@ -479,3 +479,38 @@ fn a_pick_waits_while_an_opened_takes_sound_cant_be_read() {
     drop(app);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A beat rate that waits is not saved to the take's watch either (#4331).
+#[test]
+fn a_rate_that_waits_is_not_saved_to_the_watch() {
+    let made = take("unplugged-watch", &entry("DU", "end_s = 60.0"));
+    let base = made.with_extension("lib");
+    let _ = std::fs::remove_dir_all(&base);
+    let mut lib = library::Library::create(&base).unwrap();
+    let mut tank = library::Watch::new("Tank");
+    tank.bph = Some(28_800);
+    lib.add(&tank).unwrap();
+    let takes = lib.find("Tank").unwrap().dir.join(library::TAKES);
+    let dir = takes.join("one");
+    std::fs::create_dir_all(&takes).unwrap();
+    std::fs::rename(&made, &dir).unwrap();
+    let id = lib.find("Tank").unwrap().watch.id.clone();
+    drop(lib);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.use_library(Some(base.clone()));
+    app.pick_watch(&id);
+    app.open_recording(&dir, false);
+    let began = std::time::Instant::now();
+    while app.bench.recording.batch.is_some() {
+        assert!(began.elapsed().as_secs() < 120, "still opening");
+        app.poll();
+    }
+    assert!(app.watch_sets_here());
+    std::fs::rename(&dir, base.join("away")).unwrap();
+    app.pick_bph(Some(21_600));
+    let (said, _) = app.message.clone().expect("said");
+    assert!(said.starts_with("The take's sound can't be read"), "{said}");
+    assert_eq!(app.open_watch().unwrap().watch.bph, Some(28_800));
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}

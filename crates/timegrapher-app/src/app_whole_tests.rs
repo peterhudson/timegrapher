@@ -1577,6 +1577,24 @@ fn a_rate_waits_while_a_stopped_takes_saved_sound_is_away() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// Its own sound still here, a stopped take is read again at another rate
+/// though its saved copy is gone (#4331).
+#[test]
+fn a_stopped_takes_own_sound_is_read_with_its_saved_copy_away() {
+    let base = std::env::temp_dir().join(format!("otg-stop-own-{}", std::process::id()));
+    let mut app = two_watches_stopped(&base);
+    stopped_at(&mut app, 28_800, 40.0);
+    app.save_into(&base.join("saved"));
+    app.wait_for_save();
+    let take = app.bench.session.saved_to().expect("saved").to_path_buf();
+    timegrapher_core::recorder::rename_settled(&take, &base.join("away")).unwrap();
+    app.pick_bph(Some(21_600));
+    assert_eq!(app.bench.take.bph, Some(21_600), "{:?}", app.message);
+    stopped_at(&mut app, 21_600, 4.0);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Another take put in the saved take's place is not read as this one: a
 /// beat rate set then says the take couldn't be read (#2650, Vernon on
 /// #3840).
