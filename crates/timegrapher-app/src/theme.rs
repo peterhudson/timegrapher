@@ -3289,6 +3289,40 @@ pub fn focus_ring(ctx: &egui::Context) {
         );
 }
 
+/// Give the keyboard back to a control that lost it by going out of use or
+/// out of sight for a moment, once it is back: Listen while a stop is
+/// taken in, or a toolbar left out of its pane's picture (#4485). Not once
+/// a key or the mouse has been pressed, which says where it goes next.
+/// Called once a frame, after everything is drawn.
+pub fn keep_focus(ctx: &egui::Context) {
+    // What had the keyboard at the last frame's end, and what lost it.
+    let kept = egui::Id::new("keep focus");
+    let (was, mut lost) = ctx
+        .data(|d| d.get_temp::<(Option<egui::Id>, Option<egui::Id>)>(kept))
+        .unwrap_or_default();
+    let on = ctx.memory(|m| m.focused());
+    let press = |e: &egui::Event| match e {
+        egui::Event::Key {
+            pressed, repeat, ..
+        } => *pressed && !repeat,
+        egui::Event::PointerButton { .. } => true,
+        _ => false,
+    };
+    if on.is_some() || ctx.input(|i| i.events.iter().any(press)) {
+        lost = None;
+    } else {
+        lost = was.or(lost);
+    }
+    let back = lost
+        .and_then(|id| ctx.viewport(|v| v.this_pass.widgets.get(id).copied()))
+        .filter(|w| w.enabled && w.sense.is_focusable())
+        .filter(|w| ctx.memory(|m| m.allows_interaction(w.layer_id)));
+    if let Some(w) = back {
+        ctx.memory_mut(|m| m.request_focus(w.id));
+    }
+    ctx.data_mut(|d| d.insert_temp(kept, (back.map_or(on, |w| Some(w.id)), lost)));
+}
+
 /// Bring what the keyboard has just moved to into view, wherever it is
 /// scrolled out of it, so Space never works on a control nobody sees
 /// (#4484). Called once a frame, before anything is drawn: the one place

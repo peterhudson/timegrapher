@@ -344,3 +344,109 @@ fn a_click_on_a_cut_field_scrolls_nothing() {
     let field = field.unwrap();
     assert_ne!(field.interact_rect, field.rect, "it is cut");
 }
+
+/// Tab to the Listen card's Listen or Stop.
+fn to_listen(keys: &mut Keys) {
+    let card = keys.at("Listen");
+    for _ in 0..80 {
+        keys.press(egui::Key::Tab);
+        let at = on(keys).map_or(egui::Rect::NOTHING, |(at, _)| at);
+        if at.size() == Vec2::splat(LISTEN_BUTTON) && (at.left() - card.x).abs() < LISTEN_BUTTON {
+            return;
+        }
+    }
+    panic!("Tab doesn't reach it");
+}
+
+/// Space on Listen starts a listen and leaves the keyboard on the button,
+/// now Stop, for as long as the input takes to open and after, so Space
+/// again stops it, and then starts another. Held down, it does so once
+/// (#4485).
+#[test]
+fn space_starts_stops_and_starts_a_listen() {
+    use super::recording::opening::HOLD_OPEN;
+    let dir = std::env::temp_dir().join(format!("otg-keyboard-go-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    (app.setup_sheet, app.setup_tried) = (false, true);
+    let root = dir.join("Timegrapher Data");
+    drop(library::Library::create(&root).unwrap());
+    app.use_library(Some(root));
+    let mut keys = Keys::new(app);
+    to_listen(&mut keys);
+    let button = on(&keys).unwrap().0;
+    HOLD_OPEN.with(|h| h.set(true));
+    let space = |pressed| egui::Event::Key {
+        key: egui::Key::Space,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    for _ in 0..40 {
+        keys.frame(vec![space(true)]);
+    }
+    keys.frame(vec![space(false)]);
+    assert!(keys.app.opening_input(), "{:?}", keys.app.message);
+    assert_eq!(on(&keys).map(|o| o.0), Some(button), "as it opens");
+    let (capture, _tx) = super::tests::quiet_input(&dir);
+    keys.app.opened_with(capture);
+    keys.frame(vec![]);
+    assert!(keys.app.running(), "{:?}", keys.app.message);
+    assert_eq!(on(&keys).map(|o| o.0), Some(button), "listening");
+    keys.press(egui::Key::Space);
+    assert!(!keys.app.running(), "Space stops it");
+    // Out of use while the take is read, and then back.
+    let (_tx, rx) = std::sync::mpsc::channel();
+    keys.app.bench.recording.batch = Some(Batch {
+        rx,
+        progress: Default::default(),
+        cancel: Default::default(),
+        duration_s: None,
+        label: String::new(),
+        started: Instant::now(),
+        files: 1,
+        first: String::new(),
+        last: String::new(),
+        stretches: Vec::new(),
+        settles: Vec::new(),
+        order_note: None,
+    });
+    for _ in 0..5 {
+        keys.frame(vec![]);
+    }
+    assert_eq!(on(&keys), None);
+    keys.app.bench.recording.batch = None;
+    for _ in 0..40 {
+        keys.frame(vec![]);
+    }
+    assert_eq!(on(&keys).map(|o| o.0), Some(button), "stopped");
+    keys.press(egui::Key::Space);
+    assert!(keys.app.opening_input(), "Space starts another");
+    HOLD_OPEN.with(|h| h.set(false));
+    keys.app.stop();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A pane's picture is taken without its toolbar, and the keyboard is on
+/// its button again after (#4485).
+#[test]
+fn a_panes_picture_leaves_the_keyboard_on_its_button() {
+    let (mut keys, dir, _tx) = listening("picture");
+    let mut seen = 0;
+    for i in 0..80 {
+        keys.press(egui::Key::Tab);
+        let Some((at, _)) = on(&keys) else { continue };
+        let svg = dir.join(format!("{i}.svg"));
+        keys.app.start_export(Pane::Strip, svg.clone());
+        for _ in 0..4 {
+            keys.frame(vec![]);
+        }
+        assert!(svg.exists(), "{:?}", keys.app.message);
+        assert_eq!(on(&keys).map(|o| o.0), Some(at), "Tab {i}");
+        seen += 1;
+    }
+    assert!(seen > 40);
+    let _ = std::fs::remove_dir_all(dir);
+}
