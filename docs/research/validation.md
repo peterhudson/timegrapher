@@ -513,6 +513,14 @@ With knocks added to 5 minutes of a take (noise bursts of 5 to 40 ms at
 A higher threshold (3 or 4 times) rescued fewer of these, so the gate
 keeps tg's factor of 2.
 
+A watch that fades, as when it slips from its microphone, is louder at
+first than its typical tick over the whole recording, so its own loudest
+sound was silenced there. Where the lower quartile of the blocks within
+5 s is over 1.5 times the typical tick's energy, the gate now goes by that
+quartile (#4297). The NH35, whose drop is followed by a louder sound, faded
+in 33 ways: Auto read 20 within 10 s/d before, one of the rest at 43,200
+bph, and reads all 33 within 0.5 s/d now.
+
 ## A bump of noise before the unlock: guiding the short windows
 
 Each 2 s amplitude window builds a Tick and a Tock template from about 8

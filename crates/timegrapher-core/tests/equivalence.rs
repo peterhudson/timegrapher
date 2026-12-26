@@ -1677,6 +1677,41 @@ fn a_silent_start_take_leaves_its_lead_out_at_a_given_rate_as_on_auto() {
     assert!(given == auto, "given {given:?} against Auto {auto:?}");
 }
 
+/// The NH35's recording growing quieter as it goes, as when a watch slips
+/// from its microphone, reads at its own beat rate and keeps its rate, on
+/// Auto and with the rate set (#4297): the louder sound 17 ms after each
+/// drop was silenced as knocks in the loud part, and Auto then read
+/// 43,200 or nothing. Runs where `TIMEGRAPHER_CORPUS` is set.
+#[test]
+fn a_watch_that_fades_is_read_at_its_rate_on_auto() {
+    for path in corpus_takes(&["nh35_DU_34s"]) {
+        let a = load(&path).unwrap();
+        let fs = f64::from(a.sample_rate);
+        for (from, len, end) in [(0.0, 28.0, 0.1), (0.0, 32.0, 0.05), (2.0, 32.0, 0.2)] {
+            let faded = a.samples[(from * fs) as usize..]
+                .iter()
+                .take((len * fs) as usize)
+                .enumerate()
+                .map(|(i, v)| v * (1.0 - (1.0 - end) * i as f64 / fs / len) as f32);
+            let faded = Audio {
+                samples: faded.collect(),
+                sample_rate: a.sample_rate,
+            };
+            for bph in [None, Some(21_600)] {
+                let cfg = AnalysisConfig {
+                    bph,
+                    ..Default::default()
+                };
+                let s = analyze(&faded, &cfg).summary;
+                let what = format!("{len} s from {from} s, down to {end}, set {bph:?}");
+                assert!(s.watch_heard && s.bph == 21_600, "{what}: {} bph", s.bph);
+                let rate = s.rate_s_per_day.expect(&what);
+                assert!(rate.abs() < 3.0, "{what}: {rate} s/d");
+            }
+        }
+    }
+}
+
 /// The takes [`a_quiet_clip_is_read_at_its_rate_on_auto`] reads and each
 /// watch's beat rate: a Pepsi whose one side is 2 to 3 dB louder, which
 /// Auto read at half its rate, and three others, one co-axial.

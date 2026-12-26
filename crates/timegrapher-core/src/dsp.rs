@@ -104,8 +104,11 @@ fn envelope_of_highpassed(mut y: Vec<f32>, fs: f64, cfg: &EnvelopeConfig) -> Vec
 /// typical tick's: the median, over half-second blocks, of each block's
 /// highest 20 ms energy. A knock on the desk or a bump of the stand is
 /// much louder than the ticks and would otherwise pull the beat tracking
-/// and the templates. Loud stretches longer than 0.1 s are kept. Returns
-/// the fraction of samples zeroed.
+/// and the templates. Loud stretches longer than 0.1 s are kept. Where the
+/// sound near is louder than that typical tick, as at the start of a watch
+/// that fades, the ticks near are the measure ([`NEAR_S`],
+/// [`NEAR_LOUDER`]), or the watch's own loudest sound is silenced (#4297).
+/// Returns the fraction of samples zeroed.
 pub fn burst_gate(y: &mut [f32], fs: f64, factor: f64) -> f64 {
     let w = ((0.02 * fs) as usize).max(1);
     let blk = (0.5 * fs) as usize;
@@ -114,7 +117,7 @@ pub fn burst_gate(y: &mut [f32], fs: f64, factor: f64) -> f64 {
     }
     let sq: Vec<f32> = y.iter().map(|v| v * v).collect();
     let energy = moving_average(&sq, w);
-    let mut peaks: Vec<f32> = energy
+    let peaks: Vec<f32> = energy
         .chunks_exact(blk)
         .map(|c| c.iter().copied().fold(0.0, f32::max))
         .collect();
@@ -122,7 +125,7 @@ pub fn burst_gate(y: &mut [f32], fs: f64, factor: f64) -> f64 {
     // heard in half the blocks only, the mean of a tick's block and a
     // silent one is no tick's level, and gating at a multiple of it takes
     // the ticks themselves (the edge take of a watch that stops).
-    let typical = upper_median_f32(&mut peaks);
+    let typical = upper_median_f32(&mut peaks.clone());
     if typical.is_nan() || typical <= 0.0 {
         return 0.0;
     }
@@ -134,6 +137,21 @@ pub fn burst_gate(y: &mut [f32], fs: f64, factor: f64) -> f64 {
     if loud as f64 > MAX_GATED * y.len() as f64 {
         return 0.0;
     }
+    let near = (NEAR_S * fs) as usize / blk;
+    let limits: Vec<f32> = (0..peaks.len())
+        .map(|b| {
+            let around = b.saturating_sub(near)..(b + near + 1).min(peaks.len());
+            let mut around = peaks[around].to_vec();
+            around.sort_by(f32::total_cmp);
+            let near = quantile_f32(&around, NEAR_QUANTILE);
+            if near > NEAR_LOUDER * typical {
+                (factor * near as f64) as f32
+            } else {
+                limit
+            }
+        })
+        .collect();
+    let knock = |i: usize| energy[i] > limits[(i / blk).min(limits.len() - 1)];
     // A knock is short. A loud stretch longer than MAX_BURST_S (handling,
     // rubbing) is left alone: silencing it would take every beat in it
     // with it, and the beat tracking rides through it better than through
@@ -142,12 +160,12 @@ pub fn burst_gate(y: &mut [f32], fs: f64, factor: f64) -> f64 {
     let mut zeroed = 0usize;
     let mut i = 0;
     while i < y.len() {
-        if energy[i] <= limit {
+        if !knock(i) {
             i += 1;
             continue;
         }
         let start = i;
-        while i < y.len() && energy[i] > limit {
+        while i < y.len() && knock(i) {
             i += 1;
         }
         if i - start <= max_run {
@@ -158,6 +176,18 @@ pub fn burst_gate(y: &mut [f32], fs: f64, factor: f64) -> f64 {
     zeroed as f64 / y.len() as f64
 }
 
+/// How far either side of a sound [`burst_gate`] asks how loud the ticks
+/// are there, seconds.
+const NEAR_S: f64 = 5.0;
+/// The quantile of the blocks within [`NEAR_S`] taken for the ticks' level
+/// there: three blocks in four reach it. A watch is as loud in all of them,
+/// while a run of knocks leaves some at the ticks' own level: with the
+/// median, 6 s of knocks were kept as ticks and cost Auto the beat rate.
+const NEAR_QUANTILE: f64 = 0.25;
+/// How many times a typical tick's energy the ticks near must have before
+/// [`burst_gate`] goes by them: a fade, not the ups and downs of a steady
+/// recording, whose readings stay as they were.
+const NEAR_LOUDER: f32 = 1.5;
 /// Most of a recording the burst gate may silence; see [`burst_gate`].
 const MAX_GATED: f64 = 0.04;
 /// Longest loud stretch the burst gate silences, seconds.
@@ -929,6 +959,48 @@ mod tests {
         assert!(y[knock..knock + 480].iter().all(|&v| v == 0.0));
         assert_eq!(y.iter().filter(|&&v| v == 0.5).count() as f32, ticks);
         assert!(frac > 0.0 && frac < 0.01, "{frac}");
+    }
+
+    /// A watch that grows quieter, each tick followed 17 ms later by a
+    /// louder sound (#4297): over the whole 32 s its loud part stands over
+    /// the typical tick, and every second sound there was silenced as a
+    /// knock. A knock in that part still is.
+    #[test]
+    fn burst_gate_keeps_the_loud_part_of_a_watch_that_fades() {
+        let fs = 48_000.0;
+        let sound = |t: f64| (1.0 - t / 33.0) as f32;
+        let mut y = vec![0.0f32; (32.0 * fs) as usize];
+        for k in 0..192 {
+            let t = 0.05 + k as f64 / 6.0;
+            for (after, level) in [(0.0, 0.3), (0.017, 0.5)] {
+                let i = ((t + after) * fs) as usize;
+                y[i..i + 96].fill(level * sound(t));
+            }
+        }
+        let knock = (4.13 * fs) as usize;
+        let before = y.clone();
+        y[knock..knock + 480].fill(5.0);
+        assert!(burst_gate(&mut y, fs, 2.0) > 0.0);
+        assert_eq!(y, before);
+    }
+
+    /// Knocks in every half second of the first 3.5 s are still silenced,
+    /// though most of the sound near them is as loud (#4297).
+    #[test]
+    fn burst_gate_silences_a_run_of_knocks() {
+        let fs = 48_000.0;
+        let mut y = vec![0.0f32; (20.0 * fs) as usize];
+        for k in 0..160 {
+            let i = ((0.05 + k as f64 * 0.125) * fs) as usize;
+            y[i..i + 48].fill(0.5);
+        }
+        let ticks = y.clone();
+        for k in 0..14 {
+            let i = ((0.11 + k as f64 * 0.25) * fs) as usize;
+            y[i..i + 480].fill(5.0);
+        }
+        burst_gate(&mut y, fs, 2.0);
+        assert_eq!(y, ticks);
     }
 
     #[test]
