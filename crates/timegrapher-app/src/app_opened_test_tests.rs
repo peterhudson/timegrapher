@@ -1354,3 +1354,43 @@ fn a_positions_tests_take_says_not_marked_in_dynamic_poise() {
     let _ = std::fs::remove_dir_all(&base);
     assert_eq!((own, other), (0, 7));
 }
+
+/// Each position of an opened test starts where it was measured from, on the
+/// clock log a listening writes as on one of whole seconds (#4517). The fit
+/// can put the change of position a billionth of a second into the next one's
+/// first window, and its start was then left out as noise before the watch.
+#[test]
+fn an_opened_tests_positions_start_alike_on_either_clock_log() {
+    let read = |name: &str, log: &str| {
+        let stops = [("DU", 28_800), ("DD", 28_800), ("CD", 28_800)];
+        let dir = take(name, &stops, true);
+        std::fs::write(dir.join("clock.csv"), log).unwrap();
+        let toml = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+        let toml = toml.replace("settle_s", "clock = \"clock.csv\"\nsettle_s");
+        std::fs::write(dir.join(MANIFEST), toml).unwrap();
+        let app = reopened(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        let t = app.free_table(&egui::Context::default()).expect("a table");
+        let of = |r: &timegrapher_core::session::Reading| {
+            let m = &r.measurement;
+            let lead = |c: &Caveat| matches!(c, Caveat::LeadLeftOut { .. });
+            (m.start_s, m.beats, m.caveats.iter().any(lead))
+        };
+        guided::opened_readings(&t)
+            .iter()
+            .map(of)
+            .collect::<Vec<_>>()
+    };
+    let log = |first: f64| {
+        let line = |t: f64| format!("{:.9},{:.0}\n", 1_797_200_000.0 + t, t * 48_000.0);
+        let lines: String = (0..=7).map(|i| line(first + 10.0 * f64::from(i))).collect();
+        format!("unix_s,frames\n{lines}{}", line(75.0))
+    };
+    let whole = read("clock-whole", &log(0.0));
+    let starts: Vec<(f64, bool)> = whole.iter().map(|r| (r.0, r.2)).collect();
+    assert_eq!(starts, [(0.0, false), (25.0, false), (50.0, false)]);
+    for i in 1..10 {
+        let first = 0.02 * f64::from(i);
+        assert_eq!(read(&format!("clock-{i}"), &log(first)), whole, "{first}");
+    }
+}
