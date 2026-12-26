@@ -57,9 +57,49 @@ impl TimegrapherApp {
             && self.run_waits()
     }
 
+    /// The changes not saved are let go: where the take still lacks its run
+    /// at the beat rate it was saved with, another having been picked since,
+    /// it goes back to that rate, so that run is waited for first (#4498).
+    /// Whether it did.
+    pub(super) fn back_to_saved_rate(&mut self) -> bool {
+        let picked = self.bench.take.bph;
+        let lacks = (self.bench.test.reserve.as_ref())
+            .filter(|t| !t.running() && self.bench.session.recorder.is_some())
+            .and_then(|t| t.take_bph);
+        let saved = self.bench.session.saved_settings().map(|s| s.bph);
+        let (Some(has), Some(saved)) = (lacks, saved) else {
+            return false;
+        };
+        if has == saved || picked == saved {
+            return false;
+        }
+        self.change_bph(saved);
+        if self.bench.take.bph != saved {
+            return false;
+        }
+        // A run found at it before the pick is found again, as the beats its
+        // hours are read from went with the pick: 0 is no take's rate.
+        let read_on = self.bench.test.reserve.as_mut();
+        let read_on = read_on.and_then(|t| t.read_on.as_mut());
+        if let Some(on) = read_on.filter(|on| on.bph == saved) {
+            on.bph = Some(0);
+        }
+        self.bench.keeping.let_go_bph = Some(picked);
+        true
+    }
+
+    /// The rate [`Self::back_to_saved_rate`] left is on show again: the run
+    /// is in its take, or isn't waited for.
+    pub(super) fn back_to_picked_rate(&mut self) {
+        if let Some(picked) = self.bench.keeping.let_go_bph.take() {
+            self.change_bph(picked);
+        }
+    }
+
     /// A quit that can't ask (on macOS, Cmd+Q) waits for that run here. One
     /// whose folder is being moved isn't waited for.
     pub(super) fn wait_for_run(&mut self) {
+        self.back_to_saved_rate();
         while self.saved_run_waits() && !self.stop_read_held() {
             std::thread::sleep(Duration::from_millis(20));
             self.poll_stop_read();
@@ -151,12 +191,13 @@ impl TimegrapherApp {
 
     /// A run found at the beat rate its take was saved with, its hours read
     /// on the other settings it was saved with too, whatever has been
-    /// changed since (Felix 88 on #4114).
+    /// changed since (Felix 88 on #4114). None while another rate is on
+    /// show, whose beats aren't that run's (#4498).
     fn run_as_saved(&self) -> Option<power_reserve::Results> {
         let t = (self.bench.test.reserve.as_ref()).filter(|t| t.new_run)?;
         let saved = self.bench.session.saved_settings()?;
         let mut live = self.bench.recording.live.clone()?;
-        if saved.bph != t.read_on.as_ref()?.bph {
+        if saved.bph != t.read_on.as_ref()?.bph || saved.bph != self.bench.take.bph {
             return None;
         }
         live.set_lift(saved.lift_deg);

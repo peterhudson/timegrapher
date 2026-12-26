@@ -920,6 +920,7 @@ impl TimegrapherApp {
         };
         let Some(r) = t.results.clone() else {
             (t.unwritten, t.owed) = (None, false);
+            t.take_bph = t.read_on.as_ref().map(|on| on.bph);
             return;
         };
         self.write_run_into(take, r);
@@ -935,6 +936,7 @@ impl TimegrapherApp {
         match power_reserve::write(&take, &r) {
             Ok(()) => {
                 t.saved = Some(take);
+                t.take_bph = t.read_on.as_ref().map(|on| on.bph);
                 self.scan_library();
             }
             Err(e) => {
