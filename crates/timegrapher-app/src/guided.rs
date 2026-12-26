@@ -3027,7 +3027,7 @@ impl Body<'_> {
         // An opened 24 hour half, or test of positions picked, shows the run as
         // saved, not read again.
         match (self.test, self.saved) {
-            (None, Some(s)) => saved_test(ui, s),
+            (None, Some(s)) => saved_test(ui, s, self.free),
             (None, None) => {
                 if let Some(f) = self.free {
                     let none = FreeMarks::default();
@@ -3090,8 +3090,34 @@ pub(crate) fn test_title(wind_h: Option<f64>) -> String {
     )
 }
 
+/// The table of an opened test's saved results `s`, with a line under it
+/// for each position with no figures, saying why, as the test's own table
+/// did: from the take's own table `free`, as the results keep no reason
+/// (#4235).
+pub(crate) fn saved_test_table(s: &FullWind, free: Option<&FreeTable>) -> Table {
+    let mut t = kept_table(s);
+    let Some(f) = free else {
+        return t;
+    };
+    let read = opened_readings(f);
+    let short = timegrapher_core::measure::waiting_text();
+    let empty = (t.rows.iter()).filter(|r| r.1.is_none() && r.3.is_none() && r.4.is_none());
+    let why: Vec<String> = empty
+        .flat_map(|(label, ..)| {
+            let row = |r: &&Reading| Kind::Positions.row_label(r.position) == *label;
+            // No reading at all: under 10 s left to read, or none.
+            read.iter().find(row).map_or_else(
+                || vec![format!("{label}: {short}")],
+                |r| text_report::conditions(label, r.bph_set, &r.measurement),
+            )
+        })
+        .collect();
+    t.notes.splice(0..0, why);
+    t
+}
+
 /// An opened 24 hour half's heading and table, from its saved results.
-fn saved_test(ui: &mut egui::Ui, s: &FullWind) {
+fn saved_test(ui: &mut egui::Ui, s: &FullWind, free: Option<&FreeTable>) {
     heading(
         ui,
         &test_title(s.wind_h),
@@ -3100,7 +3126,7 @@ fn saved_test(ui: &mut egui::Ui, s: &FullWind) {
     table_grid(
         ui,
         ("positions", Kind::Positions),
-        &kept_table(s),
+        &saved_test_table(s, free),
         None,
         None,
     );

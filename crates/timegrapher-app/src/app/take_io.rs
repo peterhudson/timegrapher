@@ -106,7 +106,7 @@ impl TimegrapherApp {
             bits,
             software: format!("timegrapher-app {}", env!("CARGO_PKG_VERSION")),
             calibre: self.bench.take.calibre.clone(),
-            escapement: self.bench.take.escapement_set,
+            escapement: self.escapement_kept(),
         }
     }
 
@@ -604,6 +604,7 @@ impl TimegrapherApp {
             bph: self.bench.take.bph,
             lift_deg: self.bench.take.lift_deg,
             lift_known: self.lift_known(),
+            escapement: self.escapement_kept(),
             wheels: self
                 .cal
                 .custom_wheels(&self.bench.take.calibre)
@@ -1031,7 +1032,10 @@ impl TimegrapherApp {
             .collect();
         m.recorded = self.opened_recorded();
         let text = toml::to_string_pretty(&m).map_err(|e| e.to_string())?;
-        write_replacing(&target, &text)?;
+        write_replacing(
+            &target,
+            &timegrapher_core::recorder::of_sound_left(&dir, text),
+        )?;
         Ok(target)
     }
 
@@ -1331,11 +1335,14 @@ impl TimegrapherApp {
                     }
                 }
                 if s.streamed == Streamed::No {
-                    self.done_msg(format!(
-                        "Saved {} of sound in {}",
-                        length_text(s.secs),
-                        copy.dir.display()
-                    ));
+                    let said = self.filing_waits(&copy.dir).unwrap_or_else(|| {
+                        format!(
+                            "Saved {} of sound in {}",
+                            length_text(s.secs),
+                            copy.dir.display()
+                        )
+                    });
+                    self.done_msg(said);
                 }
                 // Why an earlier save of it failed holds no longer (#4060).
                 let said = self.bench.keeping.save_said.take();
@@ -1664,8 +1671,8 @@ impl TimegrapherApp {
     }
 
     /// What a take's session file says about the watch: its name, calibre
-    /// (with the wheels of a custom one), beat rate and lift angle, and
-    /// whether that lift was chosen or assumed.
+    /// (with the wheels and escapement of a custom one), beat rate and lift
+    /// angle, and whether that lift was chosen or assumed.
     pub(super) fn manifest_header(&self) -> Manifest {
         let mut m = Manifest {
             watch: (!self.bench.take.watch.trim().is_empty())
@@ -1676,7 +1683,7 @@ impl TimegrapherApp {
             bph: self.bench.take.bph.or_else(|| self.guided_bph()),
             lift: Some(self.bench.take.lift_deg),
             lift_known: Some(self.lift_known()),
-            escapement: self.bench.take.escapement_set,
+            escapement: self.escapement_kept(),
             usb_whine: (!self.bench.take.usb_whine.is_off()).then_some(self.bench.take.usb_whine),
             plan_run: self.bench.take.plan_link.clone(),
             ..Default::default()
@@ -1699,7 +1706,7 @@ impl TimegrapherApp {
         if self.bench.test.positions_take {
             self.reveal_pane(Pane::PositionsTest);
         }
-        let r = match power_reserve::read_in(dir) {
+        let mut r = match power_reserve::read_in(dir) {
             Ok(Some(r)) => r,
             Ok(None) => return,
             Err(e) => {
@@ -1712,9 +1719,20 @@ impl TimegrapherApp {
         let first = (r.cycle.as_ref()).and_then(|c| c.visits.first());
         let named = first.map_or(r.position.as_str(), |v| v.position.as_str());
         let position = Position::from_name(named).unwrap_or(self.bench.take.position);
+        // Moved to a watch with another lift angle or escapement: its hours
+        // are read again once the take's beats are in ([`reserve_again`],
+        // #4289), but for a take with sound gone.
+        let now = power_reserve::ReadAt {
+            lift_deg: self.bench.take.lift_deg,
+            escapement: self.escapement(),
+        };
+        let off_sound = timegrapher_core::recorder::off_its_sound(dir);
+        let hours_due = r.to_read_again(Some(now), off_sound);
         let mut t = reserve::Test::new(position, r.sound_kept, r.started_utc.clone(), 0.0);
         t.ending = Some(r.ending);
         t.saved = Some(dir.to_path_buf());
+        t.hours_due = hours_due;
+        t.off_sound = off_sound;
         let h = reserve::run_h(&r.hours, false, self.bench.panes_view.reserve_series);
         t.results = Some(r);
         self.bench.test.reserve = Some(t);
@@ -1796,7 +1814,9 @@ impl TimegrapherApp {
         if let Some(c) = &m.calibre {
             let wheels: Vec<(String, f64)> =
                 m.wheels.iter().map(|(n, &p)| (n.clone(), p)).collect();
-            self.cal.adopt(c, &wheels);
+            if self.cal.adopt(c, &wheels) {
+                self.cal.adopt_escapement(c, m.escapement);
+            }
             self.set_calibre(c.clone());
         }
         // The file's own escapement, outranking the calibre's (#2313).
@@ -2224,6 +2244,15 @@ impl TimegrapherApp {
                 let windows = layout.as_ref().map(|l| l.1.as_slice());
                 let out = self.apply_take_manifest(path, &m, &entries, length, windows);
                 self.watch_fills_in(path, &m);
+                if m.placed_to_s.is_some() {
+                    self.add_open_note(timegrapher_core::recorder::MIDDLE_GONE);
+                    // Not one of its positions known, it is in none.
+                    let end = timegrapher_core::take_length::of_files(&files);
+                    if let Some(end) = end.filter(|_| out.0.is_empty()) {
+                        self.put_masked(vec![(0.0, end)]);
+                        self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
+                    }
+                }
                 out
             }
             None => {

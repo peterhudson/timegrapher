@@ -119,6 +119,15 @@ pub fn default_location() -> Option<PathBuf> {
         .map(|h| PathBuf::from(h).join(DEFAULT_NAME))
 }
 
+/// Why the library at `root` can't be used, where that folder holds none:
+/// most likely its drive is gone (#4261).
+pub fn not_there(root: &Path) -> String {
+    format!(
+        "there is no Watches folder at {}. Is its drive connected?",
+        root.display()
+    )
+}
+
 /// `path` as the library at `root` names it, when it is in it by another
 /// name (through a link, with `..`, or from the folder worked in), so a
 /// take is known for the one it is.
@@ -435,22 +444,31 @@ impl Watch {
     }
 }
 
+/// Whether two names are one watch's: case and spaces at either end aside.
+fn same_name(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+/// 16 hex digits of the hash of `bytes`.
+fn hex_id(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)[..8]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 /// 16 hex digits from the time, the process and a counter, hashed.
 pub(crate) fn new_id() -> String {
-    use sha2::{Digest, Sha256};
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNT: AtomicU64 = AtomicU64::new(0);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
-    let mut h = Sha256::new();
-    h.update(now.as_nanos().to_le_bytes());
-    h.update(std::process::id().to_le_bytes());
-    h.update(COUNT.fetch_add(1, Ordering::Relaxed).to_le_bytes());
-    h.finalize()[..8]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    let mut of = now.as_nanos().to_le_bytes().to_vec();
+    of.extend(std::process::id().to_le_bytes());
+    of.extend(COUNT.fetch_add(1, Ordering::Relaxed).to_le_bytes());
+    hex_id(&of)
 }
 
 /// Write `bytes` to a file beside `p`, then move it over `p`, so a reader
@@ -1191,6 +1209,10 @@ struct Cache {
     /// ([`Clocks::Later`]): each is read again at the next scan.
     #[serde(default)]
     clocks_unread: std::collections::BTreeSet<String>,
+    /// By each watch's folder, the id in its file and the one it is known
+    /// by, another for a copy ([`Library::part_copies`]).
+    #[serde(default)]
+    ids: BTreeMap<String, (String, String)>,
 }
 
 impl Library {
@@ -1328,8 +1350,13 @@ impl Library {
         true
     }
 
-    /// `Err` saying why, where this copy of the app can only read.
+    /// `Err` saying why, where this copy of the app can only read, or the
+    /// library isn't there any more: nothing is written into the place of
+    /// a drive gone since (#4261).
     fn writable(&self) -> Result<(), String> {
+        if !Library::is_library(&self.root) {
+            return Err(not_there(&self.root));
+        }
         self.read_only.clone().map_or(Ok(()), Err)
     }
 
@@ -1406,6 +1433,7 @@ impl Library {
                 plan_runs,
             });
         }
+        self.part_copies(&old, &mut cache);
         self.unsorted = unsorted_entry(&self.root);
         if self.unsorted_dir().is_ok() {
             let dir = self.unsorted.dir.clone();
@@ -1416,6 +1444,46 @@ impl Library {
         // A cache that can't be written is only slower next time.
         if let (None, Ok(b)) = (&self.read_only, serde_json::to_vec(&cache)) {
             let _ = write_atomic(&cache_path, &b);
+        }
+    }
+
+    /// Give each watch an id of its own where folders share one, as a
+    /// folder copied by hand does with the one it was copied from (#4260),
+    /// so a change by id goes to the watch it was made on. A folder keeps
+    /// the id it had at the last scan, also while its file can't be read
+    /// and once the other is gone. Of folders not seen before, the one
+    /// named as [`Library::add`] names it has the id in the file, else the
+    /// one of the shortest name: a copy's adds to it. Another's is made
+    /// from its folder's name, and only [`Library::update`] writes it into
+    /// its file.
+    fn part_copies(&mut self, old: &Cache, cache: &mut Cache) {
+        use std::collections::BTreeSet;
+        let in_files: BTreeSet<String> = self.watches.iter().map(|w| w.watch.id.clone()).collect();
+        let listed: BTreeSet<String> = self.watches.iter().map(|w| file_name(&w.dir)).collect();
+        cache.ids = (old.ids.iter())
+            .filter(|(f, _)| !listed.contains(*f) && self.root.join(f).is_dir())
+            .map(|(f, ids)| (f.clone(), ids.clone()))
+            .collect();
+        let mut taken: BTreeSet<String> = cache.ids.values().map(|(_, id)| id.clone()).collect();
+        let had = |w: &WatchEntry| {
+            let (file, id) = old.ids.get(&file_name(&w.dir))?;
+            (*file == w.watch.id).then(|| id.clone())
+        };
+        let mut watches: Vec<&mut WatchEntry> = self.watches.iter_mut().collect();
+        watches.sort_by_cached_key(|w| {
+            let folder = file_name(&w.dir);
+            let renamed = folder != folder_name(&w.watch.name);
+            (had(w).is_none(), renamed, folder.len(), folder)
+        });
+        for w in watches {
+            let (folder, in_file) = (file_name(&w.dir), w.watch.id.clone());
+            let mut id = had(w).unwrap_or_else(|| in_file.clone());
+            while taken.contains(&id) || (id != in_file && in_files.contains(&id)) {
+                id = hex_id(format!("{id}/{folder}").as_bytes());
+            }
+            taken.insert(id.clone());
+            w.watch.id.clone_from(&id);
+            cache.ids.insert(folder, (in_file, id));
         }
     }
 
@@ -1506,18 +1574,30 @@ impl Library {
 
     /// The watch named `name`, ignoring case and spaces at either end.
     pub fn find(&self, name: &str) -> Option<&WatchEntry> {
-        let key = name.trim().to_lowercase();
-        self.watches
-            .iter()
-            .find(|w| w.watch.name.trim().to_lowercase() == key)
+        self.watches.iter().find(|w| same_name(&w.watch.name, name))
     }
 
     /// [`Library::find`], or why there is none to give: a watch that can't
     /// be read is not said to be missing. Such a watch is known only by its
     /// folder, which keeps the first name it had, so a name that matches no
-    /// folder may still be one of theirs.
+    /// folder may still be one of theirs. Nor is one of two watches of the
+    /// name, a folder and its copy, picked for the caller (#4260).
     pub fn named(&self, name: &str) -> Result<&WatchEntry, String> {
-        self.find(name).ok_or_else(|| {
+        let found = self.find(name);
+        let other = found.and_then(|w| {
+            let mut rest = self.watches.iter().filter(|o| o.dir != w.dir);
+            Some((w, rest.find(|o| same_name(&o.watch.name, name))?))
+        });
+        if let Some((a, b)) = other {
+            return Err(format!(
+                "there is more than one watch called \"{}\", in the folders \"{}\" and \"{}\": \
+                 give one another name in the app first",
+                name.trim(),
+                file_name(&a.dir),
+                file_name(&b.dir)
+            ));
+        }
+        found.ok_or_else(|| {
             let unread: Vec<_> = (self.unreadable.iter())
                 .filter(|u| u.dir.parent() == Some(&*self.root))
                 .collect();
@@ -1572,15 +1652,17 @@ impl Library {
             return Err("A watch needs a name".into());
         }
         unsorted_name(name)?;
-        if self.find(name).is_some_and(|w| w.watch.id != watch.id) {
-            return Err(format!("There is already a watch called \"{name}\""));
-        }
-        let dir = self
+        let now = self
             .watches
             .iter()
             .find(|w| w.watch.id == watch.id)
-            .map(|w| w.dir.clone())
             .ok_or_else(|| format!("\"{name}\" is no longer in your watches"))?;
+        // A folder's copy has its name until it is given another, and its
+        // other details can be changed meanwhile (#4260).
+        if !same_name(&now.watch.name, name) && self.find(name).is_some() {
+            return Err(format!("There is already a watch called \"{name}\""));
+        }
+        let dir = now.dir.clone();
         watch.write(&dir)?;
         self.scan();
         Ok(())
@@ -1589,8 +1671,9 @@ impl Library {
     /// Follow the user's calibre `was`, renamed `now` or, with none,
     /// deleted, in the file of every watch of it
     /// ([`Watch::follow_calibre`]). Each file is read again
-    /// first, so nothing else in it changes. Gives each watch that couldn't
-    /// be written, by name, and why; the others are still done.
+    /// first, so nothing else in it changes. Its takes keep its escapement
+    /// by [`Self::keep_escapements`], called with it. Gives each watch that
+    /// couldn't be written, by name, and why; the others are still done.
     pub fn follow_calibre(
         &mut self,
         was: &crate::calibre_store::CustomCalibre,
@@ -1601,9 +1684,6 @@ impl Library {
             .filter(|e| of(&e.watch))
             .map(|e| (e.watch.name.clone(), e.dir.clone()))
             .collect();
-        if dirs.is_empty() {
-            return Vec::new();
-        }
         if let Err(e) = self.writable() {
             return dirs.into_iter().map(|(n, _)| (n, e.clone())).collect();
         }
@@ -1619,6 +1699,33 @@ impl Library {
         }
         self.scan();
         failed
+    }
+
+    /// The user's calibre `was` renamed or deleted: [`hold_escapement`] for
+    /// every take listed, whatever watch it is in now, and for the folders
+    /// in it: one `timegrapher record` filed has its sound in a folder of its own, with its own session file, which
+    /// the app opens. Gives each watch, or [`UNSORTED`], with a take that
+    /// needed it and couldn't be written, by name, and why for the first;
+    /// the others are still done. None is looked at where `was` is a Swiss
+    /// lever.
+    pub fn keep_escapements(
+        &self,
+        was: &crate::calibre_store::CustomCalibre,
+    ) -> Vec<(String, String)> {
+        let gave = crate::calibre_store::Entry::Custom(was).escapement();
+        let Some(gave) = gave.and_then(|x| x.read_for()) else {
+            return Vec::new();
+        };
+        (self.watches.iter().chain([&self.unsorted]))
+            .filter_map(|e| {
+                let takes = e.takes.iter().map(|t| e.take_dir(t));
+                let dirs = takes.flat_map(|t| subfolders(&t).into_iter().chain([t]));
+                let failed: Vec<String> = dirs
+                    .filter_map(|d| hold_escapement(&d, was, gave, self.writable()).err())
+                    .collect();
+                Some((e.watch.name.clone(), failed.into_iter().next()?))
+            })
+            .collect()
     }
 
     /// The watch whose `takes/` holds the take folder `take`. A path that
@@ -1701,10 +1808,16 @@ impl Library {
             return Ok(take.to_path_buf());
         }
         stays_readable(take, "move it again")?;
-        fs::create_dir_all(&takes).map_err(|e| format!("{}: {e}", takes.display()))?;
+        make_dir_in_place(&takes).map_err(|e| format!("{}: {e}", takes.display()))?;
         let to = unused_dir(&takes, &file_name(take));
+        let left = self.watch_of(take).map(|e| e.watch.full_wind.clone());
         crate::recorder::rename_settled(take, &to)
             .map_err(|e| format!("Moving {}: {e}", take.display()))?;
+        if let Some(full_wind) = left {
+            // The take is moved: a session file that can't be written is
+            // said by what writes its new watch, or none, into it next.
+            let _ = left_watch(&to, full_wind.as_deref());
+        }
         self.scan();
         Ok(to)
     }
@@ -1732,7 +1845,7 @@ impl Library {
                 f.display()
             ));
         }
-        fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        make_dir_in_place(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let mut added = Vec::new();
         let mut failed = None;
         for f in files {
@@ -1976,7 +2089,7 @@ impl Library {
             .find(|w| w.watch.id == watch_id)
             .ok_or("That watch is no longer in your watches")?;
         let takes = to_watch.dir.join(TAKES);
-        fs::create_dir_all(&takes).map_err(|e| format!("{}: {e}", takes.display()))?;
+        make_dir_in_place(&takes).map_err(|e| format!("{}: {e}", takes.display()))?;
         let name = take_folder_name(name);
         let to = unused_dir(&takes, &name);
         let staged = staging(&takes, &to);
@@ -2751,6 +2864,10 @@ fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool)
 /// recorded at a set rate, or whose session.json can't be read, keeps
 /// that file as it is.
 ///
+/// A take begun with no watch, with no wind given, takes its hours since
+/// this watch's full wind, as one given its watch on the Bench does
+/// (#4236). No reading rests on it.
+///
 /// Whether what the take is read with changed, so it is read again. The
 /// one rule for every move of a take into a watch: the app's and
 /// `timegrapher watches move-take` (#2453).
@@ -2763,6 +2880,7 @@ pub fn file_take_under(
     let Some((text, mut doc)) = session_doc(&file)? else {
         return Ok(false);
     };
+    crate::full_wind::given_watch(take, &mut doc, w.full_wind.as_deref());
     if !w.name.is_empty() {
         doc["watch"] = toml_edit::value(w.name.as_str());
     }
@@ -2775,6 +2893,21 @@ pub fn file_take_under(
         changed |= crate::set_rate::mark_watch_rate(take)?;
     }
     Ok(changed)
+}
+
+/// The session file of the take in `take`, moved out of a watch last wound
+/// at `full_wind`, without that watch's wind
+/// ([`crate::full_wind::left_watch`]).
+fn left_watch(take: &Path, full_wind: Option<&str>) -> Result<(), String> {
+    let file = take.join(take::MANIFEST);
+    let Some((text, mut doc)) = session_doc(&file)? else {
+        return Ok(());
+    };
+    crate::full_wind::left_watch(take, &mut doc, full_wind);
+    match doc.to_string() {
+        same if same == text => Ok(()),
+        new => write_atomic(&file, new.as_bytes()),
+    }
 }
 
 /// The take in `take`, moved to Unsorted Takes, names no watch in its
@@ -2940,7 +3073,7 @@ fn put_pick(
 }
 
 /// Put the calibre `name` into the session file `doc`, with its own wheels
-/// for one of the user's; empty takes it out.
+/// and escapement for one of the user's; empty takes it out.
 fn set_calibre(
     doc: &mut toml_edit::DocumentMut,
     name: &str,
@@ -2948,20 +3081,62 @@ fn set_calibre(
 ) {
     use crate::calibre_store::{Catalog, Entry};
     doc.remove("wheels");
+    let custom = match Catalog::new(user).find(name) {
+        Some(Entry::Custom(c)) if !name.is_empty() => Some(c),
+        _ => None,
+    };
+    // The calibre it has, picked again: the take's own escapement stays, as
+    // on show.
+    let had = doc.get("calibre").and_then(|i| i.as_str());
+    if had.unwrap_or_default() != name || !doc.contains_key("escapement") {
+        let gives = custom.and_then(|c| Entry::Custom(c).escapement()?.read_for());
+        match crate::escapement::Escapement::kept(name, gives) {
+            Some(x) => doc["escapement"] = toml_edit::value(x.key()),
+            None => {
+                take_out(doc, "escapement");
+            }
+        }
+    }
     if name.is_empty() {
         take_out(doc, "calibre");
         return;
     }
     doc["calibre"] = toml_edit::value(name);
-    if let Some(Entry::Custom(custom)) = Catalog::new(user).find(name) {
-        if !custom.wheels.is_empty() {
-            let mut t = toml_edit::Table::new();
-            for wheel in &custom.wheels {
-                t.insert(&wheel.name, toml_edit::value(wheel.period_s));
-            }
-            doc["wheels"] = toml_edit::Item::Table(t);
+    if let Some(custom) = custom.filter(|c| !c.wheels.is_empty()) {
+        let mut t = toml_edit::Table::new();
+        for wheel in &custom.wheels {
+            t.insert(&wheel.name, toml_edit::value(wheel.period_s));
         }
+        doc["wheels"] = toml_edit::Item::Table(t);
     }
+}
+
+/// Keep `gave`, what the user's calibre `was` gives, in the session file
+/// of the take in `take` where it is of that calibre and names no
+/// escapement, as one saved before takes kept it (#4263): once the calibre
+/// is renamed or deleted it can't be looked up, and the take would be read
+/// as a Swiss lever's. One being recorded is written by its recorder. Why
+/// not, where it can't be written: `writable`'s reason, where that is one.
+fn hold_escapement(
+    take: &Path,
+    was: &crate::calibre_store::CustomCalibre,
+    gave: crate::escapement::Escapement,
+    writable: Result<(), String>,
+) -> Result<(), String> {
+    let file = take.join(take::MANIFEST);
+    let Some((_, mut doc)) = session_doc(&file)? else {
+        return Ok(());
+    };
+    let named = doc.get("calibre").and_then(|i| i.as_str());
+    if !named.is_some_and(|c| was.is_called(c))
+        || doc.contains_key("escapement")
+        || add::not_being_recorded(take).is_err()
+    {
+        return Ok(());
+    }
+    writable?;
+    doc["escapement"] = toml_edit::value(gave.key());
+    write_atomic(&file, doc.to_string().as_bytes())
 }
 
 /// A take's session file, as written and to edit; none where it has none.
@@ -2976,8 +3151,8 @@ fn session_doc(file: &Path) -> Result<Option<(String, toml_edit::DocumentMut)>, 
 }
 
 /// [`file_take_under`]'s settings: the watch's calibre (with its own
-/// wheels, for one of the user's), lift angle and beat rate, where it has
-/// them, put into `doc`. Whether any differed from the take's.
+/// wheels and escapement, for one of the user's), lift angle and beat rate,
+/// where it has them, put into `doc`. Whether any differed from the take's.
 pub fn settings_of(
     doc: &mut toml_edit::DocumentMut,
     w: &Watch,

@@ -57,8 +57,9 @@ mod settle;
 use closed_hour::{open_closed_hour, open_in_place};
 pub use glitch_gap::{GLITCH_GAP_MIN_S, GLITCH_SPAN_S};
 pub use on_disk::{
-    gone_before_s, hours_gone, mend_positions, mend_stopped, sound_not_in, sound_on_disk_s, NotIn,
-    SO_FAR,
+    gone_before_s, hours_gone, keep_placed, mend_positions, mend_stopped, middle_gone_at_s,
+    of_sound_left, off_its_sound, placed_to_s, sound_not_in, sound_on_disk_s, NotIn, MIDDLE_GONE,
+    OF_SOUND_LEFT, SO_FAR,
 };
 pub use recorded::{
     auto_picked, keep_settle, recorded_setup, saved_ranges, settle_kept, Moved, RecordedSetup,
@@ -122,7 +123,9 @@ pub struct SessionInfo {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub calibre: String,
     /// The take's own escapement, as `session.toml`'s `escapement` key
-    /// sets it, outranking its calibre's; None (left out) for none.
+    /// sets it, outranking its calibre's: one it was given, or that of a
+    /// calibre of the user's own (`Escapement::kept`). None (left out) for
+    /// none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub escapement: Option<crate::escapement::Escapement>,
 }

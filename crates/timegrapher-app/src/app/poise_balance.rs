@@ -1042,11 +1042,7 @@ impl TimegrapherApp {
     ) -> Result<(), String> {
         let mut jobs = Vec::new();
         for (dir, test) in kept_tests(tests) {
-            let file = dir.join(timegrapher_core::take::MANIFEST);
-            let m: timegrapher_core::session::Manifest = std::fs::read_to_string(&file)
-                .map_err(|e| e.to_string())
-                .and_then(|t| toml::from_str(&t).map_err(|e| e.to_string()))
-                .map_err(|err| format!("{}: {err}", file.display()))?;
+            let m = library::manifest_of(dir)?;
             // An error here is the user's calibres file's, which it names:
             // said as a read of the take is (Vernon 185).
             let settings = library::beside_settings(dir, &m, &self.on_show(Some(&e.dir)))

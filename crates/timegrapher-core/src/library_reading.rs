@@ -344,11 +344,14 @@ fn position_whole(
     Some(x)
 }
 
-/// The take in `dir`'s session file.
-pub(super) fn manifest_of(dir: &Path) -> Result<Manifest, String> {
+/// The take in `dir`'s session file, its positions kept to the sound they
+/// are of ([`crate::recorder::keep_placed`]).
+pub fn manifest_of(dir: &Path) -> Result<Manifest, String> {
     let file = dir.join(crate::take::MANIFEST);
     let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    toml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))
+    let mut m = toml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+    crate::recorder::keep_placed(dir, &text, &mut m);
+    Ok(m)
 }
 
 /// The settings a take's own figures are read with, nothing given: its

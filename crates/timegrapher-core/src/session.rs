@@ -2653,6 +2653,11 @@ pub struct Manifest {
     /// the Takes list groups a run's takes by it. Absent: no plan made it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan_run: Option<crate::plan::PlanLink>,
+    /// To where the take's sound is whole, seconds, where an hour is gone
+    /// from its middle: set as the session file is read
+    /// ([`crate::recorder::keep_placed`]), never in it.
+    #[serde(skip)]
+    pub placed_to_s: Option<f64>,
 }
 
 /// One stretch in one position as recorded, before any painting.
@@ -2673,6 +2678,13 @@ pub struct RecordedPosition {
 }
 
 impl Manifest {
+    /// Whether what `e` lists is of sound after an hour that is gone
+    /// ([`Self::placed_to_s`]), so what it is of isn't known.
+    pub fn sound_gone(&self, e: &RecordingEntry) -> bool {
+        crate::take::names_whole_folder(&e.file)
+            && (self.placed_to_s).is_some_and(|to| e.start_s.unwrap_or(0.0) >= to)
+    }
+
     /// Whether its session file lists more than one recording, also where
     /// only one sound file's are kept here ([`Manifest::cut_down`]).
     pub fn lists_several(&self) -> bool {

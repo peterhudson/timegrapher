@@ -54,6 +54,16 @@ pub(super) struct Results {
     /// What the readings in [`Self::trend`] were read on: the revision
     /// and Average Over.
     pub(super) trend_key: TrendKey,
+    /// Whether what [`Self::trend`] hears in the position now is no more
+    /// than chance (`TimegrapherApp::settle_chance`).
+    pub(super) by_chance: bool,
+    /// The take ([`Revision`]'s `opens`) that was last answered for.
+    pub(super) chance_of: Option<u64>,
+    /// Whether the whole take reads as a watch, as last read and what it
+    /// was asked on (`TimegrapherApp::watch_in_whole`); and the same under
+    /// way.
+    pub(super) watch_in_whole: std::cell::RefCell<Option<(WholeAsked, bool)>>,
+    pub(super) watch_job: std::cell::RefCell<Option<take_reads::Job<WholeAsked, bool>>>,
     /// The end of the read as a file the run was last read again on, in a
     /// take's first minute.
     pub(super) trend_read_to: Option<f64>,
@@ -109,6 +119,10 @@ impl Default for Results {
             trend: Vec::new(),
             trend_run: 0,
             trend_key: TrendKey::default(),
+            by_chance: false,
+            chance_of: None,
+            watch_in_whole: Default::default(),
+            watch_job: Default::default(),
             trend_read_to: None,
             sparks: Default::default(),
             whole_take: Default::default(),
@@ -123,6 +137,31 @@ impl Default for Results {
             sound_at: None,
             sound_job: None,
         }
+    }
+}
+
+/// What whether a whole take reads as a watch was asked on.
+#[derive(Debug, Clone)]
+pub(super) struct WholeAsked {
+    /// The take ([`Revision`]'s `opens`).
+    pub(super) opens: u64,
+    /// [`Results::trend_run`]: a mask, a move, a new clock or a stop reads
+    /// the readings again.
+    pub(super) run: u64,
+    /// How many readings heard a watch, and how many none.
+    pub(super) heard: usize,
+    pub(super) unheard: usize,
+}
+
+impl WholeAsked {
+    /// Whether the answer `watch` to this stands for `now`.
+    pub(super) fn stands(&self, now: &Self, watch: bool) -> bool {
+        self.run == now.run
+            && if watch {
+                now.unheard <= self.unheard
+            } else {
+                now.heard <= self.heard
+            }
     }
 }
 

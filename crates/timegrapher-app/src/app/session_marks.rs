@@ -107,6 +107,13 @@ pub(super) fn save_marks_to_take(
     // The entries `listed` finds, read from the same text.
     let m: Manifest =
         toml::from_str(&text).map_err(|e| format!("Can't read {}: {e}", file.display()))?;
+    if timegrapher_core::recorder::placed_to_s(&dir, &text, &m).is_some() {
+        return Err(
+            "some of the take's sound is gone from the middle. Put the missing file back in its \
+             folder and open it again."
+                .into(),
+        );
+    }
     let entries: Vec<RecordingEntry> = (m.recordings.iter())
         .filter(|e| lists(&dir, &e.file, path))
         .cloned()
@@ -139,8 +146,11 @@ pub(super) fn save_marks_to_take(
     // With the positions, what was recorded under any painting of them.
     if positions.is_some() {
         set_recorded(&mut doc, &recorded_with(&m, &entries, recorded));
+        let text = timegrapher_core::recorder::of_sound_left(&dir, doc.to_string());
+        write_replacing(&file, &text)?;
+    } else {
+        write_replacing(&file, &doc.to_string())?;
     }
-    write_replacing(&file, &doc.to_string())?;
     Ok(file)
 }
 

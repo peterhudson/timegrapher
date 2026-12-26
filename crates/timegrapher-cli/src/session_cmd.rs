@@ -281,7 +281,7 @@ pub(crate) fn load_manifest(paths: &[PathBuf]) -> Result<(Manifest, PathBuf), St
 /// Identity is computed from the exact UTF-8 bytes parsed, not a later reread.
 pub(crate) fn load_manifest_file(f: &Path) -> Result<(Manifest, PathBuf, String), String> {
     let text = fs::read_to_string(f).map_err(|e| format!("{}: {e}", f.display()))?;
-    let m: Manifest = toml::from_str(&text).map_err(|e| format!("{}: {e}", f.display()))?;
+    let mut m: Manifest = toml::from_str(&text).map_err(|e| format!("{}: {e}", f.display()))?;
     m.validate_analysis_inputs()
         .map_err(|e| format!("{}: {e}", f.display()))?;
     check_times(&m).map_err(|e| format!("{}: {e}", f.display()))?;
@@ -291,6 +291,7 @@ pub(crate) fn load_manifest_file(f: &Path) -> Result<(Manifest, PathBuf, String)
     let base = f
         .parent()
         .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+    timegrapher_core::recorder::keep_placed(&base, &text, &mut m);
     Ok((m, base, crate::archive::sha256_hex(text.as_bytes())))
 }
 

@@ -3279,7 +3279,8 @@ pub fn info_text(ui: &mut Ui, id: egui::Id, (caption, lines): (&str, &[String]),
 
 /// A menu that lists every watch: `items` as tall as they are, or, in a
 /// window too low for them all, scrolled inside it, with a bar at rest to
-/// say there are more. It opens at its top each time.
+/// say there are more. It opens at its top each time, and scrolls to the
+/// item the keyboard moves to.
 pub fn long_menu<R>(ui: &mut Ui, items: impl FnOnce(&mut Ui) -> R) -> R {
     let margins = Frame::menu(ui.style()).total_margin().sum().y;
     let room = ui.ctx().content_rect().height() - margins;
@@ -3297,7 +3298,71 @@ pub fn long_menu<R>(ui: &mut Ui, items: impl FnOnce(&mut Ui) -> R) -> R {
     let area = scroll(egui::ScrollArea::vertical())
         .id_salt(id)
         .max_height(room);
-    from_the_top(ui, id, area).show(ui, items).inner
+    let shown = from_the_top(ui, id, area).show(ui, |ui| {
+        arrows_in_order(ui);
+        let inner = items(ui);
+        follow_focus(ui, id.with("focus"));
+        inner
+    });
+    shown.inner
+}
+
+/// Whether a widget at `rect` is an item of the scrolled menu `ui`: not its
+/// bar, nor the menu itself, which egui's Tab also stops at.
+fn is_item(ui: &Ui, layer: egui::LayerId, rect: egui::Rect) -> bool {
+    layer == ui.layer_id() && ui.max_rect().x_range().contains(rect.left())
+}
+
+/// The item of the scrolled menu `ui` that the keyboard is on.
+fn focused_item(ui: &Ui) -> Option<Response> {
+    let on = ui.memory(|m| m.focused())?;
+    let item = ui.ctx().read_response(on)?;
+    is_item(ui, item.layer_id, item.rect).then_some(item)
+}
+
+/// From an item of the scrolled menu `ui`, ↑ and ↓ go to the next one
+/// above and below, and stop at the ends. Left to egui they go to whatever
+/// is nearest, which can be a button behind the menu. Called before the
+/// items are drawn.
+fn arrows_in_order(ui: &Ui) {
+    let pressed = |k| ui.input(|i| i.key_pressed(k));
+    let up = pressed(egui::Key::ArrowUp);
+    if !up && !pressed(egui::Key::ArrowDown) {
+        return;
+    }
+    let Some(on) = focused_item(ui).map(|r| r.rect) else {
+        return;
+    };
+    let next = ui.ctx().viewport(|v| {
+        (v.prev_pass.widgets.get_layer(ui.layer_id()))
+            .filter(|w| w.enabled && w.sense.is_focusable() && is_item(ui, w.layer_id, w.rect))
+            .map(|w| (w.rect.top() - on.top(), w.id))
+            .filter(|(by, _)| if up { *by < 0.0 } else { *by > 0.0 })
+            .min_by(|a, b| a.0.abs().total_cmp(&b.0.abs()))
+    });
+    ui.memory_mut(|m| {
+        m.move_focus(egui::FocusDirection::None);
+        if let Some((_, id)) = next {
+            m.request_focus(id);
+        }
+    });
+}
+
+/// Scroll the menu `ui` to the item the keyboard has just moved to.
+/// `id` keeps the last it was on: egui's `gained_focus` misses a move by
+/// its own arrow keys. At once, not eased, so a held key never runs ahead
+/// of the list.
+fn follow_focus(ui: &Ui, id: egui::Id) {
+    let item = focused_item(ui);
+    let on = item.as_ref().map(|r| r.id);
+    let was = ui.data_mut(|d| {
+        let was = d.get_temp::<Option<egui::Id>>(id).flatten();
+        d.insert_temp(id, on);
+        was
+    });
+    if let Some(r) = item.filter(|_| on != was) {
+        r.scroll_to_me_animation(None, egui::style::ScrollAnimation::none());
+    }
 }
 
 /// `area`, kept as `id`, at its top again whenever it was not drawn the

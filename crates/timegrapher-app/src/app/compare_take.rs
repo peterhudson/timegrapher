@@ -400,13 +400,9 @@ impl TimegrapherApp {
             dir: dir.clone(),
             results: None,
         });
-        let file = dir.join(take::MANIFEST);
-        let m: Manifest = match std::fs::read_to_string(&file)
-            .map_err(|e| e.to_string())
-            .and_then(|t| toml::from_str(&t).map_err(|e| e.to_string()))
-        {
+        let m = match library::manifest_of(&dir) {
             Ok(m) => m,
-            Err(e) => return self.error(format!("Couldn't load {}: {e}", file.display())),
+            Err(e) => return self.error(format!("Couldn't load {e}")),
         };
         let name = folder_name(&dir);
         // What fails here is the user's calibres file, which `e` names, not

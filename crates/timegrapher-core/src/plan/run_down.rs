@@ -437,15 +437,34 @@ pub fn take_dirs(watch_dir: &Path, plan: &Plan, run: &Run) -> Vec<PathBuf> {
 }
 
 /// The take in the folder `dir`, opened whole as every surface opens it
-/// ([`take::open_entry`]), and its session file.
+/// ([`take::open_entry`]), on its own settings, its calibre's too, and its
+/// session file.
 pub fn whole_take(dir: &Path) -> Result<(Manifest, TakeContext, BeatLog), String> {
     let (m, _) = crate::take_path::take_of(dir)?
         .ok_or_else(|| format!("{}: no {}", dir.display(), take::MANIFEST))?;
-    let settings = take::EntrySettings {
-        stream: take::stream_settings(&m, None, take::Given::default()),
-        card_clock: false,
-        settle_s: None,
-    };
+    open_whole(dir, m)
+}
+
+/// The take in `dir` of the run started at `started_utc`, as [`whole_take`]
+/// opens it. A folder `timegrapher record` was given holds each recording in
+/// a folder of its own, listed under the time it started: the run's is
+/// opened, not one added since, and none where its entry is gone (#4289).
+pub fn whole_run(
+    dir: &Path,
+    started_utc: &str,
+) -> Result<(Manifest, TakeContext, BeatLog), String> {
+    if crate::take_path::take_of(dir)?.is_some() {
+        return whole_take(dir);
+    }
+    let mut m = crate::library::manifest_of(dir)?;
+    let runs = |e: &crate::session::RecordingEntry| e.date.as_deref() == Some(started_utc);
+    m.recordings.retain(runs);
+    open_whole(dir, m)
+}
+
+/// The take of session file `m` in `dir`, opened whole on its own settings.
+fn open_whole(dir: &Path, m: Manifest) -> Result<(Manifest, TakeContext, BeatLog), String> {
+    let settings = crate::library::own_settings(&m)?;
     let (ctx, log) = TakeContext::open(
         dir,
         &m,
@@ -468,8 +487,14 @@ pub fn open(step: usize, dir: &Path) -> Result<Take, String> {
     // before the sound, so it is said at once.
     let mut results = power_reserve::read_in(dir)?;
     let (m, ctx, log) = whole_take(dir)?;
-    if let Some(r) = results.as_mut().filter(|r| r.hours_left_out()) {
-        r.read_hours_in(&ctx, &log);
+    let now = power_reserve::ReadAt {
+        lift_deg: log.lift_deg,
+        escapement: log.escapement,
+    };
+    if let Some(r) = results.as_mut() {
+        if r.to_read_again(Some(now), crate::recorder::off_its_sound(dir)) {
+            r.read_hours_in(&ctx, &log);
+        }
     }
     let on = |s: f64| ctx.clock.as_ref().map_or(s, |c| c.map(s));
     let reserve_s = results.as_ref().map(power_reserve::Results::reserve_s);
