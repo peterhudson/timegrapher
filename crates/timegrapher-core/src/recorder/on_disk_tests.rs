@@ -127,7 +127,7 @@ fn a_take_stopped_as_a_new_hour_begins_reads_without_its_empty_file() {
     assert_eq!(fs::metadata(&empty).unwrap().len(), 0);
 
     let read = || crate::take_path::recordings_in(&dir).unwrap();
-    assert_eq!(read(), [whole.clone()]);
+    assert_eq!(read(), std::slice::from_ref(&whole));
     let take = parent.join("take");
     fs::create_dir_all(&take).unwrap();
     fs::copy(&whole, take.join("audio-001.wav")).unwrap();
