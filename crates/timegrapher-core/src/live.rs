@@ -290,7 +290,9 @@ pub struct LiveReading {
     pub no_run: bool,
     /// Whether this waits for its verdict ([`LiveReading::listening`]) over
     /// good beats that no fit reads, as one side's alone at half the beat
-    /// rate set: beats all the same ([`Self::no_beat`], #4439). Not saved.
+    /// rate set: beats all the same ([`Self::no_beat`], #4439). So too where
+    /// the whole take's read fits none: under 10 s heard no run of 10 s can
+    /// be, masked or not (Norm 263 on #4466). Not saved.
     #[serde(skip)]
     pub unfitted: bool,
 }
@@ -454,7 +456,7 @@ impl LiveReading {
                 span_s,
                 caveats: whole.caveats.clone(),
                 whole_take: true,
-                no_run: whole.no_run(),
+                unfitted: self.unfitted || whole.no_run(),
                 ..self
             };
         }

@@ -4,7 +4,7 @@
 
 use super::readouts_tests::cards_text;
 use super::tests::themed;
-use super::whole_tests::stopped_listened;
+use super::whole_tests::{opened_take, stopped_listened};
 use super::*;
 use timegrapher_core::figure_text::{heard_hover_text, heard_line_short, heard_line_text};
 use timegrapher_core::synth::{generate, SynthConfig};
@@ -1011,14 +1011,22 @@ fn a_short_stop_over_every_second_beat_says_under_10_s() {
         };
         let mut audio = generate(&watch, |_| 280.0, |_| 0.0);
         for (what, wait) in [("beats", short), ("silence", Wait::NoBeatsHeard)] {
-            let app = stopped_listened(&base, &audio, |a| a.put_bph(Some(set)));
-            let said = app.cards_unheard();
-            assert_eq!(said, Some((wait.title(), wait.text())), "{bph}: {what}");
-            let note = app.strip_note_shown(false, &[], false, app.strip_end_s());
-            let none = (what == "silence").then(|| "No Beats Heard.".to_string());
-            assert_eq!(note, none, "{bph}: {what}");
-            let behind = app.rate_beats_behind(app.card_reading().as_ref());
-            assert_eq!(behind, "", "{bph}: {what}");
+            let base = base.join(format!("{bph}-{what}"));
+            std::fs::create_dir_all(&base).unwrap();
+            let stopped = stopped_listened(&base, &audio, |a| a.put_bph(Some(set)));
+            let opened = opened_take(&base.join("live"));
+            for (how, app) in [("stopped", stopped), ("opened", opened)] {
+                // Read whole, as the window reads it in the background.
+                assert!(app.whole_take().is_some(), "{bph}: {what}, {how}");
+                let said = app.cards_unheard();
+                let want = Some((wait.title(), wait.text()));
+                assert_eq!(said, want, "{bph}: {what}, {how}");
+                let note = app.strip_note_shown(false, &[], false, app.strip_end_s());
+                let none = (what == "silence").then(|| "No Beats Heard.".to_string());
+                assert_eq!(note, none, "{bph}: {what}, {how}");
+                let behind = app.rate_beats_behind(app.card_reading().as_ref());
+                assert_eq!(behind, "", "{bph}: {what}, {how}");
+            }
             audio.samples.fill(0.0);
         }
     }
