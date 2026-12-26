@@ -1521,16 +1521,24 @@ fn a_pick_on_one_take_of_a_session_shows_on_its_other_tabs() {
         (
             (app.bench.take.calibre.clone(), app.lift_known()),
             (read.bph, read.amplitude.lift_deg, read.amplitude.escapement),
-            app.card_reading().and_then(|r| r.amplitude_deg),
+            // Worked out again from the old lift's, its last bit can differ.
+            app.card_reading()
+                .and_then(|r| r.amplitude_deg)
+                .map(|a| (a * 1e6).round()),
         )
     };
-    let picks: [(&str, fn(&mut TimegrapherApp)); 4] = [
+    let picks: [(&str, fn(&mut TimegrapherApp)); 5] = [
         ("lift", |a| a.pick_lift(44.0)),
         ("beat rate", |a| a.pick_bph(Some(21_600))),
         ("Auto", |a| a.pick_bph(None)),
-        ("calibre", |a| a.pick_calibre("Omega 3861".into())),
+        ("co-axial", |a| a.pick_calibre("Omega 3861".into())),
+        ("a known 52", |a| {
+            let mut all = timegrapher_core::calibres::all().iter();
+            let c = all.find(|c| a.cal.lift(&c.calibre) == Some(DEFAULT_LIFT_DEG));
+            a.pick_calibre(c.unwrap().calibre.clone());
+        }),
     ];
-    let first = shown(&reopened(&du));
+    let first = shown(&reopened(&alone));
     let mut before = first.clone();
     for (what, pick) in picks {
         app.tab_pressed(tabs::TabPress::Bench(2));
@@ -1545,6 +1553,7 @@ fn a_pick_on_one_take_of_a_session_shows_on_its_other_tabs() {
         assert_ne!(now, before, "{what}");
         let mut fresh = reopened(&du);
         settle(&mut fresh);
+        fresh.mask(30.0, 34.0);
         assert_eq!(now, shown(&fresh), "{what}");
         before = now;
     }
