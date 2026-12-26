@@ -1967,13 +1967,8 @@ fn a_new_position_marks_a_stretch_and_keeps_the_strip() {
         };
         let audio = generate(&cfg, |_| 280.0, |_| 0.0);
         let live = app.bench.recording.live.as_mut().unwrap();
-        for b in audio.samples.chunks(960) {
-            if live.push(b) {
-                live.read_as_file_now();
-                let r = live.reading(app.bench.take.average_s);
-                app.bench.results.trend.push(TrendPoint::of(r.time_s, &r));
-            }
-        }
+        hear_all(live, &audio.samples);
+        app.rebuild_trend();
     };
     let first = app.bench.recording.live.as_ref().unwrap().beats().len();
     app.set_position(Position::DialDown);

@@ -750,13 +750,8 @@ fn noise_shows_its_possible_beats_on_the_strip() {
         })
         .collect();
     let live = app.bench.recording.live.as_mut().unwrap();
-    for b in x.chunks(960) {
-        if live.push(b) {
-            live.read_as_file_now();
-            let r = live.reading(app.bench.take.average_s);
-            app.bench.results.trend.push(TrendPoint::of(r.time_s, &r));
-        }
-    }
+    hear_all(live, &x);
+    app.rebuild_trend();
     app.poll();
     assert!(app.no_watch_yet());
     assert!(!app
@@ -824,13 +819,8 @@ fn stopping_keeps_the_last_heard_readings() {
         })
         .collect();
     let live = app.bench.recording.live.as_mut().unwrap();
-    for b in noise.chunks(960) {
-        if live.push(b) {
-            live.read_as_file_now();
-            let r = live.reading(app.bench.take.average_s);
-            app.bench.results.trend.push(TrendPoint::of(r.time_s, &r));
-        }
-    }
+    hear_all(live, &noise);
+    app.rebuild_trend();
     let after = app.reading().unwrap();
     let (a, b) = (
         before.rate_s_per_day.unwrap(),
@@ -1838,13 +1828,7 @@ fn at_800_a_caveat_leaves_the_reading_cards_captions_whole() {
     cfg.sounds[0].gain = 0.0;
     let audio = generate(&cfg, |_| 280.0, |_| 0.0);
     let live = app.bench.recording.live.as_mut().unwrap();
-    for b in audio.samples.chunks(960) {
-        if live.push(b) {
-            live.read_as_file_now();
-            let r = live.reading(app.bench.take.average_s);
-            app.bench.results.trend.push(TrendPoint::of(r.time_s, &r));
-        }
-    }
+    hear_all(live, &audio.samples);
     app.poll();
     app.refresh_trend();
     app.bench.panes_view.readings_pinned = true;
