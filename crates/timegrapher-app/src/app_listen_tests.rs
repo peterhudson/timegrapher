@@ -1079,6 +1079,9 @@ fn a_take_kept_in_a_watch_while_read_is_filed_once_read() {
     app.set_lift(44.0);
     app.save_again();
     app.wait_for_save();
+    // Each save leaves the status bar saying what the take waits for.
+    let waits = format!("\"{name}\" moves to Beta once its figures are read.");
+    assert_eq!(said(&app), Some(waits));
     app.file_when_read(false);
     assert!(take.exists(), "not moved while it is read");
     assert!(app.repaint_every().is_some(), "draws on, to file it");

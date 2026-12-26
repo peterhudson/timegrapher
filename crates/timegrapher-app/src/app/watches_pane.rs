@@ -641,7 +641,7 @@ impl TimegrapherApp {
                 self.drop_waiting_move(take);
                 let waiting = &mut self.watches_view.moves_waiting;
                 waiting.push((take.to_path_buf(), id.to_string()));
-                return self.say_moves_once(take, id, &busy);
+                return self.info_msg(self.moves_once(take, id, &busy));
             }
             return self.info_msg(busy.why);
         }
@@ -873,17 +873,23 @@ impl TimegrapherApp {
         }
     }
 
-    /// Say that `take` moves to the watch of id `id` once `busy` ends.
-    fn say_moves_once(&mut self, take: &Path, id: &str, busy: &Busy) {
+    /// That `take` moves to the watch of id `id` once `busy` ends.
+    fn moves_once(&self, take: &Path, id: &str, busy: &Busy) -> String {
         let ends = match busy.why == SAVING_INTO {
             true => "it is saved",
             false => "its figures are read",
         };
         let watch = self.watch_name(id);
-        self.info_msg(format!(
-            "\"{}\" moves to {watch} once {ends}.",
-            file_name(take)
-        ));
+        format!("\"{}\" moves to {watch} once {ends}.", file_name(take))
+    }
+
+    /// What the status bar goes on saying of `take`, just saved, while its
+    /// filing still waits ([`Self::file_take`]); none when it doesn't.
+    pub(super) fn filing_waits(&mut self, take: &Path) -> Option<String> {
+        let waiting = &self.watches_view.filings_waiting;
+        let id = waiting.iter().find(|(t, _)| t == take)?.1.clone();
+        let busy = self.any_bench(|a| a.held_open(take, false))?;
+        Some(self.moves_once(take, &id, &busy))
     }
 
     /// Let go of an earlier ask to move `take`, still waiting: the last one
@@ -904,7 +910,7 @@ impl TimegrapherApp {
         if let Some(busy) = self.any_bench(|a| a.held_open(take, false)) {
             let waiting = &mut self.watches_view.filings_waiting;
             waiting.push((take.to_path_buf(), id.to_string()));
-            return self.say_moves_once(take, id, &busy);
+            return self.info_msg(self.moves_once(take, id, &busy));
         }
         self.file_take_now(take, id);
     }
