@@ -101,11 +101,9 @@ pub fn wind_since_words(wind_h: Option<f64>) -> String {
 pub fn wind_before_take_words(wind_h: Option<f64>) -> String {
     wind_h.map_or_else(
         || capitalised(WIND_NOT_GIVEN),
-        |h| {
-            format!(
-                "Full wind {} h before it began",
-                crate::figure_text::fixed_text(h, 1)
-            )
+        |h| match crate::figure_text::fixed_text(h, 1) {
+            h if h == "0.0" => "Full wind at its start".to_string(),
+            h => format!("Full wind {h} h before it began"),
         },
     )
 }
@@ -347,6 +345,7 @@ mod tests {
             wind_before_take_words(Some(2.0)),
             "Full wind 2.0 h before it began"
         );
+        assert_eq!(wind_before_take_words(Some(0.04)), "Full wind at its start");
         assert_eq!(wind_before_take_words(None), "Wind not given");
         // The Listen card's field in its three widths (Hugh on #1915).
         let w = |value: &str, labelled: &str, short: &str| WindFieldWords {

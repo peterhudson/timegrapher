@@ -391,16 +391,28 @@ impl TimegrapherApp {
     /// Results the take isn't read as any more are read again first
     /// ([`results_again`], #3696).
     pub(super) fn load_saved_test(&mut self, dir: &Path) {
+        self.load_saved_results(dir);
+        self.saved_test_wind(dir);
+        self.load_test_marks(dir);
+    }
+
+    /// Its results alone, as its take is read now: once masks are saved
+    /// into it too (#4223).
+    pub(super) fn load_saved_results(&mut self, dir: &Path) {
         self.bench.test.guided_saved = std::fs::read_to_string(dir.join(guided::RESULTS_FILE))
             .ok()
             .and_then(|t| guided::FullWind::from_json(&t).ok())
             .filter(|f| f.against.is_some() || !f.stops.is_empty());
         self.bench.results.bg.results_again = None;
+        self.bench.results.bg.results_on_auto = false;
         if self.bench.test.guided_saved.is_some() && results_again::outdated(dir) {
             self.bench.test.guided_saved = None;
-            self.read_results_again(dir);
+            // At what is on show for an opened take: a beat rate or Auto
+            // just picked is written to the take only after this starts.
+            let opened = !self.bench.keeping.opened_path.is_empty();
+            let at = opened.then(|| self.at_on_show());
+            self.read_results_again(dir, at);
         }
-        self.load_test_marks(dir);
     }
 
     /// The Positions Test, if that is the guided test on the Bench.
@@ -814,7 +826,8 @@ impl TimegrapherApp {
     fn positions_results(&mut self, ui: &mut egui::Ui) {
         let kept = self.positions_kept(ui.ctx());
         let saved = self.positions_saved().cloned();
-        let nothing = (!self.positions_measured(ui.ctx())).then_some("Nothing measured yet");
+        let measured = self.positions_measured(ui.ctx());
+        let nothing = self.no_export(measured);
         theme::bar_gap(ui);
         let about = self.guided_about();
         if theme::tool_button(
@@ -864,7 +877,7 @@ impl TimegrapherApp {
         }
         // Only a full-wind test's results are for the 24 hour half, and
         // only when it read a position (#1911).
-        let kept = (nothing.is_none())
+        let kept = measured
             .then(|| self.bench.test.guided.as_ref().and_then(|t| t.kept(&about)))
             .flatten();
         if let Some(k) = kept.filter(|k| k.wind_h.is_none()) {
@@ -879,12 +892,24 @@ impl TimegrapherApp {
                 "Save Results for 24 Hours…",
                 &hint,
                 false,
-                None,
+                nothing,
             ) {
                 let d = guided::results_dialog(&k, &self.guided_dir());
                 self.save_text_as(d, "the Positions Test's results", k.to_json());
             }
         }
+    }
+
+    /// Why a guided test's table can't be saved or copied: nothing
+    /// `measured`, or its figures being read from its saved take, so that
+    /// none leaves the app that the next moment replaces (#4166).
+    pub(super) fn no_export(&self, measured: bool) -> Option<&'static str> {
+        let test = self.bench.test.guided.as_ref();
+        if !measured {
+            return Some("Nothing measured yet");
+        }
+        test.is_some_and(guided::Test::reads_saved)
+            .then_some("Analysing the saved take: wait for its figures")
     }
 
     /// The table the pane shows as core `csv_report` writes it, fields
@@ -917,13 +942,14 @@ impl TimegrapherApp {
     }
 
     /// An opened 24 hour half's saved results, or those of a test of
-    /// positions picked, as the pane shows them with no test on the Bench (#1706, #3062).
+    /// positions picked, as the pane shows them with no test on the Bench
+    /// (#1706, #3062): none at a lift angle no longer on show (#4211).
     pub(super) fn positions_saved(&self) -> Option<&guided::FullWind> {
         self.bench
             .test
             .guided_saved
             .as_ref()
-            .filter(|_| self.bench.test.guided.is_none())
+            .filter(|_| self.bench.test.guided.is_none() && !self.results_at_old_settings())
     }
 
     /// An opened take's six positions as the pane's This Take shows them,
@@ -1142,9 +1168,11 @@ impl TimegrapherApp {
 
     /// Whether the take a guided test on the Bench ran in can carry on
     /// listening, noted on the test for its banner each frame, before the
-    /// panes draw (#3012).
+    /// panes draw (#3012). Not while a plan runs: its step is over, and a
+    /// position measured again hours into the wait would count as measured
+    /// at full wind (#4246).
     fn note_take_carries_on(&mut self) {
-        let on = self.can_resume();
+        let on = self.can_resume() && !self.plan_running();
         if let Some(t) = self.bench.test.guided.as_mut() {
             t.take_carries_on = on;
         }

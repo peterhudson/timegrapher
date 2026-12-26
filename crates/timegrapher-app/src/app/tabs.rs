@@ -581,7 +581,7 @@ impl TimegrapherApp {
     /// "+" › Open a Take: the watches in the Watches list's order, then
     /// Unsorted Takes, each a menu of its latest takes
     /// ([`Self::watch_takes_menu`]). Greyed with no Watches folder.
-    fn take_menu(&self, ui: &mut egui::Ui) -> Option<TakePick> {
+    pub(super) fn take_menu(&self, ui: &mut egui::Ui) -> Option<TakePick> {
         let Ok(Some(l)) = &self.library else {
             ui.add_enabled(false, egui::Button::new(OPEN_A_TAKE))
                 .on_disabled_hover_text(NO_WATCHES_FOLDER);
@@ -590,13 +590,15 @@ impl TimegrapherApp {
         let mut pick = None;
         ui.menu_button(OPEN_A_TAKE, |ui| {
             theme::submenu_on_top(ui);
-            for e in watches::shown(l, "", self.watches_view.watch_sort) {
-                pick = pick.take().or(self.watch_takes_menu(ui, e, &e.watch.name));
-            }
-            ui.separator();
-            pick = pick
-                .take()
-                .or(self.watch_takes_menu(ui, &l.unsorted, UNSORTED_TAKES));
+            theme::long_menu(ui, |ui| {
+                for e in watches::shown(l, "", self.watches_view.watch_sort) {
+                    pick = pick.take().or(self.watch_takes_menu(ui, e, &e.watch.name));
+                }
+                ui.separator();
+                pick = pick
+                    .take()
+                    .or(self.watch_takes_menu(ui, &l.unsorted, UNSORTED_TAKES));
+            });
         });
         pick
     }
@@ -701,6 +703,13 @@ impl TimegrapherApp {
         on_show
             .chain((0..self.bench_count()).filter(|&i| i != self.shown_at))
             .find_map(|i| Some((i, self.bench_at(i).has_take(path)?)))
+    }
+
+    /// The take here whose read failed ([`Bench::take_not_read`]), to be read
+    /// again. Opened in another tab since, it is that tab's (#4152).
+    pub(super) fn take_to_read_again(&self) -> Option<PathBuf> {
+        let waits = self.bench.take_not_read();
+        waits.filter(|t| self.tab_with(t).is_none())
     }
 
     /// Show tab `i`, which has `held`, asked for `path`. Where one is only

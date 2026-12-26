@@ -400,6 +400,9 @@ pub enum NoReading {
     /// It is the position the stand turned the watch from as a cycled run
     /// began ([`cycled_run`]), so no part of the run.
     BeforeRun,
+    /// Some of the take's sound, before it or in it, is gone
+    /// ([`Manifest::sound_gone`]).
+    SoundGone,
 }
 
 impl std::fmt::Display for NoReading {
@@ -426,6 +429,12 @@ impl std::fmt::Display for NoReading {
             ),
             NoReading::Slipped(why) => write!(f, "{}", why.text()),
             NoReading::BeforeRun => write!(f, "before the run began"),
+            NoReading::SoundGone => {
+                write!(
+                    f,
+                    "some of the take's sound is gone before this position's end"
+                )
+            }
         }
     }
 }
@@ -478,6 +487,14 @@ pub fn names_whole_folder(file: &str) -> bool {
     matches!(file, "." | "./" | "")
 }
 
+/// The recording entry `e` of the take in `base` is read from, which its
+/// noise is taken within (#4139, Norm 263): the file it names, or the
+/// take's whole folder ([`names_whole_folder`]), so entries that name the
+/// same are of one recording, however each spells it.
+pub fn recording_of(base: &Path, e: &RecordingEntry) -> PathBuf {
+    base.join(&e.file)
+}
+
 /// Where the take `m` lists the entry `e`; none for one made up to read
 /// the take whole ([`whole_take`]).
 fn listed_at(e: &RecordingEntry, m: &Manifest) -> Option<usize> {
@@ -524,6 +541,9 @@ pub fn reading_window(
     given_settle_s: Option<f64>,
     duration_s: f64,
 ) -> Result<Window, NoReading> {
+    if m.sound_gone(e) {
+        return Err(NoReading::SoundGone);
+    }
     if reads_nothing(e) {
         return Err(NoReading::Nothing);
     }
@@ -636,14 +656,16 @@ pub type ListedPosition<P> = (f64, f64, Option<f64>, P, bool);
 /// seconds: `offset_s` is where its recording starts in the take and
 /// `window` its reading window already moved there (none where it reads
 /// nothing); the entry's own `start_s` and `end_s` are moved by
-/// `offset_s`. None when it names no position.
+/// `offset_s`. None when it names no position, or one whose sound isn't
+/// known ([`Manifest::sound_gone`]).
 pub fn listed_position(
     e: &RecordingEntry,
     m: &Manifest,
     window: Option<Window>,
     offset_s: f64,
 ) -> Option<ListedPosition<session::Position>> {
-    let p = session::Position::parse(e.position.as_deref()?)?;
+    let named = e.position.as_deref().filter(|_| !m.sound_gone(e))?;
+    let p = session::Position::parse(named)?;
     let start = e.start_s.unwrap_or(0.0) + offset_s;
     let (from, to) = match window {
         Some(w) => (w.from_s, w.to_s),
@@ -832,12 +854,29 @@ pub fn lift_default_why(calibre: Option<&Calibre>) -> Option<String> {
     }
 }
 
-/// The calibre `name` names in the table or `user`'s calibres, or `None`
-/// when neither has it.
+/// The calibre a file names `name`, in the table or `user`'s calibres, or
+/// `None` when neither has it. A name typed goes by [`calibre_typed`].
 pub fn calibre_named(name: &str, user: &crate::calibre_store::UserCalibres) -> Option<Calibre> {
-    use crate::calibre_store::{Catalog, Entry};
-    let cat = Catalog::new(user);
-    let entry = cat.find(name)?;
+    let cat = crate::calibre_store::Catalog::new(user);
+    Some(calibre_of(&cat, cat.find(name)?))
+}
+
+/// [`calibre_named`] for a name a person typed: refused where several
+/// calibres share it ([`crate::calibre_store::Catalog::typed`]).
+pub fn calibre_typed(
+    name: &str,
+    user: &crate::calibre_store::UserCalibres,
+) -> Result<Option<Calibre>, String> {
+    let cat = crate::calibre_store::Catalog::new(user);
+    Ok(cat.typed(name)?.map(|e| calibre_of(&cat, e)))
+}
+
+/// `entry` of `cat` as a take is read with it.
+fn calibre_of(
+    cat: &crate::calibre_store::Catalog<'_>,
+    entry: crate::calibre_store::Entry<'_>,
+) -> Calibre {
+    use crate::calibre_store::Entry;
     let mut wheels = cat.wheels(entry);
     if let Entry::Table(c) = entry {
         // Preserve shipped first-match naming order; Catalogue supplies
@@ -851,7 +890,7 @@ pub fn calibre_named(name: &str, user: &crate::calibre_store::UserCalibres) -> O
         ordered.extend(wheels);
         wheels = ordered;
     }
-    Some(Calibre {
+    Calibre {
         name: entry.name().to_string(),
         bph: entry.bph(),
         lift_angle_deg: entry.lift_angle_deg(),
@@ -862,7 +901,7 @@ pub fn calibre_named(name: &str, user: &crate::calibre_store::UserCalibres) -> O
             .and_then(|e| crate::escapement::Escapement::of_kind(&e.kind)),
         meshes: cat.meshes(entry),
         wheels,
-    })
+    }
 }
 
 /// What a reader gives that comes before the session file: a beat rate
@@ -1019,6 +1058,8 @@ pub struct EntrySettings {
 /// as [`measure_entry`] reads them, before any stretch is measured.
 #[derive(Clone)]
 pub struct OpenedEntry {
+    /// The recording it is ([`recording_of`]); none for loose sound files.
+    pub recording: Option<PathBuf>,
     /// The sound files read, in order; empty for a take kept as its
     /// analysis alone.
     pub files: Vec<PathBuf>,
@@ -1255,7 +1296,9 @@ pub fn open_entry(
         clock_path: e.clock.as_ref().map(|p| base.join(p)),
         masked: &e.masked,
     };
-    open_sound(sound, s, usb, correction, progress)
+    let mut opened = open_sound(sound, s, usb, correction, progress)?;
+    opened.recording = Some(recording_of(base, e));
+    Ok(opened)
 }
 
 /// The sound files [`open_entry`] reads of entry `e` of the take at `base`.
@@ -1361,6 +1404,7 @@ fn open_sound(
     )?;
     let breaks::Found { breaks, unlisted } = found;
     let opened = OpenedEntry {
+        recording: None,
         files,
         kept,
         log,
@@ -1817,6 +1861,7 @@ pub fn measure_opened(
     s: &EntrySettings,
 ) -> Result<EntryRead, EntryError> {
     let OpenedEntry {
+        recording,
         files,
         kept,
         mut log,
@@ -1873,6 +1918,7 @@ pub fn measure_opened(
             measurement = measure(&log);
         }
     }
+    measurement.recordings = recording.into_iter().collect();
     measurement.take_doubts(s.stream.analysis.lift_known, unlisted);
     // On Auto, a lock off every standard rate gives no rate in s/d
     // (#2223), judged once on the lock's first 10 s (Norm on #2316).

@@ -38,6 +38,7 @@ mod scope;
 mod session;
 mod settings;
 mod settings_file;
+mod settings_together;
 mod settings_window;
 mod size_wait;
 mod soak;

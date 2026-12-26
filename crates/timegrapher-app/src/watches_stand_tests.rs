@@ -334,6 +334,7 @@ fn stand_notes_are_a_paragraph_of_their_own_one_to_a_line() {
             beat_error_source: Some(BeatErrorSource::Unlock),
             ses: timegrapher_core::session::FigureSes::NONE,
             stand_notes: Vec::new(),
+            masked: Vec::new(),
         };
         let full = crate::guided::FullWind {
             format: crate::guided::RESULTS_FORMAT.into(),

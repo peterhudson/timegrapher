@@ -217,8 +217,27 @@ impl LiveAnalyzer {
     /// not read, it is the watch itself. Where none of them gives a rate or
     /// is a watch on its own, it stays at the last beat, whose reasons say
     /// why (another beat rate heard, say). None where no run of beats is
-    /// long enough for a piece.
+    /// long enough for a piece. Kept until the analyzer changes, as
+    /// [`Self::reading`] is: a window asks for it at least nine times a
+    /// frame, and each walks every beat (#4274).
     pub fn stopped_reading_at(&self, average_s: f64) -> Option<(f64, LiveReading)> {
+        let key = average_s.to_bits();
+        let (of, r) = (self.newest.stopped).get_or_init(|| (key, self.read_stopped(average_s)));
+        if *of == key {
+            // Every test that reads twice looks for a change that kept it.
+            #[cfg(test)]
+            assert_eq!(
+                format!("{r:?}"),
+                format!("{:?}", self.read_stopped(average_s)),
+                "a stale stopped reading"
+            );
+            return r.clone();
+        }
+        self.read_stopped(average_s)
+    }
+
+    /// [`Self::stopped_reading_at`], worked out.
+    pub(super) fn read_stopped(&self, average_s: f64) -> Option<(f64, LiveReading)> {
         let mut at = crate::beats::last_watch_beat_s(&self.beats)?;
         let after = (self.beats.iter()).filter(|b| b.is_good() && b.time > at);
         let good: Vec<Beat> = after.copied().collect();
@@ -329,7 +348,7 @@ impl LiveAnalyzer {
     /// its own beats, never live's own (#2731).
     pub(super) fn own_reading(&self, end_s: f64, average_s: f64, fit_span: bool) -> LiveReading {
         let window_from = end_s - average_s;
-        let masked_s = crate::session::masked_within(&self.masked, window_from, end_s);
+        let masked_s = crate::session::masked_within(&self.by_hand, window_from, end_s);
         let st = self.stretch_at(window_from, end_s);
         let (from, span_s) = (st.from, st.span_s);
         let holes = &st.holes;
@@ -371,7 +390,13 @@ impl LiveAnalyzer {
         );
         let mut caveats = assessment.caveats;
         let of = read_from.amplitude();
-        crate::session::say_out_of_range_floored(&mut caveats, &of.wins, &figures, of.cells, read);
+        crate::session::say_no_amplitude_why_floored(
+            &mut caveats,
+            &of.wins,
+            &figures,
+            of.cells,
+            read,
+        );
         say_why_withheld(&mut caveats, watch_heard, finding_beat, fit_waiting);
         let beat_error_ms = sided(self.drop_for(fit, heard(figures.amplitude_deg), &mut caveats));
         let beat_error_unlock_ms = sided(figures.beat_error_unlock_ms);
@@ -425,6 +450,7 @@ impl LiveAnalyzer {
                 .min(crate::confidence::MIN_NOISE_VALUES),
             beat_error_unlock_error_ms: beat_error_unlock_ms.and(unlock_se.ok()),
             amplitude_over_s: figures.amplitude_deg.and(read_from.amplitude_over_s(end_s)),
+            amplitude_not_found: read_from.amplitude_not_found(end_s).filter(|_| read),
             unlock_over_s: beat_error_unlock_ms.and(read_from.unlock_over_s(end_s)),
             caveats,
             listening,
@@ -560,8 +586,8 @@ impl LiveAnalyzer {
         }
     }
 
-    /// A reading's caveats of its window: the seconds masked in it, and
-    /// the rebuild's, where it kept its lock template.
+    /// A reading's caveats of its window: the seconds masked by hand in
+    /// it, and the rebuild's, where it kept its lock template.
     fn window_caveats(&self, caveats: &mut Vec<Caveat>, masked_s: f64, end_s: f64) {
         if masked_s > 0.0 {
             measure::add(caveats, Caveat::Masked { seconds: masked_s });

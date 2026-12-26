@@ -132,18 +132,30 @@ pub struct LongReport {
     pub awaiting: bool,
 }
 
-/// Grid step for the timing series: fine enough to search the escape
-/// wheel, coarser on longer runs to keep the work bounded. The period
-/// search needs eight steps a turn, so the grid alone allows 2 s up to
-/// 12 hours, 4 s up to 80 hours (a full Power Reserve test, the memory
-/// budget's run) and 32 s past that. The shortest period searched is the
-/// larger of that and `Config::min_period_s` (3 s): 3 s up to 12 hours,
-/// then 4 s, which reaches a 5 s escape wheel (20 teeth at 28,800 bph, 15
-/// at 21,600) but not a 3.75 s one (15 teeth at 28,800 bph), then 32 s.
-/// The report states the shortest period each search tried (#1897).
-pub fn timing_step(span_s: f64) -> f64 {
+/// Grid step for the timing series of a run of `span_s` seconds, a beat
+/// every `beat_s`: the fewest whole beats that last at least 0.1 s up to
+/// 12 hours (one beat, up to 36,000 bph), 0.5 s up to 80 hours (a full
+/// Power Reserve test, the memory budget's run) and 4 s past that, to keep
+/// the work bounded. Whole beats, so that every step holds the same number
+/// wherever the reading starts: on 0.25 s steps a 21,600 watch's held one
+/// beat and two in turn, and a 28,800's Tick with Tock or Tock with Tick
+/// by the start, which folded quick patterns onto slow cycles differently
+/// at each start (#3901).
+///
+/// The period search needs eight steps a turn, and the shortest period
+/// searched is the larger of that and `Config::min_period_s` (3 s): 3 s up
+/// to 12 hours; then 4 s at 28,800 and 21,600 bph (up to 5 s at 17,280),
+/// which reaches a 5 s escape wheel (20 teeth at 28,800 bph, 15 at 21,600)
+/// but not a 3.75 s one (15 teeth at 28,800 bph); then 32 s. The report
+/// states the shortest period each search tried (#1897).
+pub fn timing_step(span_s: f64, beat_s: f64) -> f64 {
+    (least_step(span_s) / beat_s - 1e-6).ceil().max(1.0) * beat_s
+}
+
+/// The least step, seconds, of a long run's grids over `span_s`.
+fn least_step(span_s: f64) -> f64 {
     if span_s <= 12.0 * 3600.0 {
-        0.25
+        0.1
     } else if span_s <= 80.0 * 3600.0 {
         0.5
     } else {
@@ -251,7 +263,7 @@ pub fn read_take(
 /// with its `breaks` ([`crate::session::measure_with_breaks`]): the
 /// reading whose verdicts the long-run report takes, so it says what
 /// `session` and `analyze` say of the same sound (#2355).
-fn whole_reading(
+pub fn whole_reading(
     log: &BeatLog,
     map: Option<&ClockFit>,
     breaks: &[Break],
@@ -310,13 +322,16 @@ fn analyse_figures(
             (None, None) => t,
         }
     };
-    let step = timing_step(duration);
+    // On the timing's grid each beat sits half a beat into its place, so
+    // none falls on a step's edge.
+    let half_in = ((t0 / nominal).floor() + 0.5) * nominal - t0;
+    let step = timing_step(duration, nominal);
     let n = (duration / step).floor() as usize;
     let (bw, br): (Vec<f64>, Vec<f64>) = beats
         .iter()
         .zip(&residuals)
         .filter(|(b, r)| b.is_good() && r.is_finite())
-        .map(|(b, &r)| (watch(b), r))
+        .map(|(b, &r)| (watch(b) + half_in, r))
         .unzip();
     let mut timing_grid = grid_median(&bw, &br, 0.0, step, n);
     // Where each piece's timing starts again from its own fit, on the
@@ -327,7 +342,7 @@ fn analyse_figures(
     let cuts_on_watch: Vec<f64> = cuts
         .iter()
         .filter_map(|&c| beats.get(beats.partition_point(|b| b.time < c)))
-        .map(watch)
+        .map(|b| watch(b) + half_in)
         .collect();
     for &c in &cuts_on_watch {
         let at = c / step;
@@ -342,7 +357,9 @@ fn analyse_figures(
         .amplitude_windows
         .first()
         .map_or(2.0, |w| w.end_s - w.start_s);
-    let astep = step.max(amp_w);
+    // Not the timing's whole beats: the amplitude's noise table has its
+    // row at 4 s, which 17,280 bph's 4.17 s misses.
+    let astep = least_step(duration).max(amp_w);
     // The windows a reading may use, each at its middle on true time: one
     // that reaches into a break's gap is left out, as Steadiness and every
     // reading leave it (#636).
@@ -387,7 +404,9 @@ fn analyse_figures(
 
     // Slices for the overview: about 400 over the run, 10 s to 10 min each.
     // A slice that is not whole (reaching into a gap, or with 2 s or more
-    // without beats) holds part of its span only and reads nothing.
+    // without beats) holds part of its span only and reads nothing. A rate
+    // stops at the cuts between its own beats, as `session` reads the same
+    // stretch: no beat count is sure across one (#4016).
     let slice_s = timing::slice_s(duration);
     let mut slices = Vec::new();
     let mut s = 0.0;
@@ -399,9 +418,15 @@ fn analyse_figures(
             bi += 1;
         }
         let whole = holes.whole(&beats, s, e, amp_w);
+        let heard = &beats[b0..bi];
+        let mut stops = Vec::new();
+        if whole {
+            stops = holes.fit_cuts(heard);
+            stops.retain(|c| heard[0].time < *c && *c < e);
+        }
         // Nor does one whose beats read span too little of it (#2833).
-        let w = (whole && timing::rests_on_enough(&beats[b0..bi], &[], slice_s))
-            .then(|| timing::fit(&beats[b0..bi], log.bph))
+        let w = (whole && timing::rests_on_enough(heard, &stops, slice_s))
+            .then(|| timing::fit_pieces(heard, log.bph, &stops))
             .flatten();
         let mut amps = Vec::new();
         while ai < at.len() && at[ai] < e {
@@ -1237,7 +1262,7 @@ mod tests {
         // 15-tooth escape wheel's turn: the 0.5 s grid's 4 s floor lets
         // the search reach it, where a 1 s grid stopped at 8 s.
         let duration = 13.0 * 3600.0;
-        assert_eq!(timing_step(duration), 0.5);
+        assert_eq!(timing_step(duration, 1.0 / 6.0), 0.5);
         let beats: Vec<Beat> = (0..(duration * 6.0) as i64)
             .map(|index| {
                 let t = index as f64 / 6.0;
@@ -1277,6 +1302,167 @@ mod tests {
         assert!((c.peak_to_peak - 0.001).abs() < 0.0002, "{c:?}");
     }
 
+    /// Past 80 h the amplitude's grid stays on 4 s whatever the beat, where
+    /// its noise table has a row: at 17,280 bph the timing's step is 20
+    /// beats, 4.17 s (#3901).
+    #[test]
+    fn the_amplitudes_grid_keeps_its_table_past_80_hours() {
+        let duration = 81.0 * 3600.0;
+        let beat = 3600.0 / 17_280.0;
+        let beats: Vec<Beat> = (0..(duration / beat) as i64)
+            .map(|index| Beat {
+                time: index as f64 * beat,
+                index,
+                quality: 1.0,
+            })
+            .collect();
+        let mut z = crate::synth::Rng::new(3901);
+        let amplitude_windows = (0..(duration / 2.0) as usize)
+            .map(|i| {
+                let start_s = i as f64 * 2.0;
+                let deg = 270.0 + z.normal();
+                crate::amplitude::AmplitudeWindow {
+                    start_s,
+                    end_s: start_s + 2.0,
+                    even_deg: Some(deg),
+                    odd_deg: Some(deg),
+                    beat_error_ms: None,
+                    beat_error_unlock_ms: Some(0.3),
+                    even_unlock_ms: None,
+                    odd_unlock_ms: None,
+                    even_drop_ms: None,
+                    odd_drop_ms: None,
+                    extra: None,
+                    sound_1: [f32::NAN; 2],
+                }
+            })
+            .collect();
+        let log = BeatLog {
+            lock_template_kept: false,
+            rate_guessed: false,
+            other_rates: Vec::new(),
+            sample_rate: 48000,
+            duration_s: duration,
+            bph: 17280,
+            lift_deg: 52.0,
+            escapement: Default::default(),
+            beats,
+            amplitude_windows,
+            clipped_beats: Vec::new(),
+            clipped_samples: 0,
+            jumps: Vec::new(),
+            sided: Vec::new(),
+            by_count: Vec::new(),
+            snippets: Vec::new(),
+            sound_answers: Vec::new(),
+        };
+        let r = analyse(&log, None, &LongConfig::default());
+        assert_eq!(r.amplitude.detrended.step, 4.0);
+        assert!(r.amplitude.search.null.calibrated);
+    }
+
+    /// Every step of a take with no beat missing holds its beats, also
+    /// where the first beat falls on a step's edge (#3901): without half a
+    /// beat's shift, up to one step in six of such a take was empty.
+    #[test]
+    fn a_take_with_every_beat_leaves_no_step_empty() {
+        for bph in crate::beats::STANDARD_BPH {
+            let beat = 3600.0 / f64::from(bph);
+            let beats: Vec<Beat> = (1..i64::from(bph) / 2)
+                .map(|index| Beat {
+                    time: index as f64 * beat,
+                    index,
+                    quality: 1.0,
+                })
+                .collect();
+            let log = BeatLog {
+                lock_template_kept: false,
+                rate_guessed: false,
+                other_rates: Vec::new(),
+                sample_rate: 48000,
+                duration_s: 1800.0,
+                bph,
+                lift_deg: 52.0,
+                escapement: Default::default(),
+                beats,
+                amplitude_windows: Vec::new(),
+                clipped_beats: Vec::new(),
+                clipped_samples: 0,
+                jumps: Vec::new(),
+                sided: Vec::new(),
+                by_count: Vec::new(),
+                snippets: Vec::new(),
+                sound_answers: Vec::new(),
+            };
+            let r = analyse(&log, None, &LongConfig::default());
+            // The first step is before the first beat.
+            let empty = (r.timing.detrended.y.iter().skip(1))
+                .filter(|v| !v.is_finite())
+                .count();
+            assert_eq!(empty, 0, "{bph} bph");
+        }
+    }
+
+    /// The same beats read from starts up to 4 s apart give the same
+    /// cycles (#3901): 2 h at 21,600 bph with a pulse every 5 s, a small
+    /// 48 s ripple, and 10 ms that settle in the first seconds. On 0.25 s
+    /// steps with no fade the 48 s was missed from the first two starts.
+    #[test]
+    fn a_later_start_gives_the_same_cycles() {
+        let beat = 1.0 / 6.0;
+        let mut z = crate::synth::Rng::new(3901);
+        let beats: Vec<Beat> = (0..43_200)
+            .map(|index| {
+                let t = index as f64 * beat;
+                let pulse = if t.rem_euclid(5.0) < 0.6 { 1e-3 } else { 0.0 };
+                let ripple = 4e-5 * (std::f64::consts::TAU * t / 48.0).sin();
+                let settling = -1e-2 * (-t / 3.0).exp();
+                Beat {
+                    time: t + pulse + ripple + settling + 4e-4 * z.normal(),
+                    index,
+                    quality: 1.0,
+                }
+            })
+            .collect();
+        let read = |from: f64| -> Vec<f64> {
+            let beats: Vec<Beat> = beats
+                .iter()
+                .filter(|b| b.time >= from)
+                .map(|b| Beat {
+                    time: b.time - from,
+                    ..*b
+                })
+                .collect();
+            let log = BeatLog {
+                lock_template_kept: false,
+                rate_guessed: false,
+                other_rates: Vec::new(),
+                sample_rate: 48000,
+                duration_s: 7200.0 - from,
+                bph: 21600,
+                lift_deg: 52.0,
+                escapement: Default::default(),
+                beats,
+                amplitude_windows: vec![],
+                clipped_beats: vec![],
+                clipped_samples: 0,
+                jumps: vec![],
+                sided: vec![],
+                by_count: vec![],
+                snippets: Vec::new(),
+                sound_answers: Vec::new(),
+            };
+            let r = analyse(&log, None, &LongConfig::default());
+            r.timing.components.iter().map(|c| c.period_s).collect()
+        };
+        for from in [0.0, 0.2, 1.0, 1.7, 2.5, 4.0] {
+            let got = read(from);
+            assert_eq!(got.len(), 2, "from {from} s: {got:?}");
+            assert!((got[0] - 5.0).abs() < 0.001, "from {from} s: {got:?}");
+            assert!((got[1] - 48.0).abs() < 0.1, "from {from} s: {got:?}");
+        }
+    }
+
     #[test]
     fn a_negative_gap_counts_as_none() {
         // Beats every 0.2 s straight through a jump at 100 s listed with
@@ -1302,6 +1488,60 @@ mod tests {
         let single = timing::fit_pieces(&beats, 18000, &[100.0 - 1e-6]).unwrap();
         assert!((ours.rate_s_per_day - single.rate_s_per_day).abs() < 1e-9);
         assert!((ours.rate_s_per_day + 0.864).abs() < 0.01, "{ours:?}");
+    }
+
+    /// A slice's rate stops where more than 1 s goes by with no good beat,
+    /// as every rate does (#4016): a step there is no rate. 1.2 s without a
+    /// beat, the beats after it 60 ms late: a 10 s slice has none, a 20 s
+    /// one the rate of its longer side. The slices beside it read as with
+    /// no gap in the run.
+    #[test]
+    fn a_slices_rate_stops_at_a_gap_in_the_beats() {
+        let run = |duration_s: f64, late: f64| {
+            let beats = (0..(duration_s * 5.0) as i64).map(|index| {
+                let time = index as f64 * 0.2 * (1.0 - 1e-4) + 0.05;
+                let after = f64::from(u8::from(time > 205.0));
+                Beat {
+                    time: time + after * late,
+                    index,
+                    quality: 1.0,
+                }
+            });
+            let gap = 204.0..205.0 + late;
+            let log = BeatLog {
+                lock_template_kept: false,
+                rate_guessed: false,
+                other_rates: Vec::new(),
+                sample_rate: 48000,
+                duration_s,
+                bph: 18000,
+                lift_deg: 52.0,
+                escapement: Default::default(),
+                beats: beats
+                    .filter(|b| late == 0.0 || !gap.contains(&b.time))
+                    .collect(),
+                amplitude_windows: vec![],
+                clipped_beats: vec![],
+                clipped_samples: 0,
+                jumps: vec![],
+                sided: vec![],
+                by_count: vec![],
+                snippets: Vec::new(),
+                sound_answers: Vec::new(),
+            };
+            let r = analyse(&log, None, &LongConfig::default());
+            let rates = r.slices.iter().map(|s| s.rate_s_per_day);
+            rates.collect::<Vec<_>>()
+        };
+        for (duration_s, at, read) in [(400.0, 20, false), (8000.0, 10, true)] {
+            let (whole, cut) = (run(duration_s, 0.0), run(duration_s, 0.06));
+            assert!((whole[at].unwrap() - 8.64).abs() < 0.01, "{whole:?}");
+            assert_eq!(cut[at].is_some(), read, "{duration_s} s");
+            for (i, (w, c)) in whole.iter().zip(&cut).enumerate() {
+                let same = |c: f64| (w.unwrap() - c).abs() < 0.01;
+                assert!(c.map_or(i == at, same), "{i}: {c:?}");
+            }
+        }
     }
 
     /// 9600 s of sound with `beats` and 4800 windows of 2 s, the k-th with
@@ -1654,18 +1894,33 @@ mod tests {
 
     #[test]
     fn the_timing_grid_coarsens_at_12_and_80_hours() {
-        // The step behind the period search's 2 s and 4 s floors: 0.25 s
-        // up to 12 hours, 0.5 s up to 80, then 4 s.
+        // Whole beats at every standard rate, and a row of the noise
+        // table's for each.
         let h = 3600.0;
-        for (span, step) in [
-            (11.9, 0.25),
-            (12.0, 0.25),
-            (12.1, 0.5),
-            (48.1, 0.5),
-            (80.0, 0.5),
-            (80.1, 4.0),
+        for (bph, steps) in [
+            (28_800, [0.125, 0.5, 4.0]),
+            (21_600, [1.0 / 6.0, 0.5, 4.0]),
+            (18_000, [0.2, 0.6, 4.0]),
+            (72_000, [0.1, 0.5, 4.0]),
         ] {
-            assert_eq!(timing_step(span * h), step, "{span} h");
+            for (span, step) in [
+                (11.9, steps[0]),
+                (12.0, steps[0]),
+                (12.1, steps[1]),
+                (80.0, steps[1]),
+                (80.1, steps[2]),
+            ] {
+                let got = timing_step(span * h, h / f64::from(bph));
+                assert!((got - step).abs() < 1e-9, "{bph} {span} h: {got}");
+            }
+        }
+        for bph in crate::beats::STANDARD_BPH {
+            let beat = h / f64::from(bph);
+            for span in [1.0, 24.0, 90.0] {
+                let step = timing_step(span * h, beat);
+                assert!((step / beat).fract().min(1.0 - (step / beat).fract()) < 1e-6);
+                assert!(longterm::null::timing_row_s(step).is_some(), "{bph} {span}");
+            }
         }
     }
 

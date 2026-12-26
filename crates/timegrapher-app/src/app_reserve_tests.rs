@@ -3382,7 +3382,8 @@ fn results_waiting_to_be_written_follow_their_take_to_its_watch() {
 /// beat rate it started with, so another isn't taken while it runs: the
 /// take opens at the rate the Bench showed. The rate Auto found can
 /// be set. No field takes a rate meanwhile, and neither the
-/// strip nor the calibre's chip asks for one: they say what to do.
+/// strip nor the calibre's chip asks for one: they say what to do. Ended,
+/// its rate stays, with no sound to read again (#4079).
 #[test]
 fn an_analysis_only_test_keeps_the_beat_rate_it_started_with() {
     let (mut app, base, _, _tx) = analysis_only_heard("ao-rate");
@@ -3422,9 +3423,10 @@ fn an_analysis_only_test_keeps_the_beat_rate_it_started_with() {
     let again = super::tests::reopened(&take);
     assert_eq!(bph(&again), Some(28_800));
     assert!(again.card_reading().is_some_and(|r| r.watch_heard));
-    // Ended, it is a take like any other.
+    // Ended, there is still no sound to read again.
     app.change_bph(Some(21_600));
-    assert_eq!(app.bench.take.bph, Some(21_600));
+    assert_eq!(app.bench.take.bph, Some(28_800));
+    assert_eq!(app.message.take().unwrap().0, RATE_READ);
     drop((app, again));
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -3456,14 +3458,145 @@ fn an_analysis_only_tests_take_keeps_a_change_made_after_stop() {
     let note = || read_manifest(&take).unwrap().unwrap().0.notes;
     assert_eq!(note().as_deref(), Some("New mainspring"));
     assert!(again.card_reading().unwrap().watch_heard);
-    app.change_bph(Some(21_600));
-    assert!(app.needs_save_confirmation(), "nor the rate");
+    app.set_lift(44.0);
+    assert!(app.needs_save_confirmation(), "nor the lift");
     app.save_again();
     assert!(!app.needs_save_confirmation(), "{:?}", app.message);
     let again = super::tests::reopened(&take);
-    assert_eq!(again.bench.take.bph, Some(21_600));
+    assert_eq!(again.bench.take.lift_deg, 44.0);
     assert_eq!(["analysis.json", "beats.csv.gz"].map(analysis), before);
     drop((app, again));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Without its sound a take's beats can't be read at another beat rate,
+/// once its test is stopped as while it runs, and on the take opened: it
+/// is refused, with nothing changed and nothing to save. The rate its
+/// beats were read at is taken, and the lift angle scales the amplitude
+/// (Norm 262 on #4079).
+#[test]
+fn a_take_without_its_sound_keeps_its_beat_rate() {
+    let (mut app, base, _, _tx) = analysis_only_heard("ao-fixed");
+    app.stop_listening();
+    let take = kept_take(&mut app);
+    let figures = |app: &TimegrapherApp| {
+        let r = app.card_reading().unwrap();
+        assert!(r.watch_heard);
+        (r.rate_s_per_day, r.amplitude_deg.unwrap())
+    };
+    let opened = super::tests::reopened(&take);
+    for (mut app, what) in [(app, "stopped"), (opened, "opened")] {
+        assert_eq!(app.bench.take.bph, None, "{what}: on Auto");
+        let before = figures(&app);
+        app.message = None;
+        app.change_bph(Some(21_600));
+        assert_eq!(app.message.take().unwrap().0, RATE_READ, "{what}");
+        assert_eq!(app.bench.take.bph, None, "{what}");
+        assert_eq!(figures(&app), before, "{what}: 21600 refused");
+        assert!(!app.needs_save_confirmation(), "{what}: nothing to save");
+        app.change_bph(Some(28_800));
+        assert_eq!(app.message.take(), None, "{what}");
+        assert_eq!(app.bench.take.bph, Some(28_800), "{what}");
+        assert!(app.bench.recording.batch.is_none(), "{what}: read again");
+        assert_eq!(figures(&app), before, "{what}: 28800 set");
+        app.change_bph(None);
+        assert_eq!(app.message.take().unwrap().0, RATE_READ, "{what}");
+        assert_eq!(app.bench.take.bph, Some(28_800), "{what}: not on Auto");
+        // A calibre at another rate brings its name and lift, not its rate.
+        app.watches_view.watch_open = None;
+        app.set_calibre("Hangzhou HZ2B00A".into());
+        assert_eq!(app.bench.take.bph, Some(28_800), "{what}");
+        assert_eq!(app.bench.take.lift_deg, 53.2, "{what}");
+        assert_eq!(app.bench.take.calibre, "Hangzhou HZ2B00A", "{what}");
+        app.set_lift(44.0);
+        let (rate, amplitude) = figures(&app);
+        assert_eq!(rate, before.0, "{what}");
+        let by_lift = before.1 * 44.0 / 52.0;
+        assert!(
+            (amplitude - by_lift).abs() < 1e-6,
+            "{what}: {amplitude} for {by_lift}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A beat rate picked and refused on a take of the Watches folder kept
+/// without its sound writes nothing to it (#4225, Vernon 420).
+#[test]
+fn a_rate_refused_on_a_take_without_its_sound_is_not_written_to_it() {
+    let (mut app, base, _, _tx) = analysis_only_heard("ao-refused");
+    app.stop_listening();
+    let take = kept_take(&mut app);
+    drop(app);
+    let mut app = super::tests::reopened(&take);
+    app.use_library(Some(base.join("Timegrapher Data")));
+    let files = || {
+        let of = |f: &str| std::fs::read(take.join(f)).unwrap();
+        (of(MANIFEST), of(timegrapher_core::take::RECORD))
+    };
+    let was = files();
+    app.message = None;
+    app.pick_bph(Some(21_600));
+    assert_eq!(app.message.take().unwrap().0, RATE_READ);
+    assert_eq!(files(), was);
+    // The one its beats were read at can be set, and is kept.
+    app.pick_bph(Some(28_800));
+    assert_ne!(files(), was);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A take without its sound saved with a beat rate its beats were never
+/// read at, as before #4079, opens at the one they were. Its file is left
+/// as it is.
+#[test]
+fn a_take_without_its_sound_opens_at_the_rate_its_beats_were_read_at() {
+    let (mut app, base, _, _tx) = analysis_only_heard("ao-fixed-was");
+    app.stop_listening();
+    let take = kept_take(&mut app);
+    drop(app);
+    let rate = |app: &TimegrapherApp| app.card_reading().unwrap().rate_s_per_day;
+    let before = rate(&super::tests::reopened(&take));
+    let file = take.join(MANIFEST);
+    let mut m = read_manifest(&take).unwrap().unwrap().0;
+    m.bph = Some(21_600);
+    std::fs::write(&file, toml::to_string_pretty(&m).unwrap()).unwrap();
+    // Nor does session.json say it was recorded on Auto.
+    let _ = std::fs::remove_file(take.join(timegrapher_core::take::RECORD));
+    let written = std::fs::read(&file).unwrap();
+    let app = super::tests::reopened(&take);
+    assert_eq!(app.bench.take.bph, Some(28_800));
+    assert!(app.card_reading().unwrap().watch_heard);
+    assert_eq!(rate(&app), before);
+    assert_eq!(std::fs::read(&file).unwrap(), written);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Moved to a watch at another beat rate whose settings can't be written
+/// in it, a take without its sound stays at the rate it was read at; and a
+/// take opened after it has its own watch's rate (#4079).
+#[test]
+fn a_take_without_its_sound_moved_to_a_watch_keeps_its_rate() {
+    let (mut app, base, _, _tx) = analysis_only_heard("ao-moved");
+    app.stop_listening();
+    let take = kept_take(&mut app);
+    let mut second = library::Watch::new("Second");
+    second.calibre = Some("Hangzhou HZ2B00A".into());
+    second.bph = Some(21_600);
+    app.read_moved_again(&take, &second, false);
+    assert_eq!(app.bench.take.calibre, "Hangzhou HZ2B00A");
+    assert_eq!(app.bench.take.bph, None);
+    app.bench.take.calibre.clear();
+    let lib = app.library.as_mut().unwrap().as_mut().unwrap();
+    lib.add(&second).unwrap();
+    let theirs = lib.root.join("Second").join(library::TAKES).join("bare");
+    crate::take_readings::clock_take(&theirs, 8000);
+    app.watches_view.watch_open = None;
+    app.scan_library();
+    assert!(app.start_batch(&theirs), "{:?}", app.message);
+    assert_eq!(app.bench.take.bph, Some(21_600), "{:?}", app.message);
+    drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -3797,6 +3930,7 @@ fn clock_left(app: &mut TimegrapherApp) {
     app.bench.recording.clock_track = Some(ClockTrack {
         device: "Mic A".into(),
         id: None,
+        port: None,
         shown: "Mic A".into(),
         tracker: timegrapher_core::clock::ClockTracker::new(48_000),
         next_s: CLOCK_MEASURE_S,
@@ -3900,6 +4034,110 @@ fn an_ended_runs_table_follows_a_lift_angle_put_right() {
     let other = run_shown(&opened);
     assert_eq!((other.run_s, other.ending), (shown.run_s, shown.ending));
     assert_eq!(run_kept(&take), shown, "the file stays");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A Power Reserve Test's take moved to a watch with another lift angle
+/// opens with its hours at that one, the old amplitudes never shown; moved
+/// back to one with its own, with the first figures. Its file stays, also
+/// one kept before it said the lift its hours were read at (#4289).
+#[test]
+fn a_moved_tests_table_reads_at_its_new_watchs_lift() {
+    let (mut app, base, take) = reserve_kept("moved-lift", |a| a.set_lift(52.0));
+    let ids = [("Pepsi", 44.0), ("Kermit", 52.0)].map(|(name, lift)| {
+        let mut w = library::Watch::new(name);
+        w.lift = Some(lift);
+        let Ok(Some(lib)) = &mut app.library else {
+            panic!("no library")
+        };
+        lib.add(&w).unwrap();
+        lib.find(name).unwrap().watch.id.clone()
+    });
+    let mut first = run_kept(&take);
+    let amplitude = |r: &power_reserve::Results| r.hours.first().and_then(|h| h.amplitude_deg);
+    assert!((amplitude(&first).unwrap() - 280.0).abs() < 4.0);
+    let mut at = take;
+    for says in [true, false] {
+        if !says {
+            let said = first.read_at.take();
+            power_reserve::write(&at, &first).unwrap();
+            first.read_at = said;
+        }
+        let written = std::fs::read_to_string(at.join(power_reserve::FILE)).unwrap();
+        assert_eq!(written.contains("read_at"), says);
+        for (id, right) in ids.iter().zip([237.0, 280.0]) {
+            app.move_take(&at, id);
+            let Ok(Some(lib)) = &app.library else {
+                panic!("no library")
+            };
+            let e = lib.watches.iter().find(|w| w.watch.id == *id).unwrap();
+            at = e.take_dir(&e.takes[0]);
+            app.open_recording(&at, false);
+            let opening = run_shown(&app);
+            let moved = right < 250.0;
+            assert_eq!(amplitude(&opening).is_none(), moved, "{opening:?}");
+            read_through(&mut app);
+            frames_until(&mut app, |a| {
+                a.bench.recording.live.is_some() && amplitude(&run_shown(a)).is_some()
+            });
+            let now = run_shown(&app);
+            assert!((amplitude(&now).unwrap() - right).abs() < 4.0, "{now:?}");
+            assert_eq!((now.run_s, now.ending), (first.run_s, first.ending));
+            assert_eq!(now == first, !moved, "{now:?}");
+            let kept = std::fs::read_to_string(at.join(power_reserve::FILE)).unwrap();
+            assert_eq!(kept, written, "its file stays");
+        }
+    }
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The lift angle its hours were read at set again before those left out on
+/// opening are in, while the take still opens or just after: they are read
+/// at that one, never left out for good (#4289). One
+/// not moved follows a lift angle set while it opens.
+#[test]
+fn a_moved_tests_table_comes_back_at_its_old_lift_too() {
+    let (mut app, base, take) = reserve_kept("moved-back", |a| a.set_lift(52.0));
+    let mut w = library::Watch::new("Pepsi");
+    w.lift = Some(44.0);
+    let id = {
+        let Ok(Some(lib)) = &mut app.library else {
+            panic!("no library")
+        };
+        lib.add(&w).unwrap();
+        lib.find("Pepsi").unwrap().watch.id.clone()
+    };
+    app.open_recording(&take, false);
+    assert!(app.bench.recording.batch.is_some());
+    app.set_lift(44.0);
+    read_through(&mut app);
+    frames_until(&mut app, |a| {
+        let r = run_shown(a);
+        (r.hours[0].amplitude_deg).is_some_and(|d| (d - 237.0).abs() < 4.0)
+    });
+    app.move_take(&take, &id);
+    let Ok(Some(lib)) = &app.library else {
+        panic!("no library")
+    };
+    let e = lib.watches.iter().find(|w| w.watch.id == id).unwrap();
+    let at = e.take_dir(&e.takes[0]);
+    for still_opening in [true, false] {
+        app.open_recording(&at, false);
+        assert!(run_shown(&app).hours.is_empty(), "left out on opening");
+        if still_opening {
+            assert!(app.bench.recording.batch.is_some());
+            app.set_lift(52.0);
+        }
+        read_through(&mut app);
+        assert!(run_shown(&app).hours.is_empty());
+        app.set_lift(52.0);
+        frames_until(&mut app, |a| !run_shown(a).hours.is_empty());
+        let amplitude = run_shown(&app).hours[0].amplitude_deg.unwrap();
+        assert!((amplitude - 280.0).abs() < 4.0, "{amplitude}");
+        assert!(app.old_hours_reader().is_none(), "read once");
+    }
+    drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -4201,23 +4439,40 @@ fn a_quit_while_a_test_runs_keeps_its_run() {
 
 /// #4131: a test with no watch picked, saved in a folder of the user's while
 /// it runs, as Save… at the quit question does, has its run in that take
-/// once the app has quit. A quit without saving more than 5 s heard since
-/// leaves the take as it was. A lift angle set since and not saved leaves
+/// once the app has quit. A quit without saving what was heard since, more
+/// than 5 s of it or a lift angle changed too, leaves the take as it was
+/// saved, its run so far in it (#4191). A lift angle set since and not saved leaves
 /// the run read on the one saved (Vernon 407 on #4147).
 #[test]
 fn a_test_saved_at_the_quit_question_keeps_its_run() {
     let mut saved_deg = None;
-    for (since, lift) in [(0, None), (2, None), (12, None), (0, Some(44.0))] {
+    for (since, lift) in [
+        (0, None),
+        (2, None),
+        (12, None),
+        (0, Some(44.0)),
+        (2, Some(44.0)),
+    ] {
         let (mut app, base, tx) = reserve_listening(&format!("asked-{since}-{lift:?}"), |a| {
             a.watches_view.watch_open = None;
         });
+        // All its sound is in the save: a busy machine has some still to take
+        // in, which the quit would find not saved.
+        let t = Instant::now();
+        while app.unsaved_s() < 59.99 {
+            assert!(t.elapsed().as_secs() < 60, "{} s", app.unsaved_s());
+            app.poll_for(std::time::Duration::from_millis(200));
+        }
         let folder = base.join("mine");
         std::fs::create_dir_all(&folder).unwrap();
         app.save_into(&folder);
         app.wait_for_save();
         let take = app.bench.session.saved_to().expect("saved").to_path_buf();
         assert!(app.reserve_running() && !app.needs_save_confirmation());
-        assert!(power_reserve::read_in(&take).unwrap().is_none());
+        // Its run so far goes with the sound: at least as long as heard.
+        let saved = power_reserve::read_in(&take).unwrap().expect("a run");
+        assert_eq!(saved.ending, power_reserve::Ending::RecordingFailed);
+        assert!(saved.run_s > 55.0, "{}", saved.run_s);
         if since > 0 {
             hear(&mut app, &tx, &vec![0.001; since * 48_000], None);
             let t = Instant::now();
@@ -4231,11 +4486,15 @@ fn a_test_saved_at_the_quit_question_keeps_its_run() {
         }
         assert_eq!(app.needs_save_confirmation(), since > 5 || lift.is_some());
         app.bench_exit(true);
-        let run = power_reserve::read_in(&take).unwrap();
-        let kept = run.as_ref().is_some_and(|r| r.run_s > 55.0);
-        assert_eq!(kept, since <= 5, "{since}");
+        let run = power_reserve::read_in(&take).unwrap().unwrap();
+        if since > 5 || since > 0 && lift.is_some() {
+            assert_eq!(run, saved, "{since}");
+        } else {
+            assert_eq!(run.ending, power_reserve::Ending::ByHand, "{since}");
+            assert!(run.run_s > 55.0, "{since}");
+        }
         if since == 0 {
-            let deg = run.unwrap().hours[0].amplitude_deg.expect("an amplitude");
+            let deg = run.hours[0].amplitude_deg.expect("an amplitude");
             assert!((deg - *saved_deg.get_or_insert(deg)).abs() < 0.01, "{deg}");
         }
         drop(app);

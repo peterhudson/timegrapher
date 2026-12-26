@@ -175,5 +175,8 @@ pub(super) fn complication_text(test: &Test, sep: char) -> String {
             }
         }
     }
+    if let Some(n) = text_report::estimate_note(readings) {
+        out.push_str(&csv_report::line(&[n.into()], sep));
+    }
     out
 }

@@ -56,12 +56,16 @@ mod session_file_tests;
 mod settle;
 use closed_hour::{open_closed_hour, open_in_place};
 pub use glitch_gap::{GLITCH_GAP_MIN_S, GLITCH_SPAN_S};
-pub use on_disk::{mend_stopped, sound_not_in, sound_on_disk_s, NotIn};
-pub(crate) use recorded::{heard_longest, put_key};
-pub use recorded::{
-    keep_settle, recorded_setup, saved_ranges, settle_kept, Moved, RecordedSetup, SavedRange,
-    MOVED_TO,
+pub use on_disk::{
+    gone_before_s, hours_gone, keep_placed, mend_positions, mend_stopped, middle_gone_at_s,
+    of_sound_left, placed_to_s, sound_not_in, sound_on_disk_s, NotIn, MIDDLE_GONE, OF_SOUND_LEFT,
+    SO_FAR,
 };
+pub use recorded::{
+    auto_picked, keep_settle, recorded_setup, saved_ranges, settle_kept, Moved, RecordedSetup,
+    SavedRange, MOVED_TO,
+};
+pub(crate) use recorded::{heard_longest, put_key};
 use released::HeldWhole;
 pub use saved_flac::{holding_wav, keep_saved_as_flac, keep_saved_as_flac_unless};
 pub(crate) use settle::once_let_go;
@@ -119,7 +123,9 @@ pub struct SessionInfo {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub calibre: String,
     /// The take's own escapement, as `session.toml`'s `escapement` key
-    /// sets it, outranking its calibre's; None (left out) for none.
+    /// sets it, outranking its calibre's: one it was given, or that of a
+    /// calibre of the user's own (`Escapement::kept`). None (left out) for
+    /// none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub escapement: Option<crate::escapement::Escapement>,
 }
@@ -142,6 +148,10 @@ struct SessionFile<'a> {
     /// Another input offered had its name (#2406).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     device_twin: bool,
+    /// The USB port it was in, telling it from a twin whatever its card is
+    /// called later (#4164).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    device_port: Option<&'a str>,
     /// On Auto, where watches at two beat rates or more were heard, the
     /// one heard the longest, which the take is read at (#3450).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -286,6 +296,8 @@ pub struct Recorder {
     sound: bool,
     seg_frames: u64,
     frames: u64,
+    /// The USB port of the input ([`Recorder::on_usb_port`]).
+    device_port: Option<String>,
     clock: BufWriter<File>,
     last_clock: Option<SystemTime>,
     /// The arrival of the block the clock log's last line is for.
@@ -298,6 +310,9 @@ pub struct Recorder {
     /// Paused: the host time of the last frame before the pause, until
     /// listening carries on.
     paused_at: Option<SystemTime>,
+    /// Paused ([`Recorder::pause`]) since the last block, not only where
+    /// sound was lost ([`Recorder::pause_here`]).
+    paused: bool,
     /// Sound lost before the next block ([`Recorder::sound_lost`]).
     lost_s: Option<f64>,
     /// The blocks written now came late, after a gap whose break is
@@ -408,6 +423,12 @@ fn io_err(e: hound::Error) -> io::Error {
     }
 }
 
+/// When `b`'s first frame was heard: a block arrives with its last.
+fn first_at(b: &Block, fs: f64) -> SystemTime {
+    let long = std::time::Duration::from_secs_f64(b.samples.len() as f64 / fs);
+    b.at.checked_sub(long).unwrap_or(b.at)
+}
+
 impl Recorder {
     /// Start a recording in a new folder under `parent`, named after the
     /// start time, the watch and the position.
@@ -454,12 +475,14 @@ impl Recorder {
             last_block: None,
             least_late: None,
             paused_at: None,
+            paused: false,
             lost_s: None,
             late: false,
             glitch: Default::default(),
             resumed_on: None,
             device_id: None,
             device_twin: false,
+            device_port: None,
             bph_heard_longest: None,
             breaks: Vec::new(),
             notes: Vec::new(),
@@ -493,6 +516,15 @@ impl Recorder {
     pub fn on_endpoint(&mut self, id: Option<String>, twin: bool) -> io::Result<()> {
         self.device_id = id;
         self.device_twin = twin;
+        self.write_session(None, None)
+    }
+
+    /// Name the USB port the input is in ([`crate::capture::usb_port`]),
+    /// as `session.json`'s `device_port`, so the take opened is corrected
+    /// by the clock timed in that port, whatever card is called what by
+    /// then (#4164). None leaves it out.
+    pub fn on_usb_port(&mut self, port: Option<String>) -> io::Result<()> {
+        self.device_port = port;
         self.write_session(None, None)
     }
 
@@ -560,12 +592,7 @@ impl Recorder {
             self.open_segment()?;
         }
         let fs = self.info.sample_rate as f64;
-        // A block arrives with its last frame; its first came earlier.
-        let first =
-            b.at.checked_sub(std::time::Duration::from_secs_f64(
-                b.samples.len() as f64 / fs,
-            ))
-            .unwrap_or(b.at);
+        let first = first_at(b, fs);
         let gap_s = match first.duration_since(before) {
             Ok(d) => d.as_secs_f64(),
             Err(e) => -e.duration().as_secs_f64(),
@@ -655,11 +682,25 @@ impl Recorder {
     /// Append a block of audio.
     pub fn write(&mut self, b: &Block) -> io::Result<()> {
         let fs = self.info.sample_rate as u64;
+        let paused = std::mem::take(&mut self.paused);
+        if paused && self.frames == 0 {
+            // The take begins at its first frame, not where it was made
+            // (#3831).
+            self.started_utc = utc(first_at(b, fs as f64));
+        }
         if let Some(gap) = self.lost_s.take() {
             // As if paused where the gap began: the break lists the gap.
+            // Lost beside a pause, with no block between, it is one break of
+            // both, from the last frame before the two (#3831). Where only
+            // sound was lost, its own gap says how much: none before sound
+            // that came late (#3899).
             let first_s = b.samples.len() as f64 / fs as f64 + gap;
-            self.paused_at =
+            let lost =
                 b.at.checked_sub(std::time::Duration::from_secs_f64(first_s.max(0.0)));
+            self.paused_at = match (self.paused_at, lost) {
+                (Some(at), Some(lost)) if paused => Some(at.min(lost)),
+                (at, lost) => lost.or(at),
+            };
         }
         if let Some(before) = self.paused_at.take() {
             let device = self
@@ -867,6 +908,7 @@ impl Recorder {
             info: &self.info,
             device_id: self.device_id.as_deref(),
             device_twin: self.device_twin,
+            device_port: self.device_port.as_deref(),
             bph_heard_longest: self.bph_heard_longest,
             first_position: &self.first_position,
             started_utc: &self.started_utc,
@@ -888,6 +930,7 @@ impl Recorder {
     /// starts a new file and a [`Break`].
     pub fn pause(&mut self) -> io::Result<()> {
         self.pause_here()?;
+        self.paused = true;
         self.late = false;
         // Listening again starts a new hour, so this one is done: it is
         // kept as FLAC while paused, and a save then holds it so. A pause

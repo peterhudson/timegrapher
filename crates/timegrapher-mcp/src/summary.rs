@@ -97,8 +97,11 @@ fn watch(doc: &Value) -> String {
     if only > 0 {
         s += &format!(", {only} kept as their analysis only");
     }
-    if let Some(t) = takes.first().and_then(|t| t["started_utc"].as_str()) {
+    let newest = takes.first().unwrap_or(&Value::Null);
+    if let Some(t) = newest["started_utc"].as_str() {
         s += &format!("; the newest started {t}");
+    } else if let Some(t) = newest["named_start"].as_str() {
+        s += &format!("; the newest started {t} by its folder's name");
     }
     s += ".";
     s + &unreadable(doc)
@@ -215,6 +218,9 @@ fn position_lines(list: &Value) -> Vec<String> {
             } else if let Some(run) = r["run"]["text"].as_str() {
                 name += &format!(" {run}");
             }
+            use timegrapher_core::complication::{named, Stretch};
+            let stretch = Stretch::from_saved(r["complication"].as_str());
+            let name = named(name, stretch);
             let said = timegrapher_core::reading_text::measurement(m);
             format!("- {name}: {said}")
         })
@@ -1113,6 +1119,27 @@ mod tests {
         );
     }
 
+    /// A Complication Test's take: its results first, then each reading by
+    /// its stretch, and no averages (#3945).
+    #[test]
+    fn a_complication_tests_readings_are_named_off_and_on() {
+        let r = |of: &str| json!({ "position": "DU", "complication": of, "measurement": {} });
+        let doc = json!({
+            "schema": "timegrapher.session/6", "readings": [r("off"), r("on"), r("off")],
+            "report": { "states": [], "test_note": "Complication Test, On less Off: x." },
+        });
+        let s = lead(&doc).unwrap();
+        let lines: Vec<&str> = s.lines().collect();
+        assert_eq!(lines[0], "Complication Test, On less Off: x.", "{s}");
+        assert_eq!(lines.len(), 5, "{s}");
+        for (line, name) in lines[2..].iter().zip(["Off", "On", "Off"]) {
+            assert!(
+                line.starts_with(&format!("- Dial Up (DU), {name}: ")),
+                "{s}"
+            );
+        }
+    }
+
     #[test]
     fn a_take_states_its_facts_and_its_lift_angle() {
         let doc = json!({
@@ -1512,6 +1539,13 @@ mod tests {
             "Pepsi: 2 takes, 1 kept as their analysis only; the newest started \
              2026-10-20T21:32:00Z.",
             "an older app's archived mark is not stated"
+        );
+        let copied = json!({"schema": "timegrapher.watch/1", "name": "Pepsi", "unsorted": false,
+            "takes": [{"audio": true, "started_utc": null, "named_start": "2026-12-20T09:00"},
+                {"audio": true, "started_utc": "2026-10-20T21:32:00Z"}]});
+        assert_eq!(
+            lead(&copied).unwrap(),
+            "Pepsi: 2 takes; the newest started 2026-12-20T09:00 by its folder's name."
         );
         let unsorted = json!({"schema": "timegrapher.watch/1", "name": "Unsorted",
             "unsorted": true, "takes": []});

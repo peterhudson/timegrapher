@@ -125,6 +125,8 @@ pub(super) struct Background {
     pub(super) test_read: Option<super::test_read::TestRead>,
     /// An opened test's results being read again (#3696).
     pub(super) results_again: Option<super::results_again::ResultsAgain>,
+    /// Those on show were read again on Auto, so at no rate set (#4225).
+    pub(super) results_on_auto: bool,
     /// The test marks a take opened with, as they went on show: the marks
     /// on show are the take's while they are these (#1957).
     pub(super) opened_marks: Option<super::test_read::OpenedMarks>,
@@ -244,9 +246,11 @@ impl TimegrapherApp {
         let stopped = self.stopped_take();
         let live = stopped.map_or(live, |s| &s.live);
         if let (Some(end), Some(Ok(Some(w)))) = (self.opened_end_s(), self.whole_read()) {
-            let r = live.reading_at(end, average).at_whole_end(&w.m, average);
-            if r.whole_take {
-                return r;
+            if LiveReading::may_be_whole(&w.m, end, average) {
+                let r = live.reading_at(end, average).at_whole_end(&w.m, average);
+                if r.whole_take {
+                    return r;
+                }
             }
         }
         let (at, r) = live.stopped_reading_at(average).unwrap_or_else(|| {
@@ -496,6 +500,7 @@ impl TimegrapherApp {
                 self.bench.take.take_unlisted,
             ),
         };
+        let recordings = self.bench.take.recordings.clone();
         let read = move || {
             spans.first()?;
             let log = log?;
@@ -503,12 +508,19 @@ impl TimegrapherApp {
             let breaks = steady::reading_breaks(take_breaks.unwrap_or_default(), &log);
             // The time between the stretches, another position or its
             // settling, is left out as a mask is (core's rule).
+            let own = timegrapher_core::session::in_own_recordings(
+                &recordings,
+                &spans,
+                &breaks,
+                &masks,
+                &every,
+            );
             let mut m = timegrapher_core::session::measure_together(
                 &log,
                 clock.as_ref(),
-                &breaks,
-                &masks,
-                (&spans, &every),
+                &own.breaks,
+                &own.masked,
+                (&spans, &own.read),
             )?;
             m.take_doubts(lift_known, unlisted);
             // On Auto, a lock off every standard rate gives no rate in s/d,
@@ -836,10 +848,12 @@ impl TimegrapherApp {
         };
         let spans = stretches.iter().map(|s| (s.1, s.2)).collect();
         let log = log_over(live, &masked, &[], spans);
+        let recordings = self.bench.take.recordings.clone();
         let read = move |log: BeatLog| {
             let clock = reading_clock(take_clock.as_ref(), opened.is_some(), ppm, log.duration_s);
             let breaks = steady::reading_breaks(opened.unwrap_or_default(), &log);
-            let mut t = read_table(&log, clock.as_ref(), &breaks, &masked, &stretches, bph_set);
+            let take = (&log, clock.as_ref(), &breaks[..], &masked[..]);
+            let mut t = read_table(take, &recordings, &stretches, bph_set);
             if let Some(files) = folder.and_then(|f| timegrapher_core::take::sound_files(&[f]).ok())
             {
                 name_rates_heard(&mut t, (&files, &stream), &masked, &stretches);
@@ -1006,6 +1020,7 @@ impl TimegrapherApp {
         if let Some(t) = self.bench.test.reserve.as_mut() {
             t.results = Some(r);
             t.read_on = Some(read_on);
+            t.hours_due = false;
         }
         if outdated {
             self.reserve_read_again();
@@ -1221,27 +1236,16 @@ pub(super) fn log_over(
 /// of a take's positions, for its This Take table and for Compare With
 /// reading another take (#1851), so the two agree to the bit.
 pub(super) fn read_table(
-    log: &BeatLog,
-    clock: Option<&timegrapher_core::clock::ClockFit>,
-    breaks: &[timegrapher_core::breaks::Break],
-    masked: &[(f64, f64)],
+    take: core_session::TakeRead<'_>,
+    recordings: &[core_session::Recording],
     stretches: &[(core_session::Position, f64, f64)],
     bph_set: Option<u32>,
 ) -> guided::FreeTable {
-    let mut t = core_session::positions_table(
-        log,
-        clock,
-        breaks,
-        masked,
-        stretches,
-        core_session::POSITION_MIN_S,
-    );
-    let mut upright = core_session::position_rows(
-        &core_session::Position::UPRIGHT,
-        (log, clock, breaks, masked),
-        stretches,
-        core_session::POSITION_MIN_S,
-    );
+    let log = take.0;
+    let min_s = core_session::POSITION_MIN_S;
+    let mut t = core_session::positions_table(take, recordings, stretches, min_s);
+    let upright = &core_session::Position::UPRIGHT;
+    let mut upright = core_session::position_rows(upright, take, recordings, stretches, min_s);
     // On Auto, a lock off every standard rate gives no position a rate in
     // s/d, as `session` reads each (#2253).
     t.judge_lock(bph_set, log);

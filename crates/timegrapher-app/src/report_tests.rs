@@ -456,14 +456,14 @@ fn ends_at_moved_while_held_reads_the_new_minutes_once_the_hold_ends() {
     // Its file gone: a read now would fail, so a read can be seen.
     let wav = d.reads()[0].clone();
     let kept = dir.join("kept.wav");
-    std::fs::rename(&wav, &kept).unwrap();
+    timegrapher_core::recorder::rename_settled(&wav, &kept).unwrap();
     d.hold_reads(Some("Held for the test."));
     d.end_s = SPAN_S + 5.0;
     d.end_moved();
     assert!(d.clip.is_none(), "the old minutes go, nothing is read");
     frame(&mut d, &ctx, Vec::new());
     assert!(d.clip.is_none(), "nothing read while held");
-    std::fs::rename(&kept, &wav).unwrap();
+    timegrapher_core::recorder::rename_settled(&kept, &wav).unwrap();
     d.hold_reads(None);
     frame(&mut d, &ctx, Vec::new());
     let now = d.clip.as_ref().unwrap().as_ref().unwrap().from_s;

@@ -334,3 +334,101 @@ fn a_take_whose_read_failed_goes_when_another_watch_is_picked() {
     let _ = std::fs::remove_dir_all(&moved);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A test cut short, opened again: the cards, their hovers and the sound
+/// panes give the last measured position's own last stretch, not the
+/// sound after it under that position's name; the strip moved back into
+/// that sound says where it is (#4186).
+#[test]
+fn a_test_cut_short_shows_its_last_positions_own_figures() {
+    // The turn after it masked, as a test's take has it.
+    let times = "end_s = 70.0\nmasked = [[70.0, 70.3]]";
+    let dir = take("cut", &entry("DU", times));
+    let mut app = reopened(&dir);
+    assert_eq!(app.bench.take.masked, [(70.0, 70.3)]);
+    assert_eq!(app.bench.take.position, Position::DialUp);
+    assert!(app.strip_end_s() > 90.0);
+    let r = app.card_reading().expect("a reading");
+    assert!(r.time_s <= 70.0, "{}", r.time_s);
+    assert!(r.rate_s_per_day.expect("a rate").abs() < 2.0);
+    assert_eq!(app.read_to_before_end(), Some(70.0));
+    let end = app.sound_end_s();
+    assert_eq!(end, 70f64.next_down());
+    let started = std::time::Instant::now();
+    let mut shown = app.profiles_at(end);
+    while shown.line.is_some() && started.elapsed().as_secs() < 60 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        shown = app.profiles_at(end);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(shown.line, None, "the sound up to 1:10");
+    assert!(shown.profiles.iter().all(Option::is_some));
+    for hover in super::whole_tests::whole_hovers(&mut app) {
+        assert!(
+            hover.contains("ending at 1:10, where the reading stops;"),
+            "{hover}"
+        );
+    }
+    // Each sound pane is drawn there: masked, it names the moment.
+    app.bench.take.masked = Vec::from([(55.0, 71.0)]);
+    let panes: [fn(&mut TimegrapherApp, &mut egui::Ui); 2] =
+        [TimegrapherApp::sound_pane, TimegrapherApp::scope_pane];
+    for pane in panes {
+        let out = super::tests::themed().run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| pane(&mut app, ui));
+        });
+        let drawn = super::tests::painted_text(&out);
+        let at = format!("Masked at {}", length_text(end));
+        assert!(drawn.contains(&at), "{at}: {drawn}");
+    }
+    app.bench.take.masked.clear();
+    app.bench.panes_view.strip_end = Some(50.0);
+    assert_eq!(app.read_to_before_end(), None);
+    assert_eq!(app.sound_end_s(), 50.0);
+
+    // Read to the end of its sound: nothing comes after it.
+    let dir = take("uncut", &entry("DU", "end_s = 100.0"));
+    let app = reopened(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(app.read_to_before_end(), None);
+    assert_eq!(app.sound_end_s(), app.strip_end_s());
+}
+
+/// What an opened take's last reading rests on, changed one after the
+/// other with the cards already read: the cards give the new figures at
+/// once, those of an engine that kept nothing (#4274). Another beat rate
+/// reads the sound again, tested with the takes just stopped.
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a clock made up for the test, not a take's"
+)]
+fn each_change_to_an_opened_take_shows_on_its_cards_at_once() {
+    let dir = take("changed", &entry("DU", ""));
+    let mut app = reopened(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    app.bench.take.average_s = 10.0;
+    type Change = (&'static str, fn(&mut TimegrapherApp));
+    let changes: [Change; 6] = [
+        ("Average Over", |a| a.bench.take.average_s = 20.0),
+        ("lift angle", |a| a.set_lift(45.0)),
+        ("mask", |a| a.set_masked(vec![(60.0, 100.0)])),
+        ("clock", |a| {
+            let clock = timegrapher_core::clock::ClockFit::fixed(50.0, 40.0);
+            a.put_take_clock(Some(clock), None);
+        }),
+        ("mask off", |a| a.set_masked(Vec::new())),
+        ("clock off", |a| a.put_take_clock(None, None)),
+    ];
+    let mut was = format!("{:?}", app.card_reading().expect("a reading"));
+    for (name, change) in changes {
+        change(&mut app);
+        let now = format!("{:?}", app.card_reading().expect("a reading"));
+        assert_ne!(now, was, "{name} moves nothing here");
+        let mut fresh = app.bench.recording.live.clone().unwrap();
+        fresh.set_max_beats(fresh.config().max_beats);
+        let fresh = app.stopped_reading(&fresh, app.bench.take.average_s);
+        assert_eq!(now, format!("{fresh:?}"), "{name}");
+        was = now;
+    }
+}

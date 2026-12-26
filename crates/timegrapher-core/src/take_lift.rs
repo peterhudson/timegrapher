@@ -102,7 +102,8 @@ pub fn lift_setting(
 /// the log ([`crate::amplitude::reject_side_outliers`]), as a read at
 /// that lift is. Read for `escapement` (#2313,
 /// [`crate::amplitude::kept_for`]), so a log kept for either escapement
-/// reads as one read for this one.
+/// reads as one read for this one, but for its edges: they stay as they
+/// were found until the sound is read again (#4110).
 pub fn kept_at_lift(
     log: &BeatLog,
     lift_deg: f64,

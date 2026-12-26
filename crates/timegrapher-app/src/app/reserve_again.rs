@@ -3,7 +3,8 @@
 //! rate or an escapement once the take just stopped is read again at it, so
 //! its table agrees with the cards (#4058). A save writes what the table
 //! says then. Of an opened take only the hours are read again, for a lift
-//! angle or a mask, and nothing is written.
+//! angle or a mask, or where the take was moved to a watch with another lift
+//! angle or escapement (#4289), and nothing is written.
 
 use super::*;
 use crate::reserve::ReadOn;
@@ -23,15 +24,16 @@ impl TimegrapherApp {
         }
     }
 
-    /// Whether the pane's ended run was read on something else than now,
+    /// Whether the pane's ended run was read on something else than now, or
+    /// its hours were left out on opening ([`reserve::Test::hours_due`]),
     /// and there are beats to read it from: a take being read again at
     /// another beat rate has none yet.
     pub(super) fn reserve_outdated(&self) -> bool {
-        let read_on = (self.bench.test.reserve.as_ref())
+        let t = (self.bench.test.reserve.as_ref())
             .filter(|t| !t.running() && self.reserve_is_test())
-            .and_then(|t| t.read_on.as_ref());
+            .and_then(|t| Some((t.hours_due, t.read_on.as_ref()?)));
         let live = self.bench.recording.live.as_ref();
-        read_on.is_some_and(|on| *on != self.reserve_reads_on())
+        t.is_some_and(|(due, on)| due || *on != self.reserve_reads_on())
             && live.is_some_and(|l| !l.beats().is_empty())
     }
 
@@ -65,14 +67,20 @@ impl TimegrapherApp {
     }
 
     /// Before the ended run is read again: an opened one is taken to be read
-    /// on the settings its take opened with, and one heard here at another
-    /// beat rate is another run, its first and last beat found again.
+    /// on the settings its take opened with, but for the lift angle and the
+    /// escapement it says it was read at (#4289), and one heard here at
+    /// another beat rate is another run, its first and last beat found
+    /// again.
     pub(super) fn reserve_follows(&mut self) {
         let now = self.reserve_reads_on();
         let opened = self.bench.recording.live.is_some() && self.bench.recording.batch.is_none();
         if let Some(t) = self.bench.test.reserve.as_mut() {
             if !t.running() && t.read_on.is_none() && opened {
-                t.read_on = Some(now.clone());
+                let mut on = now.clone();
+                if let Some(at) = t.results.as_ref().and_then(|r| r.read_at) {
+                    (on.lift_deg, on.escapement) = (at.lift_deg, at.escapement);
+                }
+                t.read_on = Some(on);
             }
         }
         if !self.reserve_outdated() || self.bench.session.recorder.is_none() {

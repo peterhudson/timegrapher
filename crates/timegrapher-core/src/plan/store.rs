@@ -260,7 +260,7 @@ pub fn create_run(watch_dir: &Path, run: &Run) -> Result<PathBuf, String> {
         if fs::symlink_metadata(&p).is_ok() {
             return Err(format!("{}: a run of this id is kept already", p.display()));
         }
-        fs::rename(&part, &p).map_err(failed)
+        crate::recorder::rename_settled(&part, &p).map_err(failed)
     });
     // The part file goes whichever way it went.
     let _ = fs::remove_file(&part);

@@ -30,6 +30,87 @@ pub(super) fn runs(points: &[[f64; 2]], from_s: f64, to_s: f64) -> Vec<Vec<[f64;
     out
 }
 
+/// How long a stretch of a line over the strip is thinned to one column,
+/// s, where the strip shows `span_s` over `along` pixels: at most half a
+/// pixel of it, so what a pixel shows is solid where the whole line's is.
+/// Half a second doubled as often as fits, so a window growing a little
+/// (Fit, while listening) keeps its columns.
+pub(crate) fn column_s(span_s: f64, along: f64) -> f64 {
+    let half_pixel = 0.5 * span_s / along.max(1.0);
+    0.5 * (half_pixel / 0.5).max(1.0).log2().floor().exp2()
+}
+
+/// The most readings a line is drawn through whole over a strip `along`
+/// pixels long: eight to a pixel.
+pub(crate) fn most_whole(along: f64) -> f64 {
+    along * 8.0
+}
+
+/// `points` (sorted by time) with no more of them than a strip can show:
+/// in each stretch of `column_s` seconds the first, the lowest, the
+/// highest and the last, each where it was read, so the line covers what
+/// it covered and one odd reading still shows. A gap ([`gap_before`]) or a
+/// reading missing is one with no value (NaN) in its place, as what is
+/// left is no longer evenly spaced ([`runs_thinned`]); one no longer than
+/// a column is too short to see and isn't kept.
+pub(crate) fn thinned(points: &[[f64; 2]], column_s: f64) -> Vec<[f64; 2]> {
+    let mut out = Vec::new();
+    // The points of the column so far that show, by where they are.
+    let mut column: Option<(i64, [usize; 4])> = None;
+    let close = |column: &mut Option<(i64, [usize; 4])>, out: &mut Vec<[f64; 2]>| {
+        if let Some((_, mut shown)) = column.take() {
+            shown.sort_unstable();
+            let mut before = None;
+            for i in shown {
+                if before.replace(i) != Some(i) {
+                    out.push(points[i]);
+                }
+            }
+        }
+    };
+    let (mut before, mut broken) = (f64::NEG_INFINITY, false);
+    for (i, p) in points.iter().enumerate() {
+        broken |= gap_before(points, i);
+        if !p[1].is_finite() {
+            broken = true;
+            continue;
+        }
+        if std::mem::take(&mut broken) && p[0] - before > column_s {
+            close(&mut column, &mut out);
+            if !out.is_empty() {
+                out.push([p[0], f64::NAN]);
+            }
+        }
+        before = p[0];
+        let at = (p[0] / column_s).floor() as i64;
+        if column.is_some_and(|(c, _)| c != at) {
+            close(&mut column, &mut out);
+        }
+        let (_, [_, low, high, last]) = column.get_or_insert((at, [i; 4]));
+        if p[1] < points[*low][1] {
+            *low = i;
+        }
+        if p[1] > points[*high][1] {
+            *high = i;
+        }
+        *last = i;
+    }
+    close(&mut column, &mut out);
+    out
+}
+
+/// [`runs`] of points already [`thinned`]: only one with no value breaks
+/// the line.
+pub(super) fn runs_thinned(points: &[[f64; 2]], from_s: f64, to_s: f64) -> Vec<Vec<[f64; 2]>> {
+    let lo = points.partition_point(|p| p[0] < from_s);
+    let hi = points.partition_point(|p| p[0] <= to_s);
+    points[lo..hi]
+        .split(|p| !p[1].is_finite())
+        .filter(|run| run.len() > 1)
+        .map(<[_]>::to_vec)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

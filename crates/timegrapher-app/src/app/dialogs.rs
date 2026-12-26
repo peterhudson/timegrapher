@@ -975,11 +975,9 @@ impl TimegrapherApp {
             started_utc: started,
             duration_s: files.iter().filter_map(|f| audio_length(f)).sum(),
         };
-        let Ok(Some(lib)) = &mut self.library else {
-            return Err("There is no Watches folder.".into());
-        };
-        let id = if a.new_watch {
-            let w = watch_of_take(a, &fill, &self.cal);
+        let new = a.new_watch.then(|| watch_of_take(a, &fill, &self.cal));
+        let lib = self.library_to_add_to()?;
+        let id = if let Some(w) = new {
             lib.add(&w)?;
             w.id
         } else {
@@ -1149,7 +1147,7 @@ impl TimegrapherApp {
         let name = take_name(to);
         let lead = self.kept_lead(k);
         let what = format!(
-            "{lead}Open Timegrapher stopped while \"{name}\" was recording into its folder: the take \
+            "{lead}The recording of \"{name}\" into its folder was cut off: the take \
              there holds all but its last few seconds. A copy with those seconds is \
              kept too, {}. Open the take, or delete the copy?",
             size_text(k.bytes),
@@ -1468,13 +1466,13 @@ fn setup_sheet_buttons(ui: &mut egui::Ui) -> (bool, bool) {
 
 /// The answer to Keep This Test?: `Some(Some(watch))` to keep it, in
 /// Unsorted when `watch` is `None`; `Some(None)` to throw it away.
-type TestKeepAnswer = Option<Option<Option<String>>>;
+pub(super) type TestKeepAnswer = Option<Option<Option<String>>>;
 
 /// Keep This Test?'s button row, as a dialog's (see
 /// theme::dialog_buttons), with a menu of `watches` on Keep in a Watch…:
 /// the default at the right, Throw Away at the far left. Sets `answer`,
 /// or `new` when New Watch… is picked.
-fn test_keep_buttons(
+pub(super) fn test_keep_buttons(
     ui: &mut egui::Ui,
     watches: &[(String, String)],
     answer: &mut TestKeepAnswer,
@@ -1502,21 +1500,23 @@ fn test_keep_buttons(
                      ran with; the watch's own apply to its next take.",
                 );
             egui::Popup::menu(&keep).show(|ui| {
-                for (id, name) in watches {
-                    if ui.button(name).clicked() {
-                        *answer = Some(Some(Some(id.clone())));
+                theme::long_menu(ui, |ui| {
+                    for (id, name) in watches {
+                        if ui.button(name).clicked() {
+                            *answer = Some(Some(Some(id.clone())));
+                        }
                     }
-                }
-                if !watches.is_empty() {
-                    ui.separator();
-                }
-                if ui
-                    .button("New Watch…")
-                    .on_hover_text("Add a watch, and keep the take in it when you add it")
-                    .clicked()
-                {
-                    *new = true;
-                }
+                    if !watches.is_empty() {
+                        ui.separator();
+                    }
+                    if ui
+                        .button("New Watch…")
+                        .on_hover_text("Add a watch, and keep the take in it when you add it")
+                        .clicked()
+                    {
+                        *new = true;
+                    }
+                });
             });
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 if ui

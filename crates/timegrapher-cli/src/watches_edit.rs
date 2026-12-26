@@ -65,7 +65,9 @@ pub enum Change {
     /// Move a take of the library (its folder, as `watches show` gives it)
     /// to another watch; a take in Unsorted is filed under the watch so.
     /// The take is read from then on with the watch's name, calibre, lift
-    /// angle and beat rate, as the app's move gives it.
+    /// angle and beat rate, as the app's move gives it. One begun with no
+    /// watch, and no wind of its own, takes its hours since the watch's
+    /// full wind.
     MoveTake {
         /// The take's folder, as `watches show` gives it.
         take: PathBuf,
@@ -189,7 +191,7 @@ fn absolute(p: &Path) -> PathBuf {
     std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
-fn user_calibres() -> Result<UserCalibres, String> {
+pub(crate) fn user_calibres() -> Result<UserCalibres, String> {
     match calibre_store::default_path() {
         Some(p) => UserCalibres::load(&p),
         None => Ok(UserCalibres::default()),
@@ -216,7 +218,7 @@ fn apply(w: &mut Watch, d: &Details) -> Result<(), String> {
         if name.trim().is_empty() {
             w.pick_calibre("", FromCalibre::default(), was);
         } else {
-            let c = take::calibre_named(name, &user_calibres()?).ok_or_else(|| {
+            let c = take::calibre_typed(name, &user_calibres()?)?.ok_or_else(|| {
                 format!(
                     "\"{}\" is not in the calibre table: `timegrapher calibres --search` finds \
                      its name there",

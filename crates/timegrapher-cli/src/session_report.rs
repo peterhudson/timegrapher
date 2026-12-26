@@ -465,7 +465,7 @@ fn readings_table(sn: &Session) -> String {
             let _ = write!(
                 s,
                 r#"<tr><th>{}</th><td{run}>{}</td><td colspan="10">{}</td><td class="num">{}</td><td class="file">{}{clock}</td></tr>"#,
-                r.position.label_in(sn.names),
+                r.name_in(sn.names),
                 wind(r),
                 esc(&timegrapher_core::session::no_regular_beat_in(m, r.bph_set)),
                 length_text(m.measured_s()),
@@ -476,7 +476,7 @@ fn readings_table(sn: &Session) -> String {
         let _ = write!(
             s,
             r#"<tr><th>{}</th><td{run}>{}</td>{}<td class="num">{}</td>{}<td class="num">{} / {}</td>{}<td class="num">{}</td><td class="num">{}</td><td class="num">{} to {}</td><td class="num">{}</td><td class="num">{}%</td><td class="num">{}</td><td class="file">{}{clock}</td></tr>"#,
-            r.position.label_in(sn.names),
+            r.name_in(sn.names),
             wind(r),
             cell(signed(m.rate_s_per_day, 1)),
             signed(m.rate_window_median_s_per_day, 1),
@@ -536,7 +536,7 @@ fn reference_table(sn: &Session) -> String {
         let _ = write!(
             s,
             r#"<tr><th>{}</th><td class="num">{} <span class="sub">{}</span><br>/ {} <span class="sub">{}</span></td><td class="num">{}</td><td class="num">{} / {}</td><td class="num">{}</td><td class="num">{} / {}</td><td class="num">{}</td><td>{}</td><td class="file">{}</td></tr>"#,
-            r.position.label_in(sn.names),
+            r.name_in(sn.names),
             signed(m.rate_s_per_day, 1),
             basis,
             signed(f.rate_s_per_day, 1),
@@ -600,7 +600,7 @@ fn cycles_table(sn: &Session) -> String {
         let _ = write!(
             s,
             r#"<tr><th>{}</th><td>{}</td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td>{}</td><td class="file">{}</td></tr>"#,
-            r.position.label_in(sn.names),
+            r.name_in(sn.names),
             c.series,
             fixed_text(c.period_s, 2),
             c.size_text(),
@@ -640,7 +640,7 @@ fn states_lines(sn: &Session) -> String {
         let _ = write!(
             s,
             r#"<p class="states"><b>{}</b> {}; {}. <span class="file">{}</span></p>"#,
-            r.position.label_in(sn.names),
+            r.name_in(sn.names),
             esc(&line),
             esc(&twostate::describe(&m.rate_states, "rate")),
             esc(&r.label)
@@ -667,7 +667,7 @@ fn shape_table(sn: &Session) -> String {
                 s,
                 r#"<tr><th>{}</th><td>{side}</td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td class="num">{}%</td><td class="num">{} / {}</td></tr>"#,
                 if k == 0 {
-                    r.position.label_in(sn.names)
+                    r.name_in(sn.names)
                 } else {
                     String::new()
                 },
@@ -713,13 +713,15 @@ pub fn html(sn: &Session) -> String {
         (None, None) => "Test session".to_string(),
     };
     let mut body = facts_table(sn);
-    if let Some(n) = sn.report.test_note {
+    if let Some(n) = &sn.report.test_note {
         let _ = write!(body, "<p>{}</p>", esc(n));
     }
     body.push_str(&findings_list(sn));
     body.push_str(&readings_section(sn));
-    body.push_str("<h2>Characteristic values</h2>");
-    body.push_str(&indices_table(&sn.report, sn.names));
+    if !sn.report.states.is_empty() {
+        body.push_str("<h2>Characteristic values</h2>");
+        body.push_str(&indices_table(&sn.report, sn.names));
+    }
     if let Some(n) = sn.report.six_note {
         let _ = write!(body, r#"<p class="note">{}</p>"#, esc(n));
     }
@@ -814,6 +816,9 @@ fn readings_section(sn: &Session) -> String {
     let mut body = String::new();
     body.push_str("<h2>Readings</h2>");
     body.push_str(&readings_table(sn));
+    for l in crate::session_cmd::coaxial_notes(sn) {
+        let _ = write!(body, r#"<p class="note">{}</p>"#, esc(&l));
+    }
     if let Some(n) = sn.report.run_note {
         let _ = write!(body, r#"<p class="note">{}</p>"#, esc(n));
     }
@@ -1118,6 +1123,7 @@ mod tests {
             bph_set: Some(28800),
             bph_set_from: None,
             run: None,
+            complication: None,
             label: format!("{}.wav", position.code()),
             position,
             wind_h: None,

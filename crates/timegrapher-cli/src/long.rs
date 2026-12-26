@@ -109,7 +109,7 @@ pub(crate) struct ResolvedTrain {
     escape_teeth: Option<u32>,
 }
 
-/// A calibre as the catalogue gives it ([`take::calibre_named`]).
+/// A calibre as the catalogue gives it ([`take::Calibre`]).
 pub(crate) type ResolvedCalibre = take::Calibre;
 
 impl ResolvedTrain {
@@ -141,7 +141,7 @@ impl Train<'_> {
                     calibre: Some(name),
                     escape_teeth: self.escape_teeth,
                 }
-                .resolve_label_with(&user)?
+                .resolve_label_with(&user)
             }
         };
         Ok(resolved.with_escape_teeth(self.escape_teeth.or(m.escape_teeth)))
@@ -166,31 +166,29 @@ impl Train<'_> {
         self.resolve_with(&user)
     }
 
-    /// Manifest names that are unknown remain descriptive labels.
-    pub(crate) fn resolve_label_with(&self, user: &UserCalibres) -> Result<ResolvedTrain, String> {
-        if self
+    /// The calibre a session or watch file names: a name that is unknown remains a
+    /// descriptive label, and one several calibres share is read as the
+    /// app reads it, with a note.
+    pub(crate) fn resolve_label_with(&self, user: &UserCalibres) -> ResolvedTrain {
+        let calibre = self
             .calibre
-            .and_then(|name| take::calibre_named(name, user))
-            .is_none()
-        {
-            return Train {
-                calibre: None,
-                escape_teeth: self.escape_teeth,
-            }
-            .resolve_with(user);
-        }
-        self.resolve_with(user)
-    }
-
-    pub(crate) fn resolve_with(&self, user: &UserCalibres) -> Result<ResolvedTrain, String> {
-        let calibre = self.calibre.map(|name| {
-            take::calibre_named(name, user).ok_or_else(|| format!(
-                "--calibre '{name}' is not in the catalogue; use `timegrapher calibres --search \"{name}\"`"
-            ))
-        }).transpose()?;
+            .and_then(|name| take::calibre_named(name, user));
         if let (Some(name), Some(c)) = (self.calibre, calibre.as_ref()) {
             note_also_named(name, &c.name);
         }
+        ResolvedTrain {
+            calibre,
+            escape_teeth: self.escape_teeth,
+        }
+    }
+
+    /// The calibre typed for `--calibre` ([`take::calibre_typed`]).
+    pub(crate) fn resolve_with(&self, user: &UserCalibres) -> Result<ResolvedTrain, String> {
+        let calibre = self.calibre.map(|name| {
+            take::calibre_typed(name, user)?.ok_or_else(|| format!(
+                "--calibre '{name}' is not in the catalogue; use `timegrapher calibres --search \"{name}\"`"
+            ))
+        }).transpose()?;
         Ok(ResolvedTrain {
             calibre,
             escape_teeth: self.escape_teeth,
@@ -198,10 +196,10 @@ impl Train<'_> {
     }
 }
 
-/// Say, once a run, which calibre a short name several in the table share
-/// was read as, and the others it names (core's words, #1878); nothing
+/// Say, once a run, which calibre a file's short name several in
+/// the table share was read as, and the others it names (core's words, #1878); nothing
 /// when the user's own calibre of that name was taken.
-pub(crate) fn note_also_named(name: &str, taken: &str) {
+fn note_also_named(name: &str, taken: &str) {
     static SAID: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     use timegrapher_core::calibres;
     if calibres::find(name).is_some_and(|c| c.calibre == taken) {
@@ -369,8 +367,9 @@ pub(crate) struct Read {
     pub breaks: Vec<timegrapher_core::breaks::Break>,
     /// Why the breaks are not all the take's own list's, when they are not.
     pub unlisted: Option<timegrapher_core::breaks::Unlisted>,
-    /// [`joined::positions_caveat`] of the take's session file.
-    pub positions: Option<timegrapher_core::measure::Caveat>,
+    /// [`joined::positions_caveat`] of the take's session file, and that
+    /// its positions after an hour that is gone are left out.
+    pub positions: Vec<timegrapher_core::measure::Caveat>,
     /// [`joined::pauses_unseen`] of a take read in stretches: read whole,
     /// the reading counts them itself.
     pub pauses_unseen: Option<timegrapher_core::measure::Caveat>,
@@ -654,7 +653,9 @@ fn read_with(
     });
     let whole = [(0.0, log.duration_s)];
     let (log, breaks, masked, time_out, unread_s) =
-        match heard_of(trend.as_ref(), &whole, log.duration_s) {
+        match heard_of(trend.as_ref(), &whole, log.duration_s, || {
+            longrun::whole_reading(&log, fit, &breaks).watch_heard
+        }) {
             Some(heard) => {
                 let r = timegrapher_core::heard_read::heard_read::<()>(
                     log,
@@ -683,7 +684,7 @@ fn read_with(
         clock,
         breaks,
         unlisted,
-        positions: None,
+        positions: Vec::new(),
         pauses_unseen: None,
         masked,
         stretches: None,
@@ -696,12 +697,15 @@ fn read_with(
 
 /// What tells which stretches a watch is heard in, from `trend`, the
 /// readings and what they were read at, for a take ending at `end_s` read
-/// in `spans`; none where they are to be read whole
-/// ([`HeardAt::whole_if_none`]).
+/// in `spans`; none where they are to be read whole: nothing heard
+/// ([`HeardAt::whole_if_none`]), or no more than chance gives
+/// ([`timegrapher_core::heard_read::Heard::by_chance`]) in a take that reads
+/// as no watch (`watch_in_whole`).
 fn heard_of<'a>(
     trend: Option<&'a (HeardAt, Vec<timegrapher_core::live::TrendReading>)>,
     spans: &[(f64, f64)],
     end_s: f64,
+    watch_in_whole: impl FnOnce() -> bool,
 ) -> Option<timegrapher_core::heard_read::Heard<'a>> {
     let (at, trend) = trend?;
     let heard = timegrapher_core::heard_read::Heard {
@@ -709,8 +713,11 @@ fn heard_of<'a>(
         average_s: at.average_s,
         end_s,
     };
-    let none = || heard.within(spans).is_empty();
-    (!(at.whole_if_none && none())).then_some(heard)
+    let whole = match heard.within(spans).is_empty() {
+        true => at.whole_if_none,
+        false => heard.by_chance(spans) && !watch_in_whole(),
+    };
+    (!whole).then_some(heard)
 }
 
 /// The wheels the session file `m` names, to name components after.
@@ -817,7 +824,9 @@ fn read_take(
     // joined end to end on the clock.
     let whole = [(0.0, log.duration_s)];
     let spans = stretches.as_ref().map_or(&whole[..], |s| &s.read);
-    let heard = heard_of(trend.as_ref(), spans, log.duration_s);
+    let heard = heard_of(trend.as_ref(), spans, log.duration_s, || {
+        longrun::whole_reading(&log, fit, &ctx.breaks).watch_heard
+    });
     let length_s = log.duration_s;
     let read = timegrapher_core::heard_read::heard_read(
         log,
@@ -831,7 +840,12 @@ fn read_take(
         .runs
         .as_deref()
         .and_then(|spans| joined::pauses_unseen(spans, &read.on_take, fit));
+    let lock_rate = (read.before_join.as_ref()).and_then(timegrapher_core::analysis::lock_rate_of);
     let (log, breaks, masked, stretches) = (read.log, read.breaks, read.masked, read.runs);
+    // Read whole, its sound after the hour that is gone is read too.
+    let gone = m.placed_to_s.filter(|_| stretches.is_some());
+    let gone = gone.map(|_| timegrapher_core::measure::Caveat::SoundGone);
+    let positions = joined::positions_caveat(&m).into_iter().chain(gone);
     let name = files.first().cloned().unwrap_or_else(|| base.clone());
     let wheels = wheels_of(&m);
     let alone = files.first().filter(|_| alone).map(PathBuf::as_path);
@@ -851,14 +865,14 @@ fn read_take(
         clock,
         breaks,
         unlisted: ctx.unlisted,
-        positions: joined::positions_caveat(&m),
+        positions: positions.collect(),
         pauses_unseen,
         masked,
         stretches,
         wind_h,
         time_out: read.time_out,
         unread_s: read.unread_s,
-        lock_rate: read.lock_rate,
+        lock_rate,
     })
 }
 
@@ -1022,7 +1036,7 @@ pub(crate) fn add_caveats(
     caveats: &mut Vec<timegrapher_core::measure::Caveat>,
     cfg: &StreamConfig,
     unlisted: Option<timegrapher_core::breaks::Unlisted>,
-    positions: Option<timegrapher_core::measure::Caveat>,
+    positions: Vec<timegrapher_core::measure::Caveat>,
     pauses_unseen: Option<timegrapher_core::measure::Caveat>,
 ) {
     use timegrapher_core::measure::{add, Caveat};
@@ -1101,7 +1115,7 @@ fn write_html(
 }
 
 /// The `clock_sources_disagree`, `breaks_unlisted`, `pauses_unseen`, `sides_by_count`,
-/// `beat_error_as_size` and `positions` caveats in core's short words
+/// `beat_error_as_size`, `positions` and `sound_gone` caveats in core's short words
 /// ([`timegrapher_core::measure::Caveat::short`]), each with its label.
 pub(crate) fn caveat_lines(
     caveats: &[timegrapher_core::measure::Caveat],
@@ -1117,6 +1131,7 @@ pub(crate) fn caveat_lines(
                 Caveat::SidesByCount { .. } => "Sides",
                 Caveat::BeatErrorAsSize => "Conditions",
                 Caveat::Positions { .. } => "Positions",
+                Caveat::SoundGone => "Positions",
                 _ => return None,
             };
             // None of their words use the lift angle or the beats found.

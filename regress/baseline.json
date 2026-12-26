@@ -630,7 +630,7 @@
         "amplitude_deg": 285.9844505793711,
         "beat_error_unlock_ms": 0.21039519457072398,
         "beat_error_ms": 0.41631991643647637,
-        "beats": 13933,
+        "beats": 14029,
         "provenance": {
           "schema": "timegrapher.regress-entry-provenance/1",
           "software": {
@@ -757,7 +757,7 @@
         "amplitude_deg": 281.77587518273816,
         "beat_error_unlock_ms": 0.23758285830792342,
         "beat_error_ms": 0.4820378071796365,
-        "beats": 4551,
+        "beats": 4569,
         "provenance": {
           "schema": "timegrapher.regress-entry-provenance/1",
           "software": {

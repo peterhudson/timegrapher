@@ -474,7 +474,7 @@ fn a_joined_lock_is_judged_on_the_cards_own_clock() {
             let (none, masked) = (Vec::new(), Vec::new());
             let r = heard_read(log.clone(), none, masked, Some(&runs), None, clock.as_ref());
             let cfg = crate::longterm::LongConfig {
-                lock_rate: r.lock_rate,
+                lock_rate: (r.before_join.as_ref()).and_then(crate::analysis::lock_rate_of),
                 ..Default::default()
             };
             let of =

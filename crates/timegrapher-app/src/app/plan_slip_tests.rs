@@ -122,6 +122,9 @@ fn a_crash_after_a_slip_leaves_the_visit_out() {
     let rec = b.app.bench.session.recorder.as_mut().unwrap();
     rec.flush().unwrap();
     let kept = rec.dir().to_path_buf();
+    // A save copies that file, and writes none of its own over it.
+    let files = b.app.results_files().unwrap();
+    assert!(files.iter().all(|(n, _)| *n != core_reserve::FILE));
     let app = opened_after_a_crash(&kept, &b.base.join("crashed"));
     assert_eq!(app.reserve_visits(), Some(&visits[..]));
     let t = app.bench.test.reserve.as_ref().unwrap();
@@ -1572,6 +1575,9 @@ fn a_change_to_the_last_take_that_cant_be_saved_stops_the_plan() {
     assert!(run.stopped.is_some() && run.steps[1].began.is_none());
     assert_eq!(b.app.bench.take.lift_deg, lift);
     assert!(b.app.metadata_unsaved(), "still there to save");
+    // A save that works then puts that right.
+    b.app.done_msg("Saved it".into());
+    assert_eq!(b.app.message, Some(("Saved it".into(), false)));
 }
 
 /// #3915: a save still being written as the plan looks again is no save that

@@ -1,6 +1,5 @@
 //! Stand controllers: the USB serial boards that drive a stand's servos
-//! (the URT-2 on the reference stand, #3030), listed and opened at the
-//! servo bus rate. With `OTG_SIM_STAND` set, simulated controllers are
+//! (#3030), listed and opened at the servo bus rate. With `OTG_SIM_STAND` set, simulated controllers are
 //! listed too, so stand screens and tests run without hardware. With
 //! `OTG_STAND_NO_USB` set, real USB boards are left out of the list, so a
 //! test on a computer with a stand plugged in (the CI workstation) sees

@@ -1,5 +1,6 @@
 //! The app opens the microphone it kept, never one whose name only holds
-//! that one's (#4099). One test, because it sets `ALSA_CONFIG_PATH` for
+//! that one's (#4099), and a name two inputs share opens neither
+//! (#4175). One test, because it sets `ALSA_CONFIG_PATH` for
 //! the whole process: ALSA then has this test's inputs alone.
 #![cfg(target_os = "linux")]
 
@@ -28,5 +29,20 @@ fn an_unplugged_input_does_not_open_another_whose_name_starts_with_its() {
     // A name typed on the command line may still be a part of one.
     let typed = capture::find(Some("bench1")).unwrap().1;
     assert_eq!(typed.id, "alsa:bench10");
+
+    // The whole name of two inputs is refused, as a part of it is; their
+    // ids open them (#4175).
+    let twin = |id: &str| input(id).replace(&format!("\"{id}\""), "\"USB PnP Sound Device\"");
+    std::fs::write(&conf, twin("mica") + &twin("micb")).unwrap();
+    let find = |query: &str| capture::find(Some(query)).map(|f| f.1.id);
+    for query in ["USB PnP Sound Device", "PnP"] {
+        assert_eq!(
+            find(query).unwrap_err(),
+            format!("'{query}' matches several inputs: alsa:mica, alsa:micb; give the whole id")
+        );
+    }
+    assert_eq!(find("micb").as_deref(), Ok("alsa:micb"));
+    std::fs::write(&conf, twin("mica")).unwrap();
+    assert_eq!(find("usb pnp sound device").as_deref(), Ok("alsa:mica"));
     let _ = std::fs::remove_file(&conf);
 }

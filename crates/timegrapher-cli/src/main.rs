@@ -355,7 +355,8 @@ enum Command {
         /// The movement, to name periodic components after its wheels and
         /// take its lift angle from the table (e.g. "ETA 2824-2", "Rolex
         /// 3235"; a name not in the catalogue is an error that points to
-        /// `timegrapher calibres --search`).
+        /// `timegrapher calibres --search`, and one several calibres share
+        /// is an error that lists them).
         #[arg(long)]
         calibre: Option<String>,
         /// Escape wheel teeth, used to name periodic components (default:
@@ -405,7 +406,8 @@ enum Command {
         /// The movement, to name periodic components after its wheels and
         /// take its lift angle from the table (e.g. "ETA 2824-2", "Rolex
         /// 3235"; a name not in the catalogue is an error that points to
-        /// `timegrapher calibres --search`).
+        /// `timegrapher calibres --search`, and one several calibres share
+        /// is an error that lists them).
         #[arg(long)]
         calibre: Option<String>,
         /// Escape wheel teeth, used to name periodic components (default:
@@ -617,12 +619,14 @@ enum Command {
         file: Option<PathBuf>,
         /// The watch, in the owner's words (for a new session file).
         /// Without a FOLDER, a watch in the app's library: its calibre,
-        /// beat rate and lift angle fill in those not given.
+        /// beat rate and lift angle fill in those not given, the
+        /// calibre's own as they are now where it has them.
         #[arg(long)]
         watch: Option<String>,
         /// The movement, from the calibre table: gives bph and lift when
         /// they are not given (a name not in the catalogue is an error
-        /// that points to `timegrapher calibres --search`).
+        /// that points to `timegrapher calibres --search`, and one several
+        /// calibres share is an error that lists them).
         #[arg(long)]
         calibre: Option<String>,
         /// Beat rate in beats per hour (guessed if omitted).
@@ -680,7 +684,7 @@ enum Command {
         #[arg(long, value_parser = parse_lift)]
         lift: Option<f64>,
         /// The movement (e.g. "ETA 2824-2", "Rolex 3235"; an unknown name
-        /// lists the known ones): its beat rate, lift angle and wheels
+        /// lists the known ones, and one several share lists those): its beat rate, lift angle and wheels
         /// where --bph, --lift and the session file give none.
         #[arg(long)]
         calibre: Option<String>,
@@ -1992,6 +1996,7 @@ fn take_lines(t: &serde_json::Value) -> Vec<String> {
         "Take         {} lists this file; `timegrapher session` reads it:",
         t["session_file"].as_str().unwrap_or("")
     )];
+    use timegrapher_core::complication;
     for r in t["readings"].as_array().into_iter().flatten() {
         let m = &r["measurement"];
         let at = |k: &str| m[k].as_f64().map_or("-".into(), |x| fixed_text(x, 0));
@@ -2000,7 +2005,10 @@ fn take_lines(t: &serde_json::Value) -> Vec<String> {
             Some(run) => run.to_string(),
             None => format!("from {} to {} s", at("start_s"), at("end_s")),
         };
-        let position = position_label(&r["position"]);
+        let position = complication::named(
+            position_label(&r["position"]),
+            complication::Stretch::from_saved(r["complication"].as_str()),
+        );
         lines.push(format!("             {position} {over}: {said}"));
     }
     for l in t["left_out"].as_array().into_iter().flatten() {
@@ -2068,7 +2076,7 @@ fn run_devices(json: bool) -> Result<(), String> {
         if key != d.id {
             println!("    kept as {key}");
         } else if !kept_mic_sure(&devs, &key, &[]) {
-            println!("    kept by a name another input shares");
+            println!("    kept by a name another input may take");
         }
         for c in &d.supported {
             let rate = if c.min_sample_rate == c.max_sample_rate {
@@ -2127,7 +2135,7 @@ fn run_usb_agc(json: bool, set: Option<bool>) -> Result<(), String> {
         return Ok(());
     }
     #[allow(unreachable_code)]
-    let found = timegrapher_core::mixer::usb_agc(set)?;
+    let found = timegrapher_core::mixer::usb_agc(None, set)?;
     if json {
         return output::print(
             "usb_agc",

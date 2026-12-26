@@ -269,6 +269,26 @@ fn hear_silence(
     }
 }
 
+/// Every step's take counts its hours from the wind Start Plan set, though
+/// the watch's own is set elsewhere while the plan runs (#4187).
+#[test]
+fn a_plans_steps_keep_its_wind_when_the_watch_is_wound_elsewhere() {
+    let mut b = bench("wound-elsewhere", &[four_steps()]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the first test began", |a| a.guided_running());
+    let mut w = b.app.open_watch().unwrap().watch.clone();
+    w.full_wind = Some("2026-12-10T10:00:00.000Z".into());
+    let Ok(Some(lib)) = &mut b.app.library else {
+        panic!("a library");
+    };
+    lib.update(&w).unwrap();
+    assert_eq!(b.app.wound_unix(), Some(T0 + H));
+    assert_eq!(b.app.take_wound(), Some(T0));
+    b.end_test(0, T0 + 600.0);
+    b.until(T0 + 600.0, "the poise test began", |a| a.guided_running());
+    assert_eq!(b.app.take_wound(), Some(T0), "the next step's");
+}
+
 /// The headless run (#3062 spec, "Tests asked for"; A4's row in the plan):
 /// each step in turn, each its own take naming the run and the step, the
 /// stand turning the watch for each, the hold listening only once the
@@ -457,6 +477,7 @@ pub(in crate::app) fn full_wind(began: f64) -> guided::FullWind {
         beat_error_source: None,
         ses: timegrapher_core::session::FigureSes::NONE,
         stand_notes: Vec::new(),
+        masked: Vec::new(),
     };
     guided::FullWind {
         format: guided::RESULTS_FORMAT.into(),
@@ -772,6 +793,92 @@ fn held_full_kept(tag: &str, full_began: f64) -> Bench {
     b
 }
 
+/// A plan waiting for its next step has nothing open, and its station's
+/// Stand menu stays greyed, saying why, until the plan is stopped (#4219).
+#[test]
+fn the_stand_menu_stays_greyed_while_a_plan_waits() {
+    let mut b = held_full_kept("stand-menu", T0 + 12.0 * H);
+    b.app.plan_tick_at(T0 + 13.0 * H);
+    CLOCK.with(|c| c.set(Some(T0 + 13.0 * H)));
+    assert!(
+        b.app.bench_stands().is_empty(),
+        "nothing has the stand open"
+    );
+    let why = b.app.stand_pick_refused(0).expect("greyed");
+    assert!(why.contains("stop the test or plan"), "{why}");
+    b.app.stop_plan_at(T0 + 14.0 * H);
+    assert_eq!(b.app.stand_pick_refused(0), None);
+}
+
+/// The Microphone menu is greyed too while a plan waits for its next step,
+/// saying why: the step would listen to the microphone picked, another
+/// watch's maybe. It opens again once the plan is stopped (#4241).
+#[test]
+fn the_microphone_menu_stays_greyed_while_a_plan_waits() {
+    let mut b = held_full_kept("mic-menu", T0 + 12.0 * H);
+    b.app.plan_tick_at(T0 + 13.0 * H);
+    CLOCK.with(|c| c.set(Some(T0 + 13.0 * H)));
+    assert!(!b.app.running(), "between its steps");
+    // All that shows with the pointer resting on the menu, then pressing it.
+    let pressed = |app: &mut TimegrapherApp| {
+        let ctx = crate::app::tests::themed();
+        ctx.style_mut(|s| {
+            s.interaction.tooltip_delay = 0.0;
+            s.interaction.show_tooltips_only_when_still = false;
+        });
+        let mut at = egui::Pos2::ZERO;
+        let mut text = String::new();
+        for frame in 0..8 {
+            let mut input = crate::app::tests::screen();
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            input.events = match frame {
+                0 => vec![],
+                4 => vec![button(true)],
+                5 => vec![button(false)],
+                _ => vec![egui::Event::PointerMoved(at)],
+            };
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    app.station_menu(ui, 300.0, true, 0);
+                    at = ui.min_rect().left_top() + egui::vec2(40.0, 10.0);
+                });
+            });
+            text += &crate::app::tests::painted_text(&out);
+        }
+        text
+    };
+    let text = pressed(&mut b.app);
+    assert!(text.contains("stop the test or plan"), "{text}");
+    assert!(!text.contains("Rescan"), "{text}");
+    b.app.stop_plan_at(T0 + 14.0 * H);
+    let text = pressed(&mut b.app);
+    assert!(text.contains("Rescan"), "{text}");
+}
+
+/// A test's last position can't be measured again while a plan waits for
+/// its next step: hours on, it would count as the full wind figure. It can
+/// once the plan is stopped (#4246).
+#[test]
+fn a_position_is_not_measured_again_while_a_plan_waits() {
+    let mut b = held_full_kept("again", T0 + 12.0 * H);
+    b.app.plan_tick_at(T0 + 13.0 * H);
+    CLOCK.with(|c| c.set(Some(T0 + 13.0 * H)));
+    let whole = guided::tests::whole(guided::Test::new(), Some(3.0), None);
+    b.app.bench.test.guided = Some(whole);
+    let again = |app: &mut TimegrapherApp| {
+        app.guided_tick(&egui::Context::default());
+        app.bench.test.guided.as_ref().unwrap().last_again()
+    };
+    assert_eq!(again(&mut b.app), None);
+    b.app.stop_plan_at(T0 + 14.0 * H);
+    assert_eq!(again(&mut b.app), Some(5));
+}
+
 /// The 24 h step records 24.0 h since the run's wind, not the 12 since
 /// its pair began (Norm 175 Q5, Norm 190 on #3095).
 #[test]
@@ -784,6 +891,44 @@ fn a_24_h_step_records_hours_since_the_runs_wind() {
         Some(T0 + 12.0 * H)
     );
     assert_eq!(test.wind_h(), Some(24.0));
+}
+
+/// A 24 h step runs against its full-wind test as that take is read now: a
+/// lift angle put right in it while the plan waited (#4224).
+#[test]
+fn a_24_h_step_runs_against_its_full_wind_test_as_read_now() {
+    use crate::app::results_again::tests::{finished, session};
+    let mut b = held_full_kept("lift-right", T0 + 12.0 * H);
+    let take = b.run().steps[1].take.clone().unwrap();
+    let dir = b.watch_dir.join(library::TAKES).join(take);
+    let made = b.base.join("made");
+    let full = guided::FullWind {
+        began_unix: T0 + 12.0 * H,
+        ..finished(&made)
+    };
+    // The take the plan made is silence: this test's sound, still its take.
+    let file = dir.join(MANIFEST);
+    let text = std::fs::read_to_string(&file).unwrap();
+    let plan = &text[text.find("[plan_run]").expect("the plan's mark")..];
+    for f in std::fs::read_dir(&dir).unwrap().flatten() {
+        std::fs::remove_file(f.path()).unwrap();
+    }
+    let sound = "take_part01-001.wav";
+    std::fs::copy(made.join(sound), dir.join(sound)).unwrap();
+    std::fs::write(&file, session(53.0, &["DU", "DD"]) + plan).unwrap();
+    std::fs::write(dir.join(guided::RESULTS_FILE), full.to_json()).unwrap();
+    let against = |a: &TimegrapherApp| {
+        let t = a.bench.test.guided.as_ref()?;
+        Some(t.full.as_ref()?.0.clone())
+    };
+    b.app.plan_tick_at(T0 + 24.0 * H);
+    b.until(T0 + 24.0 * H, "the 24 h test began", |a| a.guided_running());
+    b.until_within(T0 + 24.0 * H, "its full wind test was read", 300, |a| {
+        a.bench.test.compare_take.is_none()
+            && against(a).is_some_and(|f| f.lift_angle_deg == Some(53.0))
+    });
+    let now = against(&b.app).unwrap();
+    assert!(now.positions[0].amplitude_deg > full.positions[0].amplitude_deg);
 }
 
 /// A full-wind test begun before the run's wind is never the 24 h step's
@@ -4390,6 +4535,10 @@ fn a_step_whose_take_cant_be_saved_stops_the_plan() {
         assert_eq!(rows.stopped_why.as_deref(), Some(&*why), "{tag}");
         assert_eq!(rows.rows[0].mark, None, "{tag}: never a tick");
         assert!(b.app.take_lags(), "{tag}: still on the Bench");
+        // A save that works then puts that right.
+        assert_eq!(b.app.message.as_ref().unwrap().0, why, "{tag}");
+        b.app.done_msg("Saved it".into());
+        assert_eq!(b.app.message, Some(("Saved it".into(), false)), "{tag}");
     }
 }
 
@@ -4409,6 +4558,10 @@ fn an_input_lost_part_way_through_a_test_stops_the_plan() {
     let said = stopped_after_first(&mut b, T0 + 6.0);
     assert!(said.starts_with(INPUT_WENT), "{said}");
     assert!(said.contains("microphone unplugged"), "{said}");
+    // Its test read again from the saved take is said under why (#4158).
+    let read = crate::app::test_read::SAVED_READ_DONE;
+    b.app.done_msg(read.into());
+    assert_eq!(b.app.message, Some((format!("{said}\n{read}"), true)));
 }
 
 /// A Cycle in one position, a vertical, counts each stretch there as a
@@ -4843,7 +4996,7 @@ fn a_quit_called_off_doesnt_close_the_app_later() {
 #[test]
 fn quitting_closes_though_the_plans_stop_cant_be_written() {
     let mut b = waiting_a_day("quit-unwritten");
-    std::fs::rename(&b.watch_dir, b.base.join("unplugged")).unwrap();
+    timegrapher_core::recorder::rename_settled(&b.watch_dir, &b.base.join("unplugged")).unwrap();
     let cancel = [egui::ViewportCommand::CancelClose];
     assert_eq!(quit_frame(&mut b.app, true, "").0, cancel);
     b.app.stop_plan();
@@ -5083,6 +5236,33 @@ fn a_plan_goes_on_with_no_frames(tag: &str, behind: bool) {
     assert!(b.run().steps[0].take.is_some(), "its take kept");
 }
 
+/// The microphone unplugged as a plan's Positions Test ends whole: every
+/// position is measured, so the step ends with its take and the plan goes
+/// on (#4138).
+#[test]
+fn an_input_lost_as_a_test_ends_whole_leaves_the_plan_on() {
+    let mut b = bench("lost-whole", &[four_steps()]);
+    b.timings(2.0, 10.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the test began", |a| a.guided_running());
+    let over = hear_no_frames(&mut b, 300, |b| {
+        let whole = (b.app.bench.test.guided.as_ref()).is_some_and(|t| t.ended_whole());
+        if whole {
+            b.app.bench.recording.input_fault = Some("microphone unplugged".into());
+        }
+        whole && !b.app.running()
+    });
+    assert!(over, "the test never ended whole");
+    let began = std::time::Instant::now();
+    while b.run().stopped.is_none() && b.run().steps[0].take.is_none() {
+        assert!(began.elapsed().as_secs() < 60, "its take was never kept");
+        b.app.pump_bench(0);
+        std::thread::sleep(std::time::Duration::from_millis(3));
+    }
+    assert_eq!(b.run().stopped, None);
+    assert!(b.run().steps[0].take.is_some());
+}
+
 /// Another station's tab is on show (#3481).
 #[test]
 fn a_plan_behind_another_tab_ends_its_steps() {
@@ -5231,6 +5411,7 @@ fn a_cycles_kept_visits_read_as_its_run_on_no_clock() {
     b.app.bench.recording.clock = Some(clockstore::DeviceClock {
         device: "syn".into(),
         id: None,
+        port: None,
         ppm: 50.0,
         ppm_sd: None,
         span_s: 600.0,
@@ -5472,6 +5653,10 @@ fn the_pane_says_why_a_plan_stopped_with_the_disk_full() {
     assert!(message.starts_with(&said), "{message}");
     let unnoted = "\nCouldn't note that the plan stopped: ";
     assert!(message.contains(unnoted), "{message}");
+    // The take's save is said under both.
+    b.app.done_msg("Saved it".into());
+    let after = b.app.message.clone().unwrap().0;
+    assert_eq!(after, format!("{message}\nSaved it"));
 
     let mut b = bench("why-note", &[four_steps()]);
     b.app.start_plan_at(T0);

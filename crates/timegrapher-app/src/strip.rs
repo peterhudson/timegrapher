@@ -27,13 +27,15 @@ mod axis;
 mod dots;
 #[cfg(test)]
 mod dots_tests;
-mod lines;
+pub(crate) mod lines;
 #[cfg(test)]
 use lines::joined;
 #[cfg(test)]
 mod guide_tests;
 #[cfg(test)]
 mod key_tests;
+#[cfg(test)]
+mod long_tests;
 #[cfg(test)]
 mod overlay_tests;
 #[cfg(test)]
@@ -74,6 +76,20 @@ pub struct StripView {
 
 /// The most beats drawn to a point along the strip.
 const MAX_BEATS_PER_PX: f32 = 48.0;
+
+/// How long what is drawn along the strip's `along` pixels stands while
+/// listening, s, though the paper goes on: until it has moved a quarter of
+/// one, too little to see. A strip two days long moves so far in a
+/// minute, and working all of it out for every frame left the window well
+/// behind the mouse (#3494). None where that is under a second.
+pub(crate) fn stands_s(span_s: f64, along: f64) -> f64 {
+    let s = 0.25 * span_s / along.max(1.0);
+    if s < 1.0 {
+        0.0
+    } else {
+        s
+    }
+}
 
 impl StripView {
     pub const MIN_HALF_WIDTH_MS: f64 = 0.1;
@@ -307,6 +323,9 @@ pub struct Extras<'a> {
     /// time axis lines up with the charts' below it.
     pub gutter: f32,
     pub overlays: &'a [Overlay],
+    /// The overlays' points are thinned to what the strip can show
+    /// ([`lines::thinned`]).
+    pub thinned: bool,
     /// Stretches of the session in one position to mark: start, end and
     /// the position's name. Empty while the watch stayed put.
     pub bands: &'a [(f64, f64, &'a str)],
@@ -354,6 +373,11 @@ pub struct Extras<'a> {
     /// ([`timegrapher_core::live::LiveAnalyzer::beats_gen`]): the dots
     /// drawn from them stand only while it does (#1857).
     pub beats_gen: Option<u64>,
+    /// While listening, a number that changes when beats already on the
+    /// strip are read again ([`timegrapher_core::live::LiveAnalyzer::past_gen`]):
+    /// the dots placed stand while it stays and the paper hasn't moved
+    /// too far for them ([`stands_s`], #3494).
+    pub past_gen: Option<u64>,
     /// The take on this computer's clock, when Time of Day is on: each of
     /// the time axis's labels has the time of day under it, and the
     /// cursor's has it beside it.
@@ -1164,7 +1188,7 @@ pub fn draw_strip(
         lap.paint_overlay_lines(&overlays);
         lap.paint_rate_line(beats, period_s, anchor, step);
     }
-    f.paint_cursor();
+    f.paint_cursor(input.hover_t);
     input
 }
 
@@ -2091,7 +2115,11 @@ impl Frame<'_> {
         let painter = self.painter.with_clip_rect(g.r);
         for (o, s) in overlays {
             let across = |v: f64| scale_ms(*s, v, half);
-            for run in lines::runs(&o.points, self.oldest - 2.0, g.end) {
+            let runs = match self.extras.thinned {
+                true => lines::runs_thinned,
+                false => lines::runs,
+            };
+            for run in runs(&o.points, self.oldest - 2.0, g.end) {
                 let at = run.iter().map(|p| g.pos(across(p[1]), p[0])).collect();
                 painter.add(egui::Shape::line(at, Stroke::new(1.6_f32, o.color)));
             }
@@ -2154,12 +2182,12 @@ impl Frame<'_> {
     /// The cursor's line across the strip with its time, to the
     /// hundredth, at the edge away from the positions' names: along the
     /// bottom when time runs across, at the right otherwise. Kept inside
-    /// the plotting area.
-    fn paint_cursor(&self) {
+    /// the plotting area. Where the pointer is on the strip, `hover_t`, else
+    /// where it is on a chart.
+    fn paint_cursor(&self, hover_t: Option<f64>) {
         let (g, r, vis) = (&self.g, self.g.r, &self.vis);
-        let Some(t) = self
-            .extras
-            .cursor_t
+        let Some(t) = hover_t
+            .or(self.extras.cursor_t)
             .filter(|t| *t >= self.oldest && *t <= g.end)
         else {
             return;

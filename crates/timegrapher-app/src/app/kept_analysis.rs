@@ -95,6 +95,33 @@ impl TimegrapherApp {
         self.bench.recording.kept_live.run.is_some()
     }
 
+    /// Why the take's beat rate can't be changed: it is read at the rate it
+    /// started with as its sound comes, and there is no sound to read again,
+    /// while the test runs (#4021), once it is stopped, and on a take
+    /// opened without its sound (Norm 262 on #4079). None for any other,
+    /// and while one opens, its settings being put in place.
+    pub(super) fn rate_kept(&self) -> Option<&'static str> {
+        if self.bench.recording.opening {
+            return None;
+        }
+        let none = match self.take_on_show() {
+            Some(_) => self.bench.keeping.no_sound.is_some(),
+            None => (self.bench.session.recorder.as_ref()).is_some_and(|r| !r.keeps_sound()),
+        };
+        match self.kept_running() && self.running() {
+            true => Some(RATE_KEPT),
+            false => none.then_some(RATE_READ),
+        }
+    }
+
+    /// [`Self::rate_kept`], for `bph` picked: the rate Auto found can still
+    /// be set, as the take is read the same with it (#4048).
+    pub(super) fn rate_refused(&self, bph: Option<u32>) -> Option<&'static str> {
+        let heard = (self.bench.recording.live.as_ref()).and_then(|l| l.bph());
+        self.rate_kept()
+            .filter(|_| bph != self.bench.take.bph && (bph.is_none() || bph != heard))
+    }
+
     /// The hover of "Not saved" for a take kept as its analysis alone,
     /// which has no sound to keep (#3996): while it records, and while it
     /// is written, or waits to be written again. None for any other.
@@ -923,7 +950,10 @@ impl TimegrapherApp {
                 ));
                 // Read already, or being read from its sound, it stays so.
                 let test = self.bench.test.guided.as_ref();
-                if test.is_some_and(|t| t.saved_read == guided::SavedRead::Pending) {
+                if test.is_some_and(|t| {
+                    use guided::SavedRead::{Failed, Pending};
+                    matches!(t.saved_read, Pending | Failed(_))
+                }) {
                     self.read_test_again(&dir, Streamed::No);
                 }
                 self.bench.keeping.analysis_kept_to = Some((dir, job.total_s));

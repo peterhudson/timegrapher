@@ -179,6 +179,7 @@ fn a_reports_notes_name_a_stop_as_its_table_does() {
             bph_set: None,
             bph_set_from: None,
             run: None,
+            complication: None,
             measurement: m,
             cycles: Vec::new(),
             shape: None,
@@ -310,6 +311,7 @@ fn the_poise_reports_words_name_hours_as_chosen() {
                 bph_set: None,
                 bph_set_from: None,
                 run: None,
+                complication: None,
                 measurement: m,
                 cycles: Vec::new(),
                 shape: None,
@@ -416,11 +418,40 @@ fn at_rate(position: Position, rate: f64) -> Reading {
         bph_set: None,
         bph_set_from: None,
         run: None,
+        complication: None,
         measurement: m,
         cycles: Vec::new(),
         shape: None,
         reference: None,
     }
+}
+
+/// Both reports, as text and as CSV, say a co-axial's amplitudes are
+/// estimates: once however many positions it was read in, in the
+/// Amplitude card's words; a lever's say nothing (Walter 303, #4226).
+#[test]
+fn a_co_axials_amplitudes_are_said_to_be_estimates() {
+    use crate::csv_report::{self, Head};
+    let mut readings = [Position::H9, Position::H3].map(|p| at_rate(p, 4.0));
+    let order = readings.clone().map(|r| r.position);
+    let said = |readings: &[Reading]| {
+        let f = figures(readings);
+        let texts = [
+            positions(&Header::default(), readings, None),
+            poise(&Header::default(), readings),
+            csv_report::positions(&Head::default(), &f, readings, None, &order, ','),
+            csv_report::poise(&Head::default(), readings, &order, ','),
+        ];
+        texts.map(|t| {
+            let flat = t.split_whitespace().collect::<Vec<_>>().join(" ");
+            flat.matches(crate::measure::COAXIAL_ESTIMATE_LONG).count()
+        })
+    };
+    assert_eq!(said(&readings), [0; 4]);
+    for r in &mut readings {
+        r.measurement.caveats.push(Caveat::CoaxialEstimate);
+    }
+    assert_eq!(said(&readings), [1; 4]);
 }
 
 /// A done poise take of fewer than five angles keeps the pending line

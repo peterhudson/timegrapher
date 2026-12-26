@@ -241,6 +241,13 @@ pub(super) fn slide_passes(s: &SeriesCheck, cfg: &Config) -> bool {
             .is_some_and(|t| t.explained.max(t.curve_explained) >= cfg.min_explained)
 }
 
+/// Whether the headline names the slide under its cycle: the slide passes
+/// and no level change is named, which a slide cut into steps is told as
+/// (Norm, #4239).
+pub(super) fn slide_under_cycle(s: &SeriesCheck, cfg: &Config) -> bool {
+    s.lead == Lead::Periodic && slide_passes(s, cfg) && level_change(s, cfg).is_none()
+}
+
 /// Within a tenth: a runner-up is named beside the lead only when its
 /// adjusted share is at least this share of the leader's, as "about as
 /// much" says (Norm, #1984). Never moved to pass a case.
@@ -297,6 +304,7 @@ fn not_significant(p: f64, bar: f64, what: &str) -> String {
 pub(super) fn mark_named(s: &mut SeriesCheck, cfg: &Config) {
     let significant = trend_holds(s, cfg);
     let drifting = matches!(s.lead, Lead::Drifting | Lead::StepOrSlide);
+    let slides = drifting || slide_under_cycle(s, cfg);
     let levels = level_change(s, cfg).is_some() || (drifting && level_moves(s, cfg).is_some());
     let level_ok = level_holds(s, cfg);
     let bar = |x: f64, what: &str| {
@@ -306,8 +314,8 @@ pub(super) fn mark_named(s: &mut SeriesCheck, cfg: &Config) {
     let other = || "not the headline's finding".to_string();
     if let Some(t) = s.trend.as_mut() {
         t.significant = significant;
-        t.named = drifting;
-        t.note = (!drifting).then(|| {
+        t.named = slides;
+        t.note = (!slides).then(|| {
             let p = (!significant).then(|| not_significant(t.p_value, cfg.trend_alpha, "trend"));
             p.or_else(|| bar(t.explained.max(t.curve_explained), "trend"))
                 .unwrap_or_else(other)

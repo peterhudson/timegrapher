@@ -1525,6 +1525,75 @@ fn the_beat_rate_box_moves_the_balance_with_it() {
     assert_eq!(kept_balance(&c), [0.3]);
 }
 
+/// A beat rate typed for a calibre is handed on, for the tabs set to it
+/// (#4202).
+#[test]
+fn a_beat_rate_typed_is_handed_on() {
+    let mut c = Calibres::in_memory();
+    let name = c.new_custom("Bench 28");
+    let t = Typing::new();
+    t.type_into(&mut c, &name, "custom bph", "28800");
+    assert_eq!(t.enter(&mut c, &name).bph, Some(28800));
+}
+
+/// An escapement picked for a calibre is handed on, for the take on show to
+/// be read for it (#4263); a frame that picks none hands on none.
+#[test]
+fn an_escapement_picked_is_handed_on() {
+    let mut c = Calibres::in_memory();
+    let name = c.new_custom("Bench CA");
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let mut frame = |events: Vec<egui::Event>| {
+        let mut change = Change::default();
+        let out = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(600.0, 900.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    change = c.custom_editor(ui, &name, "manager");
+                });
+            },
+        );
+        (change.escapement, out)
+    };
+    let click = |out: &egui::FullOutput, words: &str| {
+        let at = (out.shapes.iter())
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == words => {
+                    Some(t.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no {words}"));
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        vec![egui::Event::PointerMoved(at), press(true), press(false)]
+    };
+    frame(vec![]);
+    let (_, out) = frame(vec![]);
+    assert!(!frame(click(&out, "Swiss lever")).0, "the menu opened");
+    frame(vec![]);
+    let (picked, out) = frame(vec![]);
+    assert!(!picked);
+    assert!(frame(click(&out, "Co-axial")).0, "picked");
+    assert!(!frame(vec![]).0, "once");
+    assert_eq!(
+        c.user.custom[0].escapement.as_ref().unwrap().kind,
+        "co-axial"
+    );
+}
+
 /// Return on an emptied Beat Rate or Lift Angle box clears it just as 0
 /// does, and the balance from the rate goes with the rate (#2516).
 #[test]

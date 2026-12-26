@@ -400,14 +400,9 @@ impl TimegrapherApp {
             .poise_compare
             .read_on
             .insert(dir.clone(), on);
-        let file = dir.join(timegrapher_core::take::MANIFEST);
-        let m: Result<timegrapher_core::session::Manifest, String> = std::fs::read_to_string(&file)
-            .map_err(|e| e.to_string())
-            .and_then(|t| toml::from_str(&t).map_err(|e| e.to_string()));
-        let m = match m {
+        let m = match library::manifest_of(&dir) {
             Ok(m) => m,
             Err(e) => {
-                let e = format!("{}: {e}", file.display());
                 self.bench.test.poise_compare.read.insert(dir, Err(e));
                 return;
             }

@@ -68,8 +68,9 @@ impl TimegrapherApp {
         if self.bench.keeping.take_add.is_some() {
             return self.info_msg(self.adding_already());
         }
-        let Ok(Some(lib)) = &mut self.library else {
-            return self.error("There is no Watches folder.".into());
+        let lib = match self.library_to_add_to() {
+            Ok(l) => l,
+            Err(e) => return self.error(e),
         };
         let plan = match lib.plan_add(&from, &id, keep_original) {
             Ok(p) => p,
@@ -439,6 +440,54 @@ mod tests {
         assert!(app.bench.keeping.take_add.is_none());
     }
 
+    /// The Watches folder's drive gone while the app is open (#4261): a
+    /// take kept in a watch, copied or moved, or a recording's question
+    /// answered with a new watch, is refused and said, with nothing in the
+    /// drive's empty place and the original left. The drive back, the same
+    /// adds it.
+    #[test]
+    fn a_take_is_not_added_into_the_place_of_a_drive_gone() {
+        let (mut app, base, id, from) = with_take("no-drive");
+        let lone = base.join("lone_DU.wav");
+        let audio = timegrapher_core::audio::Audio {
+            samples: vec![0.1; 8000],
+            sample_rate: 8000,
+        };
+        timegrapher_core::audio::write_wav(&lone, &audio).unwrap();
+        let mut a = app.open_ask_for(&lone).expect("asked");
+        (a.add, a.new_watch) = (true, true);
+        (a.bph, a.started) = (Some(28800), "2026-10-22 14:30".into());
+        let need = app.open_need(&a);
+        let (root, drive) = (app.library_root().unwrap(), base.join("unplugged"));
+        std::fs::rename(&root, &drive).unwrap();
+        std::fs::create_dir(&root).unwrap();
+        let empty = || std::fs::read_dir(&root).unwrap().count() == 0;
+        // Core refuses too, whoever asks before looking.
+        let words = "Is its drive connected?";
+        let why = lib(&mut app).plan_add(&from, &id, false).unwrap_err();
+        assert!(why.contains(words) && empty(), "{why}");
+        for keep_original in [true, false] {
+            app.message = None;
+            app.start_take_add(from.clone(), id.clone(), keep_original);
+            let (said, _) = app.message.clone().expect("said");
+            assert!(said.contains(words), "{said}");
+            assert!(app.bench.keeping.take_add.is_none() && empty());
+            assert!(from.join("take_part01-001.flac").is_file());
+        }
+        app.answer_open_ask(a, need);
+        let left = app.bench.keeping.open_ask.take().expect("left open");
+        assert!(left.error.is_some_and(|e| e.contains(words)) && empty());
+        // Seen to be gone, then back with the window never left.
+        app.read_library();
+        assert!(app.library.is_err());
+        std::fs::remove_dir(&root).unwrap();
+        std::fs::rename(&drive, &root).unwrap();
+        app.start_take_add(from.clone(), id, true);
+        wait(&mut app);
+        assert_eq!(lib(&mut app).find("Pepsi").unwrap().takes.len(), 1);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// The frame itself ends the copy: `poll` (each frame's work) reaches
     /// the shown bench's take add (Vernon 238 on #3040).
     #[test]
@@ -648,15 +697,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// A first-time user (Vernon on #2857): no Watches folder yet. Add to
-    /// Watches… shows, and on save the folder is made with the watch and
-    /// the copy in it, the original untouched.
+    /// A first-time user (Vernon on #2857): a new Watches folder, no watch
+    /// in it yet. Add to Watches… shows, and on save the watch is in the
+    /// folder with the copy in it, the original untouched.
     #[test]
-    fn add_to_watches_makes_the_watches_folder_for_a_first_user() {
+    fn add_to_watches_adds_the_first_watch_for_a_first_user() {
         let (mut app, base, _, from) = with_take("own-first");
         let root = base.join("New Watches");
         app.use_library(Some(root.clone()));
-        assert!(matches!(app.library, Ok(None)), "no Watches folder yet");
+        assert!(lib(&mut app).watches.is_empty(), "no watch yet");
         opened(&mut app, &from, "Rolex Submariner 41mm");
         let o = app.own_watch_add().unwrap();
         assert_eq!((o.into, o.refused), (None, None));

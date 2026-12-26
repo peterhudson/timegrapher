@@ -483,7 +483,7 @@ fn auto_ends_with_its_take(base: &Path, take: &Path) {
             std::fs::copy(f.path(), next.join(f.file_name())).unwrap();
         }
     }
-    std::fs::rename(take, &first).unwrap();
+    timegrapher_core::recorder::rename_settled(take, &first).unwrap();
     let kept = "calibre = 'Test 18'\n\n[[recording]]\nfile = '.'\nposition = 'DU'\nsettle_s = 0\n";
     std::fs::write(next.join("session.toml"), kept).unwrap();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
@@ -688,6 +688,31 @@ fn the_window_says_analysing_until_the_other_rate_is_heard() {
         said.as_deref().is_some_and(|w| fine.contains(&w)),
         "{said:?}"
     );
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// Noise with no watch in it, its beat rate left on Auto, has no limits
+/// said of its readings: the cards show none, and no share of a watch's
+/// beats is found in it (#2968).
+#[test]
+fn noise_with_no_watch_says_nothing_of_beats_found() {
+    let base = folder("noise-no-share");
+    let mut audio = a_minute_at_28_800();
+    let mut at = 1u32;
+    for x in &mut audio.samples {
+        at = at.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        *x = (f64::from(at) / f64::from(u32::MAX) - 0.5) as f32 * 0.02;
+    }
+    let mut app = stopped_listened(&base, &audio, |_| ());
+    let mut short = 0;
+    for average_s in timegrapher_core::live::AVERAGES {
+        app.bench.take.average_s = average_s;
+        let r = app.shown_on_cards().expect("a reading");
+        assert!(!r.watch_heard && r.bph.is_none(), "{average_s}: {r:?}");
+        short += usize::from((r.caveats.iter()).any(|c| matches!(c, Caveat::BeatsMissing { .. })));
+        assert_eq!(app.status_limits(), [], "{average_s}");
+    }
+    assert!(short > 0, "no reading counts its beats");
     let _ = std::fs::remove_dir_all(base);
 }
 

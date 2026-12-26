@@ -189,6 +189,13 @@ impl Settings {
         stream.analysis.amplitude.escapement = self.escapement;
         stream
     }
+
+    /// The escapement the take's files keep beside its calibre's name
+    /// ([`Escapement::kept`], #4263), where it is the one it is read for.
+    fn escapement_kept(&self) -> Option<Escapement> {
+        let row = self.calibre_row.as_ref()?;
+        Escapement::kept(&row.name, row.escapement).filter(|e| *e == self.escapement)
+    }
 }
 
 impl Options {
@@ -269,17 +276,23 @@ fn place(o: &mut Options) -> Result<Placed, String> {
     let e = lib.named(&name).map_err(|e| {
         format!("give the name of a watch in the app's Watches, or the session FOLDER: {e}")
     })?;
-    let w = &e.watch;
+    let mut w = e.watch.clone();
     o.watch = Some(w.name.clone());
     if o.calibre.is_none() {
-        o.calibre = w.calibre.clone().filter(|c| !c.trim().is_empty());
+        o.calibre = match w.calibre.as_deref().filter(|c| !c.trim().is_empty()) {
+            Some(c) => Some(watch_calibre(c)?),
+            None => None,
+        };
     }
+    w.calibre = o.calibre.clone();
+    let user = calibres_for(w.calibre.as_deref())?;
     let aside = w
         .bph_set_aside()
         .filter(|_| o.bph.is_none())
         .map(|b| timegrapher_core::input_domain::bph_set_aside_text(&format!("{}'s", w.name), b));
-    o.bph = o.bph.or(w.beat_rate());
-    o.lift = o.lift.or(w.lift);
+    // The calibre's as it is now, not the watch's copy of it (#4203).
+    o.bph = o.bph.or(w.take_bph(&user));
+    o.lift = o.lift.or(w.take_lift(&user));
     let started = chrono::Local::now()
         .format(library::TAKE_NAME_TIME)
         .to_string();
@@ -301,6 +314,19 @@ fn place(o: &mut Options) -> Result<Placed, String> {
         _library: Some(lib),
         reserve_take,
     })
+}
+
+/// The calibre a watch's file names, by its full name: read as a session
+/// file's is ([`Train::resolve_label_with`]), since the app keeps the name
+/// a take's file gave when it makes a watch from the take. One not known
+/// stays as written.
+fn watch_calibre(name: &str) -> Result<String, String> {
+    let train = Train {
+        calibre: Some(name),
+        escape_teeth: None,
+    };
+    let read = train.resolve_label_with(&crate::watches_edit::user_calibres()?);
+    Ok(read.calibre.map_or_else(|| name.to_string(), |c| c.name))
 }
 
 /// Every take is kept and added to the session, unless the session file
@@ -519,15 +545,16 @@ fn session_file(o: &Options) -> Result<(Option<Manifest>, UserCalibres), String>
         .calibre
         .as_deref()
         .or(m.as_ref().and_then(|m| m.calibre.as_deref()));
-    let user = if named.is_some() {
-        match calibre_store::default_path() {
-            Some(path) => UserCalibres::load(&path)?,
-            None => UserCalibres::default(),
-        }
-    } else {
-        UserCalibres::default()
-    };
+    let user = calibres_for(named)?;
     Ok((m, user))
+}
+
+/// The user's calibres, read only when a calibre is `named`.
+pub(crate) fn calibres_for(named: Option<&str>) -> Result<UserCalibres, String> {
+    match calibre_store::default_path().filter(|_| named.is_some()) {
+        Some(path) => UserCalibres::load(&path),
+        None => Ok(UserCalibres::default()),
+    }
 }
 
 /// The settings [`resolved`] gives, saying first when the calibre's beat
@@ -564,7 +591,7 @@ fn resolved(
     let selected = if o.calibre.is_some() {
         train.resolve_with(user)?
     } else {
-        train.resolve_label_with(user)?
+        train.resolve_label_with(user)
     };
     let table = selected.calibre.as_ref();
     let table_bph = table.and_then(timegrapher_core::set_rate::calibre_rate);
@@ -667,7 +694,7 @@ fn capture(o: &Options, pos: Position, set: &Settings) -> Result<Captured, Strin
         bits: 0,
         software: format!("timegrapher {}", env!("CARGO_PKG_VERSION")),
         calibre: set.calibre.clone().unwrap_or_default(),
-        escapement: None,
+        escapement: set.escapement_kept(),
     };
     if let Some(f) = &o.file {
         // A file stands in for the microphone, read at once rather than
@@ -1297,6 +1324,9 @@ fn header(set: &Settings) -> String {
     }
     if let Some(c) = &set.calibre {
         t += &format!("calibre = {}\n", q(c));
+    }
+    if let Some(x) = set.escapement_kept() {
+        t += &format!("escapement = {}\n", q(x.key()));
     }
     if let Some(b) = set.bph {
         t += &format!("bph = {b}\n");
@@ -2349,24 +2379,38 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
-    /// A watch that loses one side: the results are read at both of the
-    /// test's rates, its hours' and its runs' (#4081).
+    /// The results are read at both of the test's rates, its hours' and
+    /// its runs' (#4081): apart after another watch, and both the watch's
+    /// own when it only loses a side (#4134).
     #[test]
     fn a_test_whose_watch_loses_a_side_ends_with_both_rates() {
         use timegrapher_core::synth::{generate, SynthConfig};
-        let mut stop = StopWatch::new(48_000, &reserve_set(None));
-        for (duration_s, odd_gains) in [(60.0, None), (30.0, Some([0.0; 3]))] {
-            let cfg = SynthConfig {
-                duration_s,
-                odd_gains,
+        let ended = |then: SynthConfig| {
+            let mut stop = StopWatch::new(48_000, &reserve_set(None));
+            let first = SynthConfig {
+                duration_s: 60.0,
                 ..Default::default()
             };
-            for s in generate(&cfg, |_| 280.0, |_| 0.0).samples.chunks(48_000) {
-                assert_eq!(stop.push(s), None);
+            for cfg in [first, then] {
+                for s in generate(&cfg, |_| 280.0, |_| 0.0).samples.chunks(48_000) {
+                    assert_eq!(stop.push(s), None);
+                }
             }
-        }
-        let rates = [Some(28_800), Some(14_400)];
-        assert_eq!(stop.ended(), (power_reserve::Ending::ByHand, rates));
+            stop.ended()
+        };
+        let by_hand = |rates: [Option<u32>; 2]| (power_reserve::Ending::ByHand, rates);
+        let one_side = SynthConfig {
+            duration_s: 30.0,
+            odd_gains: Some([0.0; 3]),
+            ..Default::default()
+        };
+        assert_eq!(ended(one_side), by_hand([Some(28_800); 2]));
+        let slower = SynthConfig {
+            duration_s: 30.0,
+            bph: 18_000,
+            ..Default::default()
+        };
+        assert_eq!(ended(slower), by_hand([Some(28_800), Some(18_000)]));
     }
 
     /// The settings a Power Reserve Test is read with here: rate `bph`,
@@ -2434,6 +2478,30 @@ mod tests {
         let stream = set.take_stream(&m, take::Given::default());
         assert_eq!(stream.analysis.escape_teeth, 20);
         assert_eq!(stream.analysis.amplitude.escapement, Escapement::CoAxial);
+    }
+
+    /// A take of a co-axial calibre of the user's own keeps its escapement
+    /// (#4263), unless the folder's file names another; one of a table row
+    /// leaves it to the table.
+    #[test]
+    fn a_take_of_your_own_co_axial_calibre_keeps_its_escapement() {
+        let user: UserCalibres = serde_json::from_value(json!({
+            "schema": calibre_store::SCHEMA,
+            "custom": [{"name": "Mine", "escapement": {"kind": "co-axial", "source": "You"}}],
+        }))
+        .unwrap();
+        let mut o = options(PathBuf::from("unused-settings-folder"));
+        for (calibre, kept) in [("Mine", Some(Escapement::CoAxial)), ("Omega 3861", None)] {
+            o.calibre = Some(calibre.into());
+            let set = settings_with(&o, None, &user).unwrap();
+            assert_eq!(set.escapement, Escapement::CoAxial, "{calibre}");
+            let saved: Manifest = toml::from_str(&header(&set)).unwrap();
+            assert_eq!(saved.escapement, kept, "{calibre}");
+        }
+        o.calibre = Some("Mine".into());
+        let folder = toml::from_str("escapement = \"swiss lever\"").unwrap();
+        let set = settings_with(&o, Some(folder), &user).unwrap();
+        assert_eq!(set.escapement_kept(), None);
     }
 
     fn options(folder: PathBuf) -> Options {

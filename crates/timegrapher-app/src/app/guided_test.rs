@@ -60,11 +60,11 @@ pub(super) struct GuidedTest {
     /// Whether `guided_earlier` was loaded from a file, so it stays when
     /// the watch's takes are searched again.
     pub(super) guided_earlier_file: bool,
-    /// A take that is no saved Positions Test, being read to compare
-    /// with (#1851).
+    /// A take being read to compare with: no saved Positions Test (#1851),
+    /// or one read otherwise now than its results were (#4224).
     pub(super) compare_take: Option<compare_take::Reading>,
     /// The take `guided_earlier` was read from, and what it was read on.
-    pub(super) compare_read: Option<(PathBuf, compare_take::Basis)>,
+    pub(super) compare_read: Option<compare_take::Of>,
     /// What `guided_choices` was found for: the watch, the Wind setting,
     /// the minute and the watch's takes folder. Any of them otherwise, it
     /// is searched for again, so a test passing the 12 hour mark, or a

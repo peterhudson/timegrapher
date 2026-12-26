@@ -7,7 +7,7 @@ use timegrapher_core::{
     breaks::{Break, GapWatch, Live},
     capture::Block,
     clock::{ClockFit, ClockTracker},
-    recorder::clock_line_due,
+    recorder::{clock_line_due, Recorder, SessionInfo},
 };
 
 const FS: usize = 1000;
@@ -528,5 +528,82 @@ fn time_lost_while_a_short_stalls_sound_still_comes_is_counted() {
         let h = hear(block_s, &arrivals(block_s, &[first, second]), None);
         assert_eq!(h.lost().len(), 1, "{:?}", h.lost());
         assert!(h.ahead_s.abs() < 0.6, "{} s ahead", h.ahead_s);
+    }
+}
+
+/// The breaks a recorder lists for `arrivals`, their gaps in order, where
+/// it is `paused_here` at each as the app does ([`Recorder::pause_here`]),
+/// or only told of the loss as the command line does.
+fn recorded(arrivals: &[(f64, f64)], block_s: f64, paused_here: bool) -> Vec<f64> {
+    static TAKES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = TAKES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let base = std::env::temp_dir().join(format!("tg-frozen-{n}-{}", std::process::id()));
+    let info = SessionInfo {
+        watch: String::new(),
+        position: "DU".into(),
+        lift_deg: 52.0,
+        bph: Some(28800),
+        device: "test".into(),
+        sample_rate: FS as u32,
+        bits: 16,
+        software: "test".into(),
+        calibre: String::new(),
+        escapement: None,
+    };
+    let mut rec = Recorder::start(&base, info).unwrap();
+    let mut w = GapWatch::new(FS as u32);
+    let samples = (block_s * FS as f64).round() as usize;
+    let mut out = Vec::new();
+    for a in arrivals {
+        out.extend(w.push(Block {
+            samples: vec![0.1; samples],
+            at: UNIX_EPOCH + Duration::from_secs_f64(1.8e9 + a.1),
+        }));
+    }
+    out.extend(w.finish());
+    for l in out {
+        if let Live::Block(b) = &l {
+            rec.write(b).unwrap();
+            continue;
+        }
+        if paused_here {
+            rec.pause_here().unwrap();
+            rec.resume("test");
+        }
+        rec.lost_at(&l);
+    }
+    let gaps = rec.breaks().iter().map(|b| b.gap_s).collect();
+    drop(rec);
+    let _ = std::fs::remove_dir_all(&base);
+    gaps
+}
+
+/// The take counts the time away once, whichever surface records it: none
+/// at the start of the sound that came late, and what was lost at its end
+/// (Walter 303 on #4153).
+#[test]
+fn a_recorder_counts_a_freeze_or_a_sleep_once() {
+    let cases = [
+        // Linux: the sound server went on, and kept the first of the sound.
+        ("frozen", freeze(130.0, 44.0), 86.0),
+        ("frozen, all kept", freeze(12.0, 12.0), 0.0),
+        // A sleep, where the input stops too (macOS and Windows): only what
+        // its buffer held is left, or nothing.
+        ("asleep", freeze(600.0, 0.3), 599.7),
+        ("asleep, none kept", freeze(600.0, 0.0), 600.0),
+    ];
+    for (what, f, lost) in cases {
+        for block_s in [0.1, 0.02] {
+            let a = arrivals(block_s, &[Freeze { at: 30.0, ..f }]);
+            let a = &a[..a.partition_point(|b| b.0 < 30.0 + f.len + 30.0)];
+            let app = recorded(a, block_s, true);
+            let what = format!("{what}, blocks of {block_s} s: {app:?}");
+            assert!((app.iter().sum::<f64>() - lost).abs() < 0.25, "{what}");
+            let line = recorded(a, block_s, false);
+            assert_eq!(app.len(), line.len(), "{what}, {line:?}");
+            for (a, l) in app.iter().zip(&line) {
+                assert!((a - l).abs() < 1e-3, "{what}, {line:?}");
+            }
+        }
     }
 }

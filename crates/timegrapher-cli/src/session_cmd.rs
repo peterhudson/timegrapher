@@ -5,8 +5,10 @@ use crate::long::{ResolvedCalibre, ResolvedTrain, Train};
 use std::fs;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
+use timegrapher_core::analysis::AnalysisConfig;
 use timegrapher_core::calibre_store::{self, UserCalibres};
 use timegrapher_core::calibres;
+use timegrapher_core::complication::Stretch;
 use timegrapher_core::library::fixed_text;
 use timegrapher_core::longrun;
 use timegrapher_core::longterm::LongConfig;
@@ -71,7 +73,7 @@ impl Options {
             calibre: m.calibre.as_deref(),
             escape_teeth: m.escape_teeth,
         }
-        .resolve_label_with(user)?;
+        .resolve_label_with(user);
         let manifest_name = inherited.calibre.as_ref().map(|c| c.name.clone());
         let train = if self.calibre.is_some() {
             Train {
@@ -80,6 +82,14 @@ impl Options {
             }
             .resolve_with(user)
             .map_err(|e| {
+                // A name several share is refused with those it names.
+                if self
+                    .calibre
+                    .as_deref()
+                    .is_some_and(|n| take::calibre_typed(n, user).is_err())
+                {
+                    return e;
+                }
                 // Retain the session command's existing actionable known-name list.
                 format!(
                     "{e}; known: {}",
@@ -100,8 +110,13 @@ impl Options {
     }
 
     /// Where the calibre and the values that win over it disagree, with
-    /// the value used.
-    fn calibre_notes(&self, m: &Manifest, selection: &SessionCalibre) -> Vec<String> {
+    /// the value used: the beat rate as `read` with.
+    fn calibre_notes(
+        &self,
+        m: &Manifest,
+        selection: &SessionCalibre,
+        read: &AnalysisConfig,
+    ) -> Vec<String> {
         let Some(c) = selection.train.calibre.as_ref() else {
             return Vec::new();
         };
@@ -119,19 +134,22 @@ impl Options {
         let from = |flag: bool| if flag { "the flag" } else { "the session file" };
         notes.extend(timegrapher_core::set_rate::session_set_aside_text(
             Some(c),
-            self.bph.or(m.bph),
+            read.bph,
         ));
-        if let Some((b, cb)) = self
-            .bph
-            .or(m.bph)
+        if let Some((b, cb)) = (read.bph)
             .zip(c.bph)
             .filter(|&(b, cb)| b != cb && timegrapher_core::set_rate::in_range(cb))
         {
-            notes.push(format!(
-                "the {} beats at {cb} bph, {} says {b}; using {b}",
-                c.name,
-                from(self.bph.is_some())
-            ));
+            // A take kept without its sound is read at the rate it was
+            // kept with, whatever is given (#4140).
+            notes.push(match self.bph.or(m.bph) == Some(b) {
+                true => format!(
+                    "the {} beats at {cb} bph, {} says {b}; using {b}",
+                    c.name,
+                    from(self.bph.is_some())
+                ),
+                false => format!("the {} beats at {cb} bph; this is read at {b}", c.name),
+            });
         }
         // The lift read by core's one rule (#2226): an assumed lift in the
         // session file gives way to the calibre's, so it is no conflict.
@@ -263,7 +281,7 @@ pub(crate) fn load_manifest(paths: &[PathBuf]) -> Result<(Manifest, PathBuf), St
 /// Identity is computed from the exact UTF-8 bytes parsed, not a later reread.
 pub(crate) fn load_manifest_file(f: &Path) -> Result<(Manifest, PathBuf, String), String> {
     let text = fs::read_to_string(f).map_err(|e| format!("{}: {e}", f.display()))?;
-    let m: Manifest = toml::from_str(&text).map_err(|e| format!("{}: {e}", f.display()))?;
+    let mut m: Manifest = toml::from_str(&text).map_err(|e| format!("{}: {e}", f.display()))?;
     m.validate_analysis_inputs()
         .map_err(|e| format!("{}: {e}", f.display()))?;
     check_times(&m).map_err(|e| format!("{}: {e}", f.display()))?;
@@ -273,6 +291,7 @@ pub(crate) fn load_manifest_file(f: &Path) -> Result<(Manifest, PathBuf, String)
     let base = f
         .parent()
         .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+    timegrapher_core::recorder::keep_placed(&base, &text, &mut m);
     Ok((m, base, crate::archive::sha256_hex(text.as_bytes())))
 }
 
@@ -802,7 +821,12 @@ fn shape_read(
 ) -> Result<Option<session::ShapeSummary>, String> {
     let (x, fs) = excerpt(files, from, len, c.m.usb_whine.unwrap_or_default())?;
     Ok(analysis_take::measure_shape(
-        &x, fs, &log.beats, log.bph, from,
+        &x,
+        fs,
+        &log.beats,
+        log.bph,
+        from,
+        log.escapement,
     ))
 }
 
@@ -928,6 +952,7 @@ fn read_one_inner(
             shape,
             reference: e.reference.clone(),
             run: None,
+            complication: Stretch::from_saved(e.complication.as_deref()),
         },
         context,
         (run, heard_s),
@@ -1013,12 +1038,10 @@ pub struct Session<'a> {
     pub poise_trial: Option<PoiseTrial>,
     /// The plain-text reports ([`text_reports`]), each written to its
     /// `file` beside `report.html`.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub text_reports: Vec<TextReport>,
     /// The same tables as CSV (core `csv_report`, #2851), each written to
     /// its `file` beside the text report, the file opening with a
     /// byte-order mark that `text` leaves out.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub csv_reports: Vec<TextReport>,
 }
 
@@ -1078,11 +1101,12 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
         crate::long::note_join_order(&files);
     }
     let cal = selection.train.calibre.as_ref();
-    let calibre_notes = o.calibre_notes(&m, &selection);
+    let ctx = Ctx::of(&m, &selection, &base, o, false);
+    let read_with = stream_config(&ctx)?.0;
+    let calibre_notes = o.calibre_notes(&m, &selection, &read_with.analysis);
     for n in &calibre_notes {
         eprintln!("note: {n}");
     }
-    let ctx = Ctx::of(&m, &selection, &base, o, false);
     let (readings, left_out, long_run) = read_all(&m, &ctx)?;
     if readings.is_empty() {
         // The first reason with it: the MCP server passes on this line alone.
@@ -1092,20 +1116,9 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
     if ctx.tty {
         eprintln!();
     }
-    // Which positions a test was of is the take's own, never of the folder
-    // the command was run from.
-    let folder = take_folder(paths);
-    let tested = (folder.as_ref())
-        .map(|f| take::test_positions(f, &m))
-        .transpose()?;
-    let mut report = match tested.flatten() {
-        Some(list) => session::evaluate_test(&readings, &list),
-        None => session::evaluate(&readings),
-    };
-    report.test_note = folder.and_then(|f| test_note(&f, &m));
+    let report = report_of(&readings, &m, take_folder(paths))?;
     let bph = readings.first().and_then(Reading::rate);
     let files: Vec<PathBuf> = m.recordings.iter().map(|e| base.join(&e.file)).collect();
-    let read_with = stream_config(&ctx)?.0;
     let settings = serde_json::json!({
         "bph": read_with.analysis.bph,
         "lift_deg": o.lift(&m, cal),
@@ -1152,7 +1165,11 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
         csv_reports: Vec::new(),
     };
     let poise_trial = take_folder(paths).and_then(|folder| trial::of_take(&folder, &s.readings, o));
-    let (text_reports, csv_reports) = text_reports(&s, &base);
+    // A Complication Test's take is of neither test they are of (#3945).
+    let (text_reports, csv_reports) = match s.report.complication {
+        Some(_) => (Vec::new(), Vec::new()),
+        None => text_reports(&s, &base),
+    };
     let s = Session {
         text_reports,
         csv_reports,
@@ -1160,6 +1177,29 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
         ..s
     };
     write_out(&s, o, &base)
+}
+
+/// The report over `readings`, as the test that made the take `m` asks:
+/// a Complication Test's gives what it found and averages nothing (#3945).
+fn report_of(
+    readings: &[Reading],
+    m: &Manifest,
+    folder: Option<PathBuf>,
+) -> Result<SessionReport, String> {
+    if let Some(test) = timegrapher_core::complication::saved(m) {
+        return Ok(session::evaluate_complication(readings, test));
+    }
+    // Which positions a test was of is the take's own, never of the folder
+    // the command was run from.
+    let tested = (folder.as_ref())
+        .map(|f| take::test_positions(f, m))
+        .transpose()?;
+    let mut report = match tested.flatten() {
+        Some(list) => session::evaluate_test(readings, &list),
+        None => session::evaluate(readings),
+    };
+    report.test_note = folder.and_then(|f| test_note(&f, m)).map(String::from);
+    Ok(report)
 }
 
 /// Every entry of the session file read: an entry with nothing to read is
@@ -1501,7 +1541,7 @@ fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) 
             text: csv_report::poise(&head, &readings, &Position::UPRIGHT, ','),
         });
     }
-    if let Some(n) = s.report.test_note {
+    if let Some(n) = s.report.test_note.as_deref() {
         for r in &mut text {
             // Under its title.
             let note = format!("\n\n{}\n", text_report::wrap(n, ""));
@@ -1563,10 +1603,14 @@ fn wind_state(w: Option<f64>, run: Option<&str>) -> String {
     }
 }
 
+/// `readings.csv`. A Complication Test's take has a last column more,
+/// which stretch each reading is (#3945).
 fn csv(s: &Session) -> String {
+    let test = s.report.complication.is_some();
     let mut t = String::from(
-        "recording,position,wind_h,measured_s,beats,clean_fraction,calibrated,rate_s_per_day,rate_window_median_s_per_day,amplitude_deg,beat_error_unlock_ms,beat_error_drop_ms,jitter_us,rate_p05,rate_p95,clipped_fraction,ref_rate,ref_amplitude,ref_beat_error\n",
+        "recording,position,wind_h,measured_s,beats,clean_fraction,calibrated,rate_s_per_day,rate_window_median_s_per_day,amplitude_deg,beat_error_unlock_ms,beat_error_drop_ms,jitter_us,rate_p05,rate_p95,clipped_fraction,ref_rate,ref_amplitude,ref_beat_error",
     );
+    t.push_str(if test { ",complication\n" } else { "\n" });
     // An unknown number is an empty field. Each number is emptied on its
     // own, so a dash in a recording's quoted name is kept as it is.
     let num = |v: Option<f64>, digits: usize| match opt(v, digits) {
@@ -1580,7 +1624,7 @@ fn csv(s: &Session) -> String {
         let (beats, clean_fraction) = m.watch_counts();
         let rf = r.reference.clone().unwrap_or_default();
         t.push_str(&format!(
-            "{},{},{},{:.1},{},{:.3},{},{},{},{},{},{},{},{},{},{:.4},{},{},{}\n",
+            "{},{},{},{:.1},{},{:.3},{},{},{},{},{},{},{},{},{},{:.4},{},{},{}",
             csv::field(&r.label, ','),
             r.position,
             num(r.wind_h, 1).replace('-', ""),
@@ -1601,6 +1645,11 @@ fn csv(s: &Session) -> String {
             num(rf.amplitude_deg, 0),
             num(rf.beat_error_ms, 2),
         ));
+        if test {
+            t.push(',');
+            t.push_str(r.complication.map_or("", |c| c.saved_name()));
+        }
+        t.push('\n');
     }
     t
 }
@@ -1612,7 +1661,7 @@ fn finding_lines(f: &Finding) {
 
 fn print_summary(s: &Session) {
     print_watch(s);
-    if let Some(n) = s.report.test_note {
+    if let Some(n) = &s.report.test_note {
         println!("{n}");
     }
     println!();
@@ -1689,14 +1738,25 @@ fn print_watch(s: &Session) {
     }
 }
 
+/// The columns a reading's name takes: 21, or a Complication Test's
+/// longest with its stretch.
+fn name_width(s: &Session) -> usize {
+    (s.readings.iter())
+        .filter(|r| r.complication.is_some())
+        .map(|r| r.name_in(s.names).chars().count())
+        .fold(21, usize::max)
+}
+
 /// One line for each position's reading, under its heading.
 fn print_readings(s: &Session) {
     // As wide as the longest words: a cycled run's, or many hours after winding.
     let w = (s.readings.iter())
         .map(|r| wind(r).chars().count())
         .fold(18, usize::max);
+    let name = |r: &Reading| r.name_in(s.names);
+    let p = name_width(s);
     println!(
-        "{:<21} {:<w$} {:>7} {:>5} {:>5} {:>5} {:>7} {:>15} {:>6} {:>5} {:>17}  Recording",
+        "{:<p$} {:<w$} {:>7} {:>5} {:>5} {:>5} {:>7} {:>15} {:>6} {:>5} {:>17}  Recording",
         "Position",
         "Wind",
         "Rate",
@@ -1710,7 +1770,7 @@ fn print_readings(s: &Session) {
         "Reference"
     );
     println!(
-        "{:<21} {:<w$} {:>7} {:>5} {:>5} {:>5} {:>7} {:>15} {:>6} {:>5} {:>17}",
+        "{:<p$} {:<w$} {:>7} {:>5} {:>5} {:>5} {:>7} {:>15} {:>6} {:>5} {:>17}",
         "", "", "s/d", "deg", "ms", "ms", "us", "s/d", "%", "%", "s/d, deg, ms"
     );
     for rd in &s.readings {
@@ -1730,8 +1790,8 @@ fn print_readings(s: &Session) {
         let clock = if m.calibrated { "" } else { " (card clock)" };
         if !m.watch_heard {
             println!(
-                "{:<21} {:<w$} {:<62} {:>17}  {}{clock}",
-                rd.position.label_in(s.names),
+                "{:<p$} {:<w$} {:<62} {:>17}  {}{clock}",
+                name(rd),
                 wind(rd),
                 session::no_regular_beat_in(m, rd.bph_set),
                 rf,
@@ -1740,8 +1800,8 @@ fn print_readings(s: &Session) {
             continue;
         }
         println!(
-            "{:<21} {:<w$} {:>7} {:>5} {:>5} {:>5} {:>7} {:>15} {:>6} {:>5} {:>17}  {}{clock}",
-            rd.position.label_in(s.names),
+            "{:<p$} {:<w$} {:>7} {:>5} {:>5} {:>5} {:>7} {:>15} {:>6} {:>5} {:>17}  {}{clock}",
+            name(rd),
             wind(rd),
             signed(m.rate_s_per_day, 1),
             opt(m.amplitude_deg, 0),
@@ -1771,6 +1831,25 @@ pub(crate) fn set_rate_lines(s: &Session) -> Vec<String> {
     caveat_lines(s, |c| matches!(c, Caveat::SetRateDisagrees { .. }))
 }
 
+/// What a co-axial's columns are, in core's words (#4226): its amplitudes
+/// are estimates; its beat error is never the drop's; and each position
+/// and recording with no beat error, and why.
+pub(crate) fn coaxial_notes(s: &Session) -> Vec<String> {
+    use timegrapher_core::measure::Caveat;
+    let heard = s.readings.iter().filter(|r| r.measurement.watch_heard);
+    let caveats = || heard.clone().flat_map(|r| &r.measurement.caveats);
+    let whole = |c: &&Caveat| matches!(c, Caveat::CoaxialBeatError { why: None });
+    let mut lines: Vec<String> = timegrapher_core::measure::coaxial_estimate_note(caveats())
+        .map(String::from)
+        .into_iter()
+        .collect();
+    lines.extend(caveats().find(whole).and_then(|c| c.long(None)));
+    lines.extend(caveat_lines(s, |c| {
+        matches!(c, Caveat::CoaxialBeatError { why: Some(_) })
+    }));
+    lines
+}
+
 /// The `kept` caveats of the readings a watch was heard in, a line each:
 /// the position and recording, then core's sentence.
 fn caveat_lines(s: &Session, kept: fn(&timegrapher_core::measure::Caveat) -> bool) -> Vec<String> {
@@ -1778,7 +1857,7 @@ fn caveat_lines(s: &Session, kept: fn(&timegrapher_core::measure::Caveat) -> boo
     for r in s.readings.iter().filter(|r| r.measurement.watch_heard) {
         let caveats = r.measurement.caveats.iter();
         for c in caveats.filter(|c| kept(c)) {
-            let (at, said) = (r.position.label_in(s.names), c.long(None));
+            let (at, said) = (r.name_in(s.names), c.long(None));
             lines.push(format!("{at}, {}: {}", r.label, said.unwrap_or_default()));
         }
     }
@@ -1805,6 +1884,9 @@ fn print_notes(s: &Session) {
     println!(
         "Readings leave out the settling time at the start of each position, as record's quick check does. That check uses the session file's settle_s (20 s when the file has none, as this summary does) and none of --settle, --bph, --lift, --calibre, a reading's own settle_s, measure_s, start_s, end_s, a clock log, card_ppm_fast or a restart in listening, so a reading that uses one of these can differ from it."
     );
+    for l in coaxial_notes(s) {
+        println!("{l}");
+    }
     if s.readings.iter().any(|r| r.measurement.calibrated) {
         println!("The sound card's clock is corrected in every reading not marked (card clock).");
     }
@@ -1870,14 +1952,18 @@ fn state_line(
 /// Each reading's states, the wind states, isochronism and Im, Ie.
 fn print_states(s: &Session) {
     let r = &s.report;
+    let p = name_width(s);
     for rd in s.readings.iter().filter(|r| r.measurement.watch_heard) {
         let m = &rd.measurement;
         println!(
-            "States       {:<21} {}; {}",
-            rd.position.label_in(s.names),
+            "States       {:<p$} {}; {}",
+            rd.name_in(s.names),
             twostate::describe(&m.amplitude_states, "amplitude"),
             twostate::describe(&m.rate_states, "rate")
         );
+    }
+    if r.states.is_empty() {
+        return;
     }
     println!();
     for st in &r.states {
@@ -2141,7 +2227,7 @@ mod tests {
         assert_eq!(cal.map(|c| c.name.as_str()), Some("ETA 2824-2"));
         assert_eq!(o.bph(&m, cal), Some(28800));
         assert_eq!(o.lift(&m, cal), 50.0);
-        assert!(o.calibre_notes(&m, &selection).is_empty());
+        assert!(notes_of(&m, &selection, &o).is_empty());
         // A name the table does not know is only a label.
         let m: Manifest = toml::from_str("calibre = \"Bespoke 9999\"\n").unwrap();
         assert!(o.calibre(&m).unwrap().train.calibre.is_none());
@@ -2155,17 +2241,17 @@ mod tests {
         assert_eq!(o.bph(&m, cal), Some(21600));
         assert_eq!(o.lift(&m, cal), 52.0);
         assert_eq!(
-            o.calibre_notes(&m, &selection).len(),
+            notes_of(&m, &selection, &o).len(),
             3,
             "{:?}",
-            o.calibre_notes(&m, &selection)
+            notes_of(&m, &selection, &o)
         );
         let o = options(None, Some(55.0), Some("Rolex 3235"));
         let selection = o.calibre(&m).unwrap();
         let cal = selection.train.calibre.as_ref();
         assert_eq!(cal.map(|c| c.name.as_str()), Some("Rolex 3235"));
         assert_eq!(o.lift(&m, cal), 55.0);
-        let notes = o.calibre_notes(&m, &selection);
+        let notes = notes_of(&m, &selection, &o);
         assert!(notes[0].contains("ETA 2824-2"), "{notes:?}");
         assert_eq!(notes.len(), 3, "{notes:?}");
     }
@@ -2180,13 +2266,13 @@ mod tests {
         let selection = o.calibre(&assumed).unwrap();
         let a = analysis_of(&assumed, &selection, &o);
         assert_eq!((a.amplitude.lift_deg, a.lift_known), (44.0, true));
-        assert!(o.calibre_notes(&assumed, &selection).is_empty());
+        assert!(notes_of(&assumed, &selection, &o).is_empty());
         let given: Manifest =
             toml::from_str("calibre = \"Unitas 6497-2\"\nlift = 52\nlift_known = true\n").unwrap();
         let selection = o.calibre(&given).unwrap();
         let a = analysis_of(&given, &selection, &o);
         assert_eq!((a.amplitude.lift_deg, a.lift_known), (52.0, true));
-        let notes = o.calibre_notes(&given, &selection);
+        let notes = notes_of(&given, &selection, &o);
         assert_eq!(notes.len(), 1, "{notes:?}");
         assert!(notes[0].contains("the session file says 52°"), "{notes:?}");
     }
@@ -2201,12 +2287,13 @@ mod tests {
         })).unwrap()
     }
 
+    /// The notes of a session file read with [`analysis_of`]'s settings.
+    fn notes_of(m: &Manifest, calibre: &SessionCalibre, o: &Options) -> Vec<String> {
+        o.calibre_notes(m, calibre, &analysis_of(m, calibre, o))
+    }
+
     /// The analysis settings a session file reads with under these options.
-    fn analysis_of(
-        m: &Manifest,
-        calibre: &SessionCalibre,
-        o: &Options,
-    ) -> timegrapher_core::analysis::AnalysisConfig {
+    fn analysis_of(m: &Manifest, calibre: &SessionCalibre, o: &Options) -> AnalysisConfig {
         let ctx = Ctx {
             m,
             calibre,
@@ -2812,6 +2899,7 @@ mod tests {
         let heard = Heard {
             first_s: Some(2.0),
             last_s: Some(2.0 + 151_200.0),
+            one_side: false,
             pauses: Vec::new(),
             lost: Vec::new(),
         };

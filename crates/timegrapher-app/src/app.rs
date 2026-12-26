@@ -53,6 +53,7 @@ mod bench;
 mod card_scope;
 mod card_turn;
 mod charts;
+#[cfg(test)]
 use charts::chart_key;
 pub use charts::{lane_text, lane_width, paint_key, LANE_AFTER_TITLE, LANE_GAP};
 pub use poise_pane::POISE_VIEWS;
@@ -145,6 +146,7 @@ mod to_open;
 mod watches_pane;
 mod wind;
 
+use crate::settings_together::Seen;
 #[cfg(test)]
 use dock::{mend_tabs, put_in_place};
 use pane_export::PaneExport;
@@ -203,6 +205,9 @@ struct ClockTrack {
     device: String,
     /// Its endpoint id, telling it from a twin of its name (#2406).
     id: Option<String>,
+    /// The USB port it is in, telling it from one alike whatever its card
+    /// is called (#4164).
+    port: Option<String>,
     /// Its name as the microphone menu shows it.
     shown: String,
     tracker: timegrapher_core::clock::ClockTracker,
@@ -809,6 +814,9 @@ const FIXED_IN_TEST: &str = "Fixed while the test runs.";
 const RATE_KEPT: &str =
     "An Analysis Only test keeps the beat rate it started with. Stop the test, \
      press New Test, set the beat rate and start it.";
+/// The same once it is stopped, and on a take opened without its sound
+/// (#4079).
+const RATE_READ: &str = "This take was kept without its sound, so its beat rate can't be changed.";
 const NEW_SESSION_HINT: &str = "Clear everything and start again with the next watch or position. \
      Listening carries on into the new session, unless closing the kept sound fails. Unsaved \
      sound is asked about first, except a Quick Listen's, which goes without a question.";
@@ -1056,8 +1064,41 @@ fn calibre_figure(ui: &mut egui::Ui, text: &str, colour: Color32) -> egui::Respo
     )
 }
 
-/// The USB microphone behind an input, for its automatic gain switch on
-/// macOS: the one whose name the input's carries (or the other way
+/// The USB microphone behind the picked input, for its automatic gain
+/// switch on macOS: the one plugged in where the input's id says, else the
+/// one of its name. Where two answer to that id (one serial number on
+/// both), two inputs have that name, or the input isn't listed, none is
+/// guessed: the switch is unread, and says why (#4168).
+fn usb_agc_of(
+    mut list: Vec<mixer::UsbAgc>,
+    inputs: &[InputDevice],
+    picked: Option<&str>,
+) -> Option<mixer::UsbAgc> {
+    let own = |m: &mixer::UsbAgc| picked.is_some_and(|id| m.is_input(id));
+    let (mut found, unsure) = match list.iter().position(own) {
+        Some(i) => {
+            let at = list[i].location;
+            let unsure = list.iter().any(|m| own(m) && m.location != at);
+            (list.swap_remove(i), unsure)
+        }
+        None => {
+            let name = (inputs.iter())
+                .find(|d| Some(d.id.as_str()) == picked)
+                .map(|d| d.name.as_str());
+            let alone = |n| inputs.iter().filter(|d| d.name == n).count() == 1;
+            let unsure = picked.is_some() && !name.is_some_and(alone);
+            let found = usb_agc_for(list, picked.map(|id| name.unwrap_or(id)))?;
+            (found, unsure)
+        }
+    };
+    if unsure {
+        found.before = None;
+        found.error = Some("the app can't tell which USB microphone this is".into());
+    }
+    Some(found)
+}
+
+/// The USB microphone of an input's name: the one whose name the input's carries (or the other way
 /// round), or for the system default (`label` `None`) the only one there
 /// is.
 fn usb_agc_for(list: Vec<mixer::UsbAgc>, label: Option<&str>) -> Option<mixer::UsbAgc> {
@@ -1518,7 +1559,8 @@ const DURATION: Format = Format {
 #[derive(Clone)]
 struct ChartLine {
     name: String,
-    pts: Vec<[f64; 2]>,
+    /// Its value in a reading.
+    of: fn(&TrendPoint) -> Option<f64>,
     color: Color32,
     style: LineStyle,
     /// The swatch beside its value under the pointer.
@@ -1637,6 +1679,8 @@ pub struct TimegrapherApp {
     last_run: unsaved::LastRun,
     /// The app's own settings file ([`crate::settings_file`]).
     settings_file: Option<PathBuf>,
+    /// That file as this copy of the app last read or wrote it.
+    settings_seen: Seen,
     /// The Watches folder and the count of stations at the last frame,
     /// and whether Settings was open.
     settings_were: Option<(Option<PathBuf>, usize, bool)>,
@@ -1721,7 +1765,7 @@ pub struct TimegrapherApp {
     /// The tab whose bench said the message; None for the app's own
     /// ([`Self::message_here`]).
     message_from: Option<tabs::TabOf>,
-    /// The last message saying a stand stopped what listened
+    /// The last message saying a stand or the input stopped what listened
     /// ([`Self::stand_error`]).
     stand_said: Option<String>,
     /// The Watches view's own state.
@@ -1767,6 +1811,7 @@ impl TimegrapherApp {
         let mut app = Self::new(file, kept.settings);
         app.settings_file = kept.file;
         app.settings_unread = kept.said;
+        app.settings_seen = Seen::opened(app.settings_file.as_deref(), app.settings());
         app
     }
 
@@ -1981,6 +2026,7 @@ impl TimegrapherApp {
             updates: Default::default(),
             last_run: Default::default(),
             settings_file: None,
+            settings_seen: Default::default(),
             settings_were: None,
             settings_unread: None,
             settings_unsaved: None,
@@ -2071,6 +2117,7 @@ impl TimegrapherApp {
         }
         points.retain(|p| self.bench.session.replay_reading_allowed(p.t));
         self.bench.results.trend = points;
+        self.bench.results.trend_run += 1;
         self.bench.results.trend_key = self.trend_now();
     }
 
@@ -2102,6 +2149,7 @@ impl TimegrapherApp {
             let trend = &mut self.bench.results.trend;
             trend.retain(|p| p.t < from_s);
             trend.extend(live.trend_from(from_s, self.bench.take.average_s));
+            self.bench.results.trend_run += 1;
             if self.bench.results.bg.trend.is_some() {
                 self.read_run_again();
             }
@@ -2259,7 +2307,8 @@ impl TimegrapherApp {
                     .show_ui(ui, |ui| {
                         for (i, f) in self.bench.test.guided_choices.iter().enumerate() {
                             let on = !self.bench.test.guided_earlier_file
-                                && self.bench.test.guided_earlier.as_ref() == Some(f);
+                                && (self.bench.test.guided_earlier.as_ref())
+                                    .is_some_and(|e| e.same_test(f));
                             if ui
                                 .selectable_label(on, guided::choice_text(f, self.position_names))
                                 .clicked()
@@ -3161,9 +3210,10 @@ impl TimegrapherApp {
             .frame(bar.inner_margin(egui::Margin::symmetric(14, 5)))
             .show(ctx, |ui| self.status_bar(ui));
         // The menus' shortcuts, Cmd+1 and Cmd+2 before the bare digits
-        // are read.
+        // are read. While a sheet is open only Quit runs.
+        let top = theme::takes_keys(ctx, egui::LayerId::background());
         for c in menus::MenuCommand::WITH_KEYS {
-            let key = menus::menu_shortcut(c);
+            let key = menus::menu_shortcut(c).filter(|_| top || c == menus::MenuCommand::Quit);
             if key.is_some_and(|k| ctx.input_mut(|i| i.consume_shortcut(&k))) {
                 self.run_menu_command(ctx, c);
             }
@@ -3355,10 +3405,15 @@ impl eframe::App for TimegrapherApp {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        let (s, file) = (self.settings(), self.settings_file.as_deref());
+        let (ours, file) = (self.settings(), self.settings_file.as_deref());
+        // Read, changed and written under one lock, as another copy of the
+        // app may be saving too (#4027).
+        let _lock = file.map(|f| timegrapher_core::temp_lock::file("settings", f));
+        let s = file.map_or(ours.clone(), |f| self.settings_seen.with_others(f, &ours));
         self.settings_unsaved = crate::settings_file::save(storage, file, &s).err();
-        if let Some(e) = &self.settings_unsaved {
-            applog::error(&format!("The settings couldn't be saved: {e}"));
+        match &self.settings_unsaved {
+            None => self.settings_seen = Seen::saved(file, &s, ours),
+            Some(e) => applog::error(&format!("The settings couldn't be saved: {e}")),
         }
     }
 
@@ -3620,6 +3675,10 @@ mod take_tab_tests;
 #[cfg(test)]
 #[path = "app_plus_menu_tests.rs"]
 mod plus_menu_tests;
+
+#[cfg(test)]
+#[path = "app_long_menu_tests.rs"]
+mod long_menu_tests;
 
 #[cfg(test)]
 #[path = "app_free_station_tests.rs"]

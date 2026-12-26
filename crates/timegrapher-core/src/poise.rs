@@ -29,7 +29,7 @@
 //! position), and through the watch's isochronism that moves the rate in
 //! the same once-round pattern. With a measured isochronism slope it is
 //! taken off before the heavy spot is fitted; with none, a once-round
-//! amplitude wave clear of zero by 2 SE is named as a caveat.
+//! amplitude wave clear of zero ([`clear`]) is named as a caveat.
 
 use crate::dsp;
 use crate::figure_text::{base_digits, figure_with_pm, fixed_text};
@@ -186,17 +186,21 @@ pub fn unfitted_text(measured: usize, done: bool) -> String {
 /// 2026-11-12; a later change may drop it for a measured lift.
 pub const NULL_BAND_SHARE: f64 = 0.08;
 
-/// How many standard errors clear of zero a once-round amplitude wave must
-/// be to be named, and how far either side of an amplitude the null band
-/// reaches: the guide's 2 SE ([`crate::confidence::CLEAR_SE`]).
+/// How far either side of an amplitude the null band reaches, in standard
+/// errors: the guide's 2 SE ([`crate::confidence::CLEAR_SE`]).
 pub use crate::confidence::CLEAR_SE;
+use crate::confidence::CLEAR_SIZE_SE;
 /// The two-sided 95% normal quantile, for the angle's interval.
 const Z95: f64 = 1.96;
 
-/// Whether a size stands clear of zero by [`CLEAR_SE`] of its ±: the
-/// gate before any direction is named. A size with no ± never does.
+/// Whether a wave's size stands clear of zero by [`CLEAR_SIZE_SE`] of its
+/// ±: the gate before any direction is named. A size with no ±, or a ± that
+/// isn't finite, never does.
 pub fn clear(size: &Term) -> bool {
-    size.value > 0.0 && crate::confidence::clear_of_zero(size.value, size.se)
+    size.value > 0.0
+        && size
+            .se
+            .is_some_and(|se| se.is_finite() && size.value > CLEAR_SIZE_SE * se)
 }
 
 /// One upright position's figures for the fits.
@@ -259,7 +263,7 @@ pub enum Withheld {
     NoFit,
     /// The positions have no ±, so the size cannot be told from noise.
     NoSe,
-    /// The poise error's size is within [`CLEAR_SE`] of zero.
+    /// The poise error's size is within [`CLEAR_SIZE_SE`] of zero.
     WithinNoise,
 }
 
@@ -268,7 +272,7 @@ pub enum Withheld {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Caveat {
     /// The amplitude itself varies once round the dial, clear of zero by
-    /// [`CLEAR_SE`]: through isochronism part of the rate wave may come
+    /// [`CLEAR_SIZE_SE`]: through isochronism part of the rate wave may come
     /// from that. Its size each way, degrees.
     AmplitudeWave { size_deg: f64, se_deg: f64 },
     /// This isochronism was taken off the rates before the heavy spot was
@@ -284,7 +288,7 @@ pub struct PoiseFit {
     /// The measured rate wave, s/d and degrees: a fact. Its peak is named
     /// in words only when its size is [`clear`] of the noise.
     pub wave: Wave,
-    /// Whether the wave's size is [`clear`] of zero by 2 SE, so its
+    /// Whether the wave's size is [`clear`] of zero, so its
     /// fastest hour is named: for agents reading `wave.peak_deg`.
     pub wave_clear: bool,
     /// The twice-round terms beside it, s/d, where the positions leave
@@ -351,8 +355,7 @@ impl ShortPool {
     ) -> Option<Self> {
         use crate::confidence::{rate_value_count, NoPm, MIN_NOISE_VALUES};
         let (mut short, mut few, mut fewest) = (false, false, usize::MAX);
-        // Each stop's readings in its pool, and its times.
-        let mut held: Vec<(usize, f64, f64)> = Vec::new();
+        let (mut values, mut held) = (usize::MAX, Vec::new());
         for m in measurements {
             let c = m.confidence?;
             match (c.rate.se, c.rate.no_pm) {
@@ -362,24 +365,20 @@ impl ShortPool {
                 _ => return None,
             }
             fewest = fewest.min(rate_value_count(m.coverage.rate.windows_used));
-            held.push((c.rate_pool_values, m.start_s, m.end_s));
+            values = values.min(c.rate_pool_values);
+            held.push(&m.recordings);
         }
         if !(short || few) {
             return None;
         }
+        let stops = held.len();
+        let one_take = held.iter().all(|r| *r == held[0]);
         // The pool takes every other window of the stops' windows in
         // turn, across one stop's end into the next's (Norm on #2041), so
         // its count is its own, and each stop needs the windows for its own
         // least and its share of the pool's, wherever it falls on their
         // grid. The pool is a recording's own, so stops measured in
-        // recordings of their own don't fill it together. Those of one take
-        // have one count and don't overlap in time (Norm on #2963).
-        held.sort_by(|a, b| a.1.total_cmp(&b.1));
-        let one_take = held
-            .windows(2)
-            .all(|w| w[0].0 == w[1].0 && w[0].2 <= w[1].1);
-        let values = held.iter().map(|h| h.0).min()?;
-        let stops = held.len();
+        // recordings of their own don't fill it together (Norm on #2963).
         Some(ShortPool {
             values,
             needed: MIN_NOISE_VALUES,

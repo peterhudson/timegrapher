@@ -276,7 +276,6 @@ on it, and expects `by_hand` at 772.0 s. Without the corpus it skips, unless
    remain reported as new until their reviewed baseline entries are added.
 4. Require the pull request's corpus regression to pass on its current engine
    head and confirm the logged corpus commit and manifest hash match the review.
-   The workstation's kept copy of the audio is pruned against the manifest, and
    `--fetch` checks each selected audio file's SHA-256 before reuse. Audio kept
    from before is not acceptance of new scientific results.
 

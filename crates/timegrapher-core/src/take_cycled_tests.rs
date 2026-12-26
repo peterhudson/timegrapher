@@ -121,6 +121,7 @@ fn run(visits: Vec<Visit>, log: &BeatLog) -> Results {
         wind_s: 0.0,
         pauses: Vec::new(),
         hours: Vec::new(),
+        read_at: None,
         hours_read: None,
         times: None,
         source: Source::Test,
@@ -138,6 +139,7 @@ fn run(visits: Vec<Visit>, log: &BeatLog) -> Results {
 
 fn opened(log: BeatLog, masked: Vec<(f64, f64)>) -> OpenedEntry {
     OpenedEntry {
+        recording: None,
         files: Vec::new(),
         kept: None,
         log,
@@ -699,6 +701,7 @@ fn readings_of(r: CycledRead) -> Vec<session::Reading> {
             bph_set: Some(bph),
             bph_set_from: None,
             run: Some(p.run),
+            complication: None,
             measurement: p.measurement,
             cycles: Vec::new(),
             shape: None,
@@ -773,4 +776,35 @@ fn a_cycled_runs_readings_are_of_no_state_of_wind() {
     assert!(json["wind_h"].is_null());
     assert_eq!(json["run"]["from_wind_h"], 0.0);
     assert_eq!(json["run"]["text"], "over an 18 min run from full wind");
+}
+
+/// A cycled run with an hour of its sound gone from the middle says so, as
+/// its visits count from the whole take's start (#4254); one with all of it,
+/// or in one position, is read.
+#[test]
+fn a_cycled_run_with_an_hour_gone_is_not_read() {
+    let dir = std::env::temp_dir().join(format!("tg-cycled-gone-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let v = six(200.0);
+    let mut several = run(v.clone(), &made(&v, 200.0));
+    several.cycle.as_mut().unwrap().positions = vec!["DU".into(), "DD".into(), "CD".into()];
+    let mut one = several.clone();
+    one.cycle = None;
+    let files = ["a.wav", "b.wav", "c.wav"];
+    let about = serde_json::json!({"sample_rate": 8000, "segments": files});
+    fs::write(dir.join(crate::take::RECORD), about.to_string()).unwrap();
+    for f in files {
+        fs::write(dir.join(f), "").unwrap();
+    }
+    let read = |r: &Results| {
+        fs::write(dir.join(power_reserve::FILE), r.to_json()).unwrap();
+        power_reserve::read_in(&dir)
+    };
+    assert!(read(&several).unwrap().is_some());
+    fs::remove_file(dir.join("b.wav")).unwrap();
+    let why = read(&several).unwrap_err();
+    assert!(why.contains(crate::recorder::MIDDLE_GONE), "{why}");
+    assert!(read(&one).unwrap().is_some());
+    let _ = fs::remove_dir_all(&dir);
 }

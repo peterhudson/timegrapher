@@ -112,6 +112,8 @@ pub struct PoiseRows {
     asked: HashMap<PathBuf, PoiseKey>,
     /// The takes asked for and not yet being read, in the order asked.
     waiting: VecDeque<PathBuf>,
+    /// The folder of the watch on show, whose takes go first (#4271).
+    shown: PathBuf,
     /// The take being read now, and the key it is read at: its sound is
     /// open until its answer is in.
     reading: Option<(PathBuf, PoiseKey)>,
@@ -147,13 +149,19 @@ impl PoiseRows {
         }
     }
 
-    /// The take to read next, with the key it was asked at, when none is
-    /// being read: taken off the queue, to go to [`Self::start`].
+    /// Say the watch in the folder `watch` is the one on show.
+    pub fn show(&mut self, watch: &Path) {
+        self.shown = watch.to_path_buf();
+    }
+
+    /// The take to read next, those of the watch on show first, with the
+    /// key it was asked at, when none is being read: taken off the queue,
+    /// to go to [`Self::start`].
     pub fn next(&mut self) -> Option<(PathBuf, PoiseKey)> {
         if self.reading.is_some() {
             return None;
         }
-        let dir = self.waiting.pop_front()?;
+        let dir = super::next_of(&mut self.waiting, &self.shown, |d| d)?;
         let key = self.known.get(&dir)?.0.clone();
         Some((dir, key))
     }

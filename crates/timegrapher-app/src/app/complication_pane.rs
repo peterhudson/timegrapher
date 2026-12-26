@@ -89,17 +89,15 @@ impl TimegrapherApp {
     }
 
     /// An opened take's Complication Test from its session file at
-    /// `dir`, the stretches core's `complication::saved_stretches` finds
-    /// in it (#1620).
+    /// `dir`, the stretches core's `complication::measured_stretches`
+    /// finds in it (#1620), of a test stopped early too (#4181).
     pub(super) fn load_saved_complication(&mut self, dir: &std::path::Path) {
-        let m: Option<Manifest> = std::fs::read_to_string(dir.join(MANIFEST))
-            .ok()
-            .and_then(|t| toml::from_str(&t).ok());
+        let m = read_manifest(dir).ok().flatten().map(|(m, _)| m);
         let settled = self.settled_lengths().first().copied();
         let times = (self.opened_test_began_s(), settled);
         self.bench.test.complication_saved = m
             .as_ref()
-            .and_then(complication::saved_stretches)
+            .and_then(complication::measured_stretches)
             .and_then(|(p, spans)| Some((Position::of_core(p)?, spans)))
             .and_then(|(p, spans)| guided::Test::saved_complication(p, &spans, times));
         if self.bench.test.complication_saved.is_some() {
@@ -183,10 +181,8 @@ impl TimegrapherApp {
         }
         self.positions_lengths(ui, running, ("Each Stretch", guided::Kind::Complication));
         theme::bar_gap(ui);
-        let nothing = self
-            .complication_shown()
-            .is_none_or(|t| t.readings_so_far().is_empty())
-            .then_some("Nothing measured yet");
+        let shown = self.complication_shown();
+        let nothing = self.no_export(shown.is_some_and(|t| !t.readings_so_far().is_empty()));
         if theme::tool_word_button(
             ui,
             Icon::Copy,

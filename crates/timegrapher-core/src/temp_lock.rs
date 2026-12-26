@@ -36,7 +36,7 @@ pub fn hold(kind: &str, key: &[u8]) -> Result<fs::File, String> {
 /// folder's full path and the file's name, so the folder holds only its
 /// own files and two names for one folder take one lock. The clock store
 /// and the stand store each read, change and write their file under it.
-pub(crate) fn file(kind: &str, p: &Path) -> Result<fs::File, String> {
+pub fn file(kind: &str, p: &Path) -> Result<fs::File, String> {
     let dir = match p.parent().filter(|d| !d.as_os_str().is_empty()) {
         Some(d) => d,
         None => Path::new("."),

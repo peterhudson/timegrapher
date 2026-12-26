@@ -75,6 +75,11 @@ pub struct Part {
     /// before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_apart: Option<PartFile>,
+    /// Why its windows' sides have no unlock, where the sound isn't too
+    /// faint for one (`rows`: its rows; #2822). None in parts written
+    /// before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_unlock: Option<PartFile>,
 }
 
 /// One file of a part, as written.
@@ -279,13 +284,18 @@ impl Writer {
                 let rows = csv.lines().count() - 1;
                 (analysis_take::NOT_APART, rows, gz(csv.as_bytes())?)
             },
+            {
+                let csv = analysis_take::no_unlock_csv(&windows);
+                let rows = csv.lines().count() - 1;
+                (analysis_take::NO_UNLOCK, rows, gz(csv.as_bytes())?)
+            },
         ];
         self.make_dir()?;
         for (kind, _, bytes) in &files {
             crate::library::write_atomic(&self.dir.join(part_name(i, kind)), bytes)?;
         }
         sync_folder(&self.dir)?;
-        let [b, w, p, c, a] = files.map(|(_, rows, bytes)| PartFile {
+        let [b, w, p, c, a, n] = files.map(|(_, rows, bytes)| PartFile {
             rows,
             bytes: bytes.len() as u64,
             sha256: sha256_hex(&bytes),
@@ -311,6 +321,7 @@ impl Writer {
             profiles: p,
             culled: c,
             not_apart: Some(a),
+            no_unlock: Some(n),
         });
         if let Err(e) = self.write_header() {
             // Not listed: written again, under the same names, next time.
@@ -550,7 +561,7 @@ fn read_part(dir: &Path, i: usize, part: &Part, bph: u32) -> io::Result<Rows> {
         String::from_utf8(load(kind, f)?).map_err(|e| invalid(format!("{}: {e}", at(kind))))
     };
     let bad = |kind: &'static str| move |e: String| invalid(format!("{}: {e}", at(kind)));
-    use analysis_take::{BEATS, CULLED, NOT_APART, PROFILES, WINDOWS};
+    use analysis_take::{BEATS, CULLED, NOT_APART, NO_UNLOCK, PROFILES, WINDOWS};
     let (beats, clipped) =
         analysis_take::parse_beats(&text(BEATS, &part.beats)?, bph).map_err(bad(BEATS))?;
     let mut windows =
@@ -558,16 +569,24 @@ fn read_part(dir: &Path, i: usize, part: &Part, bph: u32) -> io::Result<Rows> {
     analysis_take::parse_culled(&text(CULLED, &part.culled)?, &mut windows).map_err(bad(CULLED))?;
     let mut profiles =
         analysis_take::parse_profiles(&load(PROFILES, &part.profiles)?).map_err(bad(PROFILES))?;
-    if let Some(f) = &part.not_apart {
-        let csv = text(NOT_APART, f)?;
+    let listed = |kind: &str, f: &PartFile| -> io::Result<String> {
+        let csv = text(kind, f)?;
         if csv.lines().count().saturating_sub(1) != f.rows {
             return Err(invalid(format!(
                 "{} doesn't hold the rows {HEADER} lists",
-                at(NOT_APART)
+                at(kind)
             )));
         }
-        analysis_take::parse_not_apart(&csv, &mut windows, &mut profiles)
+        Ok(csv)
+    };
+    if let Some(f) = &part.not_apart {
+        analysis_take::parse_not_apart(&listed(NOT_APART, f)?, &mut windows, &mut profiles)
             .map_err(bad(NOT_APART))?;
+    }
+    match &part.no_unlock {
+        Some(f) => analysis_take::parse_no_unlock(&listed(NO_UNLOCK, f)?, &mut windows)
+            .map_err(bad(NO_UNLOCK))?,
+        None => analysis_take::no_unlock_unkept(&mut windows),
     }
     let culled = windows.iter().filter(|w| w.has_culled()).count();
     for (kind, want, got) in [
@@ -703,6 +722,7 @@ mod tests {
         let mut ws = vec![window(1.0), window(3.0), window(5.0)];
         ws[0].set_not_apart([Some([-6.25, -0.5]), None]);
         ws[2].set_not_apart([Some([-6.5, -0.75]), None]);
+        ws[1].edit_extra(|x| x.under_reach = true);
         let windows = vec![(0, ws)];
         w.after_chunk(
             &Seen {
@@ -743,6 +763,29 @@ mod tests {
             .remove("not_apart");
         std::fs::write(&list, json.to_string()).unwrap();
         assert!(apart(&take).unwrap().iter().all(|a| *a == [None, None]));
+        // Why a window has no unlock is kept the same way (#2822), and isn't
+        // known in a part listed before it.
+        let why = |take: &Path| -> io::Result<Vec<_>> {
+            let ws = read(take)?.stored.log.amplitude_windows;
+            let why = |w: &AmplitudeWindow| (w.extra().under_reach, w.extra().no_unlock_unkept);
+            Ok(ws.iter().map(why).collect())
+        };
+        std::fs::write(&list, &kept).unwrap();
+        let known = [(false, false), (true, false), (false, false)];
+        assert_eq!(why(&take).unwrap(), known);
+        let mut json: serde_json::Value = serde_json::from_str(&kept).unwrap();
+        assert_eq!(json["parts"][0]["no_unlock"]["rows"], 1);
+        json["parts"][0]["no_unlock"]["rows"] = 2.into();
+        std::fs::write(&list, json.to_string()).unwrap();
+        let e = why(&take).unwrap_err().to_string();
+        assert!(e.contains(analysis_take::NO_UNLOCK), "{e}");
+        json["parts"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("no_unlock");
+        std::fs::write(&list, json.to_string()).unwrap();
+        let unknown = [(false, false), (false, true), (false, false)];
+        assert_eq!(why(&take).unwrap(), unknown);
         let _ = std::fs::remove_dir_all(take);
     }
 

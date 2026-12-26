@@ -414,10 +414,11 @@ fn the_levels_name_sits_on_the_upper_level_and_keeps_off_the_rest(s: &Steadiness
 }
 
 /// What a plot of `view` drew at `w` wide: its words and where, and its
-/// lines and dashes, each with its colour (screen).
+/// lines, dashes and dots, each with its colour (screen).
 struct Drawn {
     texts: Vec<(String, egui::Rect)>,
     lines: Vec<(Color32, Vec<egui::Pos2>)>,
+    dots: Vec<(Color32, egui::Pos2)>,
 }
 
 /// `t` with any break between its words taken out.
@@ -439,6 +440,7 @@ fn drawn_plot(s: &Steadiness, view: View, (w, h): (f32, f32)) -> Drawn {
             egui::Shape::LineSegment { points, stroke } => {
                 into.lines.push((stroke.color, points.to_vec()));
             }
+            egui::Shape::Circle(c) => into.dots.push((c.fill, c.center)),
             egui::Shape::Vec(v) => v.iter().for_each(|s| flat(s, into)),
             _ => {}
         }
@@ -448,6 +450,7 @@ fn drawn_plot(s: &Steadiness, view: View, (w, h): (f32, f32)) -> Drawn {
     let mut drawn = Drawn {
         texts: Vec::new(),
         lines: Vec::new(),
+        dots: Vec::new(),
     };
     // Twice, as a note keeps the place it took last frame.
     for _ in 0..2 {
@@ -463,10 +466,123 @@ fn drawn_plot(s: &Steadiness, view: View, (w, h): (f32, f32)) -> Drawn {
         drawn = Drawn {
             texts: Vec::new(),
             lines: Vec::new(),
+            dots: Vec::new(),
         };
         out.shapes.iter().for_each(|c| flat(&c.shape, &mut drawn));
     }
     drawn
+}
+
+/// A 49 hour take's period search, hundreds of scores to a pixel, hands
+/// over no more points than its plot can show, where it once drew every
+/// score for every frame (#4275). Each half pixel still reaches its lowest
+/// and highest score, a lone peak among them, and the period found is
+/// marked at its own score, not a taller one's beside it.
+#[test]
+fn a_long_takes_periods_draw_what_the_plot_can_show() {
+    let mut log = context_log();
+    log.duration_s = 600.0;
+    log.jumps.clear();
+    log.beats = (0..4800)
+        .map(|index| Beat {
+            time: index as f64 * 0.125 + (index * 7 % 11) as f64 * 1e-5,
+            index,
+            quality: 1.0,
+        })
+        .collect();
+    let mut s = compute(&log, None);
+    assert!(steady_views::row_plotted(&s.report.series[0]));
+    let n = 350_000;
+    let mut score: Vec<f64> = (0..n)
+        .map(|k| 1.0 + (k * 7919 % 1009) as f64 / 1009.0)
+        .collect();
+    // A lone peak where the scores are thickest, the period found beside
+    // it, and another, lower, among the long periods.
+    let (peak, found, slow) = (300_000, 300_001, 90);
+    score[peak] = 40.0;
+    score[found] = 30.0;
+    score[slow] = 25.0;
+    let search = s.searches[0].as_mut().expect("the rate's search");
+    search.period_s = (0..n).map(|k| 700_000.0 / (k + 12) as f64).collect();
+    search.score = score.clone();
+    search.threshold = 6.0;
+    let period_s = search.period_s.clone();
+    s.period_span = steady_views::period_span(&s.searches);
+    s.report.series[0].period = Some(timegrapher_core::steadiness::Period {
+        period_s: period_s[found],
+        significance: 30.0,
+        beyond_simulated: false,
+        explained: 0.2,
+        peak_to_peak: 1.0,
+        timing_peak_to_peak_ms: None,
+        size: 1.0,
+        size_unit: "s/d",
+        wheel: None,
+        other_periods_s: vec![],
+        harmonic_of: None,
+        other_harmonic_of: vec![],
+    });
+
+    // Drawn first in a narrow pane, then widened: what was kept for the
+    // narrow plot is too coarse for the wide one.
+    drawn_plot(&s, View::Periods, (120.0, 900.0));
+    let wide = 900.0;
+    let drawn = drawn_plot(&s, View::Periods, (wide, 900.0));
+    let colour = drawn.dots.first().expect("the period found").0;
+    let trace = drawn
+        .lines
+        .iter()
+        .filter(|(c, _)| *c == colour)
+        .map(|(_, pts)| pts)
+        .max_by_key(|pts| pts.len())
+        .expect("the scores' line");
+    assert!(trace.len() < 8 * wide as usize, "{} points", trace.len());
+
+    // Where the plot puts a score, from the ends of its line (its longest
+    // period last) and its highest and lowest points, which are all kept.
+    let ends = (trace[trace.len() - 1], trace[0]);
+    let x_of = |k: usize| {
+        let along = (period_s[k] / period_s[0]).ln() / (period_s[n - 1] / period_s[0]).ln();
+        f64::from(ends.0.x) + along * f64::from(ends.1.x - ends.0.x)
+    };
+    let y = |a: f32, b: &egui::Pos2| (a.min(b.y), a.max(b.y));
+    let (top, foot) = (
+        trace.iter().fold(f32::MAX, |a, b| y(a, b).0),
+        trace.iter().fold(f32::MIN, |a, b| y(a, b).1),
+    );
+    let y_of = |v: f64| f64::from(foot) + (v - 1.0) / 39.0 * f64::from(top - foot);
+    let shown = |k: usize| {
+        trace.iter().any(|p| {
+            (f64::from(p.x) - x_of(k)).abs() < 0.05 && (f64::from(p.y) - y_of(score[k])).abs() < 0.1
+        })
+    };
+    assert!(shown(peak) && shown(slow), "a peak lost its height");
+    let mark = drawn.dots[0].1;
+    assert!((f64::from(mark.y) - y_of(30.0)).abs() < 0.1, "{mark:?}");
+
+    // Column by column, the line reaches as low and as high as every
+    // score there.
+    let column = |x: f64| (x - f64::from(ends.1.x)).floor().max(0.0) as usize;
+    let mut range = vec![(f64::MAX, f64::MIN); wide as usize];
+    let mut drew = range.clone();
+    let put = |r: &mut (f64, f64), y: f64| *r = (r.0.min(y), r.1.max(y));
+    for (k, v) in score.iter().enumerate() {
+        put(&mut range[column(x_of(k))], y_of(*v));
+    }
+    // A line shows in the columns either side of the one it ends in.
+    for p in trace {
+        for by in [-0.5, 0.0, 0.5] {
+            put(&mut drew[column(f64::from(p.x) + by)], f64::from(p.y));
+        }
+    }
+    for (x, (r, d)) in range.iter().zip(&drew).enumerate() {
+        if r.0 <= r.1 {
+            assert!(
+                d.0 <= r.0 + 0.1 && d.1 >= r.1 - 0.1,
+                "column {x}: {d:?} drawn of {r:?}"
+            );
+        }
+    }
 }
 
 /// The texts the FFT view paints with all three series shown, in a fresh

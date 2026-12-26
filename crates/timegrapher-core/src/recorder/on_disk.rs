@@ -13,10 +13,11 @@ use super::*;
 /// an hour its `session.json` lists that is not in the folder (kept in
 /// its take alone, #2040), so never a length short of the sound.
 pub fn sound_on_disk_s(dir: &Path) -> Option<f64> {
-    let listed = read_record(dir).map_or_else(Vec::new, |a| listed_segments(&a));
-    if listed.iter().any(|s| !segment_here(dir, s)) {
+    let about = read_record(dir).unwrap_or_default();
+    if hours_gone(dir, &about) {
         return None;
     }
+    let listed = listed_segments(&about);
     let files = crate::recording_order::recordings_in(dir, &listed).ok()?;
     crate::take_length::of_files(&files)
 }
@@ -97,6 +98,170 @@ pub fn mend_stopped(dir: &Path) -> io::Result<Option<f64>> {
     Ok(Some(length_s))
 }
 
+/// How much of its take is gone from before the sound in the recording
+/// folder `dir`, seconds: the first hours its `session.json` lists, kept
+/// in the take alone (#2040), which has gone since. The times the program
+/// kept of it count from the take's start (#4167). None where that can't
+/// be known: an hour is gone between two that are here.
+pub fn gone_before_s(dir: &Path) -> Option<f64> {
+    let Some(about) = read_record(dir) else {
+        return Some(0.0);
+    };
+    let listed = listed_segments(&about);
+    // None of them here, its sound goes by other names now.
+    let first = listed.iter().position(|s| segment_here(dir, s));
+    let first = first.unwrap_or_default();
+    if first == 0 && listed.iter().all(|s| !segment_here(dir, s)) {
+        return Some(0.0);
+    }
+    if !listed[first..].iter().all(|s| segment_here(dir, s)) {
+        return None;
+    }
+    hour_start_s(&about, &listed[..=first])
+}
+
+/// Where the last of `hours`, the first ones `about` (a `session.json`)
+/// lists, starts, seconds from the take's start.
+fn hour_start_s(about: &serde_json::Value, hours: &[String]) -> Option<f64> {
+    let rate = about["sample_rate"].as_u64()?;
+    let breaks = || about["breaks"].as_array().into_iter().flatten();
+    // Each starts an hour after the one before, or at the pause that
+    // closed that one early: the first break in it.
+    let start = hours.iter().skip(1).fold(0, |start, name| {
+        let paused = breaks().filter(|b| b["segment"] == **name);
+        let paused = paused.filter_map(|b| b["frame"].as_u64()).min();
+        (start + SEGMENT_S * rate).min(paused.unwrap_or(u64::MAX))
+    });
+    Some(start as f64 / rate as f64)
+}
+
+/// What is said where an hour of a take's sound is gone from between two
+/// that are here, so the times kept of what comes after can't be placed.
+pub const MIDDLE_GONE: &str =
+    "Some of its sound is gone from the middle, so its positions after that aren't known.";
+
+/// The line, a comment, of a session file whose times count over the sound
+/// that was left when they were given, an hour gone from its middle, not
+/// from the whole take's start ([`of_sound_left`], #4254).
+pub const OF_SOUND_LEFT: &str =
+    "# Some of the sound was gone when this was written: its times count over what was left.\n";
+
+/// `text`, a session file whose positions were just given to the sound now
+/// in `dir`, with [`OF_SOUND_LEFT`] where an hour is gone from its middle:
+/// at its end, where no edit to a key takes it out.
+pub fn of_sound_left(dir: &Path, mut text: String) -> String {
+    if middle_gone_at_s(dir).is_some() && !says_of_sound_left(&text) {
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(OF_SOUND_LEFT);
+    }
+    text
+}
+
+fn says_of_sound_left(text: &str) -> bool {
+    text.lines().any(|l| l == OF_SOUND_LEFT.trim_end())
+}
+
+/// To where the times kept of the take in `dir` are those of its sound,
+/// seconds, where an hour its `session.json` lists is gone from between two
+/// that are there: that hour's start, or 0 where the take's first is gone
+/// too. None where none is. Hours gone from its start alone give none: a
+/// crashed take's last part, its times already moved back
+/// ([`mend_positions`]), looks the same (#4167).
+pub fn middle_gone_at_s(dir: &Path) -> Option<f64> {
+    let about = read_record(dir)?;
+    let listed = listed_segments(&about);
+    let here: Vec<bool> = listed.iter().map(|s| segment_here(dir, s)).collect();
+    let first = here.iter().position(|h| *h)?;
+    let last = here.iter().rposition(|h| *h)?;
+    let gone = (first..last).find(|&i| !here[i])?;
+    match first {
+        0 => Some(hour_start_s(&about, &listed[..=gone]).unwrap_or(0.0)),
+        _ => Some(0.0),
+    }
+}
+
+/// [`middle_gone_at_s`] for the take in `dir` whose session file is `m`,
+/// read from `text`: none where its times don't rest on what is gone, as it
+/// names one stretch, or was written of the sound left ([`OF_SOUND_LEFT`]).
+pub fn placed_to_s(dir: &Path, text: &str, m: &crate::session::Manifest) -> Option<f64> {
+    let whole = m
+        .recordings
+        .iter()
+        .filter(|e| take::names_whole_folder(&e.file));
+    if whole.count() < 2 || m.audio == Some(false) || says_of_sound_left(text) {
+        return None;
+    }
+    middle_gone_at_s(dir)
+}
+
+/// Keep the positions of the session file `m`, read from `text` in `dir`,
+/// to the sound they are of ([`placed_to_s`], #4254): one that runs past it
+/// ends there, and nothing is read of one after it
+/// ([`crate::session::Manifest::sound_gone`]). Every reader that puts a
+/// session file's times on its sound does this.
+pub fn keep_placed(dir: &Path, text: &str, m: &mut crate::session::Manifest) {
+    let Some(to_s) = placed_to_s(dir, text, m) else {
+        return;
+    };
+    m.placed_to_s = Some(to_s);
+    let end = |end: Option<f64>| Some(end.unwrap_or(to_s).min(to_s));
+    let whole = |file: &str| take::names_whole_folder(file);
+    let before = |start: Option<f64>| start.unwrap_or(0.0) < to_s;
+    let placed = |e: &&mut crate::session::RecordingEntry| whole(&e.file) && before(e.start_s);
+    for e in m.recordings.iter_mut().filter(placed) {
+        e.end_s = end(e.end_s);
+    }
+    let of_whole = |r: &crate::session::RecordedPosition| r.file.as_deref().is_none_or(whole);
+    m.recorded.retain(|r| !of_whole(r) || before(r.start_s));
+    for r in m.recorded.iter_mut().filter(|r| of_whole(r)) {
+        r.end_s = end(r.end_s);
+    }
+}
+
+/// The first line of the session file kept beside a guided test's sound as
+/// it goes (#4155): its times count from the take's start, whatever sound
+/// is still here. No session file written of a take opened has it.
+pub const SO_FAR: &str = "# A test so far: its times count from the start of the whole take.\n";
+
+/// Bring the session file a guided test kept beside its sound in `dir`
+/// ([`SO_FAR`]), left by a program that stopped, to the sound still there:
+/// its positions and masks moved back by what is gone before it
+/// ([`gone_before_s`]), and its hours since full wind on by as much
+/// (#4220), once. The file goes where none of its positions is left, or
+/// where they can't be placed.
+pub fn mend_positions(dir: &Path) -> io::Result<()> {
+    let file = dir.join(take::MANIFEST);
+    let gone_s = gone_before_s(dir);
+    if gone_s == Some(0.0) || !file.is_file() {
+        return Ok(());
+    }
+    let text = read_settled(&file)?;
+    let Some(so_far) = text.strip_prefix(SO_FAR) else {
+        return Ok(());
+    };
+    let mut m: crate::session::Manifest = toml::from_str(so_far).map_err(io::Error::other)?;
+    m.recordings.retain_mut(|e| {
+        let Some(gone_s) = gone_s.filter(|g| e.end_s.is_none_or(|to| to > *g)) else {
+            return false;
+        };
+        let back = |t: f64| (t - gone_s).max(0.0);
+        e.start_s = e.start_s.map(back);
+        e.end_s = e.end_s.map(back);
+        e.masked.iter_mut().flatten().for_each(|t| *t = back(*t));
+        e.masked.retain(|[from, to]| to > from);
+        e.wind_h = crate::steadiness::hours_since_wind(e.wind_h, gone_s / 3600.0)
+            .map(crate::full_wind::to_tenth);
+        true
+    });
+    if m.recordings.is_empty() {
+        return fs::remove_file(&file);
+    }
+    let text = toml::to_string_pretty(&m).map_err(io::Error::other)?;
+    crate::library::write_atomic(&file, text.as_bytes()).map_err(io::Error::other)
+}
+
 fn read_record(dir: &Path) -> Option<serde_json::Value> {
     let bytes = fs::read(dir.join(take::RECORD)).ok()?;
     serde_json::from_slice::<serde_json::Value>(&bytes)
@@ -111,6 +276,13 @@ fn listed_segments(about: &serde_json::Value) -> Vec<String> {
         .flatten()
         .filter_map(|s| s.as_str().map(str::to_string))
         .collect()
+}
+
+/// Whether an hour that the recording folder or take `dir` lists in its
+/// `session.json` (`about`, read) isn't in it: kept in a take alone
+/// (#2040), which has gone since.
+pub fn hours_gone(dir: &Path, about: &serde_json::Value) -> bool {
+    listed_segments(about).iter().any(|s| !segment_here(dir, s))
 }
 
 /// Whether the hour `name` is in `dir`, as itself or as the FLAC it was

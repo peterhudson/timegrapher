@@ -127,7 +127,8 @@ Existing session numeric settings and lift context retain precedence; an
 unknown manifest label stays descriptive, while an explicit unknown calibre
 is an error. That error suggests `timegrapher calibres --search` with the
 name, which is `list_calibres` with `search`; `run_session`'s also lists the
-known names. `list_calibres` with no name or search lists the common
+known names. A name given that several calibres share is an error too, and
+lists them. `list_calibres` with no name or search lists the common
 calibres and the user's own.
 
 `list_watches` and `show_watch` only read the library (`Timegrapher Data` in
@@ -150,7 +151,7 @@ folder with `record_position` and then reads the folder with `run_session`.
 Without a `folder`, `watch` names a watch in the app's library (as
 `show_watch` finds it): the first take makes a new test folder among that
 watch's takes, the watch's calibre, beat rate and lift angle fill in those
-not given, and the lead names the folder, which the next positions take as
+not given (the calibre's own as they are now where it has them), and the lead names the folder, which the next positions take as
 `folder`. Recording into the library, or into a folder that is one of its
 takes, is refused while the app has the library open.
 Before each take it tells you how to place the watch and waits for you; your

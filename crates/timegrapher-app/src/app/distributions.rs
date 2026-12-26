@@ -216,10 +216,12 @@ impl TimegrapherApp {
     /// The Distributions pane: a plot for each reading shown, one above
     /// the other, sharing the pane's height.
     pub(super) fn distributions_pane(&mut self, ui: &mut egui::Ui) {
-        if self.bench.panes_view.hist_readings {
+        let shown = self.bench.panes_view.dist_series;
+        // The 2 s beat errors need them too, for whether the sign turns
+        // over ([`Self::hist_values`]).
+        if self.bench.panes_view.hist_readings || shown[SeriesKind::BeatError as usize] {
             self.update_dist_readings(Some(ui.ctx()));
         }
-        let shown = self.bench.panes_view.dist_series;
         self.note_need(ui, Pane::Distributions, DIST_MIN_H);
         let mut boxes = Vec::new();
         stacked(ui, shown, (DIST_MIN_H, true), |ui, k, no_room| {
@@ -661,8 +663,13 @@ impl TimegrapherApp {
             SeriesKind::Amplitude => (readings(1), AMPLITUDE, color, "readings", None),
             SeriesKind::BeatError => {
                 let selected = self.hist_beat_errors(short);
+                // As sizes where core found that the sign turns over across
+                // a cut in the take, as `timegrapher series` counts them.
+                let dist = self.bench.results.dist_readings.as_ref();
+                let turned = dist.is_some_and(|d| d.got.1.turned);
                 let values = if short {
-                    selected.values.iter().map(|(_, v)| *v).collect()
+                    let size = |v: f64| if turned { v.abs() } else { v };
+                    selected.values.iter().map(|(_, v)| size(*v)).collect()
                 } else {
                     readings(2)
                 };
@@ -1405,6 +1412,50 @@ mod source_tests {
             !texts.iter().any(|t| t.0.contains("Make the pane taller")),
             "{texts:?}"
         );
+    }
+
+    /// A beat error whose sign turns over across a cut: the pane counts
+    /// its 2 s values as sizes, as `timegrapher series` does, once core has
+    /// read the take, and so draws one hump and not one each side of zero.
+    #[test]
+    fn a_beat_error_that_turns_over_is_counted_as_sizes() {
+        use timegrapher_core::synth::{generate, SynthConfig};
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.reset_session(48000, "syn".into());
+        let side = |beat_error_ms| {
+            let cfg = SynthConfig {
+                duration_s: 60.0,
+                beat_error_ms,
+                ..Default::default()
+            };
+            generate(&cfg, |_| 280.0, |_| 0.0).samples
+        };
+        let audio = [side(0.8), side(-0.8)].concat();
+        let live = app.bench.recording.live.as_mut().unwrap();
+        for b in audio.chunks(960) {
+            live.push(b);
+        }
+        app.refresh_trend();
+        app.bench.panes_view.dist_series = [false, false, true];
+        app.bench.panes_view.hist_readings = false;
+        let values =
+            |app: &TimegrapherApp| app.hist_values(SeriesKind::BeatError, true, &theme::DARK).0;
+        let signed = values(&app);
+        assert!(
+            signed.iter().any(|v| *v > 0.5) && signed.iter().any(|v| *v < -0.5),
+            "{signed:?}"
+        );
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let t = std::time::Instant::now();
+        while app.bench.results.dist_readings.is_none() && t.elapsed().as_secs() < 60 {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.distributions_pane(ui));
+            });
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let sizes = values(&app);
+        assert_eq!(sizes, signed.iter().map(|v| v.abs()).collect::<Vec<_>>());
     }
 
     /// The readings the pane counts are core's (#1144): one per Average

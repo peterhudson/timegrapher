@@ -9,6 +9,7 @@
 
 use crate::marks::{self, Rank};
 use crate::strength::{self, Strength, DATA_W};
+use crate::strip::lines;
 use crate::theme;
 use eframe::egui::{self, Color32, RichText, Vec2};
 use egui_plot::{
@@ -16,6 +17,7 @@ use egui_plot::{
     Text, VLine,
 };
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 use timegrapher_core::figure_text::{figure_minus, true_minus};
 use timegrapher_core::library::length_text;
 use timegrapher_core::live::LiveAnalyzer;
@@ -240,6 +242,8 @@ pub struct Steadiness {
     /// The periods every series' search covers between them, log10 seconds,
     /// so the three Periods plots share one time axis.
     period_span: Option<(f64, f64)>,
+    /// Each long search's scores as last drawn ([`scores_shown`]).
+    scores_shown: [RefCell<Option<Scores>>; 3],
     /// The STFT and wavelet maps of each series (core `timefreq`): none
     /// read while no STFT or Wavelet pane is shown, a third of a run (#1830).
     pub maps: Option<Vec<timegrapher_core::timefreq::TimeFrequency>>,
@@ -554,6 +558,7 @@ pub fn compute_with(
         folds,
         fold_from,
         period_span,
+        scores_shown: Default::default(),
         wheels: lc.wheels,
         meshes: Vec::new(),
         maps,
@@ -1454,7 +1459,6 @@ fn period_found(c: &SeriesCheck, pts: &[[f64; 2]]) -> Option<([f64; 2], String)>
     })
 }
 
-/// The period search's scores, with the threshold, the wheels' periods and the period found.
 /// The Periods plot's mark for the headline's cycle where the search's
 /// top is another line (#1984): on the score line at its period, named as
 /// the headline's.
@@ -1474,12 +1478,68 @@ fn headline_mark(cy: &timegrapher_core::steadiness::Cycle, pts: &[[f64; 2]]) -> 
     )
 }
 
+/// A period search's scores as its plot draws them, [log10 of the period,
+/// score], shortest period first, and the marks on them.
+#[derive(Clone)]
+struct Scores {
+    pts: Vec<[f64; 2]>,
+    /// The period found.
+    found: Option<([f64; 2], String)>,
+    /// The headline's cycle, where the fold chose another line than the
+    /// search's top (#1984): marked as the headline's.
+    headline: Option<([f64; 2], String)>,
+    /// How much of the axis a column they were thinned to takes.
+    column: f64,
+}
+
+/// Series `i`'s [`Scores`] for a plot `along` pixels wide. A long take's
+/// search has hundreds to a pixel, so past what the plot can show they are
+/// thinned as the strip's lines are ([`lines::thinned`]), and kept while
+/// the plot is as wide (#4275). The marks sit on the search's own scores,
+/// found before any is left out.
+fn scores_shown(
+    s: &Steadiness,
+    i: usize,
+    search: &Search,
+    (x_lo, x_hi): (f64, f64),
+    along: f64,
+) -> Scores {
+    let column = 0.5 * (x_hi - x_lo) / along.max(1.0);
+    let kept = &s.scores_shown[i];
+    if let Some(k) = kept.borrow().as_ref().filter(|k| k.column == column) {
+        return k.clone();
+    }
+    let pts: Vec<[f64; 2]> = search
+        .period_s
+        .iter()
+        .zip(&search.score)
+        .filter(|(p, v)| **p > 0.0 && v.is_finite())
+        // The search runs from long periods to short.
+        .rev()
+        .map(|(p, v)| [p.log10(), *v])
+        .collect();
+    let c = &s.report.series[i];
+    let mut shown = Scores {
+        found: period_found(c, &pts),
+        headline: c.cycle_off_search().map(|cy| headline_mark(cy, &pts)),
+        pts,
+        column,
+    };
+    if shown.pts.len() as f64 > lines::most_whole(along) {
+        shown.pts = lines::thinned(&shown.pts, column);
+        // The line runs on through a period with no score, as drawn whole.
+        shown.pts.retain(|p| p[1].is_finite());
+        *kept.borrow_mut() = Some(shown.clone());
+    }
+    shown
+}
+
+/// The period search's scores, with the threshold, the wheels' periods and the period found.
 fn periods_plot(ui: &mut egui::Ui, r: Row<'_>) {
     let db = r.opts.periods_db;
     let Row {
         s,
         i,
-        c,
         view,
         opts,
         colour,
@@ -1492,25 +1552,15 @@ fn periods_plot(ui: &mut egui::Ui, r: Row<'_>) {
     let Some(search) = s.searches[i].as_ref().filter(|x| !x.period_s.is_empty()) else {
         return note(ui, "The period search needs a longer session.");
     };
-    let pts: Vec<[f64; 2]> = search
-        .period_s
-        .iter()
-        .zip(&search.score)
-        .filter(|(p, v)| **p > 0.0 && v.is_finite())
-        .map(|(p, v)| [p.log10(), *v])
-        .collect();
-    // The search runs from long periods to short.
-    let (x_lo, x_hi) = s.period_span.unwrap_or((
-        pts.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min),
-        pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max),
-    ));
-    if x_lo.partial_cmp(&x_hi) != Some(std::cmp::Ordering::Less) {
+    let Some((x_lo, x_hi)) = s.period_span else {
         return note(ui, "The period search needs a longer session.");
-    }
+    };
+    let along = plot_w * f64::from(ui.pixels_per_point());
+    let shown = scores_shown(s, i, search, (x_lo, x_hi), along);
     // In dB the scores are drawn below the tallest, 0 dB, down to
     // a thousandth of it, −30 dB (a score of 0 sits on that floor):
     // a score is a power, so ten times its log.
-    let tallest = pts.iter().map(|p| p[1]).fold(search.threshold, f64::max);
+    let tallest = (shown.pts.iter()).fold(search.threshold, |t, p| t.max(p[1]));
     let floor = tallest * 1e-3;
     let y_of = move |v: f64| {
         if db {
@@ -1519,7 +1569,10 @@ fn periods_plot(ui: &mut egui::Ui, r: Row<'_>) {
             v
         }
     };
-    let pts: Vec<[f64; 2]> = pts.iter().map(|q| [q[0], y_of(q[1])]).collect();
+    let place = |q: [f64; 2]| [q[0], y_of(q[1])];
+    let pts: Vec<[f64; 2]> = shown.pts.into_iter().map(place).collect();
+    let found = shown.found.map(|(at, t)| (place(at), t));
+    let headline = shown.headline.map(|(at, t)| (place(at), t));
     let (y_lo, top) = if db {
         (-30.0, 0.5)
     } else {
@@ -1533,12 +1586,8 @@ fn periods_plot(ui: &mut egui::Ui, r: Row<'_>) {
         opts.wheels,
         opts.meshes && !s.meshes.is_empty(),
     );
-    // The period found, its dot and note; the note is hover only on
-    // a short plot, where the names are inside it on its top.
-    let found = period_found(c, &pts);
-    // The headline's cycle, where the fold chose another line than the
-    // search's top (#1984): marked as the headline's.
-    let headline = c.cycle_off_search().map(|cy| headline_mark(cy, &pts));
+    // The found period's note is hover only on a short plot, where the
+    // names are inside it on its top.
     let short = note_short(ui, &names, (i, view));
     let top = if found.is_some() && !short {
         let hi = pts.iter().map(|q| q[1]).fold(y_lo, f64::max);

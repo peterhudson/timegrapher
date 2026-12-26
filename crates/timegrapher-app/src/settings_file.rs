@@ -6,7 +6,7 @@
 
 use crate::settings::{self, Settings};
 use std::path::{Path, PathBuf};
-use timegrapher_core::{clockstore, library};
+use timegrapher_core::{clockstore, library, recorder};
 
 /// Where the settings are kept.
 pub fn path() -> Option<PathBuf> {
@@ -37,19 +37,28 @@ pub fn open(
         ..Opened::default()
     };
     let read = o.file.as_deref().map_or(Ok(None), read);
-    let ahead = storage.and_then(|s| s.get_string(AHEAD)).as_deref() == Some("true");
-    let newer = storage.filter(|_| ahead).and_then(settings::load);
+    let ahead = storage.and_then(|s| s.get_string(AHEAD));
+    let ahead = ahead.as_deref().filter(|a| ["true", UNREAD].contains(a));
+    let newer = storage.filter(|_| ahead.is_some()).and_then(settings::load);
+    // Settings that didn't come from the ones in the app's own file, which
+    // are not written over: eframe's file was lost and v1.2 started afresh
+    // on it, or the last run couldn't read the app's own (#4292).
+    let apart = match &read {
+        Ok(Some(_)) if storage.is_some_and(settings::by_v1_2_alone) => {
+            Some("An older version of the app started afresh, and its settings are used")
+        }
+        Ok(Some(whole)) if ahead == Some(UNREAD) && newer.is_some() && !same(&newer, whole) => {
+            Some("The app couldn't open them last time, and the settings kept since are used")
+        }
+        _ => None,
+    };
     o.settings = match &read {
         Ok(Some(whole)) => newer.or_else(|| settings::load_over(storage, whole.clone())),
         _ => storage.and_then(settings::load),
     };
-    // eframe's file was lost and v1.2 started afresh on it: what it wrote
-    // is used, as newer, and the settings before it are not written over.
-    if matches!(read, Ok(Some(_))) && storage.is_some_and(settings::by_v1_2_alone) {
+    if let Some(why) = apart {
         let old = o.put_aside();
-        o.said = Some(format!(
-            "An older version of the app started afresh, and its settings are used.\n{old}"
-        ));
+        o.said = Some(format!("{why}.\n{old}"));
         return o;
     }
     let mut said = Vec::new();
@@ -89,6 +98,17 @@ impl Opened {
     }
 }
 
+/// Whether `s` is what the app's own file holds, `whole`, but for the cards
+/// remembered: eframe's copy has only those of the microphones in use.
+fn same(s: &Option<Settings>, whole: &settings::Whole) -> bool {
+    let value = |s: Option<Settings>| {
+        let mut s = s?;
+        s.mic_cards.clear();
+        serde_json::to_value(s).ok()
+    };
+    value(s.clone()) == value(settings::load_over(None, whole.clone()))
+}
+
 /// Where the unread `file` now is, moved aside or not.
 fn kept_words(file: &Path, kept: &std::io::Result<PathBuf>) -> String {
     match kept {
@@ -99,7 +119,7 @@ fn kept_words(file: &Path, kept: &std::io::Result<PathBuf>) -> String {
 
 /// The settings in `file`; none with no file there.
 fn read(file: &Path) -> Result<Option<settings::Whole>, String> {
-    let text = match std::fs::read_to_string(file) {
+    let text = match recorder::read_settled(file) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("{}: {e}", file.display())),
@@ -121,13 +141,17 @@ fn aside(file: &Path) -> std::io::Result<PathBuf> {
         part(file.extension())
     );
     let to = file.with_file_name(name);
-    std::fs::rename(file, &to)?;
+    recorder::rename_settled(file, &to)?;
     Ok(to)
 }
 
 /// The entry in eframe's storage that says its settings are newer than the
-/// app's own file, as "true".
+/// app's own file, as "true" or [`UNREAD`].
 const AHEAD: &str = "timegrapher-settings-ahead";
+
+/// [`AHEAD`] where the app's own file was neither read nor moved aside in
+/// that run: what it holds may be nowhere else.
+const UNREAD: &str = "unread";
 
 /// Keep `s` in both files. A full disk can refuse the app's own, which
 /// needs room for a second copy, and take eframe's, emptied first: that
@@ -138,9 +162,12 @@ pub fn save(
     s: &Settings,
 ) -> Result<(), String> {
     let kept = file.map_or(Ok(()), |f| keep(f, s));
-    // With no file of its own, too: one still in the way is older.
-    let ahead = file.is_none() || kept.is_err();
-    storage.set_string(AHEAD, ahead.to_string());
+    let ahead = match (file, &kept) {
+        (None, _) => UNREAD,
+        (_, Err(_)) => "true",
+        _ => "false",
+    };
+    storage.set_string(AHEAD, ahead.into());
     settings::store(storage, s);
     kept
 }
@@ -161,7 +188,7 @@ fn keep(file: &Path, s: &Settings) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// eframe's storage, and the folder both files are in.
@@ -283,11 +310,11 @@ mod tests {
         save(&mut eframes, Some(&file), &named("Before")).unwrap();
         // Refused: its folder is a file for now.
         let away = dir.with_extension("away");
-        std::fs::rename(&dir, &away).unwrap();
+        timegrapher_core::recorder::rename_settled(&dir, &away).unwrap();
         std::fs::write(&dir, "").unwrap();
         assert!(save(&mut eframes, Some(&file), &named("Changed")).is_err());
         std::fs::remove_file(&dir).unwrap();
-        std::fs::rename(&away, &dir).unwrap();
+        timegrapher_core::recorder::rename_settled(&away, &dir).unwrap();
         let o = open(Some(&eframes), Some(file.clone()), None);
         assert_eq!((second(&o), &o.said), (Some("Changed"), &None));
         save(&mut eframes, Some(&file), &named("After")).unwrap();
@@ -309,6 +336,68 @@ mod tests {
         save(&mut eframes, None, &named("Changed")).unwrap();
         let o = open(Some(&eframes), Some(file), None);
         assert_eq!(second(&o), Some("Changed"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The app's own file held as the app opens, with eframe's copy lost:
+    /// that run starts afresh, and what it keeps wins at the next start.
+    /// The settings before it are moved aside whole and named, once, and
+    /// are read again where they are put back (#4292).
+    #[test]
+    fn good_settings_a_run_could_not_open_are_kept_aside() {
+        let dir = folder("unopened");
+        let file = dir.join("settings.json");
+        keep(&file, &named("Bench Right")).unwrap();
+        let was = std::fs::read(&file).unwrap();
+        let mut eframes = Entries::default();
+        save(&mut eframes, None, &named("Afresh")).unwrap();
+        let o = open(Some(&eframes), Some(file.clone()), None);
+        assert_eq!((second(&o), &o.file), (Some("Afresh"), &Some(file.clone())));
+        let kept = asides(&dir);
+        assert_eq!(std::fs::read(&kept[0]).unwrap(), was);
+        let said = o.said.unwrap();
+        assert!(said.contains(&kept[0].display().to_string()), "{said}");
+        save(&mut eframes, Some(&file), &named("Later")).unwrap();
+        let o = open(Some(&eframes), Some(file.clone()), None);
+        assert_eq!((second(&o), &o.said), (Some("Later"), &None));
+        recorder::rename_settled(&kept[0], &file).unwrap();
+        let o = open(Some(&eframes), Some(file.clone()), None);
+        assert_eq!((second(&o), &o.said), (Some("Bench Right"), &None));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// With eframe's copy whole and nothing changed in the run that
+    /// couldn't open the app's own, nothing is moved or said. The hidden
+    /// panes and the dragged dividers are sets, in another order at each
+    /// start, and only the app's own file has the card of a port no longer
+    /// used (Felix 96 and Vernon 421 on #4313).
+    #[test]
+    fn a_run_that_changed_nothing_moves_nothing_aside() {
+        let dir = folder("unchanged");
+        let file = dir.join("settings.json");
+        let mut s = crate::app::TimegrapherApp::with_devices(Vec::new(), None).settings();
+        s.view.panes_dragged = [2, 1, 3].map(egui_tiles::TileId::from_u64).into();
+        let mut whole = serde_json::to_value(&s).unwrap();
+        let hidden = whole.pointer_mut("/panes/tiles/invisible").unwrap();
+        let hidden = hidden.as_array_mut().unwrap();
+        assert!(hidden.len() > 1 && hidden.is_sorted_by_key(|t| t.as_u64()));
+        hidden.reverse();
+        whole["panes_dragged"].as_array_mut().unwrap().reverse();
+        whole["mic_cards"] = serde_json::json!({"alsa:usb:1-1": "Unused"});
+        std::fs::write(&file, whole.to_string()).unwrap();
+        let mut eframes = Entries::default();
+        save(&mut eframes, None, &s).unwrap();
+        let o = open(Some(&eframes), Some(file.clone()), None);
+        assert_eq!((&o.said, &o.file), (&None, &Some(file.clone())));
+        assert!(file.exists() && asides(&dir).is_empty());
+        // One pane hidden or shown is a change.
+        whole["panes"]["tiles"]["invisible"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+        std::fs::write(&file, whole.to_string()).unwrap();
+        let o = open(Some(&eframes), Some(file.clone()), None);
+        assert!(o.said.is_some() && asides(&dir).len() == 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -411,5 +500,41 @@ mod tests {
         // One that can't be written says so.
         assert!(keep(&old.join("settings.json"), &named("Three")).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The file `p` held open as a virus scan holds one, sharing it as
+    /// `share` says but never letting it be moved, for 0.3 s.
+    #[cfg(windows)]
+    pub(crate) fn held_for_a_moment(p: &Path, share: u32) -> std::thread::JoinHandle<()> {
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut o = std::fs::OpenOptions::new();
+        let held = o.read(true).share_mode(share).open(p).unwrap();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            drop(held);
+        })
+    }
+
+    /// A virus scan holding the settings as the app opens is waited for:
+    /// good ones are read, never moved aside as unread, and ones that
+    /// can't be read are moved aside (#4258).
+    #[cfg(windows)]
+    #[test]
+    fn settings_held_open_for_a_moment_are_waited_for() {
+        let dir = folder("scan");
+        let file = dir.join("settings.json");
+        keep(&file, &named("Bench Right")).unwrap();
+        let held = held_for_a_moment(&file, 0);
+        let o = open(None, Some(file.clone()), None);
+        held.join().unwrap();
+        assert_eq!((second(&o), &o.said), (Some("Bench Right"), &None));
+        assert!(asides(&dir).is_empty());
+        std::fs::write(&file, "{").unwrap();
+        // FILE_SHARE_READ: it can be read meanwhile.
+        let held = held_for_a_moment(&file, 1);
+        let o = open(None, Some(file.clone()), None);
+        held.join().unwrap();
+        assert_eq!((o.file, asides(&dir).len()), (Some(file), 1));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -176,6 +176,11 @@ pub const START_WAIT_S: f64 = 5.0;
 pub const START_TEXT: &str = "the sound system didn't start the sound within 5 s. Choose another \
      input or output, or restart the desktop's sound server";
 
+/// Why the inputs aren't listed when the sound system doesn't answer
+/// within [`START_WAIT_S`] (#2958): asking it could wait for ever.
+pub const ANSWER_TEXT: &str = "the sound system didn't answer within 5 s. Restart the desktop's \
+     sound server, or the computer";
+
 /// The sending side of a live input's queue. A block that doesn't fit is
 /// dropped and counted, and the count goes as [`Event::Lost`] ahead of the
 /// next block that fits, so the loss is known where it fell. An input that
@@ -493,7 +498,7 @@ pub use as_mic::{take_as_microphone, AsMic};
 #[path = "capture_port.rs"]
 mod port;
 pub(crate) use port::usb_port_path;
-pub use port::{card_id, kept_by_port, kept_id, kept_mic_sure};
+pub use port::{card_id, kept_by_port, kept_id, kept_mic_sure, only_card, usb_port};
 
 /// A range of formats a device offers.
 #[derive(Debug, Clone, Serialize)]
@@ -550,24 +555,68 @@ pub const PREFERRED_RATE: u32 = 48000;
 #[cfg_attr(not(feature = "capture"), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Match {
-    Exact,
+    Id,
+    Name,
     Partial,
 }
 
-/// How a device query matches an input, case-insensitively: exactly (the
-/// whole id, the id without its `host:` prefix, or the whole name), as part
-/// of the id or name, or not at all.
+/// How a device query matches an input, case-insensitively: its whole id
+/// (with or without the `host:` prefix), its whole name, part of the id or
+/// name, or not at all.
 #[cfg_attr(not(feature = "capture"), allow(dead_code))]
 fn matches(id: &str, name: &str, query: &str) -> Option<Match> {
     let (id, name, q) = (id.to_lowercase(), name.to_lowercase(), query.to_lowercase());
     let bare = id.split_once(':').map_or(id.as_str(), |(_, rest)| rest);
-    if id == q || bare == q || name == q {
-        Some(Match::Exact)
+    if id == q || bare == q {
+        Some(Match::Id)
+    } else if name == q {
+        Some(Match::Name)
     } else if id.contains(&q) || name.contains(&q) {
         Some(Match::Partial)
     } else {
         None
     }
+}
+
+/// Which of `devices` a `query` that is no input's whole id names: the
+/// input of that whole name, else the only one the query is part of.
+/// Refused where it could be several, two microphones of one name among
+/// them (#4175). ALSA's several ids for one card count once: as
+/// [`choices`] offers it, or by its card where it offers none of them.
+#[cfg_attr(not(feature = "capture"), allow(dead_code))]
+fn named(devices: &[InputDevice], query: &str) -> Result<usize, String> {
+    let hits = |how: Match| -> Vec<usize> {
+        let hit = |d: &InputDevice| matches(&d.id, &d.name, query) == Some(how);
+        (0..devices.len()).filter(|&i| hit(&devices[i])).collect()
+    };
+    let ids = |hits: &[usize]| -> Vec<&str> {
+        let mut ids: Vec<&str> = hits.iter().map(|&i| devices[i].id.as_str()).collect();
+        ids.dedup();
+        ids
+    };
+    let whole = hits(Match::Name);
+    let (first, several) = if whole.is_empty() {
+        let part = hits(Match::Partial);
+        (part.first().copied(), ids(&part))
+    } else {
+        let offered = choices(devices);
+        let mut several = ids(&whole);
+        if several.iter().any(|id| offered.iter().any(|c| c.id == *id)) {
+            several.retain(|id| offered.iter().any(|c| c.id == *id));
+        } else {
+            let mut cards = std::collections::HashSet::new();
+            several.retain(|id| cards.insert(card_of(id).unwrap_or(id)));
+        }
+        (Some(whole[0]), several)
+    };
+    let first = first.ok_or_else(|| no_input_error(Some(query)))?;
+    if several.len() > 1 {
+        return Err(format!(
+            "'{query}' matches several inputs: {}; give the whole id",
+            several.join(", ")
+        ));
+    }
+    Ok(first)
 }
 
 /// One entry of a device menu for a person to choose from.
@@ -597,7 +646,8 @@ pub fn default_note(offered: &[InputChoice]) -> Option<&'static str> {
 /// default input "Default ALSA Output". This keeps the system default
 /// (normally the desktop sound server, which shares the microphone with
 /// other programs) and each card's direct `hw:` device, labelled as such.
-/// Other systems' lists are kept as they are, the default first.
+/// Other systems' lists are kept as they are, the default first, those of
+/// one name told apart by their ids ([`told_apart`]).
 pub fn choices(devices: &[InputDevice]) -> Vec<InputChoice> {
     offered(devices, "input")
 }
@@ -634,10 +684,11 @@ fn offered(devices: &[InputDevice], noun: &str) -> Vec<InputChoice> {
             .iter()
             .map(|d| InputChoice {
                 id: d.id.clone(),
-                label: if d.is_default {
-                    format!("{} (default)", d.name)
-                } else {
-                    d.name.clone()
+                label: match (told_apart(devices, d), d.is_default) {
+                    (Some(which), true) => format!("{} ({which}, default)", d.name),
+                    (Some(which), false) => format!("{} ({which})", d.name),
+                    (None, true) => format!("{} (default)", d.name),
+                    (None, false) => d.name.clone(),
                 },
                 detail: d.manufacturer.clone().unwrap_or_default(),
                 is_default: d.is_default,
@@ -727,6 +778,33 @@ fn offered(devices: &[InputDevice], noun: &str) -> Vec<InputChoice> {
         });
     }
     out
+}
+
+/// What tells `d` from the others of its name in `devices`, off ALSA
+/// (#4176): the parts of its id, between colons, that aren't the same in
+/// all of them, as a Mac's id for a USB microphone holds the port it is in
+/// or its serial number; the whole id where theirs are not alike in form.
+/// None where no other has its name, or all have one id.
+fn told_apart(devices: &[InputDevice], d: &InputDevice) -> Option<String> {
+    let parts = |d: &'_ InputDevice| -> Vec<String> {
+        let id = d.id.split_once(':').map_or(d.id.as_str(), |(_, rest)| rest);
+        id.split(':').map(str::to_string).collect()
+    };
+    let own = parts(d);
+    let named: Vec<Vec<String>> = (devices.iter())
+        .filter(|o| o.name == d.name)
+        .map(parts)
+        .collect();
+    if named.iter().all(|p| *p == own) {
+        return None;
+    }
+    let alike = named.iter().all(|p| p.len() == own.len());
+    let differs = |i: usize| !alike || named.iter().any(|p| p[i] != own[i]);
+    let kept: Vec<String> = (own.iter().enumerate())
+        .filter(|(i, _)| differs(*i))
+        .map(|(_, p)| p.clone())
+        .collect();
+    Some(kept.join(":"))
 }
 
 /// Whether an input offered ([`choices`]) other than the one with
@@ -1022,8 +1100,35 @@ mod device {
         format!("{:?}", cpal::default_host().id())
     }
 
-    /// Every input the default audio host offers, the default first.
+    /// What `ask` finds out from the sound system, asked on a new thread;
+    /// with no answer within `wait`, [`ANSWER_TEXT`], and the thread is
+    /// left to end on its own (#2958).
+    fn answered_within<T: Send + 'static>(
+        ask: impl FnOnce() -> Result<T, String> + Send + 'static,
+        wait: Duration,
+    ) -> Result<T, String> {
+        let (tx, rx) = channel();
+        std::thread::Builder::new()
+            .name("audio inputs".into())
+            .spawn(move || {
+                let _ = tx.send(ask());
+            })
+            .map_err(|e| e.to_string())?;
+        rx.recv_timeout(wait).unwrap_or_else(|e| match e {
+            RecvTimeoutError::Timeout => Err(ANSWER_TEXT.to_string()),
+            RecvTimeoutError::Disconnected => {
+                Err("the thread asking the sound system stopped".to_string())
+            }
+        })
+    }
+
+    /// Every input the default audio host offers, the default first. Waits
+    /// for the sound system no longer than [`START_WAIT_S`].
     pub fn list() -> Result<Vec<InputDevice>, String> {
+        answered_within(list_now, Duration::from_secs_f64(START_WAIT_S))
+    }
+
+    fn list_now() -> Result<Vec<InputDevice>, String> {
         let host = cpal::default_host();
         let def = default_id(&host);
         let devs = host.input_devices().map_err(|e| e.to_string())?;
@@ -1032,13 +1137,20 @@ mod device {
         Ok(out)
     }
 
-    /// The input whose id or name is, or else uniquely contains, `query`
-    /// (case-insensitive), or the default input when `query` is `None`.
+    /// The input whose id or name is, or else contains, `query`
+    /// (case-insensitive), refused where that is several inputs, or the default input when `query` is `None`.
     /// The id may be given with or without its host prefix, so
     /// `hw:CARD=Device,DEV=0` picks `alsa:hw:CARD=Device,DEV=0` over
     /// `alsa:plughw:CARD=Device,DEV=0`; or as kept ([`super::kept_id`]),
     /// so `alsa:usb:1-2,DEV=0` picks the card in that USB port (#3220).
+    /// Waits as [`list`] does.
     pub fn find(query: Option<&str>) -> Result<(cpal::Device, InputDevice), String> {
+        let query = query.map(str::to_string);
+        let wait = Duration::from_secs_f64(START_WAIT_S);
+        answered_within(move || find_now(query.as_deref()), wait)
+    }
+
+    fn find_now(query: Option<&str>) -> Result<(cpal::Device, InputDevice), String> {
         let host = cpal::default_host();
         let def = default_id(&host);
         let Some(q) = query else {
@@ -1048,29 +1160,18 @@ mod device {
             let info = describe(&d, def.as_deref());
             return Ok((d, info));
         };
-        let mut hits = Vec::new();
+        let mut found = Vec::new();
         for d in host.input_devices().map_err(|e| e.to_string())? {
             let info = describe(&d, def.as_deref());
-            if q.starts_with("alsa:usb:") && super::kept_id(&info.id) == q {
+            if super::matches(&info.id, &info.name, q) == Some(super::Match::Id)
+                || (q.starts_with("alsa:usb:") && super::kept_id(&info.id) == q)
+            {
                 return Ok((d, info));
             }
-            match super::matches(&info.id, &info.name, q) {
-                Some(super::Match::Exact) => return Ok((d, info)),
-                Some(super::Match::Partial) => hits.push((d, info)),
-                None => {}
-            }
+            found.push((d, info));
         }
-        match hits.len() {
-            1 => Ok(hits.pop().expect("one hit")),
-            0 => Err(super::no_input_error(Some(q))),
-            _ => Err(format!(
-                "'{q}' matches several inputs: {}; give the whole id",
-                hits.iter()
-                    .map(|h| h.1.id.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )),
-        }
+        let listed: Vec<InputDevice> = found.iter().map(|f| f.1.clone()).collect();
+        Ok(found.swap_remove(super::named(&listed, q)?))
     }
 
     /// The configuration used for a device: `rate` (48 kHz by default) if
@@ -1389,7 +1490,8 @@ mod device {
         }
     }
 
-    /// The output whose id is `id`, or the default output when `id` is
+    /// The output whose id is `id`, as listed or as kept
+    /// ([`super::kept_id`]), or the default output when `id` is
     /// `None`, and how the system names it.
     pub fn find_output(id: Option<&str>) -> Result<(cpal::Device, OutputDevice), String> {
         let host = cpal::default_host();
@@ -1400,7 +1502,8 @@ mod device {
         // The default by its place in the list where it is there, so it
         // has the name [`outputs`] gives it: the system's default device
         // can name itself otherwise ("Default Audio Device").
-        let want = id.or(def.as_deref());
+        let card = id.and_then(super::card_id);
+        let want = card.as_deref().or(id).or(def.as_deref());
         let listed = match want {
             Some(want) => host
                 .output_devices()
@@ -1686,6 +1789,37 @@ mod device {
                 .expect("a stream made late was kept");
         }
 
+        /// A sound system that never answers which inputs there are is
+        /// given up on once the wait is up (#2958); one that answers, or
+        /// says why it can't, is passed on.
+        #[test]
+        fn a_sound_system_that_never_answers_is_given_up_on() {
+            let (go, gate) = channel::<()>();
+            let wait = Duration::from_millis(200);
+            let (done, result) = channel();
+            std::thread::spawn(move || {
+                let asked = Instant::now();
+                let found = answered_within(
+                    move || {
+                        let _ = gate.recv();
+                        Ok(1)
+                    },
+                    wait,
+                );
+                let _ = done.send((found, asked.elapsed()));
+            });
+            let (found, took) = result
+                .recv_timeout(Duration::from_secs(10))
+                .expect("asking waited without end");
+            let _ = go.send(());
+            assert_eq!(found, Err(ANSWER_TEXT.to_string()));
+            assert!(took >= wait, "{took:?}");
+            let long = Duration::from_secs(10);
+            assert_eq!(answered_within(|| Ok(2), long), Ok(2));
+            let no = answered_within(|| Err::<(), _>("no host".to_string()), long);
+            assert_eq!(no, Err("no host".to_string()));
+        }
+
         /// `Held::start` itself waits [`START_WAIT_S`], no longer and no
         /// less, then refuses (#2688). Its make blocks and then fails, so
         /// no sound device is needed.
@@ -1735,6 +1869,7 @@ mod device {
         #[test]
         fn the_refusal_names_its_wait() {
             assert!(START_TEXT.contains(&format!("within {START_WAIT_S} s.")));
+            assert!(ANSWER_TEXT.contains(&format!("within {START_WAIT_S} s.")));
             assert!(explain_error(START_TEXT).starts_with("The sound system didn't start"));
         }
     }
@@ -1855,12 +1990,12 @@ mod tests {
                 "hw:CARD=Device,DEV=0",
             )
         };
-        assert_eq!(m("alsa:hw:CARD=Device,DEV=0"), Some(Match::Exact));
+        assert_eq!(m("alsa:hw:CARD=Device,DEV=0"), Some(Match::Id));
         assert_eq!(m("alsa:plughw:CARD=Device,DEV=0"), Some(Match::Partial));
         assert_eq!(m("alsa:hw:CARD=PCH,DEV=0"), None);
         assert_eq!(
             matches("alsa:default", "Default ALSA Output", "ALSA:DEFAULT"),
-            Some(Match::Exact)
+            Some(Match::Id)
         );
         assert_eq!(
             matches("alsa:x", "USB PnP Sound Device", "usb pnp"),
@@ -2331,6 +2466,95 @@ mod tests {
             "The requested device is no longer available. For example, it has been unplugged."
         )
         .starts_with("This input is busy or missing"));
+    }
+
+    /// Two microphones alike on a Mac have one name: each line says the
+    /// part of its id that is its own, the port or the serial number, and
+    /// one alone says only its name (#4176).
+    #[test]
+    fn two_alike_have_two_lines_on_a_mac() {
+        let usb = "USB PnP Sound Device";
+        let labels = |ids: &[(&str, bool)]| -> Vec<String> {
+            let list: Vec<InputDevice> = (ids.iter())
+                .map(|(id, first)| dev(&format!("coreaudio:{id}"), usb, *first))
+                .chain([dev("coreaudio:BuiltIn", "MacBook Pro Microphone", false)])
+                .collect();
+            choices(&list).into_iter().map(|c| c.label).collect()
+        };
+        let mac = "MacBook Pro Microphone";
+        let at = |port: &str| format!("AppleUSBAudioEngine:C-Media:{usb}:{port}:1");
+        let (a, b) = (at("14200000"), at("14300000"));
+        assert_eq!(
+            labels(&[(&a, false), (&b, true)]),
+            [
+                "USB PnP Sound Device (14300000, default)",
+                "USB PnP Sound Device (14200000)",
+                mac
+            ]
+        );
+        assert_eq!(labels(&[(&a, false)]), [usb, mac]);
+        // Ids that aren't alike in form are given whole.
+        assert_eq!(
+            labels(&[(&a, false), ("other", false)]),
+            [format!("{usb} ({a})"), format!("{usb} (other)"), mac.into()]
+        );
+        // One id for both: nothing tells them apart.
+        assert_eq!(labels(&[(&a, false), (&a, false)]), [usb, usb, mac]);
+    }
+
+    /// The whole name of two microphones is refused as a part of it is,
+    /// and names both; one card that ALSA lists several times is one
+    /// microphone, opened as it was before (#4175).
+    #[test]
+    fn a_name_two_inputs_share_is_refused() {
+        let usb = "USB PnP Sound Device, USB Audio";
+        let card = |c: &str| {
+            [
+                format!("alsa:sysdefault:CARD={c}"),
+                format!("alsa:hw:CARD={c},DEV=0"),
+                format!("alsa:plughw:CARD={c},DEV=0"),
+            ]
+            .map(|id| dev(&id, usb, false))
+        };
+        let one = card("Device");
+        assert_eq!(named(&one, usb), Ok(0));
+        assert_eq!(named(&one, &usb.to_lowercase()), Ok(0));
+        let both = [card("Device"), card("Device_1")].concat();
+        assert_eq!(
+            named(&both, usb).unwrap_err(),
+            format!(
+                "'{usb}' matches several inputs: alsa:hw:CARD=Device,DEV=0, \
+                 alsa:hw:CARD=Device_1,DEV=0; give the whole id"
+            )
+        );
+        // None of the ids one the menu offers: one microphone a card.
+        let plugins = [&both[2..3], &both[..1], &both[3..4]].concat();
+        assert_eq!(named(&plugins[..2], usb), Ok(0));
+        let refused = named(&plugins, usb).unwrap_err();
+        let ids = "alsa:plughw:CARD=Device,DEV=0, alsa:sysdefault:CARD=Device_1;";
+        assert!(refused.contains(ids), "{refused}");
+        let mac = [
+            dev("coreaudio:a", "Mic", false),
+            dev("coreaudio:b", "Mic", false),
+        ];
+        for query in ["Mic", "mi"] {
+            assert_eq!(
+                named(&mac, query).unwrap_err(),
+                format!(
+                    "'{query}' matches several inputs: coreaudio:a, coreaudio:b; give the whole id"
+                )
+            );
+        }
+        // A whole name before one it is part of.
+        let longer = [
+            dev("coreaudio:a", "Mic 2", false),
+            dev("coreaudio:b", "Mic", false),
+        ];
+        assert_eq!(named(&longer, "Mic"), Ok(1));
+        assert_eq!(
+            named(&mac, "line").unwrap_err(),
+            no_input_error(Some("line"))
+        );
     }
 
     #[test]

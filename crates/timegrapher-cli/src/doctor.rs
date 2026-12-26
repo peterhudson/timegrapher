@@ -114,14 +114,26 @@ fn acquire(o: &Options) -> Result<(Audio, Value), String> {
 
 #[cfg(feature = "live")]
 fn live(o: &Options) -> Result<(Audio, Value), String> {
-    let (dev, info) = timegrapher_core::capture::find(o.device.as_deref())?;
+    use timegrapher_core::capture;
+    let (dev, info) = capture::find(o.device.as_deref())?;
+    // What tells its kept clock from a twin's (#4164).
+    let port = capture::usb_port(&info.id);
+    let listed = match port {
+        Some(_) => capture::list().unwrap_or_default(),
+        None => Vec::new(),
+    };
+    let twin = capture::has_twin(&listed, Some(&info.id), &info.name);
     eprintln!(
         "listening to '{}' for {} s",
         info.name,
         fixed_text(o.seconds, 0)
     );
-    let (a, rec) = timegrapher_core::capture::record(&dev, info, o.seconds)?;
-    let v = serde_json::to_value(&rec).map_err(|e| e.to_string())?;
+    let (a, rec) = capture::record(&dev, info, o.seconds)?;
+    let mut v = serde_json::to_value(&rec).map_err(|e| e.to_string())?;
+    if let Some(port) = port {
+        v["device"]["port"] = port.into();
+        v["device"]["twin"] = twin.into();
+    }
     Ok((a, v))
 }
 

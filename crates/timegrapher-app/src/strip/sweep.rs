@@ -44,7 +44,7 @@ pub(super) struct Geom {
 
 impl Geom {
     /// The strip's length along time, points.
-    fn len(&self) -> f32 {
+    pub(super) fn len(&self) -> f32 {
         if self.horizontal {
             self.r.width()
         } else {

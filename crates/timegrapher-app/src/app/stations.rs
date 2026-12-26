@@ -77,16 +77,7 @@ impl TimegrapherApp {
     /// keys hold whole, in the first colour and on a stand (#3225).
     pub(super) fn stations_written(&self) -> (Station, Vec<Station>) {
         let kept = self.stations_kept();
-        let first = kept[0].clone();
-        let plain = |s: &Station| {
-            s.name == Station::default().name
-                && s.stand.is_none()
-                && s.colour.is_none_or(|c| c == Tape::ALL[0])
-        };
-        match kept.as_slice() {
-            [only] if plain(only) => (first, Vec::new()),
-            _ => (first, kept),
-        }
+        (kept[0].clone(), crate::settings::stations_listed(kept))
     }
 
     /// Put back the stations `kept`, and how the microphone was heard
@@ -230,10 +221,10 @@ impl TimegrapherApp {
     /// How station `station`'s menu names its microphone, one rule for
     /// every station: as the menu offers it; a microphone listed only
     /// under Show Every Input by its name and id; before the inputs are
-    /// listed, the one kept by its ALSA name where its id is one (Core
-    /// Audio's and WASAPI's are not). Listed and gone, it is "(not
-    /// connected)" (Walter 180, #3456). None: the bench listens to the
-    /// System Default.
+    /// listed, the one kept by its ALSA name where its id gives one (Core
+    /// Audio's and WASAPI's don't, nor a USB port with nothing in it).
+    /// Listed and gone, it is "(not connected)" (Walter 180, #3456). None:
+    /// the bench listens to the System Default.
     pub(super) fn mic_label(&self, station: usize) -> String {
         let bench = Some(station) == self.shown_station();
         let rec = &self.bench.recording;
@@ -250,7 +241,10 @@ impl TimegrapherApp {
         if let Some(d) = rec.devices.iter().find(|d| d.id == id) {
             return format!("{} ({})", d.name, d.id);
         }
-        let name = match (id.strip_prefix("alsa:"), bench) {
+        // One kept by its USB port, by the card in that port now (#4066).
+        let card = capture::card_id(id);
+        let name = card.as_deref().unwrap_or(id).strip_prefix("alsa:");
+        let name = match (name.filter(|n| !n.starts_with("usb:")), bench) {
             (Some(name), _) => name,
             (None, true) => "The Microphone Used Last",
             (None, false) => "The Microphone Kept",
@@ -337,7 +331,9 @@ impl TimegrapherApp {
     /// Station `station`'s microphone menu, `w` wide; a name too long for
     /// it cut in the middle where `middle`, else at its end. A microphone
     /// another station has is greyed, with which. Show Every Input and
-    /// Rescan are its last items (#3240).
+    /// Rescan are its last items (#3240). The menu is greyed while a plan
+    /// runs on the station, its waits included: its next step would listen
+    /// to the pick, another watch's maybe (#4241).
     pub(super) fn station_menu(&mut self, ui: &mut egui::Ui, w: f32, middle: bool, station: usize) {
         let choices = self.input_choices();
         let listed = self.bench.recording.devices_listed;
@@ -346,6 +342,8 @@ impl TimegrapherApp {
         let held: Vec<Option<String>> = (choices.iter())
             .map(|c| self.mic_held_by(&c.id, station))
             .collect();
+        let in_use = (self.bench_of_station(station))
+            .is_some_and(|b| b.plan_running_at(super::plan_run::plan_clock()));
         let before = self.station_mic(station).map(str::to_string);
         let mut pick = before.clone();
         let mut every = self.bench.recording.all_inputs;
@@ -354,7 +352,6 @@ impl TimegrapherApp {
             true => "device".to_string(),
             false => format!("device {station}"),
         };
-        let about = menu_about(bench);
         // An egui menu never grows past the height it first opened at, so one
         // with other rows is another menu (#4092).
         let several = self.stations.len() > 1;
@@ -363,7 +360,7 @@ impl TimegrapherApp {
         // Kept to the card's width, the name cut short to fit: a combo box
         // is otherwise as wide as its words, and a long name (as macOS
         // gives) widens the whole card.
-        ui.scope(|ui| {
+        ui.add_enabled_ui(!in_use, |ui| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
             let box_w = w.max(60.0);
             // Cut in the middle where it can't show whole: similar devices
@@ -422,7 +419,8 @@ impl TimegrapherApp {
                     }
                 })
                 .response
-                .on_hover_text(format!("{sel}\n\n{about}"));
+                .on_hover_text(format!("{sel}\n\n{}", menu_about(bench)))
+                .on_disabled_hover_text(super::stand_row::IN_USE);
         });
         // Only a pick in the menu is written: Rescan may have moved the
         // bench's own meanwhile (#2733, Vernon 234).
@@ -1090,6 +1088,11 @@ mod tests {
         assert_eq!(app.mic_label(0), "The Microphone Used Last");
         app.stations[1].mic = Some("alsa:hw:CARD=Gone,DEV=0".into());
         assert_eq!(app.mic_label(1), "hw:CARD=Gone,DEV=0");
+        // Kept by a USB port with nothing in it: never the port (#4066).
+        app.stations[1].mic = Some("alsa:usb:99-9.9,DEV=0".into());
+        assert_eq!(app.mic_label(1), "The Microphone Kept");
+        app.bench.recording.devices_listed = true;
+        assert_eq!(app.mic_label(1), "The Microphone Kept (not connected)");
         // Listed, but offered only under Show Every Input.
         let mut app = TimegrapherApp::with_devices(
             vec![

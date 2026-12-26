@@ -90,6 +90,8 @@ pub struct Test {
     pub results: Option<Results>,
     /// What they were read on; none yet for an opened take's.
     pub read_on: Option<ReadOn>,
+    /// Their hours were left out on opening, to be read again (#4289).
+    pub hours_due: bool,
     /// Read again and not yet in its take.
     pub owed: bool,
     /// So read at another beat rate: a run its take doesn't have.
@@ -151,6 +153,7 @@ impl Test {
             ending: None,
             results: None,
             read_on: None,
+            hours_due: false,
             owed: false,
             new_run: false,
             so_far: Vec::new(),
@@ -234,23 +237,25 @@ impl Test {
         self.results.as_ref()
     }
 
-    /// A running cycled run's results so far, as a crash now would leave
-    /// it (#3483): ended [`Ending::RecordingFailed`], at least as long as
+    /// A running test's results so far, as a crash now would leave it
+    /// (#3483) and as a save now has it (#4191): ended [`Ending::RecordingFailed`], at least as long as
     /// heard, as core ends a test whose save never finished
     /// ([`power_reserve::from_parts`]), with its hours so far. A turn
-    /// under way since `turning_from` ends the visit it left. `None` for a
-    /// run in one position, or before its first beat.
-    pub fn cycle_so_far(
+    /// under way since `turning_from` ends the visit it left. `None` before
+    /// its first beat.
+    pub fn run_so_far(
         &self,
         turning_from: Option<f64>,
         to_true: impl Fn(f64) -> f64,
     ) -> Option<Results> {
-        let mut c = self.cycle.clone()?;
-        if let Some(from) = turning_from {
-            c.lost(from);
+        let mut cycle = self.cycle.clone();
+        if let Some(c) = &mut cycle {
+            if let Some(from) = turning_from {
+                c.lost(from);
+            }
+            c.lost_at(self.now_s);
         }
-        c.lost_at(self.now_s);
-        let mut r = self.results_as(Ending::RecordingFailed, Some(&c), to_true)?;
+        let mut r = self.results_as(Ending::RecordingFailed, cycle.as_ref(), to_true)?;
         r.keep_hours(self.so_far.clone());
         r.wind_s = self.wind_s;
         Some(r)
@@ -1510,6 +1515,11 @@ pub fn results_text(r: &Results, watch: &str, sep: char) -> String {
             h.be_angle().map_or_else(String::new, |a| a.number()),
             fixed_text(h.read_s, 0),
         ]);
+    }
+    let caveats = r.hours.iter().flat_map(|h| &h.caveats);
+    if let Some(n) = timegrapher_core::measure::coaxial_estimate_note(caveats) {
+        out += "\n";
+        out += &line(&[n.into()]);
     }
     out
 }

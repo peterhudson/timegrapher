@@ -87,7 +87,8 @@ since 17 Nov 22:42", the last beat's time in this computer's time
 zone. A beat counts when it matches the watch's
 sound with a quality over 0.4, in a run of at least eight such beats each
 within one and a half beats of the last, so a lone click is not the
-watch. Beats that come back sooner join the run, and each silence of 30 s
+watch. With only the Tick or only the Tock heard, eight of those in a row,
+evenly spaced, count too. Beats that come back sooner join the run, and each silence of 30 s
 or more inside it is counted as a stop on the way. Time the app lost the
 sound for is no silence. A run still going at
 80 hours ends there.
@@ -116,10 +117,10 @@ to the last, is no longer. **Move To…** puts it in a folder of your
 own. Once kept in a watch it is a take like any other, its Info panel
 saying that its beats and readings are kept without sound.
 
-The beat rate can't be changed while an Analysis Only test runs: with no
-sound to read again, its take is read at the beat rate the test started
-with. If that is wrong, stop the test, press **New Test**, set the beat
-rate and start it.
+The beat rate can't be changed while an Analysis Only test runs, nor in
+its take afterwards: with no sound to read again, the take is read at the
+beat rate the test started with. If that is wrong, stop the test, press
+**New Test**, set the beat rate and start it.
 
 ## The Results
 

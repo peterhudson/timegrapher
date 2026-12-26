@@ -288,6 +288,7 @@ fn positions_take_hover_explains_the_actual_beat_error_mean() {
                     beat_error_source: if legacy { None } else { Some(source) },
                     ses: timegrapher_core::session::FigureSes::NONE,
                     stand_notes: Vec::new(),
+                    masked: Vec::new(),
                 })
                 .collect(),
             stops: Vec::new(),
@@ -383,6 +384,7 @@ fn positions_take_hover_has_no_beat_error_lines_when_none_was_read() {
                     beat_error_source: Some(source),
                     ses: timegrapher_core::session::FigureSes::NONE,
                     stand_notes: Vec::new(),
+                    masked: Vec::new(),
                 })
                 .collect(),
             stops: Vec::new(),
@@ -1245,6 +1247,7 @@ fn positions_hover(
                 beat_error_source: None,
                 ses: session::FigureSes::NONE,
                 stand_notes: Vec::new(),
+                masked: Vec::new(),
             })
             .collect(),
         wind_h: None,

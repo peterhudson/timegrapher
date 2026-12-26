@@ -4,7 +4,9 @@
 //! its `session.json` marked with the watch's rate (#2450).
 use std::path::{Path, PathBuf};
 use timegrapher_core::calibre_store::UserCalibres;
-use timegrapher_core::library::{file_take_under, unname_take, Library, Watch, TAKES};
+use timegrapher_core::library::{
+    file_take_under, keep_take_pick, unname_take, Library, TakePick, Watch, TAKES,
+};
 use timegrapher_core::set_rate::{recorded_on_auto, WATCH_RATE_KEY};
 use timegrapher_core::take::{MANIFEST, RECORD};
 
@@ -149,6 +151,14 @@ fn a_user_calibres_wheels_go_with_the_take() {
             ("Third wheel".to_string(), 450.0)
         ]
     );
+    // Another picked, one of the table's: none of its own.
+    let other = TakePick {
+        calibre: Some("Unitas 6497-2"),
+        ..Default::default()
+    };
+    keep_take_pick(&dir, &other, &user).unwrap();
+    let text = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+    assert!(!text.contains("wheel"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -308,4 +318,417 @@ fn a_take_written_with_lift_angle_still_opens_once_moved() {
         assert_eq!(m.lift, lift.or(Some(55.0)));
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A beat rate, Auto or a calibre picked for a take opened is in its two
+/// session files, so every reader reads it so: a rate over one recorded on
+/// Auto, Auto over one recorded at a rate, although its calibre gives one.
+/// Auto a take can't say is refused, and nothing written (#4225).
+#[test]
+fn what_is_picked_for_an_opened_take_is_kept_in_it() {
+    use timegrapher_core::recorder::auto_picked;
+    let dir = scratch("picked");
+    let user = UserCalibres::default();
+    let text = || std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+    let read_at = || {
+        let m: timegrapher_core::session::Manifest = toml::from_str(&text()).unwrap();
+        let mut s = timegrapher_core::library::own_settings(&m).unwrap();
+        timegrapher_core::set_rate::read_as_recorded(&dir, &mut s.stream.analysis);
+        s.stream.analysis.bph
+    };
+    let pick = |bph| TakePick {
+        bph: Some(bph),
+        ..Default::default()
+    };
+    let session = "bph = 28800\nlift = 52.0\n\n[[recording]]\nfile = \".\"\n";
+    for json in [
+        r#"{"lift_deg": 52.0, "bph": null}"#,
+        r#"{"lift_deg": 52.0, "bph": 28800}"#,
+    ] {
+        take(&dir, session, json);
+        keep_take_pick(&dir, &pick(Some(18_000)), &user).unwrap();
+        assert_eq!(read_at(), Some(18_000), "{json}");
+        let calibre = TakePick {
+            calibre: Some("Unitas 6497-2"),
+            lift: Some((44.0, true)),
+            bph: Some(Some(21_600)),
+        };
+        keep_take_pick(&dir, &calibre, &user).unwrap();
+        assert_eq!(read_at(), Some(21_600), "{json}");
+        assert!(text().contains("calibre = \"Unitas 6497-2\""), "{}", text());
+        assert!(text().contains("lift = 44.0"), "{}", text());
+        assert!(!auto_picked(&dir), "{json}");
+        keep_take_pick(&dir, &pick(None), &user).unwrap();
+        assert_eq!(read_at(), None, "{json}");
+        assert!(recorded_on_auto(&dir) && auto_picked(&dir), "{json}");
+        keep_take_pick(&dir, &pick(Some(18_000)), &user).unwrap();
+        assert_eq!(read_at(), Some(18_000), "{json}");
+        let none = TakePick {
+            calibre: Some(""),
+            ..Default::default()
+        };
+        keep_take_pick(&dir, &none, &user).unwrap();
+        assert!(!text().contains("calibre"), "{}", text());
+    }
+    take(&dir, session, "{}");
+    std::fs::remove_file(dir.join(RECORD)).unwrap();
+    keep_take_pick(&dir, &pick(None), &user).unwrap();
+    assert_eq!(read_at(), None);
+    let with = format!("calibre = \"Unitas 6497-2\"\n{session}");
+    std::fs::write(dir.join(MANIFEST), &with).unwrap();
+    let why = keep_take_pick(&dir, &pick(None), &user).unwrap_err();
+    assert!(why.contains("read at its calibre's 21600 bph"), "{why}");
+    assert_eq!(text(), with);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Comment lines above a beat rate, calibre or watch taken out of a session
+/// file stay, over what comes next (Felix 93 on #4272).
+#[test]
+fn a_comment_stays_when_what_is_under_it_goes() {
+    let dir = scratch("comments");
+    let user = UserCalibres::default();
+    let text = || std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+    let auto = TakePick {
+        bph: Some(None),
+        ..Default::default()
+    };
+    let none = TakePick {
+        calibre: Some(""),
+        ..Default::default()
+    };
+    let entry = "[[recording]]\nfile = \".\"\n";
+    let json = r#"{"lift_deg": 52.0, "bph": null}"#;
+    take(
+        &dir,
+        &format!("# mine\nwatch = \"Own\"\n# two\ncalibre = \"X\"\nbph = 18000\n\n# last\n{entry}"),
+        json,
+    );
+    unname_take(&dir).unwrap();
+    assert_eq!(
+        text(),
+        format!("# mine\n# two\ncalibre = \"X\"\nbph = 18000\n\n# last\n{entry}")
+    );
+    keep_take_pick(&dir, &none, &user).unwrap();
+    assert_eq!(
+        text(),
+        format!("# mine\n# two\nbph = 18000\n\n# last\n{entry}")
+    );
+    keep_take_pick(&dir, &auto, &user).unwrap();
+    assert_eq!(text(), format!("# mine\n# two\n\n# last\n{entry}"));
+    take(&dir, "# all\nbph = 18000\n", json);
+    keep_take_pick(&dir, &auto, &user).unwrap();
+    assert_eq!(text(), "# all\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A take `timegrapher record` filed is a folder with a session file of its
+/// own in the session folder that lists it, which the Watches row and
+/// `session` read: a pick is put in both, and in the session's other takes.
+/// Refused in one, it is written in none (Felix 93 on #4272).
+#[test]
+fn a_pick_reaches_the_session_folder_its_take_is_listed_in() {
+    let dir = scratch("nested");
+    let user = UserCalibres::default();
+    let text = |d: &std::path::Path| std::fs::read_to_string(d.join(MANIFEST)).unwrap();
+    let (one, two, other) = (dir.join("DU"), dir.join("DD"), dir.join("not listed"));
+    let json = r#"{"lift_deg": 52.0, "bph": 18000}"#;
+    let own = "bph = 18000\nlift = 52.0\n\n[[recording]]\nfile = \".\"\n";
+    let all = [&one, &two, &other];
+    for d in all {
+        std::fs::create_dir_all(d).unwrap();
+        take(d, own, json);
+    }
+    // One it lists outside it, as a file written by hand can.
+    let outside = scratch("nested-outside");
+    take(&outside, own, json);
+    let up = format!("../{}", outside.file_name().unwrap().to_str().unwrap());
+    let entries = ["DU", "DD", &up].map(|f| format!("[[recording]]\nfile = \"{f}\"\n"));
+    let entries = entries.join("\n");
+    std::fs::write(
+        dir.join(MANIFEST),
+        format!("bph = 18000\nlift = 52.0\n\n{entries}"),
+    )
+    .unwrap();
+    let pick = TakePick {
+        bph: Some(Some(21_600)),
+        lift: Some((44.0, true)),
+        ..Default::default()
+    };
+    keep_take_pick(&one, &pick, &user).unwrap();
+    for d in [&one, &two, &dir] {
+        let t = text(d);
+        assert!(
+            t.contains("bph = 21600") && t.contains("lift = 44.0"),
+            "{t}"
+        );
+    }
+    assert_eq!(text(&other), own);
+    assert_eq!(text(&outside), own, "outside the session folder");
+    keep_take_pick(&other, &pick, &user).unwrap();
+    assert!(text(&other).contains("bph = 21600"), "alone");
+    // The session folder has no session.json to say Auto in.
+    let calibre = TakePick {
+        calibre: Some("Unitas 6497-2"),
+        ..Default::default()
+    };
+    keep_take_pick(&two, &calibre, &user).unwrap();
+    let was = all.map(|d| text(d));
+    let auto = TakePick {
+        bph: Some(None),
+        ..Default::default()
+    };
+    keep_take_pick(&one, &auto, &user).unwrap_err();
+    assert_eq!(all.map(|d| text(d)), was);
+    assert!(!recorded_on_auto(&one));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&outside);
+}
+
+/// The user's calibre "Mine", co-axial or (with none) a Swiss lever.
+fn mine(co_axial: bool) -> timegrapher_core::calibre_store::CustomCalibre {
+    let mut c: timegrapher_core::calibre_store::CustomCalibre =
+        serde_json::from_str(r#"{"name":"Mine","bph":21600,"lift_angle_deg":36.0}"#).unwrap();
+    c.escapement = co_axial
+        .then(|| timegrapher_core::calibres::Escapement::added_by_you("co-axial"))
+        .flatten();
+    c
+}
+
+/// A co-axial calibre of the user's own renamed or deleted: each take of it
+/// saved with no escapement, in any watch, Unsorted Takes, in a folder of
+/// its own in the take `timegrapher record` filed, or kept as its analysis
+/// alone, keeps the co-axial's in its session file, the rest of
+/// it as it was, so it is read as before (#4263). One that names its own,
+/// one of another calibre, one being recorded and every take of a Swiss
+/// lever are left alone.
+#[test]
+fn a_take_keeps_the_escapement_of_a_calibre_renamed_or_deleted() {
+    const OLD: &str = "# mine\ncalibre = \"mine\"\nlift = 36.0\n\n[[recording]]\nfile = \".\"\n";
+    let root = scratch("hold-escapement").join("Watches");
+    let mut lib = Library::create(&root).unwrap();
+    for (name, calibre) in [("Speedy", "Mine"), ("Other", "Rolex 3135")] {
+        let mut w = Watch::new(name);
+        w.calibre = Some(calibre.into());
+        lib.add(&w).unwrap();
+    }
+    let takes = [
+        ("Speedy/takes/old", OLD.to_string()),
+        ("Speedy/takes/alone", format!("audio = false\n{OLD}")),
+        ("Other/takes/old", OLD.to_string()),
+        ("Unsorted/takes/old", OLD.to_string()),
+        ("Speedy/takes/old/take-DU", OLD.to_string()),
+        ("Speedy/takes/recorded", OLD.to_string()),
+        (
+            "Speedy/takes/own",
+            format!("escapement = \"swiss lever\"\n{OLD}"),
+        ),
+        (
+            "Speedy/takes/another",
+            OLD.replace("mine\"", "Rolex 3135\""),
+        ),
+        ("Speedy/takes/none", "lift = 36.0\n".to_string()),
+    ];
+    let write = || {
+        for (at, toml) in &takes {
+            std::fs::create_dir_all(root.join(at)).unwrap();
+            take(&root.join(at), toml, "{}");
+        }
+    };
+    let read = |at: &str| std::fs::read_to_string(root.join(at).join(MANIFEST)).unwrap();
+    write();
+    let lock = std::fs::File::create(root.join("Speedy/takes/recorded.lock")).unwrap();
+    lock.lock().unwrap();
+
+    lib.scan();
+    assert_eq!(lib.keep_escapements(&mine(false)), []);
+    for (at, was) in &takes {
+        assert_eq!(&read(at), was, "a Swiss lever: {at}");
+    }
+    // A library that can only be read: nothing is written, and where a take
+    // needed it is said.
+    let names = |failed: Vec<(String, String)>| failed.into_iter().map(|f| f.0).collect::<Vec<_>>();
+    let kept = Library::read(&root).unwrap().keep_escapements(&mine(true));
+    assert_eq!(names(kept), ["Other", "Speedy", "Unsorted"]);
+    for (at, was) in &takes {
+        assert_eq!(&read(at), was, "only read: {at}");
+    }
+    assert_eq!(lib.keep_escapements(&mine(true)), []);
+    for (i, (at, was)) in takes.iter().enumerate() {
+        let text = read(at);
+        if i > 4 {
+            assert_eq!(&text, was, "{at}");
+            continue;
+        }
+        assert_eq!(text.replace("escapement = \"co-axial\"\n", ""), *was);
+        let m = toml::from_str(&text).unwrap();
+        let cfg = timegrapher_core::take::stream_settings(&m, None, Default::default());
+        assert!(cfg.analysis.amplitude.escapement.is_co_axial(), "{at}");
+    }
+
+    // One that can't be read is said by its watch's name, once, and the
+    // watch's others are still done.
+    write();
+    let broken = ["Speedy/takes/alone", "Speedy/takes/recorded"];
+    for at in broken {
+        std::fs::write(root.join(at).join(MANIFEST), "calibre = ").unwrap();
+    }
+    assert_eq!(names(lib.keep_escapements(&mine(true))), ["Speedy"]);
+    for at in ["Speedy/takes/old", "Speedy/takes/old/take-DU"] {
+        assert!(read(at).contains("escapement = \"co-axial\""), "{at}");
+    }
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+/// A take moved into a watch of a co-axial calibre of the user's own keeps
+/// that escapement with the calibre, and moved on into a watch of another,
+/// not (#4263).
+#[test]
+fn a_take_filed_under_a_watch_keeps_its_calibres_escapement() {
+    let dir = scratch("file-escapement");
+    let mut user = UserCalibres::default();
+    user.put_custom(mine(true));
+    take(&dir, "calibre = \"Rolex 3135\"\n", "{}");
+    for (calibre, kept) in [("Mine", true), ("Omega 3861", false)] {
+        let mut w = Watch::new("Own");
+        w.calibre = Some(calibre.into());
+        assert_eq!(file_take_under(&dir, &w, &user), Ok(true));
+        let text = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+        assert_eq!(text.contains("escapement = \"co-axial\""), kept, "{text}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A calibre picked for an opened take (#4225) is kept with the escapement
+/// of one of the user's own (#4263), and another takes the last one's place.
+/// The same picked again leaves the take's own.
+#[test]
+fn a_calibre_picked_for_a_take_keeps_its_escapement() {
+    let dir = scratch("pick-escapement");
+    let mut user = UserCalibres::default();
+    user.put_custom(mine(true));
+    let own = "calibre = \"Rolex 3135\"\nescapement = \"co-axial\"\n";
+    take(&dir, own, "{}");
+    let picked = |calibre| {
+        let pick = TakePick {
+            calibre: Some(calibre),
+            ..Default::default()
+        };
+        keep_take_pick(&dir, &pick, &user).unwrap();
+        let text = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+        text.contains("escapement = \"co-axial\"")
+    };
+    assert!(picked("Rolex 3135"), "the take's own");
+    assert!(!picked("ETA 2824-2"));
+    assert!(picked("Mine"));
+    assert!(picked("Mine"), "again");
+    assert!(!picked("Omega 3861"), "the table gives it");
+    assert!(picked("Mine"));
+    assert!(!picked(""), "no calibre");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A take begun with no watch and no wind, filed under a watch, takes its
+/// hours since that watch's full wind (#4236): never over one of its own,
+/// never from a watch wound after it began, and never for a take begun on
+/// a watch or named for one. It isn't read again for it.
+#[test]
+fn a_take_with_no_watch_takes_the_wind_of_the_one_it_is_filed_under() {
+    let dir = scratch("wind");
+    let user = UserCalibres::default();
+    let entry = "[[recording]]\nfile = \".\"\n";
+    let own_wind = format!("{entry}wind_h = 2.0\n");
+    let named = format!("watch = \"Pepsi\"\n{entry}");
+    let two = format!("{entry}{entry}");
+    let (before, after) = ("2026-12-24T07:00:00.000Z", "2026-12-24T12:30:00.000Z");
+    for (toml, begun_on, wound, want) in [
+        (entry, "", Some(before), Some(5.0)),
+        (&two, "", Some(before), Some(5.0)),
+        (entry, "", Some(after), None),
+        (entry, "", None, None),
+        (&own_wind, "", Some(before), Some(2.0)),
+        (&named, "", Some(before), None),
+        (entry, "Pepsi", Some(before), None),
+    ] {
+        let json = format!(
+            "{{\"watch\": \"{begun_on}\", \"started_utc\": \"2026-12-24T12:00:00.000Z\", \
+             \"lift_deg\": 52.0, \"bph\": 28800}}"
+        );
+        take(&dir, toml, &json);
+        let mut w = Watch::new("Own");
+        w.full_wind = wound.map(str::to_string);
+        assert_eq!(file_take_under(&dir, &w, &user), Ok(false), "{toml} {json}");
+        let text = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+        let m: timegrapher_core::session::Manifest = toml::from_str(&text).unwrap();
+        assert_eq!(m.watch.as_deref(), Some("Own"));
+        assert!(
+            m.recordings.iter().all(|r| r.wind_h == want),
+            "{text} {json} {wound:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A take filed under the wrong watch, then moved to the right one, straight
+/// or by way of Unsorted Takes, has the right one's wind, or none where that
+/// has none. A wind set by hand stays, and a watch's own take keeps what it
+/// began with (Felix 89 on #4321).
+#[test]
+fn a_take_moved_on_lets_go_of_the_wind_of_the_watch_it_leaves() {
+    let root = scratch("wrong-watch").join("lib");
+    let user = UserCalibres::default();
+    let mut lib = Library::create(&root).unwrap();
+    for (name, wound) in [
+        ("Wrong", Some("2026-12-24T07:00:00.000Z")),
+        ("Right", Some("2026-12-24T09:00:00.000Z")),
+        ("No Wind", None),
+    ] {
+        let mut w = Watch::new(name);
+        w.full_wind = wound.map(str::to_string);
+        lib.add(&w).unwrap();
+    }
+    let entry = "# mine\nlift = 52.0\n\n# up\n[[recording]]\nfile = \".\"\n";
+    let by_hand = format!("{entry}wind_h = 2.0\n");
+    for (n, (toml, begun_on, to, want)) in [
+        (entry, "", "Right", Some(3.0)),
+        (entry, "", "No Wind", None),
+        (&by_hand, "", "Right", Some(2.0)),
+        (entry, "Wrong", "Right", None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for by_unsorted in [false, true] {
+            let what = format!("{toml} {begun_on} {to} {by_unsorted}");
+            let mut at = lib
+                .unsorted_dir()
+                .unwrap()
+                .join(format!("{n}{by_unsorted}"));
+            std::fs::create_dir_all(&at).unwrap();
+            let json = format!(
+                "{{\"watch\": \"{begun_on}\", \"started_utc\": \"2026-12-24T12:00:00.000Z\", \
+                 \"lift_deg\": 52.0, \"bph\": 28800}}"
+            );
+            take(&at, toml, &json);
+            lib.scan();
+            for name in ["Wrong", to] {
+                let w = lib.find(name).unwrap().watch.clone();
+                at = lib.move_take(&at, &w.id).unwrap();
+                file_take_under(&at, &w, &user).unwrap();
+                if by_unsorted && name == "Wrong" {
+                    at = lib.unfile_take(&at).unwrap();
+                    unname_take(&at).unwrap();
+                }
+            }
+            let text = std::fs::read_to_string(at.join(MANIFEST)).unwrap();
+            let m: timegrapher_core::session::Manifest = toml::from_str(&text).unwrap();
+            assert_eq!(m.watch.as_deref(), Some(to), "{what}");
+            assert_eq!(m.recordings[0].wind_h, want, "{what}: {text}");
+            assert!(
+                text.starts_with("# mine\n") && text.contains("# up\n[[rec"),
+                "{text}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }

@@ -327,11 +327,10 @@ impl TimegrapherApp {
         theme::bar_gap(ui);
         // The rows the table shows: the test's, else a reopened take's.
         let kept = self.poise_kept(ui.ctx());
-        let nothing = match self.poise_test() {
-            Some(t) => t.readings_so_far().is_empty(),
-            None => kept.is_none(),
-        }
-        .then_some("Nothing measured yet");
+        let nothing = self.no_export(match self.poise_test() {
+            Some(t) => !t.readings_so_far().is_empty(),
+            None => kept.is_some(),
+        });
         if theme::tool_button(
             ui,
             Icon::SaveTable,
@@ -2601,6 +2600,7 @@ mod tests {
                 bph_set: None,
                 bph_set_from: None,
                 run: None,
+                complication: None,
                 measurement: m.clone(),
                 cycles: Vec::new(),
                 shape: None,

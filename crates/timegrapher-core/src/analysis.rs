@@ -613,7 +613,6 @@ fn analyze_read(
     (log, lead_s): (crate::stream::BeatLog, Option<f64>),
     (bph, guessed): (u32, u32),
 ) -> Analysis {
-    let fs = audio.sample_rate as f64;
     let from_s = lead_s.unwrap_or(0.0);
     let lock_rate = crate::timing::lock_rate(&log.beats, bph, &lock_cuts(&log.jumps, &log.beats));
     // Another watch's part, heard at another beat rate, is left out as a
@@ -663,7 +662,8 @@ fn analyze_read(
     }
     let mut caveats = assessment.caveats;
     say_of_log(&mut caveats, log.lock_template_kept, &log.other_rates);
-    let shape = (watch_heard && !heard.awaiting).then(|| take_shape(env, fs, &beats, &fits, bph));
+    let shape = (watch_heard && !heard.awaiting)
+        .then(|| take_shape(env, audio.sample_rate, &beats, &fits, bph, cfg));
     let mut summary = Summary {
         bph_set: cfg.bph,
         bph_set_from: cfg.bph.and(cfg.bph_from),
@@ -773,12 +773,14 @@ impl Heard {
 /// The shape of a take's beats in `env` at `fs`, on its fitted beat period.
 fn take_shape(
     env: &[f32],
-    fs: f64,
+    sample_rate: u32,
     beats: &[Beat],
     fits: &Fits,
     bph: u32,
+    cfg: &AnalysisConfig,
 ) -> crate::shape::Measures {
-    let r = beats_shape(env, fs, beats, fits.overall.as_ref(), bph);
+    let (fs, escapement) = (f64::from(sample_rate), cfg.amplitude.escapement);
+    let r = beats_shape(env, fs, beats, fits.overall.as_ref(), bph, escapement);
     crate::shape::Measures::of(&r, &fits.clear)
 }
 
@@ -790,9 +792,14 @@ fn beats_shape(
     beats: &[Beat],
     overall: Option<&TimingFit>,
     bph: u32,
+    escapement: crate::escapement::Escapement,
 ) -> crate::shape::ShapeReport {
     let beat_s = crate::timing::beat_period_s(overall, bph);
-    crate::shape::analyze(env, fs, beats, beat_s, &Default::default())
+    let cfg = crate::shape::ShapeConfig {
+        escapement,
+        ..Default::default()
+    };
+    crate::shape::analyze(env, fs, beats, beat_s, &cfg)
 }
 
 /// The shape of the beats [`analyze`] read from `audio` with `cfg` (`a`):
@@ -813,7 +820,8 @@ pub fn shape_report(
     let env = envelope(&heard, fs, &cfg.envelope);
     let s = &a.summary;
     let beats: &[Beat] = if s.shape.is_some() { &a.beats } else { &[] };
-    beats_shape(&env, fs, beats, s.overall.as_ref(), s.bph)
+    let escapement = cfg.amplitude.escapement;
+    beats_shape(&env, fs, beats, s.overall.as_ref(), s.bph, escapement)
 }
 
 /// Whether a watch is heard in `beats` at `bph`, listened to from
@@ -944,7 +952,7 @@ fn assess_take(
     // as a saved take's reading says it (#2625).
     let clear: Vec<&AmplitudeWindow> = fits.clear.iter().collect();
     let read = heard.no_watch.is_none() && !heard.awaiting;
-    crate::session::say_out_of_range_floored(
+    crate::session::say_no_amplitude_why_floored(
         &mut assessment.caveats,
         &clear,
         &fits.figures,
@@ -1238,6 +1246,38 @@ fn lead_of(log: &crate::stream::BeatLog, duration: f64) -> Option<f64> {
 mod tests {
     use super::*;
     use crate::synth::{generate, SynthConfig};
+
+    /// A whole take whose good beats span under 4 s is fitted on none of
+    /// them by `analyze`, as by `session`; from 4 s on it is (#2833).
+    #[test]
+    fn analyze_gives_no_rate_on_a_short_fit() {
+        let cfg = SynthConfig {
+            duration_s: 30.0,
+            ..Default::default()
+        };
+        let a = generate(&cfg, |_| 280.0, |_| 0.0);
+        let sc = crate::stream::StreamConfig::default();
+        let mut log = crate::stream::analyze_samples(&a.samples, a.sample_rate, &sc);
+        let all = log.beats.clone();
+        for (s, fitted) in [(3.5, false), (4.5, true)] {
+            log.beats.clone_from(&all);
+            for b in &mut log.beats {
+                if !(12.0..12.0 + s).contains(&b.time) {
+                    b.quality = 0.0;
+                }
+            }
+            let fits = fit_take(
+                &log.beats,
+                &[],
+                (&[], &[]),
+                log.bph,
+                0.0,
+                30.0,
+                &AnalysisConfig::default(),
+            );
+            assert_eq!(fits.overall.is_some(), fitted, "{s} s");
+        }
+    }
 
     /// `analyze`'s 10 s rates are read across no count gap, as `session`'s
     /// aren't: 3 ms lost with 1.2 s of beats is no 26 s/d. How the beats

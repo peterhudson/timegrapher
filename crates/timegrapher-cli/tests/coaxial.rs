@@ -263,6 +263,36 @@ fn record_reads_a_co_axial_power_reserve_test_as_one() {
     );
 }
 
+/// `session` says, in its printed notes, its text and CSV reports and its
+/// page, that a co-axial's amplitude is an estimate, and beside the drop's
+/// column why it is empty; a lever's says neither (Walter 303, #4226).
+#[test]
+fn session_says_a_co_axial_amplitude_is_an_estimate() {
+    let estimate = "The amplitude is a co-axial escapement estimate (beta)";
+    let no_drop = "the beat error is the unlock's alone. The drop's is not used";
+    for (tag, escapement, n) in [("notes", "co-axial", 1), ("lever", "swiss lever", 0)] {
+        let set = format!("bph = 21600\nlift = 38\nescapement = \"{escapement}\"");
+        let (d, _) = take(tag, Some(&set));
+        let to = d.join("out");
+        let to = to.to_str().unwrap();
+        let out = run(&d, &["session", d.to_str().unwrap(), "--out", to]);
+        let printed = String::from_utf8_lossy(&out.stdout).into_owned();
+        let file = |f: &str| std::fs::read_to_string(d.join("out").join(f)).unwrap();
+        let count = |text: &str, what: &str| {
+            let text = text.replace("&#39;", "'");
+            let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            flat.matches(what).count()
+        };
+        let (txt, csv) = (file("positions-report.txt"), file("positions-report.csv"));
+        let html = file("report.html");
+        for text in [&printed, &txt, &csv, &html] {
+            assert_eq!(count(text, estimate), n, "{escapement}: {text}");
+        }
+        assert_eq!(count(&printed, no_drop), n, "{escapement}: {printed}");
+        assert_eq!(count(&html, no_drop), n, "{escapement}: {html}");
+    }
+}
+
 /// `doctor --file` gives the beat error `analyze` leads with (#3931): the
 /// unlock's on a co-axial, whether its session file or its calibre says so
 /// and whether the beat rate is given or not; the drop's on a Swiss lever
@@ -341,4 +371,42 @@ fn doctor_reads_at_the_takes_beat_rate_and_lift() {
     let given = check(&["--bph", "21600"]);
     assert_eq!(given["bph"], 21_600, "the one given");
     assert_eq!(given["beat_error_source"], "unlock", "{given}");
+}
+
+/// `record` keeps the escapement of a co-axial calibre of the user's own in
+/// the take's `session.json` too, which a take cut off is opened from
+/// (#4263); a table row's is left to the table.
+#[test]
+fn record_keeps_your_own_calibres_escapement_in_session_json() {
+    let (d, wav) = take("record-kept", None);
+    let custom = serde_json::json!({
+        "schema": "timegrapher.user-calibres/1",
+        "custom": [{"name": "Mine", "bph": 21600, "wheels": [],
+                    "escapement": {"kind": "co-axial", "source": "Added by you"}}],
+    });
+    std::fs::write(d.join("calibres.json"), custom.to_string()).unwrap();
+    for (calibre, kept) in [("Mine", Some("co-axial")), ("3861", None)] {
+        let folder = d.join(calibre);
+        let file = format!("--file={}", wav.display());
+        let to = folder.to_str().unwrap();
+        run(
+            &d,
+            &[
+                "record",
+                to,
+                "--position",
+                "DU",
+                "--seconds",
+                "14",
+                "--calibre",
+                calibre,
+                &file,
+            ],
+        );
+        let made = std::fs::read_dir(&folder).unwrap();
+        let made = made.map(|e| e.unwrap().path()).find(|p| p.is_dir());
+        let text = std::fs::read_to_string(made.unwrap().join("session.json")).unwrap();
+        let saved: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(saved["escapement"].as_str(), kept, "{calibre}: {text}");
+    }
 }

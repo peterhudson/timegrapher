@@ -92,6 +92,8 @@ struct Queue {
 #[derive(Default)]
 struct Waiting {
     readings: VecDeque<(PathBuf, ReadingsRevision)>,
+    /// The folder of the watch on show, whose readings go first (#4271).
+    shown: PathBuf,
     clocks: VecDeque<PathBuf>,
     /// How many times the clocks waiting were dropped: a clock asked for
     /// before the last drop, still on its way in, is dropped too.
@@ -124,21 +126,23 @@ impl Queue {
         true
     }
 
-    /// The next job: the first reading waiting, else the first clock;
-    /// waits for one, and `None` once the queue is closed.
+    /// The next job: the first reading waiting of the watch on show, else
+    /// the first of any ([`next_of`]), else the first clock; waits for
+    /// one, and `None` once the queue is closed.
     fn next(&self) -> Option<Job> {
-        let mut w = self.jobs.lock().unwrap();
+        let mut guard = self.jobs.lock().unwrap();
         loop {
+            let w = &mut *guard;
             if w.closed {
                 return None;
             }
-            if let Some((dir, at)) = w.readings.pop_front() {
+            if let Some((dir, at)) = next_of(&mut w.readings, &w.shown, |(d, _)| d) {
                 return Some(Job::Reading(dir, at));
             }
             if let Some(dir) = w.clocks.pop_front() {
                 return Some(Job::Clock(dir, w.drops));
             }
-            w = self.more.wait(w).unwrap();
+            guard = self.more.wait(guard).unwrap();
         }
     }
 
@@ -169,6 +173,13 @@ impl Queue {
         self.jobs.lock().unwrap().closed = true;
         self.more.notify_all();
     }
+}
+
+/// Take the next to read off `waiting`: the first in the folder `shown`,
+/// that of the watch on show, else the first (#4271).
+fn next_of<T>(waiting: &mut VecDeque<T>, shown: &Path, dir: impl Fn(&T) -> &PathBuf) -> Option<T> {
+    let first = waiting.iter().position(|t| dir(t).starts_with(shown));
+    waiting.remove(first.unwrap_or(0))
 }
 
 /// Closes the queue when the thread holding it ends, a panic included, so
@@ -267,6 +278,16 @@ impl TakeReadings {
             };
             self.known.insert(dir.to_path_buf(), (at.clone(), now));
             self.pending.insert(dir.to_path_buf());
+        }
+    }
+
+    /// Say the watch in the folder `watch` is the one on show: its takes
+    /// waiting to be read go ahead of every other's, which wait (#4271).
+    pub fn show(&mut self, watch: &Path) {
+        self.poise.show(watch);
+        // No threads yet, and nothing waits.
+        if let Some(w) = &self.work {
+            w.queue.jobs.lock().unwrap().shown = watch.to_path_buf();
         }
     }
 
@@ -515,6 +536,22 @@ impl TakeReadings {
     #[cfg(test)]
     pub fn now(&self) -> Now {
         self.now.clone()
+    }
+
+    /// Whether the take in `dir` waits for the reading thread.
+    #[cfg(test)]
+    pub fn waits(&self, dir: &Path) -> bool {
+        self.work
+            .as_ref()
+            .is_some_and(|w| w.queue.waiting().contains(dir))
+    }
+
+    /// The take the reading thread would read next, taken off its queue.
+    #[cfg(test)]
+    pub fn take_next(&self) -> Option<PathBuf> {
+        self.work.as_ref()?.queue.next().map(|j| match j {
+            Job::Reading(d, _) | Job::Clock(d, _) => d,
+        })
     }
 
     /// Wait until the answer to every ask is in, a take asked again
