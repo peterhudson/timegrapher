@@ -114,7 +114,7 @@ pub(super) fn save_marks_to_take(
     if to_s.is_some_and(|to| !after(to)) {
         return Err(
             "some of the take's sound is gone. Put the missing file back in its folder and open it \
-             again, or unmask the sound that is left and paint its positions."
+             again, or unmask the sound that comes after it and paint its positions."
                 .into(),
         );
     }

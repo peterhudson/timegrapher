@@ -1154,9 +1154,10 @@ impl Session {
         self.unplaced = unplaced;
     }
 
-    /// Whether nobody knows it ([`Self::set_unplaced`]).
+    /// Whether nobody knows it ([`Self::set_unplaced`]), or an opened take
+    /// reads nothing until it is painted ([`Ends`], #4570).
     pub fn unplaced(&self) -> bool {
-        self.unplaced
+        self.unplaced || self.ends == (Some(f64::NEG_INFINITY), Vec::new())
     }
 
     /// Each stretch in one position: start, end and position, with `now`
@@ -1164,7 +1165,7 @@ impl Session {
     /// stayed put; none while nobody knows where it is, nor of the time an
     /// opened take doesn't read ([`Session::unread`]).
     pub fn position_spans(&self, now: Position) -> Vec<(f64, f64, Position)> {
-        if self.unplaced {
+        if self.unplaced() {
             return Vec::new();
         }
         let stretches = self.stretches();

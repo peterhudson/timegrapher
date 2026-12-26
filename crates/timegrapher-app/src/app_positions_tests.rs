@@ -770,6 +770,18 @@ fn whichever_hour_is_gone_no_position_moves_to_other_sound() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// The take in `dir` opened, once it is read.
+fn opened(dir: &Path) -> TimegrapherApp {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.start_batch(dir);
+    let t = Instant::now();
+    while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
+        app.poll();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    app
+}
+
 /// With an hour gone, the positions painted again on the sound left are saved
 /// and read there when the take is opened again, whether they were painted
 /// before the hour went or since: the file can't say which (#4495). They take
@@ -788,16 +800,7 @@ fn positions_painted_again_on_the_sound_left_are_saved() {
     one.recordings.truncate(1);
     one.recordings[0].end_s = None;
     one.recordings[0].masked = vec![[0.0, 4.0], [17.0, 70.0]];
-    let open = || {
-        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-        app.start_batch(&dir);
-        let t = Instant::now();
-        while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
-            app.poll();
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        app
-    };
+    let open = || opened(&dir);
     let file = dir.join(MANIFEST);
     let away = base.join("away");
     for (m, gone, notes) in [
@@ -863,21 +866,33 @@ fn positions_painted_again_on_the_sound_left_are_saved() {
         assert_eq!(read, want, "{text}");
         std::fs::rename(&away, &hour).unwrap();
     }
+    let _ = std::fs::remove_dir_all(&base);
+}
 
-    // Painted in part: with the first gone, the rest is in no position; none
-    // of it after a gap, those after it stay listed.
-    let listed = toml::to_string(&four).unwrap();
+/// Painted in part on the sound left: with the first hour gone, the rest is
+/// in no position; painted only before a gap, it is refused, so that the
+/// positions after that stay listed (#4495, #4570).
+#[test]
+fn sound_left_painted_in_part_names_and_drops_no_other() {
+    let base = std::env::temp_dir().join(format!("tg-app-part-again-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (dir, _, listed) = four_hours(&base);
+    let (file, away) = (dir.join(MANIFEST), base.join("away"));
     for (gone, (a, b)) in [(1, (20.0, 40.0)), (2, (0.0, 10.0))] {
         std::fs::write(&file, &listed).unwrap();
         let hour = dir.join(format!("audio-00{gone}.flac"));
         std::fs::rename(&hour, &away).unwrap();
-        let mut app = open();
+        let mut app = opened(&dir);
         app.set_masked(Vec::new());
+        assert_eq!(app.names_no_position(), gone == 1);
+        assert_eq!(app.opened_entries().is_empty(), gone == 1);
+        assert_eq!(app.free_stretches().is_empty(), gone == 1);
         app.bench.take.brush = Some(Position::CrownRight);
         app.paint_position(a, b);
+        assert!(!app.names_no_position());
         app.save_marks();
         assert_eq!(app.marks_unsaved(), gone == 2, "{:?}", app.message);
-        let app = open();
+        let app = opened(&dir);
         let text = std::fs::read_to_string(&file).unwrap();
         if gone == 2 {
             assert_eq!(text, listed);
