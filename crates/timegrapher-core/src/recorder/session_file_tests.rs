@@ -178,6 +178,14 @@ fn a_copy_says_what_the_take_was_recorded_with_before_it_was_given_a_watch() {
     r.set_info(given).unwrap();
     let marked = ["".into(), 52.0.into(), out(), null.clone(), true.into()];
     assert_eq!(both(&mut r), marked);
+    let turned = SessionInfo {
+        position: "DD".into(),
+        ..info("Pepsi", 55.0, Some(28_800), "Rolex 3235")
+    };
+    r.set_info(turned).unwrap();
+    let copy = r.save_copy(&parent.join("saved"), "", None).unwrap();
+    let position = crate::recorder::recorded_setup(&copy).unwrap().position;
+    assert_eq!(position.as_deref(), Some("DD"), "where it is now");
     let own = says(&fs::read(r.dir().join(take::RECORD)).unwrap());
     let set = ["Pepsi".into(), 55.0.into(), "Rolex 3235".into()];
     assert_eq!((&own[..3], &own[3]), (&set[..], &28_800.into()));

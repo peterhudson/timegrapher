@@ -1617,9 +1617,10 @@ fn a_take_moved_keeps_a_wind_that_isnt_the_watchs() {
 /// heard, kept in Unsorted Takes or not at all before, or not filed yet.
 #[test]
 fn a_quick_listen_kept_in_the_wrong_watch_moves_on_as_recorded() {
-    for way in ["filed", "unsaved", "heard", "waiting"] {
+    for way in ["filed", "unsaved", "heard", "waiting", "masked"] {
+        let waits = way == "waiting" || way == "masked";
         for by_unsorted in [false, true] {
-            if way == "waiting" && by_unsorted {
+            if waits && by_unsorted {
                 continue; // It is there.
             }
             let what = format!("{way}, {by_unsorted}");
@@ -1651,7 +1652,7 @@ fn a_quick_listen_kept_in_the_wrong_watch_moves_on_as_recorded() {
                     app.save_again();
                     app.wait_for_save();
                 }
-                if way == "waiting" {
+                if waits {
                     // Its filing waits for what reads it (#4300).
                     app.pick_with_wind(&wrong);
                     app.bench.take.watch = w.name.clone();
@@ -1677,7 +1678,23 @@ fn a_quick_listen_kept_in_the_wrong_watch_moves_on_as_recorded() {
             let calibre = Some("Rolex 3235".to_string());
             let wrongs = (calibre, Some(55.0), Some(true), Some(28_800));
             assert_eq!(setup(&app), (wrongs, false, Some(5.0)), "{what}");
-            for id in ["", &right[..]].iter().skip(usize::from(!by_unsorted)) {
+            if way == "masked" {
+                // Moved with a mask not saved: the save after it keeps the
+                // right watch's wind too.
+                app.bench.take.masked = vec![(1.0, 2.0)];
+                assert!(app.metadata_unsaved());
+                app.move_take(&at(&app), &right);
+                app.save_again();
+                app.wait_for_save();
+                assert!(!app.metadata_unsaved(), "{:?}", app.message);
+                assert_eq!(setup(&app).2, Some(3.0), "{what}");
+            }
+            let moves = if way == "masked" {
+                &[][..]
+            } else {
+                &["", &right[..]]
+            };
+            for id in moves.iter().skip(usize::from(!by_unsorted)) {
                 app.watches_view.take_readings.wait();
                 app.move_take(&at(&app), id);
                 let began = Instant::now();

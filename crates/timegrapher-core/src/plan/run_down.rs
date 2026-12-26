@@ -487,10 +487,7 @@ pub fn open(step: usize, dir: &Path) -> Result<Take, String> {
     // before the sound, so it is said at once.
     let mut results = power_reserve::read_in(dir)?;
     let (m, ctx, log) = whole_take(dir)?;
-    let now = power_reserve::ReadAt {
-        lift_deg: log.lift_deg,
-        escapement: log.escapement,
-    };
+    let now = power_reserve::ReadAt::of(&log);
     if let Some(r) = results.as_mut() {
         if r.leave_out_unless(now) || r.hours_left_out() {
             r.read_hours_in(&ctx, &log);
