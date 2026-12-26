@@ -2808,7 +2808,8 @@ can't be read (#3757).
   Test, which sets each position itself.
 - Dragging a change of position along the track moves it, brush on or
   off, with its settling; it stops half a second short of the changes
-  either side.
+  either side. A settling it is dragged into ends there, and is whole again
+  once it is dragged back before the take is closed (#4378).
 - What the brush paints is the take's position record, the one the
   Current Position card writes: the track, the charts' marks, the
   Positions Test table and saved takes all read it. Times are

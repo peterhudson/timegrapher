@@ -166,6 +166,12 @@ impl KeptRow {
         self.beat_error_source = x.beat_error_source;
         self.ses = FigureSes::of(x);
     }
+
+    /// Whether its position was read: with too little to read, its row is
+    /// dashes.
+    pub fn has_figures(&self) -> bool {
+        self.rate_s_per_day.is_some() || self.amplitude_deg.is_some()
+    }
 }
 
 /// `unix` seconds as a report or a run file gives a time, UTC.

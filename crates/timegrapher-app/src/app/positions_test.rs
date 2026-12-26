@@ -741,8 +741,8 @@ impl TimegrapherApp {
     /// With a guided test's take on show and no test on the Bench, how
     /// long each of its positions was read, as the `kind` of pane's table gives it, so the
     /// two never disagree (Walter on #1843): the Complication Test's own
-    /// stretches on its pane, what a Positions Test measured beside its own
-    /// figures ([`Self::kept_lengths`]), else the This Take table's. One length to
+    /// stretches on its pane, what a Positions Test's own figures beside it
+    /// were measured over ([`Self::kept_lengths`]), else the This Take table's. One length to
     /// the second, or "1 to 2 min" where they differ (Hugh, #1733). None
     /// until the table is read, or with nothing read, the fields then
     /// staying the app's.
@@ -776,21 +776,19 @@ impl TimegrapherApp {
         lengths_words(&lengths)
     }
 
-    /// Beside the figures a Positions Test kept, how long each was measured
-    /// over, by the marks it kept, less what was masked then: some of that
-    /// sound can be gone since (#4336). None where they were read again, from
-    /// what is left, or the test kept no marks.
+    /// Beside a Positions Test's own figures, how long each was measured
+    /// over, which a change moves only once it is saved, as it does them
+    /// (#4326, #4390). Those it kept: by the marks it kept, less what was
+    /// masked then, as some of that sound can be gone since (#4336). Read
+    /// again, or with no marks kept: by the take as it is saved, where a
+    /// position with no figures, dashes in its row, has no length.
     fn kept_lengths(&self, kind: guided::Kind) -> Option<Vec<f64>> {
-        let full = self.positions_saved()?;
-        // As the file has them: those on show move with a change dragged,
-        // which the kept figures don't until it is saved (#4326).
-        let (marks, _) = self.bench.results.bg.opened_marks.as_ref()?;
-        if kind != guided::Kind::Positions
-            || !self.bench.results.bg.results_as_kept
-            || self.bench.test.guided_measured.is_empty()
-        {
-            return None;
-        }
+        let full = (self.positions_saved()).filter(|_| kind == guided::Kind::Positions)?;
+        let bg = &self.bench.results.bg;
+        let marked = bg.results_as_kept && !self.bench.test.guided_measured.is_empty();
+        let Some((marks, _)) = bg.opened_marks.as_ref().filter(|_| marked) else {
+            return self.lengths_as_saved(&full.positions);
+        };
         let lengths = marks
             .measured
             .iter()
