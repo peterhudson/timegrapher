@@ -170,7 +170,7 @@ no Quit and Edit has only Remove All Masks….
 | **Save As…** (Ctrl+Shift+S) | Saves the take as a new take in a folder you choose. Save Again then goes there. Dimmed until the take has been saved once. | To make a copy somewhere else. |
 | **Save Analysis Only…** | Keeps the take's readings without its sound, in a new folder. Stop listening first. | For a long take whose sound would fill the disk. |
 | **New Session** | Clears everything and starts again. Listening carries on into the new session. Unsaved sound is asked about first, except a Quick Listen take's. | For the next watch or position. |
-| **Quit** (Ctrl+Q) | Closes the app. Unsaved sound, except a Quick Listen take's, and unsaved changes are asked about first on every tab, one tab at a time. | |
+| **Quit** (Ctrl+Q) | Closes the app. Unsaved sound, except a Quick Listen take's, and unsaved changes are asked about first on every tab, one tab at a time. So is a guided test or a test plan still running, as quitting ends it. | |
 
 ### Edit
 
