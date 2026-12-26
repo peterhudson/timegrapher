@@ -855,11 +855,13 @@ impl TimegrapherApp {
     pub(super) fn clock_read_note(&self, rate: Option<f64>) -> Option<String> {
         rate.and_then(|_| {
             if let Some(s) = self.stopped_take() {
-                return s.usb_not_used.as_ref()?.not_used_text();
+                let timing = s.clock.as_ref().and_then(|c| c.timing());
+                return s.usb_not_used.as_ref()?.not_used_text(timing.as_ref());
             }
             self.live_usb_read_note().or_else(|| {
                 let lines = self.bench.take.take_usb_not_used.as_ref()?;
-                lines.not_used_text()
+                let clock = self.bench.take.take_clock.as_ref();
+                lines.not_used_text(clock.and_then(|c| c.timing()).as_ref())
             })
         })
     }
@@ -1180,13 +1182,13 @@ impl TimegrapherApp {
         let off =
             c.r.is_some_and(|r| measure::off_standard(&r.caveats).is_some());
         let status = c.wait(rate.is_some(), off).or_else(|| {
-            self.stopped_in_settle().map(|at| {
+            let at_end = self.bench.panes_view.strip_end.is_none();
+            self.stopped_in_settle().filter(|_| at_end).map(|at| {
                 (
-                    "Before the Move".to_string(),
+                    "Before the Settle".to_string(),
                     format!(
-                        "Stopped while the watch settled in its new position, so \
-                         these are the last readings of the position before it, \
-                         before the move at {}.",
+                        "Stopped before the watch had settled again, so these \
+                         are its last readings before {}.",
                         length_text(at)
                     ),
                 )
