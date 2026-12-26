@@ -19,8 +19,8 @@ use crate::confidence;
 use crate::dsp::{envelope, envelope_reusing, median_f32};
 use crate::measure::{self, Caveat, NoWatchReason};
 use crate::profile::{self, Side, TickProfile};
-use crate::timing::WindowFit;
-use std::collections::VecDeque;
+use crate::timing::{TimingFit, WindowFit};
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A number not handed out before ([`LiveAnalyzer::beats_gen`]).
@@ -524,6 +524,37 @@ struct Newest {
     listening: std::sync::OnceLock<(u64, LiveReading)>,
     /// [`LiveAnalyzer::stopped_reading_at`]'s.
     stopped: std::sync::OnceLock<(u64, Option<(f64, LiveReading)>)>,
+    /// The rate windows' fits.
+    rate_fits: RateFits,
+}
+
+/// The fits of the rate windows readings asked for, by beat rate, start (its
+/// bits) and how many beats each holds. Every reading in the five minutes
+/// after a window takes it: fitted again for each, they held the app a third
+/// of a second where the strip and the cards' lines are worked out again
+/// (#1867, #4308).
+#[derive(Debug, Default)]
+struct RateFits(std::sync::Mutex<HashMap<(u32, u64, usize), Option<TimingFit>>>);
+
+impl RateFits {
+    /// The fit of the window from `start_s` at `bph`, whose beats are `beats`.
+    fn of(&self, beats: &[Beat], bph: u32, start_s: f64) -> Option<TimingFit> {
+        let fit = || crate::timing::window_fit(beats, bph, start_s + RATE_W / 2.0);
+        match self.0.lock() {
+            Ok(mut kept) => {
+                let of = (bph, start_s.to_bits(), beats.len());
+                *kept.entry(of).or_insert_with(fit)
+            }
+            Err(_) => fit(),
+        }
+    }
+}
+
+/// A copy fits its own.
+impl Clone for RateFits {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -2482,17 +2513,23 @@ impl LiveAnalyzer {
         let floor = st.from.min(end_s - RATE_RUN_S);
         let from = floor.max(st.holes.run_cut(&self.beats, floor, end_s));
         let windows = bph.map_or_else(Vec::new, |b| {
-            st.holes.windows(
-                self.beats_from(st, from),
-                b,
-                from,
-                end_s,
-                RATE_W,
-                RATE_STEP,
-                GAP_S,
-            )
+            self.rate_windows(st, self.beats_from(st, from), b, (from, end_s))
         });
         (from, windows)
+    }
+
+    /// The rate's 10 s windows of `beats`, clear of `st`'s holes, from
+    /// `from` to `to` s ([`Cuts::windows`]), each fitted once ([`RateFits`]).
+    fn rate_windows(
+        &self,
+        st: &Stretch,
+        beats: &[Beat],
+        bph: u32,
+        span: (f64, f64),
+    ) -> Vec<WindowFit> {
+        let lay = (RATE_W, RATE_STEP, GAP_S);
+        let fits = &self.newest.rate_fits;
+        (st.holes).windows_by(beats, span, lay, |b, s| fits.of(b, bph, s))
     }
 
     /// The take's rate windows nearest a reading whose run from `run_from`
@@ -2516,9 +2553,7 @@ impl LiveAnalyzer {
                 |a, _| {
                     let a = a.max(since);
                     let beats = self.beats_from(st, a);
-                    let w = st
-                        .holes
-                        .windows(beats, b, a, run_from, RATE_W, RATE_STEP, GAP_S);
+                    let w = self.rate_windows(st, beats, b, (a, run_from));
                     let mut w = crate::clean::counted(w, beats);
                     w.extend_from_slice(run);
                     w

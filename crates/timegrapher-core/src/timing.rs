@@ -258,6 +258,11 @@ pub fn beat_period_s(fit: Option<&TimingFit>, bph: u32) -> f64 {
 pub fn own_beat_period_s(beats: &[Beat], bph: u32) -> f64 {
     let good: Vec<Beat> = beats.iter().filter(|b| b.is_good()).copied().collect();
     let cuts: Vec<f64> = crate::clean::beat_pauses(&good).collect();
+    if cuts.is_empty() {
+        // [`fit`]'s period without its scatter, which nothing here asks for:
+        // a quarter of the time on a take of two days (#4308).
+        return fit_coef(beats).map_or(3600.0 / bph as f64, |(c, _)| c[1]);
+    }
     let longest = || {
         let runs = pieces(beats, &cuts);
         let run = runs
