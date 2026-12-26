@@ -682,7 +682,7 @@ pub(super) mod tests {
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
         app.open_recording(&dir, false);
         let ctx = egui::Context::default();
-        let mut each = |lift: Option<f64>| {
+        let each = |app: &mut TimegrapherApp, kind, lift: Option<f64>| {
             if let Some(lift) = lift {
                 app.pick_lift(lift);
             }
@@ -690,7 +690,7 @@ pub(super) mod tests {
             loop {
                 app.poll();
                 let read = !app.results_reading() && app.bench.recording.batch.is_none();
-                let words = app.recorded_lengths(&ctx, guided::Kind::Positions);
+                let words = app.recorded_lengths(&ctx, kind);
                 if let Some(words) = words.filter(|_| read) {
                     break (words, app.positions_saved() == Some(&mine));
                 }
@@ -699,9 +699,19 @@ pub(super) mod tests {
             }
         };
         let words = fields::duration_range;
-        assert_eq!(each(None), (words(15.0, 36.0), true), "as measured");
+        let kept = (words(15.0, 36.0), true);
+        let (positions, poise) = (guided::Kind::Positions, guided::Kind::Poise);
+        assert_eq!(each(&mut app, positions, None), kept, "as measured");
+        // Dynamic Poise's table is of the sound there is.
+        let left = words(15.0, 18.0);
+        assert_eq!(each(&mut app, poise, None).0, left, "its own table's");
         let lift = m.lift.unwrap() + 3.0;
-        assert_eq!(each(Some(lift)), (words(15.0, 18.0), false), "what is left");
+        let again = each(&mut app, positions, Some(lift));
+        assert_eq!(again, (left.clone(), false), "what is left");
+        // Results kept with no marks: the table's lengths beside them.
+        std::fs::remove_file(dir.join(FILE)).unwrap();
+        app.open_recording(&dir, false);
+        assert_eq!(each(&mut app, positions, None), (left, true), "no marks");
         drop(app);
         let _ = std::fs::remove_dir_all(&base);
     }
