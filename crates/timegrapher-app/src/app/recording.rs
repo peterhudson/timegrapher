@@ -368,7 +368,8 @@ impl TimegrapherApp {
     fn name_paused(&mut self) {
         let menu = capture::choices(&self.devices);
         for b in std::iter::once(&mut self.bench).chain(&mut self.hidden) {
-            if let Some(heard) = &mut b.recording.clock_track {
+            let heard = b.recording.clock_track.as_mut();
+            if let Some(heard) = heard.filter(|h| !h.replaced(&self.devices)) {
                 if let Some(c) = menu.iter().find(|c| Some(&c.id) == heard.id.as_ref()) {
                     heard.shown.clone_from(&c.label);
                 }

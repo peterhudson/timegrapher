@@ -843,7 +843,7 @@ fn hw_parts(id: &str) -> Option<(String, String)> {
 /// The card an ALSA id names, by its name or its number, whatever plugin
 /// opens it: `Device` in `hw:CARD=Device,DEV=0`, `plughw:CARD=Device,DEV=0`
 /// and `sysdefault:CARD=Device`.
-fn card_of(id: &str) -> Option<&str> {
+pub(crate) fn card_of(id: &str) -> Option<&str> {
     let (_plugin, args) = id.strip_prefix("alsa:")?.split_once(':')?;
     args.split(',').find_map(|kv| kv.strip_prefix("CARD="))
 }

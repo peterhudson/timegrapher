@@ -335,9 +335,12 @@ alike put into each other's ports can't be told apart: each has the other's.
 A take's `session.json` names the port as `device_port`, so it is read with
 the entry measured there. A take whose `session.json` has `"device_twin": true` (another input
 offered then had its name) is read as the app read it live: an entry kept
-by name alone is not used for it. `forget` takes the name, or the id where two entries share a name, or the
-`port` where they share the id too, as `--device` does; a shared id means the
-one entry of it with no `port`, if there is just one.
+by name alone is not used for it, and on Linux, where it has no `device_port`,
+none is (#4501). `forget` takes the name, or the id where two entries share a name, or the
+`port` where they share the id too, or the name as `list` prints it, as
+`--device` does; a shared id means the
+one entry of it with no `port`, if there is just one. Where several entries
+fit, it names them and forgets none.
 `set` and `from-log --save` take the input's name or id too: they replace
 the entry already kept for that input (keeping its id), refuse a name
 several stored inputs share, and keep a new name by name alone, saying on

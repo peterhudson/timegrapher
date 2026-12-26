@@ -54,6 +54,19 @@ impl ClockTrack {
             name: self.device.clone(),
         }
     }
+
+    /// Whether another make of microphone has its id among `devices` now
+    /// (#4500).
+    pub(in crate::app) fn replaced(&self, devices: &[capture::InputDevice]) -> bool {
+        let now = devices.iter().find(|d| Some(&d.id) == self.id.as_ref());
+        now.is_some_and(|d| {
+            !self.input().same(&clockstore::InputId {
+                id: Some(d.id.clone()),
+                port: None,
+                name: d.name.clone(),
+            })
+        })
+    }
 }
 
 impl TimegrapherApp {
