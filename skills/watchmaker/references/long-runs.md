@@ -50,12 +50,11 @@ Clock        not calibrated: rates are read on the sound card's clock, whose err
 Rate         +4.0 s/d over the run (the time gained over the time heard); 10 s slices from -19 to +8 s/d (5th-95th pct)
 Beat error   0.40 ms (from the unlock; 0.40 ms from the drop)
 Amplitude    269° median; slices from 255° to 270° (lift angle 52°, the default)
-Periodic changes in rate (the rate itself, not 10 s readings):
+Periodic changes in rate (the rate read from the beats, not 10 s readings):
   Shortest cycle searched: 3 s
-      59.99 s ±2.00   rate swing 37.02 s/d peak to peak   explains    –  false alarm under 0.0003, beyond the simulated range  matches the fourth wheel (0.0% off; a match is within the search's resolution, ±2.00 s)
-      12.07 s ±0.08   timing swing 0.010 ms peak to peak  explains    –  false alarm 3e-3
+      60.00 s ±2.00   rate swing 37.06 s/d peak to peak   explains    –  false alarm under 0.0003, beyond the simulated range  matches the fourth wheel (0.0% off; a match is within the search's resolution, ±2.00 s)
+    The amplitude swings at the same period, and that moves the beats, so some or all of this may not be the rate.
   A rate cycle is found in the beat timing, which wanders as a walk, so a share of its variation says nothing about the cycle and none is given (–).
-  A rate cycle shorter than 30 s is sized as a timing swing in ms: a 10 s rate reading is too coarse to follow it.
 Periodic changes in amplitude:
   Shortest cycle searched: 16 s
       60.03 s ±2.00   11.5° peak to peak                  explains 100%  false alarm under 0.0003, beyond the simulated range  matches the fourth wheel (0.0% off; a match is within the search's resolution, ±2.00 s)
