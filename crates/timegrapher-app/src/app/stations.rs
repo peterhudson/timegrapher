@@ -255,20 +255,26 @@ impl TimegrapherApp {
         }
     }
 
-    /// The first microphone listed that no station but `station` has.
-    pub(super) fn first_free_mic(&self, station: usize) -> Option<String> {
+    /// The microphones listed that no station but `station` has.
+    fn free_mics(&self, station: usize) -> impl Iterator<Item = String> + '_ {
         capture::choices(&self.bench.recording.devices)
             .into_iter()
             .map(|c| c.id)
-            .find(|id| self.mic_held_by(id, station).is_none())
+            .filter(move |id| self.mic_held_by(id, station).is_none())
+    }
+
+    /// The first of [`Self::free_mics`].
+    pub(super) fn first_free_mic(&self, station: usize) -> Option<String> {
+        self.free_mics(station).next()
     }
 
     /// Add Station: a new station named "Station N" by the first number
     /// no station is shown as, on the first microphone listed that no station
-    /// has, none when every one is taken or none are listed yet.
+    /// has, the system default last, as it may be another station's (#4370);
+    /// none when every one is taken or none are listed yet.
     pub(super) fn add_station(&mut self) {
         let new = self.stations.len();
-        let mic = self.first_free_mic(new);
+        let mic = (self.free_mics(new)).min_by_key(|id| capture::is_sound_server(id));
         self.add_station_on(mic);
     }
 
@@ -918,6 +924,27 @@ mod tests {
         app.add_station();
         assert_eq!(app.station_title(1), "Station 2");
         assert_eq!(app.station_title(2), "Station 3");
+    }
+
+    /// On Linux the system default is listed first and may be the
+    /// microphone another station has: a new station takes one listed by
+    /// name, and the system default only when no other is free (#4370).
+    #[test]
+    fn add_station_takes_the_system_default_last() {
+        let (a, b) = ("alsa:hw:CARD=A,DEV=0", "alsa:hw:CARD=B,DEV=0");
+        for server in ["alsa:default", "alsa:pipewire", "alsa:pulse"] {
+            let mut app = three();
+            let ids = [server, a, b];
+            for (d, id) in app.bench.recording.devices.iter_mut().zip(ids) {
+                d.id = id.into();
+            }
+            app.bench.recording.device = Some(a.into());
+            for _ in 0..3 {
+                app.add_station();
+            }
+            let mics: Vec<Option<&str>> = (0..4).map(|i| app.station_mic(i)).collect();
+            assert_eq!(mics, [Some(a), Some(b), Some(server), None]);
+        }
     }
 
     /// The inputs listed with the bench's microphone gone: the bench moves
