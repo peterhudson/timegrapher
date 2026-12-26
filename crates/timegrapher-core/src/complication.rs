@@ -526,7 +526,7 @@ pub fn method_note() -> String {
         "{DIFFERENCE_NAME} is the On stretch less the mean of the Offs either side.\n\n\
          Strictly, the Offs are joined in a straight line and read at the On stretch's \
          middle; with the stretches evenly spaced, that is their mean. A steady run-down \
-         drops out.\n\n\
+         drops out. A pause counts as time passed, so the line drawn may bend at On.\n\n\
          Its ± adds the stretches' own ±s as independent errors: \
          √(SE On² + (SE Off₁² + SE Off₂²)/4) when evenly spaced.\n\n\
          A change is named only when it is more than {CLEAR_SE:.0} times its ± from zero; \
@@ -912,6 +912,27 @@ mod tests {
             .collect()
     }
 
+    /// `measurement` as the test's stretch `of` in `session`.
+    fn reading_of(measurement: Measurement, of: Stretch) -> crate::session::Reading {
+        crate::session::Reading {
+            label: String::new(),
+            position: Position::CH,
+            wind_h: None,
+            date: None,
+            notes: None,
+            duration_s: 60.0,
+            bph: 28_800,
+            bph_set: None,
+            bph_set_from: None,
+            measurement,
+            cycles: Vec::new(),
+            shape: None,
+            reference: None,
+            run: None,
+            complication: Some(of),
+        }
+    }
+
     /// A stretch where the unlock isn't heard puts all three on the drop's
     /// beat error, so what sets the two sources apart is never read as the
     /// complication's (#4392).
@@ -941,6 +962,9 @@ mod tests {
             }
             let d = change(q, &m).unwrap().on_less_off;
             assert!(d.value.abs() < 0.05, "{drop_only:?}: {d:?}");
+            // Its size, whichever of Tick and Tock is late.
+            m[1].beat_error_ms = m[1].beat_error_ms.map(|v| -v);
+            assert_eq!(change(q, &m).unwrap().on_less_off, d);
         }
         let all = run_of([false; 3], SwissLever);
         assert_eq!(sources(&all), [unlock; 3]);
@@ -950,5 +974,14 @@ mod tests {
         let m = run_of([false, true, false], CoAxial);
         assert_eq!(sources(&m), [unlock, None, unlock]);
         assert_eq!(change(q, &m), None);
+        let named = [Stretch::Off, Stretch::On, Stretch::Off];
+        let readings: Vec<_> = (m.into_iter().zip(named))
+            .map(|(m, of)| reading_of(m, of))
+            .collect();
+        let found = TakeResults::of(Saved::Whole, &readings)
+            .on_less_off
+            .unwrap();
+        assert!(found.beat_error_ms.is_none());
+        assert_eq!(found.beat_error_source, None, "no difference, no source");
     }
 }

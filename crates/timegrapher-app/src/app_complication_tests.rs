@@ -638,7 +638,30 @@ fn draw_along(
     size: Vec2,
     path: &[egui::Pos2],
 ) -> Vec<(String, egui::Rect)> {
-    let ctx = themed();
+    texts_of(&shapes_along(&themed(), app, size, path))
+}
+
+/// Each text in `shapes` and where it is.
+fn texts_of(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, egui::Rect)> {
+    shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some((
+                t.galley.text().to_string(),
+                t.galley.rect.translate(t.pos.to_vec2()),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// [`draw_along`] in `ctx`: all the last frame drew.
+fn shapes_along(
+    ctx: &egui::Context,
+    app: &mut TimegrapherApp,
+    size: Vec2,
+    path: &[egui::Pos2],
+) -> Vec<egui::epaint::ClippedShape> {
     let mut drawn = Vec::new();
     for &at in path {
         let input = egui::RawInput {
@@ -652,23 +675,13 @@ fn draw_along(
                 app.complication_pane(ui);
             });
         });
-        drawn = out
-            .shapes
-            .iter()
-            .filter_map(|c| match &c.shape {
-                egui::Shape::Text(t) => Some((
-                    t.galley.text().to_string(),
-                    t.galley.rect.translate(t.pos.to_vec2()),
-                )),
-                _ => None,
-            })
-            .collect();
         if let Ok(d) = std::env::var("SHOT_DIR") {
             let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
             let back = ctx.style().visuals.window_fill;
             let svg = crate::export::svg(&out.shapes, screen, back);
             std::fs::write(format!("{d}/complication-hover-{}.svg", at.y as i32), svg).unwrap();
         }
+        drawn = out.shapes;
     }
     drawn
 }
@@ -1255,6 +1268,7 @@ fn an_opened_test_counts_a_pause_and_keeps_to_one_beat_error() {
     let d = complication::change(SeriesKind::Amplitude, &read).unwrap();
     assert!((d.on_less_off.value + 20.0).abs() < 1.0, "{d:?}");
     session_finds_the_same(&app, &base, &read);
+    the_offs_line_ends_at_the_ring(&mut app);
 
     let test = app.bench.test.complication_saved.as_mut().unwrap();
     let rows = test.readings.as_mut().unwrap();
@@ -1280,5 +1294,47 @@ fn an_opened_test_counts_a_pause_and_keeps_to_one_beat_error() {
         3,
         "{texts:?}"
     );
+    // The first Off hovered at its beat error: the plot's title and the
+    // cell's own words give the drop's, though its unlock was heard.
+    let ctx = themed();
+    ctx.style_mut(|s| {
+        s.interaction.tooltip_delay = 0.0;
+        s.interaction.show_tooltips_only_when_still = false;
+    });
+    let cell = drawn.iter().find(|(t, _)| t == "1.43").unwrap().1.center();
+    let hovered = shapes_along(&ctx, &mut app, Vec2::new(1280.0, 900.0), &[cell; 4]);
+    let texts: Vec<String> = texts_of(&hovered).into_iter().map(|(t, _)| t).collect();
+    for said in ["  1.43 ms", "Beat Error from the Drop"] {
+        assert!(texts.iter().any(|t| t == said), "{said}: {texts:?}");
+    }
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// In each plot the dashes from the first Off lead to the ring, where On
+/// would sit, a pause before On and all.
+fn the_offs_line_ends_at_the_ring(app: &mut TimegrapherApp) {
+    let ctx = themed();
+    let quiet = theme::palette(ctx.style().visuals.dark_mode).text_secondary;
+    let corner = egui::pos2(5.0, 895.0);
+    let drawn = shapes_along(&ctx, app, Vec2::new(1280.0, 900.0), &[corner; 2]);
+    let of = |s: &egui::Stroke| s.color == quiet;
+    let rings: Vec<egui::Pos2> = (drawn.iter())
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Circle(c) if of(&c.stroke) => Some(c.center),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rings.len(), 4, "a ring in each plot, then the key's");
+    for &ring in &rings[..3] {
+        // No more than a gap between the last dash and the ring.
+        let nearest = (drawn.iter())
+            .filter_map(|c| match &c.shape {
+                egui::Shape::LineSegment { points, stroke } if of(stroke) => Some(points[1]),
+                _ => None,
+            })
+            .filter(|end| end.x <= ring.x)
+            .map(|end| end.distance(ring))
+            .fold(f32::INFINITY, f32::min);
+        assert!(nearest < 5.0, "{nearest} from the ring at {ring:?}");
+    }
 }
