@@ -249,11 +249,10 @@ fn a_low_menu_follows_an_arrow_key_into_it() {
     let out = w.key(&mut draw, egui::Key::ArrowDown, egui::Modifiers::NONE);
     let on = w.ctx.memory(|m| m.focused()).unwrap();
     let on = w.ctx.read_response(on).unwrap().rect;
-    let watch = (1..=WATCHES).map(name);
-    let watch = watch.filter(|n| w.shown(&out, n).is_some_and(|at| on.contains(at)));
-    let watch = watch
-        .last()
-        .unwrap_or_else(|| panic!("out of view: {on:?}"));
+    let watch = (1..=WATCHES)
+        .map(name)
+        .find(|n| w.shown(&out, n).is_some_and(|at| on.contains(at)));
+    let watch = watch.unwrap_or_else(|| panic!("out of view: {on:?}"));
     assert!(w.shown(&opened, &watch).is_none(), "{watch} was in view");
 }
 
