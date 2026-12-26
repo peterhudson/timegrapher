@@ -107,9 +107,11 @@ pub(super) fn save_marks_to_take(
     // The entries `listed` finds, read from the same text.
     let m: Manifest =
         toml::from_str(&text).map_err(|e| format!("Can't read {}: {e}", file.display()))?;
-    // Its positions painted again are of the sound left, and saved as such.
+    // Its positions painted again are of the sound left, and saved as such,
+    // in place of all it lists: never where none is painted after the gap.
     let to_s = timegrapher_core::recorder::placed_to_s(&dir, &text, &m);
-    if to_s.is_some() && positions.is_none_or(|p| p.is_empty()) {
+    let after = |to| (positions.iter().copied().flatten()).any(|p| p.1.is_none_or(|end| end > to));
+    if to_s.is_some_and(|to| !after(to)) {
         return Err(
             "some of the take's sound is gone. Put the missing file back in its folder and open it \
              again, or unmask the sound that is left and paint its positions."

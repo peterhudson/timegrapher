@@ -787,7 +787,7 @@ fn positions_painted_again_on_the_sound_left_are_saved() {
     let mut one = four.clone();
     one.recordings.truncate(1);
     one.recordings[0].end_s = None;
-    one.recordings[0].masked = vec![[0.0, 6.0], [30.0, 70.0]];
+    one.recordings[0].masked = vec![[0.0, 4.0], [17.0, 70.0]];
     let open = || {
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
         app.start_batch(&dir);
@@ -828,9 +828,9 @@ fn positions_painted_again_on_the_sound_left_are_saved() {
             assert_eq!(std::fs::read_to_string(&file).unwrap(), listed);
             app.set_masked(Vec::new());
         }
-        // Of those kept, the one of its own sound alone.
+        // Of those kept, what is of its own sound alone.
         let masks = match (m.recordings.len(), gone) {
-            (1, 2) => vec![(0.0, 6.0)],
+            (1, 2) => vec![(0.0, 4.0), (17.0, 20.0)],
             _ => Vec::new(),
         };
         app.save_marks();
@@ -861,6 +861,32 @@ fn positions_painted_again_on_the_sound_left_are_saved() {
         let mut want = want.map(|(p, r)| (p.code().to_string(), r)).to_vec();
         want.sort_by_key(|w| read.iter().position(|r| r.0 == w.0));
         assert_eq!(read, want, "{text}");
+        std::fs::rename(&away, &hour).unwrap();
+    }
+
+    // Painted in part: with the first gone, the rest is in no position; none
+    // of it after a gap, those after it stay listed.
+    let listed = toml::to_string(&four).unwrap();
+    for (gone, (a, b)) in [(1, (20.0, 40.0)), (2, (0.0, 10.0))] {
+        std::fs::write(&file, &listed).unwrap();
+        let hour = dir.join(format!("audio-00{gone}.flac"));
+        std::fs::rename(&hour, &away).unwrap();
+        let mut app = open();
+        app.set_masked(Vec::new());
+        app.bench.take.brush = Some(Position::CrownRight);
+        app.paint_position(a, b);
+        app.save_marks();
+        assert_eq!(app.marks_unsaved(), gone == 2, "{:?}", app.message);
+        let app = open();
+        let text = std::fs::read_to_string(&file).unwrap();
+        if gone == 2 {
+            assert_eq!(text, listed);
+        } else {
+            let at = [(Some(a), Some(b), "CR".to_string())];
+            assert_eq!(app.opened_entries(), at, "{text}");
+            let (now, _) = read_manifest(&dir).unwrap().unwrap();
+            assert_eq!(now.recordings.len(), 1, "{text}");
+        }
         std::fs::rename(&away, &hour).unwrap();
     }
     let _ = std::fs::remove_dir_all(&base);

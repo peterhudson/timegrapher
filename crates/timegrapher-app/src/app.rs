@@ -3537,9 +3537,8 @@ fn entries_of(spans: &[(f64, f64, Position)], settles: &[(f64, f64)]) -> Entries
     let one = matches!(spans, [s] if s.1.is_infinite());
     spans
         .iter()
-        .enumerate()
-        .map(|(i, &(a, b, p))| {
-            let a = if i == 0 { 0.0 } else { a };
+        .map(|&(a, b, p)| {
+            let a = a.max(0.0);
             let start = settles
                 .iter()
                 .find(|s| (s.0 - a).abs() < 1e-6)

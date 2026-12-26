@@ -2304,7 +2304,11 @@ impl TimegrapherApp {
                     let masked = self.bench.take.masked.iter().filter(|m| m.0 < to);
                     self.put_masked(masked.map(|m| (m.0, m.1.min(to))).collect());
                     self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
-                    // Not one of its positions known, it is in none.
+                    // Not one of its positions known, it is in none but
+                    // where it is painted.
+                    if out.0.is_empty() {
+                        self.bench.take.pending_ends = (Some(f64::NEG_INFINITY), Vec::new());
+                    }
                     let end = timegrapher_core::take_length::of_files(&files);
                     if let Some(end) = end.filter(|_| out.0.is_empty()) {
                         self.put_masked(vec![(0.0, end)]);
