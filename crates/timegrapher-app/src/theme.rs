@@ -3264,10 +3264,16 @@ pub fn focus_ring(ctx: &egui::Context) {
     let window = ctx.content_rect();
     let out = FOCUS_RING_GAP + FOCUS_RING_W;
     // Whole at the window's edge; cut where what it is on is cut, as in a
-    // list scrolled part way.
+    // list scrolled part way. A cut of less than a point is rounding.
     let ring = w.rect.expand(out).intersect(window);
     let seen = w.interact_rect;
-    let side = |seen: f32, whole: f32, ring: f32| if seen == whole { ring } else { seen };
+    let side = |seen: f32, whole: f32, ring: f32| {
+        if (seen - whole).abs() < 1.0 {
+            ring
+        } else {
+            seen
+        }
+    };
     let clip = egui::Rect::from_min_max(
         egui::pos2(
             side(seen.left(), w.rect.left(), ring.left()),
