@@ -1,7 +1,7 @@
 //! The statistics behind a series' headline on one line, for the app's
 //! Steadiness Info and the MCP view alike (one text, #1470).
 
-use super::{p_text, unit_after, Cycle, SeriesCheck};
+use super::{p_text, unit_after, Cycle, Lead, SeriesCheck};
 use crate::figure_text::fixed_text;
 use crate::steady_views::readings_kind;
 
@@ -15,6 +15,12 @@ impl SeriesCheck {
         self.cycle.as_ref().filter(|c| {
             self.faster_than_readings().is_none() && !self.same_search_line(c.period_s, p.period_s)
         })
+    }
+
+    /// Whether there were too few readings to search, as the headline then
+    /// says: only the period search has read the series.
+    pub fn too_short(&self) -> bool {
+        self.lead == Lead::TooShort
     }
 
     /// The statistics behind the headline, on one line: readings, median,
@@ -48,10 +54,12 @@ impl SeriesCheck {
             // headline writes it (Norm, #1470).
             parts.push(format!("±{} reading to reading", self.series.fmt_pm(st)));
         }
-        if let Some(a) = &self.autocorrelation {
-            let lag1 = a.lag_s.iter().zip(&a.r).find(|(l, _)| **l > 0.0);
-            if let Some((_, r1)) = lag1 {
-                parts.push(format!("lag-1 r {}", fixed_text(*r1, 2)));
+        // With no lag to test, every reading the same, there is no
+        // correlation to give (#4382).
+        let a = self.autocorrelation.as_ref();
+        if let Some(a) = a.filter(|a| a.ljung_box_lags > 0) {
+            if let Some(r1) = a.lag_one_r {
+                parts.push(format!("lag-1 r {}", fixed_text(r1, 2)));
             }
             parts.push(format!("Ljung–Box p {}", p_text(a.p_value)));
         }

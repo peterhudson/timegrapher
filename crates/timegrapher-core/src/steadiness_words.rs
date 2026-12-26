@@ -245,8 +245,9 @@ pub(super) fn lead_text(s: &SeriesCheck, mean: f64) -> String {
             let mut parts = Vec::new();
             if let Some(a) = &s.autocorrelation {
                 parts.push(format!(
-                    "lag-1 correlation {:.2}, Ljung–Box p {}{}",
-                    a.r.get(1).copied().unwrap_or(f64::NAN),
+                    "{}Ljung–Box p {}{}",
+                    a.lag_one_r
+                        .map_or(String::new(), |r| format!("lag-1 correlation {r:.2}, ")),
                     p_text(a.p_value),
                     a.memory_s
                         .map_or(String::new(), |m| format!(", correlated for about {}", every(m)))

@@ -141,6 +141,21 @@ pub fn long_timing_swing_note(r: &LongReport) -> Option<String> {
         .then(timing_swing_text)
 }
 
+/// Said of a rate cycle of `long`'s where the amplitude has a cycle of the
+/// same period, the two apart by no more than their two ± together: a swing
+/// of amplitude moves the drop, so the beats' timing swings with it though
+/// the watch's rate need not (Norm on #4396).
+pub fn amplitude_swings_too(
+    r: &LongReport,
+    rate: &crate::longterm::Component,
+) -> Option<&'static str> {
+    r.amplitude
+        .components
+        .iter()
+        .any(|a| (a.period_s - rate.period_s).abs() <= a.resolution_s + rate.resolution_s)
+        .then_some("The amplitude swings at the same period, and that moves the beats, so some or all of this may not be the rate.")
+}
+
 /// The cycle of `r` a cycle core marks as a harmonic of is reported with,
 /// when it is: not a wheel's own line, and explaining no more of the
 /// variation than that one does.
