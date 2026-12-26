@@ -194,12 +194,11 @@ impl Settings {
     /// the folder's session file's where its calibre gives another (#4497),
     /// else its calibre's by [`Escapement::kept`] (#4263).
     fn escapement_kept(&self) -> Option<Escapement> {
-        let row = self.calibre_row.as_ref();
-        let gives = row.and_then(|r| r.escapement);
+        let gives = self.calibre_row.as_ref().and_then(|r| r.escapement);
         if self.escapement != Escapement::setting(None, gives) {
             return Some(self.escapement);
         }
-        Escapement::kept(&row?.name, gives)
+        Escapement::kept(self.calibre.as_deref()?, gives)
     }
 }
 
@@ -642,6 +641,13 @@ fn resolved(
             file.display()
         )
     };
+    // Another calibre than the file's would be read by its name there, not
+    // as it was recorded (#4497). A label nothing is known by stands.
+    if let (Some(_), Some(a), Some(there)) = (&o.calibre, table, m.calibre.as_deref()) {
+        if take::calibre_named(there, user).is_some_and(|c| c.name != a.name) {
+            return Err(differs("calibre", a.name.clone(), there.to_string()));
+        }
+    }
     // An inherited catalogue fills holes only. A newly supplied flag/calibre
     // still cannot change a session's persisted numeric/context settings.
     let given_bph = o.bph.or(if o.calibre.is_some() { table_bph } else { None });
@@ -2513,10 +2519,41 @@ mod tests {
             let saved: Manifest = toml::from_str(&header(&set)).unwrap();
             assert_eq!(saved.escapement, kept, "{calibre}");
         }
+        // A label nothing is known by is the name written, so the key goes
+        // with it.
+        let label = toml::from_str("calibre = \"Shop label\"").unwrap();
+        let set = settings_with(&o, Some(label), &user).unwrap();
+        assert_eq!(set.calibre.as_deref(), Some("Shop label"));
+        assert_eq!(set.escapement_kept(), Some(Escapement::CoAxial));
         o.calibre = Some("Mine".into());
         let folder = toml::from_str("escapement = \"swiss lever\"").unwrap();
         let set = settings_with(&o, Some(folder), &user).unwrap();
         assert_eq!(set.escapement_kept(), Some(Escapement::SwissLever));
+    }
+
+    /// Another calibre than the session file's can't join it, as another
+    /// lift can't: its take would be read by the file's name (#4497). The
+    /// same one by another name can.
+    #[test]
+    fn another_calibre_than_the_sessions_is_refused() {
+        let user = UserCalibres::default();
+        let mut o = options(PathBuf::from("unused-settings-folder"));
+        for (there, own, given) in [
+            ("Seiko 7S26", "co-axial", "Omega 3861"),
+            ("Omega 3861", "swiss lever", "Seiko 7S26"),
+        ] {
+            let file = || {
+                let text = format!("calibre = \"{there}\"\nescapement = \"{own}\"");
+                Some(toml::from_str::<Manifest>(&text).unwrap())
+            };
+            o.calibre = Some(given.into());
+            let e = settings_with(&o, file(), &user).err().unwrap();
+            let said = format!("says calibre {there}, and this take would be {given}");
+            assert!(e.contains(&said), "{e}");
+            o.calibre = there.split(' ').nth(1).map(Into::into);
+            let set = settings_with(&o, file(), &user).unwrap();
+            assert_eq!(set.escapement_kept().map(|x| x.key()), Some(own));
+        }
     }
 
     fn options(folder: PathBuf) -> Options {

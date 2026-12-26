@@ -299,9 +299,10 @@ its name is saved with the key, by the app and by `record`, and filed under a
 watch of one gets it: the calibre can be renamed or deleted after (#4263,
 #4497). `record` also saves the key in the take's own folder where the
 session's file sets another escapement than the calibre gives, so the take
-reads the same alone. A take of a co-axial calibre of the user's own saved
-without the key gets it when the app renames or deletes that calibre, if the
-take is in the Watches folder. Another calibre
+reads the same alone, and refuses a `--calibre` other than the one the
+session's file names, as it refuses another lift angle. A take of a co-axial
+calibre of the user's own saved without the key gets it when the app renames or
+deletes that calibre, if the take is in the Watches folder. Another calibre
 picked over an opened take takes the key's place.
 
 Paths are relative to the session file. Any recording-level `settle_s` or
