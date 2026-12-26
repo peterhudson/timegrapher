@@ -834,7 +834,7 @@ fn a_slope_is_taken_off_each_test_and_said_once() {
     }
     let slope = Slope {
         s_per_day_per_deg: 0.0,
-        se: 0.2,
+        se: 0.15,
     };
     let r = correct(&before, &after, None, &c.trial(), Some(slope), None);
     assert!(matches!(r.outcome, Outcome::Share(_)), "{:?}", r.outcome);
