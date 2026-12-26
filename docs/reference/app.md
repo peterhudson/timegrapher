@@ -758,9 +758,9 @@ its sound is being removed),
 **Show in Finder** (Show in Explorer on Windows, Show in File Manager on
 Linux),
 **Keep Analysis Only…**, **Move To** (the other watches, then
-**Unsorted Takes**, where the take names no watch and is read with the
-calibre, lift angle and beat rate it was recorded with, or any picked for
-it since, #3506, #4268), **Set Wind**,
+**Unsorted Takes**, where the take names no watch, and each calibre, lift
+angle or beat rate that its watch sets goes back to the one it was
+recorded with, #3506, #4268), **Set Wind**,
 **Note…** and **Delete…** (asking
 first, with its size; it can't be undone; deleting the take on show
 leaves the window empty, as at the start). Keep Analysis Only… first saves
@@ -798,7 +798,7 @@ name and the calibre, lift angle and beat rate the watch has set (the
 calibre's own where the table gives them, as a new take of the watch
 starts with), and the take on show, on any station, is read again with
 them. Sound, marks and positions not saved yet stay, and the station takes
-the watch's settings itself, so they are saved with them (#3669); what the watch leaves unset is as recorded, or as picked for the take since: what the watch it leaves had set in it goes (#4268). A take kept as its analysis
+the watch's settings itself, so they are saved with them (#3669); what the watch leaves unset goes back to what the take was recorded with, where the take has it as the watch it leaves sets it (#4268); any other value stays, picked for the take or set by that watch before it was edited. A take kept as its analysis
 alone keeps what it was measured with. Keep
 Analysis Only… asks
 first, saying the take's size and its sound's and what is lost: the take

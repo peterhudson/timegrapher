@@ -775,7 +775,9 @@ that sets a beat rate is read at that rate from then on, and a take kept
 as its analysis alone keeps what it was measured with. What the watch it
 leaves had set in it goes: where the new watch leaves one of those unset,
 the take is read with what its `session.json` says it was recorded with
-(#4268), unless another was picked for it since. A take `record --watch`
+(#4268). A value in the take that isn't the one that watch sets now stays:
+one picked for the take there, or one the watch had before it was edited.
+A take `record --watch`
 filed is a folder of takes, and each one's `session.toml` is written too
 (#4309). `note` writes
 TEXT as the take's note (its `path` from `show`), the top-level `notes`

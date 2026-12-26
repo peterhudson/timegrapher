@@ -2891,7 +2891,8 @@ fn read_with(doc: &toml_edit::DocumentMut) -> impl PartialEq {
 
 /// Put back into the session file `doc` what its take was recorded with,
 /// for each setting it has as the watch it leaves, `from`, sets it (#4268):
-/// one picked for the take since is its own, and stays. `heard` is the
+/// any other value stays, one picked for the take, or one that watch set
+/// before it was edited, as the two can't be told apart. `heard` is the
 /// folder whose `session.json` says what that was, which a move leaves as
 /// it is, and `own` whether that is the take's. Whether its beat rate is
 /// back on Auto, so no watch's any more.
