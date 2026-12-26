@@ -340,7 +340,8 @@ fn watch_calibre(name: &str) -> Result<Option<String>, String> {
 }
 
 /// Every take is kept and added to the session, unless the session file
-/// changed while it recorded and now gives another beat rate or lift: then
+/// changed while it recorded and now gives another calibre, beat rate or
+/// lift: then
 /// it is kept on its own and refused (#2407). The report states what was
 /// measured.
 pub fn run(o: &Options) -> Result<(), String> {
