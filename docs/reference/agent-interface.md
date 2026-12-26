@@ -138,13 +138,18 @@ Else it is on the card's clock, which can be tens of ppm off (1 ppm is
 Session measurements carry `coverage.rate`, `coverage.amplitude` and
 `coverage.beat_error`, each with `windows_used` and `windows_in_span`.
 The denominator counts nominal windows within kept time, excluding windows
-that reach into breaks or masks. Missing measurements inside kept sound count
-against coverage, and so does a rate window with more than 1 s between two
+that reach into a mask, a break the take lists (a pause, a new position) or
+another watch's part. Missing measurements inside kept sound count
+against coverage. So does a window cut by a jump in the beats that nothing
+lists: it was there to read, and wasn't (#4525). And so does a rate window with more than 1 s between two
 good beats, whose rate is not used. Rate uses its 10 s windows; amplitude and beat error use
 their amplitude-window grid. Beat-error counts follow the selected source.
 
 Below 60% a measurement carries a `reading_windows` caveat naming the figure
-and both counts. The existing three-value minimum for a standard error is
+and both counts. Below 10% the figure is null, the caveat kept: the rate
+(`rate_s_per_day`, its spread, median and ±), the amplitude and the unlock
+beat error alike. `analyze` and `long` leave them out by the same counts, and
+carry the caveat for a rate left out so. The existing three-value minimum for a standard error is
 unchanged. `unlock_coverage` remains for compatibility; the regression
 harness uses core's amplitude coverage instead of its own 60% threshold.
 

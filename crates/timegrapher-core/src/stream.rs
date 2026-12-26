@@ -117,6 +117,20 @@ pub struct BeatLog {
 }
 
 impl BeatLog {
+    /// Whether `b`, a break its readings are cut at, is a jump in the beats
+    /// that nothing lists ([`crate::breaks::with_jumps`]). The app's log
+    /// holds the listed ones among its jumps too, so one of no length alone.
+    pub(crate) fn unlisted(&self, b: &crate::breaks::Break) -> bool {
+        b.gap_s == 0.0 && self.jumps.contains(&b.audio_s)
+    }
+
+    /// `breaks` without those nothing lists ([`Self::unlisted`]): what
+    /// there was to read is clear of these, and a window cut by any other
+    /// jump was there to read, and wasn't (#4525).
+    pub(crate) fn listed(&self, breaks: &[crate::breaks::Break]) -> Vec<crate::breaks::Break> {
+        (breaks.iter().filter(|b| !self.unlisted(b)).copied()).collect()
+    }
+
     /// A log read on Auto, of a watch heard, takes the standard rate
     /// nearest the beat rate heard over its lock's first
     /// [`crate::beats::GUESS_SPAN_S`]

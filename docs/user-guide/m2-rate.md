@@ -54,6 +54,12 @@ time and read the same small tilt from it in every window. Read from
 its halves, each window gives the watch's rate wherever the turn starts
 in it.
 
+**When too little is read,** a saved take, a position or an hour gives no
+rate: from under 10% of its 10 s windows. Under 60% the rate is greyed,
+with the count. A window the beats jump in, as when the watch is knocked or
+its sound drops out, counts as not read; one in a mask or a pause isn't
+counted.
+
 ## Why This Way
 
 - **A line through every beat** uses all of them. Timing one beat to the

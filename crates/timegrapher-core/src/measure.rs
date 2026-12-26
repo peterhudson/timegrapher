@@ -1177,6 +1177,22 @@ pub fn off_standard(caveats: &[Caveat]) -> Option<crate::timing::OffStandard> {
     })
 }
 
+/// Why a watch's reading gives no rate in s/d, where it gives none: off
+/// every standard rate ([`off_standard`]), or read from too few of its
+/// windows ([`confidence::Coverage::too_few`], #4525).
+pub fn no_rate(caveats: &[Caveat]) -> Option<Caveat> {
+    let too_few = |c: &&Caveat| match **c {
+        Caveat::ReadingWindows {
+            reading: confidence::Figure::Rate,
+            windows_used,
+            windows_in_span,
+        } => confidence::too_few_windows(windows_used, windows_in_span),
+        _ => false,
+    };
+    (off_standard(caveats).map(Caveat::OffStandardRate))
+        .or_else(|| caveats.iter().find(too_few).copied())
+}
+
 /// Whether a reader gives none of `kind`'s readings over a take: every
 /// kind's where no regular beat is heard (`heard` false, #2355), and the
 /// rate's too where the take gives no rate in s/d (`rate_given` false: a
@@ -1518,6 +1534,18 @@ pub enum Scope {
 }
 
 impl Caveat {
+    /// [`Caveat::ReadingWindows`] of `reading`, read from `coverage`.
+    pub(crate) fn reading_windows(
+        reading: confidence::Figure,
+        coverage: confidence::Coverage,
+    ) -> Self {
+        Caveat::ReadingWindows {
+            reading,
+            windows_used: coverage.windows_used,
+            windows_in_span: coverage.windows_in_span,
+        }
+    }
+
     /// The readings it bears on (Hugh and Norm, #1975). One reading's
     /// caveat is said beside that reading; one that bears on more than
     /// one, or on the take, is said once for the whole take. Clipping

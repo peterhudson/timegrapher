@@ -161,6 +161,11 @@ impl Coverage {
         self.windows_in_span > 0
             && (self.windows_used as f64) < MIN_WINDOW_COVERAGE * self.windows_in_span as f64
     }
+
+    /// Whether they are too few to give the figure ([`too_few_windows`]).
+    pub fn too_few(self) -> bool {
+        too_few_windows(self.windows_used, self.windows_in_span)
+    }
 }
 
 /// The figure named by a per-reading coverage caveat.

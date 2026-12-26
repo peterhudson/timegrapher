@@ -165,10 +165,7 @@ pub fn lead_s(
     let part = window_part_s(&log.amplitude_windows);
     let windows = scatter_windows(&holes, &beats, log.bph, map(from_s), map(to_s), part);
     let jumps: Vec<f64> = log.jumps.iter().map(|&j| map(j)).collect();
-    // The app's log holds the listed ones among its jumps too, so one of no
-    // length alone is a jump nothing lists.
-    let unlisted = |b: &&Break| b.gap_s == 0.0 && log.jumps.contains(&b.audio_s);
-    let listed = breaks.iter().filter(|b| !unlisted(b)).map(|b| {
+    let listed = breaks.iter().filter(|b| !log.unlisted(b)).map(|b| {
         let t = b.audio_s;
         let near = (log.jumps.iter()).filter(|&&j| (j - t).abs() <= crate::breaks::JUMP_MATCH_S);
         // From just before it: true time at the break already holds its gap,

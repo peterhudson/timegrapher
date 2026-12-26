@@ -151,10 +151,11 @@ the Info panel says what each kind of grey means. A beat error from the drop, wh
 unlock isn't found or its windows disagree in sign beyond their spread
 (M5), or whose source wasn't recorded, is grey, and its hover names its
 source. An amplitude or beat error read from under 60%
-of the hour's 2 s windows is grey too, and its hover says how many
-("read from 459 of 1798 windows"). An amplitude read from under a tenth of them isn't given
-at all: the cell shows a dash, and the amplitude chart stops before that
-hour. A figure grey in the table is a grey step in its chart too. A few windows are too few to stand for an hour; the figure they
+of the hour's 2 s windows, or a rate from under 60% of its 10 s windows, is
+grey too, and its hover says how many
+("read from 459 of 1798 windows"). A rate or an amplitude read from under a
+tenth of them isn't given at all: the cell shows a dash, and its chart
+leaves that hour out. A figure grey in the table is a grey step in its chart too. A few windows are too few to stand for an hour; the figure they
 give can be far from the truth.
 Scrolled down, the table's titles stay at the top.
 
