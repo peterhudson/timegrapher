@@ -778,6 +778,8 @@ press Stop first, with no question asked (#2870). On one still being
 saved, Move To waits, saying "… moves to … once it is saved.", as does each
 other take asked for meanwhile (#3678), and Delete…
 changes nothing and says to wait (#3663).
+Keep in a Watch on a take kept in Unsorted Takes waits too, while the take
+is being read, saying "… moves to … once its figures are read." (#4300).
 **Note…** opens **Take Note**:
 one box of several lines, filled with the take's note, Return making a
 new line, then **Cancel** and **Save**; Save writes it as the top-level

@@ -1335,11 +1335,14 @@ impl TimegrapherApp {
                     }
                 }
                 if s.streamed == Streamed::No {
-                    self.done_msg(format!(
-                        "Saved {} of sound in {}",
-                        length_text(s.secs),
-                        copy.dir.display()
-                    ));
+                    let said = self.filing_waits(&copy.dir).unwrap_or_else(|| {
+                        format!(
+                            "Saved {} of sound in {}",
+                            length_text(s.secs),
+                            copy.dir.display()
+                        )
+                    });
+                    self.done_msg(said);
                 }
                 // Why an earlier save of it failed holds no longer (#4060).
                 let said = self.bench.keeping.save_said.take();

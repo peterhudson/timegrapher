@@ -1277,6 +1277,97 @@ fn a_take_with_a_save_waiting_is_still_being_saved() {
     assert_eq!(ends(&mut app), None);
 }
 
+/// A take Keep in a Watch files waits for what any station holds, not only
+/// the one on show; between it and Move To the last asked for wins; and
+/// "Filed" never covers a failure on show (#4300).
+#[test]
+fn a_take_to_be_filed_waits_for_every_station_and_the_last_ask_wins() {
+    let b = base("file-waits");
+    let (root, reverso) = daytona_and_reverso(&b);
+    let mut app = two_benches();
+    app.use_library(Some(root.clone()));
+    let Ok(Some(l)) = &app.library else {
+        unreachable!()
+    };
+    let (unsorted, daytona) = (
+        l.unsorted_dir().unwrap(),
+        l.find("Daytona").unwrap().watch.id.clone(),
+    );
+    let kept = |t: &str| {
+        let take = unsorted.join(format!("2026-12-23 {t}"));
+        std::fs::create_dir_all(&take).unwrap();
+        let entry = "[[recording]]\nfile = \".\"\nposition = \"DU\"\n";
+        std::fs::write(take.join(MANIFEST), entry).unwrap();
+        take
+    };
+    // Held by the station not on show, on whose take it was asked.
+    let hold = |app: &mut TimegrapherApp, take: &Path| {
+        app.with_bench(1, |x| {
+            let m = x.bench.session.metadata_snapshot(x.save_metadata());
+            x.bench.session.mark_saved(1.0, take.into(), m);
+            x.bench.keeping.after_save.push(Box::new(|_| {}));
+        });
+    };
+    let free = |app: &mut TimegrapherApp| {
+        app.with_bench(1, |x| x.bench.keeping.after_save.clear());
+    };
+    // A frame's part in it.
+    let tick = |app: &mut TimegrapherApp| {
+        app.move_when_read();
+        app.file_when_read(false);
+    };
+    let is_in = |watch: &str, take: &Path| {
+        let dir = root.join(watch).join(library::TAKES);
+        dir.join(file_name(take)).exists()
+    };
+
+    let a = kept("08.00");
+    hold(&mut app, &a);
+    app.with_bench(1, |x| x.file_take(&a, &reverso));
+    tick(&mut app);
+    assert!(a.exists(), "the other station still holds it");
+    free(&mut app);
+    app.error("Saving the recording failed".into());
+    tick(&mut app);
+    assert!(is_in("Reverso", &a), "{:?}", app.message);
+    let said = app.message.take();
+    assert_eq!(said, Some(("Saving the recording failed".into(), true)));
+
+    // Keep in a Watch, then Move To.
+    let c = kept("09.00");
+    hold(&mut app, &c);
+    app.with_bench(1, |x| x.file_take(&c, &reverso));
+    app.move_take(&c, &daytona);
+    app.file_when_read(true);
+    assert!(c.exists(), "a quit doesn't file it under the first");
+    free(&mut app);
+    tick(&mut app);
+    assert!(is_in("Daytona", &c) && !is_in("Reverso", &c));
+    assert!(!app.message.take().unwrap().1);
+
+    // Move To, then Keep in a Watch.
+    let d = kept("10.00");
+    hold(&mut app, &d);
+    app.move_take(&d, &daytona);
+    app.with_bench(1, |x| x.file_take(&d, &reverso));
+    free(&mut app);
+    tick(&mut app);
+    assert!(is_in("Reverso", &d) && !is_in("Daytona", &d));
+    assert!(!app.message.take().unwrap().1);
+
+    // Free just before Move To, which moves it at once: nothing is left
+    // to file.
+    let e = kept("11.00");
+    hold(&mut app, &e);
+    app.with_bench(1, |x| x.file_take(&e, &reverso));
+    free(&mut app);
+    app.move_take(&e, &daytona);
+    tick(&mut app);
+    assert!(is_in("Daytona", &e) && !is_in("Reverso", &e));
+    assert!(!app.message.take().unwrap().1);
+    let _ = std::fs::remove_dir_all(&b);
+}
+
 /// Two takes asked to move while each is busy, one with its save and one
 /// with its read for the list, both move once they are free, and the one
 /// only the person can free says it stays, last (#3678).
