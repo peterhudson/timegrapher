@@ -207,3 +207,45 @@ fn a_copy_says_what_the_take_was_recorded_with_before_it_was_given_a_watch() {
     drop(r);
     let _ = fs::remove_dir_all(&parent);
 }
+
+/// What a take's next save would say it was recorded with is what that save
+/// says (#4360): begun on no watch or on one, picked since, and given a watch.
+#[test]
+fn what_a_copy_would_say_is_what_it_says() {
+    let parent = std::env::temp_dir().join(format!("otg-rec-would-say-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&parent);
+    let info = |watch: &str, lift_deg, bph, calibre: &str| SessionInfo {
+        watch: watch.into(),
+        position: "DU".into(),
+        lift_deg,
+        bph,
+        device: "test".into(),
+        sample_rate: 8000,
+        bits: 16,
+        software: "test".into(),
+        calibre: calibre.into(),
+        escapement: None,
+    };
+    for begun in ["", "Tank"] {
+        let mut r = Recorder::start(&parent, info(begun, 52.0, None, "")).unwrap();
+        r.write(&Block {
+            samples: vec![0.1; 8000],
+            at: SystemTime::now(),
+        })
+        .unwrap();
+        for set in [
+            info(begun, 52.0, None, ""),
+            info(begun, 47.0, None, "ETA 2824-2"),
+            info("Pepsi", 55.0, Some(28_800), "Rolex 3235"),
+        ] {
+            let watch = set.watch.clone();
+            r.set_info(set).unwrap();
+            let would = r.copy_setup();
+            let copy = r.save_copy(&parent.join("saved"), "", None).unwrap();
+            let says = crate::recorder::recorded_setup(&copy).unwrap();
+            assert_eq!(would, says, "{begun}, {watch}");
+        }
+        assert_eq!(r.copy_setup().lift_deg, Some(47.0), "before Pepsi's");
+    }
+    let _ = fs::remove_dir_all(&parent);
+}
