@@ -404,7 +404,9 @@ since a running median over a few turns of a cycle holds part of it. The
 size is the swing in the readings, not in the watch: averaging over 10 s
 leaves 5.7 of a 6.0 s/d swing at 40 s and 5.9 at 60 s. The period
 search's `size` is read from the beat timing and keeps it whole, so for the
-rate it is the larger of the two on a fast cycle.
+rate it is the larger of the two on a fast cycle. With eight harmonics,
+a dip shorter than about 1/18 of a turn reads small: an 8 s dip of 15°
+every 3 min reads 11.2°.
 
 The headline leads
 with two levels, then a cycle, then level changes or a trend, then
