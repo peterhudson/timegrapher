@@ -2650,7 +2650,7 @@ fn read_take(dir: &Path, bytes: u64) -> Result<Take, String> {
             if p.is_dir() {
                 crate::recording_order::recordings_in(&p, &[]).is_err()
             } else {
-                !p.is_file()
+                !p.is_file() && crate::audio::kept_path(&p).is_none()
             }
         }),
         None => false,

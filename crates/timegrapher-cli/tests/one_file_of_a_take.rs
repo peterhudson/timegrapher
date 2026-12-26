@@ -180,3 +180,54 @@ fn a_bare_file_name_is_read_as_its_take() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A take whose sound was kept as FLAC, its session file still naming the
+/// WAV, reads the same by the FLAC's name, by the WAV's and as the folder
+/// (#4504). A WAV not listed beside it is a file of its own.
+#[test]
+fn a_wav_kept_as_flac_is_read_as_its_take() {
+    let entry = "settle_s = 4\n[[recording]]\nfile = \"du.wav\"\nposition = \"DU\"\n\
+                 end_s = 28\nmasked = [[12.0, 16.0]]\nwind_h = 6\n";
+    let dir = take("kept", &[("du.wav", "32")], entry);
+    let toml = std::fs::read_to_string(dir.join("session.toml")).unwrap();
+    let toml = toml.replace("lift = 52", "lift = 43");
+    std::fs::write(dir.join("session.toml"), &toml).unwrap();
+    let kept = tg(&dir, &["excerpt", "du.wav", "--out", "du.flac"]);
+    assert!(kept.status.success(), "{kept:?}");
+    let wav = dir.join("du.wav");
+    let sound = std::fs::read(&wav).unwrap();
+    std::fs::remove_file(&wav).unwrap();
+
+    let session = doc(&dir, &["session", ".", "--json"])["readings"][0].clone();
+    assert_eq!(session["measurement"]["masked_s"], 4.0);
+    // Of each document, what the take's settings change.
+    let read = |command: &[&str]| {
+        let d = doc(&dir, command);
+        let s = &d["input"]["settings"];
+        let of = |v: &Value, keys: &[&str]| keys.iter().map(|k| v[k].clone()).collect::<Vec<_>>();
+        [
+            of(s, &["take", "lift_deg", "masked", "stretches", "wind_h"]),
+            of(&d, &["amplitude_deg", "rate_s_per_day"]),
+        ]
+    };
+    let long = |name| read(&["long", name, "--json", "--out", "out"]);
+    let series = |name| read(&["series", name, "--json"]);
+    let whole = (long("."), series("."));
+    // The settling runs into the mask.
+    assert_eq!(whole.0[0][1..3], [json!(43.0), json!([[0.0, 16.0]])]);
+    for name in ["du.flac", "du.wav"] {
+        assert_eq!((long(name), series(name)), whole, "{name}");
+        let analyze = doc(&dir, &["analyze", name, "--json"]);
+        let block = &analyze["take"]["readings"][0];
+        assert_eq!(block["measurement"], session["measurement"], "{name}");
+    }
+
+    assert_eq!(whole.1[0][4], 6.0);
+
+    // The WAV there again and the FLAC listed: the WAV is not the take's.
+    std::fs::write(&wav, sound).unwrap();
+    std::fs::write(dir.join("session.toml"), toml.replace("du.wav", "du.flac")).unwrap();
+    assert!(doc(&dir, &["analyze", "du.wav", "--json"])["take"].is_null());
+    assert_eq!(series("du.wav")[0][0], Value::Null);
+    let _ = std::fs::remove_dir_all(&dir);
+}
