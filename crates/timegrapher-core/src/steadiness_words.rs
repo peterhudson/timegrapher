@@ -142,6 +142,67 @@ pub(super) fn curve_text(k: SeriesKind, t: &Trend) -> Option<String> {
     ))
 }
 
+/// The sentence that names the headline's cycle, first where the cycle
+/// leads and "The rate also repeats ..." after another lead.
+pub(super) fn cycle_sentence(s: &SeriesCheck) -> Option<String> {
+    let c = s.cycle.as_ref()?;
+    let name = s.series.name();
+    // Named, not "it": after a one-sided lead "it" would read as the side.
+    let (what, every) = if s.lead == Lead::Periodic {
+        let mut n = name.chars();
+        let cap = n
+            .next()
+            .map_or(String::new(), |f| f.to_uppercase().chain(n).collect());
+        (cap, every_text(c.period_s))
+    } else {
+        (format!("The {name} also"), format!("{:.0} s", c.period_s))
+    };
+    Some(format!(
+        "{what} repeats every {every}{}{}, {} peak to peak.",
+        c.wheel
+            .as_ref()
+            .map_or(String::new(), |w| format!(" (the {w})")),
+        inner_text(c),
+        s.series.fmt_size(c.peak_to_peak)
+    ))
+}
+
+/// Says after the rate cycle's own sentence that the amplitude swings at the
+/// same period, where any period the amplitude has lies within one
+/// resolution of the cycle's, 1 over the readings' `span_s`
+/// ([`crate::session::amplitude_swings_too`]'s rule and words, Norm on
+/// #4425): its named cycle's, the shorter cycle's inside that, or a line of
+/// its period search. An amplitude that repeats every 4 min as five turns of
+/// a 48 s cycle swings at 48 s too. The search counts on the watch's own
+/// clock and the readings are on real time, so its lines are put on that by
+/// the take's rate.
+pub(super) fn say_amplitude_swings_too(
+    series: &mut [SeriesCheck],
+    span_s: f64,
+    rate_s_per_day: f64,
+) {
+    let [rate, amplitude, ..] = series else {
+        return;
+    };
+    let Some(p) = rate.cycle.as_ref().map(|c| c.period_s) else {
+        return;
+    };
+    let named = amplitude.cycle.iter();
+    let listed = amplitude.period.iter();
+    let periods = named
+        .flat_map(|c| [Some(c.period_s), c.inner_period_s])
+        .flatten()
+        .chain(
+            listed
+                .flat_map(|l| std::iter::once(&l.period_s).chain(&l.other_periods_s))
+                .map(|&q| crate::timing::period_s(q, rate_s_per_day)),
+        );
+    let note = crate::session::same_period_note(p, p * p / span_s, periods);
+    if let (Some(note), Some(said)) = (note, cycle_sentence(rate)) {
+        rate.headline = rate.headline.replacen(&said, &format!("{said} {note}"), 1);
+    }
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "over the limit before it was set; split it (architecture guide, section 12)"
@@ -186,16 +247,8 @@ pub(super) fn lead_text(s: &SeriesCheck, mean: f64) -> String {
                 spread
             ),
         },
-                Lead::Periodic => match (&s.cycle, &s.two_state) {
-            (Some(p), _) => format!(
-                "{cap} repeats every {}{}{}, {} peak to peak.",
-                every(p.period_s),
-                p.wheel
-                    .as_ref()
-                    .map_or(String::new(), |w| format!(" (the {w})")),
-                inner_text(p),
-                k.fmt_size(p.peak_to_peak)
-            ),
+                Lead::Periodic => match (cycle_sentence(s), &s.two_state) {
+            (Some(said), _) => said,
             (None, Some(t)) => format!(
                 "{cap} drops to a low level and back on a cycle{}.",
                 t.period_s

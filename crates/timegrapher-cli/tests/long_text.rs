@@ -206,6 +206,8 @@ fn run_in(dir: &std::path::Path, args: &[&str]) -> String {
     let out = Command::new(env!("CARGO_BIN_EXE_timegrapher"))
         .env("TIMEGRAPHER_CONFIG_DIR", dir)
         .args(args)
+        // `session` writes its report where it is run.
+        .current_dir(dir)
         .output()
         .unwrap();
     assert!(
@@ -340,6 +342,67 @@ fn the_recording_line_gives_the_takes_sound_not_its_span_on_true_time() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// That the 60 s rate cycle of `wav` may be the amplitude's is given in the
+/// JSON of `long` (its `summary.json` in `out` is the same), `series` and
+/// `session` where `said`, and nowhere on the amplitude's own (#4425).
+fn say_it_in_json(dir: &std::path::Path, wav: &str, out: &std::path::Path, said: bool) {
+    use serde_json::Value;
+    const NOTE: &str = "The amplitude swings at the same period, and that moves the beats, so some or all of this may not be the rate.";
+    let json = |command, wav: &str| -> Value {
+        serde_json::from_str(&run_in(dir, &[command, wav, "--json"])).unwrap()
+    };
+    let noted = |cycles: &Value, amplitude: &Value| {
+        let sixty = |c: &&Value| (c["period_s"].as_f64().unwrap() - 60.0).abs() < 2.0;
+        let c = cycles.as_array().unwrap().iter().find(sixty).unwrap();
+        assert_eq!(c.get("note").and_then(Value::as_str), said.then_some(NOTE));
+        let amplitude = amplitude.as_array().unwrap();
+        assert!(amplitude.iter().all(|c| c.get("note").is_none()));
+    };
+    let long = std::fs::read_to_string(out.join("summary.json")).unwrap();
+    let long: Value = serde_json::from_str(&long).unwrap();
+    noted(&long["rate_periods"], &long["amplitude_periods"]);
+
+    let series = json("series", wav);
+    let headline = |k: usize| series["series"][k]["headline"].as_str().unwrap();
+    let own = " peak to peak.";
+    let (_, after) = headline(0).split_once(own).unwrap();
+    assert!(headline(0).starts_with("Rate repeats every 6"));
+    assert_eq!(after.starts_with(&format!(" {NOTE}")), said, "{after}");
+    assert_eq!(headline(0).contains(NOTE), said);
+    assert!(!headline(1).contains(NOTE));
+
+    // A session takes the position from the file's name.
+    let placed = wav.replace(".wav", "_DU.wav");
+    std::fs::copy(wav, &placed).unwrap();
+    let session = json("session", &placed);
+    let of = |series: &str| -> Value {
+        let cycles = session["readings"][0]["cycles"].as_array().unwrap();
+        cycles
+            .iter()
+            .filter(|c| c["series"] == series)
+            .cloned()
+            .collect()
+    };
+    noted(&of("rate"), &of("amplitude"));
+    let mut evidence = session["report"]["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|f| {
+            let e = f["evidence"].as_str().unwrap();
+            f["code"]
+                .as_str()
+                .unwrap()
+                .starts_with("cycle_")
+                .then_some(e)
+        });
+    let rate = evidence
+        .find(|e| e.starts_with("rate repeats every 60"))
+        .unwrap();
+    assert_eq!(rate.ends_with(&format!(". {NOTE}")), said, "{rate}");
+    assert!(!evidence.any(|e| e.starts_with("amplitude") && e.contains(NOTE)));
+}
+
 /// `long`'s text and report say the rate read from the beats swings, never
 /// "the rate itself", and where the amplitude swings at the same period
 /// that some or all of it may not be the rate; not where it holds steady
@@ -377,6 +440,7 @@ fn a_rate_cycle_at_the_amplitudes_period_is_said_to_be_maybe_not_the_rate() {
             let notes = page.matches("some or all of this may not be the rate.");
             assert_eq!(notes.count(), said, "{name}: {text}");
         }
+        say_it_in_json(&dir, wav, &out, said == 1);
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
