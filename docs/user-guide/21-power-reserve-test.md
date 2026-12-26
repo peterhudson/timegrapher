@@ -98,7 +98,9 @@ The take is kept in the watch's history, named by its local start time
 and "Power Reserve". The Watches view lists it as "Power Reserve 46 h
 12 min", adding how it ended when the watch didn't stop it: "Stopped by
 hand while the watch still ran", or "Reached the 80 h limit while the
-watch still ran". If the recording itself fails, for example on a full
+watch still ran". If no beat was heard for the last 30 s or more, it says
+that instead: "Stopped by hand, with no beat heard for the last 4 min 05 s".
+If the recording itself fails, for example on a full
 disk, the run ends there and reads "at least": "Power Reserve at least
 2 h 01 min · The recording was cut off while the watch still ran". Its hours
 so far are kept in the take, and the take keeps its sound even with

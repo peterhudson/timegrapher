@@ -2995,6 +2995,41 @@ fn reserve_heard(
     (app, base, tx)
 }
 
+/// Stop pressed over three minutes after the watch stopped, before the ten
+/// that end a test: the pane's results, its take and the Watches list say
+/// how long no beat was heard, not that the watch still ran (#4513).
+#[test]
+fn a_power_reserve_test_stopped_in_silence_says_how_long_it_was() {
+    let (mut app, base, tx) = reserve_heard("silent-end");
+    for _ in 0..200 {
+        let live = app.bench.recording.live.as_mut().unwrap();
+        live.push(&[0.0; 48_000]);
+        app.bench.recording.audio_at = Some(Instant::now());
+        app.pump();
+    }
+    assert!(app.reserve_running());
+    app.stop_listening();
+    app.wait_for_save();
+    app.reserve_saved();
+    let t = app.bench.test.reserve.as_ref().unwrap();
+    let said = "Stopped by hand, with no beat heard for the last 3 min 20 s";
+    assert_eq!(t.results.as_ref().unwrap().ending_text(), said);
+    let kept = t
+        .saved
+        .as_ref()
+        .expect("its take")
+        .join(power_reserve::FILE);
+    let kept = std::fs::read_to_string(kept).unwrap();
+    let kept = power_reserve::Results::from_json(&kept).unwrap();
+    assert_eq!(kept.ending_text(), said);
+    let row = &app.open_watch().unwrap().takes[0];
+    let names = timegrapher_core::position_names::PositionNames::Crown;
+    let line = watches::take_line(row, None, None, names);
+    assert!(line.contains(said), "{line}");
+    drop(tx);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A Power Reserve Test whose input sends nothing for a while, a stall
 /// (the computer busy, a USB hiccup), waits it out and says so, for as
 /// long as a watch is given without a beat; only past that does it end as
