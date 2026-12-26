@@ -363,6 +363,11 @@ fn a_click_on_a_cut_field_scrolls_nothing() {
         vec![],
         vec![],
         vec![],
+        // Nor does a key pressed in it, the keyboard staying there.
+        vec![key(true)],
+        vec![key(false)],
+        vec![],
+        vec![],
     ] {
         assert_eq!(frame(events), top);
     }
@@ -455,6 +460,51 @@ fn space_starts_stops_and_starts_a_listen() {
     HOLD_OPEN.with(|h| h.set(false));
     keys.app.stop();
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A button out of use for a moment has no ring, and has the keyboard again
+/// after, though the key that pressed it is still held; not once another key
+/// was pressed meanwhile (#4485).
+#[test]
+fn a_key_pressed_meanwhile_leaves_the_keyboard_off_the_button() {
+    let ctx = themed();
+    ctx.set_theme(egui::Theme::Light);
+    let mut button = None;
+    let mut frame = |in_use: bool, key: Option<egui::Key>| {
+        let events = key.map(|key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        let input = egui::RawInput {
+            events: events.into_iter().collect(),
+            ..screen()
+        };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let r = ui.add_enabled(in_use, egui::Button::new("Go"));
+                if button.is_none() {
+                    r.request_focus();
+                    button = Some(r.id);
+                }
+            });
+            theme::keep_focus(ctx);
+            theme::focus_ring(ctx);
+        });
+        rings(&out).len()
+    };
+    let (space, a) = (Some(egui::Key::Space), Some(egui::Key::A));
+    for (meanwhile, after) in [([space, space, None], 1), ([None, a, None], 0)] {
+        frame(true, None);
+        assert_eq!(frame(true, space), 1);
+        for key in meanwhile {
+            assert_eq!(frame(false, key), 0, "out of use");
+        }
+        frame(true, None);
+        assert_eq!(frame(true, None), after, "{meanwhile:?}");
+    }
 }
 
 /// Return ends a field, and the keyboard isn't given back to it.
