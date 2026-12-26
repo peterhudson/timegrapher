@@ -249,6 +249,9 @@ sides after it are named by the beat count across it; the printed
 Where the beat error is given as a size, a `Conditions` line ("beat error
 given as a size: its sign differs either side of a cut") and the caveat
 `beat_error_as_size` say so, as for `analyze`.
+On a co-axial, a `Conditions` line in the text and in `report.html` says
+that the amplitude is an estimate, and the JSON carries the caveat
+`coaxial_estimate`; `series` says the same.
 `analyze` on a single file does not look for breaks, so read a paused
 take with `long`, `series` or `session`.
 

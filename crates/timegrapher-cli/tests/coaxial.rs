@@ -174,6 +174,30 @@ fn long_reads_a_co_axial_take_as_one() {
     assert!(!line.contains("drop"), "{line}");
 }
 
+/// `long`'s text and report and `series`' text say once that a co-axial's
+/// amplitude is an estimate, in core's sentence, and a lever's never (#4286).
+#[test]
+fn long_and_series_say_a_co_axial_amplitude_is_an_estimate() {
+    let d = dir("estimate");
+    let wav = d.join("watch.wav");
+    let w = wav.to_str().unwrap();
+    run(&d, &["synth", w, "--duration", "40", "--bph", "21600"]);
+    let out = d.join("out");
+    let text = |args: &[&str]| String::from_utf8(run(&d, args).stdout).unwrap();
+    for (calibre, times) in [("3861", 1), ("2824-2", 0)] {
+        let read = ["--calibre", calibre, "--bph", "21600"];
+        let long = text(&[&["long", w, "--out", out.to_str().unwrap()], &read[..]].concat());
+        let report = std::fs::read_to_string(out.join("report.html")).unwrap();
+        let series = text(&[&["series", w], &read[..]].concat());
+        for said in [long, report, series] {
+            // Each gives an amplitude, so there is something to say it of.
+            assert!(said.to_lowercase().contains("amplitude"), "{said}");
+            let found = said.matches(timegrapher_core::measure::COAXIAL_ESTIMATE_LONG);
+            assert_eq!(found.count(), times, "{calibre}: {said}");
+        }
+    }
+}
+
 /// `record` reads a co-axial calibre's take as one while it records and
 /// in its check, as `session` reads the saved take (#2345): its live
 /// readings and trend carry no drop beat error, and the check's beat
