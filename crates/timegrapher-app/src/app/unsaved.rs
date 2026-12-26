@@ -373,7 +373,8 @@ impl TimegrapherApp {
     /// session file as its take's, so a crash or a quit that can't ask
     /// leaves them as they were measured, never with the turns between
     /// (#4155): as each ends, and within a few seconds of a setting changed
-    /// since, or `now`. A save writes its own.
+    /// since, or `now`. A write that fails is tried again as soon (#4508). A
+    /// save writes its own.
     pub(super) fn keep_test_so_far(&mut self, now: bool) {
         let done = (self.bench.test.guided.as_ref()).map_or(0, |t| t.stretches().len());
         let last = self.bench.keeping.test_kept.as_ref();
@@ -386,27 +387,36 @@ impl TimegrapherApp {
             return self.drop_test_so_far();
         }
         let text = toml::to_string_pretty(&self.take_manifest()).unwrap_or_default();
-        let text = timegrapher_core::recorder::SO_FAR.to_string() + &text;
+        let mut text = timegrapher_core::recorder::SO_FAR.to_string() + &text;
         let same = !now && last.is_some_and(|(_, _, t)| *t == text);
+        // Said once, not each time it is tried again.
+        let failing = last.is_some_and(|(_, _, t)| t.is_empty());
         if let Some(r) = self.bench.session.recorder.as_mut().filter(|_| !same) {
             // The sound it lists is on the disk first.
             let sound = r.flush().map_err(|e| e.to_string());
             let file = r.dir().join(MANIFEST);
             if let Err(e) = sound.and_then(|()| library::write_atomic(&file, text.as_bytes())) {
-                applog::warn(&format!("couldn't keep the test's positions so far: {e}"));
+                text.clear();
+                if !failing {
+                    applog::warn(&format!("couldn't keep the test's positions so far: {e}"));
+                }
             }
         }
         self.bench.keeping.test_kept = Some((Instant::now(), done, text));
     }
 
     /// That session file goes: its positions went, or a save writes its own,
-    /// which the recorder refuses while one is there.
+    /// which the recorder refuses while one is there. One that can't go yet
+    /// is tried again (#4508).
     pub(super) fn drop_test_so_far(&mut self) {
         if self.bench.keeping.test_kept.take().is_none() {
             return;
         }
         if let Some(r) = self.bench.session.recorder.as_ref() {
-            let _ = std::fs::remove_file(r.dir().join(MANIFEST));
+            let gone = std::fs::remove_file(r.dir().join(MANIFEST));
+            if gone.is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound) {
+                self.bench.keeping.test_kept = Some((Instant::now(), 0, String::new()));
+            }
         }
     }
 
