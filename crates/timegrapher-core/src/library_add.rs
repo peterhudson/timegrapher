@@ -214,15 +214,34 @@ impl Library {
     /// Finish adding the take planned in `plan`, copied as `copied` says
     /// ([`copy_add`]): a move's original deleted, and the library read
     /// again. `Ok((folder, Some(why)))` when it is in the watch but some of
-    /// the original couldn't be deleted.
+    /// the original couldn't be deleted, or the original isn't as it was
+    /// copied, so it stays. Both are looked at just before (#4493): with the
+    /// copy gone, that is the error and the original stays.
     pub fn finish_add(
         &mut self,
         plan: &AddPlan,
         copied: Result<PathBuf, String>,
     ) -> Result<(PathBuf, Option<String>), String> {
         let to = copied?;
+        let held = |dir: &Path| {
+            let s = super::stamp(dir);
+            (s.bytes, s.entries)
+        };
         let left = if plan.keep_original || plan.moved.is_some() {
             None
+        } else if !to.is_dir() {
+            self.scan();
+            return Err(format!(
+                "the copy in {} is no longer there, so {} was left where it is",
+                to.display(),
+                plan.from.display()
+            ));
+        } else if held(&plan.from) != held(&to) {
+            Some(format!(
+                "The take is in the watch, but {} changed while it was copied, so it was left \
+                 where it is",
+                plan.from.display()
+            ))
         } else {
             fs::remove_dir_all(&plan.from).err().map(|e| {
                 format!(

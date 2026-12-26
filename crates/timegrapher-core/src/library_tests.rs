@@ -3220,3 +3220,47 @@ fn a_take_held_for_a_moment_is_kept_as_its_analysis() {
     drop(lib);
     fs::remove_dir_all(&base).unwrap();
 }
+
+/// A take moved in from another disk is looked at again just before its
+/// original goes (#4493): with sound added to it since the copy, or the copy
+/// itself gone, the original stays.
+#[test]
+fn a_moved_takes_original_goes_only_while_its_copy_holds_it() {
+    use std::sync::atomic::AtomicBool;
+    let root = scratch("move-checked");
+    let mut lib = Library::create(&root).unwrap();
+    lib.add(&Watch::new("Pepsi")).unwrap();
+    let id = lib.find("Pepsi").unwrap().watch.id.clone();
+    let outside = scratch("move-checked-outside");
+    let sound = "take_part01-001.flac";
+    take(&outside, &[(sound, "DU")], 1, "2026-10-22T17:00:00Z");
+    // Planned as a copy, as another disk makes a move one.
+    let copied = |lib: &mut Library| {
+        let mut plan = lib.plan_add(&outside, &id, true).unwrap();
+        let to = copy_add(&plan, &mut |_| {}, &AtomicBool::new(false)).unwrap();
+        plan.keep_original = false;
+        (plan, to)
+    };
+    let (plan, to) = copied(&mut lib);
+    fs::remove_dir_all(&to).unwrap();
+    let e = lib.finish_add(&plan, Ok(to)).unwrap_err();
+    assert!(e.contains("is no longer there"), "{e}");
+    assert!(outside.join(sound).is_file(), "the only sound");
+
+    let (plan, to) = copied(&mut lib);
+    fs::write(outside.join("take_part01-002.flac"), vec![1u8; 1000]).unwrap();
+    let (at, left) = lib.finish_add(&plan, Ok(to.clone())).unwrap();
+    assert_eq!(at, to);
+    let left = left.expect("said");
+    assert!(left.contains("changed while it was copied"), "{left}");
+    assert!(
+        outside.join("take_part01-002.flac").is_file(),
+        "never copied"
+    );
+
+    let (plan, to) = copied(&mut lib);
+    assert_eq!(lib.finish_add(&plan, Ok(to.clone())).unwrap(), (to, None));
+    assert!(!outside.exists());
+    drop(lib);
+    fs::remove_dir_all(&root).unwrap();
+}
