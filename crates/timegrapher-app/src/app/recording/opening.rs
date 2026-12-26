@@ -168,6 +168,11 @@ impl TimegrapherApp {
     /// opening for, with what waited on it (#2733). Otherwise the first
     /// input's failure would show under the pick, and the pick go untried.
     pub(in crate::app) fn open_the_pick(&mut self) {
+        if self.opening_input() && self.mic_unpicked().is_some() {
+            self.stop_opening();
+            self.refuse_mic();
+            return;
+        }
         let picked = self.bench.recording.device.clone();
         let Some(o) = self
             .bench

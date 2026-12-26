@@ -196,7 +196,7 @@ impl TimegrapherApp {
         }
         match self.mic_label(b.station) {
             m if m == stations::CHOOSE_MIC => {
-                format!("Pick {station}'s microphone in Settings › Stations. Not listening.")
+                format!("{} Not listening.", stations::pick_mic_words(&station))
             }
             m => format!("{station} on {m}. Not listening."),
         }
