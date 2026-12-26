@@ -1623,6 +1623,32 @@ fn a_mask_drawn_on_a_long_quick_listen_reaches_the_hours_read_before() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// Good beats masked by hand, in the middle and at the end of an opened
+/// long take, are no pause and no stop. A silence with a settling in it
+/// is a pause still (#4379).
+#[test]
+fn a_long_takes_run_counts_a_settlings_silence_and_not_a_masks() {
+    let run = power_reserve::LONG_TAKE_S + 1800.0;
+    let mut log = long_log(run);
+    log.beats
+        .retain(|b| !(10_000.5..10_040.0).contains(&b.time));
+    let restarted = vec![(0.0, Position::DialUp), (10_005.0, Position::DialUp)];
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let settles = vec![(10_005.0, 10_025.0)];
+    app.show_log(log, "long".into(), restarted, settles);
+    let settling = app.settlings(f64::MAX);
+    assert!(settling.contains(&(10_005.0, 10_025.0)), "{settling:?}");
+    app.set_masked(vec![(1200.5, 1920.5), (run - 660.5, run + 60.0)]);
+    app.bench.test.reserve = None;
+    app.reserve_from_long_take();
+    let t = app.bench.test.reserve.as_ref();
+    let r = t.and_then(|t| t.results.as_ref()).unwrap();
+    let pauses: Vec<_> = r.pauses.iter().map(|p| (p.from_s, p.to_s)).collect();
+    assert_eq!(pauses, [(10_000.0, 10_040.0)]);
+    assert_eq!(r.ending, power_reserve::Ending::TakeEnded);
+    assert_eq!(r.last_beat_s, run - 661.0);
+}
+
 /// While listening, a long take that isn't a test fills the Power Reserve
 /// pane as an opened one does, read in the background and again a
 /// minute of take later, never written into the take or naming it as a
