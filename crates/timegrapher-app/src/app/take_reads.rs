@@ -86,7 +86,7 @@ impl<K, T: Send + 'static> Job<K, T> {
 
     /// What it read, once it is done; `Err(true)` while it runs, and
     /// `Err(false)` when it ended with nothing.
-    fn done(&self) -> Result<T, bool> {
+    pub(super) fn done(&self) -> Result<T, bool> {
         match self.rx.try_recv() {
             Ok(t) => Ok(t),
             Err(TryRecvError::Empty) => Err(true),

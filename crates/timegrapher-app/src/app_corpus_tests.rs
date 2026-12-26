@@ -420,8 +420,8 @@ fn the_empty_stands_distributions_give_no_figure() {
     let mut app = opened(&root.join("takes").join("ym42_DU_65h_excerpt_emptystand"));
     let by_chance = app.bench.results.trend.iter().filter(|p| p.heard).count();
     assert!(by_chance > 0, "no reading passes by chance");
-    app.refresh_rate_2s();
     app.update_dist_readings(None);
+    app.refresh_rate_2s();
     for kind in [
         SeriesKind::Rate,
         SeriesKind::Amplitude,

@@ -52,12 +52,14 @@ pub(super) struct Results {
     /// What the readings in [`Self::trend`] were read on: the revision
     /// and Average Over.
     pub(super) trend_key: TrendKey,
-    /// Whether what the readings hear is chance, and what that rests on
-    /// (`TimegrapherApp::heard_by_chance`).
-    pub(super) chance: std::cell::RefCell<Option<(ChanceKey, bool)>>,
-    /// Whether the whole take reads as a watch, as last asked
-    /// (`TimegrapherApp::watch_in_whole`).
-    pub(super) watch_in_whole: std::cell::RefCell<Option<WatchInWhole>>,
+    /// Whether what [`Self::trend`] hears in the position now is no more
+    /// than chance (`TimegrapherApp::settle_chance`).
+    pub(super) by_chance: bool,
+    /// Whether the whole take reads as a watch, as last read and what it
+    /// was asked on (`TimegrapherApp::watch_in_whole`); and the same under
+    /// way.
+    pub(super) watch_in_whole: std::cell::RefCell<Option<(WholeAsked, bool)>>,
+    pub(super) watch_job: std::cell::RefCell<Option<take_reads::Job<WholeAsked, bool>>>,
     /// The end of the read as a file the run was last read again on, in a
     /// take's first minute.
     pub(super) trend_read_to: Option<f64>,
@@ -112,8 +114,9 @@ impl Default for Results {
             trend: Vec::new(),
             trend_run: 0,
             trend_key: TrendKey::default(),
-            chance: Default::default(),
+            by_chance: false,
             watch_in_whole: Default::default(),
+            watch_job: Default::default(),
             trend_read_to: None,
             sparks: Default::default(),
             whole_take: Default::default(),
@@ -131,28 +134,29 @@ impl Default for Results {
     }
 }
 
-/// What whether the readings hear a watch by chance rests on.
-#[derive(Debug, Clone, PartialEq)]
-pub(super) struct ChanceKey {
-    /// `TimegrapherApp::read_for`.
-    pub(super) read_for: (TrendKey, bool),
-    /// [`Results::trend_read_to`]: the first minute's readings are read
-    /// again as each comes.
-    pub(super) read_to: Option<f64>,
-    pub(super) readings: usize,
-    pub(super) position: Position,
-    /// A run turned through positions: its visits.
-    pub(super) visits: Option<(usize, u64)>,
-}
-
-/// Whether a whole take read as a watch, and what it was asked on.
-pub(super) struct WatchInWhole {
-    /// `TimegrapherApp::read_for`.
-    pub(super) read_for: (TrendKey, bool),
+/// What whether a whole take reads as a watch was asked on.
+#[derive(Debug, Clone)]
+pub(super) struct WholeAsked {
+    /// The take ([`Revision`]'s `opens`).
+    pub(super) opens: u64,
+    /// [`Results::trend_run`]: a mask, a move, a new clock or a stop reads
+    /// the readings again.
+    pub(super) run: u64,
     /// How many readings heard a watch, and how many none.
     pub(super) heard: usize,
     pub(super) unheard: usize,
-    pub(super) watch: bool,
+}
+
+impl WholeAsked {
+    /// Whether the answer `watch` to this stands for `now`.
+    pub(super) fn stands(&self, now: &Self, watch: bool) -> bool {
+        self.run == now.run
+            && if watch {
+                now.unheard <= self.unheard
+            } else {
+                now.heard <= self.heard
+            }
+    }
 }
 
 /// The steadiness run in the background: the [`Revision`] it reads, and
