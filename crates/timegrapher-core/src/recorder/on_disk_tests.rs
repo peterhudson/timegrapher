@@ -131,6 +131,7 @@ fn a_take_stopped_as_a_new_hour_begins_reads_without_its_empty_file() {
     let take = parent.join("take");
     fs::create_dir_all(&take).unwrap();
     fs::copy(&whole, take.join("audio-001.wav")).unwrap();
+    fs::copy(dir.join(take::RECORD), take.join(take::RECORD)).unwrap();
     assert_eq!(sound_not_in(&dir, &take), NotIn::Seconds);
     assert_eq!(mend_stopped(&dir).unwrap(), Some(SEGMENT_S as f64));
     let mut about = record(&dir);
@@ -279,9 +280,11 @@ fn what_the_take_lacks_is_measured_hour_by_hour() {
     };
     // The first hour is in the take alone (#2040).
     let left = wav("left", "audio-002.wav", 60);
-    let listed = serde_json::json!({"segments": ["audio-001.wav", "audio-002.wav"]});
+    let listed = serde_json::json!({"started_utc": "2026-12-22T10:00:00Z",
+        "segments": ["audio-001.wav", "audio-002.wav"]});
     fs::write(left.join(take::RECORD), listed.to_string()).unwrap();
     let take = wav("take", "audio-001.wav", 90);
+    fs::write(take.join(take::RECORD), listed.to_string()).unwrap();
     assert_eq!(sound_not_in(&left, &take), NotIn::Lacks(60.0));
     wav("take", "audio-002.wav", 20);
     assert_eq!(sound_not_in(&left, &take), NotIn::Lacks(40.0));
@@ -297,6 +300,17 @@ fn what_the_take_lacks_is_measured_hour_by_hour() {
         fs::remove_file(&w).unwrap();
         assert_eq!(sound_not_in(&left, &take), NotIn::Seconds, "{dir:?}");
     }
+    // As long as it, but another recording, or not said to be this one
+    // (#4493).
+    let other = serde_json::json!({"started_utc": "2026-12-22T10:00:01Z"});
+    fs::write(take.join(take::RECORD), other.to_string()).unwrap();
+    assert_eq!(sound_not_in(&left, &take), NotIn::Unknown);
+    assert!(is_another_take(&left, &take));
+    fs::remove_file(take.join(take::RECORD)).unwrap();
+    assert_eq!(sound_not_in(&left, &take), NotIn::Unknown);
+    assert!(!is_another_take(&left, &take), "it can't be told");
+    fs::write(take.join(take::RECORD), listed.to_string()).unwrap();
+    assert_eq!(sound_not_in(&left, &take), NotIn::Seconds);
     // Sound left that can't be read is never said to be in the take.
     fs::write(left.join("audio-002.flac"), "torn").unwrap();
     assert_eq!(sound_not_in(&left, &take), NotIn::Unknown);

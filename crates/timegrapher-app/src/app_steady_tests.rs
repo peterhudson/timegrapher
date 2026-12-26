@@ -1,7 +1,7 @@
 //! The Steadiness panes, headless: where the pane goes when moved, the
 //! breaks it stops at, and the series each pane keeps.
 
-use super::tests::synthetic;
+use super::tests::{hear_all, synthetic};
 use super::*;
 use timegrapher_core::heard_read::HeardRead;
 
@@ -523,9 +523,7 @@ fn the_steadiness_wait_counts_only_the_position_now() {
     };
     let audio = timegrapher_core::synth::generate(&cfg, |_| 280.0, |_| 0.0);
     let live = app.bench.recording.live.as_mut().unwrap();
-    for b in audio.samples.chunks(960) {
-        live.push(b);
-    }
+    hear_all(live, &audio.samples);
     let end = live.duration_s();
     // Read again on the move, as the window does.
     app.rebuild_trend();
@@ -593,6 +591,7 @@ fn push_pieces(app: &mut TimegrapherApp, pieces: &[(bool, f64)]) {
         let live = app.bench.recording.live.as_mut().unwrap();
         for b in samples.chunks(960) {
             if live.push(b) && each_pass {
+                live.read_as_file_now();
                 let r = live.reading(app.bench.take.average_s);
                 app.bench.results.trend.push(TrendPoint::of(r.time_s, &r));
             }
@@ -739,9 +738,7 @@ fn swapped() -> (TimegrapherApp, Vec<f32>) {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.reset_session(48000, "swapped".into());
     let live = app.bench.recording.live.as_mut().unwrap();
-    for b in sound.chunks(4800) {
-        live.push(b);
-    }
+    hear_all(live, &sound);
     assert_eq!(live.bph(), Some(21_600));
     app.poll();
     app.refresh_trend();

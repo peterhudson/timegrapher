@@ -348,8 +348,13 @@ delivers sound less evenly, so the offer can come later.
 
 ## When Listening Stops
 
-- If the input can't be opened, stops, or sends no sound for 3 s, the
-  app stops listening and says why.
+- If the input can't be opened, stops, or sends no sound at all in its
+  first 3 s, the app stops listening and says why.
+- If an input that has sent sound falls silent, the app opens it again
+  and carries on with the same take, the time lost left out as a break.
+  The status bar says so. If no sound comes for 10 min, listening stops.
+  On System Default, it is opened again only while the computer's default is
+  still the same input.
 - A watch that is silent or too quiet is different: listening carries
   on, and the cards say **Waiting for Beats**.
 

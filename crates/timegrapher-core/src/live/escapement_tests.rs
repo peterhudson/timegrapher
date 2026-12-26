@@ -90,11 +90,11 @@ fn the_newest_read_as_a_file_is_read_for_the_escapement_set() {
     let sound = watch(20.0);
     let landed = |escapement| {
         let mut l = LiveAnalyzer::new(48_000, config(escapement)).with_figures_as_file();
-        l.push_without_waiting(&sound);
+        l.push(&sound);
         while !l.read_finished() {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        l.push_without_waiting(&[]);
+        l.push(&[]);
         assert_eq!(l.read_state(), (false, true));
         l
     };

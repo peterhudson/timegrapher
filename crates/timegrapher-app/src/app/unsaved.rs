@@ -134,6 +134,14 @@ pub(super) fn take_name(take: &Path) -> String {
     )
 }
 
+/// The take the sound left in `dir` was recording into, and what that
+/// lacks of it: [`KeptSound::streamed_to`] and [`KeptSound::take_lacks`].
+fn its_take(dir: &Path) -> (Option<PathBuf>, Option<String>) {
+    let take = take_io::streamed_to(dir);
+    let lacks = take.as_deref().and_then(|t| take_lacks(dir, t));
+    (take, lacks)
+}
+
 /// What `take` lacks of the sound left in `dir`, for
 /// [`KeptSound::take_lacks`].
 fn take_lacks(dir: &Path, take: &Path) -> Option<String> {
@@ -183,6 +191,21 @@ impl TimegrapherApp {
             b.recording.batch.is_some() && self.opens_kept(b)
         });
         self.last_run.kept.first().filter(|_| !opening)
+    }
+
+    /// Look again at the take the unsaved sound in `dir` was recording into,
+    /// as the start did: it may have gone since, or be another by now. Just
+    /// before the sound is called a copy, and before it goes (#4493).
+    /// Whether what is said of it changed.
+    pub(super) fn look_at_its_take(&mut self, dir: &Path) -> bool {
+        let Some(k) = self.last_run.kept.iter_mut().find(|k| k.dir == dir) else {
+            return false;
+        };
+        let now = its_take(dir);
+        let said = (&k.streamed_to, &k.take_lacks);
+        let changed = said != (&now.0, &now.1);
+        (k.streamed_to, k.take_lacks) = now;
+        changed
     }
 
     /// Whether the take `b` has is the one Open was pressed for on the notice.
@@ -531,8 +554,7 @@ pub(super) fn kept_sounds(scratch: &Path) -> Vec<KeptSound> {
                 (false, true) => None,
                 (false, false) => mended_length(&dir),
             };
-            let streamed_to = take_io::streamed_to(&dir);
-            let take_lacks = streamed_to.as_deref().and_then(|t| take_lacks(&dir, t));
+            let (streamed_to, take_lacks) = its_take(&dir);
             Some(KeptSound {
                 started,
                 duration_s,

@@ -349,7 +349,9 @@ the timegrapher app draws them:
   layout: the table of each hour's rate, amplitude, beat error and Read %,
   and a chart per measure of the hourly levels as steps, one line broken
   only where an hour has no figure; a figure read from too few of its
-  windows is grey. The server gives that pane its figures and words in
+  windows is grey. Hours far off the rest are left off a chart's scale,
+  marked at its edge and counted in its title row, as with the app's Hide
+  Outliers on; the table gives their figures. The server gives that pane its figures and words in
   `_meta["timegrapher/reserve"]`. Each state of wind with a Dynamic
   Poise fit adds a Dynamic Poise pane: the upright positions' rates and
   the Mean in the table, and core's picture (`poise[].picture`) beside

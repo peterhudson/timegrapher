@@ -96,7 +96,9 @@ pub struct FullWind {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub against: Option<Box<FullWind>>,
     /// The figures are the listening's, not the take's sound as saved:
-    /// that read failed (#1958). Absent when they are the take's.
+    /// that read failed, or never finished (#1958), and they can be from
+    /// before a setting saved beside them, so the take opened again reads
+    /// them again (#4490). Absent when they are the take's.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub listened: bool,
     /// The stops of a test of positions picked, in order (#3705; typed angles

@@ -742,9 +742,9 @@ fn pane_icon(pane: Pane) -> theme::Icon {
 }
 
 /// The Input Level's hover.
-const LEVEL_HINT: &str = "The microphone's gain. For the system default this is the sound \
-     server's input volume, which it puts back on the microphone each time it opens it; for a \
-     direct device it is the card's capture level. Aim for ticks peaking in the shaded band, \
+const LEVEL_HINT: &str = "The microphone's gain. This is the input volume the sound server \
+     keeps, which it puts back on the microphone by itself; for some direct devices it is the \
+     card's own capture level. Aim for ticks peaking in the shaded band, \
      around -10 dBFS, and never clipping.";
 
 /// The Peak meter's hover.
@@ -1815,6 +1815,10 @@ pub struct TimegrapherApp {
     take_over_asked: Option<Instant>,
     /// Where the bench on show sits among them all, in tab order.
     shown_at: usize,
+    /// The settings' choices as last set, and as the bench on show had them
+    /// then: looked at each frame and as another bench shows
+    /// ([`Self::choices`]).
+    choices_before: Option<(bench::Choices, bench::Choices)>,
 }
 
 impl TimegrapherApp {
@@ -1874,20 +1878,20 @@ impl TimegrapherApp {
     /// The views and choices kept from the last time the app ran.
     pub fn settings(&self) -> Settings {
         let (first, stations) = self.stations_written();
+        let set = self.choices();
         Settings {
             device: first.mic,
-            average_s: self.bench.take.average_s,
+            average_s: set.average_s,
             view: self.first_panes(),
             folded: self.watches_view.folded.iter().cloned().collect(),
             theme: self.theme,
-            positions_settle_s: self.plan_timings().0,
-            ten_positions: self.own_ten(),
-            reserve_positions: reserve_cycle::kept(&self.bench.test.reserve_positions),
-            test_positions: (self.bench.test.test_positions != RunDownPositions::CycleSix)
-                .then(|| self.bench.test.test_positions.clone()),
+            positions_settle_s: set.settle_s,
+            ten_positions: set.ten_positions,
+            reserve_positions: reserve_cycle::kept(&set.reserve_positions),
+            test_positions: Some(set.test_positions).filter(|p| *p != RunDownPositions::CycleSix),
             positions_list: serde_json::Value::Null,
             my_list: serde_json::Value::Null,
-            positions_measure_s: self.plan_timings().1,
+            positions_measure_s: set.measure_s,
             // Drop legacy entries only after their user-catalogue save succeeds.
             custom_calibres: self.cal.pending_legacy().to_vec(),
             recent_calibres: self.cal.recent.clone(),
@@ -2038,6 +2042,7 @@ impl TimegrapherApp {
             library_move_failed: None,
             take_over_asked: None,
             shown_at: 0,
+            choices_before: None,
             report: ReportDialog::default(),
             updates: Default::default(),
             last_run: Default::default(),
@@ -3353,6 +3358,7 @@ impl eframe::App for TimegrapherApp {
     /// Esc is caught here, before egui or any widget reads the input: it
     /// is the E-STOP and nothing else (#3285).
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        crate::fields::click_apart(ctx, raw_input);
         self.let_go_at_esc(ctx, raw_input);
         self.catch_esc(raw_input);
     }
@@ -3429,6 +3435,8 @@ impl eframe::App for TimegrapherApp {
         self.take_over_library(ctx);
         self.report_ui(ctx);
         self.report_save_asked();
+        // Each frame, so that one set back to what it was counts as set.
+        self.choices_before = Some((self.choices(), self.choices_here()));
         self.save_settings_that_cannot_wait(frame.storage_mut());
         self.e_stop_over_the_frame(esc);
         theme::popups_above_dialogs(ctx);
@@ -3660,6 +3668,10 @@ mod iso_positions_tests;
 #[cfg(test)]
 #[path = "app_lift_tests.rs"]
 mod lift_tests;
+
+#[cfg(test)]
+#[path = "app_typed_fields_tests.rs"]
+mod typed_fields_tests;
 
 #[cfg(test)]
 #[path = "app_typed_rate_tests.rs"]

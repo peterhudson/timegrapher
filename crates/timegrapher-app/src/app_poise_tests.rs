@@ -361,11 +361,14 @@ fn listened_each(
             second += 1;
             let r = app.bench.session.recorder.as_mut().unwrap();
             r.write(&block).unwrap();
-            let live = app.bench.recording.live.as_mut().unwrap();
-            for b in s.chunks(960) {
-                live.push(b);
-            }
+            app.bench.recording.live.as_mut().unwrap().push(s);
         }
+        app.bench
+            .recording
+            .live
+            .as_mut()
+            .unwrap()
+            .read_as_file_now();
     }
     (app, base)
 }

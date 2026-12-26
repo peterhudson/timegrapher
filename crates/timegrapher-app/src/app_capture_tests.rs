@@ -399,13 +399,15 @@ fn a_starved_input_lists_the_sound_it_lost_in_the_same_file() {
 }
 
 /// Only a block of sound counts as heard for the stall check: an input
-/// that sends nothing but glitches and dropped-sound notes past the 3 s
-/// of quiet is still silent, so listening stops and says why (#2506).
+/// that sends nothing but glitches and dropped-sound notes past the time
+/// a silence is waited out is still silent, so listening stops and says
+/// why (#2506).
 #[test]
 fn glitches_alone_are_still_quiet() {
     let (mut app, base, tx, _) = listened("glitch-quiet");
     // The last block heard long enough ago that silence stops listening.
-    app.bench.recording.audio_at = Some(Instant::now() - Duration::from_secs(10));
+    let past = timegrapher_core::power_reserve::STOP_AFTER_S + 1.0;
+    app.bench.recording.audio_at = Some(Instant::now() - Duration::from_secs_f64(past));
     tx.send(Event::Glitch).unwrap();
     tx.send(Event::Lost(1_440)).unwrap();
     tx.send(Event::Glitch).unwrap();
@@ -426,6 +428,86 @@ fn glitches_alone_are_still_quiet() {
         error && m.contains("No sound is arriving from this input."),
         "{m}"
     );
+}
+
+/// A take whose microphone falls silent, with no error said, opens it
+/// again and goes on: the same take, the time lost its one break, and the
+/// status bar saying so meanwhile. One that doesn't open is tried again
+/// (#4530).
+#[test]
+fn a_silent_input_is_opened_again_and_its_take_goes_on() {
+    use std::sync::{
+        atomic::{AtomicU32, Ordering},
+        Arc,
+    };
+    let (mut app, base, tx, heard) = listened("again");
+    let opens = Arc::new(AtomicU32::new(0));
+    let (count, sends) = (opens.clone(), tx.clone());
+    // Open, refused, then heard from 14 s after the last sound.
+    let stream = capture::Stream::start(move || match count.fetch_add(1, Ordering::SeqCst) {
+        1 => Err("busy".into()),
+        n => {
+            if n == 2 {
+                send_after(&sends, 14_000, 500);
+            }
+            Ok(Box::new(()) as capture::OpenStream)
+        }
+    });
+    app.bench.recording.capture.as_mut().unwrap().stream = Some(stream.unwrap());
+    let take = app
+        .bench
+        .session
+        .recorder
+        .as_ref()
+        .unwrap()
+        .dir()
+        .to_owned();
+    app.bench.recording.audio_at = Some(Instant::now() - Duration::from_secs(4));
+    let until = |app: &mut TimegrapherApp, done: &dyn Fn(&TimegrapherApp) -> bool| {
+        let began = Instant::now();
+        while !done(app) {
+            assert!(
+                began.elapsed() < Duration::from_secs(60),
+                "{:?}",
+                app.message
+            );
+            app.poll_for(Duration::from_secs(60));
+            assert!(app.running(), "{:?}", app.message);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let answered = |a: &TimegrapherApp| matches!(a.bench.recording.again, Some((_, None)));
+    until(&mut app, &answered);
+    assert_eq!(opens.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        app.message.clone().unwrap(),
+        (
+            "No sound is arriving from this input. The take carries on, and ends if none comes \
+             for 10 min."
+                .to_string(),
+            false
+        )
+    );
+    // Not tried again at once.
+    app.poll_for(Duration::from_secs(60));
+    assert_eq!(opens.load(Ordering::SeqCst), 2);
+    app.bench.recording.again.as_mut().unwrap().0 -= Duration::from_secs(11);
+    until(&mut app, &|a| a.heard_s() > heard + 9.9);
+    assert_eq!(opens.load(Ordering::SeqCst), 3);
+    let recorder = app.bench.session.recorder.as_ref().unwrap();
+    assert_eq!(recorder.dir(), take);
+    let breaks = recorder.breaks();
+    assert_eq!(breaks.len(), 1, "{breaks:?}");
+    assert!((breaks[0].gap_s - 14.0).abs() < 0.05, "{breaks:?}");
+    assert!((breaks[0].audio_s - heard).abs() < 0.05, "{breaks:?}");
+    assert!(app.bench.recording.input_fault.is_none());
+    let said = app.message.clone().map(|m| m.0).unwrap_or_default();
+    assert!(!said.contains("No sound is arriving"), "{said}");
+    // The next silence is opened again at once too.
+    assert!(app.bench.recording.again.is_none());
+    app.stop();
+    drop(tx);
+    let _ = std::fs::remove_dir_all(base);
 }
 
 /// `poll_for` counts the blocks of sound it took, never the glitches or
@@ -935,7 +1017,7 @@ fn stop_reads_the_charts_run_again_to_the_end_of_the_sound() {
             "never read as a file"
         );
         std::thread::sleep(Duration::from_millis(10));
-        live.push_without_waiting(&[]);
+        live.push(&[]);
     }
     read_run(&mut app);
     // ...then 30 s more queued and taken in at the pause, far faster than

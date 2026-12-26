@@ -1,7 +1,7 @@
 //! Calibres, settings and layouts, the readings cards and their fields,
 //! the icon bar, and the keys that pick a position or a view.
 
-use super::tests::{painted_text, screen, synthetic, themed};
+use super::tests::{hear_all, painted_text, screen, synthetic, themed};
 use super::*;
 use timegrapher_core::synth::{generate, SynthConfig};
 
@@ -1901,10 +1901,7 @@ fn the_beat_rate_found_comes_from_the_reading_shown() {
         ..Default::default()
     };
     sound.extend(generate(&watch, |_| 280.0, |_| 0.0).samples);
-    let live = app.bench.recording.live.as_mut().unwrap();
-    for b in sound.chunks(960) {
-        live.push(b);
-    }
+    hear_all(app.bench.recording.live.as_mut().unwrap(), &sound);
     app.poll();
     assert_eq!(app.watch_facts().1, "Auto 28800");
     // A calibre that beats at another rate says so beside a watch heard,
@@ -2145,9 +2142,7 @@ fn a_card_that_says_no_beats_heard_draws_no_sparkline() {
     for _ in 0..20 * 50 {
         live.push(&[0.0_f32; 960]);
     }
-    for b in again.samples.chunks(960) {
-        live.push(b);
-    }
+    hear_all(live, &again.samples);
     app.poll();
     app.refresh_trend();
     // The strip's newest edge in the silence, as the cards then read it.
@@ -2448,9 +2443,7 @@ fn listening_to_a_watch(
     };
     let audio = generate(&cfg, |_| 280.0, |_| 0.0);
     let live = app.bench.recording.live.as_mut().expect("live");
-    audio.samples.chunks(960).for_each(|b| {
-        live.push(b);
-    });
+    hear_all(live, &audio.samples);
     let sound = live.duration_s();
     assert!(app.latest_s() < sound, "the last beat lags the sound");
     app.bench.session.set_settle_s(10.0);
@@ -2507,9 +2500,7 @@ fn a_moves_settle_counts_by_the_sound() {
     let (first, rest) = audio.samples.split_at(3 * 48_000);
     let push = |app: &mut TimegrapherApp, x: &[f32]| {
         let live = app.bench.recording.live.as_mut().expect("live");
-        x.chunks(960).for_each(|b| {
-            live.push(b);
-        });
+        hear_all(live, x);
     };
     push(&mut app, first);
     let sound = app

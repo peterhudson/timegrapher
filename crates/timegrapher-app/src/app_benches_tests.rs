@@ -134,6 +134,49 @@ fn a_bench_not_on_show_records_without_frames() {
     assert_eq!(saved[0], 0.0, "the bench on show heard nothing");
 }
 
+/// One station silent, the other heard: the status bar goes on saying so
+/// on both tabs, neither turn taking it off, till that station is heard or
+/// stops. Two silent at once don't take turns at it either (#4530).
+#[test]
+fn a_silent_stations_message_stays_while_another_is_heard() {
+    let b = base("one-silent");
+    let mut app = two_benches();
+    let _txs = [0, 1].map(|i| listening(&mut app, i, &b.join(i.to_string())));
+    let turn = |app: &mut TimegrapherApp, i: usize, quiet_s: u64| {
+        app.with_bench(i, |a| {
+            let last = Instant::now() - Duration::from_secs(quiet_s);
+            a.bench.recording.audio_at = Some(last);
+            a.poll_for(Duration::from_millis(50));
+            assert!(a.running(), "{:?}", a.message);
+        })
+        .unwrap();
+        app.message_here().map(|m| m.0)
+    };
+    let said = "Station 2: No sound is arriving from this input. The take carries on, and ends \
+                if none comes for 10 min.";
+    assert_eq!(turn(&mut app, 1, 5).as_deref(), Some(said));
+    for _ in 0..3 {
+        assert_eq!(turn(&mut app, 0, 0).as_deref(), Some(said), "0 heard");
+        assert_eq!(turn(&mut app, 1, 5).as_deref(), Some(said), "1 silent");
+    }
+    // Both silent, one a Power Reserve Test, whose words differ.
+    app.bench.test.reserve = Some(reserve::Test::new(
+        Position::DialUp,
+        true,
+        String::new(),
+        0.0,
+    ));
+    assert_eq!(turn(&mut app, 0, 5).as_deref(), Some(said), "0 silent too");
+    app.bench.test.reserve = None;
+    assert_eq!(turn(&mut app, 0, 0).as_deref(), Some(said), "0 heard again");
+    // The other station's stop leaves it; its own takes it off.
+    app.release_capture();
+    assert_eq!(app.message_here().map(|m| m.0).as_deref(), Some(said));
+    app.with_bench(1, |a| a.release_capture()).unwrap();
+    assert_eq!(app.message, None);
+    let _ = std::fs::remove_dir_all(&b);
+}
+
 /// With no backlog the listening rests between its turns, and the app is
 /// free while it does (#3603): a window that looks at it every 5 ms looks
 /// many times for each turn. A listening that never rested, or kept the

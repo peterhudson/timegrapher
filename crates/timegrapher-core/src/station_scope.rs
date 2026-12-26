@@ -230,7 +230,7 @@ impl Scope {
     /// Take in a block of sound as it came.
     pub fn push(&mut self, x: &[f32]) {
         self.taps.push(x);
-        self.live.push_without_waiting(x);
+        self.live.push(x);
         self.kept.extend(x);
         let most = (KEPT_S * f64::from(self.fs)) as usize;
         let over = self.kept.len().saturating_sub(most);
@@ -256,7 +256,7 @@ impl Scope {
         self.whine = UsbWhine::Off;
         self.live = engine(self.fs, self.whine);
         let kept: Vec<f32> = self.kept.iter().copied().collect();
-        self.live.push_without_waiting(&kept);
+        self.live.push(&kept);
         self.shown = self.live.tick_profiles()[0].clone();
     }
 

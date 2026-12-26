@@ -204,6 +204,8 @@ pub struct PaneSettings {
     /// The charts the Power Reserve pane draws (#1729): all three until
     /// one is turned off.
     pub reserve_series: [bool; 3],
+    /// Whether they leave outlying hours off their scale (#4520).
+    pub reserve_hide_outliers: bool,
     /// The Positions Test pane's charts (#1729), the same.
     pub positions_series: [bool; 3],
     /// The Complication pane's charts (#1729), the same.
@@ -602,6 +604,7 @@ impl Default for PaneSettings {
             chart_series: RATE_ONLY,
             dist_series: RATE_ONLY,
             reserve_series: [true; 3],
+            reserve_hide_outliers: true,
             positions_series: [true; 3],
             complication_series: [true; 3],
             hist_cumulative: false,

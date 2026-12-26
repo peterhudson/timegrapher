@@ -255,6 +255,10 @@ impl TimegrapherApp {
     /// wait: an input whose sound server died can hang as it closes, and
     /// the window must not hang with it.
     pub(super) fn release_capture(&mut self) {
+        // The take or test no longer carries on.
+        if self.says_stall() {
+            self.message = None;
+        }
         if let Some(c) = self.bench.recording.capture.take() {
             if !drop_within(c, RELEASE_WAIT) {
                 applog::warn("the input didn't close in time; carrying on without it");
@@ -1201,6 +1205,9 @@ impl TimegrapherApp {
         let Some(r) = self.bench.session.recorder.as_mut() else {
             return;
         };
+        // `hidden` is every other bench, whichever this one is.
+        let others = &self.hidden;
+        r.leave_earlier_copies(|copy| others.iter().any(|b| b.has_take(copy).is_some()));
         let secs = r.duration_s();
         // An ended run's results, in place of its run so far.
         if kept.iter().any(|(n, _)| *n == power_reserve::FILE) {
@@ -2764,7 +2771,7 @@ impl TimegrapherApp {
         // replay's catch up when the template is built again, or on Stop.
         #[cfg(test)]
         super::crash::crash_if_asked();
-        if live.push_without_waiting(&b.samples) {
+        if live.push(&b.samples) {
             // A jump the beats' timing shows is found a second
             // or two after it: the points read since reached
             // across it, so they go.
@@ -3388,12 +3395,12 @@ fn note_streamed(dir: &Path, take: &Path) {
 
 /// The take kept sound in `dir` was recording into as it went, which
 /// holds all of it but its last few seconds. A take moved or deleted
-/// since leaves this the only copy, kept as sound never saved, and the
-/// note goes so a move takes none with it.
+/// since, another put in its place or not, leaves this the only copy, kept
+/// as sound never saved, and the note goes so a move takes none with it.
 pub(super) fn streamed_to(dir: &Path) -> Option<PathBuf> {
     let note = dir.join(timegrapher_core::recorder::STREAMED_TO);
     let take = PathBuf::from(std::fs::read_to_string(&note).ok()?.trim());
-    if take.is_dir() {
+    if take.is_dir() && !timegrapher_core::recorder::is_another_take(dir, &take) {
         return Some(take);
     }
     let _ = std::fs::remove_file(&note);

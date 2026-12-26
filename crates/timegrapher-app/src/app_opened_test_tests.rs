@@ -562,10 +562,7 @@ fn stopped_in(
             at,
         })
         .unwrap();
-        let live = app.bench.recording.live.as_mut().unwrap();
-        for b in samples.chunks(960) {
-            live.push(b);
-        }
+        app.bench.recording.live.as_mut().unwrap().push(samples);
         if i + 1 == 15 {
             marked(&mut test);
         }
@@ -712,6 +709,10 @@ fn a_test_stopped_while_a_position_settles_opens_as_it_stopped() {
                 app.apply_guided_action(guided::Action::Next, s as f64);
             }
         }
+        // Stop reads everything heard where a microphone is open; here
+        // none is.
+        let live = app.bench.recording.live.as_mut().unwrap();
+        live.read_as_file_now();
         app.stop_test();
         app.save_into(&base.join("saved"));
         app.wait_for_save();

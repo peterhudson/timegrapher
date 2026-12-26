@@ -687,7 +687,8 @@ under it its calibre, beat rate, lift angle and added fields, with
   "the mean of 5 of the 6 positions measured" where one gave no reading),
   worked out again from the take, blank meanwhile, where the take is read
   at another lift angle, beat rate or escapement now than the test's results
-  were, with other masks (#4223), or with a change of position dragged since (#4273), as
+  were, with other masks (#4223), or with a change of position dragged since (#4273), or where they
+  say `listened: true` (#4490), as
   after a move to another watch (`positions-test.json` stays as it was),
   and a Power Reserve Test's shows its run time as its Length and a dim
   "—" for the figures, which are hour by hour in the take ("open it", the
@@ -1219,7 +1220,7 @@ said under the plan's title, after a warning mark, and on the status bar:
 "Station 1's stand isn't connected. Step 2 needs it." It goes once the
 stand is plugged in again (#3863). So is its microphone, "Station 1's
 microphone isn't connected. Step 2 needs it.", looked for every 5 min and,
-once gone, every 10 s, as on Linux listing the inputs opens each for a moment
+once gone, every 10 s
 (`stand::pairing::MIC_LIST_EVERY_S`, `MIC_GONE_LIST_EVERY_S`, #4245). Plans are made
 and changed in **Settings › Test Plans** (`app/plan_cards.rs`): a card per
 plan, 700 points wide, up to three across and centred (one card takes
@@ -1651,8 +1652,9 @@ test's results as `positions-test.json` too, with `wind_h` and `against`
 (below), so the take opens on This Test, N h After Full Wind, the
 Full Wind Against N Hours table and the Full Wind table again (with no
 Remove, as nothing is loaded), built from the saved figures alone, and Watches lists it as a Positions Test (#1347). Moved to a watch
-with another lift angle or beat rate, or saved with other masks (#4223) or
-a change of position dragged (#4273), its own figures are worked out again
+with another lift angle, beat rate or escapement, or saved with other masks (#4223) or
+a change of position dragged (#4273), or closed before its saved take was
+analysed again (`listened: true`, #4490), its own figures are worked out again
 from the take first, the pane saying "Reading the take…" (#3696), a
 position with under 10 s left having none; the
 full-wind test's stay as they were. Compare With
@@ -1683,7 +1685,10 @@ A 24 hours after test's file adds `wind_h` (the hours since the
 full-wind test began, to a tenth) and `against` (the full-wind test's
 results it was set against, in this same form); a full-wind test's file
 has neither. `listened: true` is there only when the figures are the ones
-heard while listening, not the saved take's (below).
+heard while listening, not the saved take's (below): they can be from
+before the settings saved beside them, so the app reads the test again
+from the take when it is opened, listed in Watches or picked in Compare
+With (#4490).
 
 **A test's saved take.** When a finished guided test's take is saved
 (not a take recording into its folder as it goes), the app analyses the
@@ -2116,7 +2121,18 @@ is in tenths of an hour, "2–2.4 h", never 2.0 or the next whole hour (Hugh on
 the charts gain a point as each hour is whole and show from the first whole
 hour, ended or not; a run with none shows its table alone, the pane keeping
 room for its rows. A figure no hour has (no amplitude read) draws no chart
-(#1961). At the end its title
+(#1961). **Hide Outliers**, a switch after the toolbar's Rate, Amplitude and
+Beat Error, on to begin with and kept in Settings, scales each chart to the
+run (#4520, core `power_reserve::chart_scale`): its axis is that of the hours
+joined to the body of the run by the rule the Distributions pane uses (core
+`dsp::joined_range`), each measure on its own. Hours off that scale are
+marked at the chart's edge, a bar across each stretch of them side by side
+with one arrow pointing out, grey where the hour is grey, and the chart's
+title row counts them at its right end ("Off the scale: 4 h"); pointing at one
+gives its figure as for any hour, and the table, Copy and Save as CSV… keep
+them all. A rate that slides away in small steps stays on the scale. Off,
+every hour is on the scale; with no hour far off the rest in a chart shown,
+the switch is greyed. At the end its title
 line says the run and how it ended, in short, such as "Ran 41 h 12 min · No
 beat heard" (with "· Restarted 2 times" when the beats came back on the way),
 on a second line where the pane is too narrow for it (one line while the test
@@ -3145,6 +3161,10 @@ while the window is drawn, and at once when the Watches folder or the
 stations change or Settings closes (#4036). While `settings.json` can't be
 written, the status bar says **Settings Not Saved…**, and why once clicked,
 until a save works (#4057).
+Average Over, Settle, Each Position, the Current Position card's 6 | 10,
+and the Positions Test's and the Power Reserve's positions are each tab's
+own while the app runs. The settings keep one of each, the last set on any
+tab, and a new tab and the next start begin with them (#4492).
 With the app open twice, each copy saves only what was changed in it,
 over what the other has saved since: of two changes to one setting, the
 last saved wins, and nothing else goes. Each switch is a setting of its
@@ -3213,9 +3233,8 @@ the take where it went (#2763, #2764).
 **Appearance.** In Settings, under General: Auto follows the desktop's
 light or dark setting; Light and Dark override it.
 
-**Listing the inputs.** Listing the inputs asks each one what it
-supports, which briefly opens it and can disturb another program recording
-from the same microphone (a long take running beside the app, say). So the
+**Listing the inputs.** Listing the inputs opens none of them, as opening
+one may silence another station's microphone (#4530), but the sound system can take seconds to answer. So the
 app lists them only when a microphone menu opens, **Rescan** in it is
 picked, Add Station is pressed, listening starts, or a station's card opens a USB microphone whose
 name on Linux may be another's now (#4116); until then the menu names the microphone kept from
@@ -3688,8 +3707,14 @@ says why as Listen starts, and so does the hover on "Not saved" (#3844). The Wat
   ids, as `timegrapher devices` does (the switch is in Settings under
   Microphone). With more than one station a microphone menu that offers
   the system default says it may be one of these microphones. If the input can't be opened, stops,
-  or sends no sound for 3 s, the app stops and says why above the
-  readings, rather than showing an empty strip. The status bar shows the
+  or sends no sound in its first 3 s, the app stops and says why above the
+  readings, rather than showing an empty strip. An input that has sent
+  sound and falls silent for 3 s is opened again, then every 10 s while
+  it stays silent, and the take goes on with the time lost as a break. The
+  status bar says "No sound is arriving from this input. The take carries
+  on, and ends if none comes for 10 min.", which it then does (#4530).
+  System default is opened again only while it is the same input, so no
+  other watch comes into the take. The status bar shows the
   sample rate and bit depth the input opened at. Where the desktop passes
   dropped files on (X11, Windows, macOS; not yet Wayland), dropping a file
   or a folder on the window analyses it. The app asks the device for 48 kHz in as few
@@ -3700,8 +3725,12 @@ says why as Listen starts, and so does the hover on "Not saved" (#3844). The Wat
   the system default the level is the sound server's input volume
   (`wpctl`, or `pactl` on PulseAudio), which the server writes back onto
   the microphone each time it opens it, so setting the card's own control
-  there would not last; for a direct device it is the card's capture
-  control (`amixer`). The change is made when you let go of the slider.
+  there would not last. For a direct device it is the volume
+  PipeWire keeps for that card (`pw-dump`, `pw-cli`), where that volume is the card's
+  own gain: PipeWire writes it back onto the card whenever something is
+  plugged into or out of the computer's sound sockets, even during a
+  direct recording (#4519). Without PipeWire, or on a card with no such
+  volume or with two such inputs, it is the card's capture control (`amixer`). The change is made when you let go of the slider.
   On a Mac or Windows the system sets the level: **Open Sound Settings…**
   opens the system's sound input settings (Sound > Input on a Mac, Sound
   on Windows), with the Peak meter here to watch as you change it. The
@@ -4058,7 +4087,9 @@ the test's results stay in view. Quick Listen's sound is never asked
 about when it stops; a test's always is. **Save Again** (Ctrl+S) later brings
 that copy up to date without asking again, and **Save As…** (Ctrl+Shift+S)
 copies the session to a new folder of your choosing, which Save Again then
-keeps up to date. Sound that hasn't been saved is never thrown away
+keeps up to date. Saved into a folder it was saved into before, it goes into
+the same take there, unless that take is open in a tab of its own or was changed since (a mask
+saved in it there, say): then that take stays as it is and a new one is made beside it (#4494). Sound that hasn't been saved is never thrown away
 without asking, except a Quick Listen take's: New Session, opening a
 recording, starting a take of a watch, closing the window and File > Quit
 ask whether to save it first, while unsaved Quick Listen sound goes
@@ -4131,8 +4162,10 @@ the copy as unsaved sound: **Open**, **Move To…**, **Delete…** (the
 question says so too) and **Later** (#4032). Where that copy lacks
 earlier hours, it gives no length and says "It holds only the last part
 of what was heard." If that take has
-since been moved or deleted, what is left of the copy is the only one, and it is offered
-as unsaved sound like any other. Where the take held its earlier hours
+since been moved or deleted, or another recording put in its place, what is left of the copy is the only one, and it is offered
+as unsaved sound like any other. The take is looked at again as **Delete Copy…** and **Delete** are
+pressed: if what was said of it is no longer true, nothing is deleted and the question says what is true
+now (#4493). Where the take held its earlier hours
 alone, the message gives no length and says "Only its last part is here:
 the take it was recording into held the rest, and has since been moved
 or deleted", Delete… says that last part can't be got back, and Open
@@ -4399,7 +4432,8 @@ still be saved. A Power Reserve Test whose sound input fails (unplugged, or no
 sound arriving) ends there as Stop would end it, its take kept with its
 results: "Power reserve at least … The sound input failed while the watch still
 ran" (#1882). An input that only stalls (the computer busy, a USB hiccup) is
-waited out for as long as a watch is given without a beat, 10 min, with the
+waited out for as long as a watch is given without a beat, 10 min, and opened
+again meanwhile, in any take (#4530), with the
 status line saying so until sound arrives again. Any time lost is a break,
 as after a sleep, and a late backlog is read as it is, so one stall never
 ends a run of days (#2004). Where the input kept only the first of the sound,

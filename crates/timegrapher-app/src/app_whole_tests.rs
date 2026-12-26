@@ -2,7 +2,7 @@
 //! same stretch, at any length session reads.
 
 use super::readouts_tests::{cards_text, painted};
-use super::tests::{painted_text, synthetic, themed};
+use super::tests::{hear_all, painted_text, synthetic, themed};
 use super::*;
 
 /// The whole take's beat error, where its sign turns over at a jump
@@ -2113,10 +2113,7 @@ fn the_chip_names_the_rate_heard_where_the_set_rate_disagrees() {
         ..Default::default()
     };
     let audio = generate(&cfg, |_| 280.0, |_| 0.0);
-    let live = app.bench.recording.live.as_mut().unwrap();
-    for b in audio.samples.chunks(960) {
-        live.push(b);
-    }
+    hear_all(app.bench.recording.live.as_mut().unwrap(), &audio.samples);
     app.poll();
     let r = app.card_reading().expect("a reading");
     assert_eq!(r.rate_s_per_day, None, "{r:?}");

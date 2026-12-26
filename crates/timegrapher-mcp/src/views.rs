@@ -433,7 +433,9 @@ pub const RESERVE_KEY: &str = "timegrapher/reserve";
 /// `Hour::read_share`), and for each measure its title, unit, value axis
 /// and each hour's figure as a size for the beat error, its words in
 /// core's figure text and whether core greys it (thin, or a beat error off
-/// the unlock, with `grey_key`), as the app does. `None` with no hours.
+/// the unlock, with `grey_key`), as the app does. The axis leaves outlying
+/// hours off, each `off` it on the side it names, with their count in
+/// core's words (#4520). `None` with no hours.
 pub fn reserve_view(doc: &Value) -> Option<Value> {
     use timegrapher_core::figure_text::fixed_text;
     use timegrapher_core::position_line::{bare, unit_of};
@@ -452,11 +454,14 @@ pub fn reserve_view(doc: &Value) -> Option<Value> {
     ]
     .into_iter()
     .map(|k| {
-        let axis = timegrapher_core::power_reserve::chart_axis(&run.hours, k);
+        // Outlying hours left off the scale, as the app's charts start.
+        let scale = timegrapher_core::power_reserve::chart_scale(&run.hours, k, true);
+        let off_words = scale.as_ref().and_then(|s| s.off_words());
         let steps: Vec<Value> = run
             .hours
             .iter()
-            .map(|h| {
+            .enumerate()
+            .map(|(i, h)| {
                 let v = h.value(k);
                 json!({
                     "value": v,
@@ -464,10 +469,11 @@ pub fn reserve_view(doc: &Value) -> Option<Value> {
                     "figure": v.map(|x| bare(k, x)),
                     "band": h.band(k).map(|(lo, hi)| [lo, hi]),
                     "grey": h.grey(k),
+                    "off": scale.as_ref().and_then(|s| s.off[i]),
                 })
             })
             .collect();
-        json!({ "series": k, "title": k.title(), "unit": unit_of(k), "axis": axis, "steps": steps })
+        json!({ "series": k, "title": k.title(), "unit": unit_of(k), "axis": scale.map(|s| s.axis), "off_words": off_words, "steps": steps })
     })
     .collect();
     let hours: Vec<Value> = run
@@ -1891,6 +1897,35 @@ mod tests {
             now,
             "run with TIMEGRAPHER_BLESS=1 to write the fixture"
         );
+    }
+
+    /// An hour far off the rest is off its chart's scale, on its side, and
+    /// counted; the scale is the others', and its figure stays (#4520).
+    #[test]
+    fn the_reserve_view_leaves_an_outlying_hour_off_the_scale() {
+        let hours: Vec<Value> = (0..12)
+            .map(|h| {
+                let rate = if h == 11 {
+                    -2590.3
+                } else {
+                    5.0 + 0.2 * f64::from(h)
+                };
+                json!({ "hour": h, "span_s": 3600.0, "rate_s_per_day": rate,
+                    "amplitude_deg": 280.0, "beat_error_ms": 0.4, "read_s": 1800.0 })
+            })
+            .collect();
+        let run = json!({ "schema": timegrapher_core::power_reserve::SCHEMA,
+            "started_utc": "2026-11-14T00:00:00Z", "position": "DU", "sound_kept": false,
+            "ending": "stopped", "first_beat_s": 0.0, "last_beat_s": 43200.0,
+            "run_s": 43200.0, "pauses": [], "hours": hours });
+        let v = reserve_view(&json!({ "power_reserve": run })).expect("a model");
+        let rate = &v["series"][0];
+        assert!(rate["axis"][0].as_f64().unwrap() >= 0.0, "{rate}");
+        assert_eq!(rate["off_words"], "Off the scale: 1 h");
+        assert_eq!(rate["steps"][11]["off"], "below");
+        assert_eq!(rate["steps"][11]["value"], -2590.3);
+        assert!(rate["steps"][10]["off"].is_null());
+        assert!(v["series"][1]["off_words"].is_null());
     }
 
     /// The Power Reserve pane's model: each hour's figures in core's words,

@@ -1,7 +1,7 @@
 //! Keeping takes: the Watches pane, keeping a recording or a Quick Listen
 //! in a watch, moving and deleting takes, and a quit that can't ask.
 
-use super::tests::synthetic;
+use super::tests::{hear_all, synthetic};
 use super::*;
 use timegrapher_core::synth::{generate, SynthConfig};
 
@@ -2199,9 +2199,7 @@ fn a_short_session_saved_either_way_opens_on_the_kept_correction() {
         recorder.write(&block).unwrap();
     }
     app.bench.session.recorder = Some(recorder);
-    for samples in audio.samples.chunks(960) {
-        app.bench.recording.live.as_mut().unwrap().push(samples);
-    }
+    hear_all(app.bench.recording.live.as_mut().unwrap(), &audio.samples);
     // File > Save Analysis Only, then the same session with its sound.
     app.start_analysis_save(&base.join("kept"));
     wait_for_jobs(&mut app);
@@ -2265,9 +2263,7 @@ fn a_session_kept_as_its_analysis_opens_as_the_sound_does() {
             .write(&block)
             .unwrap();
     }
-    for samples in audio.samples.chunks(960) {
-        app.bench.recording.live.as_mut().unwrap().push(samples);
-    }
+    hear_all(app.bench.recording.live.as_mut().unwrap(), &audio.samples);
     app.bench.take.masked = vec![(30.0, 32.0)];
     // A calibre with its own escape teeth: the kept analysis is read with
     // them, as the take is opened (#1324).
@@ -3284,9 +3280,7 @@ fn an_unfinished_test_is_not_read_from_its_kept_analysis() {
         let r = app.bench.session.recorder.as_mut().unwrap();
         r.write(&block).unwrap();
     }
-    for samples in audio.samples.chunks(960) {
-        app.bench.recording.live.as_mut().unwrap().push(samples);
-    }
+    hear_all(app.bench.recording.live.as_mut().unwrap(), &audio.samples);
     app.bench.test.guided = Some(guided::Test::poise());
     assert!(app.can_save_analysis());
     app.start_analysis_save(&base.join("unfinished"));
@@ -3338,9 +3332,7 @@ fn a_test_kept_as_its_analysis_keeps_its_starts_wind() {
             .write(&block)
             .unwrap();
     }
-    for samples in audio.samples.chunks(960) {
-        app.bench.recording.live.as_mut().unwrap().push(samples);
-    }
+    hear_all(app.bench.recording.live.as_mut().unwrap(), &audio.samples);
     app.pick_wind(WindPick::HoursAgo(5.0));
     app.started_from_full_wind(false);
     assert!(app.can_save_analysis());
@@ -3566,6 +3558,8 @@ fn a_copy_that_holds_far_more_than_its_take_is_offered_as_the_only_one() {
         let own = base.join(format!("left {take_s}"));
         let copy = record(own.clone(), 52);
         std::fs::write(copy.join(note), take.to_string_lossy().as_bytes()).unwrap();
+        // One recording: the take names the same start.
+        std::fs::copy(copy.join("session.json"), take.join("session.json")).unwrap();
         kept_sounds(&own)
     };
     let (short, whole) = (left(16), left(48));
@@ -3634,6 +3628,152 @@ fn a_copy_that_holds_far_more_than_its_take_is_offered_as_the_only_one() {
     let moved = own.join(copy.file_name().unwrap());
     assert!(moved.join("audio-001.wav").is_file());
     assert!(!moved.join(note).exists());
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The words drawn in the unsaved takes' notice, or in the question before
+/// one is deleted while that is open, `button` pressed in it where given.
+fn kept_says(app: &mut TimegrapherApp, button: Option<&str>) -> String {
+    let ctx = super::tests::themed();
+    let (mut at, mut words) = (None, Vec::new());
+    let last = if button == Some("Delete") { 4 } else { 3 };
+    for frame in 0..=last {
+        let mut events = Vec::new();
+        if let Some(pos) = at.filter(|_| frame >= 3) {
+            events.push(egui::Event::PointerMoved(pos));
+            events.extend([true, false].map(|pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            }));
+        }
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                match app.last_run.kept_delete_ask.is_some() {
+                    true => app.kept_delete_dialog(ctx),
+                    false => app.kept_notice(ui),
+                }
+            });
+        });
+        if frame >= 3 {
+            continue;
+        }
+        words.clear();
+        for c in &out.shapes {
+            if let egui::Shape::Text(t) = &c.shape {
+                words.push(t.galley.text().to_string());
+                if Some(t.galley.text()) == button {
+                    at = Some(t.galley.rect.translate(t.pos.to_vec2()).center());
+                }
+            }
+        }
+    }
+    assert!(button.is_none() || at.is_some(), "no {button:?}: {words:?}");
+    words.join("\n")
+}
+
+/// 52 s left by a crash in `base`, noted as recording into its take, which
+/// holds all of it: what is left, and the take.
+fn left_with_its_take(app: &TimegrapherApp, base: &Path) -> (PathBuf, PathBuf) {
+    let mut r = Recorder::start(&base.join("unsaved"), app.info("A", 8000, 16)).unwrap();
+    r.write(&timegrapher_core::capture::Block {
+        samples: vec![0.1; 8000 * 52],
+        at: std::time::SystemTime::now(),
+    })
+    .unwrap();
+    r.flush().unwrap();
+    let take = r.save_copy(&base.join("watch"), "", None).unwrap();
+    let left = r.dir().to_path_buf();
+    let note = timegrapher_core::recorder::STREAMED_TO;
+    std::fs::write(left.join(note), take.to_string_lossy().as_bytes()).unwrap();
+    (left, take)
+}
+
+/// Put another recording as long as it in place of the one in `take`.
+fn put_another_take(take: &Path) {
+    let json = take.join("session.json");
+    let mut about: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
+    about["started_utc"] = "2025-01-01T00:00:00Z".into();
+    std::fs::write(&json, about.to_string()).unwrap();
+}
+
+/// The take is looked at again as Delete Copy and Delete are pressed
+/// (#4493): gone, or another recording in its place, since the start or
+/// since the question opened, the question says that this is the only copy,
+/// and Delete pressed under words no longer true deletes nothing, by a double
+/// click either (Walter 307 on #4531).
+#[test]
+fn an_unsaved_copy_whose_take_has_gone_is_never_called_a_copy() {
+    let gone: fn(&Path) = |take| std::fs::remove_dir_all(take).unwrap();
+    for (case, (lose, at_question)) in [
+        (gone, false),
+        (put_another_take, false),
+        (gone, true),
+        (put_another_take, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let base =
+            std::env::temp_dir().join(format!("otg-only-copy-{case}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        let (left, take) = left_with_its_take(&app, &base);
+        app.last_run.kept = kept_sounds(&base.join("unsaved"));
+        if !at_question {
+            lose(&take);
+        }
+        kept_says(&mut app, Some("Delete Copy…"));
+        if at_question {
+            let said = kept_says(&mut app, None);
+            assert!(said.contains("Its take keeps all of it but"), "{said}");
+            lose(&take);
+            kept_says(&mut app, Some("Delete"));
+            assert!(left.is_dir(), "case {case}: deleted under the old words");
+        }
+        let said = kept_says(&mut app, None);
+        assert!(said.contains("never saved anywhere else"), "{case}: {said}");
+        assert!(!said.contains("last few seconds"), "{case}: {said}");
+        // Pressed under the true words, it goes.
+        kept_says(&mut app, Some("Delete"));
+        assert!(!left.exists() && app.last_run.kept.is_empty(), "{case}");
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// Another recording in the take's place before the app starts (#4493):
+/// what is left is offered as sound never saved, from the first. A take
+/// whose `session.json` can't tell is never said to hold it.
+#[test]
+fn another_recording_in_the_takes_place_is_not_its_take() {
+    let base = std::env::temp_dir().join(format!("otg-other-take-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let (_, take) = left_with_its_take(&app, &base);
+    let left = |app: &mut TimegrapherApp| {
+        app.last_run.kept = kept_sounds(&base.join("unsaved"));
+        kept_says(app, None)
+    };
+    assert!(left(&mut app).contains("Delete Copy…"));
+    let json = take.join("session.json");
+    let own = std::fs::read(&json).unwrap();
+    std::fs::write(&json, "torn").unwrap();
+    let said = left(&mut app);
+    assert!(said.contains("may lack some of its sound"), "{said}");
+    std::fs::write(&json, own).unwrap();
+    assert!(left(&mut app).contains("Delete Copy…"));
+    put_another_take(&take);
+    let said = left(&mut app);
+    assert!(said.contains("wasn't saved"), "{said}");
+    assert!(!said.contains("Delete Copy…"), "{said}");
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }

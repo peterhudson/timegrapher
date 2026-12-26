@@ -2044,7 +2044,7 @@ pub fn clock_json(ppm: f64, from: &str, card_rate: Option<f64>) -> serde_json::V
 #[cfg(feature = "live")]
 fn run_devices(json: bool) -> Result<(), String> {
     use timegrapher_core::capture::{kept_id, kept_mic_sure};
-    let devs = timegrapher_core::capture::list()?;
+    let devs = timegrapher_core::capture::list_formats()?;
     if json {
         // Each input with the id a station keeps it by (#3220) and
         // whether that id surely names it.

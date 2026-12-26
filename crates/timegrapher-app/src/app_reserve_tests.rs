@@ -3,7 +3,7 @@
 
 use super::benches_tests::{closes, quit_answer};
 use super::listen_tests::press_in;
-use super::tests::{painted_text, queued_capture, screen, synthetic};
+use super::tests::{hear_all, painted_text, queued_capture, screen, synthetic};
 use super::*;
 use timegrapher_core::synth::{generate, SynthConfig};
 
@@ -424,6 +424,152 @@ fn open_long_run(app: &mut TimegrapherApp, tag: &str) {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A 67 h run whose last hours read wildly, opened in `app` (#4520): four
+/// rates and three beat errors far off the rest, one hour among them with
+/// no figure.
+fn open_wild_run(app: &mut TimegrapherApp, tag: &str) {
+    let mut r = reserve::finished_run(68).results.unwrap();
+    r.run_s = 67.4 * 3600.0;
+    for hr in &mut r.hours {
+        let x = f64::from(hr.hour);
+        hr.rate_s_per_day = Some(16.0 - 0.15 * x);
+        hr.amplitude_deg = (x < 64.0).then_some(284.0 - 0.035 * x * x);
+        hr.beat_error_ms = Some(0.1 + 0.006 * x);
+        hr.beat_error_source = Some(timegrapher_core::session::BeatErrorSource::Unlock);
+    }
+    let last = &mut r.hours[63..];
+    for (hr, rate) in last.iter_mut().zip([
+        Some(-85.5),
+        Some(-2590.3),
+        None,
+        Some(-1333.7),
+        Some(-576.1),
+    ]) {
+        hr.rate_s_per_day = rate;
+    }
+    for (hr, be) in last[1..]
+        .iter_mut()
+        .zip([Some(4.79), None, Some(6.54), Some(6.91)])
+    {
+        hr.beat_error_ms = be;
+    }
+    last[4].span_s = 1440.0;
+    last[4].read_s = 170.0;
+    let dir = std::env::temp_dir().join(format!("otg-app-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(power_reserve::FILE), r.to_json()).unwrap();
+    app.load_reserve(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Hide Outliers on a run with a few wild last hours (#4520), at 2560,
+/// 1000 and 800 wide: each chart's title row counts its hours off the
+/// scale, clear of the hovered hour's figure, and each stretch has its
+/// arrow. Off, neither count nor arrow. The switch has something to act on
+/// only while a chart with such an hour shows.
+#[test]
+fn hide_outliers_counts_and_marks_the_hours_off_the_scale() {
+    for (w, h) in [(2560.0f32, 1440.0f32), (1000.0, 900.0), (800.0, 900.0)] {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        let ctx = super::tests::themed();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(w, h));
+        let pass_with = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            // The hour read −2590.3 s/d, as with the pointer on it.
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new("reserve hover"), Some(64_usize)));
+            ctx.run(input, |ctx| app.panels(ctx))
+        };
+        let pass = |app: &mut TimegrapherApp| pass_with(app, Vec::new());
+        // A click on the switch, where the toolbar drew it.
+        let click = |app: &mut TimegrapherApp| {
+            let tools = theme::tools_drawn_at(&ctx);
+            let at = tools.iter().find(|t| t.0 == "Power Reserve/Hide Outliers");
+            let pos = at.unwrap_or_else(|| panic!("{w}: {tools:?}")).1.center();
+            pass_with(app, vec![egui::Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                let button = egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                };
+                pass_with(app, vec![button]);
+            }
+        };
+        for _ in 0..3 {
+            pass(&mut app);
+        }
+        open_wild_run(&mut app, &format!("wild-{w}"));
+        let arrows = |out: &egui::FullOutput| {
+            let up = |c: &&egui::epaint::ClippedShape| {
+                matches!(&c.shape, egui::Shape::Path(p) if p.closed && p.points.len() == 3
+                    && (p.points[1].x - p.points[2].x).abs() == 12.0)
+            };
+            out.shapes.iter().filter(up).count()
+        };
+        let mut out = pass(&mut app);
+        for _ in 0..4 {
+            out = pass(&mut app);
+        }
+        if let Ok(d) = std::env::var("SHOT_DIR") {
+            let svg = crate::export::svg(&out.shapes, screen, ctx.style().visuals.window_fill);
+            std::fs::write(format!("{d}/wild-{w}.svg"), svg).unwrap();
+        }
+        let texts = clipped_texts(&out);
+        for (count, figure) in [
+            ("Off the scale: 4 h", "\u{2212}2590.3 s/d"),
+            ("Off the scale: 3 h", "4.79 ms"),
+        ] {
+            let find = |what: &str| {
+                let t = texts.iter().find(|t| t.0 == what);
+                t.unwrap_or_else(|| panic!("{w}: no {what}: {texts:?}")).1
+            };
+            assert!(
+                find(figure).right() + 4.0 < find(count).left(),
+                "{w}: {figure} runs into {count}"
+            );
+        }
+        // The toolbar with the switch fits, its last control folded into
+        // "…" where it wouldn't be whole.
+        assert_eq!(texts.iter().any(|t| t.0 == "Copy"), w > 800.0, "{w}");
+        // Two stretches a chart, either side of the hour with no figure.
+        assert_eq!(arrows(&out), 4, "{w}");
+        click(&mut app);
+        assert!(!app.bench.panes_view.reserve_hide_outliers, "{w}");
+        let out = pass(&mut app);
+        let texts = clipped_texts(&out);
+        assert!(!texts.iter().any(|t| t.0.starts_with("Off the")), "{w}");
+        assert_eq!(arrows(&out), 0, "{w}");
+        // Every hour on the scale, down to the thousands.
+        assert!(texts.iter().any(|t| t.0.ends_with("000")), "{w}");
+        click(&mut app);
+        assert!(app.bench.panes_view.reserve_hide_outliers, "{w}: on again");
+        // The amplitude alone has no such hour: greyed, a click does nothing.
+        app.bench.panes_view.reserve_series = [false, true, false];
+        pass(&mut app);
+        click(&mut app);
+        assert!(app.bench.panes_view.reserve_hide_outliers, "{w}: greyed");
+    }
+}
+
+/// Hide Outliers is on to begin with and stays as it was left, through
+/// the settings (#4520).
+#[test]
+fn hide_outliers_is_kept_in_the_settings() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    assert!(app.bench.panes_view.reserve_hide_outliers);
+    assert!(PaneSettings::default().reserve_hide_outliers);
+    app.bench.panes_view.reserve_hide_outliers = false;
+    let mut back = TimegrapherApp::with_devices(Vec::new(), None);
+    back.apply_settings(app.settings());
+    assert!(!back.bench.panes_view.reserve_hide_outliers);
+}
+
 /// A 46 h run's table sits at the left at its own width and its three
 /// charts fill the rest, their plots on one left edge, at 2560 x 1440
 /// and 1600 x 1000 (#1729); a smaller window stacks them. Only the
@@ -817,9 +963,7 @@ fn a_power_reserve_run_keeps_its_first_beat_past_the_benchs_limit() {
     };
     let audio = generate(&cfg, |_| 280.0, |_| 0.0);
     let live = app.bench.recording.live.as_mut().unwrap();
-    for b in audio.samples.chunks(960) {
-        live.push(b);
-    }
+    hear_all(live, &audio.samples);
     let beats = live.beats().to_vec();
     let now = live.duration_s();
     assert!(beats.len() > 200, "{}", beats.len());
@@ -2859,12 +3003,16 @@ fn reserve_heard(
 fn a_power_reserve_test_waits_out_an_input_stall() {
     use std::time::Duration;
     let (mut app, base, tx) = reserve_heard("stall");
+    let stream = capture::Stream::start(|| Ok(Box::new(()) as capture::OpenStream));
+    app.bench.recording.capture.as_mut().unwrap().stream = Some(stream.unwrap());
     app.bench.recording.audio_at = Some(Instant::now() - Duration::from_secs(30));
     app.poll_for(Duration::from_millis(200));
     assert!(app.reserve_running(), "{:?}", app.message);
     assert!(app.bench.recording.capture.is_some() && app.bench.recording.input_fault.is_none());
     let (m, error) = app.message.clone().unwrap();
     assert!(!error && m.starts_with("No sound is arriving"), "{m}");
+    // Its input is opened again meanwhile (#4530).
+    assert!(app.bench.recording.again.is_some());
     let stall = m.clone();
     assert!(m.ends_with("if none comes for 10 min."), "{m}");
     // Sound arriving again, a late backlog with nothing lost, takes the
@@ -2909,32 +3057,44 @@ fn a_watch_that_ran_down_before_its_stand_failed_stopped_by_itself() {
     }
 }
 
-/// An ordinary live take, no Power Reserve Test running, whose microphone
-/// sends nothing for over 3 s fails there as before: only a reserve waits
-/// a stall out, and nothing else says it does (Trevor on #2018).
+/// An ordinary live take, no Power Reserve Test running, waits out a
+/// microphone gone silent as long as a test does, then fails; one whose
+/// microphone never sent any sound fails after 3 s (#4530). Neither says a
+/// test carries on (Trevor on #2018).
 #[test]
-fn an_ordinary_take_still_fails_when_its_input_sends_nothing() {
+fn an_ordinary_take_fails_when_its_input_stays_silent() {
     use std::time::Duration;
-    let (mut app, base, tx) = reserve_heard("stall-ordinary");
-    app.bench.test.reserve = None;
-    assert!(!app.reserve_running() && app.running());
-    app.bench.recording.audio_at = Some(Instant::now() - Duration::from_secs(5));
-    app.poll_for(Duration::from_millis(200));
-    assert!(!app.running(), "{:?}", app.message);
-    let fault = app.bench.recording.input_fault.clone().unwrap_or_default();
-    assert!(
-        fault.contains("No sound is arriving from this input."),
-        "{fault}"
-    );
-    assert!(
-        app.message
-            .as_ref()
-            .is_none_or(|m| !m.0.contains("The test carries on")),
-        "{:?}",
-        app.message
-    );
-    drop(tx);
-    let _ = std::fs::remove_dir_all(&base);
+    for never in [false, true] {
+        let (mut app, base, tx) = reserve_heard(&format!("stall-ordinary-{never}"));
+        app.bench.test.reserve = None;
+        assert!(!app.reserve_running() && app.running());
+        let past = |s: f64| Instant::now() - Duration::from_secs_f64(s);
+        app.bench.recording.audio_at = Some(past(power_reserve::STOP_AFTER_S - 5.0));
+        app.poll_for(Duration::from_millis(200));
+        assert!(app.running(), "{:?}", app.message);
+        if never {
+            app.bench.recording.audio_at = None;
+            app.bench.recording.opened_at = past(5.0);
+        } else {
+            app.bench.recording.audio_at = Some(past(power_reserve::STOP_AFTER_S + 1.0));
+        }
+        app.poll_for(Duration::from_millis(200));
+        assert!(!app.running(), "{:?}", app.message);
+        let fault = app.bench.recording.input_fault.clone().unwrap_or_default();
+        assert!(
+            fault.contains("No sound is arriving from this input."),
+            "{fault}"
+        );
+        assert!(
+            app.message
+                .as_ref()
+                .is_none_or(|m| !m.0.contains("The test carries on")),
+            "{:?}",
+            app.message
+        );
+        drop(tx);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
 
 /// A running test's hours are read at the rate it holds, not at a live

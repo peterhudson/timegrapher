@@ -381,7 +381,7 @@ impl LiveAnalyzer {
             let end = (sh.at + step).min(to);
             let heard = &sh.pending[sh.at..end];
             let raw = sh.pending_raw.get(sh.at..end).unwrap_or(heard);
-            sh.live.push_heard(heard, raw, false);
+            sh.live.push_heard(heard, raw);
             sh.at = end;
         }
         if sh.at < sh.pending.len() {

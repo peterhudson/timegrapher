@@ -2,7 +2,7 @@
 //! exporting a pane, and the empty and error states.
 
 use super::readouts::{beats_were_regular, no_watch_hover, reading_limits, take_limits};
-use super::tests::{frames, painted_text, screen, synthetic, synthetic_set, themed};
+use super::tests::{frames, hear_all, painted_text, screen, synthetic, synthetic_set, themed};
 use super::whole_tests::stopped_listened;
 use super::*;
 use timegrapher_core::synth::{generate, SynthConfig};
@@ -750,12 +750,8 @@ fn noise_shows_its_possible_beats_on_the_strip() {
         })
         .collect();
     let live = app.bench.recording.live.as_mut().unwrap();
-    for b in x.chunks(960) {
-        if live.push(b) {
-            let r = live.reading(app.bench.take.average_s);
-            app.bench.results.trend.push(TrendPoint::of(r.time_s, &r));
-        }
-    }
+    hear_all(live, &x);
+    app.rebuild_trend();
     app.poll();
     assert!(app.no_watch_yet());
     assert!(!app
@@ -794,10 +790,7 @@ fn noise_while_settling_is_still_no_watch() {
             (seed >> 8) as f32 / (1 << 24) as f32 * 0.02 - 0.01
         })
         .collect();
-    let live = app.bench.recording.live.as_mut().unwrap();
-    for b in x.chunks(960) {
-        live.push(b);
-    }
+    hear_all(app.bench.recording.live.as_mut().unwrap(), &x);
     app.bench.session.set_settle_s(30.0);
     app.bench.session.start_settle(0.0);
     app.bench.results.trend.clear();
@@ -826,12 +819,8 @@ fn stopping_keeps_the_last_heard_readings() {
         })
         .collect();
     let live = app.bench.recording.live.as_mut().unwrap();
-    for b in noise.chunks(960) {
-        if live.push(b) {
-            let r = live.reading(app.bench.take.average_s);
-            app.bench.results.trend.push(TrendPoint::of(r.time_s, &r));
-        }
-    }
+    hear_all(live, &noise);
+    app.rebuild_trend();
     let after = app.reading().unwrap();
     let (a, b) = (
         before.rate_s_per_day.unwrap(),
@@ -1397,9 +1386,7 @@ fn the_profile_withholds_while_the_cards_do() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.reset_session(48000, "quiet".into());
     let live = app.bench.recording.live.as_mut().unwrap();
-    for b in vec![0.0_f32; 48_000 * 30].chunks(960) {
-        live.push(b);
-    }
+    hear_all(live, &vec![0.0_f32; 48_000 * 30]);
     app.bench.results.sound_history = (5..=15).map(kept).collect();
     let end = app.strip_end_s();
     let (title, _) = app.cards_unheard().expect("the cards wait");
@@ -1841,12 +1828,7 @@ fn at_800_a_caveat_leaves_the_reading_cards_captions_whole() {
     cfg.sounds[0].gain = 0.0;
     let audio = generate(&cfg, |_| 280.0, |_| 0.0);
     let live = app.bench.recording.live.as_mut().unwrap();
-    for b in audio.samples.chunks(960) {
-        if live.push(b) {
-            let r = live.reading(app.bench.take.average_s);
-            app.bench.results.trend.push(TrendPoint::of(r.time_s, &r));
-        }
-    }
+    hear_all(live, &audio.samples);
     app.poll();
     app.refresh_trend();
     app.bench.panes_view.readings_pinned = true;
@@ -2049,10 +2031,7 @@ fn every_reading_card_counts_the_settle_down_and_the_signal_stays() {
     let (before, after) = audio.samples.split_at(30 * 48_000);
     let (during, rest) = after.split_at(5 * 48_000);
     let push = |app: &mut TimegrapherApp, x: &[f32]| {
-        let live = app.bench.recording.live.as_mut().expect("live");
-        x.chunks(960).for_each(|b| {
-            live.push(b);
-        });
+        hear_all(app.bench.recording.live.as_mut().expect("live"), x);
     };
     push(&mut app, before);
     app.bench.session.set_settle_s(20.0);
@@ -2278,9 +2257,7 @@ fn an_unlock_too_faint_is_said_in_the_amplitudes_place() {
         ..Default::default()
     };
     let live = app.bench.recording.live.as_mut().unwrap();
-    for b in generate(&cfg, |_| 280.0, |_| 0.0).samples.chunks(960) {
-        live.push(b);
-    }
+    hear_all(live, &generate(&cfg, |_| 280.0, |_| 0.0).samples);
     app.poll();
     // Over two lines where the card is narrow.
     let text = cards_text(&app, &themed()).replace('\n', " ");
@@ -2480,9 +2457,7 @@ fn a_tests_opening_settle_counts_down_on_every_card() {
     };
     let audio = generate(&cfg, |_| 280.0, |_| 0.0);
     let live = app.bench.recording.live.as_mut().expect("live");
-    audio.samples.chunks(960).for_each(|b| {
-        live.push(b);
-    });
+    hear_all(live, &audio.samples);
     // Started at 2 s with a 20 s settle, which ends at 22 s.
     let mut test = guided::Test::new().timed(20.0, 60.0);
     test.tick(2.0);
@@ -2528,9 +2503,7 @@ fn pausing_in_a_tests_opening_settle_stops_its_count() {
     };
     let audio = generate(&cfg, |_| 280.0, |_| 0.0);
     let live = app.bench.recording.live.as_mut().expect("live");
-    audio.samples.chunks(960).for_each(|b| {
-        live.push(b);
-    });
+    hear_all(live, &audio.samples);
     let mut test = guided::Test::new().timed(20.0, 60.0);
     test.tick(2.0);
     app.bench.test.guided = Some(test);
@@ -2577,9 +2550,7 @@ fn a_tests_pane_counts_the_settle_as_the_cards_do() {
     };
     let audio = generate(&cfg, |_| 280.0, |_| 0.0);
     let live = app.bench.recording.live.as_mut().expect("live");
-    audio.samples.chunks(960).for_each(|b| {
-        live.push(b);
-    });
+    hear_all(live, &audio.samples);
     let mut test = guided::Test::new().timed(20.0, 60.0);
     test.tick(2.0);
     app.bench.test.guided = Some(test);
@@ -3044,7 +3015,7 @@ fn a_watch_heard_never_waits_for_beats_while_its_figures_are_read() {
     // Heard all at once, as the app's feed takes a backlog: the first
     // read starts on all of it, so none has landed yet.
     let live = app.bench.recording.live.as_mut().expect("live");
-    live.push_without_waiting(&sound);
+    live.push(&sound);
     assert_eq!(live.read_as_file_to(), None, "no read has landed");
     let r = app.reading().expect("a reading");
     assert!(r.finding_beat && !r.watch_heard, "{r:?}");
@@ -3088,10 +3059,7 @@ pub(super) fn beat_error_after(first: &[f32], splice: &[f32]) -> (usize, usize) 
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.reset_session(48000, "watch".into());
     let _tx = super::tests::queued_capture(&mut app, &base);
-    let live = app.bench.recording.live.as_mut().expect("live");
-    for c in first.chunks(960) {
-        live.push(c);
-    }
+    hear_all(app.bench.recording.live.as_mut().expect("live"), first);
     let (mut read_sides, mut worded, mut bare) = (0, 0, Vec::new());
     for (k, c) in splice.chunks(12_000).enumerate() {
         // As at 1x, where each read lands well within the next 0.25 s.

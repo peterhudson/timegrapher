@@ -1,6 +1,7 @@
 //! A co-axial calibre in the app (#2313, beta): what it is read for, live
 //! and opened, and what its card says.
 
+use super::tests::hear_all;
 use super::*;
 use timegrapher_core::escapement::Escapement::{CoAxial, SwissLever};
 
@@ -214,12 +215,7 @@ fn listening_to_an_omega_8500(quick_listen: bool) -> TimegrapherApp {
     };
     let audio = timegrapher_core::synth::generate(&cfg, |_| 190.0, |_| 0.0);
     let live = app.bench.recording.live.as_mut().unwrap();
-    for b in audio.samples.chunks(960) {
-        if live.push(b) {
-            let r = live.reading(app.bench.take.average_s);
-            app.bench.results.trend.push(TrendPoint::of(r.time_s, &r));
-        }
-    }
+    hear_all(live, &audio.samples);
     app.poll();
     app.refresh_trend();
     app.bench.panes_view.readings_pinned = true;

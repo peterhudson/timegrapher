@@ -1169,6 +1169,7 @@ impl TimegrapherApp {
         if open {
             self.open_kept(k, to);
         } else if delete {
+            self.look_at_its_take(&k.dir);
             self.last_run.kept_delete_ask = Some(k.dir.clone());
         } else if later {
             self.last_run.kept.remove(0);
@@ -1221,6 +1222,16 @@ impl TimegrapherApp {
             }
         });
         if let Some(go) = yes_no(choice, &modal) {
+            // Said yes to words no longer true: asked again in the true ones,
+            // which a double click's second press comes too soon to have read.
+            let again = ctx.input(|i| {
+                let p = &i.pointer;
+                p.button_double_clicked(egui::PointerButton::Primary)
+                    || p.button_triple_clicked(egui::PointerButton::Primary)
+            });
+            if go && (self.look_at_its_take(&dir) || again) {
+                return;
+            }
             self.last_run.kept_delete_ask = None;
             if go {
                 timegrapher_core::recorder::remove_stale_lock(&dir);
