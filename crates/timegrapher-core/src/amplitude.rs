@@ -1371,6 +1371,32 @@ pub fn profile_window_at(wins: &[AmplitudeWindow], t: f64, osc_period_s: f64) ->
     })
 }
 
+/// Withhold the amplitude and the beat error, edges and all, of each of
+/// `wins` about which `beats`, on the same seconds, are one side of the
+/// watch alone ([`timing::both_sides_heard_about`]): with the other silent,
+/// noise passes for its beats (#4407). A saved read asks it of a chunk's
+/// windows as it finds them, live of its newest as its beats come in.
+pub(crate) fn withhold_one_sided(wins: &mut [AmplitudeWindow], beats: &[Beat]) {
+    for w in wins {
+        if !timing::both_sides_heard_about(beats, w.start_s, w.end_s) {
+            *w = AmplitudeWindow {
+                start_s: w.start_s,
+                end_s: w.end_s,
+                even_deg: None,
+                odd_deg: None,
+                beat_error_ms: None,
+                beat_error_unlock_ms: None,
+                even_unlock_ms: None,
+                odd_unlock_ms: None,
+                even_drop_ms: None,
+                odd_drop_ms: None,
+                extra: None,
+                sound_1: [f32::NAN; 2],
+            };
+        }
+    }
+}
+
 /// Withhold, edges and all, each side whose sound 1 stands under
 /// [`FAINT_SOUND_MAX_SHARE`] of the median of the same side's in its
 /// chunk (#1738): `chunk_of` names a window's chunk from its start,
@@ -2078,6 +2104,53 @@ mod tests {
             (b - c).abs() < 0.1,
             "unlock at {b} ms with the bump, {c} without"
         );
+    }
+
+    /// A 2 s window with half of its Ticks lost to a knock keeps its
+    /// figures, as both sides are heard about it; one with half of them
+    /// lost all about it has none, but its place (Norm 268 on #4407).
+    #[test]
+    fn a_window_keeps_its_figures_where_both_sides_are_heard_about_it() {
+        let read = |lost: std::ops::Range<f64>| {
+            let beats: Vec<Beat> = (0..160i64)
+                .map(|k| (k, 0.1 + k as f64 * 0.125))
+                .map(|(index, time)| Beat {
+                    index,
+                    time,
+                    quality: if index % 4 == 0 && lost.contains(&time) {
+                        0.0
+                    } else {
+                        1.0
+                    },
+                })
+                .collect();
+            let mut w = [AmplitudeWindow {
+                start_s: 8.0,
+                end_s: 10.0,
+                even_deg: Some(250.0),
+                odd_deg: Some(250.0),
+                beat_error_ms: Some(0.1),
+                beat_error_unlock_ms: Some(0.1),
+                even_unlock_ms: Some(-10.0),
+                odd_unlock_ms: Some(-10.0),
+                even_drop_ms: Some(0.0),
+                odd_drop_ms: Some(0.0),
+                extra: None,
+                sound_1: [1.0; 2],
+            }];
+            withhold_one_sided(&mut w, &beats);
+            let [w] = w;
+            assert_eq!((w.start_s, w.end_s), (8.0, 10.0));
+            [
+                w.even_deg,
+                w.odd_deg,
+                w.beat_error_ms,
+                w.beat_error_unlock_ms,
+            ]
+            .map(|v| v.is_some())
+        };
+        assert_eq!(read(8.0..10.0), [true; 4], "a knock");
+        assert_eq!(read(0.0..20.0), [false; 4], "a side half lost");
     }
 
     /// Each side's amplitude in the 2 s windows from `from_s` to `to_s`

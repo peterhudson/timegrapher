@@ -37,8 +37,8 @@ fn rate_beat_error_and_amplitude() {
             f.rate_s_per_day
         );
         assert!(
-            (f.beat_error_ms.abs() - 0.6).abs() < 0.05,
-            "{bph}: beat error {}",
+            (f.beat_error_ms.unwrap().abs() - 0.6).abs() < 0.05,
+            "{bph}: beat error {:?}",
             f.beat_error_ms
         );
         let measured = s.amplitude_deg.expect("amplitude");
@@ -122,7 +122,7 @@ fn beat_error_from_the_unlock() {
         ..Default::default()
     };
     let a = run(&cfg, |_| 270.0, |_| 0.0);
-    let drop = a.summary.overall.expect("fit").beat_error_ms;
+    let drop = a.summary.overall.expect("fit").beat_error_ms.unwrap();
     let unlock = a.summary.beat_error_unlock_ms.expect("unlock beat error");
     assert!((drop.abs() - 0.4).abs() < 0.05, "drop {drop}");
     // Detection may number the beats from the other side, which flips both
@@ -144,7 +144,7 @@ fn beat_error_from_the_unlock() {
         ..Default::default()
     };
     let s = run(&cfg, |_| 270.0, |_| 0.0).summary;
-    let drop = s.overall.expect("fit").beat_error_ms;
+    let drop = s.overall.expect("fit").beat_error_ms.unwrap();
     let unlock = s.beat_error_unlock_ms.expect("unlock beat error");
     assert!((unlock - drop).abs() < 0.05, "unlock {unlock}, drop {drop}");
 }
@@ -178,13 +178,10 @@ fn sides_that_differ_in_shape_keep_their_drop() {
     };
     let s = run(&cfg, |_| 245.0, |_| 0.0).summary;
     let f = s.overall.expect("fit");
-    assert!((f.beat_error_ms.abs() - 0.4).abs() < 0.05, "drop {f:?}");
+    let drop = f.beat_error_ms.expect("drop beat error");
+    assert!((drop.abs() - 0.4).abs() < 0.05, "drop {f:?}");
     let unlock = s.beat_error_unlock_ms.expect("unlock beat error");
-    assert!(
-        (unlock - f.beat_error_ms).abs() < 0.1,
-        "unlock {unlock}, drop {}",
-        f.beat_error_ms
-    );
+    assert!((unlock - drop).abs() < 0.1, "unlock {unlock}, drop {drop}");
     let jitter = s.jitter_us.expect("jitter");
     assert!(jitter < 50.0, "jitter {jitter} us");
     for side in [s.amplitude_even_deg, s.amplitude_odd_deg] {

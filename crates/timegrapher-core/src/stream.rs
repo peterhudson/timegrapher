@@ -664,6 +664,7 @@ impl AmpJob {
             (cfg.amplitude_window_s, self.from_s - off, self.to_s - off),
             &cfg.amplitude,
         );
+        amplitude::withhold_one_sided(&mut wins, &self.numbered);
         for win in &mut wins {
             win.start_s += off;
             win.end_s += off;

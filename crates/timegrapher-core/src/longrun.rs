@@ -454,7 +454,7 @@ fn analyse_figures(
             rate_s_per_day: w.map(|f| f.rate_s_per_day),
             beat_error_ms: log
                 .escapement
-                .drop_beat_error(w.map(|f| size(f.beat_error_ms))),
+                .drop_beat_error(w.and_then(|f| f.beat_error_ms).map(size)),
             beat_error_unlock_ms: timing::median_signed(unlocks.into_iter(), turned)
                 .filter(|_| unlock_given),
             amplitude_deg: (!amps.is_empty() && enough(amps.len(), own)).then(|| median(&mut amps)),
@@ -748,7 +748,7 @@ impl LongReport {
     /// none on a co-axial ([`crate::escapement::Escapement::drop_beat_error`]).
     pub fn drop_beat_error_ms(&self) -> Option<f64> {
         self.escapement
-            .drop_beat_error(self.overall.map(|f| f.beat_error_ms))
+            .drop_beat_error(self.overall.and_then(|f| f.beat_error_ms))
     }
 }
 

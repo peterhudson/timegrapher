@@ -327,7 +327,7 @@ impl LiveAnalyzer {
         if let Some(caveat) = escapement.amplitude_caveat(amplitude.is_some()) {
             measure::add(caveats, caveat);
         }
-        escapement.drop_beat_error(fit.map(|f| f.beat_error_ms))
+        escapement.drop_beat_error(fit.and_then(|f| f.beat_error_ms))
     }
 
     /// Adds to `caveats` the one a reading's beat error from `source`
