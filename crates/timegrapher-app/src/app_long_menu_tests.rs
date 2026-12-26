@@ -333,6 +333,92 @@ fn a_menu_with_more_below_shows_its_bar_at_rest() {
     }
 }
 
+/// On a watch's page Move To's list is beside its take's menu, on the side
+/// with room, never under it, from "…" and from a right click, though the
+/// list is as tall as the window; and it still picks (#4445).
+#[test]
+fn a_move_to_as_tall_as_the_window_opens_beside_its_menu() {
+    use egui::PointerButton::{Primary, Secondary};
+    let base = std::env::temp_dir().join(format!("otg-long-beside-{}", std::process::id()));
+    let mut app = collection(&base, &[]);
+    let of = |app: &TimegrapherApp, i| {
+        let library = app.library.as_ref().unwrap().as_ref().unwrap();
+        library.find(&name(i)).unwrap().clone()
+    };
+    app.watches_view.view = View::Watches;
+    app.pick_watch(&of(&app, 1).watch.id);
+    let first = of(&app, 1);
+    app.bench.keeping.take_picked = Some(first.take_dir(&first.takes[0]));
+    let sizes = [(800.0, 1000.0), (1000.0, 700.5), (1600.0, 1000.0)];
+    for (size, button) in sizes.iter().flat_map(|s| [(s, Primary), (s, Secondary)]) {
+        let mut w = Window::new(Vec2::from(*size));
+        let mut frames = |events: Vec<egui::Event>| {
+            let mut events = Some(events);
+            let mut out = None;
+            for _ in 0..8 {
+                w.time += 0.1;
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, w.size)),
+                    time: Some(w.time),
+                    events: events.take().unwrap_or_default(),
+                    ..Default::default()
+                };
+                out = Some(w.ctx.run(input, |ctx| {
+                    app.panels(ctx);
+                    theme::popups_above_dialogs(ctx);
+                }));
+            }
+            out.unwrap()
+        };
+        let press = |pos, button| {
+            [true, false].map(|pressed| egui::Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers: Default::default(),
+            })
+        };
+        let at = |out: &egui::FullOutput, words: &str| {
+            let all = Window::drawn(out, words);
+            all.last()
+                .unwrap_or_else(|| panic!("{size:?} {words}: {}", painted_text(out)))
+                .center()
+        };
+        let out = frames(vec![]);
+        let opener = match button {
+            Primary => at(&out, "…"),
+            _ => at(&out, "2026-12-27 09:00"),
+        };
+        frames(vec![egui::Event::PointerMoved(opener)]);
+        let out = frames(press(opener, button).to_vec());
+        let row = at(&out, "Move To");
+        let arrow = Window::drawn(&out, "⏵").last().unwrap().right();
+        let menu = Window::drawn(&out, "Delete…")[0].left()..=arrow;
+        let out = frames(vec![egui::Event::PointerMoved(row)]);
+        let listed: Vec<egui::Rect> = (2..=9)
+            .map(|i| *Window::drawn(&out, &name(i)).last().unwrap())
+            .collect();
+        for n in &listed {
+            assert!(
+                n.right() < *menu.start() || n.left() > *menu.end(),
+                "{size:?} {button:?}: {n:?} under {menu:?}"
+            );
+        }
+        // The last picks a watch; the others close the menu.
+        let picks = (*size, button) == (sizes[2], Secondary);
+        let to = if picks {
+            listed[3].center()
+        } else {
+            egui::pos2(1.0, 1.0)
+        };
+        frames(vec![egui::Event::PointerMoved(to)]);
+        frames(press(to, Primary).to_vec());
+    }
+    assert_eq!([1, 5].map(|i| of(&app, i).takes.len()), [0, 2]);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Keep This Test?'s Keep in a Watch… scrolls to New Watch….
 #[test]
 fn a_tests_keep_in_a_watch_reaches_every_watch() {

@@ -1305,27 +1305,24 @@ pub(crate) fn move_menu(
         false => "Move To",
     };
     ui.add_enabled_ui(fixed.is_none() && !no_watch, |ui| {
-        ui.menu_button(words, |ui| {
-            crate::theme::long_menu(ui, |ui| {
-                for (id, name) in cx.others {
-                    if theme::menu_name(ui, name, |ui, n| ui.button(n)).clicked() {
-                        to = Some(id.clone());
-                        ui.close();
-                    }
+        theme::long_submenu(ui, words, |ui| {
+            for (id, name) in cx.others {
+                if theme::menu_name(ui, name, |ui, n| ui.button(n)).clicked() {
+                    to = Some(id.clone());
+                    ui.close();
                 }
-                if !cx.unsorted {
-                    if !cx.others.is_empty() {
-                        ui.separator();
-                    }
-                    // Its entry's id (core `Library::unsorted`).
-                    if ui.button("Unsorted Takes").clicked() {
-                        to = Some(String::new());
-                        ui.close();
-                    }
+            }
+            if !cx.unsorted {
+                if !cx.others.is_empty() {
+                    ui.separator();
                 }
-            });
+                // Its entry's id (core `Library::unsorted`).
+                if ui.button("Unsorted Takes").clicked() {
+                    to = Some(String::new());
+                    ui.close();
+                }
+            }
         })
-        .response
         .on_disabled_hover_text(match no_watch {
             true => "There is no watch yet: New Watch… adds one",
             false => fixed.unwrap_or_default(),
