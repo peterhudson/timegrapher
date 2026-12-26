@@ -46,7 +46,6 @@ use crate::position_names::PositionNames;
 use crate::session::{Manifest, Position};
 use crate::stand::note::{self, StandNote};
 use crate::take;
-use crate::usbclock::UsbClock;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -725,24 +724,14 @@ pub fn power_reserve_take_dir(takes: &Path, started: &str) -> PathBuf {
 /// saw them then.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct AtEnd {
+    /// As the Rate card showed it: corrected for the sound card's clock
+    /// where the app knew its error by then, so never to be corrected again
+    /// (#4458). Which clock it is on isn't kept; [`reading`] says its own.
     pub rate_s_per_day: Option<f64>,
     pub amplitude_deg: Option<f64>,
     /// Signed: from the unlock, else the drop
     /// ([`crate::session::beat_error_signed`]).
     pub beat_error_ms: Option<f64>,
-    /// `rate_s_per_day` corrected for the take's sound card from its clock
-    /// log, as `timegrapher session` and the app read the take; left out
-    /// when the take has no clock log that can be read.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rate_corrected_s_per_day: Option<f64>,
-}
-
-impl AtEnd {
-    /// The rate to show: on the take's clock log where it has one, else as
-    /// heard.
-    pub fn rate(&self) -> Option<f64> {
-        self.rate_corrected_s_per_day.or(self.rate_s_per_day)
-    }
 }
 
 /// One take, as the scan found it.
@@ -829,7 +818,7 @@ impl Take {
         let figures = self
             .at_end
             .as_ref()
-            .map(|a| (a.rate(), a.amplitude_deg, a.beat_error_ms));
+            .map(|a| (a.rate_s_per_day, a.amplitude_deg, a.beat_error_ms));
         self.facts_with(test, figures, PositionNames::Crown)
     }
 
@@ -1142,9 +1131,6 @@ pub struct Library {
     /// This scan's number among every [`Library::scan`] in this process
     /// ([`SCANS`]).
     scanned: u64,
-    /// The takes whose clock the last scan left for later, by folder
-    /// ([`Library::clocks_unread`]).
-    clocks_unread: Vec<PathBuf>,
 }
 
 /// How many times [`Library::scan`] has run in this process, in any
@@ -1190,10 +1176,6 @@ struct Cache {
     format: u32,
     /// By the take's path in the library, `/`-separated.
     takes: BTreeMap<String, (Stamp, Take)>,
-    /// The takes, by the same path, whose clock was left for later
-    /// ([`Library::clocks_unread`]): each is read again at the next scan.
-    #[serde(default)]
-    clocks_unread: std::collections::BTreeSet<String>,
     /// By each watch's folder, the id in its file and the one it is known
     /// by, another for a copy ([`Library::part_copies`]).
     #[serde(default)]
@@ -1282,7 +1264,6 @@ impl Library {
             seen_free: false,
             adding: false,
             scanned: 0,
-            clocks_unread: Vec::new(),
         };
         lib.clear_stale_adds();
         lib.scan();
@@ -1348,17 +1329,6 @@ impl Library {
         }
     }
 
-    /// The folders of the takes whose clock the last scan left for later.
-    /// The rate a take kept at its end is corrected by the USB lines in up
-    /// to ten minutes of its sound ([`AtEnd::rate_corrected_s_per_day`]),
-    /// which take about 2 s to read: minutes for a large library, so no
-    /// scan waits on them (#2413, #4431). Till they are read the take keeps
-    /// no corrected rate; once [`read_clock`] has read each, a scan gives
-    /// each its corrected rate at once.
-    pub fn clocks_unread(&self) -> &[PathBuf] {
-        &self.clocks_unread
-    }
-
     /// Read the folders again.
     pub fn scan(&mut self) {
         self.scanned = SCANS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
@@ -1374,7 +1344,6 @@ impl Library {
         };
         self.watches.clear();
         self.unreadable.clear();
-        self.clocks_unread.clear();
         // Hidden folders too: a watch an earlier version filed under a
         // name starting with a dot is listed all the same (#2403).
         for dir in folders(&self.root, true) {
@@ -1479,21 +1448,9 @@ impl Library {
             let key = format!("{folder}/{TAKES}/{}", file_name(&t));
             let stamp = stamp(&t);
             let take = match old.takes.get(&key) {
-                Some((s, take))
-                    if *s == stamp
-                        && take.name == file_name(&t)
-                        && !old.clocks_unread.contains(&key) =>
-                {
-                    take.clone()
-                }
-                _ => match read_take_with(&t, stamp.bytes) {
-                    Ok((take, unread)) => {
-                        if unread {
-                            cache.clocks_unread.insert(key.clone());
-                            self.clocks_unread.push(t.clone());
-                        }
-                        take
-                    }
+                Some((s, take)) if *s == stamp && take.name == file_name(&t) => take.clone(),
+                _ => match read_take(&t, stamp.bytes) {
+                    Ok(take) => take,
                     Err(why) => {
                         let name = format!("{folder}, {}", file_name(&t));
                         self.unreadable.push(Unread { dir: t, name, why });
@@ -2523,76 +2480,6 @@ fn modified_ns(m: &fs::Metadata) -> u128 {
         .map_or(0, |d| d.as_nanos())
 }
 
-/// The sound card's error from the USB lines of `files`
-/// ([`crate::clock::usb_lines`]), kept per take's files and their
-/// modified times, so a library read again doesn't decode its takes
-/// again.
-fn usb_read(files: &[PathBuf]) -> Option<UsbClock> {
-    if let Some(usb) = usb_seen(files) {
-        return usb;
-    }
-    let key = usb_key(files)?;
-    let usb = crate::clock::usb_lines(files).ok().flatten();
-    if let Ok(mut seen) = SEEN.lock() {
-        seen.get_or_insert_with(Default::default).insert(key, usb);
-    }
-    usb
-}
-
-/// What [`usb_read`] keys a read on: every file it reads, and the
-/// `session.json` beside the first whose breaks cut the sound
-/// ([`crate::clock::usb_lines`], #2991), each with its modified time.
-type UsbKey = Vec<(PathBuf, Option<std::time::SystemTime>)>;
-
-fn usb_key(files: &[PathBuf]) -> Option<UsbKey> {
-    let first = files.first()?;
-    let record = first.parent().map(|d| d.join(take::RECORD));
-    let modified = |p: &Path| fs::metadata(p).and_then(|m| m.modified()).ok();
-    Some(
-        files
-            .iter()
-            .chain(record.as_ref())
-            .map(|p| (p.clone(), modified(p)))
-            .collect(),
-    )
-}
-
-type Seen = std::collections::HashMap<UsbKey, Option<UsbClock>>;
-/// What [`usb_read`] found, per [`UsbKey`].
-static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
-
-/// What [`usb_read`] already found for `files`, unless any of them, or
-/// their `session.json`, changed since: `None` where it hasn't read them.
-/// Quick: it reads no sound.
-fn usb_seen(files: &[PathBuf]) -> Option<Option<UsbClock>> {
-    let key = usb_key(files)?;
-    let seen = SEEN.lock().ok()?;
-    seen.as_ref()?.get(&key).copied()
-}
-
-/// The sound files and clock log of the take whose `session.toml` is `m`,
-/// as its end rate's clock reads them: none for a take with no sound to
-/// read.
-fn clock_files(dir: &Path, m: &Manifest) -> Option<(Option<String>, Vec<PathBuf>)> {
-    let first = m.recordings.first()?;
-    let listed: Vec<String> = m.recordings.iter().map(|r| r.file.clone()).collect();
-    let files = crate::recording_order::recordings_in(dir, &listed).ok()?;
-    Some((first.clock.clone(), files))
-}
-
-/// Read the USB lines of the take in `take_dir`, which a scan left for
-/// later ([`Library::clocks_unread`]), so the next scan gives it its
-/// corrected end rate at once. Slow (about 2 s for a take of ten minutes
-/// or more): for a thread of its own. Kept in this process only.
-pub fn read_clock(take_dir: &Path) {
-    let m = fs::read_to_string(take_dir.join(take::MANIFEST))
-        .ok()
-        .and_then(|t| toml::from_str::<Manifest>(&t).ok());
-    if let Some((_, files)) = m.and_then(|m| clock_files(take_dir, &m)) {
-        usb_read(&files);
-    }
-}
-
 /// How a take folder's name starts, as `strftime` writes it: the minute it
 /// started in its recording computer's time, `2026-10-22 09.10`. The app
 /// and `timegrapher record` name takes by it, and [`named_start`] reads it.
@@ -2710,13 +2597,6 @@ pub fn started_utc_in(dir: &Path) -> Option<String> {
     started_utc_of(&serde_json::from_slice(&bytes).ok()?)
 }
 
-/// What a take folder says about itself, its clock read.
-#[cfg(test)]
-fn read_take(dir: &Path, bytes: u64) -> Result<Take, String> {
-    read_clock(dir);
-    read_take_with(dir, bytes).map(|(t, _)| t)
-}
-
 /// The positions of the take whose session file is `m` and whose Power
 /// Reserve results are `run`, each once, and whether it is read a position
 /// at a time ([`Take::by_position`]). None is named where the results can't
@@ -2747,10 +2627,8 @@ fn positions_of(
     (positions, false)
 }
 
-/// What a take folder says about itself, and whether its clock was left
-/// for later ([`Library::clocks_unread`]): it then keeps no corrected end
-/// rate.
-fn read_take_with(dir: &Path, bytes: u64) -> Result<(Take, bool), String> {
+/// What a take folder says about itself.
+fn read_take(dir: &Path, bytes: u64) -> Result<Take, String> {
     let manifest: Option<Manifest> = match fs::read_to_string(dir.join(take::MANIFEST)) {
         Ok(text) => Some(
             toml::from_str(&text)
@@ -2779,41 +2657,17 @@ fn read_take_with(dir: &Path, bytes: u64) -> Result<(Take, bool), String> {
     let run = crate::power_reserve::read_in(dir);
     let (positions, by_position) = positions_of(manifest.as_ref(), &run);
     let at = |v: &serde_json::Value, k: &str| v.get(k).and_then(serde_json::Value::as_f64);
-    // The rate kept is as heard, on the sound card's clock; the take's
-    // clock reads it again as reading the take does
-    // ([`crate::take::clock_of_files`]):
-    // the recording's USB lines set the rate wherever they are, its clock
-    // log placing only breaks, else the log when it measures the clock
-    // well enough to.
-    let unread = std::cell::Cell::new(false);
-    let ppm = || {
-        let m = manifest.as_ref().filter(|_| audio && !incomplete)?;
-        let (clock, files) = clock_files(dir, m)?;
-        let Some(usb) = usb_seen(&files) else {
-            unread.set(true);
-            return None;
-        };
-        take::clock_of_files(dir, clock.as_deref(), &files, usb, None)
-            .ok()?
-            .filter(crate::clock::ClockFit::corrects)
-            .map(|f| f.ppm)
-    };
     let at_end = about
         .as_ref()
         .and_then(|a| a.get("result"))
         .filter(|r| r.is_object())
-        .map(|r| {
-            let rate = at(r, "rate_s_per_day");
-            AtEnd {
-                rate_s_per_day: rate,
-                amplitude_deg: at(r, "amplitude_deg"),
-                beat_error_ms: crate::session::beat_error_signed(
-                    at(r, "beat_error_unlock_ms"),
-                    at(r, "beat_error_ms"),
-                ),
-                rate_corrected_s_per_day: rate
-                    .and_then(|v| Some(crate::clockstore::correct_rate(v, ppm()?))),
-            }
+        .map(|r| AtEnd {
+            rate_s_per_day: at(r, "rate_s_per_day"),
+            amplitude_deg: at(r, "amplitude_deg"),
+            beat_error_ms: crate::session::beat_error_signed(
+                at(r, "beat_error_unlock_ms"),
+                at(r, "beat_error_ms"),
+            ),
         });
     let started_utc = about.as_ref().and_then(started_utc_of);
     let mut stand_notes = about.as_ref().map(note::in_record).unwrap_or_default();
@@ -2827,7 +2681,7 @@ fn read_take_with(dir: &Path, bytes: u64) -> Result<(Take, bool), String> {
         && !incomplete
         && (about.as_ref()).is_some_and(|a| crate::recorder::hours_gone(dir, a));
     let name = file_name(dir);
-    let take = Take {
+    Ok(Take {
         named_start: started_utc.is_none().then(|| named_start(&name)).flatten(),
         name,
         bytes,
@@ -2857,8 +2711,7 @@ fn read_take_with(dir: &Path, bytes: u64) -> Result<(Take, bool), String> {
         plan_run: manifest.as_ref().and_then(|m| m.plan_run.clone()),
         stand_notes,
         complication_test: manifest.as_ref().and_then(crate::complication::saved),
-    };
-    Ok((take, unread.get()))
+    })
 }
 
 /// Write into the session.toml of the take at `take`, moved into the

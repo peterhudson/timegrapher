@@ -2973,6 +2973,7 @@ fn set_by(files: &[std::path::PathBuf], duration_s: f64) -> timegrapher_core::ta
         duration_s,
         || take::usb(files),
         || Ok(None),
+        |_| {},
     )
     .unwrap()
 }

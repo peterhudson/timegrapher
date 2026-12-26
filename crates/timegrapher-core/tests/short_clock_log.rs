@@ -59,6 +59,7 @@ fn a_take_too_short_for_its_clock_log_reads_on_the_card_clock() {
             1.0,
             || Ok(None),
             || Ok(None),
+            |_| {},
         )
         .unwrap();
         assert!(read.fit.is_none() && read.from.is_none() && read.source.is_none());
@@ -76,6 +77,7 @@ fn a_take_too_short_for_its_clock_log_takes_a_known_correction() {
             1.0,
             || Ok(None),
             || Ok(Some((-20.0, "stored".into()))),
+            |_| {},
         )
         .unwrap();
         assert!(read.fit.unwrap().corrects());

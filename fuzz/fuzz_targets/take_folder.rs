@@ -50,7 +50,6 @@ fuzz_target!(|data: &[u8]| {
         breaks::whole_take(&dir.join("audio-002.wav")),
         take_note::read_take_notes(dir),
     );
-    let _ = library::read_clock(dir);
     let _ = library::kept_reading(dir);
     let Some(m) = manifest(part(0)) else { return };
     if m.validate_analysis_inputs().is_err() || m.recordings.len() > 6 {
