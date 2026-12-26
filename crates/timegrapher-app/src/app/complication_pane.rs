@@ -60,10 +60,10 @@ fn one_length(lengths: &[f64]) -> Option<f64> {
 }
 
 /// One stretch on the plots: its middle, seconds from the test's start,
-/// and its measurement.
-struct Point<'a> {
+/// and its figures.
+struct Point {
     t: f64,
-    m: &'a Measurement,
+    f: complication::Figures,
 }
 
 impl TimegrapherApp {
@@ -132,7 +132,9 @@ impl TimegrapherApp {
                 .as_ref()
                 .and_then(|l| l.config().analysis.bph);
             let masked = self.bench.take.masked.clone();
+            let breaks = self.bench.take.take_breaks.clone();
             if let Some(t) = self.bench.test.complication_saved.as_mut() {
+                t.breaks = breaks.unwrap_or_default();
                 t.bph_set = bph;
                 t.finish(&log, clock.as_ref(), &masked);
             }
@@ -414,11 +416,11 @@ fn plots_block(
     let w = ui.available_width().max(PLOTS_MIN_W);
     // Whether any stretch shown has a ± bar drawn.
     let bars = test.is_some_and(|t| {
-        t.readings_so_far().iter().any(|r| {
-            let f = complication::figures(&r.measurement);
+        let stretches = t.readings_so_far().iter().map(|r| &r.measurement);
+        complication::figures_of(stretches).iter().any(|f| {
             kinds
                 .iter()
-                .any(|&q| complication::figure(q, &f).is_some_and(|f| f.se.is_some()))
+                .any(|&q| complication::figure(q, f).is_some_and(|f| f.se.is_some()))
         })
     });
     let key_h = key_height(ui, w, bars) + 6.0;
@@ -498,14 +500,15 @@ fn draw_plots(
         draw_track(&painter, t, now, (rect.top(), &x), pal);
     }
     let readings = test.map_or(&[][..], |t| t.readings_so_far());
-    let points: Vec<Point<'_>> = readings
+    let measurements: Vec<Measurement> = readings.iter().map(|r| r.measurement.clone()).collect();
+    let points: Vec<Point> = measurements
         .iter()
-        .map(|r| Point {
-            t: complication::middle(&r.measurement),
-            m: &r.measurement,
+        .zip(complication::figures_of(&measurements))
+        .map(|(m, f)| Point {
+            t: complication::middle(m),
+            f,
         })
         .collect();
-    let measurements: Vec<Measurement> = readings.iter().map(|r| r.measurement.clone()).collect();
     let grid = egui::Stroke::new(1.0_f32, pal.separator);
     let step = time_step(t1 - t0);
     let plots_top = rect.top() + TRACK_H;
@@ -551,7 +554,7 @@ fn draw_plots(
         let change = complication::change(q, &measurements);
         // The hovered stretch's figure, with its ±, in the title.
         let value = hovered
-            .and_then(|p| complication::figure(q, &complication::figures(p.m)))
+            .and_then(|p| complication::figure(q, &p.f))
             .map(|f| true_minus(&complication::figure_text(q, f)));
         let title = (q, change, value);
         plot_title(&painter, egui::pos2(rect.left(), top), title, pal);
@@ -649,13 +652,13 @@ fn plot_title(
 fn draw_one(
     painter: &egui::Painter,
     area: egui::Rect,
-    (q, points, change): (SeriesKind, &[Point<'_>], Option<Change>),
+    (q, points, change): (SeriesKind, &[Point], Option<Change>),
     x: &dyn Fn(f64) -> f32,
     pal: &theme::Palette,
 ) {
     let figs: Vec<(f64, complication::Figure)> = points
         .iter()
-        .filter_map(|p| Some((p.t, complication::figure(q, &complication::figures(p.m))?)))
+        .filter_map(|p| Some((p.t, complication::figure(q, &p.f)?)))
         .collect();
     let mut values: Vec<f64> = figs
         .iter()
@@ -702,10 +705,15 @@ fn draw_one(
     );
     let colour = crate::steady::series_colour(q, pal);
     let quiet = egui::Stroke::new(1.0_f32, pal.text_secondary);
-    // The Offs joined, under the points.
-    if let [(ta, a), _, (tc, c)] = figs[..] {
+    // The Offs joined, under the points: through where On would sit, as a
+    // break the time axis leaves out bends the line there (#4391).
+    if let ([(ta, a), (tb, _), (tc, c)], Some(change)) = (&figs[..], change) {
         painter.extend(egui::Shape::dashed_line(
-            &[egui::pos2(x(ta), y(a.value)), egui::pos2(x(tc), y(c.value))],
+            &[
+                egui::pos2(x(*ta), y(a.value)),
+                egui::pos2(x(*tb), y(change.off.value)),
+                egui::pos2(x(*tc), y(c.value)),
+            ],
             quiet,
             DASH,
             DASH_GAP,

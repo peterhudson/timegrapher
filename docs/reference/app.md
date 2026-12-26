@@ -1510,7 +1510,9 @@ positions test:
   drawing, the cards and the strip say "Position Not Known" instead.
 - **Info**, pinned at the toolbar's right, opens a panel with those two
   rules, what Duration leaves out and when a position shows readings
-  (#1528). It stays open or shut across launches.
+  (#1528). A test's own table has no Duration, so with one on show the
+  panel leaves that out; for an opened take it gives the settling that
+  take was read with, as the Settle field does (#4369). It stays open or shut across launches.
 - Under the tables is one line, the next thing to do: with nothing yet,
   "New Test leads you through the six positions."; with full-wind
   results loaded, what the next test does with them; after a full-wind
@@ -1986,7 +1988,10 @@ complication on", with **Start On Measurement**; the strip marks the time
 Off, On and Off, with Amplitude first, then Rate and Beat Error, then
 **On less Off** with its ±: core's `complication::change`, the On stretch
 less the two Offs joined in a straight line at its middle (with evenly
-spaced stretches, their mean), so a steady run-down drops out. Beside it,
+spaced stretches, their mean), so a steady run-down drops out. The middles
+are on true time, a pause counted (#4391). The beat errors, in the rows and
+in On less Off, are all from the unlock, or all from the drop where a
+stretch lacks the unlock's (#4392). Beside it,
 or over it on a narrow pane, three plots share one time axis in min:s,
 Amplitude, Rate and Beat Error: each stretch at its middle with its ±,
 the Offs joined dashed, a ring where On would sit with the complication
@@ -2803,7 +2808,8 @@ can't be read (#3757).
   Test, which sets each position itself.
 - Dragging a change of position along the track moves it, brush on or
   off, with its settling; it stops half a second short of the changes
-  either side.
+  either side. A settling it is dragged into ends there, and is whole again
+  once it is dragged back before the take is closed (#4378).
 - What the brush paints is the take's position record, the one the
   Current Position card writes: the track, the charts' marks, the
   Positions Test table and saved takes all read it. Times are

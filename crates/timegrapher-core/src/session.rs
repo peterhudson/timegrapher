@@ -437,6 +437,15 @@ pub struct Measurement {
     /// the sound card's clock.
     pub start_s: f64,
     pub end_s: f64,
+    /// When the stretch's figures are of, true seconds from the start of
+    /// the recording: one fitted over its beats, the mean of its sound
+    /// ([`crate::clean::Cuts::mean_time`]); a median of its windows, its
+    /// sound's middle. A break inside sets the two apart (#4391). Not
+    /// written out.
+    #[serde(skip)]
+    pub mean_true_s: f64,
+    #[serde(skip)]
+    pub middle_true_s: f64,
     /// Pauses and resumes within the stretch; rate and beat error are
     /// fitted on each side of them apart.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1455,6 +1464,8 @@ pub(crate) fn measure_reading_joined(
         recordings: Vec::new(),
         start_s: from_s,
         end_s: to_s,
+        mean_true_s: holes.mean_time(from_s, to_s),
+        middle_true_s: map((from_s + to_s) / 2.0),
         breaks: breaks
             .iter()
             .filter(|b| b.audio_s > from_s && b.audio_s < to_s)
@@ -1696,8 +1707,8 @@ mod session_cycles;
 #[cfg(test)]
 pub(crate) use session_cycles::wheel_fraction;
 pub use session_cycles::{
-    cycles, long_timing_swing_note, size_text, size_words, timing_swing_note, timing_swing_text,
-    Cycle, RATE_SHARE_NOTE, RATE_SHARE_WHY,
+    amplitude_swings_too, cycles, long_timing_swing_note, size_text, size_words, timing_swing_note,
+    timing_swing_text, Cycle, RATE_SHARE_NOTE, RATE_SHARE_WHY,
 };
 use session_cycles::{folded_into, harmonic_parent};
 
