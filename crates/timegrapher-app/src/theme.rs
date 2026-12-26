@@ -3295,30 +3295,35 @@ pub fn focus_ring(ctx: &egui::Context) {
         );
 }
 
+/// The keys that press what has the keyboard, as egui has them.
+pub const GO_KEYS: [egui::Key; 2] = [egui::Key::Space, egui::Key::Enter];
+
 /// Give the keyboard back to a control that lost it by going out of use or
 /// out of sight for a moment, once it is back: Listen while a stop is
 /// taken in, or a toolbar left out of its pane's picture (#4485). Not once
-/// a key or the mouse has been pressed, which says where it goes next.
-/// Called once a frame, after everything is drawn.
+/// the mouse or a key says where it goes next: any key, as it is lost, as
+/// Return ends a field, and after that any but Space and Return, pressed
+/// again for the control itself. Called once a frame, after everything is
+/// drawn.
 pub fn keep_focus(ctx: &egui::Context) {
     // What had the keyboard at the last frame's end, and what lost it.
     let kept = egui::Id::new("keep focus");
-    let (was, mut lost) = ctx
+    let (was, lost) = ctx
         .data(|d| d.get_temp::<(Option<egui::Id>, Option<egui::Id>)>(kept))
         .unwrap_or_default();
     let on = ctx.memory(|m| m.focused());
-    let press = |e: &egui::Event| match e {
+    let moves = |e: &egui::Event| match e {
         egui::Event::Key {
-            pressed, repeat, ..
-        } => *pressed && !repeat,
+            key,
+            pressed: true,
+            repeat: false,
+            ..
+        } => was.is_some() || !GO_KEYS.contains(key),
         egui::Event::PointerButton { .. } => true,
         _ => false,
     };
-    if on.is_some() || ctx.input(|i| i.events.iter().any(press)) {
-        lost = None;
-    } else {
-        lost = was.or(lost);
-    }
+    let moved = on.is_some() || ctx.input(|i| i.events.iter().any(moves));
+    let lost = was.or(lost).filter(|_| !moved);
     let back = lost
         .and_then(|id| ctx.viewport(|v| v.this_pass.widgets.get(id).copied()))
         .filter(|w| w.enabled && w.sense.is_focusable())

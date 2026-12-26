@@ -18,9 +18,6 @@ pub(super) const OPENING_STOP_HINT: &str = "Stop opening the microphone. Nothing
 /// The Position card's hover while a plan runs, a Cycle of its own too.
 pub(super) const PLAN_SETS_POSITION: &str = "The test plan sets the position.";
 
-/// The keys that press what has the keyboard, as egui has them.
-const GO_KEYS: [egui::Key; 2] = [egui::Key::Space, egui::Key::Enter];
-
 /// Listen's one button, `draw`n in the same place under the same id
 /// whatever it says, so the keyboard stays on it as Listen becomes Stop
 /// (#4485).
@@ -41,7 +38,7 @@ fn words(b: egui::Button<'_>) -> egui::Button<'_> {
 /// it would start and stop by turns.
 fn pressed(go: &egui::Response) -> bool {
     let repeats = |e: &egui::Event| match e {
-        egui::Event::Key { key, repeat, .. } => *repeat && GO_KEYS.contains(key),
+        egui::Event::Key { key, repeat, .. } => *repeat && theme::GO_KEYS.contains(key),
         _ => false,
     };
     go.clicked() && !go.ctx.input(|i| i.events.iter().any(repeats))
@@ -320,8 +317,9 @@ impl TimegrapherApp {
             if let Some(h) = length_hint {
                 hint += h;
             }
-            let press = ui_b
-                .input(|i| i.pointer.any_pressed() || GO_KEYS.iter().any(|k| i.key_pressed(*k)));
+            let press = ui_b.input(|i| {
+                i.pointer.any_pressed() || theme::GO_KEYS.iter().any(|k| i.key_pressed(*k))
+            });
             let tap = listen_tap(was_listen, ui_b.input(|i| i.time), press);
             self.bench.recording.listen_tap = Some(tap);
             if tap.0.is_infinite() {

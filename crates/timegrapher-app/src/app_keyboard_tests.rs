@@ -286,7 +286,8 @@ fn on(keys: &Keys) -> Option<(egui::Rect, egui::Rect)> {
 }
 
 /// Round every page of Settings, forward and back, in a large window and
-/// the smallest, whatever Tab goes to comes into view whole, so Space never works on a control nobody sees
+/// the smallest, whatever Tab goes to comes into view, whole but for less
+/// than a point of rounding, so Space never works on a control nobody sees
 /// (#4484).
 #[test]
 fn settings_scrolls_to_whatever_tab_goes_to() {
@@ -304,7 +305,9 @@ fn settings_scrolls_to_whatever_tab_goes_to() {
                     keys.frame(vec![]);
                 }
                 if let Some((at, seen)) = on(&keys) {
-                    assert_eq!(seen, at, "{tab:?}, {size:?}, press {i}, back {back}");
+                    let whole = seen.expand(1.0).contains_rect(at);
+                    let press = format!("{tab:?}, {size:?}, press {i}, back {back}");
+                    assert!(whole, "{press}: {seen:?} of {at:?}");
                 }
             }
         }
@@ -420,7 +423,8 @@ fn space_starts_stops_and_starts_a_listen() {
     assert_eq!(on(&keys).map(|o| o.0), Some(button), "listening");
     keys.press(egui::Key::Space);
     assert!(!keys.app.running(), "Space stops it");
-    // Out of use while the take is read, and then back.
+    // Out of use while the take is read, Space pressed again meanwhile,
+    // and then back.
     let (_tx, rx) = std::sync::mpsc::channel();
     keys.app.bench.recording.batch = Some(Batch {
         rx,
@@ -439,6 +443,7 @@ fn space_starts_stops_and_starts_a_listen() {
     for _ in 0..5 {
         keys.frame(vec![]);
     }
+    keys.press(egui::Key::Space);
     assert_eq!(on(&keys), None);
     keys.app.bench.recording.batch = None;
     for _ in 0..40 {
@@ -450,6 +455,25 @@ fn space_starts_stops_and_starts_a_listen() {
     HOLD_OPEN.with(|h| h.set(false));
     keys.app.stop();
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Return ends a field, and the keyboard isn't given back to it.
+#[test]
+fn return_ends_a_field() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    (app.setup_sheet, app.setup_tried) = (false, true);
+    app.open_settings(Tab::Calibres);
+    let mut keys = Keys::new(app);
+    let new = keys.at("New Custom Calibre…");
+    keys.click(new);
+    let given = keys.app.cal.user.custom[0].name.clone();
+    let name = keys.at(&given);
+    keys.click(name);
+    assert!(on(&keys).is_some());
+    for _ in 0..2 {
+        keys.press(egui::Key::Enter);
+        assert_eq!(on(&keys), None);
+    }
 }
 
 /// A pane's picture is taken without its toolbar, and the keyboard is on
