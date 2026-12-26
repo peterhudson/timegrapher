@@ -58,7 +58,7 @@ folder next to the recording (`--out` to choose):
 | `summary.json` | The figures in the printed summary. |
 | `beats.csv` | Every beat read (none from a stretch left out): number, time on the sound card's clock, calibrated time, match quality. Re-analysis needs only this and `amplitude.csv`. |
 | `amplitude.csv` | Amplitude of the Tick and the Tock (columns `even_deg` and `odd_deg`), and beat error from the drop and from the unlock, in 2 s windows. |
-| `slices.csv` | Rate, beat error (from the drop and from the unlock) and amplitude in slices of about 1/400 of the run. |
+| `slices.csv` | Rate, beat error (from the drop and from the unlock) and amplitude in slices of about 1/400 of the run. The unlock's beat error is left out (`-`) where the slice's windows disagree in sign, or too few give one. |
 | `folds.csv` | The average cycle of each component found. |
 
 A capture split into segments with no gaps is read as one recording by

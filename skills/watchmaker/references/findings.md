@@ -154,9 +154,8 @@ Two points that apply to all of them:
 ## What limits the readings: `caveats`
 
 `analyze` and each `session` reading's `measurement` carry `caveats[]`,
-each with a `code`; `long` and `series` carry one too, with only
-`sides_by_count`, `beat_error_as_size`, `clock_sources_disagree`, `coaxial_estimate` and `coaxial_beat_error`. They are facts about the
-recording. Empty means none applies. Read it before quoting any number,
+each with a `code`; `long` and `series` carry one too. They are facts
+about the recording. Empty means none applies. Read it before quoting any number,
 and say the ones that apply in plain words.
 
 | Code | Means | Do | Tell them |
