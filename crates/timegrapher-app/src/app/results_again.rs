@@ -672,6 +672,16 @@ pub(super) mod tests {
         app.save_marks();
         assert!(!outdated(&dir), "dragged back");
         assert_eq!(read(&mut app).as_ref(), Some(&mine));
+        // A position with too little left to read has a dash there, and no
+        // length beside it.
+        app.set_masked(vec![(45.0, 80.0)]);
+        app.save_marks();
+        let dash = read(&mut app).expect("read again");
+        assert_eq!(dash.positions[1].rate_s_per_day, None);
+        assert_eq!(each(&app), Some(fields::duration_range(40.0, 40.0)));
+        app.set_masked(Vec::new());
+        app.save_marks();
+        assert_eq!(read(&mut app).as_ref(), Some(&mine));
         // Other positions listed at other times, by an edit outside the app,
         // as its brush is off here: not the test's to read again, so its own
         // table stays.
@@ -684,6 +694,63 @@ pub(super) mod tests {
             assert_eq!(read(&mut app).as_ref(), Some(&mine), "painted");
             assert!(app.message.as_ref().is_none_or(|m| !m.1));
         }
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A position measured twice, the first time masked whole since: that
+    /// row alone is dashes, and it alone has no length in Each Position
+    /// (Vernon 412 on #4390).
+    #[test]
+    fn a_position_measured_twice_leaves_out_only_the_time_with_no_figures() {
+        use timegrapher_core::test_marks::{Test, FILE};
+        let dir = std::env::temp_dir().join(format!("otg-again-twice-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let positions = ["DD", "DU", "DD"];
+        let full = guided::FullWind {
+            stops: positions
+                .map(|p| {
+                    timegrapher_core::session::Position::parse(p)
+                        .unwrap()
+                        .into()
+                })
+                .to_vec(),
+            positions: positions.map(kept_row).to_vec(),
+            ..finished(&dir)
+        };
+        let measured = [(0.0, 25.0), (25.0, 50.0), (50.0, 80.0)];
+        let entries = positions.iter().zip(measured).map(|(p, (a, b))| {
+            format!(
+                "[[recording]]\nfile = \".\"\nposition = \"{p}\"\nsettle_s = 0.0\nstart_s = {a:?}\nend_s = {b:?}\n"
+            )
+        });
+        let entries: String = entries.collect();
+        let text = format!("watch = \"Kermit\"\nbph = 21600\nlift = 46.0\n\n{entries}");
+        std::fs::write(dir.join(timegrapher_core::take::MANIFEST), text).unwrap();
+        let marks = TestMarks::new(Test::Positions, Vec::new(), measured.to_vec());
+        std::fs::write(dir.join(FILE), marks.to_json()).unwrap();
+        let file = dir.join(guided::RESULTS_FILE);
+        std::fs::write(&file, full.to_json()).unwrap();
+        std::fs::write(&file, read_own(&dir, None).unwrap().to_json()).unwrap();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.open_recording(&dir, false);
+        let read = |app: &mut TimegrapherApp| {
+            let began = Instant::now();
+            while app.results_reading() || app.bench.recording.batch.is_some() {
+                assert!(began.elapsed().as_secs() < 300, "never read");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                app.poll();
+            }
+        };
+        read(&mut app);
+        app.set_masked(vec![(0.0, 25.0)]);
+        app.save_marks();
+        read(&mut app);
+        let again = app.positions_saved().expect("read again");
+        let figures: Vec<_> = again.positions.iter().map(|r| r.has_figures()).collect();
+        assert_eq!(figures, [false, true, true]);
+        let each = app.recorded_lengths(&egui::Context::default(), guided::Kind::Positions);
+        assert_eq!(each, Some(fields::duration_range(25.0, 30.0)));
         drop(app);
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -759,9 +759,10 @@ impl TimegrapherApp {
     }
 
     /// How long each stretch of the take on show was read as its session
-    /// file has it, with no change since that isn't saved: what results
-    /// read from the file were measured over (#4390).
-    pub(super) fn lengths_as_saved(&self) -> Option<Vec<f64>> {
+    /// file has it, with no change since that isn't saved: what `rows`,
+    /// results read from the file, were measured over (#4390). A stretch
+    /// whose row has no figures is left out.
+    pub(super) fn lengths_as_saved(&self, rows: &[guided::KeptRow]) -> Option<Vec<f64>> {
         let take = &self.bench.take;
         let (shown, under, ends) = take.opened_positions.clone()?;
         let mut saved = crate::session::Session::default();
@@ -775,8 +776,17 @@ impl TimegrapherApp {
         );
         let (read, masked) =
             self.as_read_with(stretches_in(&saved, now), take.opened_masks.as_ref()?)?;
-        let of = |s: &(_, f64, f64)| core_session::settled_s(&masked, s.1, s.2);
-        Some(read.iter().map(of).collect())
+        // A position's stretches and its rows are both in the take's order.
+        let row = |i: usize| {
+            let p = read[i].0;
+            let before = read[..i].iter().filter(|s| s.0 == p).count();
+            let own = |r: &&guided::KeptRow| core_session::Position::parse(&r.position) == Some(p);
+            rows.iter().filter(own).nth(before)
+        };
+        let lengths = (read.iter().enumerate())
+            .filter(|&(i, _)| row(i).is_none_or(guided::KeptRow::has_figures))
+            .map(|(_, s)| core_session::settled_s(&masked, s.1, s.2));
+        Some(lengths.collect())
     }
 
     /// [`Self::as_read`] with `by_hand` masked by hand.

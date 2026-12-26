@@ -780,16 +780,14 @@ impl TimegrapherApp {
     /// over, which a change moves only once it is saved, as it does them
     /// (#4326, #4390). Those it kept: by the marks it kept, less what was
     /// masked then, as some of that sound can be gone since (#4336). Read
-    /// again, or with no marks kept: by the take as it is saved.
+    /// again, or with no marks kept: by the take as it is saved, where a
+    /// position with no figures, dashes in its row, has no length.
     fn kept_lengths(&self, kind: guided::Kind) -> Option<Vec<f64>> {
         let full = (self.positions_saved()).filter(|_| kind == guided::Kind::Positions)?;
         let bg = &self.bench.results.bg;
-        if self.opened_unmeasured().is_some() {
-            return None;
-        }
         let marked = bg.results_as_kept && !self.bench.test.guided_measured.is_empty();
         let Some((marks, ..)) = bg.opened_marks.as_ref().filter(|_| marked) else {
-            return self.lengths_as_saved();
+            return self.lengths_as_saved(&full.positions);
         };
         let lengths = marks
             .measured
