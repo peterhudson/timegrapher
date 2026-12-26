@@ -3155,7 +3155,8 @@ copies added some, or both gave one microphone or stand to different
 stations (#4507), the list saved last wins. Of the two map panes' Rate,
 Amplitude and Beat Error, one choice, the last picked wins. A copy shows
 what the other changed once it is opened again (#4027), and custom calibres
-as its window is come back to (#4506).
+as its window is come back to, or, where a field is being typed in, as
+its change is made (#4506).
 
 **Log and crash records.** The app writes a log, `logs/timegrapher.log`, in
 the timegrapher settings folder (`~/.config/timegrapher` on Linux,

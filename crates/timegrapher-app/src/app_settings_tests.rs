@@ -2508,7 +2508,8 @@ fn a_setting_saved_while_a_copy_starts_stays() {
 }
 
 /// #4506: coming back to the window reads the calibres again: one another
-/// copy renamed meanwhile has its new name.
+/// copy renamed meanwhile has its new name. A field being typed in isn't
+/// taken away: they wait for its change.
 #[test]
 fn calibres_changed_in_another_copy_show_on_coming_back() {
     let dir = std::env::temp_dir().join(format!("otg-cal-back-{}", std::process::id()));
@@ -2522,17 +2523,27 @@ fn calibres_changed_in_another_copy_show_on_coming_back() {
     let there = |app: &TimegrapherApp, name: &str| app.cal.find(name).is_some();
     other.rename_custom("Grandad", "New Name");
     other.save(&dir.join("calibres.json")).unwrap();
-    let mut frame = |events: Vec<egui::Event>| {
+    let mut frame = |events: Vec<egui::Event>, typing: bool| {
         let ctx = egui::Context::default();
+        if typing {
+            ctx.memory_mut(|m| m.request_focus(egui::Id::new("a field")));
+        }
         let input = egui::RawInput {
             events,
             ..Default::default()
         };
-        let _ = ctx.run(input, |ctx| app.reread_library_on_focus(ctx));
+        let _ = ctx.run(input, |ctx| {
+            // The field, there while it is typed in.
+            ctx.memory_mut(|m| {
+                m.interested_in_focus(egui::Id::new("a field"), egui::LayerId::background())
+            });
+            app.reread_library_on_focus(ctx);
+        });
         (there(&app, "Grandad"), there(&app, "New Name"))
     };
-    assert_eq!(frame(vec![]), (true, false));
     let back = vec![egui::Event::WindowFocused(true)];
-    assert_eq!(frame(back), (false, true));
+    assert_eq!(frame(vec![], false), (true, false));
+    assert_eq!(frame(back.clone(), true), (true, false), "a field typed in");
+    assert_eq!(frame(back, false), (false, true));
     let _ = std::fs::remove_dir_all(&dir);
 }

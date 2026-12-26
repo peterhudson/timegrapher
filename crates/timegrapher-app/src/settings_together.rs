@@ -68,7 +68,7 @@ fn merged(theirs: Option<&Value>, was: Option<&Value>, ours: &Value) -> Value {
     let here = (now.iter().filter(stays)).map(|v| match (v, of(theirs, v), of(was, v)) {
         (Value::Array(o), Some(t), Some(w)) => {
             let map = serde_json::from_value(o[0].clone()).is_ok_and(View::is_map);
-            let v = match map {
+            let v = match map && w[1] != o[1] {
                 true => o[1].clone(),
                 false => merged(t.get(1), w.get(1), &o[1]),
             };
@@ -365,6 +365,16 @@ mod tests {
             (!sound.edges, !sound.sounds)
         );
         assert_eq!(k.steady_shown, [(View::Stft, [false, false, true])]);
+        // One picked in a copy stays when the other turns another pane's
+        // switch (Vernon 421 on #4555).
+        let [mut a, mut b] = [(); 2].map(|()| Copy::opened(&f));
+        a.s.view.steady_shown[0].1 = [false, true, false];
+        a.save();
+        b.s.view.steady_shown.push((View::Periods, [true; 3]));
+        b.save();
+        let shown = kept(&f).view.steady_shown;
+        assert_eq!(shown[0], (View::Stft, [false, true, false]));
+        assert_eq!(shown[1], (View::Periods, [true; 3]));
         let _ = std::fs::remove_dir_all(f.parent().unwrap());
     }
 

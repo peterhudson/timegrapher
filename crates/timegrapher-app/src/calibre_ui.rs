@@ -435,13 +435,14 @@ impl Calibres {
 
     /// Whether calibre `name`, being changed here, is still there with what
     /// other copies saved taken in. Where one renamed or deleted it, the
-    /// change isn't kept, and that is said (#4506).
+    /// change isn't kept, and that is said (#4506), unless earlier ones
+    /// still can't be saved, which matters more.
     fn still_there(&mut self, name: &str) -> bool {
         let there = |c: &Self| c.user.custom.iter().any(|c| c.name == name);
         let was = there(self);
         self.take_in_other_copies();
         let gone = was && !there(self);
-        if gone {
+        if gone && (self.user == self.kept || self.save()) {
             self.problem = Some(gone_words(name));
         }
         !gone

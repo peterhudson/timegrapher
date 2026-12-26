@@ -337,7 +337,10 @@ impl TimegrapherApp {
         }) && self.library_moving.is_none();
         if back {
             self.scan_library();
-            self.cal.take_in_other_copies();
+            // Not under a field being typed in: its change reads them first.
+            if !ctx.wants_keyboard_input() {
+                self.cal.take_in_other_copies();
+            }
         }
         // Nor "Saved" for a take deleted meanwhile (#2052).
         if back {

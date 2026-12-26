@@ -2357,3 +2357,34 @@ fn a_change_to_a_calibre_renamed_in_another_copy_is_said_not_kept() {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// "Couldn't be saved" is never hidden by the line on a calibre gone in
+/// another copy: what is only in memory is saved first, and where it can't
+/// be, that is what is said (Vernon 421 on #4555).
+#[test]
+fn a_calibre_gone_never_hides_that_others_are_not_saved() {
+    let (dir, path) = store_fixture("gone-unsaved");
+    // A name leaving no room for the longer one a save writes first.
+    let stuck = dir.join(format!("{}.json", "s".repeat(240)));
+    for (path, saves) in [(path, true), (stuck, false)] {
+        let mut file = Calibres::in_memory();
+        let name = file.new_custom("Grandad");
+        let text = |u: &UserCalibres| serde_json::to_string(u).unwrap();
+        std::fs::write(&path, text(&file.user)).unwrap();
+        let mut two = Calibres::open(Some(path.clone()));
+        two.user.put_custom(custom("Only Here", []));
+        two.problem = Some("couldn't be saved".into());
+        file.user.rename_custom(&name, "New Name");
+        std::fs::write(&path, text(&file.user)).unwrap();
+        let t = Typing::new();
+        t.type_into(&mut two, &name, "custom lift", "49");
+        assert_eq!(t.enter(&mut two, &name), Change::default());
+        let said = two.problem.clone().unwrap();
+        assert_eq!(said == gone_words(&name), saves, "{said}");
+        assert_eq!(said.contains("couldn't be saved"), !saves, "{said}");
+        let kept = Calibres::open(Some(path)).user.custom;
+        assert_eq!(kept.iter().any(|c| c.name == "Only Here"), saves);
+        assert!(two.find("Only Here").is_some() && two.find("New Name").is_some());
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
