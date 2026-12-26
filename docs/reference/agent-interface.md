@@ -799,6 +799,10 @@ together beside its place and moved in whole, so a copy cut short is
 never a take, and a folder already in the library is refused, as is one
 still being recorded ("… is being recorded now; stop its recording
 first", core `library::plan_add`, the check the app's add makes too).
+A take never saved, such as one a crash left with its `session.json`
+alone, gets a `session.toml` there from what it was recorded with, with the
+watch's name and settings written into it as `move-take` writes them
+(#4398); any other keeps its own.
 `move-take` moves a take of the library (its `path` from `show`) to
 another watch, filing one from Unsorted, and writes into its
 `session.toml` the watch's name and the calibre, lift angle and beat
@@ -841,9 +845,9 @@ for a take in Unsorted), `take` (the take's folder after the change; for
 `delete-take` the one deleted; else `null`), `photos` (those added or
 deleted; `add-photos` adds every file given or, where one can't be
 copied, none), `left` (`null`, or what was left behind where the change was
-made but part of the original couldn't be deleted, or, for `move-take`,
-that the take moved but its session file couldn't be given the watch's
-settings; also on stderr), `settings_changed` (for `move-take`, whether
+made but part of the original couldn't be deleted, or a take never saved
+couldn't be given its session file, or, for `move-take`, that the take
+moved but its session file couldn't be given the watch's settings; also on stderr), `settings_changed` (for `move-take`, whether
 what the take is read with changed, so a reading of it should be made
 again; `null` for the other changes and where the settings couldn't be
 written) and `caveats` (empty). A refused change exits 1 with one line on stderr and
