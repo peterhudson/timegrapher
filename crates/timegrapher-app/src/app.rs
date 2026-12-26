@@ -3346,6 +3346,7 @@ impl eframe::App for TimegrapherApp {
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         crate::frame_built();
+        crate::text_size::keep_to_window(ctx);
         let esc = self.e_stop_if_pressed();
         let was_working = self.repaint_every().is_some();
         if std::mem::take(&mut self.bench.recording.listen_pending) && !self.running() {
@@ -3612,6 +3613,10 @@ fn drop_within<T: Send + 'static>(v: T, wait: Duration) -> bool {
 #[cfg(test)]
 #[path = "app_shared_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "app_text_size_tests.rs"]
+mod text_size_tests;
 
 #[cfg(test)]
 #[path = "app_layout_tests.rs"]
